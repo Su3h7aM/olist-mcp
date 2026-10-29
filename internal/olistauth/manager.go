@@ -4,12 +4,17 @@ package olistauth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
 	"github.com/su3h7am/olist-mcp/internal/tokenstore"
 	"golang.org/x/oauth2"
 )
+
+// ErrReauthorization means the owner must approve the account again. Callers
+// stop the sync cycle on it, because every further request would fail the same way.
+var ErrReauthorization = errors.New("account requires reauthorization")
 
 type TokenStore interface {
 	Get(context.Context, string) (tokenstore.Token, error)
@@ -37,7 +42,7 @@ func (m *Manager) AccessToken(ctx context.Context) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.needsReauth {
-		return "", errors.New("account requires reauthorization")
+		return "", ErrReauthorization
 	}
 	saved, err := m.store.Get(ctx, m.account)
 	if err != nil {
@@ -45,13 +50,13 @@ func (m *Manager) AccessToken(ctx context.Context) (string, error) {
 		// same state as a revoked one: the owner has to approve it again. The
 		// store error is not passed on, so a sync log line names the action the
 		// operator must take rather than a database message.
-		return "", errors.New("account requires reauthorization")
+		return "", ErrReauthorization
 	}
 	if saved.AccessToken != "" && saved.Expiry.After(time.Now().Add(time.Minute)) {
 		return saved.AccessToken, nil
 	}
 	if saved.RefreshToken == "" {
-		return "", errors.New("account requires reauthorization")
+		return "", ErrReauthorization
 	}
 	// Mark a refresh in flight before the network call. If the process dies or
 	// persistence fails, the next process must require reauthorization.
@@ -73,7 +78,7 @@ func (m *Manager) AccessToken(ctx context.Context) (string, error) {
 		var retrieve *oauth2.RetrieveError
 		if errors.As(err, &retrieve) && retrieve.ErrorCode == "invalid_grant" {
 			m.needsReauth = true
-			return "", errors.New("account requires reauthorization")
+			return "", ErrReauthorization
 		}
 		if ctx.Err() != nil {
 			return "", ctx.Err()
@@ -85,7 +90,7 @@ func (m *Manager) AccessToken(ctx context.Context) (string, error) {
 	}
 	if err = m.store.Put(ctx, m.account, tokenstore.Token{AccessToken: refreshed.AccessToken, RefreshToken: refreshed.RefreshToken, Expiry: refreshed.Expiry}); err != nil {
 		m.needsReauth = true
-		return "", errors.New("failed to persist refreshed token; account requires reauthorization")
+		return "", fmt.Errorf("failed to persist refreshed token; %w", ErrReauthorization)
 	}
 	return refreshed.AccessToken, nil
 }

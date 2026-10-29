@@ -1,13 +1,15 @@
 // Package runtime composes the per-account Olist pieces: configuration, OAuth
-// token management, rate-limited API clients, the mirror store and tracked
+// token management, rate-limited API clients, the relational replica and sync
 // sync jobs, plus the owner-protected connection handlers. It mounts no
 // listener and implements no MCP OAuth.
 package runtime
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
+	"log"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -20,9 +22,8 @@ import (
 	"github.com/su3h7am/olist-mcp/internal/olist"
 	"github.com/su3h7am/olist-mcp/internal/olistauth"
 	"github.com/su3h7am/olist-mcp/internal/ratelimit"
-	"github.com/su3h7am/olist-mcp/internal/scheduler"
-	"github.com/su3h7am/olist-mcp/internal/store"
-	"github.com/su3h7am/olist-mcp/internal/syncer"
+	"github.com/su3h7am/olist-mcp/internal/replica"
+	"github.com/su3h7am/olist-mcp/internal/replicasync"
 	"github.com/su3h7am/olist-mcp/internal/syncstate"
 	"github.com/su3h7am/olist-mcp/internal/tokenstore"
 	"golang.org/x/oauth2"
@@ -35,8 +36,6 @@ const (
 	// ARCHITECTURE.md. They are not verified against a live provider here.
 	defaultAuthURL  = "https://accounts.tiny.com.br/realms/tiny/protocol/openid-connect/auth"
 	defaultTokenURL = "https://accounts.tiny.com.br/realms/tiny/protocol/openid-connect/token"
-	// reservedPercent keeps about 20% of each account's reads for on-demand calls.
-	reservedPercent = 20
 	stateTTL        = 10 * time.Minute
 	stateCapacity   = 1000
 )
@@ -69,15 +68,19 @@ type account struct {
 	id       string
 	oauth    oauth2.Config
 	tokens   *olistauth.Manager
-	reader   *olist.LimitedReader
+	// limiter is the account's shared read budget: the background reader and
+	// the on-demand reader spend the same window, which Olist reports in its
+	// X-RateLimit headers.
+	limiter *ratelimit.Limiter
+	reader  *olist.LimitedReader
 	// onDemand is the agent-facing reader. It shares the account's limiter with
 	// reader, so it always has its reserved share of the budget.
 	onDemand *olist.LimitedReader
 }
 
-// Runtime holds the composed services. Close releases both databases.
+// Runtime holds the composed services. Close releases all three databases.
 type Runtime struct {
-	mirror   *store.Store
+	replica  *sql.DB
 	tokens   *tokenstore.Store
 	states   *oauthstate.Registry
 	admin    *admin.Handler
@@ -88,7 +91,7 @@ type Runtime struct {
 	events     *syncstate.Registry
 }
 
-// New opens the mirror and token databases under the configured data directory
+// New opens the replica and token databases under the configured data directory
 // and builds each configured account. It reads each client secret file once.
 // It does not contact Olist or the provider.
 func New(ctx context.Context, opts Options) (*Runtime, error) {
@@ -128,20 +131,20 @@ func New(ctx context.Context, opts Options) (*Runtime, error) {
 		readSecret = os.ReadFile
 	}
 
-	mirror, err := store.Open(ctx, filepath.Join(dataDir, "olist.db"))
-	if err != nil {
-		return nil, fmt.Errorf("open mirror: %w", err)
-	}
 	tokens, err := tokenstore.Open(filepath.Join(dataDir, "control.db"), opts.TokenKey)
 	if err != nil {
-		mirror.Close()
 		return nil, fmt.Errorf("open token store: %w", err)
+	}
+	replicaDB, err := replica.Open(ctx, filepath.Join(dataDir, "replica.db"))
+	if err != nil {
+		tokens.Close()
+		return nil, fmt.Errorf("open replica: %w", err)
 	}
 	events := opts.Events
 	if events == nil {
 		events = syncstate.New(nil, nil)
 	}
-	rt := &Runtime{mirror: mirror, tokens: tokens, accounts: map[string]*account{}, authOrigin: originOf(authURL), events: events}
+	rt := &Runtime{replica: replicaDB, tokens: tokens, accounts: map[string]*account{}, authOrigin: originOf(authURL), events: events}
 	if err := rt.build(ctx, opts, authURL, tokenURL, apiBase, readSecret); err != nil {
 		rt.Close()
 		return nil, err
@@ -187,7 +190,7 @@ func (rt *Runtime) build(ctx context.Context, opts Options, authURL, tokenURL, a
 		if err != nil {
 			return fmt.Errorf("account %s: %w", a.ID, err)
 		}
-		limiter, err := ratelimit.New(a.ReadsPerMinute, reservedPercent)
+		limiter, err := ratelimit.New(a.ReadsPerMinute, a.RateLimitPercentDay, a.RateLimitPercentNight, ratelimit.WithOnLimitLearned(limitLogger(a.ID)))
 		if err != nil {
 			return fmt.Errorf("account %s: %w", a.ID, err)
 		}
@@ -195,6 +198,11 @@ func (rt *Runtime) build(ctx context.Context, opts Options, authURL, tokenURL, a
 		if err != nil {
 			return fmt.Errorf("account %s: %w", a.ID, err)
 		}
+		// Every response, success or error, reports the account's quota for
+		// the shared window, including use by other apps on the account.
+		client.OnQuota(func(q olist.Quota) {
+			limiter.Observe(q.Limit, q.Remaining, q.ResetSeconds, q.At)
+		})
 		reader, err := olist.NewLimitedReader(client, limiter, false)
 		if err != nil {
 			return fmt.Errorf("account %s: %w", a.ID, err)
@@ -204,16 +212,27 @@ func (rt *Runtime) build(ctx context.Context, opts Options, authURL, tokenURL, a
 			return fmt.Errorf("account %s: %w", a.ID, err)
 		}
 		reader.OnThrottle(func(wait time.Duration) { rt.ev().BackgroundThrottled(a.ID, wait) })
-		if err := rt.mirror.PutAccount(ctx, a.ID, a.DisplayName); err != nil {
+		// The replica carries its own accounts stand-in (see replica.Open)
+		// so the composite foreign keys resolve during the backfill.
+		if _, err := rt.replica.ExecContext(ctx, `INSERT INTO accounts(id) VALUES(?) ON CONFLICT(id) DO NOTHING`, a.ID); err != nil {
 			return fmt.Errorf("account %s: %w", a.ID, err)
 		}
-		rt.accounts[a.ID] = &account{id: a.ID, oauth: oc, tokens: manager, reader: reader, onDemand: onDemand, syncSlot: make(chan struct{}, 1)}
+		rt.accounts[a.ID] = &account{id: a.ID, oauth: oc, tokens: manager, limiter: limiter, reader: reader, onDemand: onDemand, syncSlot: make(chan struct{}, 1)}
 		rt.order = append(rt.order, a.ID)
 	}
 	if len(rt.accounts) == 0 {
 		return errors.New("at least one account is required")
 	}
 	return nil
+}
+
+// limitLogger reports the quota Olist advertises for one account: one line
+// per learned limit, with only the numbers from X-RateLimit-Limit. It never
+// logs tokens or header contents beyond those numbers.
+func limitLogger(account string) func(int) {
+	return func(limit int) {
+		log.Printf("olist rate limit for account %s: %d requests per minute (from X-RateLimit-Limit)", account, limit)
+	}
 }
 
 // oauthConfig selects the OAuth configuration for a configured account.
@@ -277,60 +296,15 @@ func (rt *Runtime) Admin() *admin.Handler {
 	return rt.admin
 }
 
-// Mirror returns the mirror store, for read-only inspection by callers.
-func (rt *Runtime) Mirror() *store.Store {
-	return rt.mirror
+// Replica returns the relational replica database, for read-only inspection
+// by callers.
+func (rt *Runtime) Replica() *sql.DB {
+	return rt.replica
 }
 
-// Jobs returns the tracked sync jobs for one account, in dependency order:
-// products, then contacts, then orders. Each job records its coverage and
-// reports its pass to the event registry.
-func (rt *Runtime) Jobs(accountID string) ([]scheduler.Job, error) {
-	a, ok := rt.accounts[accountID]
-	if !ok {
-		return nil, fmt.Errorf("unknown account %q", accountID)
-	}
-	type spec struct {
-		resource, class string
-		list            func(context.Context, syncer.Reader, syncer.Writer, string, ...syncer.Option) (syncer.Progress, error)
-	}
-	specs := []spec{
-		{"produtos", "list", syncer.Products},
-		{"contatos", "list", syncer.Contacts},
-		{"pedidos", "list", syncer.Orders},
-	}
-	jobs := make([]scheduler.Job, 0, len(specs))
-	for _, s := range specs {
-		s := s
-		pass := func(ctx context.Context, since time.Time, resume bool) error {
-			kind := syncstate.KindFull
-			switch {
-			case resume:
-				kind = syncstate.KindResume
-			case !since.IsZero():
-				kind = syncstate.KindDelta
-			}
-			events := rt.ev()
-			events.PassStarted(accountID, s.resource, kind, since)
-			opts := passOptions(since, resume)
-			opts = append(opts, syncer.WithProgress(func(p syncer.Progress) {
-				events.PassProgress(accountID, s.resource, syncstate.Progress{Pages: p.Pages, Records: p.Records, Skipped: p.Skipped, Total: p.Total})
-			}))
-			final, err := s.list(ctx, a.reader, rt.mirror, a.id, opts...)
-			events.PassFinished(accountID, s.resource, syncstate.Progress{Pages: final.Pages, Records: final.Records, Skipped: final.Skipped, Total: final.Total}, err)
-			return err
-		}
-		job, err := scheduler.TrackedJob(a.id, s.resource, s.class, rt.mirror, scheduler.FullEvery, pass)
-		if err != nil {
-			return nil, err
-		}
-		jobs = append(jobs, job)
-	}
-	return jobs, nil
-}
-
-// SyncOnce runs one account's jobs in order and returns the joined errors. A
-// failed job does not stop the others. Unknown accounts are refused.
+// SyncOnce runs one account's replica backfill in stage order and returns
+// the joined errors. A failed endpoint does not stop the others. Unknown
+// accounts are refused.
 //
 // Sync is background work. It takes the account's sync slot and the
 // background share of the read budget only; it never takes the agent's share.
@@ -345,48 +319,57 @@ func (rt *Runtime) SyncOnce(ctx context.Context, accountID string) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	jobs, err := rt.Jobs(accountID)
+	engine, err := replicasync.NewEngine(rt.replica, accountID, a.reader, time.Now)
 	if err != nil {
 		return err
 	}
-	names := make([]string, 0, len(jobs))
-	for _, j := range jobs {
-		names = append(names, j.Name)
+	// engine.Run sorts its input by stage, then top-level before children,
+	// then name, so this concatenation is already in run order. Runtime
+	// drives one endpoint at a time instead of a single engine.Run call so
+	// every pass has PassStarted and PassFinished events with its endpoint
+	// name; the engine cannot report per-endpoint progress on its own.
+	var endpoints []replicasync.Endpoint
+	endpoints = append(endpoints, replicasync.Stage0Endpoints()...)
+	endpoints = append(endpoints, replicasync.Stage1Endpoints()...)
+	endpoints = append(endpoints, replicasync.Stage2Endpoints()...)
+	endpoints = append(endpoints, replicasync.ChildrenEndpoints()...)
+	names := make([]string, 0, len(endpoints))
+	for _, endpoint := range endpoints {
+		names = append(names, endpoint.Name)
 	}
 	rt.ev().CycleStarted(accountID, names)
 	var errs []error
-	for _, j := range jobs {
+	for _, endpoint := range endpoints {
 		if err := ctx.Err(); err != nil {
 			errs = append(errs, err)
 			break
 		}
-		if err := j.Run(ctx); err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", j.Name, err))
+		rt.ev().PassStarted(accountID, endpoint.Name, syncstate.KindFull, time.Time{})
+		err := engine.RunEndpoint(ctx, endpoint)
+		rt.ev().PassFinished(accountID, endpoint.Name, syncstate.Progress{}, err)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", endpoint.Name, err))
+			// Without authorization every later request fails the same way, so the
+			// cycle stops here instead of waiting out each endpoint in turn.
+			if errors.Is(err, olistauth.ErrReauthorization) {
+				break
+			}
 		}
 	}
 	rt.ev().CycleFinished(accountID)
 	return errors.Join(errs...)
 }
 
-// Close releases both databases.
+// Close releases all three databases.
 func (rt *Runtime) Close() error {
 	var errs []error
 	if rt.tokens != nil {
 		errs = append(errs, rt.tokens.Close())
 	}
-	if rt.mirror != nil {
-		errs = append(errs, rt.mirror.Close())
+	if rt.replica != nil {
+		errs = append(errs, rt.replica.Close())
 	}
 	return errors.Join(errs...)
-}
-
-// passOptions turns a scheduled pass into syncer options.
-func passOptions(since time.Time, resume bool) []syncer.Option {
-	opts := []syncer.Option{syncer.WithSince(since)}
-	if resume {
-		opts = append(opts, syncer.WithResume())
-	}
-	return opts
 }
 
 // discardEvents serves runtimes built without a registry, such as in tests.

@@ -4,22 +4,25 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/su3h7am/olist-mcp/internal/config"
+	"github.com/su3h7am/olist-mcp/internal/olistauth"
 	"github.com/su3h7am/olist-mcp/internal/owner"
-	"github.com/su3h7am/olist-mcp/internal/store"
 	"golang.org/x/crypto/argon2"
 )
 
@@ -103,6 +106,7 @@ type fakeOlist struct {
 	reqs   []olistReq
 	owners map[string]string // access token -> account label
 	counts map[string]int    // account label -> number of products, contacts and orders
+	quota  bool              // when set, responses carry X-RateLimit headers
 }
 
 func newFakeOlist(t *testing.T, counts map[string]int) *fakeOlist {
@@ -111,41 +115,131 @@ func newFakeOlist(t *testing.T, counts map[string]int) *fakeOlist {
 		owners: map[string]string{"tok-a-1": "a", "tok-b-1": "b"},
 		counts: counts,
 	}
-	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		token := strings.TrimPrefix(request.Header.Get("Authorization"), "Bearer ")
 		f.mu.Lock()
-		f.reqs = append(f.reqs, olistReq{path: r.URL.Path, token: token})
+		f.reqs = append(f.reqs, olistReq{path: request.URL.Path, token: token})
 		label, ok := f.owners[token]
 		n := f.counts[label]
+		served := len(f.reqs)
+		quota := f.quota
 		f.mu.Unlock()
 		if !ok {
 			http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		rest := strings.TrimPrefix(r.URL.Path, "/public-api/v3/")
-		resource, id, isDetail := strings.Cut(rest, "/")
-		if isDetail {
-			fmt.Fprintf(w, `{"id":%s,"resource":%q,"tag":%q}`, id, resource, label)
-			return
+		if quota {
+			remaining := 60 - served
+			if remaining < 0 {
+				remaining = 0
+			}
+			w.Header().Set("X-RateLimit-Limit", "60")
+			w.Header().Set("X-RateLimit-Remaining", strconv.Itoa(remaining))
+			w.Header().Set("X-RateLimit-Reset", "60")
 		}
-		offset := 0
-		fmt.Sscanf(r.URL.Query().Get("offset"), "%d", &offset)
-		var items []string
-		for i := offset + 1; i <= n && i <= offset+100; i++ {
-			items = append(items, fmt.Sprintf(`{"id":%d}`, i))
-		}
-		fmt.Fprintf(w, `{"itens":[%s],"paginacao":{"limit":100,"offset":%d,"total":%d}}`,
-			strings.Join(items, ","), offset, n)
+		rest := strings.TrimPrefix(request.URL.Path, "/public-api/v3/")
+		f.serveReplica(w, request, rest, label, n)
 	}))
 	t.Cleanup(f.srv.Close)
 	return f
+}
+
+// replicaBareLists serve a bare JSON array instead of an itens envelope.
+var replicaBareLists = map[string]bool{
+	"crm/estagios":       true,
+	"depositos":          true,
+	"orcamentos/modelos": true,
+}
+
+// replicaSingles serve one JSON object instead of a list.
+var replicaSingles = map[string]bool{
+	"categorias/todas": true,
+	"info":             true,
+}
+
+// serveReplica answers with the body shape each replica endpoint reads: an
+// itens envelope for lists, a bare array for the two array lists, one
+// object for the two singles and details, and empty pages for child paths.
+// Only the produtos list carries items, which keeps backfill tests fast;
+// every other list is empty but well-formed.
+func (f *fakeOlist) serveReplica(w http.ResponseWriter, request *http.Request, rest, label string, n int) {
+	switch {
+	case replicaSingles[rest]:
+		fmt.Fprintf(w, `{"id":1,"descricao":%q}`, "single-"+label)
+		return
+	case replicaBareLists[rest]:
+		fmt.Fprint(w, `[]`)
+		return
+	case isReplicaChild(rest):
+		if strings.Contains(rest, "/recebimentos") || strings.Contains(rest, "/marcadores") {
+			fmt.Fprint(w, `[]`)
+			return
+		}
+		fmt.Fprint(w, `{"itens":[],"paginacao":{"limit":100,"offset":0,"total":0}}`)
+		return
+	}
+	if id, ok := replicaDetailID(rest); ok {
+		fmt.Fprintf(w, `{"id":%s,"descricao":%q}`, id, "detail-"+label+"-"+id)
+		return
+	}
+	var items []string
+	if rest == "produtos" {
+		offset := 0
+		fmt.Sscanf(request.URL.Query().Get("offset"), "%d", &offset)
+		for i := offset + 1; i <= n && i <= offset+100; i++ {
+			items = append(items, fmt.Sprintf(`{"id":%d,"descricao":%q}`, i, fmt.Sprintf("product-%s-%d", label, i)))
+		}
+		fmt.Fprintf(w, `{"itens":[%s],"paginacao":{"limit":100,"offset":%d,"total":%d}}`,
+			strings.Join(items, ","), offset, n)
+		return
+	}
+	fmt.Fprint(w, `{"itens":[],"paginacao":{"limit":100,"offset":0,"total":0}}`)
+}
+
+// isReplicaChild reports the per-parent paths the engine derives from its
+// child templates.
+func isReplicaChild(rest string) bool {
+	for _, marker := range []string{"/custos", "/logs-movimentacao", "/logs-alteracao", "/recebimentos", "/marcadores", "/acoes", "/anotacoes"} {
+		if strings.Contains(rest, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// replicaDetailID splits the trailing numeric id off a detail path.
+func replicaDetailID(rest string) (string, bool) {
+	_, id, ok := strings.Cut(rest, "/")
+	if !ok || isReplicaChild(rest) {
+		return "", false
+	}
+	// Child paths carry extra segments; only one-level details land here.
+	if strings.Contains(id, "/") {
+		return "", false
+	}
+	for _, digit := range id {
+		if digit < '0' || digit > '9' {
+			return "", false
+		}
+	}
+	if id == "" {
+		return "", false
+	}
+	return id, true
 }
 
 func (f *fakeOlist) requests() []olistReq {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]olistReq(nil), f.reqs...)
+}
+
+// setQuota makes the fake report X-RateLimit headers like Olist does.
+func (f *fakeOlist) setQuota(on bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.quota = on
 }
 
 // ownerHash builds an argon2id hash of ownerPassword with the minimum allowed costs.
@@ -260,13 +354,15 @@ func connect(t *testing.T, rt *Runtime, account, code string) {
 	}
 }
 
-func count(t *testing.T, rt *Runtime, account, resource string) int {
+// replicaCount counts the rows one account holds in a replica table.
+func replicaCount(t *testing.T, rt *Runtime, account, table string) int {
 	t.Helper()
-	recs, err := rt.Mirror().List(context.Background(), account, resource, 1000, 0)
-	if err != nil {
+	var total int
+	query := "SELECT COUNT(*) FROM " + table + " WHERE account_id = ?"
+	if err := rt.Replica().QueryRowContext(context.Background(), query, account).Scan(&total); err != nil {
 		t.Fatal(err)
 	}
-	return len(recs)
+	return total
 }
 
 func TestNewRejectsInvalidOptions(t *testing.T) {
@@ -346,7 +442,7 @@ func TestAccountSelectionRefusesUnknownAccounts(t *testing.T) {
 	if got := callback(f.rt, state, "code-b"); got.Code != http.StatusOK {
 		t.Fatalf("callback returned %d", got.Code)
 	}
-	if count(t, f.rt, "acc-a", "produtos") != 0 {
+	if replicaCount(t, f.rt, "acc-a", "products") != 0 {
 		t.Fatal("callback for acc-b touched acc-a")
 	}
 }
@@ -420,7 +516,7 @@ func TestRealOwnerEnforcesCSRFOnStart(t *testing.T) {
 	}
 }
 
-func TestTokenExchangePersistsAndSyncUsesIt(t *testing.T) {
+func TestTokenExchangePersistsToken(t *testing.T) {
 	f := setup(t, acceptOwner, 60)
 	connect(t, f.rt, "acc-a", "code-a")
 
@@ -444,11 +540,84 @@ func TestTokenExchangePersistsAndSyncUsesIt(t *testing.T) {
 		t.Fatalf("provider saw clients %v, want [client-a]", got)
 	}
 
+	if !f.rt.Connected(context.Background(), "acc-a") {
+		t.Fatal("acc-a does not read as connected after the exchange")
+	}
+	if f.rt.Connected(context.Background(), "acc-b") {
+		t.Fatal("acc-b reads as connected although it never exchanged")
+	}
+}
+
+func TestQuotaHeadersTeachLimiterAndLog(t *testing.T) {
+	// Olist reports the shared quota in every response. The runtime feeds the
+	// report to the account's limiter and logs the learned limit once.
+	f := setup(t, acceptOwner, 60)
+	connect(t, f.rt, "acc-a", "code-a")
+	f.olist.setQuota(true)
+
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+
+	reader, ok := f.rt.OnDemandReader("acc-a")
+	if !ok {
+		t.Fatal("the account has no agent-facing reader")
+	}
+	if _, err := reader.Get(context.Background(), "/produtos/1", nil); err != nil {
+		t.Fatalf("on-demand read: %v", err)
+	}
+	if got := f.rt.accounts["acc-a"].limiter.Limit(); got != 60 {
+		t.Fatalf("learned limit = %d, want 60 from X-RateLimit-Limit", got)
+	}
+	want := "olist rate limit for account acc-a: 60 requests per minute (from X-RateLimit-Limit)"
+	if !strings.Contains(buf.String(), want) {
+		t.Fatalf("log = %q, want line %q", buf.String(), want)
+	}
+	// A repeat report of the same limit is not news: no second line.
+	buf.Reset()
+	if _, err := reader.Get(context.Background(), "/produtos/2", nil); err != nil {
+		t.Fatalf("second on-demand read: %v", err)
+	}
+	if buf.Len() != 0 {
+		t.Fatalf("repeat quota report logged %q, want silence", buf.String())
+	}
+}
+
+func TestSyncOnceWritesReplicaProductsAndIsolatesAccounts(t *testing.T) {
+	// A high fallback keeps the background pacing at its one-second floor
+	// so the backfill finishes quickly.
+	f := setup(t, acceptOwner, 6000)
+	connect(t, f.rt, "acc-a", "code-a")
+	connect(t, f.rt, "acc-b", "code-b")
+
 	if err := f.rt.SyncOnce(context.Background(), "acc-a"); err != nil {
 		t.Fatalf("sync: %v", err)
 	}
-	if got := count(t, f.rt, "acc-a", "produtos"); got != 3 {
-		t.Fatalf("produtos stored = %d, want 3", got)
+
+	if got := replicaCount(t, f.rt, "acc-a", "products"); got != 3 {
+		t.Fatalf("acc-a products = %d, want 3", got)
+	}
+	if got := replicaCount(t, f.rt, "acc-b", "products"); got != 0 {
+		t.Fatalf("acc-b products = %d, want 0 when only acc-a synced", got)
+	}
+	// Each stored product carries acc-a's label, and every request used
+	// acc-a's token only.
+	rows, err := f.rt.Replica().QueryContext(context.Background(), "SELECT descricao FROM products WHERE account_id = 'acc-a'")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var descricao sql.NullString
+		if err := rows.Scan(&descricao); err != nil {
+			t.Fatal(err)
+		}
+		if !descricao.Valid || !strings.Contains(descricao.String, "detail-a-") {
+			t.Fatalf("acc-a stored a product from another account: %q", descricao.String)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
 	}
 	for _, req := range f.olist.requests() {
 		if req.token != "tok-a-1" {
@@ -457,128 +626,49 @@ func TestTokenExchangePersistsAndSyncUsesIt(t *testing.T) {
 	}
 }
 
-func TestRateLimitedSyncStopsAtBudget(t *testing.T) {
-	// With 3 reads per minute, 20% is reserved for on-demand reads, so the
-	// background budget is 2: one product list call and one detail call. The
-	// third read must wait for a minute, so the context deadline ends the sync.
-	f := setup(t, acceptOwner, 3)
-	connect(t, f.rt, "acc-a", "code-a")
-	before := len(f.olist.requests())
-
-	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
-	defer cancel()
-	err := f.rt.SyncOnce(ctx, "acc-a")
-	if err == nil {
-		t.Fatal("sync finished with a budget of 2 background reads")
-	}
-	sent := len(f.olist.requests()) - before
-	if sent != 2 {
-		t.Fatalf("Olist received %d requests, want exactly 2 from the background budget", sent)
-	}
-	if got := count(t, f.rt, "acc-a", "produtos"); got != 1 {
-		t.Fatalf("produtos stored = %d, want 1 before the budget ran out", got)
-	}
-	// The tracked job records the aborted run as an error, not complete.
-	cov, err := f.rt.Mirror().GetCoverage(context.Background(), "acc-a", "produtos")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cov.Status != store.StatusError || !cov.LastSuccessAt.IsZero() {
-		t.Fatalf("coverage after aborted sync = %+v; want error with no success time", cov)
-	}
-}
-
-func TestAccountsAreIsolated(t *testing.T) {
-	f := setup(t, acceptOwner, 60)
-	connect(t, f.rt, "acc-a", "code-a")
-	connect(t, f.rt, "acc-b", "code-b")
-
-	ctx := context.Background()
-	if err := f.rt.SyncOnce(ctx, "acc-a"); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.rt.SyncOnce(ctx, "acc-b"); err != nil {
-		t.Fatal(err)
-	}
-
-	if got := count(t, f.rt, "acc-a", "produtos"); got != 3 {
-		t.Fatalf("acc-a produtos = %d, want 3", got)
-	}
-	if got := count(t, f.rt, "acc-b", "produtos"); got != 2 {
-		t.Fatalf("acc-b produtos = %d, want 2", got)
-	}
-	// Each account's stored payloads carry only its own label.
-	for _, pair := range []struct{ account, label string }{{"acc-a", "a"}, {"acc-b", "b"}} {
-		recs, err := f.rt.Mirror().List(ctx, pair.account, "produtos", 1000, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, rec := range recs {
-			if !strings.Contains(string(rec.Payload), fmt.Sprintf(`"tag":%q`, pair.label)) {
-				t.Fatalf("%s stored a record from another account: %s", pair.account, rec.Payload)
-			}
-		}
-	}
-	// Each account's requests used only its own token.
-	for _, req := range f.olist.requests() {
-		switch req.token {
-		case "tok-a-1", "tok-b-1":
-		default:
-			t.Fatalf("request with unexpected token %q", req.token)
-		}
-	}
-	// Coverage is tracked per account.
-	for _, account := range []string{"acc-a", "acc-b"} {
-		cov, err := f.rt.Mirror().GetCoverage(ctx, account, "pedidos")
-		if err != nil || cov.Status != store.StatusComplete {
-			t.Fatalf("%s pedidos coverage = %+v, %v", account, cov, err)
-		}
-	}
-}
-
 func TestSyncWithoutConnectionFailsClosed(t *testing.T) {
-	f := setup(t, acceptOwner, 60)
+	f := setup(t, acceptOwner, 6000)
 	err := f.rt.SyncOnce(context.Background(), "acc-a")
 	if err == nil {
 		t.Fatal("sync succeeded for an account that never connected")
 	}
-	if len(f.olist.requests()) != 0 {
-		t.Fatalf("unconnected account reached Olist: %d requests", len(f.olist.requests()))
+	if got := replicaCount(t, f.rt, "acc-a", "products"); got != 0 {
+		t.Fatalf("products stored = %d, want 0 for an unconnected account", got)
 	}
-	cov, err := f.rt.Mirror().GetCoverage(context.Background(), "acc-a", "produtos")
-	if err != nil || cov.Status != store.StatusError {
-		t.Fatalf("coverage for unconnected account = %+v, %v", cov, err)
+	if !errors.Is(err, olistauth.ErrReauthorization) {
+		t.Fatalf("sync error = %v, want the reauthorization error", err)
+	}
+	// The cycle stops at the first authorization failure: one endpoint is attempted.
+	var attempted int
+	if scanErr := f.rt.Replica().QueryRowContext(context.Background(), "SELECT COUNT(*) FROM sync_progress WHERE account_id = ? AND state = 'error'", "acc-a").Scan(&attempted); scanErr != nil {
+		t.Fatal(scanErr)
+	}
+	if attempted != 1 {
+		t.Fatalf("endpoints failed = %d, want 1 (the cycle must stop at the first authorization failure)", attempted)
 	}
 }
 
-func TestJobsCoverEveryResourceAndRejectUnknownAccount(t *testing.T) {
-	f := setup(t, acceptOwner, 60)
+func TestSyncOnceWritesNothingWhenCancelled(t *testing.T) {
+	f := setup(t, acceptOwner, 6000)
 	connect(t, f.rt, "acc-a", "code-a")
-	jobs, err := f.rt.Jobs("acc-a")
-	if err != nil {
-		t.Fatal(err)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := f.rt.SyncOnce(ctx, "acc-a")
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected cancellation, got %v", err)
 	}
-	var names []string
-	for _, j := range jobs {
-		names = append(names, j.Name)
+	if got := replicaCount(t, f.rt, "acc-a", "products"); got != 0 {
+		t.Fatalf("products stored = %d, want 0 after a cancelled sync", got)
 	}
-	if strings.Join(names, ",") != "produtos,contatos,pedidos" {
-		t.Fatalf("job order = %v", names)
+	if len(f.olist.requests()) != 0 {
+		t.Fatalf("cancelled sync reached Olist: %d requests", len(f.olist.requests()))
 	}
-	if _, err := f.rt.Jobs("missing"); err == nil {
-		t.Fatal("jobs returned for an unknown account")
-	}
+}
+
+func TestSyncOnceRejectsUnknownAccount(t *testing.T) {
+	f := setup(t, acceptOwner, 6000)
 	if err := f.rt.SyncOnce(context.Background(), "missing"); err == nil {
 		t.Fatal("sync ran for an unknown account")
-	}
-	if err := f.rt.SyncOnce(context.Background(), "acc-a"); err != nil {
-		t.Fatal(err)
-	}
-	for _, resource := range []string{"produtos", "contatos", "pedidos"} {
-		cov, err := f.rt.Mirror().GetCoverage(context.Background(), "acc-a", resource)
-		if err != nil || cov.Status != store.StatusComplete || cov.LastSuccessAt.IsZero() {
-			t.Fatalf("%s coverage = %+v, %v", resource, cov, err)
-		}
 	}
 }
 
@@ -605,10 +695,13 @@ func TestCloseReleasesDatabases(t *testing.T) {
 		t.Fatal("token store still usable after Close")
 	}
 	// Both database files exist under the data directory, with private modes for the token store.
-	for _, name := range []string{"olist.db", "control.db"} {
+	for _, name := range []string{"control.db", "replica.db"} {
 		if _, err := os.Stat(filepath.Join(f.dir, name)); err != nil {
 			t.Fatalf("%s missing: %v", name, err)
 		}
+	}
+	if err := f.rt.Replica().QueryRowContext(context.Background(), "SELECT COUNT(*) FROM products").Scan(new(int)); err == nil {
+		t.Fatal("replica still usable after Close")
 	}
 	info, err := os.Stat(filepath.Join(f.dir, "control.db"))
 	if err != nil || info.Mode().Perm() != 0o600 {
