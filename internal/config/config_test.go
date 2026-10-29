@@ -6,14 +6,37 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
+// testOwnerHash builds a valid argon2id PHC string once per test binary. Hashing
+// is deliberately expensive, so the fixture shares one result.
+func testOwnerHash() string {
+	hashOnce.Do(func() {
+		_, hash, err := GenerateOwnerSecret()
+		if err != nil {
+			panic(err)
+		}
+		hashValue = hash
+	})
+	return hashValue
+}
+
+var (
+	hashOnce  sync.Once
+	hashValue string
+)
+
 func validConfig() Config {
+	hash := testOwnerHash()
 	return Config{
-		Listen:    "127.0.0.1:8080",
-		PublicURL: "https://olist.example.com",
-		DataDir:   "/var/lib/olist-mcp",
+		Listen:              "127.0.0.1:8080",
+		PublicURL:           "https://olist.example.com",
+		DataDir:             "/var/lib/olist-mcp",
+		OwnerPasswordHash:   hash,
+		TokenKeyFile:        "/run/secrets/token-key",
+		SyncIntervalMinutes: 15,
 		Accounts: []Account{
 			{ID: "primary", DisplayName: "Primary", ClientID: "cid-1", ClientSecretFile: "/run/secrets/primary", ReadsPerMinute: 140},
 			{ID: "retail_2", DisplayName: "Retail 2", ClientID: "cid-2", ClientSecretFile: "/run/secrets/retail_2", ReadsPerMinute: 30},

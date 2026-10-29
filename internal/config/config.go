@@ -22,10 +22,32 @@ import (
 // Config is the top-level server configuration. Every field is required;
 // nothing defaults to a listening or exposed state.
 type Config struct {
-	Listen    string    `json:"listen"`
-	PublicURL string    `json:"public_url"`
-	DataDir   string    `json:"data_dir"`
-	Accounts  []Account `json:"accounts"`
+	// Listen is the address the HTTP server binds.
+	Listen string `json:"listen"`
+	// PublicURL is the canonical https origin clients reach. The OAuth issuer,
+	// the token audience and the Olist redirect URI all derive from it, so it
+	// must not contain a path, query or fragment.
+	PublicURL string `json:"public_url"`
+	// DataDir holds the mirror and control databases. It must be absolute.
+	DataDir string `json:"data_dir"`
+	// OwnerPasswordHash is the argon2id PHC string for the single administrator.
+	// Generate one with GenerateOwnerSecret; never store the password here.
+	OwnerPasswordHash string `json:"owner_password_hash"`
+	// TokenKeyFile holds the 32-byte key that encrypts stored Olist tokens. It
+	// must live outside the data directory, so a database copy is useless alone.
+	TokenKeyFile string `json:"token_key_file"`
+	// SyncIntervalMinutes is how often each account's mirror is refreshed.
+	SyncIntervalMinutes int `json:"sync_interval_minutes"`
+	// TrustProxyHeaders makes the server read the client address from
+	// X-Forwarded-For. Enable it only behind a proxy listed in TrustedProxyCIDR.
+	TrustProxyHeaders bool `json:"trust_proxy_headers"`
+	// TrustedProxyCIDR is the network the proxy connects from, for example
+	// 10.0.0.0/8. Required when TrustProxyHeaders is set and refused otherwise.
+	TrustedProxyCIDR string `json:"trusted_proxy_cidr"`
+	// AllowPublicListen permits a listen address that is not loopback. Off by
+	// default so a misconfiguration cannot expose the server directly.
+	AllowPublicListen bool      `json:"allow_public_listen"`
+	Accounts          []Account `json:"accounts"`
 }
 
 // Account describes one Olist account, an independent tenant.
@@ -71,12 +93,23 @@ func Parse(data []byte) (*Config, error) {
 
 // Validate checks every field and returns all problems joined together.
 func (c *Config) Validate() error {
+	errs := append(c.ValidateMirror(), c.validateDaemon()...)
+	return errors.Join(errs...)
+}
+
+// ValidateMirror checks only what the mirror needs: where to listen, the public
+// origin, the data directory and the accounts. The daemon validates the rest of
+// the configuration before it builds a runtime, so a caller that only mirrors
+// data is not forced to supply owner credentials.
+func (c *Config) ValidateMirror() []error {
 	var errs []error
 
 	if c.Listen == "" {
 		errs = append(errs, errors.New("listen: required"))
-	} else if _, _, err := net.SplitHostPort(c.Listen); err != nil {
+	} else if host, _, err := net.SplitHostPort(c.Listen); err != nil {
 		errs = append(errs, fmt.Errorf("listen: must be host:port: %v", err))
+	} else if !c.AllowPublicListen && !isLoopbackHost(host) {
+		errs = append(errs, errors.New("listen: must be a loopback address unless allow_public_listen is set"))
 	}
 
 	errs = append(errs, validatePublicURL(c.PublicURL)...)
@@ -105,7 +138,29 @@ func (c *Config) Validate() error {
 		}
 	}
 
-	return errors.Join(errs...)
+	return errs
+}
+
+// validateDaemon checks the fields only the long-running server needs: the owner
+// password, the token key, the proxy trust and the sync cadence.
+func (c *Config) validateDaemon() []error {
+	var errs []error
+	errs = append(errs, validateOwnerHash(c.OwnerPasswordHash)...)
+	errs = append(errs, validateProxy(c.TrustProxyHeaders, c.TrustedProxyCIDR)...)
+
+	if strings.TrimSpace(c.TokenKeyFile) == "" {
+		errs = append(errs, errors.New("token_key_file: required"))
+	} else if !filepath.IsAbs(c.TokenKeyFile) {
+		errs = append(errs, errors.New("token_key_file: must be an absolute path"))
+	} else if info, err := os.Stat(c.TokenKeyFile); err == nil && info.Mode().Perm()&0o077 != 0 {
+		errs = append(errs, errors.New("token_key_file: must not be readable by group or other users"))
+	}
+	if c.SyncIntervalMinutes <= 0 {
+		errs = append(errs, errors.New("sync_interval_minutes: must be positive"))
+	} else if c.SyncIntervalMinutes > 24*60 {
+		errs = append(errs, errors.New("sync_interval_minutes: must be at most 1440"))
+	}
+	return errs
 }
 
 func validatePublicURL(raw string) []error {
@@ -117,8 +172,11 @@ func validatePublicURL(raw string) []error {
 		return []error{fmt.Errorf("public_url: invalid URL: %v", err)}
 	}
 	var errs []error
-	if u.Scheme != "https" {
-		errs = append(errs, errors.New("public_url: scheme must be https"))
+	// https is required for a public host, but a loopback origin may use http: the
+	// browser and the daemon then both live on this machine, and Olist accepts a
+	// same-machine redirect URI. This is the documented local trial setup.
+	if u.Scheme != "https" && !(u.Scheme == "http" && isLoopbackHost(u.Hostname())) {
+		errs = append(errs, errors.New("public_url: scheme must be https, or http on a loopback host"))
 	}
 	if u.Host == "" || u.Hostname() == "" {
 		errs = append(errs, errors.New("public_url: host is required"))
@@ -128,6 +186,9 @@ func validatePublicURL(raw string) []error {
 	}
 	if u.RawQuery != "" || u.Fragment != "" {
 		errs = append(errs, errors.New("public_url: must not contain a query or fragment"))
+	}
+	if u.Path != "" && u.Path != "/" {
+		errs = append(errs, errors.New("public_url: must be an origin without a path; the OAuth issuer and redirect URI derive from it"))
 	}
 	return errs
 }
