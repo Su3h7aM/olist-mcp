@@ -41,7 +41,11 @@ func (m *Manager) AccessToken(ctx context.Context) (string, error) {
 	}
 	saved, err := m.store.Get(ctx, m.account)
 	if err != nil {
-		return "", err
+		// An account that was never connected has no stored token, which is the
+		// same state as a revoked one: the owner has to approve it again. The
+		// store error is not passed on, so a sync log line names the action the
+		// operator must take rather than a database message.
+		return "", errors.New("account requires reauthorization")
 	}
 	if saved.AccessToken != "" && saved.Expiry.After(time.Now().Add(time.Minute)) {
 		return saved.AccessToken, nil
