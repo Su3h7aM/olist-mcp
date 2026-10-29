@@ -23,6 +23,7 @@ import (
 	"github.com/su3h7am/olist-mcp/internal/scheduler"
 	"github.com/su3h7am/olist-mcp/internal/store"
 	"github.com/su3h7am/olist-mcp/internal/syncer"
+	"github.com/su3h7am/olist-mcp/internal/syncstate"
 	"github.com/su3h7am/olist-mcp/internal/tokenstore"
 	"golang.org/x/oauth2"
 )
@@ -58,6 +59,9 @@ type Options struct {
 	APIBaseURL string
 	// ReadSecret loads a client secret file. Default os.ReadFile.
 	ReadSecret func(path string) ([]byte, error)
+	// Events receives what sync and agent reads are doing. Nil gets a registry
+	// that discards its log lines, which keeps tests quiet.
+	Events *syncstate.Registry
 }
 
 type account struct {
@@ -66,6 +70,9 @@ type account struct {
 	oauth    oauth2.Config
 	tokens   *olistauth.Manager
 	reader   *olist.LimitedReader
+	// onDemand is the agent-facing reader. It shares the account's limiter with
+	// reader, so it always has its reserved share of the budget.
+	onDemand *olist.LimitedReader
 }
 
 // Runtime holds the composed services. Close releases both databases.
@@ -78,6 +85,7 @@ type Runtime struct {
 	order    []string
 	// authOrigin is the origin of the provider's authorization endpoint.
 	authOrigin string
+	events     *syncstate.Registry
 }
 
 // New opens the mirror and token databases under the configured data directory
@@ -129,7 +137,11 @@ func New(ctx context.Context, opts Options) (*Runtime, error) {
 		mirror.Close()
 		return nil, fmt.Errorf("open token store: %w", err)
 	}
-	rt := &Runtime{mirror: mirror, tokens: tokens, accounts: map[string]*account{}, authOrigin: originOf(authURL)}
+	events := opts.Events
+	if events == nil {
+		events = syncstate.New(nil, nil)
+	}
+	rt := &Runtime{mirror: mirror, tokens: tokens, accounts: map[string]*account{}, authOrigin: originOf(authURL), events: events}
 	if err := rt.build(ctx, opts, authURL, tokenURL, apiBase, readSecret); err != nil {
 		rt.Close()
 		return nil, err
@@ -187,10 +199,15 @@ func (rt *Runtime) build(ctx context.Context, opts Options, authURL, tokenURL, a
 		if err != nil {
 			return fmt.Errorf("account %s: %w", a.ID, err)
 		}
+		onDemand, err := olist.NewLimitedReader(client, limiter, true)
+		if err != nil {
+			return fmt.Errorf("account %s: %w", a.ID, err)
+		}
+		reader.OnThrottle(func(wait time.Duration) { rt.ev().BackgroundThrottled(a.ID, wait) })
 		if err := rt.mirror.PutAccount(ctx, a.ID, a.DisplayName); err != nil {
 			return fmt.Errorf("account %s: %w", a.ID, err)
 		}
-		rt.accounts[a.ID] = &account{id: a.ID, oauth: oc, tokens: manager, reader: reader, syncSlot: make(chan struct{}, 1)}
+		rt.accounts[a.ID] = &account{id: a.ID, oauth: oc, tokens: manager, reader: reader, onDemand: onDemand, syncSlot: make(chan struct{}, 1)}
 		rt.order = append(rt.order, a.ID)
 	}
 	if len(rt.accounts) == 0 {
@@ -266,7 +283,8 @@ func (rt *Runtime) Mirror() *store.Store {
 }
 
 // Jobs returns the tracked sync jobs for one account, in dependency order:
-// products, then contacts, then orders. Each job records its coverage.
+// products, then contacts, then orders. Each job records its coverage and
+// reports its pass to the event registry.
 func (rt *Runtime) Jobs(accountID string) ([]scheduler.Job, error) {
 	a, ok := rt.accounts[accountID]
 	if !ok {
@@ -274,25 +292,35 @@ func (rt *Runtime) Jobs(accountID string) ([]scheduler.Job, error) {
 	}
 	type spec struct {
 		resource, class string
-		run             scheduler.Pass
+		list            func(context.Context, syncer.Reader, syncer.Writer, string, ...syncer.Option) (syncer.Progress, error)
 	}
 	specs := []spec{
-		{"produtos", "list", func(ctx context.Context, since time.Time, resume bool) error {
-			_, err := syncer.Products(ctx, a.reader, rt.mirror, a.id, passOptions(since, resume)...)
-			return err
-		}},
-		{"contatos", "list", func(ctx context.Context, since time.Time, resume bool) error {
-			_, err := syncer.Contacts(ctx, a.reader, rt.mirror, a.id, passOptions(since, resume)...)
-			return err
-		}},
-		{"pedidos", "list", func(ctx context.Context, since time.Time, resume bool) error {
-			_, err := syncer.Orders(ctx, a.reader, rt.mirror, a.id, passOptions(since, resume)...)
-			return err
-		}},
+		{"produtos", "list", syncer.Products},
+		{"contatos", "list", syncer.Contacts},
+		{"pedidos", "list", syncer.Orders},
 	}
 	jobs := make([]scheduler.Job, 0, len(specs))
 	for _, s := range specs {
-		job, err := scheduler.TrackedJob(a.id, s.resource, s.class, rt.mirror, scheduler.FullEvery, s.run)
+		s := s
+		pass := func(ctx context.Context, since time.Time, resume bool) error {
+			kind := syncstate.KindFull
+			switch {
+			case resume:
+				kind = syncstate.KindResume
+			case !since.IsZero():
+				kind = syncstate.KindDelta
+			}
+			events := rt.ev()
+			events.PassStarted(accountID, s.resource, kind, since)
+			opts := passOptions(since, resume)
+			opts = append(opts, syncer.WithProgress(func(p syncer.Progress) {
+				events.PassProgress(accountID, s.resource, syncstate.Progress{Pages: p.Pages, Records: p.Records, Skipped: p.Skipped, Total: p.Total})
+			}))
+			final, err := s.list(ctx, a.reader, rt.mirror, a.id, opts...)
+			events.PassFinished(accountID, s.resource, syncstate.Progress{Pages: final.Pages, Records: final.Records, Skipped: final.Skipped, Total: final.Total}, err)
+			return err
+		}
+		job, err := scheduler.TrackedJob(a.id, s.resource, s.class, rt.mirror, scheduler.FullEvery, pass)
 		if err != nil {
 			return nil, err
 		}
@@ -303,6 +331,9 @@ func (rt *Runtime) Jobs(accountID string) ([]scheduler.Job, error) {
 
 // SyncOnce runs one account's jobs in order and returns the joined errors. A
 // failed job does not stop the others. Unknown accounts are refused.
+//
+// Sync is background work. It takes the account's sync slot and the
+// background share of the read budget only; it never takes the agent's share.
 func (rt *Runtime) SyncOnce(ctx context.Context, accountID string) error {
 	a, ok := rt.accounts[accountID]
 	if !ok {
@@ -318,26 +349,22 @@ func (rt *Runtime) SyncOnce(ctx context.Context, accountID string) error {
 	if err != nil {
 		return err
 	}
-	// Jobs run one after another, so a resource still waiting its turn would keep
-	// showing the failure of the previous cycle. Say it is queued instead; the
-	// last success time and cursor are kept.
+	names := make([]string, 0, len(jobs))
 	for _, j := range jobs {
-		if cov, err := rt.mirror.GetCoverage(ctx, accountID, j.Name); err == nil && cov.Status == store.StatusError {
-			cov.Status = store.StatusPending
-			if err := rt.mirror.UpsertCoverage(ctx, cov); err != nil {
-				return err
-			}
-		}
+		names = append(names, j.Name)
 	}
+	rt.ev().CycleStarted(accountID, names)
 	var errs []error
 	for _, j := range jobs {
 		if err := ctx.Err(); err != nil {
-			return errors.Join(append(errs, err)...)
+			errs = append(errs, err)
+			break
 		}
 		if err := j.Run(ctx); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", j.Name, err))
 		}
 	}
+	rt.ev().CycleFinished(accountID)
 	return errors.Join(errs...)
 }
 
@@ -360,4 +387,28 @@ func passOptions(since time.Time, resume bool) []syncer.Option {
 		opts = append(opts, syncer.WithResume())
 	}
 	return opts
+}
+
+// discardEvents serves runtimes built without a registry, such as in tests.
+var discardEvents = syncstate.New(nil, nil)
+
+// ev returns the sync and agent event registry, never nil.
+func (rt *Runtime) ev() *syncstate.Registry {
+	if rt.events == nil {
+		return discardEvents
+	}
+	return rt.events
+}
+
+// Events returns the registry the dashboard and logs read.
+func (rt *Runtime) Events() *syncstate.Registry { return rt.ev() }
+
+// OnDemandReader returns the agent-facing Olist reader for one account. It
+// never sleeps out a rate limit, so an agent gets an answer or a wait time.
+func (rt *Runtime) OnDemandReader(accountID string) (*olist.LimitedReader, bool) {
+	a, ok := rt.accounts[accountID]
+	if !ok || a.onDemand == nil {
+		return nil, false
+	}
+	return a.onDemand, true
 }
