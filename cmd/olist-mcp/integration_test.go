@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/su3h7am/olist-mcp/internal/config"
+	"github.com/su3h7am/olist-mcp/internal/runtime"
 )
 
 // testOrigin is the public origin the test configuration declares. The owner
@@ -36,6 +37,13 @@ type daemon struct {
 // a browser only stores it over a secure connection.
 func startDaemon(t *testing.T) *daemon {
 	t.Helper()
+	return startDaemonWith(t, nil)
+}
+
+// startDaemonWith is startDaemon with a hook to adjust the runtime options, so a
+// test can point the Olist endpoints at a local fake.
+func startDaemonWith(t *testing.T, tune func(*runtime.Options)) *daemon {
+	t.Helper()
 	cfg := &config.Config{
 		Listen:              "127.0.0.1:0",
 		PublicURL:           testOrigin,
@@ -48,7 +56,7 @@ func startDaemon(t *testing.T) *daemon {
 			ClientSecretFile: testSecretFile(t), ReadsPerMinute: 30,
 		}},
 	}
-	app, err := newApp(context.Background(), cfg)
+	app, err := newAppWith(context.Background(), cfg, tune)
 	if err != nil {
 		t.Fatalf("newApp: %v", err)
 	}
@@ -178,9 +186,9 @@ func TestOAuthAndToolFlow(t *testing.T) {
 	// Dynamic registration.
 	const redirectURI = "http://127.0.0.1:19876/callback"
 	registered := d.do(anon, http.MethodPost, "/oauth/register", nil, map[string]any{
-		"redirect_uris":             []string{redirectURI},
+		"redirect_uris":              []string{redirectURI},
 		"token_endpoint_auth_method": "none",
-		"grant_types":               []string{"authorization_code", "refresh_token"},
+		"grant_types":                []string{"authorization_code", "refresh_token"},
 	}, nil)
 	clientID, _ := registered.json(t)["client_id"].(string)
 	if registered.code != http.StatusCreated || len(clientID) != 43 {

@@ -46,6 +46,13 @@ type app struct {
 // newApp builds every dependency, then the routing. It performs no network I/O
 // beyond opening databases, so a configuration error surfaces before listening.
 func newApp(ctx context.Context, cfg *config.Config) (*app, error) {
+	return newAppWith(ctx, cfg, nil)
+}
+
+// newAppWith is newApp with a hook to adjust the runtime options. The daemon
+// passes nil; tests use it to point the Olist endpoints at a local fake, so the
+// whole connect flow can be exercised without the real provider.
+func newAppWith(ctx context.Context, cfg *config.Config, tune func(*runtime.Options)) (*app, error) {
 	key, err := readTokenKey(cfg.TokenKeyFile)
 	if err != nil {
 		return nil, err
@@ -101,11 +108,15 @@ func newApp(ctx context.Context, cfg *config.Config) (*app, error) {
 		return fail(fmt.Errorf("access grants: %w", err))
 	}
 
-	a.runtime, err = runtime.New(ctx, runtime.Options{
+	options := runtime.Options{
 		Config:    cfg,
 		OwnerAuth: ownerManager.Owner,
 		TokenKey:  key,
-	})
+	}
+	if tune != nil {
+		tune(&options)
+	}
+	a.runtime, err = runtime.New(ctx, options)
 	if err != nil {
 		return fail(err)
 	}
@@ -167,6 +178,10 @@ func newApp(ctx context.Context, cfg *config.Config) (*app, error) {
 	mux.Handle("/oauth/register", registration)
 	mux.Handle("/mcp", mcpHandler)
 	mux.Handle("/.well-known/oauth-protected-resource/mcp/", metadataHandler)
+	// Olist redirects the owner's browser here after approving an account. The
+	// handler authenticates the owner itself and consumes the single-use state,
+	// so it must be reached on the same host name the owner signed in on.
+	mux.HandleFunc(runtime.CallbackPath, a.runtime.Admin().Callback)
 	mux.Handle("/admin/consent", consent)
 	mux.Handle("/admin/", accounts)
 	mux.Handle("/admin", accounts)
