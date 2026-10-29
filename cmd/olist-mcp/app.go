@@ -195,6 +195,10 @@ func newAppWith(ctx context.Context, cfg *config.Config, tune func(*runtime.Opti
 // configured, forwarded-header trust applied.
 func (a *app) Handler() http.Handler {
 	var h http.Handler = a.mux
+	// A same-machine deployment must be browsed on the host name public_url
+	// spells: the session cookie, the origin check and the redirect URI Olist
+	// returns to all belong to that one origin.
+	h = canonicalLoopbackHost(h, a.cfg.PublicURL)
 	if a.cfg.TrustProxyHeaders {
 		h = trustForwarded(h, a.cfg.TrustedProxyCIDR)
 	}
