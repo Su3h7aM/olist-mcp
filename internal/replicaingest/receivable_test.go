@@ -108,7 +108,7 @@ func TestReceivableChildrenReplace(t *testing.T) {
 	if count(t, db, "SELECT count(*) FROM receivable_markers WHERE account_id = 'acc-a' AND receivable_id = 810") != 0 {
 		t.Fatal("markers not replaced")
 	}
-	if _, err := WriteReceivableDetail(ctx, db, "acc-a", detail, nil, nil, testNow2); err != nil {
+	if _, err := WriteReceivableDetail(ctx, db, "acc-a", detail, []json.RawMessage{}, nil, testNow2); err != nil {
 		t.Fatal(err)
 	}
 	if count(t, db, "SELECT count(*) FROM receivable_receipts WHERE account_id = 'acc-a' AND receivable_id = 810") != 0 {
@@ -188,4 +188,48 @@ func TestReceivableBadMoney(t *testing.T) {
 		t.Fatalf("bad receipt money must be NULL: %v", receiptTotal)
 	}
 	fkClean(t, db)
+}
+func TestReceivableDetailKeepsChildrenWhenNotFetched(test *testing.T) {
+	contextValue := context.Background()
+	database := openTestDB(test)
+	detail := json.RawMessage(`{"id": 990}`)
+	receipts := []json.RawMessage{json.RawMessage(`{"id": 1}`)}
+	markers := []json.RawMessage{json.RawMessage(`{"descricao": "marker"}`)}
+	if _, err := WriteReceivableDetail(contextValue, database, "acc-a", detail, receipts, markers, testNow); err != nil {
+		test.Fatal(err)
+	}
+	if _, err := WriteReceivableDetail(contextValue, database, "acc-a", detail, nil, nil, testNow2); err != nil {
+		test.Fatal(err)
+	}
+	for _, query := range []string{"SELECT count(*) FROM receivable_receipts WHERE account_id = 'acc-a' AND receivable_id = 990 AND receipt_id = 1", "SELECT count(*) FROM receivable_markers WHERE account_id = 'acc-a' AND receivable_id = 990 AND descricao = 'marker'"} {
+		var actual int
+		if err := database.QueryRowContext(contextValue, query).Scan(&actual); err != nil {
+			test.Fatal(err)
+		}
+		if actual != 1 {
+			test.Errorf("%s: got %d rows, want 1", query, actual)
+		}
+	}
+}
+func TestReceivableDetailEmptySliceClearsChildren(test *testing.T) {
+	contextValue := context.Background()
+	database := openTestDB(test)
+	detail := json.RawMessage(`{"id": 990}`)
+	receipts := []json.RawMessage{json.RawMessage(`{"id": 1}`)}
+	markers := []json.RawMessage{json.RawMessage(`{"descricao": "marker"}`)}
+	if _, err := WriteReceivableDetail(contextValue, database, "acc-a", detail, receipts, markers, testNow); err != nil {
+		test.Fatal(err)
+	}
+	if _, err := WriteReceivableDetail(contextValue, database, "acc-a", detail, []json.RawMessage{}, []json.RawMessage{}, testNow2); err != nil {
+		test.Fatal(err)
+	}
+	for _, query := range []string{"SELECT count(*) FROM receivable_receipts WHERE account_id = 'acc-a' AND receivable_id = 990 AND receipt_id = 1", "SELECT count(*) FROM receivable_markers WHERE account_id = 'acc-a' AND receivable_id = 990 AND descricao = 'marker'"} {
+		var actual int
+		if err := database.QueryRowContext(contextValue, query).Scan(&actual); err != nil {
+			test.Fatal(err)
+		}
+		if actual != 0 {
+			test.Errorf("%s: got %d rows, want 0", query, actual)
+		}
+	}
 }

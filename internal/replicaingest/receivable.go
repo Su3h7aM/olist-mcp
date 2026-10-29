@@ -491,6 +491,7 @@ func WriteReceivableList(ctx context.Context, db *sql.DB, accountID string, item
 }
 
 // WriteReceivableDetail writes one GET /contas-receber/{idContaReceber} detail.
+// Nil child slices leave children untouched; non-nil slices replace them, including empty slices.
 func WriteReceivableDetail(ctx context.Context, db *sql.DB, accountID string, detail json.RawMessage, receiptsRaw []json.RawMessage, markersRaw []json.RawMessage, now time.Time) (Result, error) {
 	if accountID == "" {
 		return Result{}, fmt.Errorf("replicaingest: account id required")
@@ -513,11 +514,15 @@ func WriteReceivableDetail(ctx context.Context, db *sql.DB, accountID string, de
 	if err := receivableUpsertRow(ctx, tx, accountID, mapped.Row, receivableCarriedCols(mapped.Row, false), nowStr, true); err != nil {
 		return res, err
 	}
-	if err := receivableReplaceReceipts(ctx, tx, accountID, mapped.Row.ID, receipts); err != nil {
-		return res, err
+	if receiptsRaw != nil {
+		if err := receivableReplaceReceipts(ctx, tx, accountID, mapped.Row.ID, receipts); err != nil {
+			return res, err
+		}
 	}
-	if err := receivableReplaceMarkers(ctx, tx, accountID, mapped.Row.ID, markers); err != nil {
-		return res, err
+	if markersRaw != nil {
+		if err := receivableReplaceMarkers(ctx, tx, accountID, mapped.Row.ID, markers); err != nil {
+			return res, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return res, fmt.Errorf("replicaingest: commit receivable detail: %w", err)

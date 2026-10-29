@@ -485,6 +485,7 @@ func WritePayableList(ctx context.Context, db *sql.DB, accountID string, item js
 }
 
 // WritePayableDetail writes one GET /contas-pagar/{idContaPagar} detail.
+// Nil child slices leave children untouched; non-nil slices replace them, including empty slices.
 func WritePayableDetail(ctx context.Context, db *sql.DB, accountID string, detail json.RawMessage, receiptsRaw []json.RawMessage, markersRaw []json.RawMessage, now time.Time) (Result, error) {
 	if accountID == "" {
 		return Result{}, fmt.Errorf("replicaingest: account id required")
@@ -507,11 +508,15 @@ func WritePayableDetail(ctx context.Context, db *sql.DB, accountID string, detai
 	if err := payableUpsertRow(ctx, tx, accountID, mapped.Row, payableCarriedCols(mapped.Row, false), nowStr, true); err != nil {
 		return res, err
 	}
-	if err := payableReplaceReceipts(ctx, tx, accountID, mapped.Row.ID, receipts); err != nil {
-		return res, err
+	if receiptsRaw != nil {
+		if err := payableReplaceReceipts(ctx, tx, accountID, mapped.Row.ID, receipts); err != nil {
+			return res, err
+		}
 	}
-	if err := payableReplaceMarkers(ctx, tx, accountID, mapped.Row.ID, markers); err != nil {
-		return res, err
+	if markersRaw != nil {
+		if err := payableReplaceMarkers(ctx, tx, accountID, mapped.Row.ID, markers); err != nil {
+			return res, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return res, fmt.Errorf("replicaingest: commit payable detail: %w", err)
