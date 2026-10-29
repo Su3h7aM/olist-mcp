@@ -63,6 +63,10 @@ func init() {
 	stubTextCols["bank_accounts"] = []string{"descricao"}
 	stubTextCols["financial_accounts"] = []string{"descricao"}
 	stubTextCols["cash_entries"] = []string{"historico"}
+	stubTextCols["users"] = []string{"nome"}
+	stubTextCols["receipt_means"] = []string{"nome"}
+	stubTextCols["crm_stages"] = []string{"descricao"}
+	stubTextCols["services"] = []string{"nome"}
 }
 
 // ensureStubs inserts stub rows (is_stub = 1) only for keys that have no
