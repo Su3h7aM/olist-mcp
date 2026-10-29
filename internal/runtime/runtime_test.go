@@ -184,11 +184,14 @@ func setup(t *testing.T, owner func(*http.Request) (string, error), readsPerMinu
 		"listen": "127.0.0.1:0",
 		"public_url": %q,
 		"data_dir": %q,
+		"owner_password_hash": %q,
+		"token_key_file": %q,
+		"sync_interval_minutes": 15,
 		"accounts": [
 			{"id":"acc-a","display_name":"Account A","client_id":"client-a","client_secret_file":%q,"reads_per_minute":%d},
 			{"id":"acc-b","display_name":"Account B","client_id":"client-b","client_secret_file":%q,"reads_per_minute":140}
 		]
-	}`, publicOrigin, dir, secretPathA, readsPerMinute, secretPathB)
+	}`, publicOrigin, dir, testOwnerHash(t), testTokenKeyFile(t), secretPathA, readsPerMinute, secretPathB)
 	cfg, err := config.Parse([]byte(raw))
 	if err != nil {
 		t.Fatal(err)
@@ -274,8 +277,9 @@ func TestNewRejectsInvalidOptions(t *testing.T) {
 	}
 	base := func() *config.Config {
 		cfg, err := config.Parse([]byte(fmt.Sprintf(`{"listen":"127.0.0.1:0","public_url":%q,"data_dir":%q,
+			"owner_password_hash":%q,"token_key_file":%q,"sync_interval_minutes":15,
 			"accounts":[{"id":"acc-a","display_name":"A","client_id":"client-a","client_secret_file":%q,"reads_per_minute":30}]}`,
-			publicOrigin, dir, secret)))
+			publicOrigin, dir, testOwnerHash(t), testTokenKeyFile(t), secret)))
 		if err != nil {
 			t.Fatal(err)
 		}

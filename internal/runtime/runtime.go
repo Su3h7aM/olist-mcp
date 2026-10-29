@@ -85,7 +85,7 @@ func New(ctx context.Context, opts Options) (*Runtime, error) {
 	if opts.Config == nil {
 		return nil, errors.New("configuration required")
 	}
-	if err := opts.Config.Validate(); err != nil {
+	if err := errors.Join(opts.Config.ValidateMirror()...); err != nil {
 		return nil, fmt.Errorf("invalid configuration: %w", err)
 	}
 	if opts.OwnerAuth == nil {
