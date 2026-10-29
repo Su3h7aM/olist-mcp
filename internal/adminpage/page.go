@@ -19,7 +19,7 @@ import (
 
 	"github.com/su3h7am/olist-mcp/internal/admin"
 	"github.com/su3h7am/olist-mcp/internal/owner"
-	"github.com/su3h7am/olist-mcp/internal/store"
+	"github.com/su3h7am/olist-mcp/internal/replicaread"
 	"github.com/su3h7am/olist-mcp/internal/syncstate"
 )
 
@@ -44,11 +44,19 @@ const (
 	notFoundMsg       = "not found"
 )
 
+// Coverage is one resource's mirror state for the dashboard. Resource names
+// one of products, customers or orders; the embedded replicaread.Coverage
+// carries the sync state read from the replica's sync_progress table.
+type Coverage struct {
+	Resource string
+	replicaread.Coverage
+}
+
 // Account is one configured Olist account and its mirror coverage.
 type Account struct {
 	ID          string
 	DisplayName string
-	Coverage    []store.Coverage // may be empty
+	Coverage    []Coverage // may be empty
 	// Connected reports whether Olist credentials are stored for the account. It
 	// says nothing about whether they still work: a revoked token reads as
 	// connected until a sync finds out.
@@ -289,7 +297,6 @@ type rowView struct {
 	Resource    string
 	Status      string
 	LastSuccess string
-	SyncClass   string
 	// Live fields from Activity.Resources, matched by resource name. Phase is
 	// "no activity yet" when no entry matches, so a zero Activity never shows
 	// a bare "error" or an empty cell that looks broken.
@@ -332,9 +339,8 @@ func rows(accounts []Account, now time.Time) []rowView {
 				DisplayName:  a.DisplayName,
 				Connected:    a.Connected,
 				Resource:     c.Resource,
-				Status:       string(c.Status),
-				LastSuccess:  lastSuccess(c.LastSuccessAt),
-				SyncClass:    c.SyncClass,
+				Status:       coverageStatus(c.Status),
+				LastSuccess:  lastSuccessText(c.LastSuccessAt),
 				Phase:        live.Phase,
 				Progress:     live.Progress,
 				RunningFor:   live.RunningFor,
@@ -453,12 +459,34 @@ func cacheText(act syncstate.Account) (string, bool) {
 	return s, c.Dropped > 0
 }
 
-// lastSuccess formats the last successful run, or "never" when there is none.
-func lastSuccess(t time.Time) string {
-	if t.IsZero() {
+// coverageStatus maps a replica sync state to the dashboard status word. The
+// replica reports done for a fully synced endpoint and running or paused for
+// one still in progress; the dashboard keeps the older mirror words complete
+// and partial for those. Pending and error pass through unchanged.
+func coverageStatus(status string) string {
+	switch status {
+	case "done":
+		return "complete"
+	case "running", "paused":
+		return "partial"
+	case "":
+		return "pending"
+	default:
+		return status
+	}
+}
+
+// lastSuccessText formats the last successful run, or "never" when there is
+// none. Replica timestamps are RFC 3339 text; a value that parses is
+// normalized to UTC RFC 3339, anything else is shown verbatim.
+func lastSuccessText(value string) string {
+	if value == "" {
 		return "never"
 	}
-	return t.UTC().Format(time.RFC3339)
+	if parsed, err := time.Parse(time.RFC3339Nano, value); err == nil {
+		return parsed.UTC().Format(time.RFC3339)
+	}
+	return value
 }
 
 const pageTemplates = `
@@ -538,11 +566,11 @@ button { padding: .3rem .6rem; border: 1px solid #44403c; border-radius: .25rem;
 {{if .Rows}}
 <table>
 <thead>
-<tr><th scope="col">Account</th><th scope="col">Name</th><th scope="col">Resource</th><th scope="col">Status</th><th scope="col">Last success</th><th scope="col">Sync class</th><th scope="col">Phase</th><th scope="col">Progress</th><th scope="col">Running</th><th scope="col">Last pass</th><th scope="col">Last error</th><th scope="col">Olist connection</th></tr>
+<tr><th scope="col">Account</th><th scope="col">Name</th><th scope="col">Resource</th><th scope="col">Status</th><th scope="col">Last success</th><th scope="col">Phase</th><th scope="col">Progress</th><th scope="col">Running</th><th scope="col">Last pass</th><th scope="col">Last error</th><th scope="col">Olist connection</th></tr>
 </thead>
 {{range .Rows}}<tr>
 {{if .First}}<td>{{.ID}}</td><td>{{.DisplayName}}</td>{{else}}<td></td><td></td>{{end}}
-{{if .NoCoverage}}<td colspan="9" class="muted">No coverage recorded yet. {{.Phase}}</td>{{else}}<td>{{.Resource}}</td><td>{{.Status}}</td><td>{{.LastSuccess}}</td><td>{{.SyncClass}}</td><td>{{.Phase}}</td><td>{{.Progress}}</td><td>{{.RunningFor}}</td><td>{{.LastDuration}}</td><td>{{.LastError}}</td>{{end}}
+{{if .NoCoverage}}<td colspan="8" class="muted">No coverage recorded yet. {{.Phase}}</td>{{else}}<td>{{.Resource}}</td><td>{{.Status}}</td><td>{{.LastSuccess}}</td><td>{{.Phase}}</td><td>{{.Progress}}</td><td>{{.RunningFor}}</td><td>{{.LastDuration}}</td><td>{{.LastError}}</td>{{end}}
 {{if .First}}<td><p>{{if .Connected}}Connected{{else}}Not connected{{end}}</p><form method="post" action="/admin/connect"><input type="hidden" name="account" value="{{.ID}}"><input type="hidden" name="csrf_token" value="{{$.CSRF}}"><button type="submit">{{if .Connected}}Reconnect{{else}}Connect{{end}}</button></form></td>{{else}}<td></td>{{end}}
 </tr>
 {{end}}

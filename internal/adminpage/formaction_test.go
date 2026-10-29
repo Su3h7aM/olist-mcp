@@ -74,7 +74,7 @@ func newConnectFixture(t *testing.T, connectOrigin string) (*Handler, *owner.Man
 	h, err := New(Config{
 		Owner:         mgr,
 		Connect:       testConnectHandler(t, mgr),
-		Accounts:      sampleAccounts(),
+		Accounts:      sampleAccounts(t),
 		ConnectOrigin: connectOrigin,
 	})
 	if err != nil {

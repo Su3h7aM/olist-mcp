@@ -3,11 +3,13 @@ package adminpage
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/base64"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -15,10 +17,12 @@ import (
 	"github.com/su3h7am/olist-mcp/internal/admin"
 	"github.com/su3h7am/olist-mcp/internal/oauthstate"
 	"github.com/su3h7am/olist-mcp/internal/owner"
-	"github.com/su3h7am/olist-mcp/internal/store"
+	"github.com/su3h7am/olist-mcp/internal/replica"
+	"github.com/su3h7am/olist-mcp/internal/replicaread"
 	"github.com/su3h7am/olist-mcp/internal/tokenstore"
 	"golang.org/x/crypto/argon2"
 	"golang.org/x/oauth2"
+	_ "modernc.org/sqlite"
 )
 
 const (
@@ -279,16 +283,81 @@ func TestUnknownPath404(t *testing.T) {
 	}
 }
 
-func sampleAccounts() func(context.Context) ([]Account, error) {
+// openReplicaDB creates a temp-file SQLite database with the replica schema
+// and the given accounts, following internal/replicaread/reader_test.go.
+func openReplicaDB(test *testing.T, ids ...string) *sql.DB {
+	test.Helper()
+	ctx := context.Background()
+	database, err := sql.Open("sqlite", filepath.Join(test.TempDir(), "replica.db"))
+	if err != nil {
+		test.Fatal(err)
+	}
+	database.SetMaxOpenConns(1)
+	test.Cleanup(func() { _ = database.Close() })
+	if _, err := database.ExecContext(ctx, "PRAGMA foreign_keys = ON"); err != nil {
+		test.Fatal(err)
+	}
+	if _, err := database.ExecContext(ctx, "CREATE TABLE accounts (id TEXT PRIMARY KEY)"); err != nil {
+		test.Fatal(err)
+	}
+	if err := replica.Apply(ctx, database); err != nil {
+		test.Fatal(err)
+	}
+	for _, id := range ids {
+		if _, err := database.ExecContext(ctx, "INSERT INTO accounts(id) VALUES(?)", id); err != nil {
+			test.Fatal(err)
+		}
+	}
+	return database
+}
+
+// writeProgress inserts one sync_progress row. An empty lastSuccess stores
+// NULL, meaning the endpoint never completed a run.
+func writeProgress(test *testing.T, database *sql.DB, account, endpoint, state, lastSuccess string) {
+	test.Helper()
+	var stored any
+	if lastSuccess != "" {
+		stored = lastSuccess
+	}
+	if _, err := database.ExecContext(context.Background(),
+		`INSERT INTO sync_progress(account_id, endpoint, stage, state, rows_done, last_success_at) VALUES(?, ?, 1, ?, 3, ?)`,
+		account, endpoint, state, stored); err != nil {
+		test.Fatal(err)
+	}
+}
+
+// coverageRow reads one resource's coverage through the real replica reader
+// and tags it with the dashboard resource name.
+func coverageRow(test *testing.T, database *sql.DB, account, resource string) Coverage {
+	test.Helper()
+	reader, err := replicaread.New(database)
+	if err != nil {
+		test.Fatal(err)
+	}
+	found, err := reader.Coverage(context.Background(), account, resource)
+	if err != nil {
+		test.Fatal(err)
+	}
+	return Coverage{Resource: resource, Coverage: found}
+}
+
+// sampleAccounts builds the dashboard fixture from a real replica database:
+// the orders endpoint is done with a last success time and the products
+// endpoint is still running, so the page must show "complete" with the time
+// and "partial" with "never".
+func sampleAccounts(test *testing.T) func(context.Context) ([]Account, error) {
+	test.Helper()
+	database := openReplicaDB(test, "account-a", "account-b")
+	writeProgress(test, database, "account-a", "orders", "done", "2026-10-29T12:00:00Z")
+	writeProgress(test, database, "account-a", "products", "running", "")
+	orders := coverageRow(test, database, "account-a", "orders")
+	products := coverageRow(test, database, "account-a", "products")
 	return func(context.Context) ([]Account, error) {
 		return []Account{
 			{
 				ID:          "account-a",
 				DisplayName: "<script>alert(1)</script>",
-				Coverage: []store.Coverage{
-					{AccountID: "account-a", Resource: "orders", SyncClass: "incremental", Status: store.StatusComplete, LastSuccessAt: time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC)},
-					{AccountID: "account-a", Resource: "products", SyncClass: "full", Status: store.StatusPartial},
-				},
+				Coverage:    []Coverage{orders, products},
 			},
 			{ID: "account-b", DisplayName: "Second account"},
 		}, nil
@@ -296,7 +365,7 @@ func sampleAccounts() func(context.Context) ([]Account, error) {
 }
 
 func TestDashboardRendersAccounts(t *testing.T) {
-	h, mgr := newFixture(t, sampleAccounts())
+	h, mgr := newFixture(t, sampleAccounts(t))
 	c := loginSession(t, h, testPassword)
 	r := dashboardRequest(c)
 	rec := httptest.NewRecorder()
@@ -367,6 +436,47 @@ func TestAccountsErrorRendersFixedMessage(t *testing.T) {
 	}
 	if strings.Contains(body, "<table") {
 		t.Fatal("dashboard rendered a table despite the accounts error")
+	}
+	checkSecurityHeaders(t, rec.Header())
+}
+
+// TestDashboardShowsReplicaCoverageStates proves the replica-to-dashboard
+// status mapping through a real replica database: done reads as complete,
+// paused reads as partial, while error and pending pass through. The
+// customers resource reads the contacts endpoint.
+func TestDashboardShowsReplicaCoverageStates(t *testing.T) {
+	database := openReplicaDB(t, "account-c", "account-d")
+	writeProgress(t, database, "account-c", "products", "done", "2026-10-29T12:00:00Z")
+	writeProgress(t, database, "account-c", "contacts", "paused", "")
+	writeProgress(t, database, "account-c", "orders", "error", "")
+	writeProgress(t, database, "account-d", "products", "pending", "")
+	products := coverageRow(t, database, "account-c", "products")
+	customers := coverageRow(t, database, "account-c", "customers")
+	orders := coverageRow(t, database, "account-c", "orders")
+	waiting := coverageRow(t, database, "account-d", "products")
+	accounts := func(context.Context) ([]Account, error) {
+		return []Account{
+			{ID: "account-c", DisplayName: "Third account", Coverage: []Coverage{products, customers, orders}},
+			{ID: "account-d", DisplayName: "Fourth account", Coverage: []Coverage{waiting}},
+		}, nil
+	}
+	h, _ := newFixture(t, accounts)
+	c := loginSession(t, h, testPassword)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, dashboardRequest(c))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("dashboard returned %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{"products", "customers", "orders", "<td>complete</td>", "<td>partial</td>", "<td>error</td>", "<td>pending</td>", "2026-10-29T12:00:00Z", "never"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("dashboard body lacks %q", want)
+		}
+	}
+	for _, leak := range []string{"<td>done</td>", "<td>paused</td>", "<td>running</td>"} {
+		if strings.Contains(body, leak) {
+			t.Errorf("dashboard leaked the raw replica state %q", leak)
+		}
 	}
 	checkSecurityHeaders(t, rec.Header())
 }

@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/su3h7am/olist-mcp/internal/owner"
-	"github.com/su3h7am/olist-mcp/internal/store"
 	"github.com/su3h7am/olist-mcp/internal/syncstate"
 )
 
@@ -26,17 +25,23 @@ func fixtureWithNow(t *testing.T, now time.Time, accounts func(context.Context) 
 	return h, mgr
 }
 
-func activityAccounts() func(context.Context) ([]Account, error) {
+// activityAccounts builds the live-activity fixture with its coverage read
+// from a real replica database: the orders endpoint is done and the products
+// endpoint is running, so the status cells read "complete" and "partial".
+func activityAccounts(test *testing.T) func(context.Context) ([]Account, error) {
+	test.Helper()
+	database := openReplicaDB(test, "account-a")
+	writeProgress(test, database, "account-a", "orders", "done", "")
+	writeProgress(test, database, "account-a", "products", "running", "")
+	orders := coverageRow(test, database, "account-a", "orders")
+	products := coverageRow(test, database, "account-a", "products")
 	now := time.Date(2026, 10, 29, 12, 10, 0, 0, time.UTC)
 	return func(context.Context) ([]Account, error) {
 		return []Account{
 			{
 				ID:          "account-a",
 				DisplayName: "Main",
-				Coverage: []store.Coverage{
-					{AccountID: "account-a", Resource: "orders", SyncClass: "incremental", Status: store.StatusComplete},
-					{AccountID: "account-a", Resource: "products", SyncClass: "full", Status: store.StatusPartial},
-				},
+				Coverage:    []Coverage{orders, products},
 				Activity: syncstate.Account{
 					ID: "account-a",
 					Resources: []syncstate.Resource{
@@ -70,7 +75,7 @@ func activityAccounts() func(context.Context) ([]Account, error) {
 
 func TestDashboardShowsActivity(t *testing.T) {
 	now := time.Date(2026, 10, 29, 12, 10, 0, 0, time.UTC)
-	h, _ := fixtureWithNow(t, now, activityAccounts())
+	h, _ := fixtureWithNow(t, now, activityAccounts(t))
 	c := loginSession(t, h, testPassword)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, dashboardRequest(c))
@@ -113,7 +118,7 @@ func TestDashboardShowsActivity(t *testing.T) {
 
 func TestDashboardZeroActivity(t *testing.T) {
 	now := time.Date(2026, 10, 29, 12, 10, 0, 0, time.UTC)
-	h, _ := fixtureWithNow(t, now, sampleAccounts())
+	h, _ := fixtureWithNow(t, now, sampleAccounts(t))
 	c := loginSession(t, h, testPassword)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, dashboardRequest(c))
