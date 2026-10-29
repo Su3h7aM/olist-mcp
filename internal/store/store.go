@@ -5,14 +5,23 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/url"
 	"time"
 
 	"github.com/su3h7am/olist-mcp/migrations"
 	_ "modernc.org/sqlite"
 )
 
-type Store struct{ db *sql.DB }
+// Store keeps writes and reads on separate connections. The writer is a single
+// connection, which serializes writes and keeps foreign keys on. Reads use a
+// small read-only pool: in WAL mode a reader is never blocked by the writer, so
+// an agent's lookup does not wait behind a sync that is busy saving records.
+type Store struct {
+	db *sql.DB // single writer
+	ro *sql.DB // read-only pool
+}
 type Record struct {
 	AccountID  string
 	Resource   string
@@ -58,9 +67,20 @@ func Open(ctx context.Context, path string) (*Store, error) {
 			return fail(e)
 		}
 	}
-	return &Store{db: db}, nil
+	// Opened after the schema exists, because a read-only connection cannot
+	// create it.
+	ro, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&_pragma=busy_timeout(5000)"}).String())
+	if err != nil {
+		return fail(err)
+	}
+	ro.SetMaxOpenConns(4)
+	if err = ro.PingContext(ctx); err != nil {
+		ro.Close()
+		return fail(fmt.Errorf("open read connection: %w", err))
+	}
+	return &Store{db: db, ro: ro}, nil
 }
-func (s *Store) Close() error { return s.db.Close() }
+func (s *Store) Close() error { return errors.Join(s.ro.Close(), s.db.Close()) }
 func (s *Store) PutAccount(ctx context.Context, id, name string) error {
 	if id == "" || name == "" {
 		return fmt.Errorf("account id and name are required")
@@ -78,7 +98,7 @@ func (s *Store) Put(ctx context.Context, r Record) error {
 func (s *Store) Get(ctx context.Context, account, resource, id string) (Record, error) {
 	var r Record
 	var payload, observed string
-	err := s.db.QueryRowContext(ctx, `SELECT account_id,resource,remote_id,payload,observed_at FROM records WHERE account_id=? AND resource=? AND remote_id=? AND deleted_at IS NULL`, account, resource, id).Scan(&r.AccountID, &r.Resource, &r.RemoteID, &payload, &observed)
+	err := s.ro.QueryRowContext(ctx, `SELECT account_id,resource,remote_id,payload,observed_at FROM records WHERE account_id=? AND resource=? AND remote_id=? AND deleted_at IS NULL`, account, resource, id).Scan(&r.AccountID, &r.Resource, &r.RemoteID, &payload, &observed)
 	if err != nil {
 		return r, err
 	}
@@ -93,7 +113,7 @@ func (s *Store) List(ctx context.Context, account, resource string, limit, offse
 	if account == "" || resource == "" || limit < 1 || limit > 1000 || offset < 0 {
 		return nil, fmt.Errorf("invalid list parameters")
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT remote_id,payload,observed_at FROM records WHERE account_id=? AND resource=? AND deleted_at IS NULL ORDER BY remote_id LIMIT ? OFFSET ?`, account, resource, limit, offset)
+	rows, err := s.ro.QueryContext(ctx, `SELECT remote_id,payload,observed_at FROM records WHERE account_id=? AND resource=? AND deleted_at IS NULL ORDER BY remote_id LIMIT ? OFFSET ?`, account, resource, limit, offset)
 	if err != nil {
 		return nil, err
 	}
@@ -115,4 +135,13 @@ func (s *Store) List(ctx context.Context, account, resource string, limit, offse
 		result = append(result, r)
 	}
 	return result, rows.Err()
+}
+
+// Count returns how many live records the mirror holds for one account and
+// resource. It reads on the read pool, so it is safe to call from a dashboard
+// while a sync is writing.
+func (s *Store) Count(ctx context.Context, account, resource string) (int, error) {
+	var n int
+	err := s.ro.QueryRowContext(ctx, `SELECT count(*) FROM records WHERE account_id=? AND resource=? AND deleted_at IS NULL`, account, resource).Scan(&n)
+	return n, err
 }

@@ -78,7 +78,7 @@ func (s *Store) GetCoverage(ctx context.Context, account, resource string) (Cove
 	var c Coverage
 	var status string
 	var lastSuccess, cursor sql.NullString
-	err := s.db.QueryRowContext(ctx, `SELECT account_id,resource,sync_class,status,last_success_at,cursor
+	err := s.ro.QueryRowContext(ctx, `SELECT account_id,resource,sync_class,status,last_success_at,cursor
 		FROM sync_coverage WHERE account_id=? AND resource=?`, account, resource).
 		Scan(&c.AccountID, &c.Resource, &c.SyncClass, &status, &lastSuccess, &cursor)
 	if errors.Is(err, sql.ErrNoRows) {
