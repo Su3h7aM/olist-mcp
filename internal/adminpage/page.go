@@ -1,0 +1,330 @@
+// Package adminpage serves the owner-facing HTML admin pages.
+//
+// The pages are rendered from embedded html/template sources into a buffer
+// first and only then written, so a template failure never emits a partial
+// page. Every response carries a strict security header set, and the pages
+// contain no JavaScript.
+package adminpage
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"html/template"
+	"net/http"
+	"time"
+
+	"github.com/su3h7am/olist-mcp/internal/admin"
+	"github.com/su3h7am/olist-mcp/internal/owner"
+	"github.com/su3h7am/olist-mcp/internal/store"
+)
+
+const (
+	loginPath      = "/admin/login"
+	logoutPath     = "/admin/logout"
+	connectPath    = "/admin/connect"
+	dashboardPath  = "/admin"
+	dashboardSlash = "/admin/"
+
+	// contentSecurityPolicy forbids scripts and any external resource. Inline
+	// styles are allowed because the pages ship their own small stylesheet.
+	contentSecurityPolicy = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+
+	// Fixed, non-identifying messages. No error text ever reaches the page.
+	loginFailedMsg    = "Sign-in failed. Check the password and try again."
+	accountsFailedMsg = "Account data is temporarily unavailable. Try again later."
+	renderFailedMsg   = "The page could not be displayed."
+	methodFailedMsg   = "method not allowed"
+	notFoundMsg       = "not found"
+)
+
+// Account is one configured Olist account and its mirror coverage.
+type Account struct {
+	ID          string
+	DisplayName string
+	Coverage    []store.Coverage // may be empty
+}
+
+// Config holds the owner UI dependencies. All fields are required.
+type Config struct {
+	// Owner authenticates the single administrator and provides login/logout.
+	Owner *owner.Manager
+	// Connect starts the Olist authorization flow for one account.
+	Connect *admin.Handler
+	// Accounts returns the configured accounts and their current coverage.
+	Accounts func(context.Context) ([]Account, error)
+}
+
+// Handler serves the admin pages. Mount it at /admin/.
+type Handler struct {
+	owner    *owner.Manager
+	connect  *admin.Handler
+	accounts func(context.Context) ([]Account, error)
+	pages    *template.Template
+}
+
+// New validates cfg and returns a handler.
+func New(cfg Config) (*Handler, error) {
+	if cfg.Owner == nil {
+		return nil, errors.New("owner manager is required")
+	}
+	if cfg.Connect == nil {
+		return nil, errors.New("connect handler is required")
+	}
+	if cfg.Accounts == nil {
+		return nil, errors.New("accounts source is required")
+	}
+	pages, err := template.New("adminpage").Parse(pageTemplates)
+	if err != nil {
+		return nil, errors.New("cannot parse admin page templates")
+	}
+	return &Handler{owner: cfg.Owner, connect: cfg.Connect, accounts: cfg.Accounts, pages: pages}, nil
+}
+
+// ServeHTTP routes the admin paths. Only GET and POST are accepted.
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	setSecurityHeaders(w)
+	switch r.URL.Path {
+	case loginPath:
+		if !methodAllowed(w, r, http.MethodGet, http.MethodPost) {
+			return
+		}
+		if r.Method == http.MethodPost {
+			h.owner.Login(w, r)
+			return
+		}
+		h.loginPage(w, r)
+	case logoutPath:
+		if !methodAllowed(w, r, http.MethodPost) {
+			return
+		}
+		h.owner.Logout(w, r)
+	case connectPath:
+		if !methodAllowed(w, r, http.MethodPost) {
+			return
+		}
+		h.connect.Start(w, r)
+	case dashboardPath, dashboardSlash:
+		if !methodAllowed(w, r, http.MethodGet) {
+			return
+		}
+		h.dashboard(w, r)
+	default:
+		http.Error(w, notFoundMsg, http.StatusNotFound)
+	}
+}
+
+// methodAllowed answers 405 with an Allow header when the method is not one of
+// allowed. It reports whether the caller should continue.
+func methodAllowed(w http.ResponseWriter, r *http.Request, allowed ...string) bool {
+	for _, m := range allowed {
+		if r.Method == m {
+			return true
+		}
+	}
+	w.Header().Set("Allow", joinMethods(allowed))
+	http.Error(w, methodFailedMsg, http.StatusMethodNotAllowed)
+	return false
+}
+
+func joinMethods(methods []string) string {
+	out := ""
+	for i, m := range methods {
+		if i > 0 {
+			out += ", "
+		}
+		out += m
+	}
+	return out
+}
+
+// setSecurityHeaders applies the fixed header set to every response.
+func setSecurityHeaders(w http.ResponseWriter) {
+	h := w.Header()
+	h.Set("Cache-Control", "no-store")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("X-Frame-Options", "DENY")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", contentSecurityPolicy)
+}
+
+// loginPage renders the password form. The only dynamic input is whether a
+// generic failure notice is shown; submitted values are never echoed.
+func (h *Handler) loginPage(w http.ResponseWriter, r *http.Request) {
+	data := loginData{}
+	if r.URL.Query().Get("error") == "1" {
+		data.Error = loginFailedMsg
+	}
+	h.render(w, "login", data)
+}
+
+// dashboard authenticates the owner, collects the accounts and renders the
+// coverage table.
+func (h *Handler) dashboard(w http.ResponseWriter, r *http.Request) {
+	if _, err := h.owner.Owner(r); err != nil {
+		http.Redirect(w, r, loginPath, http.StatusSeeOther)
+		return
+	}
+	token, err := h.owner.CSRFToken(r)
+	if err != nil {
+		http.Redirect(w, r, loginPath, http.StatusSeeOther)
+		return
+	}
+	data := dashboardData{CSRF: token}
+	accounts, err := h.accounts(r.Context())
+	if err != nil {
+		data.Error = accountsFailedMsg
+	} else {
+		data.Rows = rows(accounts)
+	}
+	h.render(w, "dashboard", data)
+}
+
+// render executes the named template into a buffer and writes it only when the
+// execution succeeded. On failure the response is a fixed 500 message.
+func (h *Handler) render(w http.ResponseWriter, name string, data any) {
+	var buf bytes.Buffer
+	if err := h.pages.ExecuteTemplate(&buf, name, data); err != nil {
+		http.Error(w, renderFailedMsg, http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	if _, err := w.Write(buf.Bytes()); err != nil {
+		return
+	}
+}
+
+type loginData struct {
+	Error string
+}
+
+type dashboardData struct {
+	CSRF  string
+	Error string
+	Rows  []rowView
+}
+
+// rowView is one table row. The first row of an account carries the account
+// identity and the connect form; the remaining rows carry the coverage.
+type rowView struct {
+	First       bool
+	ID          string
+	DisplayName string
+	NoCoverage  bool
+	Resource    string
+	Status      string
+	LastSuccess string
+	SyncClass   string
+}
+
+// rows flattens accounts and their coverage into table rows.
+func rows(accounts []Account) []rowView {
+	var out []rowView
+	for _, a := range accounts {
+		if len(a.Coverage) == 0 {
+			out = append(out, rowView{First: true, ID: a.ID, DisplayName: a.DisplayName, NoCoverage: true})
+			continue
+		}
+		for i, c := range a.Coverage {
+			row := rowView{
+				First:       i == 0,
+				ID:          a.ID,
+				DisplayName: a.DisplayName,
+				Resource:    c.Resource,
+				Status:      string(c.Status),
+				LastSuccess: lastSuccess(c.LastSuccessAt),
+				SyncClass:   c.SyncClass,
+			}
+			out = append(out, row)
+		}
+	}
+	return out
+}
+
+// lastSuccess formats the last successful run, or "never" when there is none.
+func lastSuccess(t time.Time) string {
+	if t.IsZero() {
+		return "never"
+	}
+	return t.UTC().Format(time.RFC3339)
+}
+
+const pageTemplates = `
+{{define "login"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Olist admin sign in</title>
+<style>
+body { font-family: system-ui, sans-serif; margin: 0; background: #f5f5f4; color: #1c1917; }
+main { max-width: 24rem; margin: 4rem auto; padding: 1.5rem; background: #fff; border: 1px solid #d6d3d1; border-radius: .5rem; }
+h1 { font-size: 1.25rem; margin: 0 0 1rem; }
+label { display: block; font-size: .875rem; margin-bottom: .25rem; }
+input[type=password] { width: 100%; box-sizing: border-box; padding: .5rem; border: 1px solid #a8a29e; border-radius: .25rem; }
+button { margin-top: 1rem; padding: .5rem .75rem; border: 1px solid #44403c; border-radius: .25rem; background: #292524; color: #fff; cursor: pointer; }
+.error { padding: .5rem; margin: 0 0 1rem; background: #fef2f2; border: 1px solid #fca5a5; border-radius: .25rem; font-size: .875rem; }
+</style>
+</head>
+<body>
+<main>
+<h1>Olist admin</h1>
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+<form method="post" action="/admin/login">
+<label for="password">Password</label>
+<input id="password" name="password" type="password" autocomplete="current-password" required>
+<button type="submit">Sign in</button>
+</form>
+</main>
+</body>
+</html>{{end}}
+
+{{define "dashboard"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Olist admin</title>
+<style>
+body { font-family: system-ui, sans-serif; margin: 0; background: #f5f5f4; color: #1c1917; }
+main { max-width: 64rem; margin: 2rem auto; padding: 1.5rem; background: #fff; border: 1px solid #d6d3d1; border-radius: .5rem; }
+header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 1rem; }
+h1 { font-size: 1.25rem; margin: 0; }
+table { width: 100%; border-collapse: collapse; font-size: .875rem; }
+th, td { text-align: left; padding: .4rem .5rem; border-bottom: 1px solid #e7e5e4; vertical-align: top; }
+th { background: #fafaf9; font-weight: 600; }
+button { padding: .3rem .6rem; border: 1px solid #44403c; border-radius: .25rem; background: #292524; color: #fff; cursor: pointer; }
+.error { padding: .5rem; margin: 0 0 1rem; background: #fef2f2; border: 1px solid #fca5a5; border-radius: .25rem; font-size: .875rem; }
+.muted { color: #78716c; }
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>Olist mirror accounts</h1>
+<form method="post" action="/admin/logout">
+<input type="hidden" name="csrf_token" value="{{.CSRF}}">
+<button type="submit">Sign out</button>
+</form>
+</header>
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{else}}
+{{if .Rows}}
+<table>
+<thead>
+<tr><th scope="col">Account</th><th scope="col">Name</th><th scope="col">Resource</th><th scope="col">Status</th><th scope="col">Last success</th><th scope="col">Sync class</th><th scope="col">Connect</th></tr>
+</thead>
+{{range .Rows}}<tr>
+{{if .First}}<td>{{.ID}}</td><td>{{.DisplayName}}</td>{{else}}<td></td><td></td>{{end}}
+{{if .NoCoverage}}<td colspan="4" class="muted">No coverage recorded yet.</td>{{else}}<td>{{.Resource}}</td><td>{{.Status}}</td><td>{{.LastSuccess}}</td><td>{{.SyncClass}}</td>{{end}}
+{{if .First}}<td><form method="post" action="/admin/connect"><input type="hidden" name="account" value="{{.ID}}"><input type="hidden" name="csrf_token" value="{{$.CSRF}}"><button type="submit">Connect</button></form></td>{{else}}<td></td>{{end}}
+</tr>
+{{end}}
+</table>
+{{else}}<p class="muted">No accounts configured.</p>
+{{end}}
+{{end}}
+</main>
+</body>
+</html>{{end}}
+`
