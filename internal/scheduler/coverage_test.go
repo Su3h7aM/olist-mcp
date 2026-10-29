@@ -6,6 +6,7 @@ import (
 	"github.com/su3h7am/olist-mcp/internal/store"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestTrackedJobRecordsFailureAndSuccess(t *testing.T) {
@@ -19,7 +20,7 @@ func TestTrackedJobRecordsFailureAndSuccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	failure := errors.New("sync failed")
-	job, err := TrackedJob("a", "produtos", "full-refresh", db, func(context.Context) error { return failure })
+	job, err := TrackedJob("a", "produtos", "full-refresh", db, FullEvery, func(context.Context, time.Time) error { return failure })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +31,7 @@ func TestTrackedJobRecordsFailureAndSuccess(t *testing.T) {
 	if err != nil || row.Status != store.StatusError || !row.LastSuccessAt.IsZero() {
 		t.Fatalf("%+v %v", row, err)
 	}
-	job, _ = TrackedJob("a", "produtos", "full-refresh", db, func(context.Context) error { return nil })
+	job, _ = TrackedJob("a", "produtos", "full-refresh", db, FullEvery, func(context.Context, time.Time) error { return nil })
 	if err = job.Run(ctx); err != nil {
 		t.Fatal(err)
 	}

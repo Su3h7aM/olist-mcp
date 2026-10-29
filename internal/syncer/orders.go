@@ -17,6 +17,12 @@ import (
 // run never deletes local rows. An interrupted run can be restarted safely.
 // Order status (situacao) is stored as returned by Olist.
 func Orders(ctx context.Context, api Reader, db Writer, account string) (Progress, error) {
+	return OrdersChangedSince(ctx, api, db, account, time.Time{})
+}
+
+// OrdersChangedSince is Orders limited to records Olist reports as updated at or
+// after since (dataAtualizacao). A zero since copies everything.
+func OrdersChangedSince(ctx context.Context, api Reader, db Writer, account string, since time.Time) (Progress, error) {
 	var progress Progress
 	if account == "" || api == nil || db == nil {
 		return progress, errors.New("account, API and store are required")
@@ -26,7 +32,7 @@ func Orders(ctx context.Context, api Reader, db Writer, account string) (Progres
 		if err := ctx.Err(); err != nil {
 			return progress, err
 		}
-		raw, err := api.Get(ctx, "/pedidos", url.Values{"limit": {strconv.Itoa(limit)}, "offset": {strconv.Itoa(offset)}})
+		raw, err := api.Get(ctx, "/pedidos", withChangedSince(url.Values{"limit": {strconv.Itoa(limit)}, "offset": {strconv.Itoa(offset)}}, "dataAtualizacao", since))
 		if err != nil {
 			return progress, err
 		}

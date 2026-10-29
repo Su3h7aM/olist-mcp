@@ -274,25 +274,25 @@ func (rt *Runtime) Jobs(accountID string) ([]scheduler.Job, error) {
 	}
 	type spec struct {
 		resource, class string
-		run             func(context.Context) error
+		run             scheduler.Pass
 	}
 	specs := []spec{
-		{"produtos", "list", func(ctx context.Context) error {
-			_, err := syncer.Products(ctx, a.reader, rt.mirror, a.id)
+		{"produtos", "list", func(ctx context.Context, since time.Time) error {
+			_, err := syncer.ProductsChangedSince(ctx, a.reader, rt.mirror, a.id, since)
 			return err
 		}},
-		{"contatos", "list", func(ctx context.Context) error {
-			_, err := syncer.Contacts(ctx, a.reader, rt.mirror, a.id)
+		{"contatos", "list", func(ctx context.Context, since time.Time) error {
+			_, err := syncer.ContactsChangedSince(ctx, a.reader, rt.mirror, a.id, since)
 			return err
 		}},
-		{"pedidos", "list", func(ctx context.Context) error {
-			_, err := syncer.Orders(ctx, a.reader, rt.mirror, a.id)
+		{"pedidos", "list", func(ctx context.Context, since time.Time) error {
+			_, err := syncer.OrdersChangedSince(ctx, a.reader, rt.mirror, a.id, since)
 			return err
 		}},
 	}
 	jobs := make([]scheduler.Job, 0, len(specs))
 	for _, s := range specs {
-		job, err := scheduler.TrackedJob(a.id, s.resource, s.class, rt.mirror, s.run)
+		job, err := scheduler.TrackedJob(a.id, s.resource, s.class, rt.mirror, scheduler.FullEvery, s.run)
 		if err != nil {
 			return nil, err
 		}

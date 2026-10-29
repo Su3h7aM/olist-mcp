@@ -27,13 +27,19 @@ type Progress struct {
 // Products copies product detail records for one account. An interrupted run can
 // safely be restarted; completion does not imply deletion reconciliation.
 func Products(ctx context.Context, api Reader, db Writer, account string) (Progress, error) {
+	return ProductsChangedSince(ctx, api, db, account, time.Time{})
+}
+
+// ProductsChangedSince is Products limited to records Olist reports as altered
+// at or after since (dataAlteracao). A zero since copies everything.
+func ProductsChangedSince(ctx context.Context, api Reader, db Writer, account string, since time.Time) (Progress, error) {
 	var progress Progress
 	if account == "" || api == nil || db == nil {
 		return progress, errors.New("account, API and store are required")
 	}
 	const limit = 100
 	for offset := 0; ; offset += limit {
-		raw, err := api.Get(ctx, "/produtos", url.Values{"limit": {"100"}, "offset": {strconv.Itoa(offset)}})
+		raw, err := api.Get(ctx, "/produtos", withChangedSince(url.Values{"limit": {"100"}, "offset": {strconv.Itoa(offset)}}, "dataAlteracao", since))
 		if err != nil {
 			return progress, err
 		}

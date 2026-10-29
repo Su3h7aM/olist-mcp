@@ -82,6 +82,14 @@ Tokens are opaque and stored as hashes. Access tokens last 30 minutes; refresh t
 
 `resource` is one of `produtos`, `contatos`, `pedidos`. The `account` argument is always intersected with the token's grant, so a client cannot read an account the owner did not approve.
 
+## Sync
+
+The first pass for each resource copies everything: one list request per hundred records, then one detail request per record, all within the account's read budget (`reads_per_minute`). A large catalogue therefore takes a while to backfill, and a failed backfill starts over.
+
+After that, a pass asks Olist only for records changed since the previous pass began, minus one hour of overlap, using the documented `dataAlteracao` (produtos) and `dataAtualizacao` (contatos, pedidos) filters. The time is sent in São Paulo local time. A full pass runs again once a day, because a change filter cannot report deletions and trusts Olist's own timestamps; until then a record deleted in Olist stays in the mirror. The pass start times live in the coverage `cursor`.
+
+Limitation: how Olist compares the filter value (at or after, versus the exact day) is not stated in its documentation and has not been checked against the live API. The daily full pass bounds the damage if it is stricter than assumed.
+
 ## Storage
 
 | File | Holds |
