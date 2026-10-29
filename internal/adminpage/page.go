@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"html/template"
 	"net/http"
 	"net/url"
@@ -19,6 +20,7 @@ import (
 	"github.com/su3h7am/olist-mcp/internal/admin"
 	"github.com/su3h7am/olist-mcp/internal/owner"
 	"github.com/su3h7am/olist-mcp/internal/store"
+	"github.com/su3h7am/olist-mcp/internal/syncstate"
 )
 
 const (
@@ -51,6 +53,10 @@ type Account struct {
 	// says nothing about whether they still work: a revoked token reads as
 	// connected until a sync finds out.
 	Connected bool
+	// Activity is the live sync picture for the account, filled in from
+	// syncstate.Registry.Snapshot. The zero value means nothing has been
+	// observed yet and renders as "no activity yet".
+	Activity syncstate.Account
 }
 
 // Config holds the owner UI dependencies. All fields are required.
@@ -66,6 +72,9 @@ type Config struct {
 	// a form POST, so without it the button silently does nothing. Optional;
 	// an invalid value is ignored and the page keeps form-action 'self'.
 	ConnectOrigin string
+	// Now reports the current time for running durations and next-run text.
+	// Optional; nil means time.Now. Tests set it for determinism.
+	Now func() time.Time
 }
 
 // Handler serves the admin pages. Mount it at /admin/.
@@ -77,6 +86,8 @@ type Handler struct {
 	// dashboardPolicy is the CSP of the dashboard, the only page whose form
 	// redirects to another origin.
 	dashboardPolicy string
+	// now reports the current time; never nil.
+	now func() time.Time
 }
 
 // New validates cfg and returns a handler.
@@ -94,8 +105,12 @@ func New(cfg Config) (*Handler, error) {
 	if err != nil {
 		return nil, errors.New("cannot parse admin page templates")
 	}
+	now := cfg.Now
+	if now == nil {
+		now = time.Now
+	}
 	return &Handler{owner: cfg.Owner, connect: cfg.Connect, accounts: cfg.Accounts, pages: pages,
-		dashboardPolicy: formActionPolicy(cfg.ConnectOrigin)}, nil
+		dashboardPolicy: formActionPolicy(cfg.ConnectOrigin), now: now}, nil
 }
 
 // ServeHTTP routes the admin paths. Only GET and POST are accepted.
@@ -224,12 +239,14 @@ func (h *Handler) dashboard(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, loginPath, http.StatusSeeOther)
 		return
 	}
-	data := dashboardData{CSRF: token}
+	now := h.now()
+	data := dashboardData{CSRF: token, Updated: now.UTC().Format(time.RFC3339)}
 	accounts, err := h.accounts(r.Context())
 	if err != nil {
 		data.Error = accountsFailedMsg
 	} else {
-		data.Rows = rows(accounts)
+		data.Rows = rows(accounts, now)
+		data.Summaries = summaries(accounts, now)
 	}
 	h.render(w, "dashboard", data)
 }
@@ -254,9 +271,11 @@ type loginData struct {
 }
 
 type dashboardData struct {
-	CSRF  string
-	Error string
-	Rows  []rowView
+	CSRF      string
+	Error     string
+	Rows      []rowView
+	Summaries []accountView
+	Updated   string
 }
 
 // rowView is one table row. The first row of an account carries the account
@@ -271,31 +290,167 @@ type rowView struct {
 	Status      string
 	LastSuccess string
 	SyncClass   string
+	// Live fields from Activity.Resources, matched by resource name. Phase is
+	// "no activity yet" when no entry matches, so a zero Activity never shows
+	// a bare "error" or an empty cell that looks broken.
+	Phase        string
+	Progress     string
+	RunningFor   string
+	LastDuration string
+	LastError    string
 }
 
-// rows flattens accounts and their coverage into table rows.
-func rows(accounts []Account) []rowView {
+// accountView is the per-account summary block above the table.
+type accountView struct {
+	ID          string
+	DisplayName string
+	NoActivity  bool
+	Cycle       string
+	NextRun     string
+	Throttled   string
+	Demand      string
+	DemandError string
+	Cache       string
+	CacheWarn   bool
+}
+
+// rows flattens accounts and their coverage into table rows, joining each row
+// to its live Activity.Resources entry by resource name.
+func rows(accounts []Account, now time.Time) []rowView {
 	var out []rowView
 	for _, a := range accounts {
 		if len(a.Coverage) == 0 {
-			out = append(out, rowView{First: true, ID: a.ID, DisplayName: a.DisplayName, NoCoverage: true, Connected: a.Connected})
+			live := liveFor(a.Activity, "", now)
+			out = append(out, rowView{First: true, ID: a.ID, DisplayName: a.DisplayName, NoCoverage: true, Connected: a.Connected, Phase: live.Phase, Progress: live.Progress, RunningFor: live.RunningFor, LastDuration: live.LastDuration, LastError: live.LastError})
 			continue
 		}
 		for i, c := range a.Coverage {
+			live := liveFor(a.Activity, c.Resource, now)
 			row := rowView{
-				First:       i == 0,
-				ID:          a.ID,
-				DisplayName: a.DisplayName,
-				Connected:   a.Connected,
-				Resource:    c.Resource,
-				Status:      string(c.Status),
-				LastSuccess: lastSuccess(c.LastSuccessAt),
-				SyncClass:   c.SyncClass,
+				First:        i == 0,
+				ID:           a.ID,
+				DisplayName:  a.DisplayName,
+				Connected:    a.Connected,
+				Resource:     c.Resource,
+				Status:       string(c.Status),
+				LastSuccess:  lastSuccess(c.LastSuccessAt),
+				SyncClass:    c.SyncClass,
+				Phase:        live.Phase,
+				Progress:     live.Progress,
+				RunningFor:   live.RunningFor,
+				LastDuration: live.LastDuration,
+				LastError:    live.LastError,
 			}
 			out = append(out, row)
 		}
 	}
 	return out
+}
+
+// liveFor resolves the live columns for one resource row.
+func liveFor(act syncstate.Account, resource string, now time.Time) rowView {
+	for _, r := range act.Resources {
+		if r.Name != resource {
+			continue
+		}
+		v := rowView{Phase: string(r.Phase), Progress: progressText(r), LastError: r.LastError}
+		if v.Phase == "" {
+			v.Phase = string(syncstate.PhaseIdle)
+		}
+		if r.Phase == syncstate.PhaseRunning && !r.StartedAt.IsZero() {
+			v.RunningFor = now.Sub(r.StartedAt).Round(time.Second).String()
+		}
+		if r.LastDuration > 0 {
+			v.LastDuration = r.LastDuration.String()
+		}
+		return v
+	}
+	return rowView{Phase: "no activity yet"}
+}
+
+// progressText describes one pass, e.g. a full backfill with a known total or
+// a delta pass bounded by a timestamp. The percentage is omitted when Total
+// is 0 (unknown size) so the page never shows a bogus 0%.
+func progressText(r syncstate.Resource) string {
+	kind := string(r.Kind)
+	if kind == "" {
+		kind = string(syncstate.KindFull)
+	}
+	p := r.Progress
+	var s string
+	if p.Total > 0 {
+		pct := p.Records * 100 / p.Total
+		s = fmt.Sprintf("%s pass: %d / %d records (%d%%), %d skipped, %d pages", kind, p.Records, p.Total, pct, p.Skipped, p.Pages)
+	} else {
+		s = fmt.Sprintf("%s pass: %d records, %d skipped, %d pages", kind, p.Records, p.Skipped, p.Pages)
+	}
+	if r.Kind == syncstate.KindDelta && !r.Since.IsZero() {
+		s += " changes since " + r.Since.UTC().Format(time.RFC3339)
+	}
+	return s
+}
+
+// summaries builds one summary block per account.
+func summaries(accounts []Account, now time.Time) []accountView {
+	out := make([]accountView, 0, len(accounts))
+	for _, a := range accounts {
+		act := a.Activity
+		v := accountView{ID: a.ID, DisplayName: a.DisplayName}
+		if len(act.Resources) == 0 && act.Cycle == 0 && act.NextRun.IsZero() && act.Throttled.IsZero() &&
+			act.Demand == (syncstate.Demand{}) && act.Cache == (syncstate.Cache{}) {
+			v.NoActivity = true
+		}
+		v.Cycle = fmt.Sprintf("cycle %d", act.Cycle)
+		v.NextRun = nextRunText(act, now)
+		v.Throttled = throttleText(act, now)
+		v.Demand, v.DemandError = demandText(act)
+		v.Cache, v.CacheWarn = cacheText(act)
+		out = append(out, v)
+	}
+	return out
+}
+
+// nextRunText says when the next cycle starts, or that one is running now.
+func nextRunText(act syncstate.Account, now time.Time) string {
+	for _, r := range act.Resources {
+		if r.Phase == syncstate.PhaseRunning {
+			return "running now"
+		}
+	}
+	if act.NextRun.IsZero() {
+		return "no next run scheduled"
+	}
+	if d := act.NextRun.Sub(now); d > 0 {
+		return fmt.Sprintf("next run in %d minutes", int(d.Minutes()))
+	}
+	return "next run due"
+}
+
+// throttleText reports a recent 429 backoff; older ones are history.
+func throttleText(act syncstate.Account, now time.Time) string {
+	if !act.Throttled.IsZero() && now.Sub(act.Throttled) < 5*time.Minute {
+		return fmt.Sprintf("rate limited, waited %s", act.Waiting.String())
+	}
+	return "not throttled"
+}
+
+// demandText counts agent-facing reads since the daemon started.
+func demandText(act syncstate.Account) (string, string) {
+	d := act.Demand
+	last := "never"
+	if !d.LastAt.IsZero() {
+		last = d.LastAt.UTC().Format(time.RFC3339)
+	}
+	s := fmt.Sprintf("Agents: %d mirror hits, %d live fetches, %d live searches, %d errors, %d rate-limited; last at %s",
+		d.MirrorHits, d.LiveFetches, d.LiveSearches, d.Errors, d.RateLimited, last)
+	return s, d.LastError
+}
+
+// cacheText describes the write-behind queue; drops always warn.
+func cacheText(act syncstate.Account) (string, bool) {
+	c := act.Cache
+	s := fmt.Sprintf("Cache: %d queued, %d saved, %d dropped", c.Queued, c.Written, c.Dropped)
+	return s, c.Dropped > 0
 }
 
 // lastSuccess formats the last successful run, or "never" when there is none.
@@ -341,6 +496,7 @@ button { margin-top: 1rem; padding: .5rem .75rem; border: 1px solid #44403c; bor
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="refresh" content="10">
 <title>Olist admin</title>
 <style>
 body { font-family: system-ui, sans-serif; margin: 0; background: #f5f5f4; color: #1c1917; }
@@ -353,6 +509,10 @@ th { background: #fafaf9; font-weight: 600; }
 button { padding: .3rem .6rem; border: 1px solid #44403c; border-radius: .25rem; background: #292524; color: #fff; cursor: pointer; }
 .error { padding: .5rem; margin: 0 0 1rem; background: #fef2f2; border: 1px solid #fca5a5; border-radius: .25rem; font-size: .875rem; }
 .muted { color: #78716c; }
+.warn { padding: .5rem; margin: .5rem 0; background: #fffbeb; border: 1px solid #f59e0b; border-radius: .25rem; font-size: .875rem; }
+.summary { border: 1px solid #e7e5e4; border-radius: .25rem; padding: .5rem .75rem; margin: 0 0 1rem; font-size: .875rem; }
+.summary h2 { font-size: 1rem; margin: 0 0 .25rem; }
+.summary p { margin: .15rem 0; }
 </style>
 </head>
 <body>
@@ -364,15 +524,25 @@ button { padding: .3rem .6rem; border: 1px solid #44403c; border-radius: .25rem;
 <button type="submit">Sign out</button>
 </form>
 </header>
+<p class="muted">updated {{.Updated}}</p>
 {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{else}}
+{{if .Summaries}}{{range .Summaries}}<section class="summary">
+<h2>{{.ID}}</h2>
+{{if .NoActivity}}<p class="muted">no activity yet</p>{{end}}
+<p>{{.Cycle}}, {{.NextRun}}</p>
+<p>{{.Throttled}}</p>
+<p>{{.Demand}}{{if .DemandError}}: last error {{.DemandError}}{{end}}</p>
+{{if .CacheWarn}}<p class="warn" role="alert">{{.Cache}} (warning: cache drops)</p>{{else}}<p>{{.Cache}}</p>{{end}}
+</section>
+{{end}}{{end}}
 {{if .Rows}}
 <table>
 <thead>
-<tr><th scope="col">Account</th><th scope="col">Name</th><th scope="col">Resource</th><th scope="col">Status</th><th scope="col">Last success</th><th scope="col">Sync class</th><th scope="col">Olist connection</th></tr>
+<tr><th scope="col">Account</th><th scope="col">Name</th><th scope="col">Resource</th><th scope="col">Status</th><th scope="col">Last success</th><th scope="col">Sync class</th><th scope="col">Phase</th><th scope="col">Progress</th><th scope="col">Running</th><th scope="col">Last pass</th><th scope="col">Last error</th><th scope="col">Olist connection</th></tr>
 </thead>
 {{range .Rows}}<tr>
 {{if .First}}<td>{{.ID}}</td><td>{{.DisplayName}}</td>{{else}}<td></td><td></td>{{end}}
-{{if .NoCoverage}}<td colspan="4" class="muted">No coverage recorded yet.</td>{{else}}<td>{{.Resource}}</td><td>{{.Status}}</td><td>{{.LastSuccess}}</td><td>{{.SyncClass}}</td>{{end}}
+{{if .NoCoverage}}<td colspan="9" class="muted">No coverage recorded yet. {{.Phase}}</td>{{else}}<td>{{.Resource}}</td><td>{{.Status}}</td><td>{{.LastSuccess}}</td><td>{{.SyncClass}}</td><td>{{.Phase}}</td><td>{{.Progress}}</td><td>{{.RunningFor}}</td><td>{{.LastDuration}}</td><td>{{.LastError}}</td>{{end}}
 {{if .First}}<td><p>{{if .Connected}}Connected{{else}}Not connected{{end}}</p><form method="post" action="/admin/connect"><input type="hidden" name="account" value="{{.ID}}"><input type="hidden" name="csrf_token" value="{{$.CSRF}}"><button type="submit">{{if .Connected}}Reconnect{{else}}Connect{{end}}</button></form></td>{{else}}<td></td>{{end}}
 </tr>
 {{end}}
