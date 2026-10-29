@@ -24,6 +24,9 @@ type Client struct {
 type HTTPError struct {
 	StatusCode int
 	RetryAfter string
+	// RateLimitReset is Olist's X-RateLimit-Reset header: seconds until the
+	// account's per-minute quota refills. Empty when absent.
+	RateLimitReset string
 }
 
 func (e *HTTPError) Error() string { return fmt.Sprintf("olist API returned HTTP %d", e.StatusCode) }
@@ -73,7 +76,7 @@ func (c *Client) Get(ctx context.Context, path string, query url.Values) (json.R
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, &HTTPError{resp.StatusCode, resp.Header.Get("Retry-After")}
+		return nil, &HTTPError{StatusCode: resp.StatusCode, RetryAfter: resp.Header.Get("Retry-After"), RateLimitReset: resp.Header.Get("X-RateLimit-Reset")}
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
 	if err != nil {

@@ -4,7 +4,23 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	// maxRateLimitRetries is how many times one call waits out a 429 before
+	// giving up and reporting it.
+	maxRateLimitRetries = 3
+	// defaultRateLimitPause applies when a 429 names no wait; Olist's quota
+	// is per minute.
+	defaultRateLimitPause = 60 * time.Second
+	// maxRateLimitPause caps a server-named wait so one odd header cannot
+	// stall a sync for long.
+	maxRateLimitPause = 2 * time.Minute
 )
 
 // ReadLimiter must be shared by every client serving the same Olist account.
@@ -17,17 +33,58 @@ type LimitedReader struct {
 	client   *Client
 	limiter  ReadLimiter
 	onDemand bool
+	sleep    func(context.Context, time.Duration) error
 }
 
 func NewLimitedReader(client *Client, limiter ReadLimiter, onDemand bool) (*LimitedReader, error) {
 	if client == nil || limiter == nil {
 		return nil, errors.New("client and account limiter are required")
 	}
-	return &LimitedReader{client, limiter, onDemand}, nil
+	return &LimitedReader{client: client, limiter: limiter, onDemand: onDemand, sleep: sleepContext}, nil
 }
+
+// Get reads through the account budget. The local budget is a guess at Olist's
+// quota, and the real one is shared with every other app on the account, so a
+// 429 is expected now and then. It is waited out, for as long as Olist says,
+// rather than failing a pass that may be minutes into a backfill.
 func (r *LimitedReader) Get(ctx context.Context, path string, query url.Values) (json.RawMessage, error) {
-	if err := r.limiter.Wait(ctx, r.onDemand); err != nil {
-		return nil, err
+	for attempt := 0; ; attempt++ {
+		if err := r.limiter.Wait(ctx, r.onDemand); err != nil {
+			return nil, err
+		}
+		raw, err := r.client.Get(ctx, path, query)
+		var he *HTTPError
+		if err == nil || !errors.As(err, &he) || he.StatusCode != http.StatusTooManyRequests || attempt >= maxRateLimitRetries {
+			return raw, err
+		}
+		if err := r.sleep(ctx, rateLimitPause(he)); err != nil {
+			return nil, err
+		}
 	}
-	return r.client.Get(ctx, path, query)
+}
+
+// rateLimitPause reads the wait a 429 asks for: Retry-After, else
+// X-RateLimit-Reset, both in seconds, else a full minute. A wait that is
+// absent, unreadable or not positive falls back to the default, and a long one
+// is capped.
+func rateLimitPause(he *HTTPError) time.Duration {
+	for _, v := range []string{he.RetryAfter, he.RateLimitReset} {
+		seconds, err := strconv.Atoi(strings.TrimSpace(v))
+		if err != nil || seconds <= 0 {
+			continue
+		}
+		return min(time.Duration(seconds)*time.Second, maxRateLimitPause)
+	}
+	return defaultRateLimitPause
+}
+
+func sleepContext(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
 }

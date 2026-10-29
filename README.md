@@ -84,7 +84,7 @@ Tokens are opaque and stored as hashes. Access tokens last 30 minutes; refresh t
 
 ## Sync
 
-The first pass for each resource copies everything: one list request per hundred records, then one detail request per record, all within the account's read budget (`reads_per_minute`). A large catalogue therefore takes a while to backfill, and a failed backfill starts over.
+The first pass for each resource copies everything: one list request per hundred records, then one detail request per record, all within the account's read budget (`reads_per_minute`). A large catalogue therefore takes a while to backfill, and a failed backfill starts over. `reads_per_minute` is your own cap, not Olist's: the real quota depends on your Olist plan, is shared with every other app on the account, and is reported in each response's `X-RateLimit-Limit` header. Raise the setting if your plan allows more. If Olist answers 429 anyway, a read waits for the time it names (`Retry-After` or `X-RateLimit-Reset`, at most two minutes) and retries up to three times before the pass fails.
 
 After that, a pass asks Olist only for records changed since the previous pass began, minus one hour of overlap, using the documented `dataAlteracao` (produtos) and `dataAtualizacao` (contatos, pedidos) filters. The time is sent in São Paulo local time. A full pass runs again once a day, because a change filter cannot report deletions and trusts Olist's own timestamps; until then a record deleted in Olist stays in the mirror. The pass start times live in the coverage `cursor`.
 
