@@ -45,6 +45,21 @@ func TestListRecordsEnforcesGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer session.Close()
+	// A client may omit limit and offset; the schema must not require them.
+	omitted, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "list_records", Arguments: map[string]any{"account": "a", "resource": "produtos"}})
+	if err != nil || omitted.IsError {
+		t.Fatalf("list without limit and offset: %v, %+v", err, omitted)
+	}
+	if text := omitted.StructuredContent; text == nil {
+		t.Fatal("no structured content for the default page")
+	}
+	// An explicit bad value is still refused, not silently replaced.
+	for _, limit := range []int{-1, 101} {
+		bad, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "list_records", Arguments: map[string]any{"account": "a", "resource": "produtos", "limit": limit}})
+		if err != nil || !bad.IsError {
+			t.Fatalf("limit %d accepted: %v", limit, err)
+		}
+	}
 	for _, tc := range []struct {
 		account string
 		denied  bool

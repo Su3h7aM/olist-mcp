@@ -75,9 +75,10 @@ Tokens are opaque and stored as hashes. Access tokens last 30 minutes; refresh t
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |
-| `list_records` | `account`, `resource`, `limit`, `offset` | one page of mirrored records |
+| `list_records` | `account`, `resource`, optional `limit` (1 to 100, default 50), optional `offset` (default 0) | one page of mirrored records |
 | `get_record` | `account`, `resource`, `id` | one record with its `observed_at` |
 | `sync_status` | `account` | per-resource coverage: status, class, last success, cursor |
+| `olist_diagnostics` | none | server version and prototype flag; no account data |
 
 `resource` is one of `produtos`, `contatos`, `pedidos`. The `account` argument is always intersected with the token's grant, so a client cannot read an account the owner did not approve.
 

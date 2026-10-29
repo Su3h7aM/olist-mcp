@@ -11,14 +11,17 @@ import (
 	"github.com/su3h7am/olist-mcp/internal/store"
 )
 
+// defaultPageSize applies when a client omits limit.
+const defaultPageSize = 50
+
 type Mirror interface {
 	List(context.Context, string, string, int, int) ([]store.Record, error)
 }
 type ListInput struct {
 	Account  string `json:"account" jsonschema:"Account ID granted to this client"`
 	Resource string `json:"resource" jsonschema:"One of produtos, contatos or pedidos"`
-	Limit    int    `json:"limit" jsonschema:"Page size from 1 to 100"`
-	Offset   int    `json:"offset" jsonschema:"Zero-based page offset"`
+	Limit    int    `json:"limit,omitempty" jsonschema:"Page size from 1 to 100, default 50"`
+	Offset   int    `json:"offset,omitempty" jsonschema:"Zero-based record offset, default 0"`
 }
 type Item struct {
 	ID         string `json:"id"`
@@ -57,6 +60,9 @@ func NewWithMirror(db Mirror) (*mcp.Server, error) {
 		}
 		if in.Resource != "produtos" && in.Resource != "contatos" && in.Resource != "pedidos" {
 			return nil, out, errors.New("unsupported resource")
+		}
+		if in.Limit == 0 {
+			in.Limit = defaultPageSize
 		}
 		if in.Limit < 1 || in.Limit > 100 || in.Offset < 0 {
 			return nil, out, errors.New("invalid pagination")
