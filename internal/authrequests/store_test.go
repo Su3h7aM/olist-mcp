@@ -527,6 +527,13 @@ func TestCreateValidatesRequest(t *testing.T) {
 	if _, err := s.Create(ctx, valid); err != nil {
 		t.Fatalf("valid request rejected: %v", err)
 	}
+	// A loopback http origin is the local trial the server allows, so its
+	// resource URL must be accepted too.
+	loopback := valid
+	loopback.Resource = "http://localhost:8095/mcp"
+	if _, err := s.Create(ctx, loopback); err != nil {
+		t.Fatalf("loopback http resource rejected: %v", err)
+	}
 }
 
 func TestUnknownOrEmptyConsumeInputsRejected(t *testing.T) {

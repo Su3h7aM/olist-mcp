@@ -363,12 +363,21 @@ func validateRedirect(raw string) error {
 	return ErrInvalidInput
 }
 
+// validateResource requires an absolute resource URL without a query or
+// fragment. A public origin must be https; a loopback origin may be http so the
+// local trial the server allows elsewhere can complete an authorization.
 func validateResource(raw string) error {
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Fragment != "" || u.RawQuery != "" || len(raw) > maxURILength {
+	if err != nil || u.Host == "" || u.User != nil || u.Fragment != "" || u.RawQuery != "" || len(raw) > maxURILength {
 		return ErrInvalidInput
 	}
-	return nil
+	switch {
+	case u.Scheme == "https":
+		return nil
+	case u.Scheme == "http" && isLoopback(u.Hostname()):
+		return nil
+	}
+	return ErrInvalidInput
 }
 
 func validateAccounts(accounts []string) error {

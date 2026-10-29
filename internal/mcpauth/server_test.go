@@ -42,7 +42,14 @@ type harness struct {
 }
 
 func newHarness(t *testing.T, accounts []string) *harness {
+	return newHarnessAt(t, accounts, testOrigin)
+}
+
+// newHarnessAt builds the same stack for an explicit public origin, so a
+// loopback http origin can be exercised as well as the public https one.
+func newHarnessAt(t *testing.T, accounts []string, origin string) *harness {
 	t.Helper()
+	resource := origin + "/mcp"
 	ctx := context.Background()
 	dir := t.TempDir()
 	db, err := sql.Open("sqlite", filepath.Join(dir, "control.db"))
@@ -60,7 +67,7 @@ func newHarness(t *testing.T, accounts []string) *harness {
 	if err != nil {
 		t.Fatalf("open authrequests: %v", err)
 	}
-	gs, err := grants.Open(ctx, db, testResource)
+	gs, err := grants.Open(ctx, db, resource)
 	if err != nil {
 		t.Fatalf("open grants: %v", err)
 	}
@@ -70,7 +77,7 @@ func newHarness(t *testing.T, accounts []string) *harness {
 	}
 	accts := append([]string(nil), accounts...)
 	srv, err := New(Config{
-		PublicURL: testOrigin,
+		PublicURL: origin,
 		Clients:   reg,
 		Requests:  reqs,
 		Grants:    gs,
@@ -540,6 +547,27 @@ func TestAuthorizeAuthenticatedConsent(t *testing.T) {
 	}
 	if got.ClientID != "happy-client" {
 		t.Fatalf("Describe client = %q", got.ClientID)
+	}
+}
+
+// TestAuthorizeLoopbackHTTPOrigin covers the local trial: the server accepts an
+// http origin on a loopback host, so authorization must not fail while the
+// request is recorded. The resource URL carries the same http origin.
+func TestAuthorizeLoopbackHTTPOrigin(t *testing.T) {
+	h := newHarnessAt(t, []string{"acc-a"}, "http://localhost:8095")
+	mustRegisterApproved(t, h, "loop-client", []string{"https://client.example.com/cb"})
+	params := baseAuthorizeParams("loop-client", "https://client.example.com/cb")
+	params["resource"] = "http://localhost:8095/mcp"
+	rec := doGet(h, authorizeURL(params), true)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("got %d body %q", rec.Code, rec.Body.String())
+	}
+	loc := rec.Header().Get("Location")
+	if !strings.HasPrefix(loc, "/admin/consent?id=") {
+		t.Fatalf("Location = %q", loc)
+	}
+	if _, err := h.requests.Describe(context.Background(), strings.TrimPrefix(loc, "/admin/consent?id=")); err != nil {
+		t.Fatalf("Describe: %v", err)
 	}
 }
 
