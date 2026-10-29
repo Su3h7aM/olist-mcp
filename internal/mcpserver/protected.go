@@ -21,7 +21,14 @@ func Protected(publicURL string, verifier auth.TokenVerifier) (http.Handler, htt
 
 // ProtectedMirror serves account-scoped mirror reads behind the token verifier.
 func ProtectedMirror(publicURL string, verifier auth.TokenVerifier, mirror Mirror) (http.Handler, http.Handler, error) {
-	server, err := NewWithMirror(mirror)
+	return ProtectedGateway(publicURL, verifier, mirror, nil)
+}
+
+// ProtectedGateway serves account-scoped reads with an optional on-demand
+// Gateway for live Olist reads behind the token verifier. A nil gateway
+// keeps the mirror-only tools.
+func ProtectedGateway(publicURL string, verifier auth.TokenVerifier, mirror Mirror, gw Gateway) (http.Handler, http.Handler, error) {
+	server, err := NewWithGateway(mirror, gw)
 	if err != nil {
 		return nil, nil, err
 	}
