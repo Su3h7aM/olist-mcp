@@ -47,6 +47,10 @@ type Account struct {
 	ID          string
 	DisplayName string
 	Coverage    []store.Coverage // may be empty
+	// Connected reports whether Olist credentials are stored for the account. It
+	// says nothing about whether they still work: a revoked token reads as
+	// connected until a sync finds out.
+	Connected bool
 }
 
 // Config holds the owner UI dependencies. All fields are required.
@@ -262,6 +266,7 @@ type rowView struct {
 	ID          string
 	DisplayName string
 	NoCoverage  bool
+	Connected   bool
 	Resource    string
 	Status      string
 	LastSuccess string
@@ -273,7 +278,7 @@ func rows(accounts []Account) []rowView {
 	var out []rowView
 	for _, a := range accounts {
 		if len(a.Coverage) == 0 {
-			out = append(out, rowView{First: true, ID: a.ID, DisplayName: a.DisplayName, NoCoverage: true})
+			out = append(out, rowView{First: true, ID: a.ID, DisplayName: a.DisplayName, NoCoverage: true, Connected: a.Connected})
 			continue
 		}
 		for i, c := range a.Coverage {
@@ -281,6 +286,7 @@ func rows(accounts []Account) []rowView {
 				First:       i == 0,
 				ID:          a.ID,
 				DisplayName: a.DisplayName,
+				Connected:   a.Connected,
 				Resource:    c.Resource,
 				Status:      string(c.Status),
 				LastSuccess: lastSuccess(c.LastSuccessAt),
@@ -362,12 +368,12 @@ button { padding: .3rem .6rem; border: 1px solid #44403c; border-radius: .25rem;
 {{if .Rows}}
 <table>
 <thead>
-<tr><th scope="col">Account</th><th scope="col">Name</th><th scope="col">Resource</th><th scope="col">Status</th><th scope="col">Last success</th><th scope="col">Sync class</th><th scope="col">Connect</th></tr>
+<tr><th scope="col">Account</th><th scope="col">Name</th><th scope="col">Resource</th><th scope="col">Status</th><th scope="col">Last success</th><th scope="col">Sync class</th><th scope="col">Olist connection</th></tr>
 </thead>
 {{range .Rows}}<tr>
 {{if .First}}<td>{{.ID}}</td><td>{{.DisplayName}}</td>{{else}}<td></td><td></td>{{end}}
 {{if .NoCoverage}}<td colspan="4" class="muted">No coverage recorded yet.</td>{{else}}<td>{{.Resource}}</td><td>{{.Status}}</td><td>{{.LastSuccess}}</td><td>{{.SyncClass}}</td>{{end}}
-{{if .First}}<td><form method="post" action="/admin/connect"><input type="hidden" name="account" value="{{.ID}}"><input type="hidden" name="csrf_token" value="{{$.CSRF}}"><button type="submit">Connect</button></form></td>{{else}}<td></td>{{end}}
+{{if .First}}<td><p>{{if .Connected}}Connected{{else}}Not connected{{end}}</p><form method="post" action="/admin/connect"><input type="hidden" name="account" value="{{.ID}}"><input type="hidden" name="csrf_token" value="{{$.CSRF}}"><button type="submit">{{if .Connected}}Reconnect{{else}}Connect{{end}}</button></form></td>{{else}}<td></td>{{end}}
 </tr>
 {{end}}
 </table>
