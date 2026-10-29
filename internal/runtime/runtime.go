@@ -76,6 +76,8 @@ type Runtime struct {
 	admin    *admin.Handler
 	accounts map[string]*account
 	order    []string
+	// authOrigin is the origin of the provider's authorization endpoint.
+	authOrigin string
 }
 
 // New opens the mirror and token databases under the configured data directory
@@ -127,7 +129,7 @@ func New(ctx context.Context, opts Options) (*Runtime, error) {
 		mirror.Close()
 		return nil, fmt.Errorf("open token store: %w", err)
 	}
-	rt := &Runtime{mirror: mirror, tokens: tokens, accounts: map[string]*account{}}
+	rt := &Runtime{mirror: mirror, tokens: tokens, accounts: map[string]*account{}, authOrigin: originOf(authURL)}
 	if err := rt.build(ctx, opts, authURL, tokenURL, apiBase, readSecret); err != nil {
 		rt.Close()
 		return nil, err
@@ -221,6 +223,19 @@ func checkEndpoint(raw string, allowLoopbackHTTP bool) error {
 		return nil
 	}
 	return errors.New("must use https")
+}
+
+// AuthorizationOrigin returns scheme://host of the provider's authorization
+// endpoint, which is where the Connect flow sends the owner's browser.
+func (rt *Runtime) AuthorizationOrigin() string { return rt.authOrigin }
+
+// originOf returns scheme://host[:port] of a validated absolute URL.
+func originOf(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
 }
 
 // Accounts lists the configured account IDs in configuration order.

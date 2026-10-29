@@ -119,6 +119,13 @@ func (h *ConsentHandler) consentPage(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, loginPath, http.StatusSeeOther)
 		return
 	}
+	// Approving redirects the browser to the client's registered callback. That
+	// is a different origin, and a browser applies form-action to the redirect
+	// that follows a POST, so name this one request's origin. If the request is
+	// unknown the page keeps form-action 'self' and approval fails on its own.
+	if redirectURI, _, err := h.approver.Redirect(r.Context(), id); err == nil {
+		w.Header().Set("Content-Security-Policy", formActionPolicy(redirectURI))
+	}
 	data := consentData{ID: id, CSRF: token}
 	accounts, err := h.accounts(r.Context())
 	if err != nil {

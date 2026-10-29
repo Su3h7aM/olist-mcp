@@ -12,6 +12,8 @@ import (
 	"errors"
 	"html/template"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/su3h7am/olist-mcp/internal/admin"
@@ -27,7 +29,9 @@ const (
 	dashboardSlash = "/admin/"
 
 	// contentSecurityPolicy forbids scripts and any external resource. Inline
-	// styles are allowed because the pages ship their own small stylesheet.
+	// styles are allowed because the pages ship their own small stylesheet. A
+	// form may post only to this origin; formActionPolicy widens that for the
+	// one page that redirects elsewhere.
 	contentSecurityPolicy = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 
 	// Fixed, non-identifying messages. No error text ever reaches the page.
@@ -53,6 +57,11 @@ type Config struct {
 	Connect *admin.Handler
 	// Accounts returns the configured accounts and their current coverage.
 	Accounts func(context.Context) ([]Account, error)
+	// ConnectOrigin is the origin the Connect button redirects to, that is the
+	// Olist login page. Browsers apply form-action to the redirect that follows
+	// a form POST, so without it the button silently does nothing. Optional;
+	// an invalid value is ignored and the page keeps form-action 'self'.
+	ConnectOrigin string
 }
 
 // Handler serves the admin pages. Mount it at /admin/.
@@ -61,6 +70,9 @@ type Handler struct {
 	connect  *admin.Handler
 	accounts func(context.Context) ([]Account, error)
 	pages    *template.Template
+	// dashboardPolicy is the CSP of the dashboard, the only page whose form
+	// redirects to another origin.
+	dashboardPolicy string
 }
 
 // New validates cfg and returns a handler.
@@ -78,7 +90,8 @@ func New(cfg Config) (*Handler, error) {
 	if err != nil {
 		return nil, errors.New("cannot parse admin page templates")
 	}
-	return &Handler{owner: cfg.Owner, connect: cfg.Connect, accounts: cfg.Accounts, pages: pages}, nil
+	return &Handler{owner: cfg.Owner, connect: cfg.Connect, accounts: cfg.Accounts, pages: pages,
+		dashboardPolicy: formActionPolicy(cfg.ConnectOrigin)}, nil
 }
 
 // ServeHTTP routes the admin paths. Only GET and POST are accepted.
@@ -148,6 +161,40 @@ func setSecurityHeaders(w http.ResponseWriter) {
 	h.Set("Content-Security-Policy", contentSecurityPolicy)
 }
 
+// formActionPolicy returns the page policy with form-action widened to the given
+// origins. Browsers check form-action against the redirect that follows a POST
+// as well as against the POST itself, so a form that answers with a redirect to
+// another origin needs that origin named. Anything that is not a bare http(s)
+// origin is dropped, so a malformed value can only narrow the policy.
+func formActionPolicy(origins ...string) string {
+	allowed := "'self'"
+	for _, raw := range origins {
+		if origin, ok := bareOrigin(raw); ok {
+			allowed += " " + origin
+		}
+	}
+	return strings.Replace(contentSecurityPolicy, "form-action 'self'", "form-action "+allowed, 1)
+}
+
+// bareOrigin returns scheme://host[:port] for an http or https URL and reports
+// false for anything else. The path, query and userinfo are discarded: a CSP
+// source names an origin, and a path would silently narrow it.
+func bareOrigin(raw string) (string, bool) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" || u.Hostname() == "" {
+		return "", false
+	}
+	if u.Scheme != "https" && u.Scheme != "http" {
+		return "", false
+	}
+	// A CSP source list is space separated and ';' ends a directive, so a host
+	// containing either would let a value inject directives.
+	if strings.ContainsAny(u.Host, " ;,'\"\r\n\t") {
+		return "", false
+	}
+	return u.Scheme + "://" + strings.ToLower(u.Host), true
+}
+
 // loginPage renders the password form. The only dynamic input is whether a
 // generic failure notice is shown; submitted values are never echoed.
 func (h *Handler) loginPage(w http.ResponseWriter, r *http.Request) {
@@ -161,6 +208,9 @@ func (h *Handler) loginPage(w http.ResponseWriter, r *http.Request) {
 // dashboard authenticates the owner, collects the accounts and renders the
 // coverage table.
 func (h *Handler) dashboard(w http.ResponseWriter, r *http.Request) {
+	// The Connect form redirects to the Olist login page, which form-action must
+	// name or the browser blocks the redirect and the button does nothing.
+	w.Header().Set("Content-Security-Policy", h.dashboardPolicy)
 	if _, err := h.owner.Owner(r); err != nil {
 		http.Redirect(w, r, loginPath, http.StatusSeeOther)
 		return

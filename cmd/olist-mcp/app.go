@@ -141,8 +141,9 @@ func newApp(ctx context.Context, cfg *config.Config) (*app, error) {
 	}
 
 	accounts, err := adminpage.New(adminpage.Config{
-		Owner:   ownerManager,
-		Connect: a.runtime.Admin(),
+		Owner:         ownerManager,
+		Connect:       a.runtime.Admin(),
+		ConnectOrigin: a.runtime.AuthorizationOrigin(),
 		Accounts: func(ctx context.Context) ([]adminpage.Account, error) {
 			return a.accountPages(ctx)
 		},
