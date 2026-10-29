@@ -339,7 +339,7 @@ func (m *Manager) newSession(r *http.Request) (string, error) {
 // A request with neither is refused.
 func (m *Manager) checkOrigin(r *http.Request) error {
 	if origin := r.Header.Get("Origin"); origin != "" {
-		if origin == m.origin {
+		if originMatches(origin, m.origin) {
 			return nil
 		}
 		return ErrOrigin
@@ -446,6 +446,28 @@ func normalizeOrigin(raw string) (origin string, secure bool, err error) {
 		return "http://" + host, false, nil
 	}
 	return "", false, errors.New("public origin must be https, or http on a loopback host")
+}
+
+// originMatches reports whether a request Origin is the configured origin. For a
+// loopback deployment any loopback host with the same scheme and port matches,
+// because http://localhost:8094 and http://127.0.0.1:8094 are the same server
+// reached by two names. A public origin is still compared exactly.
+func originMatches(origin, configured string) bool {
+	if origin == configured {
+		return true
+	}
+	want, err := url.Parse(configured)
+	if err != nil || want.Scheme != "http" || !loopbackHost(want.Hostname()) {
+		return false
+	}
+	got, err := url.Parse(origin)
+	if err != nil || got.Scheme != want.Scheme || got.Host == "" || !loopbackHost(got.Hostname()) {
+		return false
+	}
+	if got.User != nil || got.RawQuery != "" || got.Fragment != "" || (got.Path != "" && got.Path != "/") {
+		return false
+	}
+	return got.Port() == want.Port()
 }
 
 // loopbackHost reports whether a host names this machine only.

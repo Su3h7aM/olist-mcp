@@ -121,3 +121,65 @@ func withCookie(r *http.Request, c *http.Cookie) *http.Request {
 	r.AddCookie(c)
 	return r
 }
+
+// TestLoopbackOriginAcceptsEitherHostName covers the browser reality that
+// http://localhost:8094 and http://127.0.0.1:8094 are the same server but
+// different origins. Both must sign in; a different port or scheme must not.
+func TestLoopbackOriginAcceptsEitherHostName(t *testing.T) {
+	m, err := New(Config{PasswordHash: testHash, PublicOrigin: "http://localhost:8094"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	login := doLogin(m, loopbackLogin("http://localhost:8094", testPassword))
+	c := login.Result().Cookies()[0]
+	csrf, err := m.CSRFToken(withCookie(httptest.NewRequest(http.MethodGet, "/admin", nil), c))
+	if err != nil {
+		t.Fatalf("CSRFToken: %v", err)
+	}
+
+	accepted := []string{
+		"http://localhost:8094",
+		"http://127.0.0.1:8094",
+		"http://[::1]:8094",
+	}
+	for _, origin := range accepted {
+		req := httptest.NewRequest(http.MethodPost, "/admin/logout", strings.NewReader(""))
+		req.AddCookie(c)
+		req.Header.Set("Origin", origin)
+		req.Header.Set(CSRFHeader, csrf)
+		if _, err := m.Owner(req); err != nil {
+			t.Fatalf("origin %q refused: %v", origin, err)
+		}
+	}
+
+	refused := []string{
+		"http://localhost:9999",      // different port
+		"https://localhost:8094",     // different scheme
+		"http://evil.example.com",    // not loopback
+		"http://127.0.0.1:8094/x",    // a path is not an origin
+		"http://127.0.0.1:8094?a=1",  // a query is not an origin
+		"http://user@127.0.0.1:8094", // userinfo is not an origin
+	}
+	for _, origin := range refused {
+		req := httptest.NewRequest(http.MethodPost, "/admin/logout", strings.NewReader(""))
+		req.AddCookie(c)
+		req.Header.Set("Origin", origin)
+		req.Header.Set(CSRFHeader, csrf)
+		if _, err := m.Owner(req); err == nil {
+			t.Fatalf("origin %q accepted", origin)
+		}
+	}
+}
+
+// TestPublicOriginIsComparedExactly keeps the relaxation to loopback: an https
+// deployment must not accept a spelling variant.
+func TestPublicOriginIsComparedExactly(t *testing.T) {
+	if !originMatches("https://olist.example.com", "https://olist.example.com") {
+		t.Fatal("an identical public origin was refused")
+	}
+	for _, origin := range []string{"http://olist.example.com", "https://OLIST.example.com:443", "https://olist.example.com:8443"} {
+		if originMatches(origin, "https://olist.example.com") {
+			t.Fatalf("public origin %q matched", origin)
+		}
+	}
+}
