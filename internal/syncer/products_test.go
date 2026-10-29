@@ -3,8 +3,8 @@ package syncer
 import (
 	"context"
 	"encoding/json"
-	"github.com/openbot/olist-mcp/internal/olist"
-	"github.com/openbot/olist-mcp/internal/store"
+	"github.com/su3h7am/olist-mcp/internal/olist"
+	"github.com/su3h7am/olist-mcp/internal/store"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"

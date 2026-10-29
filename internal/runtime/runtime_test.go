@@ -17,9 +17,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/openbot/olist-mcp/internal/config"
-	"github.com/openbot/olist-mcp/internal/owner"
-	"github.com/openbot/olist-mcp/internal/store"
+	"github.com/su3h7am/olist-mcp/internal/config"
+	"github.com/su3h7am/olist-mcp/internal/owner"
+	"github.com/su3h7am/olist-mcp/internal/store"
 	"golang.org/x/crypto/argon2"
 )
 

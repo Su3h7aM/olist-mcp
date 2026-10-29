@@ -3,7 +3,7 @@ package scheduler
 import (
 	"context"
 	"errors"
-	"github.com/openbot/olist-mcp/internal/store"
+	"github.com/su3h7am/olist-mcp/internal/store"
 	"path/filepath"
 	"testing"
 )

@@ -8,7 +8,7 @@ import (
 	"slices"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/openbot/olist-mcp/internal/store"
+	"github.com/su3h7am/olist-mcp/internal/store"
 )
 
 type Mirror interface {

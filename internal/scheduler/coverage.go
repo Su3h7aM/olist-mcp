@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/openbot/olist-mcp/internal/store"
+	"github.com/su3h7am/olist-mcp/internal/store"
 )
 
 type CoverageStore interface {

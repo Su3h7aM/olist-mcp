@@ -15,7 +15,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/openbot/olist-mcp/internal/mcpserver"
+	"github.com/su3h7am/olist-mcp/internal/mcpserver"
 )
 
 func run(ctx context.Context, address string) error {

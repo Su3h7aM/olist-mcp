@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/openbot/olist-mcp/migrations"
+	"github.com/su3h7am/olist-mcp/migrations"
 	_ "modernc.org/sqlite"
 )
 

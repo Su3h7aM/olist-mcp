@@ -1,4 +1,4 @@
-module github.com/openbot/olist-mcp
+module github.com/su3h7am/olist-mcp
 
 go 1.27.3
 

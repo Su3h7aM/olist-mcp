@@ -2,8 +2,8 @@ package admin
 
 import (
 	"context"
-	"github.com/openbot/olist-mcp/internal/oauthstate"
-	"github.com/openbot/olist-mcp/internal/tokenstore"
+	"github.com/su3h7am/olist-mcp/internal/oauthstate"
+	"github.com/su3h7am/olist-mcp/internal/tokenstore"
 	"golang.org/x/oauth2"
 	"net/http"
 	"net/http/httptest"

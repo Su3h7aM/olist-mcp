@@ -7,8 +7,8 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/openbot/olist-mcp/internal/oauthstate"
-	"github.com/openbot/olist-mcp/internal/olistauth"
+	"github.com/su3h7am/olist-mcp/internal/oauthstate"
+	"github.com/su3h7am/olist-mcp/internal/olistauth"
 	"golang.org/x/oauth2"
 )
 

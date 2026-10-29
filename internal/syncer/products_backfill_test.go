@@ -12,8 +12,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/openbot/olist-mcp/internal/olist"
-	"github.com/openbot/olist-mcp/internal/store"
+	"github.com/su3h7am/olist-mcp/internal/olist"
+	"github.com/su3h7am/olist-mcp/internal/store"
 )
 
 // fakeTiny serves a paginated product list of ids 1..total and a detail

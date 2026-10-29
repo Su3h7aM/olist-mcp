@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/openbot/olist-mcp/internal/store"
+	"github.com/su3h7am/olist-mcp/internal/store"
 )
 
 // Contacts copies contact detail records (GET /contatos/{idContato}) for one

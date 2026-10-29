@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/openbot/olist-mcp/internal/olist"
-	"github.com/openbot/olist-mcp/internal/store"
+	"github.com/su3h7am/olist-mcp/internal/olist"
+	"github.com/su3h7am/olist-mcp/internal/store"
 )
 
 // orderTiny serves GET /pedidos (paged, ids 1..total) and GET /pedidos/{id}.

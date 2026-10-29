@@ -4,7 +4,7 @@ import (
 	"context"
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/openbot/olist-mcp/internal/store"
+	"github.com/su3h7am/olist-mcp/internal/store"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"

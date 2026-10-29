@@ -20,7 +20,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/openbot/olist-mcp/internal/clientregistry"
+	"github.com/su3h7am/olist-mcp/internal/clientregistry"
 )
 
 const (
