@@ -70,6 +70,13 @@ func (engine *Engine) Run(ctx context.Context, endpoints []Endpoint) error {
 		if ordered[left].Stage != ordered[right].Stage {
 			return ordered[left].Stage < ordered[right].Stage
 		}
+		// Per-parent endpoints enumerate rows the parent endpoints stored,
+		// so they run after the top-level endpoints of the same stage.
+		leftChild := ordered[left].Child != nil
+		rightChild := ordered[right].Child != nil
+		if leftChild != rightChild {
+			return !leftChild
+		}
 		return ordered[left].Name < ordered[right].Name
 	})
 	var firstErr error
@@ -94,6 +101,12 @@ func (engine *Engine) RunEndpoint(ctx context.Context, endpoint Endpoint) error 
 	}
 	if endpoint.Write == nil {
 		return fmt.Errorf("replicasync: endpoint %s writer required", endpoint.Name)
+	}
+	if endpoint.Child != nil {
+		if endpoint.Detail != nil {
+			return fmt.Errorf("replicasync: endpoint %s cannot combine child and detail", endpoint.Name)
+		}
+		return engine.runChild(ctx, endpoint)
 	}
 	if err := progressMarkRunning(ctx, engine.engineDB, engine.engineAccount, endpoint, progressNowText(engine.engineClock())); err != nil {
 		return err

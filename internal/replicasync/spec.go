@@ -30,6 +30,17 @@ type Detail struct {
 	Write   Writer
 }
 
+// Child marks an endpoint as per-parent: the engine runs it once for each
+// stored parent record instead of paging one shared list.
+type Child struct {
+	// Parent is the parent endpoint Name whose stored replica rows supply ids.
+	Parent string
+	// IDField is the JSON key of the id on the parent item.
+	IDField string
+	// PathTemplate contains "{id}", for example "/produtos/{id}/custos".
+	PathTemplate string
+}
+
 // Endpoint describes one list endpoint the replica fetches, in stage order.
 type Endpoint struct {
 	// Name is unique across endpoints; it is the sync_progress key.
@@ -52,4 +63,6 @@ type Endpoint struct {
 	Write  Writer
 	// Detail is nil when the endpoint has no documented detail.
 	Detail *Detail
+	// Child is nil for top-level lists; set for per-parent endpoints.
+	Child *Child
 }

@@ -30,6 +30,20 @@ func progressNowText(now time.Time) string {
 	return now.UTC().Format(time.RFC3339)
 }
 
+// progressStateOf returns the stored state for one account endpoint, or ""
+// when no row exists yet. It lets per-parent runs skip completed parents.
+func progressStateOf(ctx context.Context, database *sql.DB, accountID string, endpointName string) (string, error) {
+	var state string
+	err := database.QueryRowContext(ctx, `SELECT state FROM sync_progress WHERE account_id = ? AND endpoint = ?`, accountID, endpointName).Scan(&state)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("replicasync: read %s state: %w", endpointName, err)
+	}
+	return state, nil
+}
+
 // progressCheckpointMessage encodes the resume offset for a page event.
 func progressCheckpointMessage(nextOffset int64) string {
 	encoded, err := json.Marshal(map[string]int64{"next_offset": nextOffset})
