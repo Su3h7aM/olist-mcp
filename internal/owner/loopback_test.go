@@ -1,0 +1,123 @@
+package owner
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+)
+
+// loopbackLogin builds a login request for an http loopback deployment. The
+// shared helper targets the https test origin, which the origin check refuses.
+func loopbackLogin(origin, password string) *http.Request {
+	form := url.Values{"password": {password}}
+	r := httptest.NewRequest(http.MethodPost, origin+"/admin/login", strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.Header.Set("Origin", origin)
+	r.RemoteAddr = testRemote
+	return r
+}
+
+// TestLoopbackHTTPOriginUsesInsecureCookie covers the documented local trial:
+// the whole flow runs on http://localhost, where a browser drops any cookie that
+// carries the __Host- prefix or the Secure flag.
+func TestLoopbackHTTPOriginUsesInsecureCookie(t *testing.T) {
+	m, err := New(Config{PasswordHash: testHash, PublicOrigin: "http://localhost:8094"})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	rec := doLogin(m, loopbackLogin("http://localhost:8094", testPassword))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("login = %d", rec.Code)
+	}
+	cookies := rec.Result().Cookies()
+	if len(cookies) != 1 {
+		t.Fatalf("cookies = %d", len(cookies))
+	}
+	c := cookies[0]
+	if c.Name != InsecureCookieName {
+		t.Fatalf("cookie name = %q, want %q", c.Name, InsecureCookieName)
+	}
+	if c.Secure {
+		t.Fatal("Secure is set on a loopback http origin, so the browser would discard it")
+	}
+	if !c.HttpOnly || c.SameSite != http.SameSiteStrictMode || c.Path != "/" {
+		t.Fatalf("cookie lost its protections: %+v", c)
+	}
+
+	// The session it sets must authenticate the next request, or login is useless.
+	req := httptest.NewRequest(http.MethodGet, "/admin", nil)
+	req.AddCookie(c)
+	if owner, err := m.Owner(req); err != nil || owner != "owner" {
+		t.Fatalf("Owner with the issued cookie = %q, %v", owner, err)
+	}
+}
+
+// TestNonLoopbackHTTPOriginRejected keeps the relaxation narrow: a public host
+// over plain http is a real exposure, not a local trial.
+func TestNonLoopbackHTTPOriginRejected(t *testing.T) {
+	for _, origin := range []string{
+		"http://olist.example.com",
+		"http://192.168.1.10:8094",
+		"http://10.0.0.5",
+		"ftp://localhost",
+	} {
+		if _, err := New(Config{PasswordHash: testHash, PublicOrigin: origin}); err == nil {
+			t.Fatalf("origin %q accepted", origin)
+		}
+	}
+}
+
+// TestLoopbackHTTPOriginFormsAccepted covers the accepted spellings of a
+// same-machine origin.
+func TestLoopbackHTTPOriginFormsAccepted(t *testing.T) {
+	for _, origin := range []string{"http://127.0.0.1:8094", "http://[::1]:8094", "HTTP://LOCALHOST:8094"} {
+		if _, err := New(Config{PasswordHash: testHash, PublicOrigin: origin}); err != nil {
+			t.Fatalf("origin %q rejected: %v", origin, err)
+		}
+	}
+}
+
+// TestOriginCheckMatchesConfiguredScheme makes sure the CSRF origin check
+// compares against the loopback origin as configured, not against an https one.
+func TestOriginCheckMatchesConfiguredScheme(t *testing.T) {
+	m, err := New(Config{PasswordHash: testHash, PublicOrigin: "http://localhost:8094"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	login := doLogin(m, loopbackLogin("http://localhost:8094", testPassword))
+	c := login.Result().Cookies()[0]
+	if c.Name != InsecureCookieName {
+		t.Fatalf("cookie name = %q", c.Name)
+	}
+	csrf, err := m.CSRFToken(withCookie(httptest.NewRequest(http.MethodGet, "/admin", nil), c))
+	if err != nil {
+		t.Fatalf("CSRFToken: %v", err)
+	}
+
+	// A POST from the configured origin with the token is accepted.
+	ok := httptest.NewRequest(http.MethodPost, "/admin/logout", strings.NewReader(""))
+	ok.AddCookie(c)
+	ok.Header.Set("Origin", "http://localhost:8094")
+	ok.Header.Set(CSRFHeader, csrf)
+	if _, err := m.Owner(ok); err != nil {
+		t.Fatalf("Owner at the configured origin: %v", err)
+	}
+
+	// The same request from the https spelling of the same host is refused,
+	// because origin comparison is exact.
+	bad := httptest.NewRequest(http.MethodPost, "/admin/logout", strings.NewReader(""))
+	bad.AddCookie(c)
+	bad.Header.Set("Origin", "https://localhost:8094")
+	bad.Header.Set(CSRFHeader, csrf)
+	if _, err := m.Owner(bad); err == nil {
+		t.Fatal("an https origin was accepted for an http deployment")
+	}
+}
+
+// withCookie attaches a cookie to a request.
+func withCookie(r *http.Request, c *http.Cookie) *http.Request {
+	r.AddCookie(c)
+	return r
+}

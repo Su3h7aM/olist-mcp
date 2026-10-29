@@ -256,7 +256,7 @@ func TestLoginSuccessCookieFlags(t *testing.T) {
 		t.Fatalf("login returned %d to %q", rec.Code, rec.Header().Get("Location"))
 	}
 	c := sessionCookieFrom(t, rec)
-	if !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteLaxMode {
+	if !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode {
 		t.Fatalf("cookie flags: Secure=%v HttpOnly=%v SameSite=%v", c.Secure, c.HttpOnly, c.SameSite)
 	}
 	if c.Path != "/" || c.Domain != "" {
@@ -269,7 +269,7 @@ func TestLoginSuccessCookieFlags(t *testing.T) {
 		t.Fatal("cookie name lacks the __Host- prefix")
 	}
 	raw := rec.Header().Get("Set-Cookie")
-	if !strings.Contains(raw, "Secure") || !strings.Contains(raw, "HttpOnly") || !strings.Contains(raw, "SameSite=Lax") {
+	if !strings.Contains(raw, "Secure") || !strings.Contains(raw, "HttpOnly") || !strings.Contains(raw, "SameSite=Strict") {
 		t.Fatalf("Set-Cookie attributes incomplete: %q", raw)
 	}
 	if len(c.Value) != 43 {

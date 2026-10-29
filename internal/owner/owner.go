@@ -27,9 +27,14 @@ import (
 )
 
 const (
-	// CookieName uses the __Host- prefix, so browsers require Secure, Path=/
-	// and no Domain attribute.
+	// CookieName uses the __Host- prefix, so browsers require Secure, Path=/ and
+	// no Domain attribute. It is the name used over https.
 	CookieName = "__Host-olist_owner"
+	// InsecureCookieName is used when the configured origin is loopback http. The
+	// __Host- prefix requires Secure, and a browser on plain http drops such a
+	// cookie, so a local trial needs an unprefixed name. It carries the same
+	// HttpOnly, SameSite=Strict and Path=/ protections.
+	InsecureCookieName = "olist_owner"
 	// CSRFHeader is the header accepted for the CSRF token. The form field
 	// csrf_token is accepted as well.
 	CSRFHeader = "X-CSRF-Token"
@@ -89,6 +94,8 @@ type session struct {
 type Manager struct {
 	hash        argonHash
 	origin      string
+	cookieName  string
+	secure      bool
 	ttl         time.Duration
 	maxSessions int
 	maxBody     int64
@@ -107,7 +114,7 @@ func New(cfg Config) (*Manager, error) {
 	if err != nil {
 		return nil, err
 	}
-	origin, err := normalizeOrigin(cfg.PublicOrigin)
+	origin, secure, err := normalizeOrigin(cfg.PublicOrigin)
 	if err != nil {
 		return nil, err
 	}
@@ -158,9 +165,15 @@ func New(cfg Config) (*Manager, error) {
 	if now == nil {
 		now = time.Now
 	}
+	name := CookieName
+	if !secure {
+		name = InsecureCookieName
+	}
 	return &Manager{
 		hash:        h,
 		origin:      origin,
+		cookieName:  name,
+		secure:      secure,
 		ttl:         ttl,
 		maxSessions: maxSessions,
 		maxBody:     maxBody,
@@ -210,7 +223,7 @@ func (m *Manager) Login(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "cannot start session", http.StatusServiceUnavailable)
 		return
 	}
-	http.SetCookie(w, cookie(id, m.ttl))
+	http.SetCookie(w, m.cookie(id))
 	http.Redirect(w, r, "/admin/", http.StatusSeeOther)
 }
 
@@ -225,11 +238,11 @@ func (m *Manager) Logout(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	id, _ := sessionCookie(r)
+	id, _ := m.sessionCookie(r)
 	m.mu.Lock()
 	delete(m.sessions, hashID(id))
 	m.mu.Unlock()
-	http.SetCookie(w, &http.Cookie{Name: CookieName, Value: "", Path: "/", MaxAge: -1, Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+	http.SetCookie(w, m.clearedCookie())
 	http.Redirect(w, r, "/admin/login", http.StatusSeeOther)
 }
 
@@ -238,7 +251,7 @@ func (m *Manager) Logout(w http.ResponseWriter, r *http.Request) {
 // except GET, HEAD and OPTIONS) it also requires the exact origin and the
 // session's CSRF token.
 func (m *Manager) Owner(r *http.Request) (string, error) {
-	id, err := sessionCookie(r)
+	id, err := m.sessionCookie(r)
 	if err != nil {
 		return "", ErrUnauthenticated
 	}
@@ -264,7 +277,7 @@ func (m *Manager) Owner(r *http.Request) (string, error) {
 // CSRFToken returns the token for the current session, for embedding in forms.
 // It requires a valid session.
 func (m *Manager) CSRFToken(r *http.Request) (string, error) {
-	id, err := sessionCookie(r)
+	id, err := m.sessionCookie(r)
 	if err != nil {
 		return "", ErrUnauthenticated
 	}
@@ -303,7 +316,7 @@ func (m *Manager) newSession(r *http.Request) (string, error) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if old, err := sessionCookie(r); err == nil {
+	if old, err := m.sessionCookie(r); err == nil {
 		delete(m.sessions, hashID(old))
 	}
 	now := m.now()
@@ -377,8 +390,8 @@ func (m *Manager) readForm(r *http.Request) (url.Values, error) {
 	return url.ParseQuery(string(data))
 }
 
-func sessionCookie(r *http.Request) (string, error) {
-	c, err := r.Cookie(CookieName)
+func (m *Manager) sessionCookie(r *http.Request) (string, error) {
+	c, err := r.Cookie(m.cookieName)
 	if err != nil || len(c.Value) != base64.RawURLEncoding.EncodedLen(sessionIDBytes) {
 		return "", ErrUnauthenticated
 	}
@@ -388,25 +401,61 @@ func sessionCookie(r *http.Request) (string, error) {
 	return c.Value, nil
 }
 
-func cookie(id string, ttl time.Duration) *http.Cookie {
+// cookie builds the session cookie. Secure is set whenever the origin is https;
+// over loopback http it must be off or the browser would discard the cookie.
+func (m *Manager) cookie(id string) *http.Cookie {
 	return &http.Cookie{
-		Name:     CookieName,
+		Name:     m.cookieName,
 		Value:    id,
 		Path:     "/",
-		MaxAge:   int(ttl.Seconds()),
-		Secure:   true,
+		MaxAge:   int(m.ttl.Seconds()),
+		Secure:   m.secure,
 		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
+		SameSite: http.SameSiteStrictMode,
 	}
 }
 
-func normalizeOrigin(raw string) (string, error) {
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil ||
-		(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
-		return "", errors.New("public origin must be an https origin with no path, query or fragment")
+// clearedCookie expires the session cookie using the same attributes it was set
+// with, so a browser matches it.
+func (m *Manager) clearedCookie() *http.Cookie {
+	return &http.Cookie{
+		Name:     m.cookieName,
+		Value:    "",
+		Path:     "/",
+		MaxAge:   -1,
+		Secure:   m.secure,
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
 	}
-	return "https://" + strings.ToLower(u.Host), nil
+}
+
+// normalizeOrigin validates the configured origin and reports whether cookies
+// may use the Secure flag. https is required for any public host; a loopback
+// host may use http, which is what a same-machine trial uses.
+func normalizeOrigin(raw string) (origin string, secure bool, err error) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.User != nil ||
+		(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+		return "", false, errors.New("public origin must be an origin with no path, query or fragment")
+	}
+	host := strings.ToLower(u.Host)
+	switch {
+	case u.Scheme == "https":
+		return "https://" + host, true, nil
+	case u.Scheme == "http" && loopbackHost(u.Hostname()):
+		return "http://" + host, false, nil
+	}
+	return "", false, errors.New("public origin must be https, or http on a loopback host")
+}
+
+// loopbackHost reports whether a host names this machine only.
+func loopbackHost(host string) bool {
+	host = strings.ToLower(strings.Trim(host, "[]"))
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func clientKey(r *http.Request) string {
