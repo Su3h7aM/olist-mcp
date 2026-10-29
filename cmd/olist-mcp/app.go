@@ -7,6 +7,8 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"strings"
@@ -19,6 +21,7 @@ import (
 	"github.com/su3h7am/olist-mcp/internal/clientregistration"
 	"github.com/su3h7am/olist-mcp/internal/clientregistry"
 	"github.com/su3h7am/olist-mcp/internal/config"
+	"github.com/su3h7am/olist-mcp/internal/gateway"
 	"github.com/su3h7am/olist-mcp/internal/grants"
 	"github.com/su3h7am/olist-mcp/internal/mcpauth"
 	"github.com/su3h7am/olist-mcp/internal/mcpserver"
@@ -26,6 +29,7 @@ import (
 	"github.com/su3h7am/olist-mcp/internal/refreshtokens"
 	"github.com/su3h7am/olist-mcp/internal/runtime"
 	"github.com/su3h7am/olist-mcp/internal/store"
+	"github.com/su3h7am/olist-mcp/internal/syncstate"
 )
 
 // tokenKeyBytes is the AES/XChaCha key size the token store requires.
@@ -43,6 +47,10 @@ type app struct {
 	// kicks wakes an account's sync loop. A connection sends on it so the new
 	// credentials are used at once instead of at the next timer tick.
 	kicks map[string]chan struct{}
+	// events is what sync and agent reads report to; the dashboard and the
+	// periodic status line read it.
+	events  *syncstate.Registry
+	gateway *gateway.Gateway
 }
 
 // newApp builds every dependency, then the routing. It performs no network I/O
@@ -114,11 +122,27 @@ func newAppWith(ctx context.Context, cfg *config.Config, tune func(*runtime.Opti
 		Config:    cfg,
 		OwnerAuth: ownerManager.Owner,
 		TokenKey:  key,
+		Events:    syncstate.New(slog.New(slog.NewTextHandler(log.Writer(), nil)), nil),
 	}
 	if tune != nil {
 		tune(&options)
 	}
 	a.runtime, err = runtime.New(ctx, options)
+	if err != nil {
+		return fail(err)
+	}
+	a.events = a.runtime.Events()
+	// Agent reads go through the gateway: mirror first, then Olist on the
+	// on-demand budget, saved to the mirror after the answer is sent.
+	readers := map[string]gateway.Reader{}
+	for _, id := range a.runtime.Accounts() {
+		reader, ok := a.runtime.OnDemandReader(id)
+		if !ok {
+			return fail(fmt.Errorf("account %s has no on-demand reader", id))
+		}
+		readers[id] = reader
+	}
+	a.gateway, err = gateway.New(gateway.Config{Mirror: a.runtime.Mirror(), Readers: readers, Events: a.events})
 	if err != nil {
 		return fail(err)
 	}
@@ -156,7 +180,7 @@ func newAppWith(ctx context.Context, cfg *config.Config, tune func(*runtime.Opti
 		}
 		return info, nil
 	}
-	mcpHandler, metadataHandler, err := mcpserver.ProtectedMirror(cfg.PublicURL, verifier, a.runtime.Mirror())
+	mcpHandler, metadataHandler, err := mcpserver.ProtectedGateway(cfg.PublicURL, verifier, a.runtime.Mirror(), a.gateway)
 	if err != nil {
 		return fail(err)
 	}
@@ -219,6 +243,8 @@ func (a *app) Handler() http.Handler {
 // account's failures or rate limits never delay another's.
 func (a *app) StartSync(ctx context.Context) {
 	interval := time.Duration(a.cfg.SyncIntervalMinutes) * time.Minute
+	a.workers.Add(1)
+	go a.statusLoop(ctx, statusEvery)
 	for _, id := range a.runtime.Accounts() {
 		a.workers.Add(1)
 		go a.syncLoop(ctx, id, interval)
@@ -234,6 +260,8 @@ func (a *app) syncLoop(ctx context.Context, account string, interval time.Durati
 	for {
 		started := time.Now()
 		err := a.runtime.SyncOnce(ctx, account)
+		next := time.Now().Add(interval)
+		a.events.SetNextRun(account, next)
 		switch {
 		case ctx.Err() != nil:
 			return
@@ -242,7 +270,7 @@ func (a *app) syncLoop(ctx context.Context, account string, interval time.Durati
 		default:
 			logf("sync %s complete after %s", account, time.Since(started).Round(time.Second))
 		}
-		timer := time.NewTimer(interval)
+		timer := time.NewTimer(time.Until(next))
 		select {
 		case <-ctx.Done():
 			timer.Stop()
@@ -272,6 +300,15 @@ func oneLine(err error) string {
 // Close stops the sync workers and releases every database.
 func (a *app) Close() {
 	a.workers.Wait()
+	// Let queued agent writes reach the mirror before it closes, but never wait
+	// longer than five seconds for a stuck database.
+	if a.gateway != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if err := a.gateway.Close(ctx); err != nil {
+			logf("saving queued records: %v", err)
+		}
+		cancel()
+	}
 	if a.runtime != nil {
 		if err := a.runtime.Close(); err != nil {
 			logf("closing runtime: %v", err)
@@ -296,6 +333,7 @@ func (a *app) accountPages(ctx context.Context) ([]adminpage.Account, error) {
 			DisplayName: displayName(a.cfg, id),
 			Coverage:    a.coverage(ctx, id),
 			Connected:   a.runtime.Connected(ctx, id),
+			Activity:    a.events.Snapshot(id),
 		})
 	}
 	return out, nil
@@ -369,4 +407,44 @@ func securityHeaders(next http.Handler) http.Handler {
 // logf writes one line without ever including a request body, token or secret.
 func logf(format string, args ...any) {
 	fmt.Fprintf(os.Stderr, format+"\n", args...)
+}
+
+// statusEvery is how often the terminal gets a one-line-per-account summary.
+// Per-pass lines are logged as they happen; this shows the whole picture even
+// when nothing changed, so a quiet daemon is visibly alive.
+const statusEvery = 5 * time.Minute
+
+// statusLoop writes the status summary on a fixed period until ctx ends.
+func (a *app) statusLoop(ctx context.Context, every time.Duration) {
+	defer a.workers.Done()
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			a.logStatus()
+		}
+	}
+}
+
+// logStatus writes one summary line per account. It carries counts and states
+// only: no record data and no credentials.
+func (a *app) logStatus() {
+	for _, id := range a.events.Accounts() {
+		s := a.events.Snapshot(id)
+		var parts []string
+		for _, r := range s.Resources {
+			part := r.Name + "=" + string(r.Phase)
+			if r.Phase == syncstate.PhaseRunning {
+				part += fmt.Sprintf("(%d records)", r.Progress.Records)
+			}
+			parts = append(parts, part)
+		}
+		logf("status %s: cycle=%d sync[%s] agents[mirror=%d live=%d search=%d errors=%d rate_limited=%d] cache[queued=%d saved=%d dropped=%d]",
+			id, s.Cycle, strings.Join(parts, " "),
+			s.Demand.MirrorHits, s.Demand.LiveFetches, s.Demand.LiveSearches, s.Demand.Errors, s.Demand.RateLimited,
+			s.Cache.Queued, s.Cache.Written, s.Cache.Dropped)
+	}
 }
