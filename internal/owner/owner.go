@@ -338,7 +338,10 @@ func (m *Manager) newSession(r *http.Request) (string, error) {
 // exactly. Without an Origin header it requires Sec-Fetch-Site: same-origin.
 // A request with neither is refused.
 func (m *Manager) checkOrigin(r *http.Request) error {
-	if origin := r.Header.Get("Origin"); origin != "" {
+	// "null" is what Firefox sends on a same-origin form POST when the page sets
+	// Referrer-Policy: no-referrer, which every admin page does. It carries no
+	// information, so it is judged by Sec-Fetch-Site like an absent Origin.
+	if origin := r.Header.Get("Origin"); origin != "" && origin != "null" {
 		if originMatches(origin, m.origin) {
 			return nil
 		}

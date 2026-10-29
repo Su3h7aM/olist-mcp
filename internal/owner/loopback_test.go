@@ -211,3 +211,41 @@ func TestLoopbackRequestAcceptsTheHostInUse(t *testing.T) {
 		}
 	}
 }
+
+// TestFirefoxNullOriginWithSameOriginFetchSite reproduces the real browser
+// request that returned 403 on every attempt. The login page sets
+// Referrer-Policy: no-referrer, and Firefox then sends "Origin: null" on a
+// same-origin form POST. The browser still marks the request
+// Sec-Fetch-Site: same-origin, which a page cannot forge, so it must be accepted.
+func TestFirefoxNullOriginWithSameOriginFetchSite(t *testing.T) {
+	m, err := New(Config{PasswordHash: testHash, PublicOrigin: "http://localhost:8094"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	build := func(origin, site string) *http.Request {
+		req := loopbackLogin("http://localhost:8094", testPassword)
+		req.Host = "localhost:8094"
+		req.Header.Del("Origin")
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		if site != "" {
+			req.Header.Set("Sec-Fetch-Site", site)
+		}
+		return req
+	}
+	if rec := doLogin(m, build("null", "same-origin")); rec.Code != http.StatusSeeOther {
+		t.Fatalf("Origin null + same-origin = %d, want 303", rec.Code)
+	}
+	// A cross-site page produces the same null Origin, but the browser labels it
+	// cross-site, so it must stay refused.
+	for _, site := range []string{"cross-site", "same-site", "none", ""} {
+		if rec := doLogin(m, build("null", site)); rec.Code != http.StatusForbidden {
+			t.Fatalf("Origin null + Sec-Fetch-Site %q = %d, want 403", site, rec.Code)
+		}
+	}
+	// A real foreign Origin is refused even if the fetch site header claims same-origin.
+	if rec := doLogin(m, build("http://evil.example.com", "same-origin")); rec.Code != http.StatusForbidden {
+		t.Fatalf("foreign Origin = %d, want 403", rec.Code)
+	}
+}
