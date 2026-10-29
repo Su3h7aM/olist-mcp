@@ -33,7 +33,7 @@ func TestTrackedJobReadsOnlyChangesAfterAFullPass(t *testing.T) {
 	db := newCoverageDB(t)
 	var sinces []time.Time
 	var fail error
-	job, err := TrackedJob("a", "produtos", "list", db, time.Hour, func(_ context.Context, since time.Time) error {
+	job, err := TrackedJob("a", "produtos", "list", db, time.Hour, func(_ context.Context, since time.Time, _ bool) error {
 		sinces = append(sinces, since)
 		return fail
 	})
@@ -103,7 +103,7 @@ func TestUnreadableCursorForcesAFullPass(t *testing.T) {
 			t.Fatal(err)
 		}
 		var since time.Time = time.Now()
-		job, _ := TrackedJob("a", "produtos", "list", db, time.Hour, func(_ context.Context, s time.Time) error { since = s; return nil })
+		job, _ := TrackedJob("a", "produtos", "list", db, time.Hour, func(_ context.Context, s time.Time, _ bool) error { since = s; return nil })
 		if err := job.Run(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -114,7 +114,48 @@ func TestUnreadableCursorForcesAFullPass(t *testing.T) {
 }
 
 func TestTrackedJobRefusesNonPositiveFullInterval(t *testing.T) {
-	if _, err := TrackedJob("a", "produtos", "list", newCoverageDB(t), 0, func(context.Context, time.Time) error { return nil }); err == nil {
+	if _, err := TrackedJob("a", "produtos", "list", newCoverageDB(t), 0, func(context.Context, time.Time, bool) error { return nil }); err == nil {
 		t.Fatal("zero full interval accepted")
+	}
+}
+
+// TestOnlyTheFirstFullPassResumes: resume applies while no full pass has ever
+// completed, so an interrupted backfill is finished rather than redone, and
+// never after that, or edits in Olist would not be picked up.
+func TestOnlyTheFirstFullPassResumes(t *testing.T) {
+	ctx := context.Background()
+	db := newCoverageDB(t)
+	var resumes []bool
+	var fail error
+	job, _ := TrackedJob("a", "produtos", "list", db, time.Hour, func(_ context.Context, _ time.Time, resume bool) error {
+		resumes = append(resumes, resume)
+		return fail
+	})
+	fail = errors.New("killed mid-backfill")
+	_ = job.Run(ctx)
+	_ = job.Run(ctx) // the retry is still the first full pass
+	fail = nil
+	if err := job.Run(ctx); err != nil { // completes it
+		t.Fatal(err)
+	}
+	if err := job.Run(ctx); err != nil { // delta
+		t.Fatal(err)
+	}
+	// Age the full pass: a later full pass must not resume.
+	old := formatCursor(time.Now().Add(-5*time.Minute), time.Now().Add(-2*time.Hour))
+	if err := db.UpsertCoverage(ctx, store.Coverage{AccountID: "a", Resource: "produtos", SyncClass: "list", Status: store.StatusComplete, LastSuccessAt: time.Now(), Cursor: old}); err != nil {
+		t.Fatal(err)
+	}
+	if err := job.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	want := []bool{true, true, true, false, false}
+	if len(resumes) != len(want) {
+		t.Fatalf("resumes = %v", resumes)
+	}
+	for i := range want {
+		if resumes[i] != want[i] {
+			t.Fatalf("resumes = %v, want %v", resumes, want)
+		}
 	}
 }

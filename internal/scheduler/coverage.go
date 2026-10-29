@@ -27,7 +27,11 @@ const (
 
 // Pass is one pass of a job. A zero since means a full pass; otherwise the job
 // reads only records Olist reports as changed at or after Since.
-type Pass func(ctx context.Context, since time.Time) error
+//
+// resume is true only for a full pass when no full pass has ever completed:
+// whatever the mirror already holds then came from an interrupted first
+// backfill, and the job may keep it instead of fetching it again.
+type Pass func(ctx context.Context, since time.Time, resume bool) error
 
 // TrackedJob records partial before running and complete only after a clean
 // return. On failure, it retains the last successful time and records error.
@@ -58,7 +62,7 @@ func TrackedJob(account, resource, class string, db CoverageStore, fullEvery tim
 		if err := db.UpsertCoverage(ctx, row); err != nil {
 			return err
 		}
-		runErr := run(ctx, since)
+		runErr := run(ctx, since, full && lastFull.IsZero())
 		// Preserve the outcome on shutdown, but do not wait indefinitely for SQLite.
 		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()

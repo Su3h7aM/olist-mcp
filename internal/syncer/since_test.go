@@ -17,14 +17,14 @@ import (
 // documents for "changed since", the Brazilian wall-clock format, and that a
 // zero time asks for everything.
 func TestChangedSinceSendsOlistsFilter(t *testing.T) {
-	type run func(context.Context, Reader, Writer, string, time.Time) (Progress, error)
+	type run func(context.Context, Reader, Writer, string, ...Option) (Progress, error)
 	cases := []struct {
 		resource, param string
 		run             run
 	}{
-		{"produtos", "dataAlteracao", ProductsChangedSince},
-		{"contatos", "dataAtualizacao", ContactsChangedSince},
-		{"pedidos", "dataAtualizacao", OrdersChangedSince},
+		{"produtos", "dataAlteracao", Products},
+		{"contatos", "dataAtualizacao", Contacts},
+		{"pedidos", "dataAtualizacao", Orders},
 	}
 	// 15:30 UTC is 12:30 in São Paulo (UTC-3, no daylight saving since 2019).
 	since := time.Date(2026, 10, 29, 15, 30, 5, 0, time.UTC)
@@ -55,7 +55,7 @@ func TestChangedSinceSendsOlistsFilter(t *testing.T) {
 			}
 			defer db.Close()
 			for _, at := range []time.Time{since, {}} {
-				if _, err := tc.run(ctx, api, db, "a", at); err != nil {
+				if _, err := tc.run(ctx, api, db, "a", WithSince(at)); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -63,5 +63,61 @@ func TestChangedSinceSendsOlistsFilter(t *testing.T) {
 				t.Fatalf("%s values = %q, want the São Paulo time then none", tc.param, seen)
 			}
 		})
+	}
+}
+
+// TestResumeSkipsRecordsAlreadyMirrored: finishing an interrupted backfill reads
+// the list again but fetches detail only for what is missing, and without
+// WithResume every record is fetched.
+func TestResumeSkipsRecordsAlreadyMirrored(t *testing.T) {
+	var mu sync.Mutex
+	details := map[string]int{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/produtos":
+			w.Write([]byte(`{"itens":[{"id":1},{"id":2}],"paginacao":{"limit":100,"offset":0,"total":2}}`))
+		case "/produtos/1", "/produtos/2":
+			mu.Lock()
+			details[r.URL.Path]++
+			mu.Unlock()
+			w.Write([]byte(`{"id":` + r.URL.Path[len("/produtos/"):] + `}`))
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+	api, err := olist.NewClient(srv.URL, func(context.Context) (string, error) { return "token", nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err = db.PutAccount(ctx, "a", "A"); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Put(ctx, store.Record{AccountID: "a", Resource: "produtos", RemoteID: "1", Payload: []byte(`{"id":1,"old":true}`), ObservedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err = Products(ctx, api, db, "a", WithResume()); err != nil {
+		t.Fatal(err)
+	}
+	if details["/produtos/1"] != 0 || details["/produtos/2"] != 1 {
+		t.Fatalf("resume fetched %v, want only product 2", details)
+	}
+	kept, _ := db.Get(ctx, "a", "produtos", "1")
+	if string(kept.Payload) != `{"id":1,"old":true}` {
+		t.Fatalf("resume overwrote a stored record: %s", kept.Payload)
+	}
+
+	if _, err = Products(ctx, api, db, "a"); err != nil {
+		t.Fatal(err)
+	}
+	if details["/produtos/1"] != 1 || details["/produtos/2"] != 2 {
+		t.Fatalf("a plain pass fetched %v, want both again", details)
 	}
 }

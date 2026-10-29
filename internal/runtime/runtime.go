@@ -277,16 +277,16 @@ func (rt *Runtime) Jobs(accountID string) ([]scheduler.Job, error) {
 		run             scheduler.Pass
 	}
 	specs := []spec{
-		{"produtos", "list", func(ctx context.Context, since time.Time) error {
-			_, err := syncer.ProductsChangedSince(ctx, a.reader, rt.mirror, a.id, since)
+		{"produtos", "list", func(ctx context.Context, since time.Time, resume bool) error {
+			_, err := syncer.Products(ctx, a.reader, rt.mirror, a.id, passOptions(since, resume)...)
 			return err
 		}},
-		{"contatos", "list", func(ctx context.Context, since time.Time) error {
-			_, err := syncer.ContactsChangedSince(ctx, a.reader, rt.mirror, a.id, since)
+		{"contatos", "list", func(ctx context.Context, since time.Time, resume bool) error {
+			_, err := syncer.Contacts(ctx, a.reader, rt.mirror, a.id, passOptions(since, resume)...)
 			return err
 		}},
-		{"pedidos", "list", func(ctx context.Context, since time.Time) error {
-			_, err := syncer.OrdersChangedSince(ctx, a.reader, rt.mirror, a.id, since)
+		{"pedidos", "list", func(ctx context.Context, since time.Time, resume bool) error {
+			_, err := syncer.Orders(ctx, a.reader, rt.mirror, a.id, passOptions(since, resume)...)
 			return err
 		}},
 	}
@@ -318,6 +318,17 @@ func (rt *Runtime) SyncOnce(ctx context.Context, accountID string) error {
 	if err != nil {
 		return err
 	}
+	// Jobs run one after another, so a resource still waiting its turn would keep
+	// showing the failure of the previous cycle. Say it is queued instead; the
+	// last success time and cursor are kept.
+	for _, j := range jobs {
+		if cov, err := rt.mirror.GetCoverage(ctx, accountID, j.Name); err == nil && cov.Status == store.StatusError {
+			cov.Status = store.StatusPending
+			if err := rt.mirror.UpsertCoverage(ctx, cov); err != nil {
+				return err
+			}
+		}
+	}
 	var errs []error
 	for _, j := range jobs {
 		if err := ctx.Err(); err != nil {
@@ -340,4 +351,13 @@ func (rt *Runtime) Close() error {
 		errs = append(errs, rt.mirror.Close())
 	}
 	return errors.Join(errs...)
+}
+
+// passOptions turns a scheduled pass into syncer options.
+func passOptions(since time.Time, resume bool) []syncer.Option {
+	opts := []syncer.Option{syncer.WithSince(since)}
+	if resume {
+		opts = append(opts, syncer.WithResume())
+	}
+	return opts
 }

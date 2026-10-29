@@ -16,14 +16,9 @@ import (
 // account, paging through GET /contatos. Records are upserted per account; the
 // run never deletes local rows. An interrupted run can be restarted safely.
 // Contacts with situacao "E" (excluded) are stored as returned by Olist.
-func Contacts(ctx context.Context, api Reader, db Writer, account string) (Progress, error) {
-	return ContactsChangedSince(ctx, api, db, account, time.Time{})
-}
-
-// ContactsChangedSince is Contacts limited to records Olist reports as updated
-// at or after since (dataAtualizacao). A zero since copies everything.
-func ContactsChangedSince(ctx context.Context, api Reader, db Writer, account string, since time.Time) (Progress, error) {
+func Contacts(ctx context.Context, api Reader, db Writer, account string, opts ...Option) (Progress, error) {
 	var progress Progress
+	o := newOptions(opts)
 	if account == "" || api == nil || db == nil {
 		return progress, errors.New("account, API and store are required")
 	}
@@ -32,7 +27,7 @@ func ContactsChangedSince(ctx context.Context, api Reader, db Writer, account st
 		if err := ctx.Err(); err != nil {
 			return progress, err
 		}
-		raw, err := api.Get(ctx, "/contatos", withChangedSince(url.Values{"limit": {strconv.Itoa(limit)}, "offset": {strconv.Itoa(offset)}}, "dataAtualizacao", since))
+		raw, err := api.Get(ctx, "/contatos", withChangedSince(url.Values{"limit": {strconv.Itoa(limit)}, "offset": {strconv.Itoa(offset)}}, "dataAtualizacao", o.since))
 		if err != nil {
 			return progress, err
 		}
@@ -63,6 +58,9 @@ func ContactsChangedSince(ctx context.Context, api Reader, db Writer, account st
 		for _, id := range ids {
 			if err := ctx.Err(); err != nil {
 				return progress, err
+			}
+			if o.stored(ctx, db, account, "contatos", id) {
+				continue
 			}
 			detail, err := api.Get(ctx, fmt.Sprintf("/contatos/%d", id), nil)
 			if err != nil {
