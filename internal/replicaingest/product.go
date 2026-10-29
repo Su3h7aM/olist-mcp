@@ -5,9 +5,7 @@ import (
 	"fmt"
 )
 
-// ProductRow matches the products table columns. Every column except the
-// key is nullable; Present records which columns this payload carried with
-// a usable value, so a list write updates only those.
+// ProductRow matches the products table columns. Every column except the key is nullable; Present records which columns this payload carried with a usable value, so a list write updates only those.
 type ProductRow struct {
 	ID      int64
 	Present map[string]bool
@@ -71,11 +69,10 @@ func newProductRow(id int64) *ProductRow {
 	return &ProductRow{ID: id, Present: map[string]bool{}}
 }
 
-func (r *ProductRow) set(col string) {
-	r.Present[col] = true
+func (row *ProductRow) set(col string) {
+	row.Present[col] = true
 }
 
-// productColumns lists every mapped products column in a stable order.
 var productColumns = []string{
 	"sku", "gtin", "descricao", "descricao_complementar", "tipo", "tipo_variacao", "situacao",
 	"unidade", "unidade_por_caixa", "ncm", "origem", "codigo_lista_servicos", "garantia", "observacoes",
@@ -101,102 +98,102 @@ var productListColumns = map[string]bool{
 }
 
 // value returns the column value for SQL (typed nil pointers become NULL).
-func (r *ProductRow) value(col string) any {
+func (row *ProductRow) value(col string) any {
 	switch col {
 	case "sku":
-		return r.SKU
+		return row.SKU
 	case "gtin":
-		return r.GTIN
+		return row.GTIN
 	case "descricao":
-		return r.Descricao
+		return row.Descricao
 	case "descricao_complementar":
-		return r.DescricaoComplementar
+		return row.DescricaoComplementar
 	case "tipo":
-		return r.Tipo
+		return row.Tipo
 	case "tipo_variacao":
-		return r.TipoVariacao
+		return row.TipoVariacao
 	case "situacao":
-		return r.Situacao
+		return row.Situacao
 	case "unidade":
-		return r.Unidade
+		return row.Unidade
 	case "unidade_por_caixa":
-		return r.UnidadePorCaixa
+		return row.UnidadePorCaixa
 	case "ncm":
-		return r.NCM
+		return row.NCM
 	case "origem":
-		return r.Origem
+		return row.Origem
 	case "codigo_lista_servicos":
-		return r.CodigoListaServicos
+		return row.CodigoListaServicos
 	case "garantia":
-		return r.Garantia
+		return row.Garantia
 	case "observacoes":
-		return r.Observacoes
+		return row.Observacoes
 	case "categoria_id":
-		return r.CategoriaID
+		return row.CategoriaID
 	case "marca_id":
-		return r.MarcaID
+		return row.MarcaID
 	case "produto_pai_id":
-		return r.ProdutoPaiID
+		return row.ProdutoPaiID
 	case "preco_cents":
-		return r.PrecoCents
+		return row.PrecoCents
 	case "preco_custo_cents":
-		return r.PrecoCustoCents
+		return row.PrecoCustoCents
 	case "preco_custo_medio_cents":
-		return r.PrecoCustoMedioCents
+		return row.PrecoCustoMedioCents
 	case "preco_promocional_cents":
-		return r.PrecoPromocionalCents
+		return row.PrecoPromocionalCents
 	case "estoque_controlar":
-		return r.EstoqueControlar
+		return row.EstoqueControlar
 	case "estoque_dias_preparacao":
-		return r.EstoqueDiasPreparacao
+		return row.EstoqueDiasPreparacao
 	case "estoque_localizacao":
-		return r.EstoqueLocalizacao
+		return row.EstoqueLocalizacao
 	case "estoque_maximo":
-		return r.EstoqueMaximo
+		return row.EstoqueMaximo
 	case "estoque_minimo":
-		return r.EstoqueMinimo
+		return row.EstoqueMinimo
 	case "estoque_quantidade":
-		return r.EstoqueQuantidade
+		return row.EstoqueQuantidade
 	case "estoque_sob_encomenda":
-		return r.EstoqueSobEncomenda
+		return row.EstoqueSobEncomenda
 	case "dimensao_altura":
-		return r.DimensaoAltura
+		return row.DimensaoAltura
 	case "dimensao_comprimento":
-		return r.DimensaoComprimento
+		return row.DimensaoComprimento
 	case "dimensao_diametro":
-		return r.DimensaoDiametro
+		return row.DimensaoDiametro
 	case "dimensao_largura":
-		return r.DimensaoLargura
+		return row.DimensaoLargura
 	case "dimensao_peso_bruto":
-		return r.DimensaoPesoBruto
+		return row.DimensaoPesoBruto
 	case "dimensao_peso_liquido":
-		return r.DimensaoPesoLiquido
+		return row.DimensaoPesoLiquido
 	case "dimensao_quantidade_volumes":
-		return r.DimensaoQuantidadeVolumes
+		return row.DimensaoQuantidadeVolumes
 	case "dimensao_embalagem_id":
-		return r.DimensaoEmbalagemID
+		return row.DimensaoEmbalagemID
 	case "dimensao_embalagem_tipo":
-		return r.DimensaoEmbalagemTipo
+		return row.DimensaoEmbalagemTipo
 	case "dimensao_embalagem_descricao":
-		return r.DimensaoEmbalagemDescricao
+		return row.DimensaoEmbalagemDescricao
 	case "seo_descricao":
-		return r.SEODescricao
+		return row.SEODescricao
 	case "seo_link_video":
-		return r.SEOLinkVideo
+		return row.SEOLinkVideo
 	case "seo_slug":
-		return r.SEOSlug
+		return row.SEOSlug
 	case "seo_titulo":
-		return r.SEOTitulo
+		return row.SEOTitulo
 	case "tributacao_classe_ipi":
-		return r.TributacaoClasseIPI
+		return row.TributacaoClasseIPI
 	case "tributacao_gtin_embalagem":
-		return r.TributacaoGTINEmbalagem
+		return row.TributacaoGTINEmbalagem
 	case "tributacao_valor_ipi_fixo_cents":
-		return r.TributacaoValorIPIFixoCents
+		return row.TributacaoValorIPIFixoCents
 	case "data_criacao":
-		return r.DataCriacao
+		return row.DataCriacao
 	case "data_alteracao":
-		return r.DataAlteracao
+		return row.DataAlteracao
 	}
 	return nil
 }
@@ -310,70 +307,70 @@ var productDetailKnown = map[string]bool{
 	"dataCriacao": true, "dataAlteracao": true,
 }
 
-func mapProductBase(o rawObj, res *Result, row *ProductRow, prefix string) error {
-	if v, ok := optString(o, res, prefix, "sku"); ok {
-		row.SKU = v
+func mapProductBase(object rawObj, res *Result, row *ProductRow, prefix string) error {
+	if value, ok := optString(object, res, prefix, "sku"); ok {
+		row.SKU = value
 		row.set("sku")
 	}
-	if v, ok := optString(o, res, prefix, "gtin"); ok {
-		row.GTIN = v
+	if gtinValue, ok := optString(object, res, prefix, "gtin"); ok {
+		row.GTIN = gtinValue
 		row.set("gtin")
 	}
-	if v, ok := optString(o, res, prefix, "descricao"); ok {
-		row.Descricao = v
+	if descricaoValue, ok := optString(object, res, prefix, "descricao"); ok {
+		row.Descricao = descricaoValue
 		row.set("descricao")
 	}
-	if v, ok := optString(o, res, prefix, "tipo"); ok {
-		if err := checkEnum(prefix+"tipo", *v, productTipoSet); err != nil {
+	if tipoValue, ok := optString(object, res, prefix, "tipo"); ok {
+		if err := checkEnum(prefix+"tipo", *tipoValue, productTipoSet); err != nil {
 			return err
 		}
-		row.Tipo = v
+		row.Tipo = tipoValue
 		row.set("tipo")
 	}
-	if v, ok := optString(o, res, prefix, "tipoVariacao"); ok {
-		if err := checkEnum(prefix+"tipoVariacao", *v, productTipoVariacaoSet); err != nil {
+	if tipoVariacaoValue, ok := optString(object, res, prefix, "tipoVariacao"); ok {
+		if err := checkEnum(prefix+"tipoVariacao", *tipoVariacaoValue, productTipoVariacaoSet); err != nil {
 			return err
 		}
-		row.TipoVariacao = v
+		row.TipoVariacao = tipoVariacaoValue
 		row.set("tipo_variacao")
 	}
-	if v, ok := optString(o, res, prefix, "situacao"); ok {
-		if err := checkEnum(prefix+"situacao", *v, productSituacaoSet); err != nil {
+	if situacaoValue, ok := optString(object, res, prefix, "situacao"); ok {
+		if err := checkEnum(prefix+"situacao", *situacaoValue, productSituacaoSet); err != nil {
 			return err
 		}
-		row.Situacao = v
+		row.Situacao = situacaoValue
 		row.set("situacao")
 	}
-	if v, ok := optString(o, res, prefix, "unidade"); ok {
-		row.Unidade = v
+	if unidadeValue, ok := optString(object, res, prefix, "unidade"); ok {
+		row.Unidade = unidadeValue
 		row.set("unidade")
 	}
-	if v, ok := optTime(o, res, prefix, "dataCriacao"); ok {
-		row.DataCriacao = v
+	if dataCriacaoValue, ok := optTime(object, res, prefix, "dataCriacao"); ok {
+		row.DataCriacao = dataCriacaoValue
 		row.set("data_criacao")
 	}
-	if v, ok := optTime(o, res, prefix, "dataAlteracao"); ok {
-		row.DataAlteracao = v
+	if dataAlteracaoValue, ok := optTime(object, res, prefix, "dataAlteracao"); ok {
+		row.DataAlteracao = dataAlteracaoValue
 		row.set("data_alteracao")
 	}
-	if precos, ok := optObj(o, res, prefix, "precos"); ok {
-		for _, k := range unknownTop(precos, map[string]bool{"preco": true, "precoPromocional": true, "precoCusto": true, "precoCustoMedio": true}) {
-			res.add(prefix + "precos." + k)
+	if prices, ok := optObj(object, res, prefix, "precos"); ok {
+		for _, key := range unknownTop(prices, map[string]bool{"preco": true, "precoPromocional": true, "precoCusto": true, "precoCustoMedio": true}) {
+			res.add(prefix + "precos." + key)
 		}
-		if v, ok := optMoney(precos, res, prefix+"precos.", "preco"); ok {
-			row.PrecoCents = v
+		if precoValue, ok := optMoney(prices, res, prefix+"precos.", "preco"); ok {
+			row.PrecoCents = precoValue
 			row.set("preco_cents")
 		}
-		if v, ok := optMoney(precos, res, prefix+"precos.", "precoCusto"); ok {
-			row.PrecoCustoCents = v
+		if precoCustoValue, ok := optMoney(prices, res, prefix+"precos.", "precoCusto"); ok {
+			row.PrecoCustoCents = precoCustoValue
 			row.set("preco_custo_cents")
 		}
-		if v, ok := optMoney(precos, res, prefix+"precos.", "precoCustoMedio"); ok {
-			row.PrecoCustoMedioCents = v
+		if precoCustoMedioValue, ok := optMoney(prices, res, prefix+"precos.", "precoCustoMedio"); ok {
+			row.PrecoCustoMedioCents = precoCustoMedioValue
 			row.set("preco_custo_medio_cents")
 		}
-		if v, ok := optMoney(precos, res, prefix+"precos.", "precoPromocional"); ok {
-			row.PrecoPromocionalCents = v
+		if precoPromocionalValue, ok := optMoney(prices, res, prefix+"precos.", "precoPromocional"); ok {
+			row.PrecoPromocionalCents = precoPromocionalValue
 			row.set("preco_promocional_cents")
 		}
 	}
@@ -383,231 +380,231 @@ func mapProductBase(o rawObj, res *Result, row *ProductRow, prefix string) error
 // MapProductList maps one /produtos list item (ListagemProdutosResponseModel).
 func MapProductList(raw json.RawMessage) (*ProductList, Result, error) {
 	var res Result
-	o, err := asObject(raw)
+	object, err := asObject(raw)
 	if err != nil {
 		return nil, res, err
 	}
-	for _, k := range unknownTop(o, productListKnown) {
-		res.add(k)
+	for _, key := range unknownTop(object, productListKnown) {
+		res.add(key)
 	}
-	id, ok := optID(o, &res, "", "id")
+	id, ok := optID(object, &res, "", "id")
 	if !ok {
 		return nil, res, fmt.Errorf("replicaingest: product list item without id")
 	}
 	row := newProductRow(*id)
-	if err := mapProductBase(o, &res, row, ""); err != nil {
+	if err := mapProductBase(object, &res, row, ""); err != nil {
 		return nil, res, err
 	}
-	if estoque, ok := optObj(o, &res, "", "estoque"); ok {
+	if stock, ok := optObj(object, &res, "", "estoque"); ok {
 		// EstoqueListagemResponseModel carries only localizacao.
-		for _, k := range unknownTop(estoque, map[string]bool{"localizacao": true}) {
-			res.add("estoque." + k)
+		for _, stockKey := range unknownTop(stock, map[string]bool{"localizacao": true}) {
+			res.add("estoque." + stockKey)
 		}
-		if v, ok := optString(estoque, &res, "estoque.", "localizacao"); ok {
-			row.EstoqueLocalizacao = v
+		if value, ok := optString(stock, &res, "estoque.", "localizacao"); ok {
+			row.EstoqueLocalizacao = value
 			row.set("estoque_localizacao")
 		}
 	}
 	return &ProductList{Row: row}, res.finish(), nil
 }
 
-func mapProductDetailRow(o rawObj, res *Result, row *ProductRow, stubs *[]Stub) error {
-	if err := mapProductBase(o, res, row, ""); err != nil {
+func mapProductDetailRow(object rawObj, res *Result, row *ProductRow, stubs *[]Stub) error {
+	if err := mapProductBase(object, res, row, ""); err != nil {
 		return err
 	}
-	if v, ok := optString(o, res, "", "descricaoComplementar"); ok {
-		row.DescricaoComplementar = v
+	if value, ok := optString(object, res, "", "descricaoComplementar"); ok {
+		row.DescricaoComplementar = value
 		row.set("descricao_complementar")
 	}
-	if v, ok := optString(o, res, "", "unidadePorCaixa"); ok {
-		row.UnidadePorCaixa = v
+	if unidadePorCaixaValue, ok := optString(object, res, "", "unidadePorCaixa"); ok {
+		row.UnidadePorCaixa = unidadePorCaixaValue
 		row.set("unidade_por_caixa")
 	}
-	if v, ok := optString(o, res, "", "ncm"); ok {
-		row.NCM = v
+	if ncmValue, ok := optString(object, res, "", "ncm"); ok {
+		row.NCM = ncmValue
 		row.set("ncm")
 	}
-	if v, ok := optString(o, res, "", "codigoListaServicos"); ok {
-		row.CodigoListaServicos = v
+	if codigoListaServicosValue, ok := optString(object, res, "", "codigoListaServicos"); ok {
+		row.CodigoListaServicos = codigoListaServicosValue
 		row.set("codigo_lista_servicos")
 	}
-	if v, ok := optString(o, res, "", "garantia"); ok {
-		row.Garantia = v
+	if garantiaValue, ok := optString(object, res, "", "garantia"); ok {
+		row.Garantia = garantiaValue
 		row.set("garantia")
 	}
-	if v, ok := optString(o, res, "", "observacoes"); ok {
-		row.Observacoes = v
+	if observacoesValue, ok := optString(object, res, "", "observacoes"); ok {
+		row.Observacoes = observacoesValue
 		row.set("observacoes")
 	}
-	if vv, ok, err := origemToText(o, res, ""); err != nil {
+	if originText, ok, err := origemToText(object, res, ""); err != nil {
 		return err
 	} else if ok {
-		row.Origem = vv
+		row.Origem = originText
 		row.set("origem")
 	}
-	if cat, ok := optObj(o, res, "", "categoria"); ok {
-		for _, k := range unknownTop(cat, map[string]bool{"id": true, "nome": true, "caminhoCompleto": true}) {
-			res.add("categoria." + k)
+	if category, ok := optObj(object, res, "", "categoria"); ok {
+		for _, key := range unknownTop(category, map[string]bool{"id": true, "nome": true, "caminhoCompleto": true}) {
+			res.add("categoria." + key)
 		}
-		if id, ok := optID(cat, res, "categoria.", "id"); ok {
+		if id, ok := optID(category, res, "categoria.", "id"); ok {
 			row.CategoriaID = id
 			row.set("categoria_id")
 			texts := map[string]string{}
-			if nome, ok := optString(cat, res, "categoria.", "nome"); ok {
+			if nome, ok := optString(category, res, "categoria.", "nome"); ok {
 				texts["descricao"] = *nome
 			}
-			if cc, ok := optString(cat, res, "categoria.", "caminhoCompleto"); ok {
-				texts["caminho_completo"] = *cc
+			if categoryPath, ok := optString(category, res, "categoria.", "caminhoCompleto"); ok {
+				texts["caminho_completo"] = *categoryPath
 			}
 			*stubs = append(*stubs, Stub{Table: "categories", ID: *id, Texts: texts})
 		}
 	}
-	if marca, ok := optObj(o, res, "", "marca"); ok {
-		for _, k := range unknownTop(marca, map[string]bool{"id": true, "nome": true}) {
-			res.add("marca." + k)
+	if brand, ok := optObj(object, res, "", "marca"); ok {
+		for _, brandKey := range unknownTop(brand, map[string]bool{"id": true, "nome": true}) {
+			res.add("marca." + brandKey)
 		}
-		if id, ok := optID(marca, res, "marca.", "id"); ok {
+		if id, ok := optID(brand, res, "marca.", "id"); ok {
 			row.MarcaID = id
 			row.set("marca_id")
 			texts := map[string]string{}
-			if nome, ok := optString(marca, res, "marca.", "nome"); ok {
+			if nome, ok := optString(brand, res, "marca.", "nome"); ok {
 				texts["descricao"] = *nome
 			}
 			*stubs = append(*stubs, Stub{Table: "brands", ID: *id, Texts: texts})
 		}
 	}
-	if pai, ok := optObj(o, res, "", "produtoPai"); ok {
+	if parent, ok := optObj(object, res, "", "produtoPai"); ok {
 		// ProdutoResponseModel: id, sku, descricao, tipo (P/S here).
-		for _, k := range unknownTop(pai, map[string]bool{"id": true, "sku": true, "descricao": true, "tipo": true}) {
-			res.add("produtoPai." + k)
+		for _, parentKey := range unknownTop(parent, map[string]bool{"id": true, "sku": true, "descricao": true, "tipo": true}) {
+			res.add("produtoPai." + parentKey)
 		}
-		if id, ok := optID(pai, res, "produtoPai.", "id"); ok {
+		if id, ok := optID(parent, res, "produtoPai.", "id"); ok {
 			row.ProdutoPaiID = id
 			row.set("produto_pai_id")
 			*stubs = append(*stubs, Stub{Table: "products", ID: *id})
 		}
 	}
-	if estoque, ok := optObj(o, res, "", "estoque"); ok {
-		for _, k := range unknownTop(estoque, map[string]bool{"controlar": true, "sobEncomenda": true, "diasPreparacao": true, "localizacao": true, "minimo": true, "maximo": true, "quantidade": true}) {
-			res.add("estoque." + k)
+	if stock, ok := optObj(object, res, "", "estoque"); ok {
+		for _, stockKey := range unknownTop(stock, map[string]bool{"controlar": true, "sobEncomenda": true, "diasPreparacao": true, "localizacao": true, "minimo": true, "maximo": true, "quantidade": true}) {
+			res.add("estoque." + stockKey)
 		}
-		if v, ok := optBool(estoque, res, "estoque.", "controlar"); ok {
-			row.EstoqueControlar = v
+		if controlarValue, ok := optBool(stock, res, "estoque.", "controlar"); ok {
+			row.EstoqueControlar = controlarValue
 			row.set("estoque_controlar")
 		}
-		if v, ok := optBool(estoque, res, "estoque.", "sobEncomenda"); ok {
-			row.EstoqueSobEncomenda = v
+		if sobEncomendaValue, ok := optBool(stock, res, "estoque.", "sobEncomenda"); ok {
+			row.EstoqueSobEncomenda = sobEncomendaValue
 			row.set("estoque_sob_encomenda")
 		}
-		if v, ok := optInt(estoque, res, "estoque.", "diasPreparacao"); ok {
-			row.EstoqueDiasPreparacao = v
+		if diasPreparacaoValue, ok := optInt(stock, res, "estoque.", "diasPreparacao"); ok {
+			row.EstoqueDiasPreparacao = diasPreparacaoValue
 			row.set("estoque_dias_preparacao")
 		}
-		if v, ok := optString(estoque, res, "estoque.", "localizacao"); ok {
-			row.EstoqueLocalizacao = v
+		if localizacaoValue, ok := optString(stock, res, "estoque.", "localizacao"); ok {
+			row.EstoqueLocalizacao = localizacaoValue
 			row.set("estoque_localizacao")
 		}
-		if v, ok := optQty(estoque, res, "estoque.", "minimo"); ok {
-			row.EstoqueMinimo = v
+		if minimoValue, ok := optQty(stock, res, "estoque.", "minimo"); ok {
+			row.EstoqueMinimo = minimoValue
 			row.set("estoque_minimo")
 		}
-		if v, ok := optQty(estoque, res, "estoque.", "maximo"); ok {
-			row.EstoqueMaximo = v
+		if maximoValue, ok := optQty(stock, res, "estoque.", "maximo"); ok {
+			row.EstoqueMaximo = maximoValue
 			row.set("estoque_maximo")
 		}
-		if v, ok := optQty(estoque, res, "estoque.", "quantidade"); ok {
-			row.EstoqueQuantidade = v
+		if quantidadeValue, ok := optQty(stock, res, "estoque.", "quantidade"); ok {
+			row.EstoqueQuantidade = quantidadeValue
 			row.set("estoque_quantidade")
 		}
 	}
-	if dim, ok := optObj(o, res, "", "dimensoes"); ok {
-		for _, k := range unknownTop(dim, map[string]bool{"altura": true, "comprimento": true, "diametro": true, "embalagem": true, "largura": true, "pesoBruto": true, "pesoLiquido": true, "quantidadeVolumes": true}) {
-			res.add("dimensoes." + k)
+	if dimensions, ok := optObj(object, res, "", "dimensoes"); ok {
+		for _, dimensionKey := range unknownTop(dimensions, map[string]bool{"altura": true, "comprimento": true, "diametro": true, "embalagem": true, "largura": true, "pesoBruto": true, "pesoLiquido": true, "quantidadeVolumes": true}) {
+			res.add("dimensoes." + dimensionKey)
 		}
-		if v, ok := optQty(dim, res, "dimensoes.", "altura"); ok {
-			row.DimensaoAltura = v
+		if alturaValue, ok := optQty(dimensions, res, "dimensoes.", "altura"); ok {
+			row.DimensaoAltura = alturaValue
 			row.set("dimensao_altura")
 		}
-		if v, ok := optQty(dim, res, "dimensoes.", "comprimento"); ok {
-			row.DimensaoComprimento = v
+		if comprimentoValue, ok := optQty(dimensions, res, "dimensoes.", "comprimento"); ok {
+			row.DimensaoComprimento = comprimentoValue
 			row.set("dimensao_comprimento")
 		}
-		if v, ok := optQty(dim, res, "dimensoes.", "diametro"); ok {
-			row.DimensaoDiametro = v
+		if diametroValue, ok := optQty(dimensions, res, "dimensoes.", "diametro"); ok {
+			row.DimensaoDiametro = diametroValue
 			row.set("dimensao_diametro")
 		}
-		if v, ok := optQty(dim, res, "dimensoes.", "largura"); ok {
-			row.DimensaoLargura = v
+		if larguraValue, ok := optQty(dimensions, res, "dimensoes.", "largura"); ok {
+			row.DimensaoLargura = larguraValue
 			row.set("dimensao_largura")
 		}
-		if v, ok := optQty(dim, res, "dimensoes.", "pesoBruto"); ok {
-			row.DimensaoPesoBruto = v
+		if pesoBrutoValue, ok := optQty(dimensions, res, "dimensoes.", "pesoBruto"); ok {
+			row.DimensaoPesoBruto = pesoBrutoValue
 			row.set("dimensao_peso_bruto")
 		}
-		if v, ok := optQty(dim, res, "dimensoes.", "pesoLiquido"); ok {
-			row.DimensaoPesoLiquido = v
+		if pesoLiquidoValue, ok := optQty(dimensions, res, "dimensoes.", "pesoLiquido"); ok {
+			row.DimensaoPesoLiquido = pesoLiquidoValue
 			row.set("dimensao_peso_liquido")
 		}
-		if v, ok := optInt(dim, res, "dimensoes.", "quantidadeVolumes"); ok {
-			row.DimensaoQuantidadeVolumes = v
+		if quantidadeVolumesValue, ok := optInt(dimensions, res, "dimensoes.", "quantidadeVolumes"); ok {
+			row.DimensaoQuantidadeVolumes = quantidadeVolumesValue
 			row.set("dimensao_quantidade_volumes")
 		}
-		if emb, ok := optObj(dim, res, "dimensoes.", "embalagem"); ok {
-			for _, k := range unknownTop(emb, map[string]bool{"descricao": true, "id": true, "tipo": true}) {
-				res.add("dimensoes.embalagem." + k)
+		if packaging, ok := optObj(dimensions, res, "dimensoes.", "embalagem"); ok {
+			for _, packagingKey := range unknownTop(packaging, map[string]bool{"descricao": true, "id": true, "tipo": true}) {
+				res.add("dimensoes.embalagem." + packagingKey)
 			}
-			if v, ok := optInt(emb, res, "dimensoes.embalagem.", "id"); ok {
-				row.DimensaoEmbalagemID = v
+			if idValue, ok := optInt(packaging, res, "dimensoes.embalagem.", "id"); ok {
+				row.DimensaoEmbalagemID = idValue
 				row.set("dimensao_embalagem_id")
 			}
-			if v, ok := optInt(emb, res, "dimensoes.embalagem.", "tipo"); ok {
-				if err := checkIntEnum("dimensoes.embalagem.tipo", *v, embalagemTipoSet); err != nil {
+			if tipoValue, ok := optInt(packaging, res, "dimensoes.embalagem.", "tipo"); ok {
+				if err := checkIntEnum("dimensoes.embalagem.tipo", *tipoValue, embalagemTipoSet); err != nil {
 					return err
 				}
-				row.DimensaoEmbalagemTipo = v
+				row.DimensaoEmbalagemTipo = tipoValue
 				row.set("dimensao_embalagem_tipo")
 			}
-			if v, ok := optString(emb, res, "dimensoes.embalagem.", "descricao"); ok {
-				row.DimensaoEmbalagemDescricao = v
+			if descricaoValue, ok := optString(packaging, res, "dimensoes.embalagem.", "descricao"); ok {
+				row.DimensaoEmbalagemDescricao = descricaoValue
 				row.set("dimensao_embalagem_descricao")
 			}
 		}
 	}
-	if seo, ok := optObj(o, res, "", "seo"); ok {
-		for _, k := range unknownTop(seo, map[string]bool{"descricao": true, "keywords": true, "linkVideo": true, "slug": true, "titulo": true}) {
-			res.add("seo." + k)
+	if seo, ok := optObj(object, res, "", "seo"); ok {
+		for _, seoKey := range unknownTop(seo, map[string]bool{"descricao": true, "keywords": true, "linkVideo": true, "slug": true, "titulo": true}) {
+			res.add("seo." + seoKey)
 		}
-		if v, ok := optString(seo, res, "seo.", "descricao"); ok {
-			row.SEODescricao = v
+		if seoDescription, ok := optString(seo, res, "seo.", "descricao"); ok {
+			row.SEODescricao = seoDescription
 			row.set("seo_descricao")
 		}
-		if v, ok := optString(seo, res, "seo.", "linkVideo"); ok {
-			row.SEOLinkVideo = v
+		if linkVideoValue, ok := optString(seo, res, "seo.", "linkVideo"); ok {
+			row.SEOLinkVideo = linkVideoValue
 			row.set("seo_link_video")
 		}
-		if v, ok := optString(seo, res, "seo.", "slug"); ok {
-			row.SEOSlug = v
+		if slugValue, ok := optString(seo, res, "seo.", "slug"); ok {
+			row.SEOSlug = slugValue
 			row.set("seo_slug")
 		}
-		if v, ok := optString(seo, res, "seo.", "titulo"); ok {
-			row.SEOTitulo = v
+		if tituloValue, ok := optString(seo, res, "seo.", "titulo"); ok {
+			row.SEOTitulo = tituloValue
 			row.set("seo_titulo")
 		}
 	}
-	if trib, ok := optObj(o, res, "", "tributacao"); ok {
-		for _, k := range unknownTop(trib, map[string]bool{"classeIPI": true, "gtinEmbalagem": true, "valorIPIFixo": true}) {
-			res.add("tributacao." + k)
+	if tax, ok := optObj(object, res, "", "tributacao"); ok {
+		for _, taxKey := range unknownTop(tax, map[string]bool{"classeIPI": true, "gtinEmbalagem": true, "valorIPIFixo": true}) {
+			res.add("tributacao." + taxKey)
 		}
-		if v, ok := optString(trib, res, "tributacao.", "classeIPI"); ok {
-			row.TributacaoClasseIPI = v
+		if classeIPIValue, ok := optString(tax, res, "tributacao.", "classeIPI"); ok {
+			row.TributacaoClasseIPI = classeIPIValue
 			row.set("tributacao_classe_ipi")
 		}
-		if v, ok := optString(trib, res, "tributacao.", "gtinEmbalagem"); ok {
-			row.TributacaoGTINEmbalagem = v
+		if gtinEmbalagemValue, ok := optString(tax, res, "tributacao.", "gtinEmbalagem"); ok {
+			row.TributacaoGTINEmbalagem = gtinEmbalagemValue
 			row.set("tributacao_gtin_embalagem")
 		}
-		if v, ok := optMoney(trib, res, "tributacao.", "valorIPIFixo"); ok {
-			row.TributacaoValorIPIFixoCents = v
+		if valorIPIFixoValue, ok := optMoney(tax, res, "tributacao.", "valorIPIFixo"); ok {
+			row.TributacaoValorIPIFixoCents = valorIPIFixoValue
 			row.set("tributacao_valor_ipi_fixo_cents")
 		}
 	}
@@ -615,295 +612,294 @@ func mapProductDetailRow(o rawObj, res *Result, row *ProductRow, stubs *[]Stub) 
 }
 
 func mapVariation(raw json.RawMessage, res *Result, prefix string, stubs *[]Stub) (*ProductVariation, []VariationGrade, error) {
-	o, err := asObject(raw)
+	object, err := asObject(raw)
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, k := range unknownTop(o, map[string]bool{"descricao": true, "estoque": true, "grade": true, "gtin": true, "id": true, "precos": true, "sku": true}) {
-		res.add(prefix + k)
+	for _, key := range unknownTop(object, map[string]bool{"descricao": true, "estoque": true, "grade": true, "gtin": true, "id": true, "precos": true, "sku": true}) {
+		res.add(prefix + key)
 	}
-	id, ok := optID(o, res, prefix, "id")
+	id, ok := optID(object, res, prefix, "id")
 	if !ok {
 		res.add(prefix + "id")
 		return nil, nil, fmt.Errorf("replicaingest: variation without id")
 	}
-	v := &ProductVariation{VariationID: *id}
-	if s, ok := optString(o, res, prefix, "descricao"); ok {
-		v.Descricao = s
+	variation := &ProductVariation{VariationID: *id}
+	if description, ok := optString(object, res, prefix, "descricao"); ok {
+		variation.Descricao = description
 	}
-	if s, ok := optString(o, res, prefix, "sku"); ok {
-		v.SKU = s
+	if skuText, ok := optString(object, res, prefix, "sku"); ok {
+		variation.SKU = skuText
 	}
-	if s, ok := optString(o, res, prefix, "gtin"); ok {
-		v.GTIN = s
+	if gtinText, ok := optString(object, res, prefix, "gtin"); ok {
+		variation.GTIN = gtinText
 	}
-	if precos, ok := optObj(o, res, prefix, "precos"); ok {
-		for _, k := range unknownTop(precos, map[string]bool{"preco": true, "precoPromocional": true, "precoCusto": true, "precoCustoMedio": true}) {
-			res.add(prefix + "precos." + k)
+	if prices, ok := optObj(object, res, prefix, "precos"); ok {
+		for _, priceKey := range unknownTop(prices, map[string]bool{"preco": true, "precoPromocional": true, "precoCusto": true, "precoCustoMedio": true}) {
+			res.add(prefix + "precos." + priceKey)
 		}
-		if c, ok := optMoney(precos, res, prefix+"precos.", "preco"); ok {
-			v.PrecoCents = c
+		if priceCents, ok := optMoney(prices, res, prefix+"precos.", "preco"); ok {
+			variation.PrecoCents = priceCents
 		}
-		if c, ok := optMoney(precos, res, prefix+"precos.", "precoCusto"); ok {
-			v.PrecoCustoCents = c
+		if precoCustoColumn, ok := optMoney(prices, res, prefix+"precos.", "precoCusto"); ok {
+			variation.PrecoCustoCents = precoCustoColumn
 		}
-		if c, ok := optMoney(precos, res, prefix+"precos.", "precoCustoMedio"); ok {
-			v.PrecoCustoMedioCents = c
+		if precoCustoMedioColumn, ok := optMoney(prices, res, prefix+"precos.", "precoCustoMedio"); ok {
+			variation.PrecoCustoMedioCents = precoCustoMedioColumn
 		}
-		if c, ok := optMoney(precos, res, prefix+"precos.", "precoPromocional"); ok {
-			v.PrecoPromocionalCents = c
+		if precoPromocionalColumn, ok := optMoney(prices, res, prefix+"precos.", "precoPromocional"); ok {
+			variation.PrecoPromocionalCents = precoPromocionalColumn
 		}
 	}
-	if estoque, ok := optObj(o, res, prefix, "estoque"); ok {
-		for _, k := range unknownTop(estoque, map[string]bool{"controlar": true, "sobEncomenda": true, "diasPreparacao": true, "localizacao": true, "minimo": true, "maximo": true, "quantidade": true}) {
-			res.add(prefix + "estoque." + k)
+	if stock, ok := optObj(object, res, prefix, "estoque"); ok {
+		for _, stockKey := range unknownTop(stock, map[string]bool{"controlar": true, "sobEncomenda": true, "diasPreparacao": true, "localizacao": true, "minimo": true, "maximo": true, "quantidade": true}) {
+			res.add(prefix + "estoque." + stockKey)
 		}
-		if b, ok := optBool(estoque, res, prefix+"estoque.", "controlar"); ok {
-			v.EstoqueControlar = b
+		if controlarValue, ok := optBool(stock, res, prefix+"estoque.", "controlar"); ok {
+			variation.EstoqueControlar = controlarValue
 		}
-		if b, ok := optBool(estoque, res, prefix+"estoque.", "sobEncomenda"); ok {
-			v.EstoqueSobEncomenda = b
+		if sobEncomendaValue, ok := optBool(stock, res, prefix+"estoque.", "sobEncomenda"); ok {
+			variation.EstoqueSobEncomenda = sobEncomendaValue
 		}
-		if n, ok := optInt(estoque, res, prefix+"estoque.", "diasPreparacao"); ok {
-			v.EstoqueDiasPreparacao = n
+		if prepDays, ok := optInt(stock, res, prefix+"estoque.", "diasPreparacao"); ok {
+			variation.EstoqueDiasPreparacao = prepDays
 		}
-		if s, ok := optString(estoque, res, prefix+"estoque.", "localizacao"); ok {
-			v.EstoqueLocalizacao = s
+		if localizacaoText, ok := optString(stock, res, prefix+"estoque.", "localizacao"); ok {
+			variation.EstoqueLocalizacao = localizacaoText
 		}
-		if f, ok := optQty(estoque, res, prefix+"estoque.", "minimo"); ok {
-			v.EstoqueMinimo = f
+		if minimumQuantity, ok := optQty(stock, res, prefix+"estoque.", "minimo"); ok {
+			variation.EstoqueMinimo = minimumQuantity
 		}
-		if f, ok := optQty(estoque, res, prefix+"estoque.", "maximo"); ok {
-			v.EstoqueMaximo = f
+		if maximumQuantity, ok := optQty(stock, res, prefix+"estoque.", "maximo"); ok {
+			variation.EstoqueMaximo = maximumQuantity
 		}
-		if f, ok := optQty(estoque, res, prefix+"estoque.", "quantidade"); ok {
-			v.EstoqueQuantidade = f
+		if stockQuantity, ok := optQty(stock, res, prefix+"estoque.", "quantidade"); ok {
+			variation.EstoqueQuantidade = stockQuantity
 		}
 	}
 	var grades []VariationGrade
-	if arr, ok := optArray(o, res, prefix, "grade"); ok {
-		for i, item := range arr {
-			go_, err := asObject(item)
+	if arr, ok := optArray(object, res, prefix, "grade"); ok {
+		for position, item := range arr {
+			gradeObject, err := asObject(item)
 			if err != nil {
 				res.add(prefix + "grade")
 				continue
 			}
-			for _, k := range unknownTop(go_, map[string]bool{"chave": true, "valor": true}) {
-				res.add(prefix + "grade." + k)
+			for _, gradeKey := range unknownTop(gradeObject, map[string]bool{"chave": true, "valor": true}) {
+				res.add(prefix + "grade." + gradeKey)
 			}
-			g := VariationGrade{VariationID: *id, Position: i}
-			if s, ok := optString(go_, res, prefix+"grade.", "chave"); ok {
-				g.Chave = s
+			grade := VariationGrade{VariationID: *id, Position: position}
+			if chaveText, ok := optString(gradeObject, res, prefix+"grade.", "chave"); ok {
+				grade.Chave = chaveText
 			}
-			if s, ok := optString(go_, res, prefix+"grade.", "valor"); ok {
-				g.Valor = s
+			if valorText, ok := optString(gradeObject, res, prefix+"grade.", "valor"); ok {
+				grade.Valor = valorText
 			}
-			grades = append(grades, g)
+			grades = append(grades, grade)
 		}
 	}
 	_ = stubs
-	return v, grades, nil
+	return variation, grades, nil
 }
 
 func mapComponent(raw json.RawMessage, res *Result, prefix string, stubs *[]Stub) (*ProductComponent, error) {
-	o, err := asObject(raw)
+	object, err := asObject(raw)
 	if err != nil {
 		return nil, err
 	}
-	for _, k := range unknownTop(o, map[string]bool{"produto": true, "quantidade": true}) {
-		res.add(prefix + k)
+	for _, key := range unknownTop(object, map[string]bool{"produto": true, "quantidade": true}) {
+		res.add(prefix + key)
 	}
-	c := &ProductComponent{}
-	if prod, ok := optObj(o, res, prefix, "produto"); ok {
-		for _, k := range unknownTop(prod, map[string]bool{"id": true, "sku": true, "descricao": true, "tipo": true}) {
-			res.add(prefix + "produto." + k)
+	component := &ProductComponent{}
+	if componentProduct, ok := optObj(object, res, prefix, "produto"); ok {
+		for _, componentProductKey := range unknownTop(componentProduct, map[string]bool{"id": true, "sku": true, "descricao": true, "tipo": true}) {
+			res.add(prefix + "produto." + componentProductKey)
 		}
-		if id, ok := optID(prod, res, prefix+"produto.", "id"); ok {
-			c.ComponentProductID = id
+		if id, ok := optID(componentProduct, res, prefix+"produto.", "id"); ok {
+			component.ComponentProductID = id
 			*stubs = append(*stubs, Stub{Table: "products", ID: *id})
 		}
 	}
-	if q, ok := optQty(o, res, prefix, "quantidade"); ok {
-		c.Quantidade = q
+	if quantity, ok := optQty(object, res, prefix, "quantidade"); ok {
+		component.Quantidade = quantity
 	}
-	return c, nil
+	return component, nil
 }
 
-// MapProductDetail maps one GET /produtos/{id} detail
-// (ObterProdutoModelResponse).
+// MapProductDetail maps one GET /produtos/{id} detail (ObterProdutoModelResponse).
 func MapProductDetail(raw json.RawMessage) (*ProductDetail, Result, error) {
 	var res Result
-	o, err := asObject(raw)
+	object, err := asObject(raw)
 	if err != nil {
 		return nil, res, err
 	}
-	for _, k := range unknownTop(o, productDetailKnown) {
-		res.add(k)
+	for _, key := range unknownTop(object, productDetailKnown) {
+		res.add(key)
 	}
-	id, ok := optID(o, &res, "", "id")
+	id, ok := optID(object, &res, "", "id")
 	if !ok {
 		return nil, res, fmt.Errorf("replicaingest: product detail without id")
 	}
-	d := &ProductDetail{Row: newProductRow(*id)}
-	if err := mapProductDetailRow(o, &res, d.Row, &d.Stubs); err != nil {
+	detail := &ProductDetail{Row: newProductRow(*id)}
+	if err := mapProductDetailRow(object, &res, detail.Row, &detail.Stubs); err != nil {
 		return nil, res, err
 	}
-	if arr, ok := optArray(o, &res, "", "fornecedores"); ok {
-		for i, item := range arr {
-			fo, err := asObject(item)
+	if arr, ok := optArray(object, &res, "", "fornecedores"); ok {
+		for position, item := range arr {
+			supplierObject, err := asObject(item)
 			if err != nil {
 				res.add("fornecedores")
 				continue
 			}
-			for _, k := range unknownTop(fo, map[string]bool{"codigoProdutoNoFornecedor": true, "id": true, "nome": true}) {
-				res.add("fornecedores." + k)
+			for _, supplierKey := range unknownTop(supplierObject, map[string]bool{"codigoProdutoNoFornecedor": true, "id": true, "nome": true}) {
+				res.add("fornecedores." + supplierKey)
 			}
-			s := ProductSupplier{Position: i}
-			if fid, ok := optID(fo, &res, "fornecedores.", "id"); ok {
-				s.SupplierContactID = fid
+			supplier := ProductSupplier{Position: position}
+			if supplierID, ok := optID(supplierObject, &res, "fornecedores.", "id"); ok {
+				supplier.SupplierContactID = supplierID
 				texts := map[string]string{}
-				if nome, ok := optString(fo, &res, "fornecedores.", "nome"); ok {
-					s.SupplierNome = nome
+				if nome, ok := optString(supplierObject, &res, "fornecedores.", "nome"); ok {
+					supplier.SupplierNome = nome
 					texts["nome"] = *nome
 				}
-				d.Stubs = append(d.Stubs, Stub{Table: "contacts", ID: *fid, Texts: texts})
-			} else if nome, ok := optString(fo, &res, "fornecedores.", "nome"); ok {
-				s.SupplierNome = nome
+				detail.Stubs = append(detail.Stubs, Stub{Table: "contacts", ID: *supplierID, Texts: texts})
+			} else if nome, ok := optString(supplierObject, &res, "fornecedores.", "nome"); ok {
+				supplier.SupplierNome = nome
 			}
-			if c, ok := optString(fo, &res, "fornecedores.", "codigoProdutoNoFornecedor"); ok {
-				s.CodigoProdutoNoFornecedor = c
+			if supplierCode, ok := optString(supplierObject, &res, "fornecedores.", "codigoProdutoNoFornecedor"); ok {
+				supplier.CodigoProdutoNoFornecedor = supplierCode
 			}
-			d.Suppliers = append(d.Suppliers, s)
+			detail.Suppliers = append(detail.Suppliers, supplier)
 		}
 	}
-	if arr, ok := optArray(o, &res, "", "variacoes"); ok {
+	if arr, ok := optArray(object, &res, "", "variacoes"); ok {
 		for _, item := range arr {
-			v, grades, err := mapVariation(item, &res, "variacoes.", &d.Stubs)
+			value, grades, err := mapVariation(item, &res, "variacoes.", &detail.Stubs)
 			if err != nil {
 				res.add("variacoes.id")
 				continue
 			}
-			d.Variations = append(d.Variations, *v)
-			d.Grades = append(d.Grades, grades...)
+			detail.Variations = append(detail.Variations, *value)
+			detail.Grades = append(detail.Grades, grades...)
 		}
 	}
-	if arr, ok := optArray(o, &res, "", "kit"); ok {
-		for i, item := range arr {
-			c, err := mapComponent(item, &res, "kit.", &d.Stubs)
+	if arr, ok := optArray(object, &res, "", "kit"); ok {
+		for kitPosition, item := range arr {
+			kitComponent, err := mapComponent(item, &res, "kit.", &detail.Stubs)
 			if err != nil {
 				res.add("kit")
 				continue
 			}
-			c.Position = i
-			d.Kit = append(d.Kit, *c)
+			kitComponent.Position = kitPosition
+			detail.Kit = append(detail.Kit, *kitComponent)
 		}
 	}
-	if prod, ok := optObj(o, &res, "", "producao"); ok {
-		for _, k := range unknownTop(prod, map[string]bool{"etapas": true, "produtos": true}) {
-			res.add("producao." + k)
+	if production, ok := optObj(object, &res, "", "producao"); ok {
+		for _, productionKey := range unknownTop(production, map[string]bool{"etapas": true, "produtos": true}) {
+			res.add("producao." + productionKey)
 		}
-		if arr, ok := optArray(prod, &res, "producao.", "etapas"); ok {
+		if arr, ok := optArray(production, &res, "producao.", "etapas"); ok {
 			for _, item := range arr {
-				var s string
-				if err := json.Unmarshal(item, &s); err != nil {
+				var productionStep string
+				if err := json.Unmarshal(item, &productionStep); err != nil {
 					res.add("producao.etapas")
 					continue
 				}
-				d.ProductionSteps = append(d.ProductionSteps, s)
+				detail.ProductionSteps = append(detail.ProductionSteps, productionStep)
 			}
 		}
-		if arr, ok := optArray(prod, &res, "producao.", "produtos"); ok {
-			for i, item := range arr {
-				c, err := mapComponent(item, &res, "producao.produtos.", &d.Stubs)
+		if arr, ok := optArray(production, &res, "producao.", "produtos"); ok {
+			for productionPosition, item := range arr {
+				productionComponent, err := mapComponent(item, &res, "producao.produtos.", &detail.Stubs)
 				if err != nil {
 					res.add("producao.produtos")
 					continue
 				}
-				c.Position = i
-				d.ProductionItems = append(d.ProductionItems, *c)
+				productionComponent.Position = productionPosition
+				detail.ProductionItems = append(detail.ProductionItems, *productionComponent)
 			}
 		}
 	}
-	if arr, ok := optArray(o, &res, "", "anexos"); ok {
+	if arr, ok := optArray(object, &res, "", "anexos"); ok {
 		for _, item := range arr {
-			ao, err := asObject(item)
+			attachmentObject, err := asObject(item)
 			if err != nil {
 				res.add("anexos")
 				continue
 			}
-			for _, k := range unknownTop(ao, map[string]bool{"externo": true, "id": true, "url": true}) {
-				res.add("anexos." + k)
+			for _, attachmentKey := range unknownTop(attachmentObject, map[string]bool{"externo": true, "id": true, "url": true}) {
+				res.add("anexos." + attachmentKey)
 			}
-			aid, ok := optID(ao, &res, "anexos.", "id")
+			attachmentID, ok := optID(attachmentObject, &res, "anexos.", "id")
 			if !ok {
 				res.add("anexos.id")
 				continue
 			}
-			a := ProductAttachment{AttachmentID: *aid}
-			if b, ok := optBool(ao, &res, "anexos.", "externo"); ok {
-				a.Externo = b
+			attachment := ProductAttachment{AttachmentID: *attachmentID}
+			if externoValue, ok := optBool(attachmentObject, &res, "anexos.", "externo"); ok {
+				attachment.Externo = externoValue
 			}
-			if u, ok := optString(ao, &res, "anexos.", "url"); ok {
-				a.URL = u
+			if urlItem, ok := optString(attachmentObject, &res, "anexos.", "url"); ok {
+				attachment.URL = urlItem
 			}
-			d.Attachments = append(d.Attachments, a)
+			detail.Attachments = append(detail.Attachments, attachment)
 		}
 	}
-	if arr, ok := optArray(o, &res, "", "tags"); ok {
+	if arr, ok := optArray(object, &res, "", "tags"); ok {
 		for _, item := range arr {
-			to, err := asObject(item)
+			tagObject, err := asObject(item)
 			if err != nil {
 				res.add("tags")
 				continue
 			}
-			for _, k := range unknownTop(to, map[string]bool{"id": true, "idGrupoTag": true, "nome": true, "nomeGrupoTag": true}) {
-				res.add("tags." + k)
+			for _, tagKey := range unknownTop(tagObject, map[string]bool{"id": true, "idGrupoTag": true, "nome": true, "nomeGrupoTag": true}) {
+				res.add("tags." + tagKey)
 			}
-			tid, ok := optID(to, &res, "tags.", "id")
+			tagID, ok := optID(tagObject, &res, "tags.", "id")
 			if !ok {
 				res.add("tags.id")
 				continue
 			}
-			t := ProductTag{TagID: *tid}
+			tag := ProductTag{TagID: *tagID}
 			texts := map[string]string{}
-			if nome, ok := optString(to, &res, "tags.", "nome"); ok {
-				t.TagNome = nome
+			if nome, ok := optString(tagObject, &res, "tags.", "nome"); ok {
+				tag.TagNome = nome
 				texts["nome"] = *nome
 			}
-			d.Stubs = append(d.Stubs, Stub{Table: "tags", ID: *tid, Texts: texts})
-			if gid, ok := optID(to, &res, "tags.", "idGrupoTag"); ok {
-				t.TagGroupID = gid
-				gtexts := map[string]string{}
-				if gn, ok := optString(to, &res, "tags.", "nomeGrupoTag"); ok {
-					t.TagGroupNome = gn
-					gtexts["nome"] = *gn
+			detail.Stubs = append(detail.Stubs, Stub{Table: "tags", ID: *tagID, Texts: texts})
+			if groupID, ok := optID(tagObject, &res, "tags.", "idGrupoTag"); ok {
+				tag.TagGroupID = groupID
+				groupTexts := map[string]string{}
+				if tagGroupName, ok := optString(tagObject, &res, "tags.", "nomeGrupoTag"); ok {
+					tag.TagGroupNome = tagGroupName
+					groupTexts["nome"] = *tagGroupName
 				}
-				d.Stubs = append(d.Stubs, Stub{Table: "tag_groups", ID: *gid, Texts: gtexts})
-			} else if gn, ok := optString(to, &res, "tags.", "nomeGrupoTag"); ok {
-				t.TagGroupNome = gn
+				detail.Stubs = append(detail.Stubs, Stub{Table: "tag_groups", ID: *groupID, Texts: groupTexts})
+			} else if tagGroupName, ok := optString(tagObject, &res, "tags.", "nomeGrupoTag"); ok {
+				tag.TagGroupNome = tagGroupName
 			}
-			d.Tags = append(d.Tags, t)
+			detail.Tags = append(detail.Tags, tag)
 		}
 	}
-	if seo, ok := optObj(o, &res, "", "seo"); ok {
+	if seo, ok := optObj(object, &res, "", "seo"); ok {
 		if arr, ok := optArray(seo, &res, "seo.", "keywords"); ok {
 			for _, item := range arr {
-				var s string
-				if err := json.Unmarshal(item, &s); err != nil {
+				var keyword string
+				if err := json.Unmarshal(item, &keyword); err != nil {
 					res.add("seo.keywords")
 					continue
 				}
-				d.Keywords = append(d.Keywords, s)
+				detail.Keywords = append(detail.Keywords, keyword)
 			}
 		}
 	}
-	if arr, ok := optArray(o, &res, "", "custos"); ok {
+	if arr, ok := optArray(object, &res, "", "custos"); ok {
 		for _, item := range arr {
-			cp, ok := mapCostItem(item, &res, "custos.")
+			costPoint, ok := mapCostItem(item, &res, "custos.")
 			if ok {
-				d.Costs = append(d.Costs, cp)
+				detail.Costs = append(detail.Costs, costPoint)
 			}
 		}
 	}
-	return d, res.finish(), nil
+	return detail, res.finish(), nil
 }

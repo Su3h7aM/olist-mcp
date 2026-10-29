@@ -29,21 +29,21 @@ func purchaseDB(test *testing.T) *sql.DB {
 	}
 	return db
 }
-func TestPurchaseLifecycle(test2 *testing.T) {
-	db := purchaseDB(test2)
+func TestPurchaseLifecycle(test *testing.T) {
+	db := purchaseDB(test)
 	ctx := context.Background()
 	now := time.Now()
 	write := func(detail bool, text string) Result {
-		test2.Helper()
+		test.Helper()
 		var row Result
-		var entry error
+		var err error
 		if detail {
-			row, entry = purchaseWriteDetail(ctx, db, "a", json.RawMessage(text), now)
+			row, err = purchaseWriteDetail(ctx, db, "a", json.RawMessage(text), now)
 		} else {
-			row, entry = purchaseWriteList(ctx, db, "a", json.RawMessage(text), now)
+			row, err = purchaseWriteList(ctx, db, "a", json.RawMessage(text), now)
 		}
-		if entry != nil {
-			test2.Fatal(entry)
+		if err != nil {
+			test.Fatal(err)
 		}
 		return row
 	}
@@ -51,50 +51,50 @@ func TestPurchaseLifecycle(test2 *testing.T) {
 	write(true, `{"id":1,"numeroPedido":"detail","itens":[{"produto":{"id":3},"preco":1.235}],"parcelas":[{"numero":4,"valor":2,"contaContabil":{"id":8}}]}`)
 	var state, number string
 	var cents, count, stub int
-	if entry2 := db.QueryRow(`SELECT detail_state,numero_pedido FROM purchase_order WHERE account_id='a' AND id=1`).Scan(&state, &number); entry2 != nil || state != "detail" || number != "detail" {
-		test2.Fatalf("state %s number %s err %v", state, number, entry2)
+	if err := db.QueryRow(`SELECT detail_state,numero_pedido FROM purchase_order WHERE account_id='a' AND id=1`).Scan(&state, &number); err != nil || state != "detail" || number != "detail" {
+		test.Fatalf("state %s number %s err %v", state, number, err)
 	}
-	if entry3 := db.QueryRow(`SELECT unit_price_cents FROM purchase_order_item`).Scan(&cents); entry3 != nil || cents != 124 {
-		test2.Fatalf("cents %d %v", cents, entry3)
+	if err := db.QueryRow(`SELECT unit_price_cents FROM purchase_order_item`).Scan(&cents); err != nil || cents != 124 {
+		test.Fatalf("cents %d %v", cents, err)
 	}
-	if entry4 := db.QueryRow(`SELECT is_stub FROM accounting_accounts WHERE account_id='a' AND id=8`).Scan(&stub); entry4 != nil || stub != 1 {
-		test2.Fatalf("stub %d %v", stub, entry4)
+	if err := db.QueryRow(`SELECT is_stub FROM accounting_accounts WHERE account_id='a' AND id=8`).Scan(&stub); err != nil || stub != 1 {
+		test.Fatalf("stub %d %v", stub, err)
 	}
 	write(false, `{"id":1,"numero":"6"}`)
-	if entry5 := db.QueryRow(`SELECT count(*) FROM purchase_order_item`).Scan(&count); entry5 != nil || count != 1 {
-		test2.Fatal(count, entry5)
+	if err := db.QueryRow(`SELECT count(*) FROM purchase_order_item`).Scan(&count); err != nil || count != 1 {
+		test.Fatal(count, err)
 	}
-	if entry6 := db.QueryRow(`SELECT detail_state FROM purchase_order`).Scan(&state); entry6 != nil || state != "detail" {
-		test2.Fatal(state, entry6)
+	if err := db.QueryRow(`SELECT detail_state FROM purchase_order`).Scan(&state); err != nil || state != "detail" {
+		test.Fatal(state, err)
 	}
 	write(true, `{"id":1,"itens":[],"parcelas":[]}`)
-	if entry7 := db.QueryRow(`SELECT (SELECT count(*) FROM purchase_order_item)+(SELECT count(*) FROM purchase_order_installment)`).Scan(&count); entry7 != nil || count != 0 {
-		test2.Fatal(count, entry7)
+	if err := db.QueryRow(`SELECT (SELECT count(*) FROM purchase_order_item)+(SELECT count(*) FROM purchase_order_installment)`).Scan(&count); err != nil || count != 0 {
+		test.Fatal(count, err)
 	}
-	if _, entry8 := db.Exec(`INSERT INTO purchase_order_item(account_id,purchase_order_id,position) VALUES('b',1,0)`); entry8 == nil {
-		test2.Fatal("cross-account FK accepted")
+	if _, err := db.Exec(`INSERT INTO purchase_order_item(account_id,purchase_order_id,position) VALUES('b',1,0)`); err == nil {
+		test.Fatal("cross-account FK accepted")
 	}
 }
-func TestPurchaseInvalidEnumAndMoney(test3 *testing.T) {
-	db := purchaseDB(test3)
+func TestPurchaseInvalidEnumAndMoney(test *testing.T) {
+	db := purchaseDB(test)
 	ctx := context.Background()
-	if _, entry9 := purchaseWriteDetail(ctx, db, "a", json.RawMessage(`{"id":2,"situacao":"9","contato":{"id":4}}`), time.Now()); entry9 == nil {
-		test3.Fatal("invalid enum accepted")
+	if _, err := purchaseWriteDetail(ctx, db, "a", json.RawMessage(`{"id":2,"situacao":"9","contato":{"id":4}}`), time.Now()); err == nil {
+		test.Fatal("invalid enum accepted")
 	}
-	var count2 int
-	db.QueryRow(`SELECT count(*) FROM purchase_order`).Scan(&count2)
-	if count2 != 0 {
-		test3.Fatal(count2)
+	var count int
+	db.QueryRow(`SELECT count(*) FROM purchase_order`).Scan(&count)
+	if count != 0 {
+		test.Fatal(count)
 	}
-	row2, entry10 := purchaseWriteDetail(ctx, db, "a", json.RawMessage(`{"id":2,"frete":"bad"}`), time.Now())
-	if entry10 != nil {
-		test3.Fatal(entry10)
+	result, err := purchaseWriteDetail(ctx, db, "a", json.RawMessage(`{"id":2,"frete":"bad"}`), time.Now())
+	if err != nil {
+		test.Fatal(err)
 	}
-	if !strings.Contains(strings.Join(row2.Skipped, ","), "frete") {
-		test3.Fatal(row2)
+	if !strings.Contains(strings.Join(result.Skipped, ","), "frete") {
+		test.Fatal(result)
 	}
-	var value sql.NullInt64
-	if entry10 = db.QueryRow(`SELECT freight_cents FROM purchase_order`).Scan(&value); entry10 != nil || value.Valid {
-		test3.Fatal(value, entry10)
+	var freight sql.NullInt64
+	if err = db.QueryRow(`SELECT freight_cents FROM purchase_order`).Scan(&freight); err != nil || freight.Valid {
+		test.Fatal(freight, err)
 	}
 }

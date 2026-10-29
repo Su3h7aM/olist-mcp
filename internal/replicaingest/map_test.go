@@ -6,15 +6,15 @@ import (
 )
 
 func has(skipped []string, name string) bool {
-	for _, s := range skipped {
-		if s == name {
+	for _, text := range skipped {
+		if text == name {
 			return true
 		}
 	}
 	return false
 }
 
-func TestMapProductList(t *testing.T) {
+func TestMapProductList(test *testing.T) {
 	raw := json.RawMessage(`{
 		"id": 100, "sku": "SKU-1", "descricao": "Widget", "tipo": "S",
 		"situacao": "A", "dataCriacao": "2024-01-02 10:00:00",
@@ -25,49 +25,49 @@ func TestMapProductList(t *testing.T) {
 		"tipoVariacao": "N",
 		"zzz": "drift"
 	}`)
-	m, res, err := MapProductList(raw)
+	mapped, res, err := MapProductList(raw)
 	if err != nil {
-		t.Fatal(err)
+		test.Fatal(err)
 	}
-	r := m.Row
-	if r.ID != 100 || *r.SKU != "SKU-1" || *r.Descricao != "Widget" {
-		t.Fatalf("key fields: %+v", r)
+	row := mapped.Row
+	if row.ID != 100 || *row.SKU != "SKU-1" || *row.Descricao != "Widget" {
+		test.Fatalf("key fields: %+v", row)
 	}
-	if *r.PrecoCents != 2000 {
-		t.Fatalf("preco rounding: got %d want 2000", *r.PrecoCents)
+	if *row.PrecoCents != 2000 {
+		test.Fatalf("preco rounding: got %d want 2000", *row.PrecoCents)
 	}
-	if *r.PrecoPromocionalCents != 990 {
-		t.Fatalf("promo: got %d want 990", *r.PrecoPromocionalCents)
+	if *row.PrecoPromocionalCents != 990 {
+		test.Fatalf("promo: got %d want 990", *row.PrecoPromocionalCents)
 	}
-	if r.PrecoCustoCents != nil {
-		t.Fatalf("null money must stay NULL, got %d", *r.PrecoCustoCents)
+	if row.PrecoCustoCents != nil {
+		test.Fatalf("null money must stay NULL, got %d", *row.PrecoCustoCents)
 	}
-	if *r.DataCriacao != "2024-01-02T10:00:00-03:00" {
-		t.Fatalf("dataCriacao: got %q", *r.DataCriacao)
+	if *row.DataCriacao != "2024-01-02T10:00:00-03:00" {
+		test.Fatalf("dataCriacao: got %q", *row.DataCriacao)
 	}
-	if *r.DataAlteracao != "2024-02-03T10:00:00-03:00" {
-		t.Fatalf("dataAlteracao offset: got %q", *r.DataAlteracao)
+	if *row.DataAlteracao != "2024-02-03T10:00:00-03:00" {
+		test.Fatalf("dataAlteracao offset: got %q", *row.DataAlteracao)
 	}
 	if !has(res.Skipped, "zzz") {
-		t.Fatalf("unknown field not reported: %v", res.Skipped)
+		test.Fatalf("unknown field not reported: %v", res.Skipped)
 	}
-	if !r.Present["preco_cents"] || r.Present["observacoes"] {
-		t.Fatalf("presence flags wrong: %v", r.Present)
+	if !row.Present["preco_cents"] || row.Present["observacoes"] {
+		test.Fatalf("presence flags wrong: %v", row.Present)
 	}
 }
 
-func TestMapProductListBadEnum(t *testing.T) {
+func TestMapProductListBadEnum(test *testing.T) {
 	raw := json.RawMessage(`{"id": 1, "tipo": "Z", "situacao": "A"}`)
 	if _, _, err := MapProductList(raw); err == nil {
-		t.Fatal("tipo Z must be rejected")
+		test.Fatal("tipo Z must be rejected")
 	}
 	raw = json.RawMessage(`{"id": 1, "tipo": "S", "situacao": "X"}`)
 	if _, _, err := MapProductList(raw); err == nil {
-		t.Fatal("situacao X must be rejected")
+		test.Fatal("situacao X must be rejected")
 	}
 }
 
-func TestMapProductDetail(t *testing.T) {
+func TestMapProductDetail(test *testing.T) {
 	raw := json.RawMessage(`{
 		"id": 100, "sku": "SKU-1", "descricao": "Widget Pro",
 		"descricaoComplementar": "big", "tipo": "V", "tipoVariacao": "P",
@@ -91,61 +91,61 @@ func TestMapProductDetail(t *testing.T) {
 		"custos": [{"data": "2024-06-01", "precoCusto": 5, "precoVenda": 10, "custoMedio": 5, "impostosRecuperaveis": 1, "saldoAnterior": 2, "saldoAtual": 7}],
 		"mystery": 1
 	}`)
-	d, res, err := MapProductDetail(raw)
+	detail, res, err := MapProductDetail(raw)
 	if err != nil {
-		t.Fatal(err)
+		test.Fatal(err)
 	}
-	r := d.Row
-	if *r.Origem != "1" {
-		t.Fatalf("origem int must normalize to TEXT: %q", *r.Origem)
+	row := detail.Row
+	if *row.Origem != "1" {
+		test.Fatalf("origem int must normalize to TEXT: %q", *row.Origem)
 	}
-	if *r.TributacaoValorIPIFixoCents != 124 {
-		t.Fatalf("ipi fixo rounding: got %d want 124", *r.TributacaoValorIPIFixoCents)
+	if *row.TributacaoValorIPIFixoCents != 124 {
+		test.Fatalf("ipi fixo rounding: got %d want 124", *row.TributacaoValorIPIFixoCents)
 	}
-	if *r.PrecoCustoMedioCents != 726 {
-		t.Fatalf("custo medio rounding: got %d want 726", *r.PrecoCustoMedioCents)
+	if *row.PrecoCustoMedioCents != 726 {
+		test.Fatalf("custo medio rounding: got %d want 726", *row.PrecoCustoMedioCents)
 	}
-	if *r.CategoriaID != 5 || *r.MarcaID != 6 || *r.ProdutoPaiID != 99 {
-		t.Fatalf("refs: %+v", r)
+	if *row.CategoriaID != 5 || *row.MarcaID != 6 || *row.ProdutoPaiID != 99 {
+		test.Fatalf("refs: %+v", row)
 	}
-	if len(d.Variations) != 1 || len(d.Grades) != 1 || d.Grades[0].Position != 0 {
-		t.Fatalf("variations/grades: %+v %+v", d.Variations, d.Grades)
+	if len(detail.Variations) != 1 || len(detail.Grades) != 1 || detail.Grades[0].Position != 0 {
+		test.Fatalf("variations/grades: %+v %+v", detail.Variations, detail.Grades)
 	}
-	if len(d.Suppliers) != 1 || *d.Suppliers[0].SupplierContactID != 200 {
-		t.Fatalf("suppliers: %+v", d.Suppliers)
+	if len(detail.Suppliers) != 1 || *detail.Suppliers[0].SupplierContactID != 200 {
+		test.Fatalf("suppliers: %+v", detail.Suppliers)
 	}
-	if len(d.Kit) != 1 || len(d.ProductionItems) != 1 || len(d.ProductionSteps) != 1 {
-		t.Fatalf("kit/production: %+v %+v %+v", d.Kit, d.ProductionItems, d.ProductionSteps)
+	if len(detail.Kit) != 1 || len(detail.ProductionItems) != 1 || len(detail.ProductionSteps) != 1 {
+		test.Fatalf("kit/production: %+v %+v %+v", detail.Kit, detail.ProductionItems, detail.ProductionSteps)
 	}
-	if len(d.Attachments) != 1 || len(d.Tags) != 1 || len(d.Keywords) != 2 || len(d.Costs) != 1 {
-		t.Fatalf("children: att=%d tags=%d kw=%v costs=%d", len(d.Attachments), len(d.Tags), d.Keywords, len(d.Costs))
+	if len(detail.Attachments) != 1 || len(detail.Tags) != 1 || len(detail.Keywords) != 2 || len(detail.Costs) != 1 {
+		test.Fatalf("children: att=%d tags=%d kw=%v costs=%d", len(detail.Attachments), len(detail.Tags), detail.Keywords, len(detail.Costs))
 	}
-	if d.Costs[0].RecordedOn != "2024-06-01" {
-		t.Fatalf("cost date: %q", d.Costs[0].RecordedOn)
+	if detail.Costs[0].RecordedOn != "2024-06-01" {
+		test.Fatalf("cost date: %q", detail.Costs[0].RecordedOn)
 	}
 	for _, want := range []string{"mystery", "categoria.extra", "precos.bogus"} {
 		if !has(res.Skipped, want) {
-			t.Fatalf("skipped missing %q: %v", want, res.Skipped)
+			test.Fatalf("skipped missing %q: %v", want, res.Skipped)
 		}
 	}
-	if len(d.Stubs) < 5 {
-		t.Fatalf("expected stubs for categoria, marca, pai, kit, producao, tags; got %d", len(d.Stubs))
+	if len(detail.Stubs) < 5 {
+		test.Fatalf("expected stubs for categoria, marca, pai, kit, producao, tags; got %d", len(detail.Stubs))
 	}
 }
 
-func TestMapProductDetailBadEnums(t *testing.T) {
+func TestMapProductDetailBadEnums(test *testing.T) {
 	for _, body := range []string{
 		`{"id": 1, "origem": "9"}`,
 		`{"id": 1, "tipoVariacao": "X"}`,
 		`{"id": 1, "dimensoes": {"embalagem": {"tipo": 9}}}`,
 	} {
 		if _, _, err := MapProductDetail(json.RawMessage(body)); err == nil {
-			t.Fatalf("must reject %s", body)
+			test.Fatalf("must reject %s", body)
 		}
 	}
 }
 
-func TestMapContactList(t *testing.T) {
+func TestMapContactList(test *testing.T) {
 	raw := json.RawMessage(`{
 		"id": 900, "codigo": "C1", "nome": "ACME", "fantasia": "Acme",
 		"cpfCnpj": "123", "rg": "r", "inscricaoEstadual": "ie",
@@ -158,28 +158,28 @@ func TestMapContactList(t *testing.T) {
 		"tipos": [{"id": 3}],
 		"nope": 1
 	}`)
-	m, res, err := MapContactList(raw)
+	mapped, res, err := MapContactList(raw)
 	if err != nil {
-		t.Fatal(err)
+		test.Fatal(err)
 	}
-	r := m.Row
-	if *r.Nome != "ACME" || *r.EnderecoUF != "SP" || *r.SellerID != 50 {
-		t.Fatalf("row: %+v", r)
+	row := mapped.Row
+	if *row.Nome != "ACME" || *row.EnderecoUF != "SP" || *row.SellerID != 50 {
+		test.Fatalf("row: %+v", row)
 	}
-	if *r.DataCriacao != "2024-01-02T10:00:00-03:00" {
-		t.Fatalf("dataCriacao: %q", *r.DataCriacao)
+	if *row.DataCriacao != "2024-01-02T10:00:00-03:00" {
+		test.Fatalf("dataCriacao: %q", *row.DataCriacao)
 	}
 	for _, want := range []string{"nope", "endereco.x", "vendedor.nome"} {
 		if !has(res.Skipped, want) {
-			t.Fatalf("skipped missing %q: %v", want, res.Skipped)
+			test.Fatalf("skipped missing %q: %v", want, res.Skipped)
 		}
 	}
-	if len(m.Stubs) != 1 || m.Stubs[0].Table != "sellers" {
-		t.Fatalf("stubs: %+v", m.Stubs)
+	if len(mapped.Stubs) != 1 || mapped.Stubs[0].Table != "sellers" {
+		test.Fatalf("stubs: %+v", mapped.Stubs)
 	}
 }
 
-func TestMapContactDetail(t *testing.T) {
+func TestMapContactDetail(test *testing.T) {
 	raw := json.RawMessage(`{
 		"id": 900, "nome": "ACME", "tipoPessoa": "J", "situacao": "A", "statusCrm": "L",
 		"inscricaoMunicipal": "im", "emailNfe": "n@b.c", "telefoneAdicional": "t2",
@@ -191,34 +191,34 @@ func TestMapContactDetail(t *testing.T) {
 		"contatos": [{"id": 1, "nome": "Ana", "email": "a@x", "telefone": "t", "ramal": "r", "setor": "s", "zz": 1}, {"nome": "noid"}],
 		"tipos": [{"id": 3, "descricao": "Cliente"}, {"descricao": "noid"}]
 	}`)
-	d, res, err := MapContactDetail(raw)
+	detail, res, err := MapContactDetail(raw)
 	if err != nil {
-		t.Fatal(err)
+		test.Fatal(err)
 	}
-	r := d.Row
-	if *r.DataNascimento != "1990-05-06" {
-		t.Fatalf("DATE must pass through: %q", *r.DataNascimento)
+	row := detail.Row
+	if *row.DataNascimento != "1990-05-06" {
+		test.Fatalf("DATE must pass through: %q", *row.DataNascimento)
 	}
-	if *r.LimiteCreditoCents != 10051 {
-		t.Fatalf("limite rounding: got %d want 10051", *r.LimiteCreditoCents)
+	if *row.LimiteCreditoCents != 10051 {
+		test.Fatalf("limite rounding: got %d want 10051", *row.LimiteCreditoCents)
 	}
-	if *r.EnderecoCobrancaUF != "RJ" {
-		t.Fatalf("cobranca: %+v", r)
+	if *row.EnderecoCobrancaUF != "RJ" {
+		test.Fatalf("cobranca: %+v", row)
 	}
-	if len(d.Persons) != 1 || *d.Persons[0].Nome != "Ana" {
-		t.Fatalf("persons: %+v", d.Persons)
+	if len(detail.Persons) != 1 || *detail.Persons[0].Nome != "Ana" {
+		test.Fatalf("persons: %+v", detail.Persons)
 	}
-	if len(d.TypeLinks) != 1 {
-		t.Fatalf("types: %+v", d.TypeLinks)
+	if len(detail.TypeLinks) != 1 {
+		test.Fatalf("types: %+v", detail.TypeLinks)
 	}
 	for _, want := range []string{"contatos.zz", "contatos.id", "tipos.id"} {
 		if !has(res.Skipped, want) {
-			t.Fatalf("skipped missing %q: %v", want, res.Skipped)
+			test.Fatalf("skipped missing %q: %v", want, res.Skipped)
 		}
 	}
 }
 
-func TestMapContactDetailBadEnums(t *testing.T) {
+func TestMapContactDetailBadEnums(test *testing.T) {
 	for _, body := range []string{
 		`{"id": 1, "sexo": "x"}`,
 		`{"id": 1, "estadoCivil": 9}`,
@@ -226,54 +226,54 @@ func TestMapContactDetailBadEnums(t *testing.T) {
 		`{"id": 1, "tipoPessoa": "Z"}`,
 	} {
 		if _, _, err := MapContactDetail(json.RawMessage(body)); err == nil {
-			t.Fatalf("must reject %s", body)
+			test.Fatalf("must reject %s", body)
 		}
 	}
 }
 
-func TestMapStockItem(t *testing.T) {
+func TestMapStockItem(test *testing.T) {
 	raw := json.RawMessage(`{
 		"idProduto": 500, "sku": "S500", "nome": "Stock Widget",
 		"saldo": 10, "reservado": 2, "disponivel": 8, "localizacao": "L1",
 		"depositos": [{"id": 7, "nome": "Main", "desconsiderar": false, "saldo": 10, "reservado": 2, "disponivel": 8, "empresa": "ACME"}],
 		"bogus": 1
 	}`)
-	it, stubs, res, err := MapStockItem(raw)
+	stockItem, stubs, res, err := MapStockItem(raw)
 	if err != nil {
-		t.Fatal(err)
+		test.Fatal(err)
 	}
-	if it.ProductID != 500 || len(it.Deposits) != 1 {
-		t.Fatalf("item: %+v", it)
+	if stockItem.ProductID != 500 || len(stockItem.Deposits) != 1 {
+		test.Fatalf("item: %+v", stockItem)
 	}
-	dep := it.Deposits[0]
-	if *dep.Saldo != 10 || *dep.Disponivel != 8 || *dep.Desconsiderar != 0 {
-		t.Fatalf("deposit: %+v", dep)
+	deposit := stockItem.Deposits[0]
+	if *deposit.Saldo != 10 || *deposit.Disponivel != 8 || *deposit.Desconsiderar != 0 {
+		test.Fatalf("deposit: %+v", deposit)
 	}
 	if len(stubs) != 1 || stubs[0].Table != "deposits" {
-		t.Fatalf("stubs: %+v", stubs)
+		test.Fatalf("stubs: %+v", stubs)
 	}
 	for _, want := range []string{"saldo", "reservado", "disponivel", "depositos.empresa", "bogus"} {
 		if !has(res.Skipped, want) {
-			t.Fatalf("skipped missing %q: %v", want, res.Skipped)
+			test.Fatalf("skipped missing %q: %v", want, res.Skipped)
 		}
 	}
 }
 
-func TestMapCostItem(t *testing.T) {
-	cp, _, err := MapCostItem(json.RawMessage(`{"data": "2024-06-01T10:00:00-03:00", "precoCusto": 5.256, "saldoAnterior": 2, "saldoAtual": 7}`))
+func TestMapCostItem(test *testing.T) {
+	costPoint, _, err := MapCostItem(json.RawMessage(`{"data": "2024-06-01T10:00:00-03:00", "precoCusto": 5.256, "saldoAnterior": 2, "saldoAtual": 7}`))
 	if err != nil {
-		t.Fatal(err)
+		test.Fatal(err)
 	}
-	if cp.RecordedOn != "2024-06-01T10:00:00-03:00" {
-		t.Fatalf("recorded_on: %q", cp.RecordedOn)
+	if costPoint.RecordedOn != "2024-06-01T10:00:00-03:00" {
+		test.Fatalf("recorded_on: %q", costPoint.RecordedOn)
 	}
-	if *cp.CostCents != 526 {
-		t.Fatalf("cost rounding: got %d want 526", *cp.CostCents)
+	if *costPoint.CostCents != 526 {
+		test.Fatalf("cost rounding: got %d want 526", *costPoint.CostCents)
 	}
 	if _, _, err := MapCostItem(json.RawMessage(`{"precoCusto": 1}`)); err == nil {
-		t.Fatal("cost without data must fail")
+		test.Fatal("cost without data must fail")
 	}
 	if _, _, err := MapCostItem(json.RawMessage(`{"data": "not a date"}`)); err == nil {
-		t.Fatal("unparseable date must fail")
+		test.Fatal("unparseable date must fail")
 	}
 }

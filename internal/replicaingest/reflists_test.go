@@ -91,24 +91,24 @@ func refListRowState(test *testing.T, db *sql.DB, table, account string, columns
 	return state
 }
 
-func refListWantColumns(tc refListCase) []string {
-	columns := make([]string, 0, len(tc.want))
-	for column := range tc.want {
+func refListWantColumns(testCase refListCase) []string {
+	columns := make([]string, 0, len(testCase.want))
+	for column := range testCase.want {
 		columns = append(columns, column)
 	}
 	return columns
 }
 
-func refListExpect(test *testing.T, db *sql.DB, tc refListCase, account string, stub int64, synced string) {
+func refListExpect(test *testing.T, db *sql.DB, testCase refListCase, account string, stub int64, synced string) {
 	test.Helper()
-	columns := refListWantColumns(tc)
-	state := refListRowState(test, db, tc.table, account, columns)
+	columns := refListWantColumns(testCase)
+	state := refListRowState(test, db, testCase.table, account, columns)
 	if state["is_stub"] != stub || state["synced_at"] != synced {
-		test.Fatalf("%s: is_stub/synced_at = %v/%v, want %d/%s", tc.table, state["is_stub"], state["synced_at"], stub, synced)
+		test.Fatalf("%s: is_stub/synced_at = %v/%v, want %d/%s", testCase.table, state["is_stub"], state["synced_at"], stub, synced)
 	}
 	for _, column := range columns {
-		if state[column] != tc.want[column] {
-			test.Fatalf("%s.%s = %v, want %v", tc.table, column, state[column], tc.want[column])
+		if state[column] != testCase.want[column] {
+			test.Fatalf("%s.%s = %v, want %v", testCase.table, column, state[column], testCase.want[column])
 		}
 	}
 }
@@ -116,7 +116,7 @@ func refListExpect(test *testing.T, db *sql.DB, tc refListCase, account string, 
 // refListStub creates a stub row for id 5 the way a referencing writer does.
 // No public writer in this package stubs these tables yet, so the stub is
 // created through ensureStubs in its own transaction.
-func refListStub(test *testing.T, db *sql.DB, account string, tc refListCase) {
+func refListStub(test *testing.T, db *sql.DB, account string, testCase refListCase) {
 	test.Helper()
 	ctx := context.Background()
 	tx, err := beginTx(ctx, db)
@@ -128,7 +128,7 @@ func refListStub(test *testing.T, db *sql.DB, account string, tc refListCase) {
 			test.Error(rollbackErr)
 		}
 	}()
-	stub := Stub{Table: tc.table, ID: 5, Texts: map[string]string{"nome": "STUB", "descricao": "STUB"}}
+	stub := Stub{Table: testCase.table, ID: 5, Texts: map[string]string{"nome": "STUB", "descricao": "STUB"}}
 	if err := ensureStubs(ctx, tx, account, []Stub{stub}, nowText(testNow)); err != nil {
 		test.Fatal(err)
 	}
@@ -139,13 +139,13 @@ func refListStub(test *testing.T, db *sql.DB, account string, tc refListCase) {
 
 func TestRefListInsertsRow(test *testing.T) {
 	ctx := context.Background()
-	for _, tc := range refListCases {
-		test.Run(tc.name, func(test *testing.T) {
+	for _, testCase := range refListCases {
+		test.Run(testCase.name, func(test *testing.T) {
 			db := openTestDB(test)
-			if _, err := tc.write(ctx, db, "acc-a", json.RawMessage(tc.real), testNow); err != nil {
+			if _, err := testCase.write(ctx, db, "acc-a", json.RawMessage(testCase.real), testNow); err != nil {
 				test.Fatal(err)
 			}
-			refListExpect(test, db, tc, "acc-a", 0, nowText(testNow))
+			refListExpect(test, db, testCase, "acc-a", 0, nowText(testNow))
 			fkClean(test, db)
 		})
 	}
@@ -153,19 +153,19 @@ func TestRefListInsertsRow(test *testing.T) {
 
 func TestRefListStubReplacedByRealRow(test *testing.T) {
 	ctx := context.Background()
-	for _, tc := range refListCases {
-		test.Run(tc.name, func(test *testing.T) {
+	for _, testCase := range refListCases {
+		test.Run(testCase.name, func(test *testing.T) {
 			db := openTestDB(test)
-			refListStub(test, db, "acc-a", tc)
-			if state := refListRowState(test, db, tc.table, "acc-a", nil); state["is_stub"] != int64(1) {
+			refListStub(test, db, "acc-a", testCase)
+			if state := refListRowState(test, db, testCase.table, "acc-a", nil); state["is_stub"] != int64(1) {
 				test.Fatalf("stub expected: %v", state)
 			}
-			if _, err := tc.write(ctx, db, "acc-a", json.RawMessage(tc.real), testNow2); err != nil {
+			if _, err := testCase.write(ctx, db, "acc-a", json.RawMessage(testCase.real), testNextDayNow); err != nil {
 				test.Fatal(err)
 			}
-			refListExpect(test, db, tc, "acc-a", 0, nowText(testNow2))
-			if n := count(test, db, "SELECT count(*) FROM "+tc.table+" WHERE account_id = 'acc-a' AND id = 5"); n != 1 {
-				test.Fatalf("rows after replace: %d", n)
+			refListExpect(test, db, testCase, "acc-a", 0, nowText(testNextDayNow))
+			if rowCount := count(test, db, "SELECT count(*) FROM "+testCase.table+" WHERE account_id = 'acc-a' AND id = 5"); rowCount != 1 {
+				test.Fatalf("rows after replace: %d", rowCount)
 			}
 			fkClean(test, db)
 		})
@@ -174,14 +174,14 @@ func TestRefListStubReplacedByRealRow(test *testing.T) {
 
 func TestRefListRealRowNotOverwrittenByStub(test *testing.T) {
 	ctx := context.Background()
-	for _, tc := range refListCases {
-		test.Run(tc.name, func(test *testing.T) {
+	for _, testCase := range refListCases {
+		test.Run(testCase.name, func(test *testing.T) {
 			db := openTestDB(test)
-			if _, err := tc.write(ctx, db, "acc-a", json.RawMessage(tc.real), testNow); err != nil {
+			if _, err := testCase.write(ctx, db, "acc-a", json.RawMessage(testCase.real), testNow); err != nil {
 				test.Fatal(err)
 			}
-			refListStub(test, db, "acc-a", tc)
-			refListExpect(test, db, tc, "acc-a", 0, nowText(testNow))
+			refListStub(test, db, "acc-a", testCase)
+			refListExpect(test, db, testCase, "acc-a", 0, nowText(testNow))
 			fkClean(test, db)
 		})
 	}
@@ -189,21 +189,21 @@ func TestRefListRealRowNotOverwrittenByStub(test *testing.T) {
 
 func TestRefListAccountIsolation(test *testing.T) {
 	ctx := context.Background()
-	for _, tc := range refListCases {
-		test.Run(tc.name, func(test *testing.T) {
+	for _, testCase := range refListCases {
+		test.Run(testCase.name, func(test *testing.T) {
 			db := openTestDB(test)
-			if _, err := tc.write(ctx, db, "acc-a", json.RawMessage(tc.real), testNow); err != nil {
+			if _, err := testCase.write(ctx, db, "acc-a", json.RawMessage(testCase.real), testNow); err != nil {
 				test.Fatal(err)
 			}
-			query := "SELECT count(*) FROM " + tc.table + " WHERE account_id = ? AND id = 5"
-			if n := count(test, db, query, "acc-b"); n != 0 {
-				test.Fatalf("acc-b sees acc-a row: %d", n)
+			query := "SELECT count(*) FROM " + testCase.table + " WHERE account_id = ? AND id = 5"
+			if rowCount := count(test, db, query, "acc-b"); rowCount != 0 {
+				test.Fatalf("acc-b sees acc-a row: %d", rowCount)
 			}
-			if _, err := tc.write(ctx, db, "acc-b", json.RawMessage(tc.real), testNow2); err != nil {
+			if _, err := testCase.write(ctx, db, "acc-b", json.RawMessage(testCase.real), testNextDayNow); err != nil {
 				test.Fatal(err)
 			}
-			refListExpect(test, db, tc, "acc-a", 0, nowText(testNow))
-			refListExpect(test, db, tc, "acc-b", 0, nowText(testNow2))
+			refListExpect(test, db, testCase, "acc-a", 0, nowText(testNow))
+			refListExpect(test, db, testCase, "acc-b", 0, nowText(testNextDayNow))
 			fkClean(test, db)
 		})
 	}
@@ -211,16 +211,16 @@ func TestRefListAccountIsolation(test *testing.T) {
 
 func TestRefListRejectedRecordWritesNothing(test *testing.T) {
 	ctx := context.Background()
-	for _, tc := range refListCases {
-		test.Run(tc.name, func(test *testing.T) {
+	for _, testCase := range refListCases {
+		test.Run(testCase.name, func(test *testing.T) {
 			db := openTestDB(test)
-			for _, bad := range tc.bad {
-				if _, err := tc.write(ctx, db, "acc-a", json.RawMessage(bad), testNow); err == nil {
-					test.Fatalf("record must be rejected: %s", bad)
+			for _, badPayload := range testCase.bad {
+				if _, err := testCase.write(ctx, db, "acc-a", json.RawMessage(badPayload), testNow); err == nil {
+					test.Fatalf("record must be rejected: %s", badPayload)
 				}
 			}
-			if n := count(test, db, "SELECT count(*) FROM "+tc.table); n != 0 {
-				test.Fatalf("rejected records left %d rows", n)
+			if rowCount := count(test, db, "SELECT count(*) FROM "+testCase.table); rowCount != 0 {
+				test.Fatalf("rejected records left %d rows", rowCount)
 			}
 		})
 	}

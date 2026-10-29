@@ -34,40 +34,40 @@ func TestOrderListMapperAndWriter(test *testing.T) {
 		test.Fatal("invalid order written")
 	}
 }
-func TestOrderDetailReplacement(test2 *testing.T) {
-	db := openTestDB(test2)
+func TestOrderDetailReplacement(test *testing.T) {
+	db := openTestDB(test)
 	ctx := context.Background()
 	now := time.Now()
 	list := json.RawMessage(`{"id":12,"situacao":3,"valor":"1"}`)
 	if _, err := WriteOrderList(ctx, db, "acc-a", list, now); err != nil {
-		test2.Fatal(err)
+		test.Fatal(err)
 	}
 	detail := json.RawMessage(`{"id":12,"situacao":3,"valorTotalPedido":12.345,"itens":[{"produto":{"id":100},"quantidade":2,"valorUnitario":3.25}],"pagamento":{"parcelas":[{"valor":1.5}]},"pagamentosIntegrados":[{"valor":1}],"marcadores":[{"descricao":"test"}]}`)
-	detail2, _, err := MapOrderDetail(detail)
-	if err != nil || len(detail2.Items) != 1 || len(detail2.Markers) != 1 {
-		test2.Fatalf("detail: %+v %v", detail2, err)
+	orderDetail, _, err := MapOrderDetail(detail)
+	if err != nil || len(orderDetail.Items) != 1 || len(orderDetail.Markers) != 1 {
+		test.Fatalf("detail: %+v %v", orderDetail, err)
 	}
 	if _, err = WriteOrderDetail(ctx, db, "acc-a", detail, now); err != nil {
-		test2.Fatal(err)
+		test.Fatal(err)
 	}
 	for _, query := range []string{"SELECT count(*) FROM orders WHERE id=12 AND detail_state='detail' AND valor_total_pedido_cents=1235 AND list_seen_at IS NOT NULL", "SELECT count(*) FROM products WHERE id=100 AND is_stub=1", "SELECT count(*) FROM order_items WHERE order_id=12 AND position=0 AND product_id=100 AND valor_unitario_cents=325", "SELECT count(*) FROM order_installments WHERE order_id=12 AND installment=0", "SELECT count(*) FROM order_integrated_payments WHERE order_id=12", "SELECT count(*) FROM order_markers WHERE order_id=12"} {
-		if count(test2, db, query) != 1 {
-			test2.Fatalf("failed: %s", query)
+		if count(test, db, query) != 1 {
+			test.Fatalf("failed: %s", query)
 		}
 	}
 	if _, err := WriteOrderList(ctx, db, "acc-a", list, now); err != nil {
-		test2.Fatal(err)
+		test.Fatal(err)
 	}
-	if count(test2, db, "SELECT count(*) FROM orders WHERE id=12 AND detail_state='detail'") != 1 || count(test2, db, "SELECT count(*) FROM order_items WHERE order_id=12") != 1 {
-		test2.Fatal("list destroyed detail")
+	if count(test, db, "SELECT count(*) FROM orders WHERE id=12 AND detail_state='detail'") != 1 || count(test, db, "SELECT count(*) FROM order_items WHERE order_id=12") != 1 {
+		test.Fatal("list destroyed detail")
 	}
 	if _, err := db.ExecContext(ctx, "INSERT INTO order_items(account_id,order_id,position) VALUES('acc-b',12,0)"); err == nil {
-		test2.Fatal("cross-account reference accepted")
+		test.Fatal("cross-account reference accepted")
 	}
 	bad := json.RawMessage(`{"id":12,"valorTotalPedido":"bad","itens":[],"marcadores":[]}`)
 	res, err := WriteOrderDetail(ctx, db, "acc-a", bad, now)
 	if err != nil {
-		test2.Fatal(err)
+		test.Fatal(err)
 	}
 	found := false
 	for _, text := range res.Skipped {
@@ -76,14 +76,14 @@ func TestOrderDetailReplacement(test2 *testing.T) {
 		}
 	}
 	if !found {
-		test2.Fatal("bad money not counted")
+		test.Fatal("bad money not counted")
 	}
-	if count(test2, db, "SELECT count(*) FROM orders WHERE id=12 AND valor_total_pedido_cents IS NULL") != 1 {
-		test2.Fatal("bad money not NULL")
+	if count(test, db, "SELECT count(*) FROM orders WHERE id=12 AND valor_total_pedido_cents IS NULL") != 1 {
+		test.Fatal("bad money not NULL")
 	}
 	for _, table := range []string{"order_items", "order_installments", "order_integrated_payments", "order_markers"} {
-		if count(test2, db, "SELECT count(*) FROM "+table+" WHERE order_id=12") != 0 {
-			test2.Fatalf("%s not replaced", table)
+		if count(test, db, "SELECT count(*) FROM "+table+" WHERE order_id=12") != 0 {
+			test.Fatalf("%s not replaced", table)
 		}
 	}
 }

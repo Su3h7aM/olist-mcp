@@ -136,7 +136,6 @@ func refListMapItem(table string, raw json.RawMessage, known map[string]bool, fi
 	return &RegistryItem{Row: row}, res.finish(), nil
 }
 
-// refListMapPriceList maps one GET /listas-precos list item.
 func refListMapPriceList(raw json.RawMessage) (*RegistryItem, Result, error) {
 	known := map[string]bool{"id": true, "descricao": true, "acrescimoDesconto": true}
 	return refListMapItem("price_lists", raw, known, func(object rawObj, res *Result, row *RegistryRow) error {
@@ -150,7 +149,6 @@ func refListMapPriceList(raw json.RawMessage) (*RegistryItem, Result, error) {
 	})
 }
 
-// refListMapPaymentMethod maps one GET /formas-pagamento list item.
 func refListMapPaymentMethod(raw json.RawMessage) (*RegistryItem, Result, error) {
 	known := map[string]bool{"id": true, "nome": true, "situacao": true}
 	return refListMapItem("payment_methods", raw, known, func(object rawObj, res *Result, row *RegistryRow) error {
@@ -161,7 +159,6 @@ func refListMapPaymentMethod(raw json.RawMessage) (*RegistryItem, Result, error)
 	})
 }
 
-// refListMapReceiptMethod maps one GET /formas-recebimento list item.
 func refListMapReceiptMethod(raw json.RawMessage) (*RegistryItem, Result, error) {
 	known := map[string]bool{"id": true, "nome": true, "situacao": true, "forma": true}
 	return refListMapItem("receipt_methods", raw, known, func(object rawObj, res *Result, row *RegistryRow) error {
@@ -198,7 +195,6 @@ func refListMapShippingMethod(raw json.RawMessage) (*RegistryItem, Result, error
 	})
 }
 
-// refListMapIntermediary maps one GET /intermediadores list item.
 func refListMapIntermediary(raw json.RawMessage) (*RegistryItem, Result, error) {
 	known := map[string]bool{"id": true, "nome": true, "cnpj": true, "canalVenda": true}
 	return refListMapItem("intermediaries", raw, known, func(object rawObj, res *Result, row *RegistryRow) error {
@@ -215,7 +211,6 @@ func refListMapIntermediary(raw json.RawMessage) (*RegistryItem, Result, error) 
 	})
 }
 
-// refListMapRevenueCategory maps one GET /categorias-receita-despesa list item.
 func refListMapRevenueCategory(raw json.RawMessage) (*RegistryItem, Result, error) {
 	known := map[string]bool{"id": true, "descricao": true, "grupo": true}
 	return refListMapItem("revenue_expense_categories", raw, known, func(object rawObj, res *Result, row *RegistryRow) error {
@@ -299,32 +294,26 @@ func refListWriteItem(ctx context.Context, db *sql.DB, accountID, table string, 
 	return result, nil
 }
 
-// refListWritePriceList writes one GET /listas-precos list item.
 func refListWritePriceList(ctx context.Context, db *sql.DB, accountID string, item json.RawMessage, now time.Time) (Result, error) {
 	return refListWriteItem(ctx, db, accountID, "price_lists", refListMapPriceList, item, now)
 }
 
-// refListWritePaymentMethod writes one GET /formas-pagamento list item.
 func refListWritePaymentMethod(ctx context.Context, db *sql.DB, accountID string, item json.RawMessage, now time.Time) (Result, error) {
 	return refListWriteItem(ctx, db, accountID, "payment_methods", refListMapPaymentMethod, item, now)
 }
 
-// refListWriteReceiptMethod writes one GET /formas-recebimento list item.
 func refListWriteReceiptMethod(ctx context.Context, db *sql.DB, accountID string, item json.RawMessage, now time.Time) (Result, error) {
 	return refListWriteItem(ctx, db, accountID, "receipt_methods", refListMapReceiptMethod, item, now)
 }
 
-// refListWriteShippingMethod writes one GET /formas-envio list item.
 func refListWriteShippingMethod(ctx context.Context, db *sql.DB, accountID string, item json.RawMessage, now time.Time) (Result, error) {
 	return refListWriteItem(ctx, db, accountID, "shipping_methods", refListMapShippingMethod, item, now)
 }
 
-// refListWriteIntermediary writes one GET /intermediadores list item.
 func refListWriteIntermediary(ctx context.Context, db *sql.DB, accountID string, item json.RawMessage, now time.Time) (Result, error) {
 	return refListWriteItem(ctx, db, accountID, "intermediaries", refListMapIntermediary, item, now)
 }
 
-// refListWriteRevenueCategory writes one GET /categorias-receita-despesa list item.
 func refListWriteRevenueCategory(ctx context.Context, db *sql.DB, accountID string, item json.RawMessage, now time.Time) (Result, error) {
 	return refListWriteItem(ctx, db, accountID, "revenue_expense_categories", refListMapRevenueCategory, item, now)
 }

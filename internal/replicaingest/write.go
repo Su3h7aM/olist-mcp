@@ -73,21 +73,21 @@ func init() {
 // row yet. INSERT OR IGNORE never touches an existing row, so a stub never
 // overwrites a real row; known names fill stub NULLs but never real rows.
 func ensureStubs(ctx context.Context, tx *sql.Tx, accountID string, stubs []Stub, nowStr string) error {
-	for _, s := range stubs {
-		cols, ok := stubTextCols[s.Table]
+	for _, stub := range stubs {
+		cols, ok := stubTextCols[stub.Table]
 		if !ok {
-			return fmt.Errorf("replicaingest: unknown stub table %q", s.Table)
+			return fmt.Errorf("replicaingest: unknown stub table %q", stub.Table)
 		}
 		names := make([]string, 0, len(cols)+4)
 		names = append(names, "account_id", "id")
-		args := []any{accountID, s.ID}
+		args := []any{accountID, stub.ID}
 		vals := make([]string, 0, len(cols)+4)
 		vals = append(vals, "?", "?")
-		for _, c := range cols {
-			names = append(names, c)
+		for _, column := range cols {
+			names = append(names, column)
 			vals = append(vals, "?")
-			if v, ok := s.Texts[c]; ok {
-				args = append(args, v)
+			if value, ok := stub.Texts[column]; ok {
+				args = append(args, value)
 			} else {
 				args = append(args, nil)
 			}
@@ -95,24 +95,24 @@ func ensureStubs(ctx context.Context, tx *sql.Tx, accountID string, stubs []Stub
 		names = append(names, "is_stub", "synced_at")
 		vals = append(vals, "1", "?")
 		args = append(args, nowStr)
-		q := fmt.Sprintf("INSERT OR IGNORE INTO %s(%s) VALUES(%s)", s.Table, strings.Join(names, ", "), strings.Join(vals, ", "))
-		if _, err := tx.ExecContext(ctx, q, args...); err != nil {
-			return fmt.Errorf("replicaingest: ensure stub %s/%d: %w", s.Table, s.ID, err)
+		query := fmt.Sprintf("INSERT OR IGNORE INTO %s(%s) VALUES(%s)", stub.Table, strings.Join(names, ", "), strings.Join(vals, ", "))
+		if _, err := tx.ExecContext(ctx, query, args...); err != nil {
+			return fmt.Errorf("replicaingest: ensure stub %s/%d: %w", stub.Table, stub.ID, err)
 		}
 		if len(cols) > 0 {
 			sets := make([]string, 0, len(cols))
-			uargs := make([]any, 0, len(cols)+2)
-			for _, c := range cols {
-				if v, ok := s.Texts[c]; ok {
-					sets = append(sets, c+" = COALESCE("+c+", ?)")
-					uargs = append(uargs, v)
+			updateArgs := make([]any, 0, len(cols)+2)
+			for _, column := range cols {
+				if value, ok := stub.Texts[column]; ok {
+					sets = append(sets, column+" = COALESCE("+column+", ?)")
+					updateArgs = append(updateArgs, value)
 				}
 			}
 			if len(sets) > 0 {
-				uargs = append(uargs, accountID, s.ID)
-				uq := fmt.Sprintf("UPDATE %s SET %s WHERE account_id = ? AND id = ? AND is_stub = 1", s.Table, strings.Join(sets, ", "))
-				if _, err := tx.ExecContext(ctx, uq, uargs...); err != nil {
-					return fmt.Errorf("replicaingest: fill stub %s/%d: %w", s.Table, s.ID, err)
+				updateArgs = append(updateArgs, accountID, stub.ID)
+				updateQuery := fmt.Sprintf("UPDATE %s SET %s WHERE account_id = ? AND id = ? AND is_stub = 1", stub.Table, strings.Join(sets, ", "))
+				if _, err := tx.ExecContext(ctx, updateQuery, updateArgs...); err != nil {
+					return fmt.Errorf("replicaingest: fill stub %s/%d: %w", stub.Table, stub.ID, err)
 				}
 			}
 		}
@@ -124,17 +124,17 @@ func upsertProductRow(ctx context.Context, tx *sql.Tx, accountID string, row *Pr
 	names := []string{"account_id", "id"}
 	vals := []string{"?", "?"}
 	args := []any{accountID, row.ID}
-	for _, c := range cols {
-		names = append(names, c)
+	for _, column := range cols {
+		names = append(names, column)
 		vals = append(vals, "?")
-		args = append(args, row.value(c))
+		args = append(args, row.value(column))
 	}
 	names = append(names, "synced_at", "is_stub")
 	vals = append(vals, "?", "0")
 	args = append(args, nowStr)
 	sets := make([]string, 0, len(cols)+3)
-	for _, c := range cols {
-		sets = append(sets, c+" = excluded."+c)
+	for _, column := range cols {
+		sets = append(sets, column+" = excluded."+column)
 	}
 	if detail {
 		names = append(names, "detail_state", "detail_synced_at")
@@ -148,9 +148,9 @@ func upsertProductRow(ctx context.Context, tx *sql.Tx, accountID string, row *Pr
 		sets = append(sets, "list_seen_at = excluded.list_seen_at")
 	}
 	sets = append(sets, "synced_at = excluded.synced_at", "is_stub = 0")
-	q := fmt.Sprintf("INSERT INTO products(%s) VALUES(%s) ON CONFLICT(account_id, id) DO UPDATE SET %s",
+	query := fmt.Sprintf("INSERT INTO products(%s) VALUES(%s) ON CONFLICT(account_id, id) DO UPDATE SET %s",
 		strings.Join(names, ", "), strings.Join(vals, ", "), strings.Join(sets, ", "))
-	if _, err := tx.ExecContext(ctx, q, args...); err != nil {
+	if _, err := tx.ExecContext(ctx, query, args...); err != nil {
 		return fmt.Errorf("replicaingest: upsert product %d: %w", row.ID, err)
 	}
 	return nil
@@ -160,17 +160,17 @@ func upsertContactRow(ctx context.Context, tx *sql.Tx, accountID string, row *Co
 	names := []string{"account_id", "id"}
 	vals := []string{"?", "?"}
 	args := []any{accountID, row.ID}
-	for _, c := range cols {
-		names = append(names, c)
+	for _, column := range cols {
+		names = append(names, column)
 		vals = append(vals, "?")
-		args = append(args, row.value(c))
+		args = append(args, row.value(column))
 	}
 	names = append(names, "synced_at", "is_stub")
 	vals = append(vals, "?", "0")
 	args = append(args, nowStr)
 	sets := make([]string, 0, len(cols)+3)
-	for _, c := range cols {
-		sets = append(sets, c+" = excluded."+c)
+	for _, column := range cols {
+		sets = append(sets, column+" = excluded."+column)
 	}
 	if detail {
 		names = append(names, "detail_state", "detail_synced_at")
@@ -184,9 +184,9 @@ func upsertContactRow(ctx context.Context, tx *sql.Tx, accountID string, row *Co
 		sets = append(sets, "list_seen_at = excluded.list_seen_at")
 	}
 	sets = append(sets, "synced_at = excluded.synced_at", "is_stub = 0")
-	q := fmt.Sprintf("INSERT INTO contacts(%s) VALUES(%s) ON CONFLICT(account_id, id) DO UPDATE SET %s",
+	query := fmt.Sprintf("INSERT INTO contacts(%s) VALUES(%s) ON CONFLICT(account_id, id) DO UPDATE SET %s",
 		strings.Join(names, ", "), strings.Join(vals, ", "), strings.Join(sets, ", "))
-	if _, err := tx.ExecContext(ctx, q, args...); err != nil {
+	if _, err := tx.ExecContext(ctx, query, args...); err != nil {
 		return fmt.Errorf("replicaingest: upsert contact %d: %w", row.ID, err)
 	}
 	return nil
@@ -194,9 +194,9 @@ func upsertContactRow(ctx context.Context, tx *sql.Tx, accountID string, row *Co
 
 func carriedProductListCols(row *ProductRow) []string {
 	var cols []string
-	for _, c := range productColumns {
-		if productListColumns[c] && row.Present[c] {
-			cols = append(cols, c)
+	for _, column := range productColumns {
+		if productListColumns[column] && row.Present[column] {
+			cols = append(cols, column)
 		}
 	}
 	return cols
@@ -207,9 +207,9 @@ func carriedProductListCols(row *ProductRow) []string {
 // the list (or an earlier detail) set instead of going NULL.
 func carriedProductCols(row *ProductRow) []string {
 	var cols []string
-	for _, c := range productColumns {
-		if row.Present[c] {
-			cols = append(cols, c)
+	for _, column := range productColumns {
+		if row.Present[column] {
+			cols = append(cols, column)
 		}
 	}
 	return cols
@@ -218,9 +218,9 @@ func carriedProductCols(row *ProductRow) []string {
 // carriedContactCols is the contact equivalent of carriedProductCols.
 func carriedContactCols(row *ContactRow) []string {
 	var cols []string
-	for _, c := range contactColumns {
-		if row.Present[c] {
-			cols = append(cols, c)
+	for _, column := range contactColumns {
+		if row.Present[column] {
+			cols = append(cols, column)
 		}
 	}
 	return cols
@@ -228,9 +228,9 @@ func carriedContactCols(row *ContactRow) []string {
 
 func carriedContactListCols(row *ContactRow) []string {
 	var cols []string
-	for _, c := range contactColumns {
-		if contactListColumns[c] && row.Present[c] {
-			cols = append(cols, c)
+	for _, column := range contactColumns {
+		if contactListColumns[column] && row.Present[column] {
+			cols = append(cols, column)
 		}
 	}
 	return cols
@@ -244,7 +244,7 @@ func WriteProductList(ctx context.Context, db *sql.DB, accountID string, item js
 	if accountID == "" {
 		return Result{}, fmt.Errorf("replicaingest: account id required")
 	}
-	m, res, err := MapProductList(item)
+	mapped, res, err := MapProductList(item)
 	if err != nil {
 		return res, err
 	}
@@ -254,10 +254,10 @@ func WriteProductList(ctx context.Context, db *sql.DB, accountID string, item js
 		return res, err
 	}
 	defer tx.Rollback()
-	if err := ensureStubs(ctx, tx, accountID, m.Stubs, nowStr); err != nil {
+	if err := ensureStubs(ctx, tx, accountID, mapped.Stubs, nowStr); err != nil {
 		return res, err
 	}
-	if err := upsertProductRow(ctx, tx, accountID, m.Row, carriedProductListCols(m.Row), nowStr, false); err != nil {
+	if err := upsertProductRow(ctx, tx, accountID, mapped.Row, carriedProductListCols(mapped.Row), nowStr, false); err != nil {
 		return res, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -267,8 +267,8 @@ func WriteProductList(ctx context.Context, db *sql.DB, accountID string, item js
 }
 
 func deleteChildren(ctx context.Context, tx *sql.Tx, accountID string, table, parentCol string, parentID int64) error {
-	q := fmt.Sprintf("DELETE FROM %s WHERE account_id = ? AND %s = ?", table, parentCol)
-	if _, err := tx.ExecContext(ctx, q, accountID, parentID); err != nil {
+	query := fmt.Sprintf("DELETE FROM %s WHERE account_id = ? AND %s = ?", table, parentCol)
+	if _, err := tx.ExecContext(ctx, query, accountID, parentID); err != nil {
 		return fmt.Errorf("replicaingest: replace %s: %w", table, err)
 	}
 	return nil
@@ -282,7 +282,7 @@ func WriteProductDetail(ctx context.Context, db *sql.DB, accountID string, detai
 	if accountID == "" {
 		return Result{}, fmt.Errorf("replicaingest: account id required")
 	}
-	m, res, err := MapProductDetail(detail)
+	mapped, res, err := MapProductDetail(detail)
 	if err != nil {
 		return res, err
 	}
@@ -292,14 +292,14 @@ func WriteProductDetail(ctx context.Context, db *sql.DB, accountID string, detai
 		return res, err
 	}
 	defer tx.Rollback()
-	if err := ensureStubs(ctx, tx, accountID, m.Stubs, nowStr); err != nil {
+	if err := ensureStubs(ctx, tx, accountID, mapped.Stubs, nowStr); err != nil {
 		return res, err
 	}
-	if err := upsertProductRow(ctx, tx, accountID, m.Row, carriedProductCols(m.Row), nowStr, true); err != nil {
+	if err := upsertProductRow(ctx, tx, accountID, mapped.Row, carriedProductCols(mapped.Row), nowStr, true); err != nil {
 		return res, err
 	}
-	pid := m.Row.ID
-	for _, t := range []struct{ table, col string }{
+	productID := mapped.Row.ID
+	for _, child := range []struct{ table, col string }{
 		{"product_variations", "product_id"},
 		{"product_suppliers", "product_id"},
 		{"product_kit_items", "product_id"},
@@ -309,69 +309,69 @@ func WriteProductDetail(ctx context.Context, db *sql.DB, accountID string, detai
 		{"product_tags", "product_id"},
 		{"product_seo_keywords", "product_id"},
 	} {
-		if err := deleteChildren(ctx, tx, accountID, t.table, t.col, pid); err != nil {
+		if err := deleteChildren(ctx, tx, accountID, child.table, child.col, productID); err != nil {
 			return res, err
 		}
 	}
-	for _, v := range m.Variations {
-		q := `INSERT INTO product_variations(account_id, product_id, variation_id, descricao, sku, gtin, preco_cents, preco_custo_cents, preco_custo_medio_cents, preco_promocional_cents, estoque_controlar, estoque_dias_preparacao, estoque_localizacao, estoque_maximo, estoque_minimo, estoque_quantidade, estoque_sob_encomenda) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-		if _, err := tx.ExecContext(ctx, q, accountID, pid, v.VariationID, v.Descricao, v.SKU, v.GTIN, v.PrecoCents, v.PrecoCustoCents, v.PrecoCustoMedioCents, v.PrecoPromocionalCents, v.EstoqueControlar, v.EstoqueDiasPreparacao, v.EstoqueLocalizacao, v.EstoqueMaximo, v.EstoqueMinimo, v.EstoqueQuantidade, v.EstoqueSobEncomenda); err != nil {
+	for _, variation := range mapped.Variations {
+		query := `INSERT INTO product_variations(account_id, product_id, variation_id, descricao, sku, gtin, preco_cents, preco_custo_cents, preco_custo_medio_cents, preco_promocional_cents, estoque_controlar, estoque_dias_preparacao, estoque_localizacao, estoque_maximo, estoque_minimo, estoque_quantidade, estoque_sob_encomenda) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+		if _, err := tx.ExecContext(ctx, query, accountID, productID, variation.VariationID, variation.Descricao, variation.SKU, variation.GTIN, variation.PrecoCents, variation.PrecoCustoCents, variation.PrecoCustoMedioCents, variation.PrecoPromocionalCents, variation.EstoqueControlar, variation.EstoqueDiasPreparacao, variation.EstoqueLocalizacao, variation.EstoqueMaximo, variation.EstoqueMinimo, variation.EstoqueQuantidade, variation.EstoqueSobEncomenda); err != nil {
 			return res, fmt.Errorf("replicaingest: insert variation: %w", err)
 		}
 	}
-	for _, g := range m.Grades {
-		q := `INSERT INTO variation_grades(account_id, product_id, variation_id, position, chave, valor) VALUES(?, ?, ?, ?, ?, ?)`
-		if _, err := tx.ExecContext(ctx, q, accountID, pid, g.VariationID, g.Position, g.Chave, g.Valor); err != nil {
+	for _, grade := range mapped.Grades {
+		query := `INSERT INTO variation_grades(account_id, product_id, variation_id, position, chave, valor) VALUES(?, ?, ?, ?, ?, ?)`
+		if _, err := tx.ExecContext(ctx, query, accountID, productID, grade.VariationID, grade.Position, grade.Chave, grade.Valor); err != nil {
 			return res, fmt.Errorf("replicaingest: insert grade: %w", err)
 		}
 	}
-	for _, s := range m.Suppliers {
-		q := `INSERT INTO product_suppliers(account_id, product_id, position, supplier_contact_id, supplier_nome, codigo_produto_no_fornecedor) VALUES(?, ?, ?, ?, ?, ?)`
-		if _, err := tx.ExecContext(ctx, q, accountID, pid, s.Position, s.SupplierContactID, s.SupplierNome, s.CodigoProdutoNoFornecedor); err != nil {
+	for _, supplier := range mapped.Suppliers {
+		query := `INSERT INTO product_suppliers(account_id, product_id, position, supplier_contact_id, supplier_nome, codigo_produto_no_fornecedor) VALUES(?, ?, ?, ?, ?, ?)`
+		if _, err := tx.ExecContext(ctx, query, accountID, productID, supplier.Position, supplier.SupplierContactID, supplier.SupplierNome, supplier.CodigoProdutoNoFornecedor); err != nil {
 			return res, fmt.Errorf("replicaingest: insert supplier: %w", err)
 		}
 	}
-	for _, c := range m.Kit {
-		q := `INSERT INTO product_kit_items(account_id, product_id, position, component_product_id, quantidade) VALUES(?, ?, ?, ?, ?)`
-		if _, err := tx.ExecContext(ctx, q, accountID, pid, c.Position, c.ComponentProductID, c.Quantidade); err != nil {
+	for _, kitItem := range mapped.Kit {
+		query := `INSERT INTO product_kit_items(account_id, product_id, position, component_product_id, quantidade) VALUES(?, ?, ?, ?, ?)`
+		if _, err := tx.ExecContext(ctx, query, accountID, productID, kitItem.Position, kitItem.ComponentProductID, kitItem.Quantidade); err != nil {
 			return res, fmt.Errorf("replicaingest: insert kit item: %w", err)
 		}
 	}
-	for _, c := range m.ProductionItems {
-		q := `INSERT INTO product_production_items(account_id, product_id, position, component_product_id, quantidade) VALUES(?, ?, ?, ?, ?)`
-		if _, err := tx.ExecContext(ctx, q, accountID, pid, c.Position, c.ComponentProductID, c.Quantidade); err != nil {
+	for _, productionItem := range mapped.ProductionItems {
+		query := `INSERT INTO product_production_items(account_id, product_id, position, component_product_id, quantidade) VALUES(?, ?, ?, ?, ?)`
+		if _, err := tx.ExecContext(ctx, query, accountID, productID, productionItem.Position, productionItem.ComponentProductID, productionItem.Quantidade); err != nil {
 			return res, fmt.Errorf("replicaingest: insert production item: %w", err)
 		}
 	}
-	for i, etapa := range m.ProductionSteps {
-		q := `INSERT INTO product_production_steps(account_id, product_id, position, etapa) VALUES(?, ?, ?, ?)`
-		if _, err := tx.ExecContext(ctx, q, accountID, pid, i, etapa); err != nil {
+	for position, step := range mapped.ProductionSteps {
+		query := `INSERT INTO product_production_steps(account_id, product_id, position, etapa) VALUES(?, ?, ?, ?)`
+		if _, err := tx.ExecContext(ctx, query, accountID, productID, position, step); err != nil {
 			return res, fmt.Errorf("replicaingest: insert production step: %w", err)
 		}
 	}
-	for _, a := range m.Attachments {
-		q := `INSERT INTO product_attachments(account_id, product_id, attachment_id, externo, url) VALUES(?, ?, ?, ?, ?)`
-		if _, err := tx.ExecContext(ctx, q, accountID, pid, a.AttachmentID, a.Externo, a.URL); err != nil {
+	for _, attachment := range mapped.Attachments {
+		query := `INSERT INTO product_attachments(account_id, product_id, attachment_id, externo, url) VALUES(?, ?, ?, ?, ?)`
+		if _, err := tx.ExecContext(ctx, query, accountID, productID, attachment.AttachmentID, attachment.Externo, attachment.URL); err != nil {
 			return res, fmt.Errorf("replicaingest: insert attachment: %w", err)
 		}
 	}
-	for _, t := range m.Tags {
-		q := `INSERT INTO product_tags(account_id, product_id, tag_id, tag_nome, tag_group_id, tag_group_nome) VALUES(?, ?, ?, ?, ?, ?)`
-		if _, err := tx.ExecContext(ctx, q, accountID, pid, t.TagID, t.TagNome, t.TagGroupID, t.TagGroupNome); err != nil {
+	for _, tag := range mapped.Tags {
+		query := `INSERT INTO product_tags(account_id, product_id, tag_id, tag_nome, tag_group_id, tag_group_nome) VALUES(?, ?, ?, ?, ?, ?)`
+		if _, err := tx.ExecContext(ctx, query, accountID, productID, tag.TagID, tag.TagNome, tag.TagGroupID, tag.TagGroupNome); err != nil {
 			return res, fmt.Errorf("replicaingest: insert tag: %w", err)
 		}
 	}
-	for i, kw := range m.Keywords {
-		q := `INSERT INTO product_seo_keywords(account_id, product_id, position, keyword) VALUES(?, ?, ?, ?)`
-		if _, err := tx.ExecContext(ctx, q, accountID, pid, i, kw); err != nil {
+	for position, keyword := range mapped.Keywords {
+		query := `INSERT INTO product_seo_keywords(account_id, product_id, position, keyword) VALUES(?, ?, ?, ?)`
+		if _, err := tx.ExecContext(ctx, query, accountID, productID, position, keyword); err != nil {
 			return res, fmt.Errorf("replicaingest: insert keyword: %w", err)
 		}
 	}
 	// Nested custos[] are upserted without deleting history rows: the
 	// /custos endpoint owns the full history and WriteProductCosts merges
 	// the same way.
-	for _, cp := range m.Costs {
-		if err := upsertCostPoint(ctx, tx, accountID, pid, cp); err != nil {
+	for _, costPoint := range mapped.Costs {
+		if err := upsertCostPoint(ctx, tx, accountID, productID, costPoint); err != nil {
 			return res, err
 		}
 	}
@@ -381,10 +381,10 @@ func WriteProductDetail(ctx context.Context, db *sql.DB, accountID string, detai
 	return res, nil
 }
 
-func upsertCostPoint(ctx context.Context, tx *sql.Tx, accountID string, productID int64, cp CostPoint) error {
-	q := `INSERT INTO product_cost_history(account_id, product_id, recorded_on, cost_cents, sale_price_cents, average_cost_cents, recoverable_taxes_cents, balance_before, balance_after) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
+func upsertCostPoint(ctx context.Context, tx *sql.Tx, accountID string, productID int64, costPoint CostPoint) error {
+	query := `INSERT INTO product_cost_history(account_id, product_id, recorded_on, cost_cents, sale_price_cents, average_cost_cents, recoverable_taxes_cents, balance_before, balance_after) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(account_id, product_id, recorded_on) DO UPDATE SET cost_cents = excluded.cost_cents, sale_price_cents = excluded.sale_price_cents, average_cost_cents = excluded.average_cost_cents, recoverable_taxes_cents = excluded.recoverable_taxes_cents, balance_before = excluded.balance_before, balance_after = excluded.balance_after`
-	if _, err := tx.ExecContext(ctx, q, accountID, productID, cp.RecordedOn, cp.CostCents, cp.SalePriceCents, cp.AverageCostCents, cp.RecoverableTaxesCents, cp.BalanceBefore, cp.BalanceAfter); err != nil {
+	if _, err := tx.ExecContext(ctx, query, accountID, productID, costPoint.RecordedOn, costPoint.CostCents, costPoint.SalePriceCents, costPoint.AverageCostCents, costPoint.RecoverableTaxesCents, costPoint.BalanceBefore, costPoint.BalanceAfter); err != nil {
 		return fmt.Errorf("replicaingest: upsert cost point: %w", err)
 	}
 	return nil
@@ -403,11 +403,11 @@ func WriteProductCosts(ctx context.Context, db *sql.DB, accountID string, produc
 	}
 	var points []CostPoint
 	for _, item := range items {
-		cp, ok := mapCostItem(item, &res, "")
+		costPoint, ok := mapCostItem(item, &res, "")
 		if !ok {
 			continue
 		}
-		points = append(points, cp)
+		points = append(points, costPoint)
 	}
 	res = res.finish()
 	nowStr := nowText(now)
@@ -419,8 +419,8 @@ func WriteProductCosts(ctx context.Context, db *sql.DB, accountID string, produc
 	if err := ensureStubs(ctx, tx, accountID, []Stub{{Table: "products", ID: productID}}, nowStr); err != nil {
 		return res, err
 	}
-	for _, cp := range points {
-		if err := upsertCostPoint(ctx, tx, accountID, productID, cp); err != nil {
+	for _, costPoint := range points {
+		if err := upsertCostPoint(ctx, tx, accountID, productID, costPoint); err != nil {
 			return res, err
 		}
 	}
@@ -438,7 +438,7 @@ func WriteStock(ctx context.Context, db *sql.DB, accountID string, item json.Raw
 	if accountID == "" {
 		return Result{}, fmt.Errorf("replicaingest: account id required")
 	}
-	it, stubs, res, err := MapStockItem(item)
+	stockItem, stubs, res, err := MapStockItem(item)
 	if err != nil {
 		return res, err
 	}
@@ -448,27 +448,27 @@ func WriteStock(ctx context.Context, db *sql.DB, accountID string, item json.Raw
 		return res, err
 	}
 	defer tx.Rollback()
-	shell := Stub{Table: "products", ID: it.ProductID, Texts: map[string]string{}}
-	if it.SKU != nil {
-		shell.Texts["sku"] = *it.SKU
+	shell := Stub{Table: "products", ID: stockItem.ProductID, Texts: map[string]string{}}
+	if stockItem.SKU != nil {
+		shell.Texts["sku"] = *stockItem.SKU
 	}
-	if it.Nome != nil {
-		shell.Texts["descricao"] = *it.Nome
+	if stockItem.Nome != nil {
+		shell.Texts["descricao"] = *stockItem.Nome
 	}
 	if err := ensureStubs(ctx, tx, accountID, append([]Stub{shell}, stubs...), nowStr); err != nil {
 		return res, err
 	}
-	if err := deleteChildren(ctx, tx, accountID, "stock_balance", "product_id", it.ProductID); err != nil {
+	if err := deleteChildren(ctx, tx, accountID, "stock_balance", "product_id", stockItem.ProductID); err != nil {
 		return res, err
 	}
-	for _, dep := range it.Deposits {
-		q := `INSERT INTO stock_balance(account_id, product_id, deposit_id, saldo, reservado, disponivel, desconsiderar, snapshot_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`
-		if _, err := tx.ExecContext(ctx, q, accountID, it.ProductID, dep.DepositID, dep.Saldo, dep.Reservado, dep.Disponivel, dep.Desconsiderar, nowStr); err != nil {
+	for _, deposit := range stockItem.Deposits {
+		query := `INSERT INTO stock_balance(account_id, product_id, deposit_id, saldo, reservado, disponivel, desconsiderar, snapshot_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`
+		if _, err := tx.ExecContext(ctx, query, accountID, stockItem.ProductID, deposit.DepositID, deposit.Saldo, deposit.Reservado, deposit.Disponivel, deposit.Desconsiderar, nowStr); err != nil {
 			return res, fmt.Errorf("replicaingest: insert stock balance: %w", err)
 		}
 	}
-	if it.Localizacao != nil {
-		if _, err := tx.ExecContext(ctx, "UPDATE products SET estoque_localizacao = ? WHERE account_id = ? AND id = ?", *it.Localizacao, accountID, it.ProductID); err != nil {
+	if stockItem.Localizacao != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE products SET estoque_localizacao = ? WHERE account_id = ? AND id = ?", *stockItem.Localizacao, accountID, stockItem.ProductID); err != nil {
 			return res, fmt.Errorf("replicaingest: update product location: %w", err)
 		}
 	}
@@ -485,7 +485,7 @@ func WriteContactList(ctx context.Context, db *sql.DB, accountID string, item js
 	if accountID == "" {
 		return Result{}, fmt.Errorf("replicaingest: account id required")
 	}
-	m, res, err := MapContactList(item)
+	mapped, res, err := MapContactList(item)
 	if err != nil {
 		return res, err
 	}
@@ -495,10 +495,10 @@ func WriteContactList(ctx context.Context, db *sql.DB, accountID string, item js
 		return res, err
 	}
 	defer tx.Rollback()
-	if err := ensureStubs(ctx, tx, accountID, m.Stubs, nowStr); err != nil {
+	if err := ensureStubs(ctx, tx, accountID, mapped.Stubs, nowStr); err != nil {
 		return res, err
 	}
-	if err := upsertContactRow(ctx, tx, accountID, m.Row, carriedContactListCols(m.Row), nowStr, false); err != nil {
+	if err := upsertContactRow(ctx, tx, accountID, mapped.Row, carriedContactListCols(mapped.Row), nowStr, false); err != nil {
 		return res, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -516,7 +516,7 @@ func WriteContactDetail(ctx context.Context, db *sql.DB, accountID string, detai
 	if accountID == "" {
 		return Result{}, fmt.Errorf("replicaingest: account id required")
 	}
-	m, res, err := MapContactDetail(detail)
+	mapped, res, err := MapContactDetail(detail)
 	if err != nil {
 		return res, err
 	}
@@ -526,28 +526,28 @@ func WriteContactDetail(ctx context.Context, db *sql.DB, accountID string, detai
 		return res, err
 	}
 	defer tx.Rollback()
-	if err := ensureStubs(ctx, tx, accountID, m.Stubs, nowStr); err != nil {
+	if err := ensureStubs(ctx, tx, accountID, mapped.Stubs, nowStr); err != nil {
 		return res, err
 	}
-	if err := upsertContactRow(ctx, tx, accountID, m.Row, carriedContactCols(m.Row), nowStr, true); err != nil {
+	if err := upsertContactRow(ctx, tx, accountID, mapped.Row, carriedContactCols(mapped.Row), nowStr, true); err != nil {
 		return res, err
 	}
-	cid := m.Row.ID
-	if err := deleteChildren(ctx, tx, accountID, "contact_persons", "contact_id", cid); err != nil {
+	contactID := mapped.Row.ID
+	if err := deleteChildren(ctx, tx, accountID, "contact_persons", "contact_id", contactID); err != nil {
 		return res, err
 	}
-	if err := deleteChildren(ctx, tx, accountID, "contact_type_links", "contact_id", cid); err != nil {
+	if err := deleteChildren(ctx, tx, accountID, "contact_type_links", "contact_id", contactID); err != nil {
 		return res, err
 	}
-	for _, p := range m.Persons {
-		q := `INSERT INTO contact_persons(account_id, contact_id, person_id, nome, email, telefone, ramal, setor, list_seen_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`
-		if _, err := tx.ExecContext(ctx, q, accountID, cid, p.PersonID, p.Nome, p.Email, p.Telefone, p.Ramal, p.Setor, nowStr); err != nil {
+	for _, person := range mapped.Persons {
+		query := `INSERT INTO contact_persons(account_id, contact_id, person_id, nome, email, telefone, ramal, setor, list_seen_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`
+		if _, err := tx.ExecContext(ctx, query, accountID, contactID, person.PersonID, person.Nome, person.Email, person.Telefone, person.Ramal, person.Setor, nowStr); err != nil {
 			return res, fmt.Errorf("replicaingest: insert contact person: %w", err)
 		}
 	}
-	for _, t := range m.TypeLinks {
-		q := `INSERT INTO contact_type_links(account_id, contact_id, type_id) VALUES(?, ?, ?)`
-		if _, err := tx.ExecContext(ctx, q, accountID, cid, t.TypeID); err != nil {
+	for _, typeLink := range mapped.TypeLinks {
+		query := `INSERT INTO contact_type_links(account_id, contact_id, type_id) VALUES(?, ?, ?)`
+		if _, err := tx.ExecContext(ctx, query, accountID, contactID, typeLink.TypeID); err != nil {
 			return res, fmt.Errorf("replicaingest: insert type link: %w", err)
 		}
 	}
