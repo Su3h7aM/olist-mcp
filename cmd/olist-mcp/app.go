@@ -25,7 +25,6 @@ import (
 	"github.com/su3h7am/olist-mcp/internal/owner"
 	"github.com/su3h7am/olist-mcp/internal/refreshtokens"
 	"github.com/su3h7am/olist-mcp/internal/runtime"
-	"github.com/su3h7am/olist-mcp/internal/scheduler"
 	"github.com/su3h7am/olist-mcp/internal/store"
 )
 
@@ -41,6 +40,9 @@ type app struct {
 	control  *sql.DB
 	mux      *http.ServeMux
 	workers  sync.WaitGroup
+	// kicks wakes an account's sync loop. A connection sends on it so the new
+	// credentials are used at once instead of at the next timer tick.
+	kicks map[string]chan struct{}
 }
 
 // newApp builds every dependency, then the routing. It performs no network I/O
@@ -120,6 +122,14 @@ func newAppWith(ctx context.Context, cfg *config.Config, tune func(*runtime.Opti
 	if err != nil {
 		return fail(err)
 	}
+
+	// One wake-up channel per account. Buffered by one so a connection that lands
+	// while a cycle is running is remembered, and a burst collapses into one.
+	a.kicks = make(map[string]chan struct{}, len(a.runtime.Accounts()))
+	for _, id := range a.runtime.Accounts() {
+		a.kicks[id] = make(chan struct{}, 1)
+	}
+	a.runtime.Admin().OnConnected(a.kick)
 
 	authServer, err := mcpauth.New(mcpauth.Config{
 		PublicURL: cfg.PublicURL,
@@ -205,29 +215,58 @@ func (a *app) Handler() http.Handler {
 	return securityHeaders(h)
 }
 
-// StartSync runs one tracked job loop per account. Each loop is independent, so
-// one account's failures or rate limits never delay another's.
+// StartSync runs one sync loop per account. Each loop is independent, so one
+// account's failures or rate limits never delay another's.
 func (a *app) StartSync(ctx context.Context) {
 	interval := time.Duration(a.cfg.SyncIntervalMinutes) * time.Minute
 	for _, id := range a.runtime.Accounts() {
-		jobs, err := a.runtime.Jobs(id)
-		if err != nil {
-			logf("sync disabled for account %s: %v", id, err)
-			continue
-		}
 		a.workers.Add(1)
-		go func(account string, jobs []scheduler.Job) {
-			defer a.workers.Done()
-			report := func(res scheduler.Result) {
-				if res.Err != nil {
-					logf("sync %s/%s failed after %s: %v", account, res.Name, res.FinishedAt.Sub(res.StartedAt).Round(time.Second), res.Err)
-				}
-			}
-			if err := scheduler.Run(ctx, interval, jobs, report); err != nil && !errors.Is(err, context.Canceled) {
-				logf("sync loop for %s stopped: %v", account, err)
-			}
-		}(id, jobs)
+		go a.syncLoop(ctx, id, interval)
 	}
+}
+
+// syncLoop syncs one account, then waits for the interval or a connection,
+// whichever comes first. The interval starts after a cycle ends, so cycles never
+// overlap, and SyncOnce serializes the account against any other caller.
+func (a *app) syncLoop(ctx context.Context, account string, interval time.Duration) {
+	defer a.workers.Done()
+	kick := a.kicks[account]
+	for {
+		started := time.Now()
+		err := a.runtime.SyncOnce(ctx, account)
+		switch {
+		case ctx.Err() != nil:
+			return
+		case err != nil:
+			logf("sync %s failed after %s: %s", account, time.Since(started).Round(time.Second), oneLine(err))
+		default:
+			logf("sync %s complete after %s", account, time.Since(started).Round(time.Second))
+		}
+		timer := time.NewTimer(interval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-kick:
+			timer.Stop()
+			logf("sync %s: starting now, the account was just connected", account)
+		case <-timer.C:
+		}
+	}
+}
+
+// kick wakes an account's sync loop without blocking. A wake-up already pending
+// is enough, so a second one is dropped.
+func (a *app) kick(account string) {
+	select {
+	case a.kicks[account] <- struct{}{}:
+	default:
+	}
+}
+
+// oneLine flattens a joined error so a log entry stays on one line.
+func oneLine(err error) string {
+	return strings.Join(strings.Fields(strings.ReplaceAll(err.Error(), "\n", "; ")), " ")
 }
 
 // Close stops the sync workers and releases every database.
@@ -252,7 +291,12 @@ func (a *app) accountPages(ctx context.Context) ([]adminpage.Account, error) {
 	ids := a.runtime.Accounts()
 	out := make([]adminpage.Account, 0, len(ids))
 	for _, id := range ids {
-		out = append(out, adminpage.Account{ID: id, DisplayName: displayName(a.cfg, id), Coverage: a.coverage(ctx, id)})
+		out = append(out, adminpage.Account{
+			ID:          id,
+			DisplayName: displayName(a.cfg, id),
+			Coverage:    a.coverage(ctx, id),
+			Connected:   a.runtime.Connected(ctx, id),
+		})
 	}
 	return out, nil
 }

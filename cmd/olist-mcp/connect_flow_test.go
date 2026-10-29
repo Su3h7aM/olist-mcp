@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/su3h7am/olist-mcp/internal/runtime"
 	"github.com/su3h7am/olist-mcp/internal/store"
@@ -86,8 +87,20 @@ func TestConnectAccountEndToEnd(t *testing.T) {
 	owner := d.client("owner")
 	anon := d.client("anon")
 
-	// Before the owner approves anything the account must say so, in words an
-	// operator can act on, not as a database error.
+	// Run the real sync loop, as the daemon does. Its first cycle fails because
+	// nothing is connected yet, and then it sleeps for the full interval (a day
+	// here), which is exactly the state an operator is in when they press
+	// Connect. Cancel it before the daemon is torn down: cleanups run last in,
+	// first out, and Close waits for the loop.
+	syncCtx, stopSync := context.WithCancel(context.Background())
+	t.Cleanup(stopSync)
+	d.app.StartSync(syncCtx)
+	waitFor(t, "the first sync cycle to fail", func() bool {
+		cov, err := d.app.runtime.Mirror().GetCoverage(context.Background(), "acc-a", "produtos")
+		return err == nil && cov.Status == store.StatusError
+	})
+
+	// The failure must be one an operator can act on, not a database error.
 	err := d.app.runtime.SyncOnce(context.Background(), "acc-a")
 	if err == nil || !strings.Contains(err.Error(), "requires reauthorization") {
 		t.Fatalf("sync before connecting = %v", err)
@@ -101,6 +114,12 @@ func TestConnectAccountEndToEnd(t *testing.T) {
 	csrf := formValue(t, string(dash.body), "csrf_token")
 	if dash.code != http.StatusOK || csrf == "" {
 		t.Fatalf("dashboard = %d, csrf %q", dash.code, csrf)
+	}
+	// Before connecting the page says so, and offers Connect, not Reconnect.
+	for _, want := range []string{"<p>Not connected</p>", ">Connect</button>"} {
+		if !strings.Contains(string(dash.body), want) {
+			t.Fatalf("dashboard before connecting lacks %q", want)
+		}
 	}
 	connect := d.do(owner, http.MethodPost, "/admin/connect", url.Values{"account": {"acc-a"}, "csrf_token": {csrf}}, nil, nil)
 	if connect.code != http.StatusSeeOther {
@@ -166,10 +185,17 @@ func TestConnectAccountEndToEnd(t *testing.T) {
 		t.Fatalf("token request = %v", accepted)
 	}
 
-	// The stored token is what the next sync presents, and the account is mirrored.
-	if err := d.app.runtime.SyncOnce(context.Background(), "acc-a"); err != nil {
-		t.Fatalf("sync after connecting: %v", err)
-	}
+	// Connecting wakes the sleeping loop: nobody calls sync here, yet the account
+	// is mirrored. Without the wake-up this would wait a day.
+	waitFor(t, "the sync to run after the account was connected", func() bool {
+		for _, resource := range []string{"produtos", "contatos", "pedidos"} {
+			cov, err := d.app.runtime.Mirror().GetCoverage(context.Background(), "acc-a", resource)
+			if err != nil || cov.Status != store.StatusComplete {
+				return false
+			}
+		}
+		return true
+	})
 	fake.mu.Lock()
 	auth := append([]string(nil), fake.apiAuth...)
 	fake.mu.Unlock()
@@ -188,11 +214,31 @@ func TestConnectAccountEndToEnd(t *testing.T) {
 		}
 	}
 
-	// The token never appears on any page the owner can load.
+	// The dashboard now shows the connection and the completed sync.
 	dash = d.do(owner, http.MethodGet, "/admin", nil, nil, nil)
+	for _, want := range []string{"<p>Connected</p>", ">Reconnect</button>", "complete"} {
+		if !strings.Contains(string(dash.body), want) {
+			t.Fatalf("dashboard after connecting lacks %q", want)
+		}
+	}
+	// The token never appears on any page the owner can load.
 	for _, secret := range []string{"access-1", "refresh-1", "client-secret"} {
 		if strings.Contains(string(dash.body), secret) {
 			t.Fatalf("dashboard leaked %q", secret)
 		}
 	}
+}
+
+// waitFor polls cond until it holds or a few seconds pass. The sync loop runs on
+// its own goroutine, so a test has to wait for its effect, never assume it.
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", what)
 }

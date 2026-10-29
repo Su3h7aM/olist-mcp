@@ -21,13 +21,21 @@ type Handler struct {
 	configs AccountConfig
 	state   *oauthstate.Registry
 	store   olistauth.TokenStore
+	// connected, when set, is called with the account ID after its credentials
+	// have been stored.
+	connected func(account string)
 }
+
+// OnConnected registers fn to run after an account's credentials are stored, so
+// the caller can start using them at once instead of waiting for a timer. Call
+// it before the handler serves requests; fn must not block.
+func (h *Handler) OnConnected(fn func(account string)) { h.connected = fn }
 
 func New(owner Owner, configs AccountConfig, state *oauthstate.Registry, store olistauth.TokenStore) (*Handler, error) {
 	if owner == nil || configs == nil || state == nil || store == nil {
 		return nil, errors.New("authenticated owner, account configuration, state and store required")
 	}
-	return &Handler{owner, configs, state, store}, nil
+	return &Handler{owner: owner, configs: configs, state: state, store: store}, nil
 }
 
 // Start accepts POST only. The authenticated owner selects an existing account.
@@ -98,6 +106,9 @@ func (h *Handler) Callback(w http.ResponseWriter, r *http.Request) {
 	if err = olistauth.Exchange(r.Context(), cfg, h.store, account, q.Get("code")); err != nil {
 		http.Error(w, "account connection failed", http.StatusBadGateway)
 		return
+	}
+	if h.connected != nil {
+		h.connected(account)
 	}
 	w.WriteHeader(http.StatusOK)
 	w.Write([]byte("Account connected. You may close this page."))

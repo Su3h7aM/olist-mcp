@@ -225,6 +225,17 @@ func checkEndpoint(raw string, allowLoopbackHTTP bool) error {
 	return errors.New("must use https")
 }
 
+// Connected reports whether the account has stored credentials the sync can use.
+// A missing token, an interrupted refresh and an unknown account all read as not
+// connected, because each needs the owner to approve the account again.
+func (rt *Runtime) Connected(ctx context.Context, accountID string) bool {
+	if _, ok := rt.accounts[accountID]; !ok {
+		return false
+	}
+	_, err := rt.tokens.Get(ctx, accountID)
+	return err == nil
+}
+
 // AuthorizationOrigin returns scheme://host of the provider's authorization
 // endpoint, which is where the Connect flow sends the owner's browser.
 func (rt *Runtime) AuthorizationOrigin() string { return rt.authOrigin }
