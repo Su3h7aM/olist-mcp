@@ -1,13 +1,12 @@
 // Package gateway is the on-demand path from an agent to Olist.
 //
-// The local mirror is a replica and a cache, and this package is the cache
-// half: when an agent asks for something the mirror does not have, the gateway
-// reads it from Olist, hands it back, and saves it afterwards. It has three
-// rules.
+// The local replica is read first, and when an agent asks for something the
+// replica does not have, the gateway reads it from Olist, hands it back,
+// and saves it afterwards. It has three rules.
 //
 //  1. Agents come first. Reads use the account's on-demand budget, which
-//     background sync cannot touch, and a rate limit is reported to the agent
-//     at once instead of being waited out.
+//     background sync cannot touch, and a rate limit is reported to the
+//     agent at once instead of being waited out.
 //  2. Agents never wait for the database. Records are saved from a bounded
 //     queue after the answer is ready; a full queue drops the write.
 //  3. Nothing here lets an agent widen its access. The caller has already
@@ -17,7 +16,6 @@ package gateway
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,7 +27,7 @@ import (
 
 	"github.com/su3h7am/olist-mcp/internal/mcpserver"
 	"github.com/su3h7am/olist-mcp/internal/olist"
-	"github.com/su3h7am/olist-mcp/internal/store"
+	"github.com/su3h7am/olist-mcp/internal/replicaread"
 	"github.com/su3h7am/olist-mcp/internal/syncstate"
 )
 
@@ -38,15 +36,25 @@ type Reader interface {
 	Get(ctx context.Context, path string, query url.Values) (json.RawMessage, error)
 }
 
-// Mirror is the local replica that is read first.
-type Mirror interface {
-	Get(ctx context.Context, account, resource, id string) (store.Record, error)
-	Sink
+// Local is the account-scoped replica the gateway reads first. It reports
+// whether the account holds the record; a miss is the normal cue to ask
+// Olist. It is satisfied by *replicaread.Reader. Resource is the public
+// name (products, customers, orders) and view is summary or full.
+type Local interface {
+	Record(ctx context.Context, account, resource, remoteID, view string) (replicaread.Row, bool, error)
+}
+
+// Saver persists one live detail fetch after the agent already has its
+// answer. The caller builds it around replicaingest.SaveOnDemand.
+// Resource is the public name (products, customers, orders).
+type Saver interface {
+	Save(ctx context.Context, account, resource, remoteID string, payload json.RawMessage, now time.Time) error
 }
 
 // Config wires a Gateway.
 type Config struct {
-	Mirror Mirror
+	Local Local
+	Saver Saver
 	// Readers maps each configured account to its on-demand reader.
 	Readers map[string]Reader
 	Events  *syncstate.Registry
@@ -59,7 +67,8 @@ type Config struct {
 
 // Gateway implements mcpserver.Gateway.
 type Gateway struct {
-	mirror  Mirror
+	local   Local
+	saver   Saver
 	readers map[string]Reader
 	events  *syncstate.Registry
 	cache   *cache
@@ -69,10 +78,45 @@ type Gateway struct {
 
 var _ mcpserver.Gateway = (*Gateway)(nil)
 
+// storedFor maps a resource to the name Olist documents for it. The gateway
+// accepts both the public name (products) agents use and the stored name
+// (produtos) the mirror layers use, so either caller keeps working.
+var storedFor = map[string]string{
+	"products":  "produtos",
+	"customers": "contatos",
+	"orders":    "pedidos",
+	"produtos":  "produtos",
+	"contatos":  "contatos",
+	"pedidos":   "pedidos",
+}
+
+// publicFor maps a resource to the name the replica layers use.
+var publicFor = map[string]string{
+	"products":  "products",
+	"customers": "customers",
+	"orders":    "orders",
+	"produtos":  "products",
+	"contatos":  "customers",
+	"pedidos":   "orders",
+}
+
+// storedName returns the Olist endpoint name for resource, or false for an
+// unknown resource.
+func storedName(resource string) (string, bool) {
+	stored, ok := storedFor[resource]
+	return stored, ok
+}
+
+// publicName returns the replica resource name, or false for unknown.
+func publicName(resource string) (string, bool) {
+	public, ok := publicFor[resource]
+	return public, ok
+}
+
 // New starts the write-behind worker. Close it on shutdown.
 func New(cfg Config) (*Gateway, error) {
-	if cfg.Mirror == nil || len(cfg.Readers) == 0 {
-		return nil, errors.New("gateway needs a mirror and at least one account reader")
+	if cfg.Local == nil || cfg.Saver == nil || len(cfg.Readers) == 0 {
+		return nil, errors.New("gateway needs a local replica, a saver and at least one account reader")
 	}
 	if cfg.Events == nil {
 		cfg.Events = syncstate.New(nil, nil)
@@ -87,8 +131,8 @@ func New(cfg Config) (*Gateway, error) {
 		cfg.Now = time.Now
 	}
 	return &Gateway{
-		mirror: cfg.Mirror, readers: cfg.Readers, events: cfg.Events,
-		cache:   newCache(cfg.Mirror, cfg.Events, cfg.QueueSize),
+		local: cfg.Local, saver: cfg.Saver, readers: cfg.Readers, events: cfg.Events,
+		cache:   newCache(cfg.Saver, cfg.Events, cfg.QueueSize),
 		timeout: cfg.Timeout, now: cfg.Now,
 	}, nil
 }
@@ -103,16 +147,21 @@ func (g *Gateway) Record(ctx context.Context, account, resource, id string, refr
 	if err != nil {
 		return mcpserver.RecordResult{}, mcpserver.ErrNotFound
 	}
+	public, ok := publicName(resource)
+	if !ok {
+		return mcpserver.RecordResult{}, errors.New("unsupported resource")
+	}
 	if !refresh {
-		rec, err := g.mirror.Get(ctx, account, resource, numeric)
-		if err == nil {
+		row, found, err := g.local.Record(ctx, account, public, numeric, "full")
+		if err == nil && found {
 			g.events.Demand(account, syncstate.DemandMirrorHit, resource, "", g.now().Sub(started))
-			return mcpserver.RecordResult{ID: rec.RemoteID, Payload: rec.Payload, ObservedAt: rec.ObservedAt, Source: mcpserver.SourceMirror}, nil
+			return localResult(row, g.now().UTC()), nil
 		}
-		// A miss is the normal cue to ask Olist. A broken mirror must not stop
-		// an agent either, so any read error falls through to the live path.
-		if !errors.Is(err, sql.ErrNoRows) {
-			g.events.Demand(account, syncstate.DemandError, resource, "mirror read failed: "+err.Error(), 0)
+		// A miss is the normal cue to ask Olist. A broken replica must not
+		// stop an agent either, so any read error falls through to the live
+		// path.
+		if err != nil {
+			g.events.Demand(account, syncstate.DemandError, resource, "replica read failed: "+err.Error(), 0)
 		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, g.timeout)
@@ -125,13 +174,36 @@ func (g *Gateway) Record(ctx context.Context, account, resource, id string, refr
 	return res, nil
 }
 
-// fetch reads one record's detail from Olist and queues it for the mirror.
+// localResult turns a replica row into the record agents see. The full view
+// carries the stored columns, which is also what a later refresh compares
+// against.
+func localResult(row replicaread.Row, now time.Time) mcpserver.RecordResult {
+	raw, err := json.Marshal(row.Fields)
+	if err != nil {
+		raw = json.RawMessage(`{}`)
+	}
+	observed := now
+	if parsed, err := time.Parse(time.RFC3339, row.ObservedAt); err == nil {
+		observed = parsed
+	}
+	return mcpserver.RecordResult{ID: row.RemoteID, Payload: raw, ObservedAt: observed, Source: mcpserver.SourceMirror}
+}
+
+// fetch reads one record's detail from Olist and queues it for the replica.
 func (g *Gateway) fetch(ctx context.Context, account, resource, id string) (mcpserver.RecordResult, error) {
+	stored, ok := storedName(resource)
+	if !ok {
+		return mcpserver.RecordResult{}, errors.New("unsupported resource")
+	}
+	public, ok := publicName(resource)
+	if !ok {
+		return mcpserver.RecordResult{}, errors.New("unsupported resource")
+	}
 	reader, ok := g.readers[account]
 	if !ok {
 		return mcpserver.RecordResult{}, fmt.Errorf("no Olist reader for account %q", account)
 	}
-	raw, err := reader.Get(ctx, "/"+resource+"/"+id, nil)
+	raw, err := reader.Get(ctx, "/"+stored+"/"+id, nil)
 	if err != nil {
 		return mcpserver.RecordResult{}, err
 	}
@@ -141,7 +213,7 @@ func (g *Gateway) fetch(ctx context.Context, account, resource, id string) (mcps
 	}
 	now := g.now().UTC()
 	// Saved after the answer is ready: enqueue never blocks.
-	g.cache.enqueue(store.Record{AccountID: account, Resource: resource, RemoteID: id, Payload: raw, ObservedAt: now})
+	g.cache.enqueue(savedRecord{Account: account, Resource: public, RemoteID: id, Payload: raw, ObservedAt: now})
 	return mcpserver.RecordResult{ID: id, Payload: raw, ObservedAt: now, Source: mcpserver.SourceOlist}, nil
 }
 

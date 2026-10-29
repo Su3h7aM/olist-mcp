@@ -2,13 +2,13 @@ package gateway
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -16,23 +16,36 @@ import (
 
 	"github.com/su3h7am/olist-mcp/internal/mcpserver"
 	"github.com/su3h7am/olist-mcp/internal/olist"
-	"github.com/su3h7am/olist-mcp/internal/store"
+	"github.com/su3h7am/olist-mcp/internal/replica"
+	"github.com/su3h7am/olist-mcp/internal/replicaingest"
+	"github.com/su3h7am/olist-mcp/internal/replicaread"
 	"github.com/su3h7am/olist-mcp/internal/syncstate"
+	_ "modernc.org/sqlite"
 )
 
 type noLimit struct{}
 
 func (noLimit) Wait(context.Context, bool) error { return nil }
 
-// fixture is a gateway over a real store and a fake Olist.
+// saveAdapter is the production save path: one live detail fetch written
+// through replicaingest.SaveOnDemand. It is a thin adapter, not a mock:
+// every write hits the real database.
+type saveAdapter struct{ database *sql.DB }
+
+func (s saveAdapter) Save(ctx context.Context, account, resource, remoteID string, payload json.RawMessage, now time.Time) error {
+	return replicaingest.SaveOnDemand(ctx, s.database, account, resource, remoteID, payload, now)
+}
+
+// fixture is a gateway over a real replica database and a fake Olist.
 type fixture struct {
-	gw     *Gateway
-	db     *store.Store
-	events *syncstate.Registry
-	olist  *httptest.Server
-	reader Reader
-	hits   *sync.Map // path -> *atomic.Int32
-	query  atomic.Value
+	gw       *Gateway
+	database *sql.DB
+	local    *replicaread.Reader
+	events   *syncstate.Registry
+	olist    *httptest.Server
+	reader   Reader
+	hits     *sync.Map // path -> *atomic.Int32
+	query    atomic.Value
 }
 
 func (f *fixture) count(path string) int32 {
@@ -43,18 +56,44 @@ func (f *fixture) count(path string) int32 {
 	return v.(*atomic.Int32).Load()
 }
 
-func newFixture(t *testing.T, handler func(w http.ResponseWriter, r *http.Request)) *fixture {
+func (f *fixture) stored(t *testing.T, ctx context.Context, resource, remoteID string) replicaread.Row {
 	t.Helper()
-	ctx := context.Background()
-	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "mirror.db"))
+	row, found, err := f.local.Record(ctx, "a", resource, remoteID, "full")
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { db.Close() })
-	if err = db.PutAccount(ctx, "a", "A"); err != nil {
+	if !found {
+		t.Fatalf("%s %s was not saved", resource, remoteID)
+	}
+	return row
+}
+
+func newFixture(t *testing.T, handler func(w http.ResponseWriter, r *http.Request)) *fixture {
+	t.Helper()
+	ctx := context.Background()
+	database, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "replica.db"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fixture{db: db, hits: &sync.Map{}, events: syncstate.New(nil, nil)}
+	database.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = database.Close() })
+	if _, err := database.ExecContext(ctx, "PRAGMA foreign_keys = ON"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.ExecContext(ctx, "CREATE TABLE accounts (id TEXT PRIMARY KEY)"); err != nil {
+		t.Fatal(err)
+	}
+	if err := replica.Apply(ctx, database); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.ExecContext(ctx, "INSERT INTO accounts(id) VALUES('a')"); err != nil {
+		t.Fatal(err)
+	}
+	local, err := replicaread.New(database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fixture{database: database, local: local, hits: &sync.Map{}, events: syncstate.New(nil, nil)}
 	f.olist = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, _ := f.hits.LoadOrStore(r.URL.Path, &atomic.Int32{})
 		c.(*atomic.Int32).Add(1)
@@ -71,7 +110,7 @@ func newFixture(t *testing.T, handler func(w http.ResponseWriter, r *http.Reques
 		t.Fatal(err)
 	}
 	f.reader = reader
-	f.gw, err = New(Config{Mirror: db, Readers: map[string]Reader{"a": reader}, Events: f.events})
+	f.gw, err = New(Config{Local: local, Saver: saveAdapter{database}, Readers: map[string]Reader{"a": reader}, Events: f.events})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,9 +132,9 @@ func orderServer(w http.ResponseWriter, r *http.Request) {
 	case "/pedidos":
 		w.Write([]byte(`{"itens":[{"id":901,"numeroPedido":77},{"id":900,"numeroPedido":76}],"paginacao":{"limit":10,"offset":0,"total":2}}`))
 	case "/pedidos/901":
-		w.Write([]byte(`{"id":901,"numeroPedido":77,"data":"2026-10-29"}`))
+		w.Write([]byte(`{"id":901,"numeroPedido":77,"situacao":1,"data":"2026-10-29"}`))
 	case "/pedidos/900":
-		w.Write([]byte(`{"id":900,"numeroPedido":76}`))
+		w.Write([]byte(`{"id":900,"numeroPedido":76,"situacao":1}`))
 	default:
 		w.WriteHeader(http.StatusNotFound)
 	}
@@ -109,41 +148,54 @@ func TestRecordMissReadsOlistThenSaves(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Source != mcpserver.SourceOlist || res.ID != "901" || !strings.Contains(string(res.Payload), `"numeroPedido":77`) {
+	if res.Source != mcpserver.SourceOlist || res.ID != "901" || !mustContain(t, res.Payload, `"numeroPedido":77`) {
 		t.Fatalf("%+v", res)
 	}
 	f.drain(t)
-	saved, err := f.db.Get(ctx, "a", "pedidos", "901")
-	if err != nil || string(saved.Payload) != string(res.Payload) {
-		t.Fatalf("not saved: %v %v", saved, err)
+	saved := f.stored(t, ctx, "orders", "901")
+	if saved.Fields["numero_pedido"] != int64(77) {
+		t.Fatalf("saved fields = %#v", saved.Fields)
 	}
-	if d := f.events.Snapshot("a").Demand; d.LiveFetches != 1 {
-		t.Fatalf("%+v", d)
+	if demand := f.events.Snapshot("a").Demand; demand.LiveFetches != 1 {
+		t.Fatalf("%+v", demand)
 	}
+}
+
+func mustContain(t *testing.T, raw json.RawMessage, want string) bool {
+	t.Helper()
+	text := string(raw)
+	for pos := 0; pos+len(want) <= len(text); pos++ {
+		if text[pos:pos+len(want)] == want {
+			return true
+		}
+	}
+	t.Fatalf("payload %s does not contain %s", text, want)
+	return false
 }
 
 // A mirror hit costs Olist nothing; refresh forces a live read.
 func TestRecordHitStaysLocalAndRefreshGoesLive(t *testing.T) {
 	f := newFixture(t, orderServer)
 	ctx := context.Background()
-	if err := f.db.Put(ctx, store.Record{AccountID: "a", Resource: "pedidos", RemoteID: "901", Payload: []byte(`{"id":901,"old":true}`), ObservedAt: time.Now().Add(-time.Hour)}); err != nil {
+	stale := json.RawMessage(`{"id":901,"numeroPedido":70,"situacao":1}`)
+	if err := replicaingest.SaveOnDemand(ctx, f.database, "a", "orders", "901", stale, time.Now().Add(-time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	res, err := f.gw.Record(ctx, "a", "pedidos", "901", false)
-	if err != nil || res.Source != mcpserver.SourceMirror || !strings.Contains(string(res.Payload), "old") {
+	if err != nil || res.Source != mcpserver.SourceMirror || !mustContain(t, res.Payload, `"numero_pedido":70`) {
 		t.Fatalf("%+v %v", res, err)
 	}
 	if f.count("/pedidos/901") != 0 {
 		t.Fatal("a mirror hit called Olist")
 	}
 	res, err = f.gw.Record(ctx, "a", "pedidos", "901", true)
-	if err != nil || res.Source != mcpserver.SourceOlist || strings.Contains(string(res.Payload), "old") {
+	if err != nil || res.Source != mcpserver.SourceOlist || !mustContain(t, res.Payload, `"numeroPedido":77`) {
 		t.Fatalf("%+v %v", res, err)
 	}
 	f.drain(t)
-	saved, _ := f.db.Get(ctx, "a", "pedidos", "901")
-	if strings.Contains(string(saved.Payload), "old") {
-		t.Fatalf("refresh did not update the mirror: %s", saved.Payload)
+	saved := f.stored(t, ctx, "orders", "901")
+	if saved.Fields["numero_pedido"] != int64(77) {
+		t.Fatalf("refresh did not update the mirror: %#v", saved.Fields)
 	}
 }
 
@@ -152,8 +204,7 @@ func TestRecordHitStaysLocalAndRefreshGoesLive(t *testing.T) {
 func TestAgentDoesNotWaitForTheDatabase(t *testing.T) {
 	f := newFixture(t, orderServer)
 	release := make(chan struct{})
-	defer close(release)
-	gw, err := New(Config{Mirror: stuckMirror{f.db, release}, Readers: map[string]Reader{"a": f.reader}, Events: f.events})
+	gw, err := New(Config{Local: f.local, Saver: stuckSaver{release: release}, Readers: map[string]Reader{"a": f.reader}, Events: f.events})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,15 +216,21 @@ func TestAgentDoesNotWaitForTheDatabase(t *testing.T) {
 	if took := time.Since(start); took > time.Second {
 		t.Fatalf("the agent waited %v for a stuck database", took)
 	}
+	close(release)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := gw.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
 }
 
-// stuckMirror reads normally but never finishes a save until released.
-type stuckMirror struct {
-	*store.Store
+// stuckSaver reads nothing and never finishes a save until released. It
+// stands in for a wedged database, not for the database itself.
+type stuckSaver struct {
 	release chan struct{}
 }
 
-func (m stuckMirror) Put(ctx context.Context, _ store.Record) error {
+func (m stuckSaver) Save(ctx context.Context, _ string, _ string, _ string, _ json.RawMessage, _ time.Time) error {
 	select {
 	case <-m.release:
 	case <-ctx.Done():
@@ -206,7 +263,7 @@ func TestRecordErrorsAreAgentSafe(t *testing.T) {
 	}
 	status.Store(500)
 	_, err := f.gw.Record(ctx, "a", "pedidos", "5", false)
-	if err == nil || strings.Contains(err.Error(), "500") || strings.Contains(err.Error(), f.olist.URL) {
+	if err == nil || mustLeak(t, err.Error(), "500", f.olist.URL) {
 		t.Fatalf("500 leaked internals: %v", err)
 	}
 	if _, err := f.gw.Record(ctx, "a", "pedidos", "../etc", false); !errors.Is(err, mcpserver.ErrNotFound) {
@@ -217,6 +274,20 @@ func TestRecordErrorsAreAgentSafe(t *testing.T) {
 	}
 }
 
+func mustLeak(t *testing.T, text, secret, url string) bool {
+	t.Helper()
+	return containsText(text, secret) || containsText(text, url)
+}
+
+func containsText(text, want string) bool {
+	for pos := 0; pos+len(want) <= len(text); pos++ {
+		if text[pos:pos+len(want)] == want {
+			return true
+		}
+	}
+	return false
+}
+
 // Olist answering with a different record than asked for is never trusted or saved.
 func TestRecordRejectsAMismatchedID(t *testing.T) {
 	f := newFixture(t, func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{"id":1234}`)) })
@@ -224,8 +295,8 @@ func TestRecordRejectsAMismatchedID(t *testing.T) {
 		t.Fatal("accepted a mismatched id")
 	}
 	f.drain(t)
-	if _, err := f.db.Get(context.Background(), "a", "pedidos", "1234"); err == nil {
-		t.Fatal("saved a record the agent did not ask for")
+	if _, found, err := f.local.Record(context.Background(), "a", "orders", "1234", "full"); err != nil || found {
+		t.Fatalf("saved a record the agent did not ask for: found=%v err=%v", found, err)
 	}
 }
 
@@ -239,15 +310,11 @@ func TestSearchLastSaleOfTheDay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	q := f.query.Load().(url.Values)
-	_ = q
 	if len(res.Items) != 2 || res.Items[0].ID != "901" || res.Total != 2 || res.Note != "" {
 		t.Fatalf("%+v", res)
 	}
 	f.drain(t)
-	if _, err := f.db.Get(context.Background(), "a", "pedidos", "901"); err != nil {
-		t.Fatalf("the sale was not saved: %v", err)
-	}
+	f.stored(t, context.Background(), "orders", "901")
 }
 
 func TestSearchSendsOlistsParameters(t *testing.T) {
@@ -300,7 +367,7 @@ func TestSearchRateLimitedMidwayReturnsPartialWithNote(t *testing.T) {
 		case "/pedidos":
 			w.Write([]byte(`{"itens":[{"id":901},{"id":900}],"paginacao":{"limit":10,"offset":0,"total":2}}`))
 		case "/pedidos/901":
-			w.Write([]byte(`{"id":901}`))
+			w.Write([]byte(`{"id":901,"numeroPedido":77,"situacao":1}`))
 		default:
 			w.Header().Set("Retry-After", "6")
 			w.WriteHeader(http.StatusTooManyRequests)
@@ -310,13 +377,11 @@ func TestSearchRateLimitedMidwayReturnsPartialWithNote(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Items) != 1 || !strings.Contains(res.Note, "rate limit") || !strings.Contains(res.Note, "6 seconds") {
+	if len(res.Items) != 1 || !containsText(res.Note, "rate limit") || !containsText(res.Note, "6 seconds") {
 		t.Fatalf("%+v", res)
 	}
 	f.drain(t)
-	if _, err := f.db.Get(context.Background(), "a", "pedidos", "901"); err != nil {
-		t.Fatal("the match read before the limit was not saved")
-	}
+	f.stored(t, context.Background(), "orders", "901")
 }
 
 // Without details a search returns Olist's list summaries and saves nothing.
@@ -330,8 +395,8 @@ func TestSearchSummariesAreNotSaved(t *testing.T) {
 		t.Fatal("summaries fetched details")
 	}
 	f.drain(t)
-	if _, err := f.db.Get(context.Background(), "a", "pedidos", "901"); err == nil {
-		t.Fatal("a list summary was saved as if it were a detail record")
+	if _, found, err := f.local.Record(context.Background(), "a", "orders", "901", "full"); err != nil || found {
+		t.Fatalf("a list summary was saved as if it were a detail record: found=%v err=%v", found, err)
 	}
 }
 
@@ -339,11 +404,11 @@ func TestSearchSummariesAreNotSaved(t *testing.T) {
 func TestCacheDropsWhenFullWithoutBlocking(t *testing.T) {
 	events := syncstate.New(nil, nil)
 	block := make(chan struct{})
-	c := newCache(blockingSink{block}, events, 1)
+	c := newCache(blockingSaver{release: block}, events, 1)
 	done := make(chan struct{})
 	go func() {
 		for i := 0; i < 20; i++ {
-			c.enqueue(store.Record{AccountID: "a", Resource: "pedidos", RemoteID: "1", Payload: json.RawMessage(`{}`)})
+			c.enqueue(savedRecord{Account: "a", Resource: "orders", RemoteID: "1", Payload: json.RawMessage(`{}`)})
 		}
 		close(done)
 	}()
@@ -361,14 +426,14 @@ func TestCacheDropsWhenFullWithoutBlocking(t *testing.T) {
 	if err := c.close(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if c.enqueue(store.Record{AccountID: "a"}) {
+	if c.enqueue(savedRecord{Account: "a"}) {
 		t.Fatal("accepted a write after close")
 	}
 }
 
-type blockingSink struct{ release chan struct{} }
+type blockingSaver struct{ release chan struct{} }
 
-func (b blockingSink) Put(ctx context.Context, _ store.Record) error {
+func (b blockingSaver) Save(ctx context.Context, _ string, _ string, _ string, _ json.RawMessage, _ time.Time) error {
 	select {
 	case <-b.release:
 	case <-ctx.Done():

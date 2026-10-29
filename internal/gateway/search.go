@@ -31,6 +31,11 @@ var orderable = map[string]bool{"contatos": true, "pedidos": true}
 // details are wanted, one read per match.
 func (g *Gateway) Search(ctx context.Context, account string, q mcpserver.SearchQuery) (mcpserver.SearchResult, error) {
 	started := g.now()
+	stored, ok := storedName(q.Resource)
+	if !ok {
+		return mcpserver.SearchResult{}, errors.New("unsupported resource")
+	}
+	q.Resource = stored
 	query, err := searchQuery(q)
 	if err != nil {
 		return mcpserver.SearchResult{}, err
