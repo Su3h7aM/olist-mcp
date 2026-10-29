@@ -46,8 +46,6 @@ const (
 	// saoPaulo is the IANA zone the schedule is computed in. The period
 	// comes from the zone, never from the server clock's offset.
 	saoPaulo = "America/Sao_Paulo"
-	// agentWindow is how long one on-demand read holds the agent reserve.
-	agentWindow = 2 * time.Minute
 	// minSpacing keeps background reads apart even when the target would
 	// allow a burst: Olist has answered a one-second burst cap before.
 	minSpacing = time.Second
@@ -87,9 +85,9 @@ func (e *DeniedError) ThrottleRetryAfter() time.Duration { return e.RetryAfter }
 // the agent-facing share of L; the background target is the smaller,
 // configurable share. External use (other apps on the account) counts against
 // the same window, so a background read is allowed only while its own use
-// plus the observed use stays within the target (or the ceiling when no
-// agent is active), and an on-demand read only while it stays within the
-// ceiling.
+// plus the observed use stays within the target, and an on-demand read only
+// while it stays within the ceiling. The reserve between target and ceiling
+// is headroom for agent reads; background work never consumes it.
 type Limiter struct {
 	mu             sync.Mutex
 	fallback       int
@@ -110,7 +108,6 @@ type Limiter struct {
 
 	own            []time.Time // grant times, ascending
 	anchor         time.Time   // rolling-window anchor before any observation
-	lastOnDemand   time.Time
 	lastBackground time.Time
 	blockedUntil   time.Time // a 429 spent the window until this time
 }
@@ -218,7 +215,7 @@ func (l *Limiter) Wait(ctx context.Context, onDemand bool) error {
 		l.mu.Lock()
 		now := l.clock.now()
 		l.pruneLocked(now)
-		ceiling, reserve, used, windowEnd, interval := l.budgetLocked(now)
+		_, targetBudget, usedCount, windowEnd, paceInterval := l.budgetLocked(now)
 		var wait time.Duration
 		var ok bool
 		if now.Before(l.blockedUntil) && now.Before(windowEnd) {
@@ -230,7 +227,7 @@ func (l *Limiter) Wait(ctx context.Context, onDemand bool) error {
 			}
 			ok = true
 		} else {
-			wait, ok = l.backgroundWaitLocked(now, ceiling, reserve, used, windowEnd, interval)
+			wait, ok = l.backgroundWaitLocked(now, targetBudget, usedCount, windowEnd, paceInterval)
 		}
 		if !ok {
 			l.grantLocked(now, false)
@@ -273,14 +270,13 @@ func ceilSecond(d time.Duration) time.Duration {
 }
 
 // backgroundWaitLocked returns how long a background read must wait, or
-// ok=false when it may proceed now. Caller must hold l.mu.
-func (l *Limiter) backgroundWaitLocked(now time.Time, ceiling, reserve, used int, windowEnd time.Time, interval time.Duration) (wait time.Duration, ok bool) {
-	if ceiling-reserve < 1 {
-		// The agent reserve leaves no room for background reads; wait for
-		// the reserve to lapse.
-		return l.lastOnDemand.Add(agentWindow).Sub(now), true
+// ok=false when it may proceed now. The background share is the target;
+// the reserve above it stays free for agent reads. Caller must hold l.mu.
+func (l *Limiter) backgroundWaitLocked(now time.Time, target, used int, windowEnd time.Time, interval time.Duration) (wait time.Duration, ok bool) {
+	if target < 1 {
+		return windowEnd.Sub(now), true
 	}
-	if used+1 > ceiling-reserve {
+	if used+1 > target {
 		return windowEnd.Sub(now), true
 	}
 	if !l.lastBackground.IsZero() {
@@ -291,23 +287,18 @@ func (l *Limiter) backgroundWaitLocked(now time.Time, ceiling, reserve, used int
 	return 0, false
 }
 
-// budgetLocked computes the period ceiling, the agent reserve, the used
+// budgetLocked computes the period ceiling, the background target, the used
 // count U, the end of the current window and the background pacing interval.
-// Caller must hold l.mu.
-func (l *Limiter) budgetLocked(now time.Time) (ceiling, reserve, used int, windowEnd time.Time, interval time.Duration) {
+// The pacing spreads exactly the target across the window, so background
+// work can never reach the ceiling. Caller must hold l.mu.
+func (l *Limiter) budgetLocked(now time.Time) (ceiling, target, used int, windowEnd time.Time, interval time.Duration) {
 	limit := l.fallback
 	if l.learned {
 		limit = l.learnedLimit
 	}
 	targetPct, ceilingPct := l.scheduleLocked(now)
 	ceiling = (limit*ceilingPct + 99) / 100
-	target := (limit*targetPct + 99) / 100
-	if !l.lastOnDemand.IsZero() && now.Sub(l.lastOnDemand) < agentWindow {
-		reserve = ceiling - target
-		if reserve < 0 {
-			reserve = 0
-		}
-	}
+	target = (limit*targetPct + 99) / 100
 	w := l.windowLocked()
 	if l.hasObs && now.Before(l.obsAt.Add(w)) {
 		others := l.obsLimit - l.obsRemaining
@@ -333,12 +324,12 @@ func (l *Limiter) budgetLocked(now time.Time) (ceiling, reserve, used int, windo
 		used = limit
 	}
 	interval = minSpacing
-	if ceiling-reserve > 0 {
-		if pace := w / time.Duration(ceiling-reserve); pace > interval {
+	if target > 0 {
+		if pace := w / time.Duration(target); pace > interval {
 			interval = pace
 		}
 	}
-	return ceiling, reserve, used, windowEnd, interval
+	return ceiling, target, used, windowEnd, interval
 }
 
 // scheduleLocked returns the background target and the agent ceiling for the
@@ -387,9 +378,7 @@ func (l *Limiter) pruneLocked(now time.Time) {
 // grantLocked records one granted read. Caller must hold l.mu.
 func (l *Limiter) grantLocked(now time.Time, onDemand bool) {
 	l.own = append(l.own, now)
-	if onDemand {
-		l.lastOnDemand = now
-	} else {
+	if !onDemand {
 		l.lastBackground = now
 	}
 }

@@ -146,15 +146,17 @@ The Olist limit is per account, and other apps on the same account share it. The
 
 | Period (Brasília time) | Background target | Ceiling | Requests per minute at a 60 limit |
 | --- | --- | --- | --- |
-| 06:00 to 18:00 | 50% | 60%, agent reads and list refresh only | 30 target, 36 ceiling |
-| 18:00 to 06:00 | 80% | 90% | 48 target, 54 ceiling |
+| 06:00 to 18:00 | 50%, the hard cap on background work | 60%, agent reads and list refresh only | 30 target, 36 ceiling |
+| 18:00 to 06:00 | 80%, the hard cap on background work | 90%, agent reads only | 48 target, 54 ceiling |
 
 Rules:
 
-1. Agent reads come first. Background work waits while an agent read is in flight. The 20% reserve applies only while agents are active.
+1. The target caps background work: background reads never exceed it, with or without agent activity. The ceiling is for agent reads only. The reserve between target and ceiling is the unused part of the ceiling that agents can use while background stays under target.
 2. The controller reads `X-RateLimit-Remaining` on every response. When other apps use the quota, the remaining count falls faster than our own requests explain, and background work slows. The target is never exceeded.
 3. Daytime capacity: 12 hours at 30 per minute gives about 21,600 requests, for on-demand reads and the incremental list refresh.
 4. Night capacity: 12 hours at 48 per minute gives 34,560 requests, and at 54 per minute gives 38,880. The core backfill is about 31,600 requests, plus list pages. At 80% it fits one night with about 9% spare. At 90% the spare is larger.
+
+List refresh: confirm whether incremental list refresh uses the target (default, as implemented) or the ceiling.
 
 ## Timezone
 

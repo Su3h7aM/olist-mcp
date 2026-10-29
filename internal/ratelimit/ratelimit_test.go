@@ -183,7 +183,7 @@ func TestDayNightBoundaries(t *testing.T) {
 }
 
 func TestBackgroundTargetWithAgentActive(t *testing.T) {
-	clock := newFakeClock() // Day: ceiling 6, target 5, reserve 1.
+	clock := newFakeClock() // Day: ceiling 6, target 5.
 	l := mustLimiter(t, 10, 50, 80, clock)
 	ctx := context.Background()
 
@@ -192,9 +192,9 @@ func TestBackgroundTargetWithAgentActive(t *testing.T) {
 	}
 	// The on-demand read counts, so four background reads fill the target of
 	// 5, paced 12 seconds apart across the minute.
-	for i := 0; i < 4; i++ {
+	for index := 0; index < 4; index++ {
 		if err := l.Wait(ctx, false); err != nil {
-			t.Fatalf("background read %d: %v", i, err)
+			t.Fatalf("background read %d: %v", index, err)
 		}
 	}
 	if got, want := clock.waited(), []time.Duration{12 * time.Second, 12 * time.Second, 12 * time.Second}; !equalDurations(got, want) {
@@ -210,40 +210,46 @@ func TestBackgroundTargetWithAgentActive(t *testing.T) {
 		t.Fatalf("background read waited %v, want 24s to the window reset", got)
 	}
 
-	// Two minutes after the on-demand read the reserve lapses: with no agent
-	// active the background may use the full ceiling again.
-	clock.advance(61 * time.Second)
-	before := len(clock.waited())
-	if err := l.Wait(ctx, false); err != nil {
-		t.Fatalf("background read after reserve lapse: %v", err)
-	}
-	for _, d := range clock.waited()[before:] {
-		if d >= time.Minute {
-			t.Fatalf("background waited %v after the reserve lapsed", d)
+	// A new window does not lift the cap: background work still fills only
+	// the target of 5, and the sixth read waits for the next reset.
+	clock.advance(60 * time.Second)
+	fresh := clock.now()
+	for index := 0; index < 5; index++ {
+		if err := l.Wait(ctx, false); err != nil {
+			t.Fatalf("background read %d in new window: %v", index, err)
 		}
+	}
+	if elapsed := clock.now().Sub(fresh); elapsed >= time.Minute {
+		t.Fatalf("five background reads took %v, want under 1m", elapsed)
+	}
+	if err := l.Wait(ctx, false); err != nil {
+		t.Fatalf("sixth background read in new window: %v", err)
+	}
+	if got := clock.now().Sub(fresh); got != time.Minute {
+		t.Fatalf("sixth background read at +%v, want +1m: background exceeded day target 5", got)
 	}
 }
 
-func TestBackgroundUsesFullCeilingWhenAgentIdle(t *testing.T) {
-	clock := newFakeClock() // Day, no agent: background may use all 6.
+func TestBackgroundUsesTargetWhenAgentIdle(t *testing.T) {
+	clock := newFakeClock() // Day, no agent: background may use only the target of 5.
 	start := clock.now()
 	l := mustLimiter(t, 10, 50, 80, clock)
 	ctx := context.Background()
 
-	for i := 0; i < 6; i++ {
+	for index := 0; index < 5; index++ {
 		if err := l.Wait(ctx, false); err != nil {
-			t.Fatalf("background read %d: %v", i, err)
+			t.Fatalf("background read %d: %v", index, err)
 		}
 	}
-	if got, want := clock.waited(), []time.Duration{10 * time.Second, 10 * time.Second, 10 * time.Second, 10 * time.Second, 10 * time.Second}; !equalDurations(got, want) {
+	if got, want := clock.waited(), []time.Duration{12 * time.Second, 12 * time.Second, 12 * time.Second, 12 * time.Second}; !equalDurations(got, want) {
 		t.Fatalf("pacing waits = %v, want %v", got, want)
 	}
-	// The seventh read must wait for the window to reset, then proceeds.
+	// The sixth read must wait for the window to reset, then proceeds.
 	if err := l.Wait(ctx, false); err != nil {
 		t.Fatal(err)
 	}
 	if got := clock.now().Sub(start); got != time.Minute {
-		t.Fatalf("seventh read at +%v, want +1m", got)
+		t.Fatalf("sixth read at +%v, want +1m", got)
 	}
 }
 
@@ -337,7 +343,7 @@ func TestBackgroundSpacingMinimumOneSecond(t *testing.T) {
 }
 
 func TestRateLimited429BlocksBackground(t *testing.T) {
-	clock := newFakeClock() // Day ceiling 36 of 60.
+	clock := newFakeClock() // Day target 30 and ceiling 36 of 60.
 	l := mustLimiter(t, 60, 50, 80, clock)
 	ctx := context.Background()
 
@@ -476,4 +482,48 @@ func equalDurations(got, want []time.Duration) bool {
 		}
 	}
 	return true
+}
+
+// TestBackgroundNeverExceedsTargetWhenAgentIdle locks the background share
+// to the day target when no agent is active.
+func TestBackgroundNeverExceedsTargetWhenAgentIdle(t *testing.T) {
+	clk := newFakeClockSP(t, 9, 0, 0) // Day: target 50% of 10 = 5.
+	limiter := mustLimiter(t, 10, 50, 80, clk)
+	ctx := context.Background()
+	start := clk.now()
+	for index := 0; index < 5; index++ {
+		if err := limiter.Wait(ctx, false); err != nil {
+			t.Fatalf("background read %d: %v", index, err)
+		}
+	}
+	if elapsed := clk.now().Sub(start); elapsed >= time.Minute {
+		t.Fatalf("five background reads took %v, want under 1m", elapsed)
+	}
+	if err := limiter.Wait(ctx, false); err != nil {
+		t.Fatalf("sixth background read: %v", err)
+	}
+	if got := clk.now().Sub(start); got != time.Minute {
+		t.Fatalf("sixth background read at +%v, want +1m: background exceeded day target 5", got)
+	}
+}
+
+func TestBackgroundTargetAtNight(t *testing.T) {
+	clk := newFakeClockSP(t, 19, 0, 0) // Night: target 80% of 10 = 8.
+	limiter := mustLimiter(t, 10, 50, 80, clk)
+	ctx := context.Background()
+	start := clk.now()
+	for index := 0; index < 8; index++ {
+		if err := limiter.Wait(ctx, false); err != nil {
+			t.Fatalf("background read %d: %v", index, err)
+		}
+	}
+	if elapsed := clk.now().Sub(start); elapsed >= time.Minute {
+		t.Fatalf("eight background reads took %v, want under 1m", elapsed)
+	}
+	if err := limiter.Wait(ctx, false); err != nil {
+		t.Fatalf("ninth background read: %v", err)
+	}
+	if got := clk.now().Sub(start); got != time.Minute {
+		t.Fatalf("ninth background read at +%v, want +1m: background exceeded night target 8", got)
+	}
 }
