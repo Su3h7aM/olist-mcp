@@ -484,8 +484,7 @@ func WritePayableList(ctx context.Context, db *sql.DB, accountID string, item js
 	return res, nil
 }
 
-// WritePayableDetail writes one GET /contas-pagar/{idContaPagar} detail.
-// Nil child slices leave children untouched; non-nil slices replace them, including empty slices.
+// WritePayableDetail writes one GET /contas-pagar/{idContaPagar} detail. Nil child slices leave children untouched; non-nil slices replace them, including empty slices.
 func WritePayableDetail(ctx context.Context, db *sql.DB, accountID string, detail json.RawMessage, receiptsRaw []json.RawMessage, markersRaw []json.RawMessage, now time.Time) (Result, error) {
 	if accountID == "" {
 		return Result{}, fmt.Errorf("replicaingest: account id required")

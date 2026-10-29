@@ -796,8 +796,7 @@ func mapInvoiceBase(obj rawObj, res *Result, row *InvoiceRow, prefix string, stu
 	return nil
 }
 
-// MapInvoiceList maps one /notas list item. itens[] is carried by the
-// list but a list write never touches children, so it stays unmapped.
+// MapInvoiceList maps one /notas list item. itens[] is carried by the list but a list write never touches children, so it stays unmapped.
 func MapInvoiceList(raw json.RawMessage) (*InvoiceList, Result, error) {
 	var res Result
 	obj, err := asObject(raw)
@@ -1275,9 +1274,7 @@ func invoiceWriteListTx(ctx context.Context, tx *sql.Tx, accountID string, mappe
 	return upsertInvoiceRow(ctx, tx, accountID, mapped.Row, carriedInvoiceListCols(mapped.Row), nowStr, false)
 }
 
-// WriteInvoiceList writes one /notas list item: the carried list columns
-// plus list_seen_at. Detail fields, detail_state and children stay
-// untouched.
+// WriteInvoiceList writes one /notas list item: the carried list columns plus list_seen_at. Detail fields, detail_state and children stay untouched.
 func WriteInvoiceList(ctx context.Context, db *sql.DB, accountID string, item json.RawMessage, now time.Time) (Result, error) {
 	if accountID == "" {
 		return Result{}, fmt.Errorf("replicaingest: account id required")
@@ -1348,10 +1345,7 @@ func invoiceWriteDetailTx(ctx context.Context, tx *sql.Tx, accountID string, map
 	return nil
 }
 
-// WriteInvoiceDetail writes one GET /notas/{idNota} detail in one
-// transaction: the carried columns with detail_state = 'detail', plus a
-// replace of the owned children (items by item_id, installments,
-// integrated payments and markers by position).
+// WriteInvoiceDetail writes one GET /notas/{idNota} detail in one transaction: the carried columns with detail_state = 'detail', plus a replace of the owned children (items by item_id, installments, integrated payments and markers by position).
 func WriteInvoiceDetail(ctx context.Context, db *sql.DB, accountID string, detail json.RawMessage, now time.Time) (Result, error) {
 	if accountID == "" {
 		return Result{}, fmt.Errorf("replicaingest: account id required")

@@ -5,8 +5,7 @@ import (
 	"fmt"
 )
 
-// ContactRow matches the contacts table columns. Present records which
-// columns this payload carried, so a list write updates only those.
+// ContactRow matches the contacts table columns. Present records which columns this payload carried, so a list write updates only those.
 type ContactRow struct {
 	ID      int64
 	Present map[string]bool
@@ -68,8 +67,8 @@ func newContactRow(id int64) *ContactRow {
 	return &ContactRow{ID: id, Present: map[string]bool{}}
 }
 
-func (r *ContactRow) set(col string) {
-	r.Present[col] = true
+func (row2 *ContactRow) set(col string) {
+	row2.Present[col] = true
 }
 
 // contactColumns lists every mapped contacts column in a stable order.
@@ -100,104 +99,104 @@ var contactListColumns = map[string]bool{
 	"data_criacao": true, "data_atualizacao": true,
 }
 
-func (r *ContactRow) value(col string) any {
+func (row3 *ContactRow) value(col string) any {
 	switch col {
 	case "codigo":
-		return r.Codigo
+		return row3.Codigo
 	case "nome":
-		return r.Nome
+		return row3.Nome
 	case "fantasia":
-		return r.Fantasia
+		return row3.Fantasia
 	case "cpf_cnpj":
-		return r.CPFCNPJ
+		return row3.CPFCNPJ
 	case "rg":
-		return r.RG
+		return row3.RG
 	case "inscricao_estadual":
-		return r.InscricaoEstadual
+		return row3.InscricaoEstadual
 	case "inscricao_municipal":
-		return r.InscricaoMunicipal
+		return row3.InscricaoMunicipal
 	case "email":
-		return r.Email
+		return row3.Email
 	case "email_nfe":
-		return r.EmailNfe
+		return row3.EmailNfe
 	case "celular":
-		return r.Celular
+		return row3.Celular
 	case "telefone":
-		return r.Telefone
+		return row3.Telefone
 	case "telefone_adicional":
-		return r.TelefoneAdicional
+		return row3.TelefoneAdicional
 	case "site":
-		return r.Site
+		return row3.Site
 	case "tipo_pessoa":
-		return r.TipoPessoa
+		return row3.TipoPessoa
 	case "situacao":
-		return r.Situacao
+		return row3.Situacao
 	case "status_crm":
-		return r.StatusCrm
+		return row3.StatusCrm
 	case "seller_id":
-		return r.SellerID
+		return row3.SellerID
 	case "endereco_logradouro":
-		return r.EnderecoLogradouro
+		return row3.EnderecoLogradouro
 	case "endereco_numero":
-		return r.EnderecoNumero
+		return row3.EnderecoNumero
 	case "endereco_complemento":
-		return r.EnderecoComplemento
+		return row3.EnderecoComplemento
 	case "endereco_bairro":
-		return r.EnderecoBairro
+		return row3.EnderecoBairro
 	case "endereco_municipio":
-		return r.EnderecoMunicipio
+		return row3.EnderecoMunicipio
 	case "endereco_uf":
-		return r.EnderecoUF
+		return row3.EnderecoUF
 	case "endereco_cep":
-		return r.EnderecoCEP
+		return row3.EnderecoCEP
 	case "endereco_pais":
-		return r.EnderecoPais
+		return row3.EnderecoPais
 	case "endereco_cobranca_logradouro":
-		return r.EnderecoCobrancaLogradouro
+		return row3.EnderecoCobrancaLogradouro
 	case "endereco_cobranca_numero":
-		return r.EnderecoCobrancaNumero
+		return row3.EnderecoCobrancaNumero
 	case "endereco_cobranca_complemento":
-		return r.EnderecoCobrancaComplemento
+		return row3.EnderecoCobrancaComplemento
 	case "endereco_cobranca_bairro":
-		return r.EnderecoCobrancaBairro
+		return row3.EnderecoCobrancaBairro
 	case "endereco_cobranca_municipio":
-		return r.EnderecoCobrancaMunicipio
+		return row3.EnderecoCobrancaMunicipio
 	case "endereco_cobranca_uf":
-		return r.EnderecoCobrancaUF
+		return row3.EnderecoCobrancaUF
 	case "endereco_cobranca_cep":
-		return r.EnderecoCobrancaCEP
+		return row3.EnderecoCobrancaCEP
 	case "endereco_cobranca_pais":
-		return r.EnderecoCobrancaPais
+		return row3.EnderecoCobrancaPais
 	case "cpf_mae":
-		return r.CPFMAe
+		return row3.CPFMAe
 	case "cpf_pai":
-		return r.CPFPai
+		return row3.CPFPai
 	case "nome_mae":
-		return r.NomeMae
+		return row3.NomeMae
 	case "nome_pai":
-		return r.NomePai
+		return row3.NomePai
 	case "data_nascimento":
-		return r.DataNascimento
+		return row3.DataNascimento
 	case "estado_civil":
-		return r.EstadoCivil
+		return row3.EstadoCivil
 	case "naturalidade":
-		return r.Naturalidade
+		return row3.Naturalidade
 	case "profissao":
-		return r.Profissao
+		return row3.Profissao
 	case "sexo":
-		return r.Sexo
+		return row3.Sexo
 	case "limite_credito_cents":
-		return r.LimiteCreditoCents
+		return row3.LimiteCreditoCents
 	case "regime_tributario":
-		return r.RegimeTributario
+		return row3.RegimeTributario
 	case "observacoes":
-		return r.Observacoes
+		return row3.Observacoes
 	case "observacoes_do_contato":
-		return r.ObservacoesDoContato
+		return row3.ObservacoesDoContato
 	case "data_criacao":
-		return r.DataCriacao
+		return row3.DataCriacao
 	case "data_atualizacao":
-		return r.DataAtualizacao
+		return row3.DataAtualizacao
 	}
 	return nil
 }
@@ -258,85 +257,85 @@ var enderecoKnown = map[string]bool{
 	"municipio": true, "numero": true, "pais": true, "uf": true,
 }
 
-func mapContactBase(o rawObj, res *Result, row *ContactRow, prefix string, stubs *[]Stub, detail bool) error {
-	if v, ok := optString(o, res, prefix, "codigo"); ok {
-		row.Codigo = v
+func mapContactBase(object rawObj, res *Result, row *ContactRow, prefix string, stubs *[]Stub, detail bool) error {
+	if codigo, ok := optString(object, res, prefix, "codigo"); ok {
+		row.Codigo = codigo
 		row.set("codigo")
 	}
-	if v, ok := optString(o, res, prefix, "nome"); ok {
-		row.Nome = v
+	if nomeValue, ok := optString(object, res, prefix, "nome"); ok {
+		row.Nome = nomeValue
 		row.set("nome")
 	}
-	if v, ok := optString(o, res, prefix, "fantasia"); ok {
-		row.Fantasia = v
+	if fantasia, ok := optString(object, res, prefix, "fantasia"); ok {
+		row.Fantasia = fantasia
 		row.set("fantasia")
 	}
-	if v, ok := optString(o, res, prefix, "cpfCnpj"); ok {
-		row.CPFCNPJ = v
+	if cpfCnpj, ok := optString(object, res, prefix, "cpfCnpj"); ok {
+		row.CPFCNPJ = cpfCnpj
 		row.set("cpf_cnpj")
 	}
-	if v, ok := optString(o, res, prefix, "rg"); ok {
-		row.RG = v
+	if rg, ok := optString(object, res, prefix, "rg"); ok {
+		row.RG = rg
 		row.set("rg")
 	}
-	if v, ok := optString(o, res, prefix, "inscricaoEstadual"); ok {
-		row.InscricaoEstadual = v
+	if inscricaoEstadual, ok := optString(object, res, prefix, "inscricaoEstadual"); ok {
+		row.InscricaoEstadual = inscricaoEstadual
 		row.set("inscricao_estadual")
 	}
-	if v, ok := optString(o, res, prefix, "email"); ok {
-		row.Email = v
+	if email, ok := optString(object, res, prefix, "email"); ok {
+		row.Email = email
 		row.set("email")
 	}
-	if v, ok := optString(o, res, prefix, "celular"); ok {
-		row.Celular = v
+	if celular, ok := optString(object, res, prefix, "celular"); ok {
+		row.Celular = celular
 		row.set("celular")
 	}
-	if v, ok := optString(o, res, prefix, "telefone"); ok {
-		row.Telefone = v
+	if telefone, ok := optString(object, res, prefix, "telefone"); ok {
+		row.Telefone = telefone
 		row.set("telefone")
 	}
-	if v, ok := optString(o, res, prefix, "tipoPessoa"); ok {
-		if err := checkEnum(prefix+"tipoPessoa", *v, contactTipoPessoaSet); err != nil {
+	if tipoPessoa, ok := optString(object, res, prefix, "tipoPessoa"); ok {
+		if err := checkEnum(prefix+"tipoPessoa", *tipoPessoa, contactTipoPessoaSet); err != nil {
 			return err
 		}
-		row.TipoPessoa = v
+		row.TipoPessoa = tipoPessoa
 		row.set("tipo_pessoa")
 	}
-	if v, ok := optString(o, res, prefix, "situacao"); ok {
-		if err := checkEnum(prefix+"situacao", *v, contactSituacaoSet); err != nil {
+	if situacao, ok := optString(object, res, prefix, "situacao"); ok {
+		if err := checkEnum(prefix+"situacao", *situacao, contactSituacaoSet); err != nil {
 			return err
 		}
-		row.Situacao = v
+		row.Situacao = situacao
 		row.set("situacao")
 	}
-	if v, ok := optString(o, res, prefix, "statusCrm"); ok {
-		if err := checkEnum(prefix+"statusCrm", *v, contactStatusCrmSet); err != nil {
+	if statusCrm, ok := optString(object, res, prefix, "statusCrm"); ok {
+		if err := checkEnum(prefix+"statusCrm", *statusCrm, contactStatusCrmSet); err != nil {
 			return err
 		}
-		row.StatusCrm = v
+		row.StatusCrm = statusCrm
 		row.set("status_crm")
 	}
-	if v, ok := optTime(o, res, prefix, "dataCriacao"); ok {
-		row.DataCriacao = v
+	if dataCriacao, ok := optTime(object, res, prefix, "dataCriacao"); ok {
+		row.DataCriacao = dataCriacao
 		row.set("data_criacao")
 	}
-	if v, ok := optTime(o, res, prefix, "dataAtualizacao"); ok {
-		row.DataAtualizacao = v
+	if dataAtualizacao, ok := optTime(object, res, prefix, "dataAtualizacao"); ok {
+		row.DataAtualizacao = dataAtualizacao
 		row.set("data_atualizacao")
 	}
-	if end, ok := optObj(o, res, prefix, "endereco"); ok {
+	if end, ok := optObj(object, res, prefix, "endereco"); ok {
 		mapEndereco(end, res, prefix+"endereco.", row, false)
 	}
 	if detail {
-		if end, ok := optObj(o, res, prefix, "enderecoCobranca"); ok {
+		if end, ok := optObj(object, res, prefix, "enderecoCobranca"); ok {
 			mapEndereco(end, res, prefix+"enderecoCobranca.", row, true)
 		}
 	}
 	// vendedor nests VendedorResponseModel (id, nome). sellers carries no
 	// name column, so the name is counted as skipped.
-	if vend, ok := optObj(o, res, prefix, "vendedor"); ok {
-		for _, k := range unknownTop(vend, map[string]bool{"id": true, "nome": true}) {
-			res.add(prefix + "vendedor." + k)
+	if vend, ok := optObj(object, res, prefix, "vendedor"); ok {
+		for _, key := range unknownTop(vend, map[string]bool{"id": true, "nome": true}) {
+			res.add(prefix + "vendedor." + key)
 		}
 		if id, ok := optID(vend, res, prefix+"vendedor.", "id"); ok {
 			row.SellerID = id
@@ -351,260 +350,257 @@ func mapContactBase(o rawObj, res *Result, row *ContactRow, prefix string, stubs
 }
 
 func mapEndereco(end rawObj, res *Result, prefix string, row *ContactRow, cobranca bool) {
-	for _, k := range unknownTop(end, enderecoKnown) {
-		res.add(prefix + k)
+	for _, key2 := range unknownTop(end, enderecoKnown) {
+		res.add(prefix + key2)
 	}
-	set := func(col string, v *string, ok bool) {
+	set := func(col string, enderecoLogradouro *string, ok bool) {
 		if ok {
 			switch col {
 			case "endereco_logradouro":
-				row.EnderecoLogradouro = v
+				row.EnderecoLogradouro = enderecoLogradouro
 			case "endereco_numero":
-				row.EnderecoNumero = v
+				row.EnderecoNumero = enderecoLogradouro
 			case "endereco_complemento":
-				row.EnderecoComplemento = v
+				row.EnderecoComplemento = enderecoLogradouro
 			case "endereco_bairro":
-				row.EnderecoBairro = v
+				row.EnderecoBairro = enderecoLogradouro
 			case "endereco_municipio":
-				row.EnderecoMunicipio = v
+				row.EnderecoMunicipio = enderecoLogradouro
 			case "endereco_uf":
-				row.EnderecoUF = v
+				row.EnderecoUF = enderecoLogradouro
 			case "endereco_cep":
-				row.EnderecoCEP = v
+				row.EnderecoCEP = enderecoLogradouro
 			case "endereco_pais":
-				row.EnderecoPais = v
+				row.EnderecoPais = enderecoLogradouro
 			case "endereco_cobranca_logradouro":
-				row.EnderecoCobrancaLogradouro = v
+				row.EnderecoCobrancaLogradouro = enderecoLogradouro
 			case "endereco_cobranca_numero":
-				row.EnderecoCobrancaNumero = v
+				row.EnderecoCobrancaNumero = enderecoLogradouro
 			case "endereco_cobranca_complemento":
-				row.EnderecoCobrancaComplemento = v
+				row.EnderecoCobrancaComplemento = enderecoLogradouro
 			case "endereco_cobranca_bairro":
-				row.EnderecoCobrancaBairro = v
+				row.EnderecoCobrancaBairro = enderecoLogradouro
 			case "endereco_cobranca_municipio":
-				row.EnderecoCobrancaMunicipio = v
+				row.EnderecoCobrancaMunicipio = enderecoLogradouro
 			case "endereco_cobranca_uf":
-				row.EnderecoCobrancaUF = v
+				row.EnderecoCobrancaUF = enderecoLogradouro
 			case "endereco_cobranca_cep":
-				row.EnderecoCobrancaCEP = v
+				row.EnderecoCobrancaCEP = enderecoLogradouro
 			case "endereco_cobranca_pais":
-				row.EnderecoCobrancaPais = v
+				row.EnderecoCobrancaPais = enderecoLogradouro
 			}
 			row.set(col)
 		}
 	}
-	p := ""
+	item2 := ""
 	if cobranca {
-		p = "endereco_cobranca_"
+		item2 = "endereco_cobranca_"
 	} else {
-		p = "endereco_"
+		item2 = "endereco_"
 	}
-	if v, ok := optString(end, res, prefix, "endereco"); ok {
-		set(p+"logradouro", v, ok)
+	if endereco, ok := optString(end, res, prefix, "endereco"); ok {
+		set(item2+"logradouro", endereco, ok)
 	}
-	if v, ok := optString(end, res, prefix, "numero"); ok {
-		set(p+"numero", v, ok)
+	if numero, ok := optString(end, res, prefix, "numero"); ok {
+		set(item2+"numero", numero, ok)
 	}
-	if v, ok := optString(end, res, prefix, "complemento"); ok {
-		set(p+"complemento", v, ok)
+	if complemento, ok := optString(end, res, prefix, "complemento"); ok {
+		set(item2+"complemento", complemento, ok)
 	}
-	if v, ok := optString(end, res, prefix, "bairro"); ok {
-		set(p+"bairro", v, ok)
+	if bairro, ok := optString(end, res, prefix, "bairro"); ok {
+		set(item2+"bairro", bairro, ok)
 	}
-	if v, ok := optString(end, res, prefix, "municipio"); ok {
-		set(p+"municipio", v, ok)
+	if municipio, ok := optString(end, res, prefix, "municipio"); ok {
+		set(item2+"municipio", municipio, ok)
 	}
-	if v, ok := optString(end, res, prefix, "uf"); ok {
-		set(p+"uf", v, ok)
+	if uf, ok := optString(end, res, prefix, "uf"); ok {
+		set(item2+"uf", uf, ok)
 	}
-	if v, ok := optString(end, res, prefix, "cep"); ok {
-		set(p+"cep", v, ok)
+	if cep, ok := optString(end, res, prefix, "cep"); ok {
+		set(item2+"cep", cep, ok)
 	}
-	if v, ok := optString(end, res, prefix, "pais"); ok {
-		set(p+"pais", v, ok)
+	if pais, ok := optString(end, res, prefix, "pais"); ok {
+		set(item2+"pais", pais, ok)
 	}
 }
 
-// MapContactList maps one /contatos list item
-// (ListagemContatoModelResponse). Children (contatos[], tipos[]) are not
-// mapped here: a list write never touches children.
+// MapContactList maps one /contatos list item (ListagemContatoModelResponse). Children (contatos[], tipos[]) are not mapped here: a list write never touches children.
 func MapContactList(raw json.RawMessage) (*ContactList, Result, error) {
 	var res Result
-	o, err := asObject(raw)
+	object2, err := asObject(raw)
 	if err != nil {
 		return nil, res, err
 	}
-	for _, k := range unknownTop(o, contactListKnown) {
-		res.add(k)
+	for _, key3 := range unknownTop(object2, contactListKnown) {
+		res.add(key3)
 	}
-	id, ok := optID(o, &res, "", "id")
+	id, ok := optID(object2, &res, "", "id")
 	if !ok {
 		return nil, res, fmt.Errorf("replicaingest: contact list item without id")
 	}
-	c := &ContactList{Row: newContactRow(*id)}
-	if err := mapContactBase(o, &res, c.Row, "", &c.Stubs, false); err != nil {
+	contactList := &ContactList{Row: newContactRow(*id)}
+	if err := mapContactBase(object2, &res, contactList.Row, "", &contactList.Stubs, false); err != nil {
 		return nil, res, err
 	}
 	// The list also nests contatos[] and tipos[], but a list write never
 	// touches children, so they are only noted as deferred, not skipped.
-	return c, res.finish(), nil
+	return contactList, res.finish(), nil
 }
 
-// MapContactDetail maps one GET /contatos/{id} detail
-// (ObterContatoModelResponse).
+// MapContactDetail maps one GET /contatos/{id} detail (ObterContatoModelResponse).
 func MapContactDetail(raw json.RawMessage) (*ContactDetail, Result, error) {
 	var res Result
-	o, err := asObject(raw)
+	object3, err := asObject(raw)
 	if err != nil {
 		return nil, res, err
 	}
-	for _, k := range unknownTop(o, contactDetailKnown) {
-		res.add(k)
+	for _, key4 := range unknownTop(object3, contactDetailKnown) {
+		res.add(key4)
 	}
-	id, ok := optID(o, &res, "", "id")
+	id, ok := optID(object3, &res, "", "id")
 	if !ok {
 		return nil, res, fmt.Errorf("replicaingest: contact detail without id")
 	}
-	d := &ContactDetail{Row: newContactRow(*id)}
-	if err := mapContactBase(o, &res, d.Row, "", &d.Stubs, true); err != nil {
+	detail2 := &ContactDetail{Row: newContactRow(*id)}
+	if err := mapContactBase(object3, &res, detail2.Row, "", &detail2.Stubs, true); err != nil {
 		return nil, res, err
 	}
-	if v, ok := optString(o, &res, "", "inscricaoMunicipal"); ok {
-		d.Row.InscricaoMunicipal = v
-		d.Row.set("inscricao_municipal")
+	if inscricaoMunicipal, ok := optString(object3, &res, "", "inscricaoMunicipal"); ok {
+		detail2.Row.InscricaoMunicipal = inscricaoMunicipal
+		detail2.Row.set("inscricao_municipal")
 	}
-	if v, ok := optString(o, &res, "", "emailNfe"); ok {
-		d.Row.EmailNfe = v
-		d.Row.set("email_nfe")
+	if emailNfe, ok := optString(object3, &res, "", "emailNfe"); ok {
+		detail2.Row.EmailNfe = emailNfe
+		detail2.Row.set("email_nfe")
 	}
-	if v, ok := optString(o, &res, "", "telefoneAdicional"); ok {
-		d.Row.TelefoneAdicional = v
-		d.Row.set("telefone_adicional")
+	if telefoneAdicional, ok := optString(object3, &res, "", "telefoneAdicional"); ok {
+		detail2.Row.TelefoneAdicional = telefoneAdicional
+		detail2.Row.set("telefone_adicional")
 	}
-	if v, ok := optString(o, &res, "", "site"); ok {
-		d.Row.Site = v
-		d.Row.set("site")
+	if site, ok := optString(object3, &res, "", "site"); ok {
+		detail2.Row.Site = site
+		detail2.Row.set("site")
 	}
-	if v, ok := optString(o, &res, "", "cpfMae"); ok {
-		d.Row.CPFMAe = v
-		d.Row.set("cpf_mae")
+	if cpfMae, ok := optString(object3, &res, "", "cpfMae"); ok {
+		detail2.Row.CPFMAe = cpfMae
+		detail2.Row.set("cpf_mae")
 	}
-	if v, ok := optString(o, &res, "", "cpfPai"); ok {
-		d.Row.CPFPai = v
-		d.Row.set("cpf_pai")
+	if cpfPai, ok := optString(object3, &res, "", "cpfPai"); ok {
+		detail2.Row.CPFPai = cpfPai
+		detail2.Row.set("cpf_pai")
 	}
-	if v, ok := optString(o, &res, "", "nomeMae"); ok {
-		d.Row.NomeMae = v
-		d.Row.set("nome_mae")
+	if nomeMae, ok := optString(object3, &res, "", "nomeMae"); ok {
+		detail2.Row.NomeMae = nomeMae
+		detail2.Row.set("nome_mae")
 	}
-	if v, ok := optString(o, &res, "", "nomePai"); ok {
-		d.Row.NomePai = v
-		d.Row.set("nome_pai")
+	if nomePai, ok := optString(object3, &res, "", "nomePai"); ok {
+		detail2.Row.NomePai = nomePai
+		detail2.Row.set("nome_pai")
 	}
 	// dataNascimento is a DATE: ParseTimestamp returns it unchanged.
-	if v, ok := optTime(o, &res, "", "dataNascimento"); ok {
-		d.Row.DataNascimento = v
-		d.Row.set("data_nascimento")
+	if dataNascimento, ok := optTime(object3, &res, "", "dataNascimento"); ok {
+		detail2.Row.DataNascimento = dataNascimento
+		detail2.Row.set("data_nascimento")
 	}
-	if v, ok := optInt(o, &res, "", "estadoCivil"); ok {
-		if err := checkIntEnum("estadoCivil", *v, estadoCivilSet); err != nil {
+	if estadoCivil, ok := optInt(object3, &res, "", "estadoCivil"); ok {
+		if err := checkIntEnum("estadoCivil", *estadoCivil, estadoCivilSet); err != nil {
 			return nil, res, err
 		}
-		d.Row.EstadoCivil = v
-		d.Row.set("estado_civil")
+		detail2.Row.EstadoCivil = estadoCivil
+		detail2.Row.set("estado_civil")
 	}
-	if v, ok := optString(o, &res, "", "naturalidade"); ok {
-		d.Row.Naturalidade = v
-		d.Row.set("naturalidade")
+	if naturalidade, ok := optString(object3, &res, "", "naturalidade"); ok {
+		detail2.Row.Naturalidade = naturalidade
+		detail2.Row.set("naturalidade")
 	}
-	if v, ok := optString(o, &res, "", "profissao"); ok {
-		d.Row.Profissao = v
-		d.Row.set("profissao")
+	if profissao, ok := optString(object3, &res, "", "profissao"); ok {
+		detail2.Row.Profissao = profissao
+		detail2.Row.set("profissao")
 	}
-	if v, ok := optString(o, &res, "", "sexo"); ok {
-		if err := checkEnum("sexo", *v, sexoSet); err != nil {
+	if sexo, ok := optString(object3, &res, "", "sexo"); ok {
+		if err := checkEnum("sexo", *sexo, sexoSet); err != nil {
 			return nil, res, err
 		}
-		d.Row.Sexo = v
-		d.Row.set("sexo")
+		detail2.Row.Sexo = sexo
+		detail2.Row.set("sexo")
 	}
-	if v, ok := optMoney(o, &res, "", "limiteCredito"); ok {
-		d.Row.LimiteCreditoCents = v
-		d.Row.set("limite_credito_cents")
+	if limiteCredito, ok := optMoney(object3, &res, "", "limiteCredito"); ok {
+		detail2.Row.LimiteCreditoCents = limiteCredito
+		detail2.Row.set("limite_credito_cents")
 	}
-	if v, ok := optInt(o, &res, "", "regimeTributario"); ok {
-		if err := checkIntEnum("regimeTributario", *v, regimeTributarioSet); err != nil {
+	if regimeTributario, ok := optInt(object3, &res, "", "regimeTributario"); ok {
+		if err := checkIntEnum("regimeTributario", *regimeTributario, regimeTributarioSet); err != nil {
 			return nil, res, err
 		}
-		d.Row.RegimeTributario = v
-		d.Row.set("regime_tributario")
+		detail2.Row.RegimeTributario = regimeTributario
+		detail2.Row.set("regime_tributario")
 	}
-	if v, ok := optString(o, &res, "", "observacoes"); ok {
-		d.Row.Observacoes = v
-		d.Row.set("observacoes")
+	if observacoes, ok := optString(object3, &res, "", "observacoes"); ok {
+		detail2.Row.Observacoes = observacoes
+		detail2.Row.set("observacoes")
 	}
-	if v, ok := optString(o, &res, "", "observacoesDoContato"); ok {
-		d.Row.ObservacoesDoContato = v
-		d.Row.set("observacoes_do_contato")
+	if observacoesDoContato, ok := optString(object3, &res, "", "observacoesDoContato"); ok {
+		detail2.Row.ObservacoesDoContato = observacoesDoContato
+		detail2.Row.set("observacoes_do_contato")
 	}
-	if arr, ok := optArray(o, &res, "", "contatos"); ok {
+	if arr, ok := optArray(object3, &res, "", "contatos"); ok {
 		for _, item := range arr {
 			po, err := asObject(item)
 			if err != nil {
 				res.add("contatos")
 				continue
 			}
-			for _, k := range unknownTop(po, map[string]bool{"email": true, "id": true, "nome": true, "ramal": true, "setor": true, "telefone": true}) {
-				res.add("contatos." + k)
+			for _, key5 := range unknownTop(po, map[string]bool{"email": true, "id": true, "nome": true, "ramal": true, "setor": true, "telefone": true}) {
+				res.add("contatos." + key5)
 			}
 			pid, ok := optID(po, &res, "contatos.", "id")
 			if !ok {
 				res.add("contatos.id")
 				continue
 			}
-			p := ContactPerson{PersonID: *pid}
-			if v, ok := optString(po, &res, "contatos.", "nome"); ok {
-				p.Nome = v
+			item4 := ContactPerson{PersonID: *pid}
+			if value42, ok := optString(po, &res, "contatos.", "nome"); ok {
+				item4.Nome = value42
 			}
-			if v, ok := optString(po, &res, "contatos.", "email"); ok {
-				p.Email = v
+			if emailValue, ok := optString(po, &res, "contatos.", "email"); ok {
+				item4.Email = emailValue
 			}
-			if v, ok := optString(po, &res, "contatos.", "telefone"); ok {
-				p.Telefone = v
+			if telefoneValue, ok := optString(po, &res, "contatos.", "telefone"); ok {
+				item4.Telefone = telefoneValue
 			}
-			if v, ok := optString(po, &res, "contatos.", "ramal"); ok {
-				p.Ramal = v
+			if ramal, ok := optString(po, &res, "contatos.", "ramal"); ok {
+				item4.Ramal = ramal
 			}
-			if v, ok := optString(po, &res, "contatos.", "setor"); ok {
-				p.Setor = v
+			if setor, ok := optString(po, &res, "contatos.", "setor"); ok {
+				item4.Setor = setor
 			}
-			d.Persons = append(d.Persons, p)
+			detail2.Persons = append(detail2.Persons, item4)
 		}
 	}
-	if arr, ok := optArray(o, &res, "", "tipos"); ok {
+	if arr, ok := optArray(object3, &res, "", "tipos"); ok {
 		for _, item := range arr {
 			to, err := asObject(item)
 			if err != nil {
 				res.add("tipos")
 				continue
 			}
-			for _, k := range unknownTop(to, map[string]bool{"descricao": true, "id": true}) {
-				res.add("tipos." + k)
+			for _, key6 := range unknownTop(to, map[string]bool{"descricao": true, "id": true}) {
+				res.add("tipos." + key6)
 			}
 			tid, ok := optID(to, &res, "tipos.", "id")
 			if !ok {
 				res.add("tipos.id")
 				continue
 			}
-			t := ContactTypeRef{TypeID: *tid}
+			test := ContactTypeRef{TypeID: *tid}
 			texts := map[string]string{}
 			if nome, ok := optString(to, &res, "tipos.", "descricao"); ok {
-				t.Nome = nome
+				test.Nome = nome
 				texts["nome"] = *nome
 			}
-			d.TypeLinks = append(d.TypeLinks, t)
-			d.Stubs = append(d.Stubs, Stub{Table: "contact_types", ID: *tid, Texts: texts})
+			detail2.TypeLinks = append(detail2.TypeLinks, test)
+			detail2.Stubs = append(detail2.Stubs, Stub{Table: "contact_types", ID: *tid, Texts: texts})
 		}
 	}
-	return d, res.finish(), nil
+	return detail2, res.finish(), nil
 }

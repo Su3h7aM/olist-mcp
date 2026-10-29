@@ -8,8 +8,8 @@ import (
 )
 
 // invoiceQueryRow reads the invoice header columns under test.
-func invoiceQueryRow(t *testing.T, db *sql.DB, account string, id int64) map[string]any {
-	t.Helper()
+func invoiceQueryRow(test *testing.T, db *sql.DB, account string, id int64) map[string]any {
+	test.Helper()
 	cols := []string{"numero", "tipo", "situacao", "finalidade", "observacoes", "valor_cents", "valor_nota_com_impostos_cents", "origem_tipo", "origem_id", "cliente_id", "ecommerce_numero_pedido_ecommerce", "detail_state", "is_stub", "list_seen_at", "detail_synced_at"}
 	row := db.QueryRowContext(context.Background(), "SELECT numero, tipo, situacao, finalidade, observacoes, valor_cents, valor_nota_com_impostos_cents, origem_tipo, origem_id, cliente_id, ecommerce_numero_pedido_ecommerce, detail_state, is_stub, list_seen_at, detail_synced_at FROM invoices WHERE account_id = ? AND id = ?", account, id)
 	vals := make([]any, len(cols))
@@ -18,7 +18,7 @@ func invoiceQueryRow(t *testing.T, db *sql.DB, account string, id int64) map[str
 		ptrs[index] = &vals[index]
 	}
 	if err := row.Scan(ptrs...); err != nil {
-		t.Fatal(err)
+		test.Fatal(err)
 	}
 	out := map[string]any{}
 	for index, col := range cols {
@@ -27,14 +27,14 @@ func invoiceQueryRow(t *testing.T, db *sql.DB, account string, id int64) map[str
 	return out
 }
 
-func invoiceChildCount(t *testing.T, db *sql.DB, table string, account string, id int64) int {
-	t.Helper()
-	return count(t, db, "SELECT count(*) FROM "+table+" WHERE account_id = ? AND invoice_id = ?", account, id)
+func invoiceChildCount(test2 *testing.T, db *sql.DB, table string, account string, id int64) int {
+	test2.Helper()
+	return count(test2, db, "SELECT count(*) FROM "+table+" WHERE account_id = ? AND invoice_id = ?", account, id)
 }
 
-func TestInvoiceListThenDetail(t *testing.T) {
+func TestInvoiceListThenDetail(test3 *testing.T) {
 	ctx := context.Background()
-	db := openTestDB(t)
+	db := openTestDB(test3)
 	list := json.RawMessage(`{
 		"id": 500, "numero": "123", "serie": "1", "tipo": "S", "situacao": "1",
 		"chaveAcesso": "CHAVE", "dataEmissao": "2024-03-01", "dataPrevista": "2024-03-10",
@@ -52,37 +52,37 @@ func TestInvoiceListThenDetail(t *testing.T) {
 	}`)
 	res, err := WriteInvoiceList(ctx, db, "acc-a", list, testNow)
 	if err != nil {
-		t.Fatal(err)
+		test3.Fatal(err)
 	}
 	if !has(res.Skipped, "zzz") || !has(res.Skipped, "origem.bogus") || !has(res.Skipped, "cliente.email") || !has(res.Skipped, "vendedor.nome") || !has(res.Skipped, "ecommerce.nome") {
-		t.Fatalf("drift not reported: %v", res.Skipped)
+		test3.Fatalf("drift not reported: %v", res.Skipped)
 	}
-	got := invoiceQueryRow(t, db, "acc-a", 500)
+	got := invoiceQueryRow(test3, db, "acc-a", 500)
 	if got["numero"] != "123" || got["tipo"] != "S" || got["situacao"] != "1" {
-		t.Fatalf("list row: %v", got)
+		test3.Fatalf("list row: %v", got)
 	}
 	if got["detail_state"] != "list" {
-		t.Fatalf("list write must leave detail_state=list: %v", got["detail_state"])
+		test3.Fatalf("list write must leave detail_state=list: %v", got["detail_state"])
 	}
 	if got["finalidade"] != nil || got["observacoes"] != nil || got["valor_nota_com_impostos_cents"] != nil {
-		t.Fatalf("detail-only columns must be NULL after list: %v", got)
+		test3.Fatalf("detail-only columns must be NULL after list: %v", got)
 	}
 	if got["origem_tipo"] != "venda" || got["origem_id"] != "900" {
-		t.Fatalf("origem: %v", got)
+		test3.Fatalf("origem: %v", got)
 	}
 	if got["valor_cents"] != int64(10050) {
-		t.Fatalf("valor rounding: %v", got["valor_cents"])
+		test3.Fatalf("valor rounding: %v", got["valor_cents"])
 	}
 	if got["list_seen_at"] != "2026-09-15T12:00:00Z" {
-		t.Fatalf("list_seen_at: %v", got["list_seen_at"])
+		test3.Fatalf("list_seen_at: %v", got["list_seen_at"])
 	}
-	if n := invoiceChildCount(t, db, "invoice_items", "acc-a", 500); n != 0 {
-		t.Fatalf("list write must not write children: %d", n)
+	if accA := invoiceChildCount(test3, db, "invoice_items", "acc-a", 500); accA != 0 {
+		test3.Fatalf("list write must not write children: %d", accA)
 	}
 	// A missing cliente creates a same-account stub.
 	var stub int
 	if err := db.QueryRowContext(ctx, "SELECT is_stub FROM contacts WHERE account_id = 'acc-a' AND id = 600").Scan(&stub); err != nil || stub != 1 {
-		t.Fatalf("cliente stub: %v %v", stub, err)
+		test3.Fatalf("cliente stub: %v %v", stub, err)
 	}
 
 	detail := json.RawMessage(`{
@@ -123,100 +123,100 @@ func TestInvoiceListThenDetail(t *testing.T) {
 		"marcadores": [{"descricao": "M1", "cor": "red"}]
 	}`)
 	if _, err := WriteInvoiceDetail(ctx, db, "acc-a", detail, testNow2); err != nil {
-		t.Fatal(err)
+		test3.Fatal(err)
 	}
-	got = invoiceQueryRow(t, db, "acc-a", 500)
+	got = invoiceQueryRow(test3, db, "acc-a", 500)
 	if got["situacao"] != "6" || got["finalidade"] != "1" {
-		t.Fatalf("numeric codes stored as text: %v", got)
+		test3.Fatalf("numeric codes stored as text: %v", got)
 	}
 	if got["observacoes"] != "obs" || got["valor_nota_com_impostos_cents"] != int64(12075) {
-		t.Fatalf("detail fields: %v", got)
+		test3.Fatalf("detail fields: %v", got)
 	}
 	if got["numero"] != "123" || got["ecommerce_numero_pedido_ecommerce"] != "E1" {
-		t.Fatalf("list fields kept: %v", got)
+		test3.Fatalf("list fields kept: %v", got)
 	}
 	if got["detail_state"] != "detail" || got["detail_synced_at"] != "2026-09-16T12:00:00Z" {
-		t.Fatalf("detail state: %v", got)
+		test3.Fatalf("detail state: %v", got)
 	}
-	if n := invoiceChildCount(t, db, "invoice_items", "acc-a", 500); n != 2 {
-		t.Fatalf("items: %d", n)
+	if accACount := invoiceChildCount(test3, db, "invoice_items", "acc-a", 500); accACount != 2 {
+		test3.Fatalf("items: %d", accACount)
 	}
-	if n := invoiceChildCount(t, db, "invoice_installments", "acc-a", 500); n != 2 {
-		t.Fatalf("installments: %d", n)
+	if count4 := invoiceChildCount(test3, db, "invoice_installments", "acc-a", 500); count4 != 2 {
+		test3.Fatalf("installments: %d", count4)
 	}
-	if n := invoiceChildCount(t, db, "invoice_integrated_payments", "acc-a", 500); n != 1 {
-		t.Fatalf("integrated payments: %d", n)
+	if count5 := invoiceChildCount(test3, db, "invoice_integrated_payments", "acc-a", 500); count5 != 1 {
+		test3.Fatalf("integrated payments: %d", count5)
 	}
-	if n := invoiceChildCount(t, db, "invoice_markers", "acc-a", 500); n != 1 {
-		t.Fatalf("markers: %d", n)
+	if count6 := invoiceChildCount(test3, db, "invoice_markers", "acc-a", 500); count6 != 1 {
+		test3.Fatalf("markers: %d", count6)
 	}
 	var itemDesc, itemTipo string
 	var icmsCents int64
 	var cbsCents int64
 	if err := db.QueryRowContext(ctx, "SELECT descricao, tipo, icms_valor_imposto_cents, ibscbsis_valor_cbs_cents FROM invoice_items WHERE account_id = 'acc-a' AND invoice_id = 500 AND item_id = 1").Scan(&itemDesc, &itemTipo, &icmsCents, &cbsCents); err != nil {
-		t.Fatal(err)
+		test3.Fatal(err)
 	}
 	if itemDesc != "Widget" || itemTipo != "P" || icmsCents != 440 || cbsCents != 660 {
-		t.Fatalf("item tax: %q %q %d %d", itemDesc, itemTipo, icmsCents, cbsCents)
+		test3.Fatalf("item tax: %q %q %d %d", itemDesc, itemTipo, icmsCents, cbsCents)
 	}
 	var instRef string
 	var instCents int64
 	if err := db.QueryRowContext(ctx, "SELECT forma_pagamento_ref, valor_cents FROM invoice_installments WHERE account_id = 'acc-a' AND invoice_id = 500 AND position = 0").Scan(&instRef, &instCents); err != nil {
-		t.Fatal(err)
+		test3.Fatal(err)
 	}
 	if instRef != "FP" || instCents != 6025 {
-		t.Fatalf("installment: %q %d", instRef, instCents)
+		test3.Fatalf("installment: %q %d", instRef, instCents)
 	}
 	if err := db.QueryRowContext(ctx, "SELECT is_stub FROM products WHERE account_id = 'acc-a' AND id = 700").Scan(&stub); err != nil || stub != 1 {
-		t.Fatalf("product stub: %v %v", stub, err)
+		test3.Fatalf("product stub: %v %v", stub, err)
 	}
-	fkClean(t, db)
+	fkClean(test3, db)
 
 	// A second detail replaces children instead of appending.
 	detail2 := json.RawMessage(`{"id": 500, "itens": [{"idItem": 9, "descricao": "Only"}], "parcelas": []}`)
 	if _, err := WriteInvoiceDetail(ctx, db, "acc-a", detail2, testNow2); err != nil {
-		t.Fatal(err)
+		test3.Fatal(err)
 	}
-	if n := invoiceChildCount(t, db, "invoice_items", "acc-a", 500); n != 1 {
-		t.Fatalf("detail must replace items: %d", n)
+	if count7 := invoiceChildCount(test3, db, "invoice_items", "acc-a", 500); count7 != 1 {
+		test3.Fatalf("detail must replace items: %d", count7)
 	}
 	if err := db.QueryRowContext(ctx, "SELECT descricao FROM invoice_items WHERE account_id = 'acc-a' AND invoice_id = 500 AND item_id = 9").Scan(&itemDesc); err != nil || itemDesc != "Only" {
-		t.Fatalf("replaced item: %v %v", itemDesc, err)
+		test3.Fatalf("replaced item: %v %v", itemDesc, err)
 	}
-	if n := invoiceChildCount(t, db, "invoice_installments", "acc-a", 500); n != 0 {
-		t.Fatalf("empty parcelas must clear installments: %d", n)
+	if count8 := invoiceChildCount(test3, db, "invoice_installments", "acc-a", 500); count8 != 0 {
+		test3.Fatalf("empty parcelas must clear installments: %d", count8)
 	}
-	if n := invoiceChildCount(t, db, "invoice_markers", "acc-a", 500); n != 0 {
-		t.Fatalf("missing marcadores must clear markers: %d", n)
+	if count9 := invoiceChildCount(test3, db, "invoice_markers", "acc-a", 500); count9 != 0 {
+		test3.Fatalf("missing marcadores must clear markers: %d", count9)
 	}
-	got = invoiceQueryRow(t, db, "acc-a", 500)
+	got = invoiceQueryRow(test3, db, "acc-a", 500)
 	if got["numero"] != "123" || got["observacoes"] != "obs" {
-		t.Fatalf("unmapped columns keep stored values: %v", got)
+		test3.Fatalf("unmapped columns keep stored values: %v", got)
 	}
 
 	// A later list write changes list_seen_at but not detail_state or children.
 	if _, err := WriteInvoiceList(ctx, db, "acc-a", list, testNow2); err != nil {
-		t.Fatal(err)
+		test3.Fatal(err)
 	}
-	got = invoiceQueryRow(t, db, "acc-a", 500)
+	got = invoiceQueryRow(test3, db, "acc-a", 500)
 	if got["detail_state"] != "detail" {
-		t.Fatalf("list must not change detail_state: %v", got["detail_state"])
+		test3.Fatalf("list must not change detail_state: %v", got["detail_state"])
 	}
 	if got["observacoes"] != "obs" {
-		t.Fatalf("list must not NULL detail fields: %v", got["observacoes"])
+		test3.Fatalf("list must not NULL detail fields: %v", got["observacoes"])
 	}
 	if got["list_seen_at"] != "2026-09-16T12:00:00Z" {
-		t.Fatalf("list_seen_at: %v", got["list_seen_at"])
+		test3.Fatalf("list_seen_at: %v", got["list_seen_at"])
 	}
-	if n := invoiceChildCount(t, db, "invoice_items", "acc-a", 500); n != 1 {
-		t.Fatalf("list must not touch children: %d", n)
+	if count10 := invoiceChildCount(test3, db, "invoice_items", "acc-a", 500); count10 != 1 {
+		test3.Fatalf("list must not touch children: %d", count10)
 	}
-	fkClean(t, db)
+	fkClean(test3, db)
 }
 
-func TestInvoiceMissingParentStub(t *testing.T) {
+func TestInvoiceMissingParentStub(test4 *testing.T) {
 	ctx := context.Background()
-	db := openTestDB(t)
+	db := openTestDB(test4)
 	detail := json.RawMessage(`{
 		"id": 501, "tipo": "E", "situacao": "2",
 		"cliente": {"id": 601}, "vendedor": {"id": 62},
@@ -227,7 +227,7 @@ func TestInvoiceMissingParentStub(t *testing.T) {
 		"origem": {"id": "42", "tipo": "pedido_compra"}
 	}`)
 	if _, err := WriteInvoiceDetail(ctx, db, "acc-a", detail, testNow); err != nil {
-		t.Fatal(err)
+		test4.Fatal(err)
 	}
 	for _, tc := range []struct {
 		table string
@@ -239,45 +239,45 @@ func TestInvoiceMissingParentStub(t *testing.T) {
 	} {
 		var stub int
 		if err := db.QueryRowContext(ctx, "SELECT is_stub FROM "+tc.table+" WHERE account_id = 'acc-a' AND id = ?", tc.id).Scan(&stub); err != nil || stub != 1 {
-			t.Fatalf("stub %s/%d: %v %v", tc.table, tc.id, stub, err)
+			test4.Fatalf("stub %s/%d: %v %v", tc.table, tc.id, stub, err)
 		}
 	}
-	got := invoiceQueryRow(t, db, "acc-a", 501)
+	got := invoiceQueryRow(test4, db, "acc-a", 501)
 	if got["origem_tipo"] != "pedido_compra" || got["origem_id"] != "42" {
-		t.Fatalf("origem stored as received: %v", got)
+		test4.Fatalf("origem stored as received: %v", got)
 	}
-	fkClean(t, db)
+	fkClean(test4, db)
 }
 
-func TestInvoiceCrossAccount(t *testing.T) {
+func TestInvoiceCrossAccount(test5 *testing.T) {
 	ctx := context.Background()
-	db := openTestDB(t)
+	db := openTestDB(test5)
 	if _, err := db.ExecContext(ctx, "INSERT INTO invoices(account_id, id) VALUES('acc-a', 502)"); err != nil {
-		t.Fatal(err)
+		test5.Fatal(err)
 	}
 	// A raw child in acc-b pointing at the acc-a invoice is rejected by
 	// the composite foreign key.
 	if _, err := db.ExecContext(ctx, "INSERT INTO invoice_items(account_id, invoice_id, item_id) VALUES('acc-b', 502, 1)"); err == nil {
-		t.Fatal("cross-account invoice item should have been rejected")
+		test5.Fatal("cross-account invoice item should have been rejected")
 	}
 	// A writer reference to an id that exists only in acc-b gets a
 	// same-account stub, never a reference into acc-b.
 	if _, err := db.ExecContext(ctx, "INSERT INTO contacts(account_id, id) VALUES('acc-b', 602)"); err != nil {
-		t.Fatal(err)
+		test5.Fatal(err)
 	}
 	if _, err := WriteInvoiceDetail(ctx, db, "acc-a", json.RawMessage(`{"id": 503, "cliente": {"id": 602}}`), testNow); err != nil {
-		t.Fatal(err)
+		test5.Fatal(err)
 	}
 	var stub int
 	if err := db.QueryRowContext(ctx, "SELECT is_stub FROM contacts WHERE account_id = 'acc-a' AND id = 602").Scan(&stub); err != nil || stub != 1 {
-		t.Fatalf("same-account stub: %v %v", stub, err)
+		test5.Fatalf("same-account stub: %v %v", stub, err)
 	}
-	fkClean(t, db)
+	fkClean(test5, db)
 }
 
-func TestInvoiceInvalidEnum(t *testing.T) {
+func TestInvoiceInvalidEnum(test6 *testing.T) {
 	ctx := context.Background()
-	db := openTestDB(t)
+	db := openTestDB(test6)
 	for _, raw := range []json.RawMessage{
 		json.RawMessage(`{"id": 504, "tipo": "X"}`),
 		json.RawMessage(`{"id": 504, "situacao": "99"}`),
@@ -287,21 +287,21 @@ func TestInvoiceInvalidEnum(t *testing.T) {
 		json.RawMessage(`{"id": 504, "itens": [{"idItem": 1, "tipo": "X"}]}`),
 	} {
 		if _, err := WriteInvoiceDetail(ctx, db, "acc-a", raw, testNow); err == nil {
-			t.Fatalf("invalid enum must fail: %s", raw)
+			test6.Fatalf("invalid enum must fail: %s", raw)
 		}
 	}
 	if _, err := WriteInvoiceList(ctx, db, "acc-a", json.RawMessage(`{"id": 505, "tipo": "Z"}`), testNow); err == nil {
-		t.Fatal("invalid list enum must fail")
+		test6.Fatal("invalid list enum must fail")
 	}
-	if n := count(t, db, "SELECT count(*) FROM invoices WHERE account_id = 'acc-a' AND id IN (504, 505)"); n != 0 {
-		t.Fatalf("rejected write must store nothing: %d", n)
+	if sELECTCountFROMInvoicesWHEREAccountIdAccAANDIdIN504505 := count(test6, db, "SELECT count(*) FROM invoices WHERE account_id = 'acc-a' AND id IN (504, 505)"); sELECTCountFROMInvoicesWHEREAccountIdAccAANDIdIN504505 != 0 {
+		test6.Fatalf("rejected write must store nothing: %d", sELECTCountFROMInvoicesWHEREAccountIdAccAANDIdIN504505)
 	}
-	fkClean(t, db)
+	fkClean(test6, db)
 }
 
-func TestInvoiceBadMoney(t *testing.T) {
+func TestInvoiceBadMoney(test7 *testing.T) {
 	ctx := context.Background()
-	db := openTestDB(t)
+	db := openTestDB(test7)
 	res, err := WriteInvoiceDetail(ctx, db, "acc-a", json.RawMessage(`{
 		"id": 506, "tipo": "S", "situacao": "1",
 		"valor": "abc", "valorProdutos": -5, "valorNotaComImpostos": 10.005,
@@ -309,24 +309,24 @@ func TestInvoiceBadMoney(t *testing.T) {
 		"parcelas": [{"valor": -1}]
 	}`), testNow)
 	if err != nil {
-		t.Fatal(err)
+		test7.Fatal(err)
 	}
 	if !has(res.Skipped, "valor") || !has(res.Skipped, "valorProdutos") || !has(res.Skipped, "itens.valorTotal") || !has(res.Skipped, "parcelas.valor") {
-		t.Fatalf("bad money must be counted: %v", res.Skipped)
+		test7.Fatalf("bad money must be counted: %v", res.Skipped)
 	}
-	got := invoiceQueryRow(t, db, "acc-a", 506)
+	got := invoiceQueryRow(test7, db, "acc-a", 506)
 	if got["valor_cents"] != nil {
-		t.Fatalf("bad money must be NULL, never 0: %v", got["valor_cents"])
+		test7.Fatalf("bad money must be NULL, never 0: %v", got["valor_cents"])
 	}
 	if got["valor_nota_com_impostos_cents"] != int64(1001) {
-		t.Fatalf("money rounding: %v", got["valor_nota_com_impostos_cents"])
+		test7.Fatalf("money rounding: %v", got["valor_nota_com_impostos_cents"])
 	}
 	var itemTotal any
 	if err := db.QueryRowContext(ctx, "SELECT valor_total_cents FROM invoice_items WHERE account_id = 'acc-a' AND invoice_id = 506 AND item_id = 1").Scan(&itemTotal); err != nil {
-		t.Fatal(err)
+		test7.Fatal(err)
 	}
 	if itemTotal != nil {
-		t.Fatalf("bad item money must be NULL: %v", itemTotal)
+		test7.Fatalf("bad item money must be NULL: %v", itemTotal)
 	}
-	fkClean(t, db)
+	fkClean(test7, db)
 }

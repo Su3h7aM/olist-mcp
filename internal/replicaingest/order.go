@@ -26,49 +26,49 @@ type OrderList struct {
 // MapOrderList maps an item of ListagemPedidoModelResponse.
 func MapOrderList(raw json.RawMessage) (*OrderList, Result, error) {
 	var res Result
-	o, err := asObject(raw)
+	object, err := asObject(raw)
 	if err != nil {
 		return nil, res, err
 	}
 	known := map[string]bool{"id": true, "numeroPedido": true, "situacao": true, "origemPedido": true, "dataCriacao": true, "dataPrevista": true, "valor": true, "cliente": true, "vendedor": true, "ecommerce": true, "transportador": true}
-	for _, k := range unknownTop(o, known) {
-		res.add(k)
+	for _, key2 := range unknownTop(object, known) {
+		res.add(key2)
 	}
-	id, ok := optID(o, &res, "", "id")
+	id, ok := optID(object, &res, "", "id")
 	if !ok {
 		return nil, res, fmt.Errorf("replicaingest: order list item without id")
 	}
-	r := &OrderList{ID: *id, Present: map[string]any{}}
-	set := func(k string, v any) { r.Present[k] = v }
-	if v, ok := optInt(o, &res, "", "numeroPedido"); ok {
-		r.NumeroPedido = v
-		set("numero_pedido", v)
+	orderList := &OrderList{ID: *id, Present: map[string]any{}}
+	set := func(key3 string, value any) { orderList.Present[key3] = value }
+	if numeroPedido, ok := optInt(object, &res, "", "numeroPedido"); ok {
+		orderList.NumeroPedido = numeroPedido
+		set("numero_pedido", numeroPedido)
 	}
-	if v, ok := optInt(o, &res, "", "situacao"); ok {
-		if err := checkIntEnum("situacao", *v, map[int64]bool{8: true, 0: true, 3: true, 4: true, 1: true, 7: true, 5: true, 6: true, 10: true, 2: true, 9: true}); err != nil {
+	if situacao, ok := optInt(object, &res, "", "situacao"); ok {
+		if err := checkIntEnum("situacao", *situacao, map[int64]bool{8: true, 0: true, 3: true, 4: true, 1: true, 7: true, 5: true, 6: true, 10: true, 2: true, 9: true}); err != nil {
 			return nil, res, err
 		}
-		r.Situacao = v
-		set("situacao", v)
+		orderList.Situacao = situacao
+		set("situacao", situacao)
 	}
-	if v, ok := optInt(o, &res, "", "origemPedido"); ok {
-		if err := checkIntEnum("origemPedido", *v, map[int64]bool{0: true, 1: true}); err != nil {
+	if origemPedido, ok := optInt(object, &res, "", "origemPedido"); ok {
+		if err := checkIntEnum("origemPedido", *origemPedido, map[int64]bool{0: true, 1: true}); err != nil {
 			return nil, res, err
 		}
-		r.OrigemPedido = v
-		set("origem_pedido", v)
+		orderList.OrigemPedido = origemPedido
+		set("origem_pedido", origemPedido)
 	}
-	if v, ok := optTime(o, &res, "", "dataCriacao"); ok {
-		r.DataCriacao = v
-		set("data_criacao", v)
+	if dataCriacao, ok := optTime(object, &res, "", "dataCriacao"); ok {
+		orderList.DataCriacao = dataCriacao
+		set("data_criacao", dataCriacao)
 	}
-	if v, ok := optTime(o, &res, "", "dataPrevista"); ok {
-		r.DataPrevista = v
-		set("data_prevista", v)
+	if dataPrevista, ok := optTime(object, &res, "", "dataPrevista"); ok {
+		orderList.DataPrevista = dataPrevista
+		set("data_prevista", dataPrevista)
 	}
-	if v, ok := optString(o, &res, "", "valor"); ok {
-		r.Valor = v
-		set("valor_text", v)
+	if valor, ok := optString(object, &res, "", "valor"); ok {
+		orderList.Valor = valor
+		set("valor_text", valor)
 	}
 	ref := func(obj rawObj, prefix, key, table, col string) *int64 {
 		sub, ok := optObj(obj, &res, prefix, key)
@@ -80,61 +80,61 @@ func MapOrderList(raw json.RawMessage) (*OrderList, Result, error) {
 			return nil
 		}
 		set(col, id)
-		r.Stubs = append(r.Stubs, Stub{Table: table, ID: *id})
+		orderList.Stubs = append(orderList.Stubs, Stub{Table: table, ID: *id})
 		return id
 	}
-	r.ClienteID = ref(o, "", "cliente", "contacts", "cliente_id")
-	r.VendedorID = ref(o, "", "vendedor", "sellers", "vendedor_id")
-	r.EcommerceID = ref(o, "", "ecommerce", "sales_channels", "ecommerce_id")
-	r.TransportadorID = ref(o, "", "transportador", "carriers", "transportador_id")
-	if e, ok := optObj(o, &res, "", "ecommerce"); ok {
-		if v, ok := optString(e, &res, "ecommerce.", "numeroPedidoCanalVenda"); ok {
-			r.EcommerceNumeroPedidoCanalVenda = v
-			set("ecommerce_numero_pedido_canal_venda", v)
+	orderList.ClienteID = ref(object, "", "cliente", "contacts", "cliente_id")
+	orderList.VendedorID = ref(object, "", "vendedor", "sellers", "vendedor_id")
+	orderList.EcommerceID = ref(object, "", "ecommerce", "sales_channels", "ecommerce_id")
+	orderList.TransportadorID = ref(object, "", "transportador", "carriers", "transportador_id")
+	if entry, ok := optObj(object, &res, "", "ecommerce"); ok {
+		if numeroPedidoCanalVenda, ok := optString(entry, &res, "ecommerce.", "numeroPedidoCanalVenda"); ok {
+			orderList.EcommerceNumeroPedidoCanalVenda = numeroPedidoCanalVenda
+			set("ecommerce_numero_pedido_canal_venda", numeroPedidoCanalVenda)
 		}
-		if v, ok := optString(e, &res, "ecommerce.", "numeroPedidoEcommerce"); ok {
-			r.EcommerceNumeroPedidoEcommerce = v
-			set("ecommerce_numero_pedido_ecommerce", v)
+		if numeroPedidoEcommerce, ok := optString(entry, &res, "ecommerce.", "numeroPedidoEcommerce"); ok {
+			orderList.EcommerceNumeroPedidoEcommerce = numeroPedidoEcommerce
+			set("ecommerce_numero_pedido_ecommerce", numeroPedidoEcommerce)
 		}
-		for _, k := range unknownTop(e, map[string]bool{"id": true, "numeroPedidoCanalVenda": true, "numeroPedidoEcommerce": true}) {
-			res.add("ecommerce." + k)
+		for _, key4 := range unknownTop(entry, map[string]bool{"id": true, "numeroPedidoCanalVenda": true, "numeroPedidoEcommerce": true}) {
+			res.add("ecommerce." + key4)
 		}
 	}
-	if t, ok := optObj(o, &res, "", "transportador"); ok {
-		if v, ok := optString(t, &res, "transportador.", "codigoRastreamento"); ok {
-			r.TransportadorCodigoRastreamento = v
-			set("transportador_codigo_rastreamento", v)
+	if test, ok := optObj(object, &res, "", "transportador"); ok {
+		if codigoRastreamento, ok := optString(test, &res, "transportador.", "codigoRastreamento"); ok {
+			orderList.TransportadorCodigoRastreamento = codigoRastreamento
+			set("transportador_codigo_rastreamento", codigoRastreamento)
 		}
-		if v, ok := optString(t, &res, "transportador.", "urlRastreamento"); ok {
-			r.TransportadorURLRastreamento = v
-			set("transportador_url_rastreamento", v)
+		if urlRastreamento, ok := optString(test, &res, "transportador.", "urlRastreamento"); ok {
+			orderList.TransportadorURLRastreamento = urlRastreamento
+			set("transportador_url_rastreamento", urlRastreamento)
 		}
-		if v, ok := optString(t, &res, "transportador.", "fretePorConta"); ok {
-			if err := checkEnum("transportador.fretePorConta", *v, map[string]bool{"R": true, "D": true, "T": true, "3": true, "4": true, "S": true}); err != nil {
+		if fretePorConta, ok := optString(test, &res, "transportador.", "fretePorConta"); ok {
+			if err := checkEnum("transportador.fretePorConta", *fretePorConta, map[string]bool{"R": true, "D": true, "T": true, "3": true, "4": true, "S": true}); err != nil {
 				return nil, res, err
 			}
-			r.TransportadorFretePorConta = v
-			set("transportador_frete_por_conta", v)
+			orderList.TransportadorFretePorConta = fretePorConta
+			set("transportador_frete_por_conta", fretePorConta)
 		}
-		r.TransportadorFormaEnvioID = ref(t, "transportador.", "formaEnvio", "shipping_methods", "transportador_forma_envio_id")
-		r.TransportadorFormaFreteID = ref(t, "transportador.", "formaFrete", "freight_methods", "transportador_forma_frete_id")
-		for _, k := range unknownTop(t, map[string]bool{"id": true, "codigoRastreamento": true, "urlRastreamento": true, "fretePorConta": true, "formaEnvio": true, "formaFrete": true}) {
-			res.add("transportador." + k)
+		orderList.TransportadorFormaEnvioID = ref(test, "transportador.", "formaEnvio", "shipping_methods", "transportador_forma_envio_id")
+		orderList.TransportadorFormaFreteID = ref(test, "transportador.", "formaFrete", "freight_methods", "transportador_forma_frete_id")
+		for _, key5 := range unknownTop(test, map[string]bool{"id": true, "codigoRastreamento": true, "urlRastreamento": true, "fretePorConta": true, "formaEnvio": true, "formaFrete": true}) {
+			res.add("transportador." + key5)
 		}
 	}
 	for _, key := range []string{"cliente", "vendedor"} {
-		if sub, ok := optObj(o, &res, "", key); ok {
-			for _, k := range unknownTop(sub, map[string]bool{"id": true}) {
-				res.add(key + "." + k)
+		if sub, ok := optObj(object, &res, "", key); ok {
+			for _, key6 := range unknownTop(sub, map[string]bool{"id": true}) {
+				res.add(key + "." + key6)
 			}
 		}
 	}
-	return r, res.finish(), nil
+	return orderList, res.finish(), nil
 }
 
 // WriteOrderList upserts only fields carried by the list response.
 func WriteOrderList(ctx context.Context, db *sql.DB, accountID string, item json.RawMessage, now time.Time) (Result, error) {
-	r, res, err := MapOrderList(item)
+	row3, res, err := MapOrderList(item)
 	if err != nil {
 		return res, err
 	}
@@ -144,10 +144,10 @@ func WriteOrderList(ctx context.Context, db *sql.DB, accountID string, item json
 	}
 	defer tx.Rollback()
 	nowStr := nowText(now)
-	if err := ensureStubs(ctx, tx, accountID, r.Stubs, nowStr); err != nil {
+	if err := ensureStubs(ctx, tx, accountID, row3.Stubs, nowStr); err != nil {
 		return res, err
 	}
-	if err := upsertOrder(ctx, tx, accountID, r, nowStr, false); err != nil {
+	if err := upsertOrder(ctx, tx, accountID, row3, nowStr, false); err != nil {
 		return res, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -156,21 +156,21 @@ func WriteOrderList(ctx context.Context, db *sql.DB, accountID string, item json
 	return res, nil
 }
 
-func upsertOrder(ctx context.Context, tx *sql.Tx, accountID string, r *OrderList, nowStr string, detail bool) error {
-	cols := make([]string, 0, len(r.Present))
-	for c := range r.Present {
-		cols = append(cols, c)
+func upsertOrder(ctx context.Context, tx *sql.Tx, accountID string, row4 *OrderList, nowStr string, detail bool) error {
+	cols := make([]string, 0, len(row4.Present))
+	for item2 := range row4.Present {
+		cols = append(cols, item2)
 	}
 	sort.Strings(cols)
 	names := []string{"account_id", "id"}
 	vals := []string{"?", "?"}
-	args := []any{accountID, r.ID}
+	args := []any{accountID, row4.ID}
 	sets := []string{}
-	for _, c := range cols {
-		names = append(names, c)
+	for _, item3 := range cols {
+		names = append(names, item3)
 		vals = append(vals, "?")
-		args = append(args, r.Present[c])
-		sets = append(sets, c+"=excluded."+c)
+		args = append(args, row4.Present[item3])
+		sets = append(sets, item3+"=excluded."+item3)
 	}
 	names = append(names, "synced_at", "is_stub")
 	vals = append(vals, "?", "0")
@@ -187,8 +187,8 @@ func upsertOrder(ctx context.Context, tx *sql.Tx, accountID string, r *OrderList
 		args = append(args, nowStr)
 		sets = append(sets, "list_seen_at=excluded.list_seen_at")
 	}
-	q := fmt.Sprintf("INSERT INTO orders (%s) VALUES (%s) ON CONFLICT(account_id,id) DO UPDATE SET %s", strings.Join(names, ","), strings.Join(vals, ","), strings.Join(sets, ","))
-	if _, err := tx.ExecContext(ctx, q, args...); err != nil {
+	query := fmt.Sprintf("INSERT INTO orders (%s) VALUES (%s) ON CONFLICT(account_id,id) DO UPDATE SET %s", strings.Join(names, ","), strings.Join(vals, ","), strings.Join(sets, ","))
+	if _, err := tx.ExecContext(ctx, query, args...); err != nil {
 		return err
 	}
 	return nil
@@ -209,48 +209,48 @@ type OrderDetail struct {
 // MapOrderDetail maps GET /pedidos/{idPedido}, including its marker array.
 func MapOrderDetail(raw json.RawMessage) (*OrderDetail, Result, error) {
 	var res Result
-	o, err := asObject(raw)
+	object2, err := asObject(raw)
 	if err != nil {
 		return nil, res, err
 	}
 	listKeys := map[string]bool{"id": true, "numeroPedido": true, "situacao": true, "origemPedido": true, "dataCriacao": true, "dataPrevista": true, "valor": true, "cliente": true, "vendedor": true, "ecommerce": true, "transportador": true}
 	base := rawObj{}
-	for k, v := range o {
-		if listKeys[k] {
-			base[k] = v
+	for key7, value13 := range object2 {
+		if listKeys[key7] {
+			base[key7] = value13
 		}
 	}
 	encoded, _ := json.Marshal(base)
-	row, r, err := MapOrderList(encoded)
+	row, row5, err := MapOrderList(encoded)
 	if err != nil {
-		return nil, r, err
+		return nil, row5, err
 	}
-	res.Skipped = append(res.Skipped, r.Skipped...)
-	d := &OrderDetail{Row: row}
+	res.Skipped = append(res.Skipped, row5.Skipped...)
+	detail2 := &OrderDetail{Row: row}
 	known := map[string]bool{}
-	for k := range listKeys {
-		known[k] = true
+	for key8 := range listKeys {
+		known[key8] = true
 	}
-	for _, k := range []string{"idNotaFiscal", "dataFaturamento", "valorTotalProdutos", "valorTotalPedido", "listaPreco", "enderecoEntrega", "deposito", "naturezaOperacao", "intermediador", "pagamento", "itens", "pagamentosIntegrados", "data", "dataEntrega", "numeroOrdemCompra", "valorDesconto", "valorFrete", "valorFretePagoEmpresa", "valorOutrasDespesas", "dataEnvio", "observacoes", "observacoesInternas", "notaFiscal", "marcadores"} {
-		known[k] = true
+	for _, key9 := range []string{"idNotaFiscal", "dataFaturamento", "valorTotalProdutos", "valorTotalPedido", "listaPreco", "enderecoEntrega", "deposito", "naturezaOperacao", "intermediador", "pagamento", "itens", "pagamentosIntegrados", "data", "dataEntrega", "numeroOrdemCompra", "valorDesconto", "valorFrete", "valorFretePagoEmpresa", "valorOutrasDespesas", "dataEnvio", "observacoes", "observacoesInternas", "notaFiscal", "marcadores"} {
+		known[key9] = true
 	}
-	for _, k := range unknownTop(o, known) {
-		res.add(k)
+	for _, key10 := range unknownTop(object2, known) {
+		res.add(key10)
 	}
 	for key, col := range map[string]string{"data": "data", "dataEntrega": "data_entrega", "dataEnvio": "data_envio", "dataFaturamento": "data_faturamento"} {
-		if v, ok := optTime(o, &res, "", key); ok {
-			row.Present[col] = v
+		if value14, ok := optTime(object2, &res, "", key); ok {
+			row.Present[col] = value14
 		}
 	}
 	for key, col := range map[string]string{"numeroOrdemCompra": "numero_ordem_compra", "observacoes": "observacoes", "observacoesInternas": "observacoes_internas"} {
-		if v, ok := optString(o, &res, "", key); ok {
-			row.Present[col] = v
+		if value15, ok := optString(object2, &res, "", key); ok {
+			row.Present[col] = value15
 		}
 	}
 	for key, col := range map[string]string{"valorDesconto": "valor_desconto_cents", "valorFrete": "valor_frete_cents", "valorFretePagoEmpresa": "valor_frete_pago_empresa_cents", "valorOutrasDespesas": "valor_outras_despesas_cents", "valorTotalPedido": "valor_total_pedido_cents", "valorTotalProdutos": "valor_total_produtos_cents"} {
-		v, ok := optMoney(o, &res, "", key)
+		value16, ok := optMoney(object2, &res, "", key)
 		if ok {
-			row.Present[col] = v
+			row.Present[col] = value16
 		} else {
 			res.add(key)
 			row.Present[col] = nil
@@ -267,170 +267,170 @@ func MapOrderDetail(raw json.RawMessage) (*OrderDetail, Result, error) {
 		}
 		known := map[string]bool{"id": true}
 		if key == "notaFiscal" {
-			for _, k := range []string{"numero", "serie", "chaveAcesso", "dataEmissao", "horaEmissao", "valor", "situacao"} {
-				known[k] = true
+			for _, key11 := range []string{"numero", "serie", "chaveAcesso", "dataEmissao", "horaEmissao", "valor", "situacao"} {
+				known[key11] = true
 			}
 		}
-		for _, k := range unknownTop(sub, known) {
-			res.add(prefix + key + "." + k)
+		for _, key12 := range unknownTop(sub, known) {
+			res.add(prefix + key + "." + key12)
 		}
 	}
-	for _, v := range [][3]string{{"deposito", "deposits", "deposito_id"}, {"intermediador", "intermediaries", "intermediador_id"}, {"listaPreco", "price_lists", "lista_preco_id"}, {"naturezaOperacao", "operation_natures", "natureza_operacao_id"}, {"notaFiscal", "invoices", "nota_id"}} {
-		ref(o, "", v[0], v[1], v[2], row.Present)
+	for _, value17 := range [][3]string{{"deposito", "deposits", "deposito_id"}, {"intermediador", "intermediaries", "intermediador_id"}, {"listaPreco", "price_lists", "lista_preco_id"}, {"naturezaOperacao", "operation_natures", "natureza_operacao_id"}, {"notaFiscal", "invoices", "nota_id"}} {
+		ref(object2, "", value17[0], value17[1], value17[2], row.Present)
 	}
-	if id, ok := optID(o, &res, "", "idNotaFiscal"); ok {
+	if id, ok := optID(object2, &res, "", "idNotaFiscal"); ok {
 		row.Present["id_nota_fiscal"] = id
 		row.Stubs = append(row.Stubs, Stub{Table: "invoices", ID: *id})
 	}
-	if address, ok := optObj(o, &res, "", "enderecoEntrega"); ok {
+	if address, ok := optObj(object2, &res, "", "enderecoEntrega"); ok {
 		for key, col := range map[string]string{"bairro": "bairro", "cep": "cep", "complemento": "complemento", "cpfCnpj": "cpf_cnpj", "endereco": "endereco", "inscricaoEstadual": "inscricao_estadual", "municipio": "municipio", "nomeDestinatario": "nome_destinatario", "numero": "numero", "pais": "pais", "telefone": "telefone", "tipoPessoa": "tipo_pessoa", "uf": "uf"} {
-			if v, ok := optString(address, &res, "enderecoEntrega.", key); ok {
-				row.Present["endereco_entrega_"+col] = v
+			if enderecoEntrega, ok := optString(address, &res, "enderecoEntrega.", key); ok {
+				row.Present["endereco_entrega_"+col] = enderecoEntrega
 			}
 		}
 	}
-	if note, ok := optObj(o, &res, "", "notaFiscal"); ok {
+	if note, ok := optObj(object2, &res, "", "notaFiscal"); ok {
 		for key, col := range map[string]string{"numero": "numero", "serie": "serie", "chaveAcesso": "chave_acesso", "horaEmissao": "hora_emissao"} {
-			if v, ok := optString(note, &res, "notaFiscal.", key); ok {
-				row.Present["nota_"+col] = v
+			if notaFiscal, ok := optString(note, &res, "notaFiscal.", key); ok {
+				row.Present["nota_"+col] = notaFiscal
 			}
 		}
-		if v, ok := optTime(note, &res, "notaFiscal.", "dataEmissao"); ok {
-			row.Present["nota_data_emissao"] = v
+		if dataEmissao, ok := optTime(note, &res, "notaFiscal.", "dataEmissao"); ok {
+			row.Present["nota_data_emissao"] = dataEmissao
 		}
-		if v, ok := optMoney(note, &res, "notaFiscal.", "valor"); ok {
-			row.Present["nota_valor_cents"] = v
+		if valorValue, ok := optMoney(note, &res, "notaFiscal.", "valor"); ok {
+			row.Present["nota_valor_cents"] = valorValue
 		}
-		if v, ok := optString(note, &res, "notaFiscal.", "situacao"); ok {
-			if err := checkEnum("notaFiscal.situacao", *v, map[string]bool{"1": true, "2": true, "3": true, "4": true, "5": true, "6": true, "7": true, "8": true, "9": true, "10": true}); err != nil {
+		if situacaoValue, ok := optString(note, &res, "notaFiscal.", "situacao"); ok {
+			if err := checkEnum("notaFiscal.situacao", *situacaoValue, map[string]bool{"1": true, "2": true, "3": true, "4": true, "5": true, "6": true, "7": true, "8": true, "9": true, "10": true}); err != nil {
 				return nil, res, err
 			}
-			row.Present["nota_situacao"] = v
+			row.Present["nota_situacao"] = situacaoValue
 		}
 	}
-	if pay, ok := optObj(o, &res, "", "pagamento"); ok {
-		if v, ok := optString(pay, &res, "pagamento.", "condicaoPagamento"); ok {
-			row.Present["pagamento_condicao"] = v
+	if pay, ok := optObj(object2, &res, "", "pagamento"); ok {
+		if condicaoPagamento, ok := optString(pay, &res, "pagamento.", "condicaoPagamento"); ok {
+			row.Present["pagamento_condicao"] = condicaoPagamento
 		}
-		for _, v := range [][3]string{{"categoria", "revenue_expense_categories", "pagamento_categoria_id"}, {"formaRecebimento", "receipt_methods", "pagamento_forma_recebimento_id"}, {"meioPagamento", "payment_means", "pagamento_meio_pagamento_id"}} {
-			ref(pay, "pagamento.", v[0], v[1], v[2], row.Present)
+		for _, value24 := range [][3]string{{"categoria", "revenue_expense_categories", "pagamento_categoria_id"}, {"formaRecebimento", "receipt_methods", "pagamento_forma_recebimento_id"}, {"meioPagamento", "payment_means", "pagamento_meio_pagamento_id"}} {
+			ref(pay, "pagamento.", value24[0], value24[1], value24[2], row.Present)
 		}
 		if arr, ok := optArray(pay, &res, "pagamento.", "parcelas"); ok {
-			for i, raw := range arr {
-				p, err := asObject(raw)
+			for index, raw := range arr {
+				item4, err := asObject(raw)
 				if err != nil {
 					res.add("pagamento.parcelas")
 					continue
 				}
-				c := OrderChild{Position: i, Values: map[string]any{}}
-				if v, ok := optTime(p, &res, "pagamento.parcelas.", "data"); ok {
-					c.Values["data"] = v
+				item5 := OrderChild{Position: index, Values: map[string]any{}}
+				if data, ok := optTime(item4, &res, "pagamento.parcelas.", "data"); ok {
+					item5.Values["data"] = data
 				}
-				if v, ok := optInt(p, &res, "pagamento.parcelas.", "dias"); ok {
-					c.Values["dias"] = v
+				if dias, ok := optInt(item4, &res, "pagamento.parcelas.", "dias"); ok {
+					item5.Values["dias"] = dias
 				}
-				if v, ok := optMoney(p, &res, "pagamento.parcelas.", "valor"); ok {
-					c.Values["valor_cents"] = v
+				if value27, ok := optMoney(item4, &res, "pagamento.parcelas.", "valor"); ok {
+					item5.Values["valor_cents"] = value27
 				} else {
 					res.add("pagamento.parcelas.valor")
 				}
-				if v, ok := optString(p, &res, "pagamento.parcelas.", "observacoes"); ok {
-					c.Values["observacoes"] = v
+				if observacoes, ok := optString(item4, &res, "pagamento.parcelas.", "observacoes"); ok {
+					item5.Values["observacoes"] = observacoes
 				}
-				ref(p, "pagamento.parcelas.", "formaRecebimento", "receipt_methods", "forma_recebimento_id", c.Values)
-				ref(p, "pagamento.parcelas.", "meioPagamento", "payment_means", "meio_pagamento_id", c.Values)
-				if tr, ok := optObj(p, &res, "pagamento.parcelas.", "transacao"); ok {
-					for k, col := range map[string]string{"idExterno": "transacao_id_externo", "idPagamentoExterno": "transacao_id_pagamento_externo"} {
-						if v, ok := optString(tr, &res, "pagamento.parcelas.transacao.", k); ok {
-							c.Values[col] = v
+				ref(item4, "pagamento.parcelas.", "formaRecebimento", "receipt_methods", "forma_recebimento_id", item5.Values)
+				ref(item4, "pagamento.parcelas.", "meioPagamento", "payment_means", "meio_pagamento_id", item5.Values)
+				if tr, ok := optObj(item4, &res, "pagamento.parcelas.", "transacao"); ok {
+					for key13, col := range map[string]string{"idExterno": "transacao_id_externo", "idPagamentoExterno": "transacao_id_pagamento_externo"} {
+						if pagamentoParcelasTransacao, ok := optString(tr, &res, "pagamento.parcelas.transacao.", key13); ok {
+							item5.Values[col] = pagamentoParcelasTransacao
 						}
 					}
 				}
-				d.Installments = append(d.Installments, c)
+				detail2.Installments = append(detail2.Installments, item5)
 			}
 		}
 	}
-	if arr, ok := optArray(o, &res, "", "itens"); ok {
-		for i, raw := range arr {
+	if arr, ok := optArray(object2, &res, "", "itens"); ok {
+		for index2, raw := range arr {
 			item, err := asObject(raw)
 			if err != nil {
 				res.add("itens")
 				continue
 			}
-			c := OrderChild{Position: i, Values: map[string]any{}}
-			ref(item, "itens.", "produto", "products", "product_id", c.Values)
-			if v, ok := optQty(item, &res, "itens.", "quantidade"); ok {
-				c.Values["quantidade"] = v
+			item6 := OrderChild{Position: index2, Values: map[string]any{}}
+			ref(item, "itens.", "produto", "products", "product_id", item6.Values)
+			if quantidade, ok := optQty(item, &res, "itens.", "quantidade"); ok {
+				item6.Values["quantidade"] = quantidade
 			}
-			if v, ok := optMoney(item, &res, "itens.", "valorUnitario"); ok {
-				c.Values["valor_unitario_cents"] = v
+			if valorUnitario, ok := optMoney(item, &res, "itens.", "valorUnitario"); ok {
+				item6.Values["valor_unitario_cents"] = valorUnitario
 			} else {
 				res.add("itens.valorUnitario")
 			}
-			if v, ok := optString(item, &res, "itens.", "infoAdicional"); ok {
-				c.Values["info_adicional"] = v
+			if infoAdicional, ok := optString(item, &res, "itens.", "infoAdicional"); ok {
+				item6.Values["info_adicional"] = infoAdicional
 			}
-			d.Items = append(d.Items, c)
+			detail2.Items = append(detail2.Items, item6)
 		}
 	}
-	if arr, ok := optArray(o, &res, "", "pagamentosIntegrados"); ok {
-		for i, raw := range arr {
-			p, err := asObject(raw)
+	if arr, ok := optArray(object2, &res, "", "pagamentosIntegrados"); ok {
+		for index3, raw := range arr {
+			item7, err := asObject(raw)
 			if err != nil {
 				res.add("pagamentosIntegrados")
 				continue
 			}
-			c := OrderChild{Position: i, Values: map[string]any{}}
-			for k, col := range map[string]string{"tipoPagamento": "tipo_pagamento", "codigoBandeira": "codigo_bandeira"} {
-				if v, ok := optInt(p, &res, "pagamentosIntegrados.", k); ok {
-					c.Values[col] = v
+			item8 := OrderChild{Position: index3, Values: map[string]any{}}
+			for key14, col := range map[string]string{"tipoPagamento": "tipo_pagamento", "codigoBandeira": "codigo_bandeira"} {
+				if pagamentosIntegrados, ok := optInt(item7, &res, "pagamentosIntegrados.", key14); ok {
+					item8.Values[col] = pagamentosIntegrados
 				}
 			}
-			for k, col := range map[string]string{"codigoAutorizacao": "codigo_autorizacao", "cnpjIntermediador": "cnpj_intermediador"} {
-				if v, ok := optString(p, &res, "pagamentosIntegrados.", k); ok {
-					c.Values[col] = v
+			for key15, col := range map[string]string{"codigoAutorizacao": "codigo_autorizacao", "cnpjIntermediador": "cnpj_intermediador"} {
+				if pagamentosIntegradosValue, ok := optString(item7, &res, "pagamentosIntegrados.", key15); ok {
+					item8.Values[col] = pagamentosIntegradosValue
 				}
 			}
-			if v, ok := optMoney(p, &res, "pagamentosIntegrados.", "valor"); ok {
-				c.Values["valor_cents"] = v
+			if value35, ok := optMoney(item7, &res, "pagamentosIntegrados.", "valor"); ok {
+				item8.Values["valor_cents"] = value35
 			} else {
 				res.add("pagamentosIntegrados.valor")
 			}
-			d.IntegratedPayments = append(d.IntegratedPayments, c)
+			detail2.IntegratedPayments = append(detail2.IntegratedPayments, item8)
 		}
 	}
-	if arr, ok := optArray(o, &res, "", "marcadores"); ok {
-		for i, raw := range arr {
-			m, err := asObject(raw)
+	if arr, ok := optArray(object2, &res, "", "marcadores"); ok {
+		for index4, raw := range arr {
+			mapped, err := asObject(raw)
 			if err != nil {
 				res.add("marcadores")
 				continue
 			}
-			c := OrderChild{Position: i, Values: map[string]any{}}
-			if v, ok := optString(m, &res, "marcadores.", "descricao"); ok {
-				c.Values["descricao"] = v
+			item9 := OrderChild{Position: index4, Values: map[string]any{}}
+			if descricao, ok := optString(mapped, &res, "marcadores.", "descricao"); ok {
+				item9.Values["descricao"] = descricao
 			}
-			d.Markers = append(d.Markers, c)
+			detail2.Markers = append(detail2.Markers, item9)
 		}
 	}
 	// Report unrecognised nested fields rather than silently discarding them.
 	checkKeys := func(obj rawObj, prefix string, keys ...string) {
 		known := map[string]bool{}
-		for _, k := range keys {
-			known[k] = true
+		for _, key16 := range keys {
+			known[key16] = true
 		}
-		for _, k := range unknownTop(obj, known) {
-			res.add(prefix + k)
+		for _, key17 := range unknownTop(obj, known) {
+			res.add(prefix + key17)
 		}
 	}
-	if a, ok := optObj(o, &res, "", "enderecoEntrega"); ok {
-		checkKeys(a, "enderecoEntrega.", "bairro", "cep", "complemento", "cpfCnpj", "endereco", "inscricaoEstadual", "municipio", "nomeDestinatario", "numero", "pais", "telefone", "tipoPessoa", "uf")
+	if enderecoEntregaItem, ok := optObj(object2, &res, "", "enderecoEntrega"); ok {
+		checkKeys(enderecoEntregaItem, "enderecoEntrega.", "bairro", "cep", "complemento", "cpfCnpj", "endereco", "inscricaoEstadual", "municipio", "nomeDestinatario", "numero", "pais", "telefone", "tipoPessoa", "uf")
 	}
-	if p, ok := optObj(o, &res, "", "pagamento"); ok {
-		checkKeys(p, "pagamento.", "condicaoPagamento", "categoria", "formaRecebimento", "meioPagamento", "parcelas")
-		if arr, ok := optArray(p, &res, "pagamento.", "parcelas"); ok {
+	if pagamento, ok := optObj(object2, &res, "", "pagamento"); ok {
+		checkKeys(pagamento, "pagamento.", "condicaoPagamento", "categoria", "formaRecebimento", "meioPagamento", "parcelas")
+		if arr, ok := optArray(pagamento, &res, "pagamento.", "parcelas"); ok {
 			for _, raw := range arr {
-				if item, e := asObject(raw); e == nil {
+				if item, entry2 := asObject(raw); entry2 == nil {
 					checkKeys(item, "pagamento.parcelas.", "data", "dias", "valor", "observacoes", "formaRecebimento", "meioPagamento", "transacao")
 					if tr, ok := optObj(item, &res, "pagamento.parcelas.", "transacao"); ok {
 						checkKeys(tr, "pagamento.parcelas.transacao.", "idExterno", "idPagamentoExterno")
@@ -443,20 +443,20 @@ func MapOrderDetail(raw json.RawMessage) (*OrderDetail, Result, error) {
 		key  string
 		keys []string
 	}{{"itens", []string{"produto", "quantidade", "valorUnitario", "infoAdicional"}}, {"pagamentosIntegrados", []string{"tipoPagamento", "codigoBandeira", "codigoAutorizacao", "cnpjIntermediador", "valor"}}, {"marcadores", []string{"descricao"}}} {
-		if arr, ok := optArray(o, &res, "", group.key); ok {
+		if arr, ok := optArray(object2, &res, "", group.key); ok {
 			for _, raw := range arr {
-				if item, e := asObject(raw); e == nil {
+				if item, entry3 := asObject(raw); entry3 == nil {
 					checkKeys(item, group.key+".", group.keys...)
 				}
 			}
 		}
 	}
-	return d, res.finish(), nil
+	return detail2, res.finish(), nil
 }
 
 // WriteOrderDetail atomically replaces the order's detail and child rows.
 func WriteOrderDetail(ctx context.Context, db *sql.DB, accountID string, raw json.RawMessage, now time.Time) (Result, error) {
-	d, res, err := MapOrderDetail(raw)
+	detail3, res, err := MapOrderDetail(raw)
 	if err != nil {
 		return res, err
 	}
@@ -466,17 +466,17 @@ func WriteOrderDetail(ctx context.Context, db *sql.DB, accountID string, raw jso
 	}
 	defer tx.Rollback()
 	nowStr := nowText(now)
-	if err := ensureStubs(ctx, tx, accountID, d.Row.Stubs, nowStr); err != nil {
+	if err := ensureStubs(ctx, tx, accountID, detail3.Row.Stubs, nowStr); err != nil {
 		return res, err
 	}
-	if err := upsertOrder(ctx, tx, accountID, d.Row, nowStr, true); err != nil {
+	if err := upsertOrder(ctx, tx, accountID, detail3.Row, nowStr, true); err != nil {
 		return res, err
 	}
 	for _, group := range []struct {
 		table, key string
 		rows       []OrderChild
-	}{{"order_items", "position", d.Items}, {"order_installments", "installment", d.Installments}, {"order_integrated_payments", "position", d.IntegratedPayments}, {"order_markers", "position", d.Markers}} {
-		if _, err := tx.ExecContext(ctx, "DELETE FROM "+group.table+" WHERE account_id=? AND order_id=?", accountID, d.Row.ID); err != nil {
+	}{{"order_items", "position", detail3.Items}, {"order_installments", "installment", detail3.Installments}, {"order_integrated_payments", "position", detail3.IntegratedPayments}, {"order_markers", "position", detail3.Markers}} {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM "+group.table+" WHERE account_id=? AND order_id=?", accountID, detail3.Row.ID); err != nil {
 			return res, err
 		}
 		for _, child := range group.rows {
@@ -487,14 +487,14 @@ func WriteOrderDetail(ctx context.Context, db *sql.DB, accountID string, raw jso
 			sort.Strings(cols)
 			names := []string{"account_id", "order_id", group.key}
 			marks := []string{"?", "?", "?"}
-			args := []any{accountID, d.Row.ID, child.Position}
+			args := []any{accountID, detail3.Row.ID, child.Position}
 			for _, col := range cols {
 				names = append(names, col)
 				marks = append(marks, "?")
 				args = append(args, child.Values[col])
 			}
-			q := fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s)", group.table, strings.Join(names, ","), strings.Join(marks, ","))
-			if _, err := tx.ExecContext(ctx, q, args...); err != nil {
+			iNSERTINTOSSVALUESS := fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s)", group.table, strings.Join(names, ","), strings.Join(marks, ","))
+			if _, err := tx.ExecContext(ctx, iNSERTINTOSSVALUESS, args...); err != nil {
 				return res, err
 			}
 		}

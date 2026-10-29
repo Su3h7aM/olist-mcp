@@ -490,8 +490,7 @@ func WriteReceivableList(ctx context.Context, db *sql.DB, accountID string, item
 	return res, nil
 }
 
-// WriteReceivableDetail writes one GET /contas-receber/{idContaReceber} detail.
-// Nil child slices leave children untouched; non-nil slices replace them, including empty slices.
+// WriteReceivableDetail writes one GET /contas-receber/{idContaReceber} detail. Nil child slices leave children untouched; non-nil slices replace them, including empty slices.
 func WriteReceivableDetail(ctx context.Context, db *sql.DB, accountID string, detail json.RawMessage, receiptsRaw []json.RawMessage, markersRaw []json.RawMessage, now time.Time) (Result, error) {
 	if accountID == "" {
 		return Result{}, fmt.Errorf("replicaingest: account id required")
