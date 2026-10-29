@@ -43,6 +43,7 @@ func Orders(ctx context.Context, api Reader, db Writer, account string, opts ...
 			return progress, errors.New("invalid order list response")
 		}
 		p := page.Pagination
+		progress.Total = p.Total
 		if p.Offset != offset || p.Limit != limit || p.Total < offset || len(page.Items) > limit || len(page.Items) > p.Total-offset || (len(page.Items) < limit && offset+len(page.Items) < p.Total) {
 			return progress, errors.New("invalid order pagination")
 		}
@@ -60,6 +61,8 @@ func Orders(ctx context.Context, api Reader, db Writer, account string, opts ...
 				return progress, err
 			}
 			if o.stored(ctx, db, account, "pedidos", id) {
+				progress.Skipped++
+				o.report(progress)
 				continue
 			}
 			detail, err := api.Get(ctx, fmt.Sprintf("/pedidos/%d", id), nil)
@@ -74,8 +77,11 @@ func Orders(ctx context.Context, api Reader, db Writer, account string, opts ...
 				return progress, err
 			}
 			progress.Records++
+			o.report(progress)
 		}
 		progress.Pages++
+		progress.Total = p.Total
+		o.report(progress)
 		next := offset + len(page.Items)
 		if next >= p.Total {
 			return progress, nil

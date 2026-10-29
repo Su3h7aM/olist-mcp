@@ -121,3 +121,47 @@ func TestResumeSkipsRecordsAlreadyMirrored(t *testing.T) {
 		t.Fatalf("a plain pass fetched %v, want both again", details)
 	}
 }
+
+// TestProgressIsReported: the dashboard and log show how far a pass has got,
+// including the list total as soon as the first page is known.
+func TestProgressIsReported(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/produtos":
+			w.Write([]byte(`{"itens":[{"id":1},{"id":2}],"paginacao":{"limit":100,"offset":0,"total":2}}`))
+		case "/produtos/1", "/produtos/2":
+			w.Write([]byte(`{"id":` + r.URL.Path[len("/produtos/"):] + `}`))
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+	api, _ := olist.NewClient(srv.URL, func(context.Context) (string, error) { return "token", nil })
+	ctx := context.Background()
+	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err = db.PutAccount(ctx, "a", "A"); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Put(ctx, store.Record{AccountID: "a", Resource: "produtos", RemoteID: "1", Payload: []byte(`{"id":1}`), ObservedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	var seen []Progress
+	final, err := Products(ctx, api, db, "a", WithResume(), WithProgress(func(p Progress) { seen = append(seen, p) }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if final.Total != 2 || final.Records != 1 || final.Skipped != 1 || final.Pages != 1 {
+		t.Fatalf("final %+v", final)
+	}
+	if len(seen) == 0 || seen[0].Total != 2 && seen[1].Total != 2 {
+		t.Fatalf("total not reported while running: %+v", seen)
+	}
+	last := seen[len(seen)-1]
+	if last != final {
+		t.Fatalf("last report %+v != final %+v", last, final)
+	}
+}

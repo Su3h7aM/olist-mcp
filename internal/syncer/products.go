@@ -22,6 +22,10 @@ type Writer interface {
 type Progress struct {
 	Pages   int
 	Records int
+	// Skipped counts records a resumed backfill already held.
+	Skipped int
+	// Total is the number of matching records Olist reported for the list.
+	Total int
 }
 
 // Products copies product detail records for one account. An interrupted run can
@@ -50,6 +54,7 @@ func Products(ctx context.Context, api Reader, db Writer, account string, opts .
 			return progress, errors.New("invalid product list response")
 		}
 		p := page.Pagination
+		progress.Total = p.Total
 		if p.Offset != offset || p.Limit != limit || p.Total < offset || len(page.Items) > limit || len(page.Items) > p.Total-offset || (len(page.Items) < limit && offset+len(page.Items) < p.Total) {
 			return progress, errors.New("invalid product pagination")
 		}
@@ -65,6 +70,8 @@ func Products(ctx context.Context, api Reader, db Writer, account string, opts .
 				return progress, errors.New("invalid product ID")
 			}
 			if o.stored(ctx, db, account, "produtos", id) {
+				progress.Skipped++
+				o.report(progress)
 				continue
 			}
 			detail, err := api.Get(ctx, fmt.Sprintf("/produtos/%d", id), nil)
@@ -81,8 +88,11 @@ func Products(ctx context.Context, api Reader, db Writer, account string, opts .
 				return progress, err
 			}
 			progress.Records++
+			o.report(progress)
 		}
 		progress.Pages++
+		progress.Total = p.Total
+		o.report(progress)
 		next := offset + len(page.Items)
 		if next >= p.Total {
 			return progress, nil

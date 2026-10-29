@@ -14,8 +14,9 @@ import (
 type Option func(*options)
 
 type options struct {
-	since  time.Time
-	resume bool
+	since    time.Time
+	resume   bool
+	progress func(Progress)
 }
 
 // WithSince limits a pass to records Olist reports as changed at or after t.
@@ -27,6 +28,17 @@ func WithSince(t time.Time) Option { return func(o *options) { o.since = t } }
 // from the earlier attempt, so reading them again only repeats work. It must
 // not be used once a full pass has completed, or edits would never be seen.
 func WithResume() Option { return func(o *options) { o.resume = true } }
+
+// WithProgress reports the running totals after every list page, every record
+// saved and every record skipped. The callback runs on the sync goroutine, so
+// it must be quick and must not block.
+func WithProgress(fn func(Progress)) Option { return func(o *options) { o.progress = fn } }
+
+func (o options) report(p Progress) {
+	if o.progress != nil {
+		o.progress(p)
+	}
+}
 
 func newOptions(opts []Option) options {
 	var o options
