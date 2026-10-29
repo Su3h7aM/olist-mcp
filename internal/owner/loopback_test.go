@@ -183,3 +183,31 @@ func TestPublicOriginIsComparedExactly(t *testing.T) {
 		}
 	}
 }
+
+// TestLoopbackRequestAcceptsTheHostInUse covers a browser on any local name, and
+// proves a rebound public name cannot pass: the Host must also be loopback.
+func TestLoopbackRequestAcceptsTheHostInUse(t *testing.T) {
+	cases := []struct {
+		origin, host string
+		ok           bool
+	}{
+		{"http://localhost:8094", "localhost:8094", true},
+		{"http://127.0.0.1:8094", "127.0.0.1:8094", true},
+		{"http://[::1]:8094", "[::1]:8094", true},
+		{"http://mypc.local:8094", "mypc.local:8094", false},
+		{"http://localhost:8094", "evil.example.com", false},
+		{"http://evil.example.com", "evil.example.com", false},
+		{"http://localhost:8094", "localhost:9999", false},
+		{"https://localhost:8094", "localhost:8094", true},
+		{"http://localhost:8094/path", "localhost:8094", false},
+		{"http://user@localhost:8094", "localhost:8094", false},
+	}
+	for _, tc := range cases {
+		req := httptest.NewRequest(http.MethodPost, "/admin/login", strings.NewReader(""))
+		req.Host = tc.host
+		req.Header.Set("Origin", tc.origin)
+		if got := loopbackRequest(tc.origin, req); got != tc.ok {
+			t.Fatalf("origin %q host %q = %v, want %v", tc.origin, tc.host, got, tc.ok)
+		}
+	}
+}

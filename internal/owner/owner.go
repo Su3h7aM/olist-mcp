@@ -342,12 +342,43 @@ func (m *Manager) checkOrigin(r *http.Request) error {
 		if originMatches(origin, m.origin) {
 			return nil
 		}
+		// A local trial may reach the same server as localhost, 127.0.0.1 or a
+		// LAN name, and the operator should not have to edit public_url for each.
+		// Accept the origin the browser is actually on only when both the Origin
+		// and the Host this request arrived on are loopback names, so a rebound
+		// DNS record pointing a public name here cannot pass this check.
+		if loopbackRequest(origin, r) {
+			return nil
+		}
 		return ErrOrigin
 	}
 	if r.Header.Get("Sec-Fetch-Site") == "same-origin" {
 		return nil
 	}
 	return ErrOrigin
+}
+
+// loopbackRequest reports whether Origin names the very host and port this
+// request was sent to and both ends are loopback, so only a same-machine trial
+// is widened. A public deployment still needs public_url to name the host.
+func loopbackRequest(origin string, r *http.Request) bool {
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
+		(u.Path != "" && u.Path != "/") {
+		return false
+	}
+	if u.Host != r.Host || (u.Scheme != "http" && u.Scheme != "https") {
+		return false
+	}
+	originHost, _, err := net.SplitHostPort(u.Host)
+	if err != nil {
+		originHost = u.Host
+	}
+	requestHost, _, err := net.SplitHostPort(r.Host)
+	if err != nil {
+		requestHost = r.Host
+	}
+	return loopbackHost(originHost) && loopbackHost(requestHost)
 }
 
 // requestCSRF returns the CSRF token from the header or the csrf_token form
