@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -16,10 +17,26 @@ import (
 const BaseURL = "https://api.tiny.com.br/public-api/v3"
 const maxResponse = 8 << 20
 
+// Quota is one response's read-budget report: the parsed X-RateLimit-Limit,
+// X-RateLimit-Remaining and X-RateLimit-Reset headers with when the response
+// arrived. The limit counts requests, not records, and is shared with every
+// other app on the account.
+type Quota struct {
+	// Limit is the account's requests per minute.
+	Limit int
+	// Remaining is the requests left in the current window.
+	Remaining int
+	// ResetSeconds is the seconds until the fixed window resets.
+	ResetSeconds int
+	// At is when the response arrived.
+	At time.Time
+}
+
 type Client struct {
-	base  *url.URL
-	http  *http.Client
-	token func(context.Context) (string, error)
+	base    *url.URL
+	http    *http.Client
+	token   func(context.Context) (string, error)
+	onQuota func(Quota)
 }
 type HTTPError struct {
 	StatusCode int
@@ -41,6 +58,30 @@ func NewClient(base string, token func(context.Context) (string, error)) (*Clien
 		return nil, errors.New("token provider required")
 	}
 	return &Client{base: u, token: token, http: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+}
+
+// OnQuota registers a callback for every response's quota headers, on success
+// and on error alike. Responses missing or misreporting the headers produce
+// no report. It must be set before use; nil (the default) reports nothing.
+func (c *Client) OnQuota(fn func(Quota)) { c.onQuota = fn }
+
+// parseQuota reads the rate-limit headers of one response. Missing,
+// unreadable or out-of-range headers produce no report: a zero remaining or
+// reset is a valid report, a zero or negative limit is not.
+func parseQuota(h http.Header, at time.Time) (Quota, bool) {
+	limit, err := strconv.Atoi(strings.TrimSpace(h.Get("X-RateLimit-Limit")))
+	if err != nil || limit <= 0 {
+		return Quota{}, false
+	}
+	remaining, err := strconv.Atoi(strings.TrimSpace(h.Get("X-RateLimit-Remaining")))
+	if err != nil || remaining < 0 {
+		return Quota{}, false
+	}
+	reset, err := strconv.Atoi(strings.TrimSpace(h.Get("X-RateLimit-Reset")))
+	if err != nil || reset < 0 {
+		return Quota{}, false
+	}
+	return Quota{Limit: limit, Remaining: remaining, ResetSeconds: reset, At: at}, true
 }
 
 // Get retrieves a JSON API response; path must be an absolute API path with no query.
@@ -75,6 +116,11 @@ func (c *Client) Get(ctx context.Context, path string, query url.Values) (json.R
 		return nil, fmt.Errorf("olist request failed: %w", err)
 	}
 	defer resp.Body.Close()
+	if c.onQuota != nil {
+		if q, ok := parseQuota(resp.Header, time.Now()); ok {
+			c.onQuota(q)
+		}
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, &HTTPError{StatusCode: resp.StatusCode, RetryAfter: resp.Header.Get("Retry-After"), RateLimitReset: resp.Header.Get("X-RateLimit-Reset")}
 	}

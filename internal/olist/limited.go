@@ -39,19 +39,42 @@ type LimitedReader struct {
 	onThrottle func(time.Duration)
 }
 
+// throttleBackoff is implemented by limiter denials that carry an
+// agent-facing wait without being HTTP 429s. It lets RetryAfter map a local
+// budget denial the same way as a server one, without either package
+// importing the other.
+type throttleBackoff interface {
+	ThrottleRetryAfter() time.Duration
+}
+
+// rateLimitReporter is implemented by limiters that track Olist 429s in
+// their window budget. The reader notifies it on every 429 so a response
+// without quota headers still spends the window.
+type rateLimitReporter interface {
+	NoteRateLimited(time.Duration)
+}
+
 // OnThrottle registers a callback for background reads that hit Olist's rate
 // limit. It is not called for on-demand readers, which never wait one out.
 func (r *LimitedReader) OnThrottle(fn func(time.Duration)) { r.onThrottle = fn }
 
 // RetryAfter reports how long Olist asked callers to wait after a 429, using the
 // same rules as the background retry. It is how an on-demand caller tells an
-// agent when to try again.
+// agent when to try again. It also maps a local budget denial (which an
+// on-demand reader returns instead of waiting) to the same wait.
 func RetryAfter(err error) (time.Duration, bool) {
 	var he *HTTPError
-	if !errors.As(err, &he) || he.StatusCode != http.StatusTooManyRequests {
-		return 0, false
+	if errors.As(err, &he) && he.StatusCode == http.StatusTooManyRequests {
+		return rateLimitPause(he), true
 	}
-	return rateLimitPause(he), true
+	var te throttleBackoff
+	if errors.As(err, &te) {
+		if d := te.ThrottleRetryAfter(); d > 0 {
+			return d, true
+		}
+		return defaultRateLimitPause, true
+	}
+	return 0, false
 }
 
 func NewLimitedReader(client *Client, limiter ReadLimiter, onDemand bool) (*LimitedReader, error) {
@@ -72,6 +95,14 @@ func (r *LimitedReader) Get(ctx context.Context, path string, query url.Values) 
 		}
 		raw, err := r.client.Get(ctx, path, query)
 		var he *HTTPError
+		// Every 429 spends the shared window, headers or not, so the limiter
+		// blocks background reads until it resets. An on-demand read still
+		// returns at once; the signal only shapes later waits.
+		if errors.As(err, &he) && he.StatusCode == http.StatusTooManyRequests {
+			if reporter, ok := r.limiter.(rateLimitReporter); ok {
+				reporter.NoteRateLimited(rateLimitPause(he))
+			}
+		}
 		// An agent is waiting on an on-demand read, so it is told to retry later
 		// instead of being held for up to two minutes.
 		if err == nil || r.onDemand || !errors.As(err, &he) || he.StatusCode != http.StatusTooManyRequests || attempt >= maxRateLimitRetries {
