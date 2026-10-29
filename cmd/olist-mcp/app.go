@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -27,8 +28,9 @@ import (
 	"github.com/su3h7am/olist-mcp/internal/mcpserver"
 	"github.com/su3h7am/olist-mcp/internal/owner"
 	"github.com/su3h7am/olist-mcp/internal/refreshtokens"
+	"github.com/su3h7am/olist-mcp/internal/replicaingest"
+	"github.com/su3h7am/olist-mcp/internal/replicaread"
 	"github.com/su3h7am/olist-mcp/internal/runtime"
-	"github.com/su3h7am/olist-mcp/internal/store"
 	"github.com/su3h7am/olist-mcp/internal/syncstate"
 )
 
@@ -51,6 +53,8 @@ type app struct {
 	// periodic status line read it.
 	events  *syncstate.Registry
 	gateway *gateway.Gateway
+	// local reads the relational replica for the owner pages and agent reads.
+	local *replicaread.Reader
 }
 
 // newApp builds every dependency, then the routing. It performs no network I/O
@@ -132,6 +136,10 @@ func newAppWith(ctx context.Context, cfg *config.Config, tune func(*runtime.Opti
 		return fail(err)
 	}
 	a.events = a.runtime.Events()
+	a.local, err = replicaread.New(a.runtime.Replica())
+	if err != nil {
+		return fail(err)
+	}
 	// Agent reads go through the gateway: mirror first, then Olist on the
 	// on-demand budget, saved to the mirror after the answer is sent.
 	readers := map[string]gateway.Reader{}
@@ -142,7 +150,7 @@ func newAppWith(ctx context.Context, cfg *config.Config, tune func(*runtime.Opti
 		}
 		readers[id] = reader
 	}
-	a.gateway, err = gateway.New(gateway.Config{Mirror: a.runtime.Mirror(), Readers: readers, Events: a.events})
+	a.gateway, err = gateway.New(gateway.Config{Local: a.local, Saver: replicaSaver{database: a.runtime.Replica()}, Readers: readers, Events: a.events})
 	if err != nil {
 		return fail(err)
 	}
@@ -180,7 +188,7 @@ func newAppWith(ctx context.Context, cfg *config.Config, tune func(*runtime.Opti
 		}
 		return info, nil
 	}
-	mcpHandler, metadataHandler, err := mcpserver.ProtectedGateway(cfg.PublicURL, verifier, a.runtime.Mirror(), a.gateway)
+	mcpHandler, metadataHandler, err := mcpserver.ProtectedGateway(cfg.PublicURL, verifier, a.local, a.gateway)
 	if err != nil {
 		return fail(err)
 	}
@@ -339,18 +347,27 @@ func (a *app) accountPages(ctx context.Context) ([]adminpage.Account, error) {
 	return out, nil
 }
 
-func (a *app) coverage(ctx context.Context, account string) []store.Coverage {
-	var out []store.Coverage
-	for _, resource := range []string{"produtos", "contatos", "pedidos"} {
-		c, err := a.runtime.Mirror().GetCoverage(ctx, account, resource)
-		if errors.Is(err, store.ErrNoCoverage) {
-			out = append(out, store.Coverage{AccountID: account, Resource: resource, Status: store.StatusPending})
-			continue
-		}
+// replicaSaver writes records that agent reads fetched from Olist into the
+// relational replica, so the next read of the same record is local.
+type replicaSaver struct {
+	database *sql.DB
+}
+
+// Save stores one record fetched on demand. It is the gateway's Saver.
+func (saver replicaSaver) Save(ctx context.Context, account, resource, remoteID string, payload json.RawMessage, now time.Time) error {
+	return replicaingest.SaveOnDemand(ctx, saver.database, account, resource, remoteID, payload, now)
+}
+
+// coverage reports the replica coverage of each public resource for one account.
+func (a *app) coverage(ctx context.Context, account string) []adminpage.Coverage {
+	var out []adminpage.Coverage
+	for _, resource := range []string{"products", "customers", "orders"} {
+		c, err := a.local.Coverage(ctx, account, resource)
 		if err != nil {
+			logf("coverage %s %s: %s", account, resource, oneLine(err))
 			continue
 		}
-		out = append(out, c)
+		out = append(out, adminpage.Coverage{Resource: resource, Coverage: c})
 	}
 	return out
 }

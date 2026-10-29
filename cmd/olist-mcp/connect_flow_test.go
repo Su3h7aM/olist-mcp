@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/su3h7am/olist-mcp/internal/runtime"
-	"github.com/su3h7am/olist-mcp/internal/store"
 )
 
 // fakeOlist stands in for the two Olist services the daemon talks to: the token
@@ -96,8 +95,9 @@ func TestConnectAccountEndToEnd(t *testing.T) {
 	t.Cleanup(stopSync)
 	d.app.StartSync(syncCtx)
 	waitFor(t, "the first sync cycle to fail", func() bool {
-		cov, err := d.app.runtime.Mirror().GetCoverage(context.Background(), "acc-a", "produtos")
-		return err == nil && cov.Status == store.StatusError
+		var failed int
+		err := d.app.runtime.Replica().QueryRowContext(context.Background(), "SELECT COUNT(*) FROM sync_progress WHERE account_id = ? AND state = 'error'", "acc-a").Scan(&failed)
+		return err == nil && failed > 0
 	})
 
 	// The failure must be one an operator can act on, not a database error.
@@ -187,10 +187,12 @@ func TestConnectAccountEndToEnd(t *testing.T) {
 
 	// Connecting wakes the sleeping loop: nobody calls sync here, yet the account
 	// is mirrored. Without the wake-up this would wait a day.
-	waitFor(t, "the sync to run after the account was connected", func() bool {
-		for _, resource := range []string{"produtos", "contatos", "pedidos"} {
-			cov, err := d.app.runtime.Mirror().GetCoverage(context.Background(), "acc-a", resource)
-			if err != nil || cov.Status != store.StatusComplete {
+	// A full cycle walks every endpoint at the paced rate, so it takes longer than
+	// the default wait; the wait is bounded, not open-ended.
+	waitForWithin(t, "the sync to run after the account was connected", 3*time.Minute, func() bool {
+		for _, resource := range []string{"products", "customers", "orders"} {
+			cov, err := d.app.local.Coverage(context.Background(), "acc-a", resource)
+			if err != nil || !cov.Complete {
 				return false
 			}
 		}
@@ -207,9 +209,9 @@ func TestConnectAccountEndToEnd(t *testing.T) {
 			t.Fatalf("API call authenticated with %q", h)
 		}
 	}
-	for _, resource := range []string{"produtos", "contatos", "pedidos"} {
-		cov, err := d.app.runtime.Mirror().GetCoverage(context.Background(), "acc-a", resource)
-		if err != nil || cov.Status != store.StatusComplete {
+	for _, resource := range []string{"products", "customers", "orders"} {
+		cov, err := d.app.local.Coverage(context.Background(), "acc-a", resource)
+		if err != nil || !cov.Complete {
 			t.Fatalf("coverage for %s = %+v, %v", resource, cov, err)
 		}
 	}
@@ -233,7 +235,13 @@ func TestConnectAccountEndToEnd(t *testing.T) {
 // its own goroutine, so a test has to wait for its effect, never assume it.
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	waitForWithin(t, what, 10*time.Second, cond)
+}
+
+// waitForWithin is waitFor with an explicit bound.
+func waitForWithin(t *testing.T, what string, bound time.Duration, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(bound)
 	for time.Now().Before(deadline) {
 		if cond() {
 			return
