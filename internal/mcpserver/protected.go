@@ -31,8 +31,12 @@ func ProtectedMirror(publicURL string, verifier auth.TokenVerifier, mirror Mirro
 
 func protectedHandler(publicURL string, verifier auth.TokenVerifier, handler http.Handler) (http.Handler, http.Handler, error) {
 	u, err := url.Parse(publicURL)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") || verifier == nil {
-		return nil, nil, errors.New("HTTPS public origin and token verifier required")
+	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") || verifier == nil {
+		return nil, nil, errors.New("public origin and token verifier required")
+	}
+	// A public host must be https; a loopback origin may be http for a local trial.
+	if u.Scheme != "https" && !(u.Scheme == "http" && isLoopbackHost(u.Hostname())) {
+		return nil, nil, errors.New("public origin must be https, or http on a loopback host")
 	}
 	origin := strings.TrimRight(u.String(), "/")
 	resource := origin + "/mcp"
