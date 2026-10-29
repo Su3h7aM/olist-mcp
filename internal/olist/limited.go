@@ -34,6 +34,24 @@ type LimitedReader struct {
 	limiter  ReadLimiter
 	onDemand bool
 	sleep    func(context.Context, time.Duration) error
+	// onThrottle, when set, is told how long a background read is about to wait
+	// out a 429.
+	onThrottle func(time.Duration)
+}
+
+// OnThrottle registers a callback for background reads that hit Olist's rate
+// limit. It is not called for on-demand readers, which never wait one out.
+func (r *LimitedReader) OnThrottle(fn func(time.Duration)) { r.onThrottle = fn }
+
+// RetryAfter reports how long Olist asked callers to wait after a 429, using the
+// same rules as the background retry. It is how an on-demand caller tells an
+// agent when to try again.
+func RetryAfter(err error) (time.Duration, bool) {
+	var he *HTTPError
+	if !errors.As(err, &he) || he.StatusCode != http.StatusTooManyRequests {
+		return 0, false
+	}
+	return rateLimitPause(he), true
 }
 
 func NewLimitedReader(client *Client, limiter ReadLimiter, onDemand bool) (*LimitedReader, error) {
@@ -54,10 +72,16 @@ func (r *LimitedReader) Get(ctx context.Context, path string, query url.Values) 
 		}
 		raw, err := r.client.Get(ctx, path, query)
 		var he *HTTPError
-		if err == nil || !errors.As(err, &he) || he.StatusCode != http.StatusTooManyRequests || attempt >= maxRateLimitRetries {
+		// An agent is waiting on an on-demand read, so it is told to retry later
+		// instead of being held for up to two minutes.
+		if err == nil || r.onDemand || !errors.As(err, &he) || he.StatusCode != http.StatusTooManyRequests || attempt >= maxRateLimitRetries {
 			return raw, err
 		}
-		if err := r.sleep(ctx, rateLimitPause(he)); err != nil {
+		pause := rateLimitPause(he)
+		if r.onThrottle != nil {
+			r.onThrottle(pause)
+		}
+		if err := r.sleep(ctx, pause); err != nil {
 			return nil, err
 		}
 	}

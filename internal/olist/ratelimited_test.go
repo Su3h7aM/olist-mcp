@@ -108,3 +108,50 @@ func TestRateLimitPause(t *testing.T) {
 		}
 	}
 }
+
+// TestOnDemandReaderNeverSleepsOutARateLimit: an agent is waiting, so a 429 is
+// returned at once with the wait Olist asked for.
+func TestOnDemandReaderNeverSleepsOutARateLimit(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("X-RateLimit-Reset", "17")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer srv.Close()
+	client, _ := NewClient(srv.URL, func(context.Context) (string, error) { return "token", nil })
+	reader, _ := NewLimitedReader(client, &countingLimiter{}, true)
+	reader.sleep = func(context.Context, time.Duration) error { t.Error("an on-demand read slept"); return nil }
+	_, err := reader.Get(context.Background(), "/pedidos", nil)
+	if calls.Load() != 1 {
+		t.Fatalf("calls = %d, want 1", calls.Load())
+	}
+	wait, ok := RetryAfter(err)
+	if !ok || wait != 17*time.Second {
+		t.Fatalf("RetryAfter = %v, %v", wait, ok)
+	}
+	if _, ok := RetryAfter(errors.New("boom")); ok {
+		t.Fatal("a non-429 error reported a retry time")
+	}
+}
+
+// TestThrottleHookSeesBackgroundWaits feeds the dashboard and the log.
+func TestThrottleHookSeesBackgroundWaits(t *testing.T) {
+	var calls atomic.Int32
+	reader, _, _ := newThrottledReader(t, func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			w.Header().Set("Retry-After", "4")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		w.Write([]byte(`{}`))
+	})
+	var waits []time.Duration
+	reader.OnThrottle(func(d time.Duration) { waits = append(waits, d) })
+	if _, err := reader.Get(context.Background(), "/produtos", nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(waits) != 1 || waits[0] != 4*time.Second {
+		t.Fatalf("waits = %v", waits)
+	}
+}
