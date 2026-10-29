@@ -1,0 +1,308 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/auth"
+	"github.com/su3h7am/olist-mcp/internal/adminpage"
+	"github.com/su3h7am/olist-mcp/internal/authrequests"
+	"github.com/su3h7am/olist-mcp/internal/clientregistration"
+	"github.com/su3h7am/olist-mcp/internal/clientregistry"
+	"github.com/su3h7am/olist-mcp/internal/config"
+	"github.com/su3h7am/olist-mcp/internal/grants"
+	"github.com/su3h7am/olist-mcp/internal/mcpauth"
+	"github.com/su3h7am/olist-mcp/internal/mcpserver"
+	"github.com/su3h7am/olist-mcp/internal/owner"
+	"github.com/su3h7am/olist-mcp/internal/refreshtokens"
+	"github.com/su3h7am/olist-mcp/internal/runtime"
+	"github.com/su3h7am/olist-mcp/internal/scheduler"
+	"github.com/su3h7am/olist-mcp/internal/store"
+)
+
+// tokenKeyBytes is the AES/XChaCha key size the token store requires.
+const tokenKeyBytes = 32
+
+// app owns every long-lived dependency of the daemon and the HTTP routing.
+type app struct {
+	cfg      *config.Config
+	runtime  *runtime.Runtime
+	owner    *owner.Manager
+	sessions *owner.Sessions
+	control  *sql.DB
+	mux      *http.ServeMux
+	workers  sync.WaitGroup
+}
+
+// newApp builds every dependency, then the routing. It performs no network I/O
+// beyond opening databases, so a configuration error surfaces before listening.
+func newApp(ctx context.Context, cfg *config.Config) (*app, error) {
+	key, err := readTokenKey(cfg.TokenKeyFile)
+	if err != nil {
+		return nil, err
+	}
+	ownerManager, err := owner.New(owner.Config{
+		PasswordHash: cfg.OwnerPasswordHash,
+		PublicOrigin: cfg.PublicURL,
+	})
+	if err != nil {
+		return nil, err
+	}
+	a := &app{cfg: cfg, owner: ownerManager, mux: http.NewServeMux()}
+
+	// The control database holds OAuth clients, requests, grants, refresh tokens
+	// and owner sessions. Olist credentials live in their own file, opened by the
+	// runtime, so no SQL tool can reach either.
+	control, err := sql.Open("sqlite", dataPath(cfg, "oauth.db"))
+	if err != nil {
+		return nil, fmt.Errorf("open control database: %w", err)
+	}
+	control.SetMaxOpenConns(1)
+	for _, pragma := range []string{"PRAGMA foreign_keys=ON", "PRAGMA journal_mode=WAL"} {
+		if _, err = control.ExecContext(ctx, pragma); err != nil {
+			control.Close()
+			return nil, fmt.Errorf("configure control database: %w", err)
+		}
+	}
+	a.control = control
+
+	fail := func(e error) (*app, error) {
+		a.Close()
+		return nil, e
+	}
+
+	a.sessions, err = owner.OpenSessions(ctx, control)
+	if err != nil {
+		return fail(fmt.Errorf("owner sessions: %w", err))
+	}
+	requests, err := authrequests.Open(ctx, control)
+	if err != nil {
+		return fail(fmt.Errorf("authorization requests: %w", err))
+	}
+	refreshes, err := refreshtokens.Open(ctx, control)
+	if err != nil {
+		return fail(fmt.Errorf("refresh tokens: %w", err))
+	}
+	registry, err := clientregistry.Open(ctx, dataPath(cfg, "clients.db"))
+	if err != nil {
+		return fail(fmt.Errorf("client registry: %w", err))
+	}
+	storedGrants, err := grants.Open(ctx, control, strings.TrimRight(cfg.PublicURL, "/")+"/mcp")
+	if err != nil {
+		return fail(fmt.Errorf("access grants: %w", err))
+	}
+
+	a.runtime, err = runtime.New(ctx, runtime.Options{
+		Config:    cfg,
+		OwnerAuth: ownerManager.Owner,
+		TokenKey:  key,
+	})
+	if err != nil {
+		return fail(err)
+	}
+
+	authServer, err := mcpauth.New(mcpauth.Config{
+		PublicURL: cfg.PublicURL,
+		Clients:   registry,
+		Requests:  requests,
+		Grants:    storedGrants,
+		Refresh:   refreshes,
+		Accounts:  a.runtime.Accounts,
+	})
+	if err != nil {
+		return fail(err)
+	}
+	registration, err := clientregistration.New(clientregistration.Config{Registry: registry})
+	if err != nil {
+		return fail(err)
+	}
+
+	// The verifier is wrapped so a failing lookup can never surface as anything
+	// but an invalid token, which keeps the response free of store details.
+	verifier := func(ctx context.Context, token string, r *http.Request) (*auth.TokenInfo, error) {
+		info, err := storedGrants.Verify(ctx, token, r)
+		if err != nil {
+			return nil, auth.ErrInvalidToken
+		}
+		return info, nil
+	}
+	mcpHandler, metadataHandler, err := mcpserver.ProtectedMirror(cfg.PublicURL, verifier, a.runtime.Mirror())
+	if err != nil {
+		return fail(err)
+	}
+
+	accounts, err := adminpage.New(adminpage.Config{
+		Owner:   ownerManager,
+		Connect: a.runtime.Admin(),
+		Accounts: func(ctx context.Context) ([]adminpage.Account, error) {
+			return a.accountPages(ctx)
+		},
+	})
+	if err != nil {
+		return fail(err)
+	}
+	consent, err := adminpage.NewConsent(adminpage.ConsentConfig{
+		Owner:    ownerManager,
+		Approver: consentAdapter{store: requests, client: registry},
+		Accounts: func(ctx context.Context) ([]adminpage.Account, error) {
+			return a.accountPages(ctx)
+		},
+	})
+	if err != nil {
+		return fail(err)
+	}
+
+	mux := a.mux
+	authServer.Register(mux, ownerManager.Owner)
+	mux.Handle("/oauth/register", registration)
+	mux.Handle("/mcp", mcpHandler)
+	mux.Handle("/.well-known/oauth-protected-resource/mcp/", metadataHandler)
+	mux.Handle("/admin/consent", consent)
+	mux.Handle("/admin/", accounts)
+	mux.Handle("/admin", accounts)
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	})
+	return a, nil
+}
+
+// Handler returns the top-level handler with the access log and, when
+// configured, forwarded-header trust applied.
+func (a *app) Handler() http.Handler {
+	var h http.Handler = a.mux
+	if a.cfg.TrustProxyHeaders {
+		h = trustForwarded(h, a.cfg.TrustedProxyCIDR)
+	}
+	return securityHeaders(h)
+}
+
+// StartSync runs one tracked job loop per account. Each loop is independent, so
+// one account's failures or rate limits never delay another's.
+func (a *app) StartSync(ctx context.Context) {
+	interval := time.Duration(a.cfg.SyncIntervalMinutes) * time.Minute
+	for _, id := range a.runtime.Accounts() {
+		jobs, err := a.runtime.Jobs(id)
+		if err != nil {
+			logf("sync disabled for account %s: %v", id, err)
+			continue
+		}
+		a.workers.Add(1)
+		go func(account string, jobs []scheduler.Job) {
+			defer a.workers.Done()
+			report := func(res scheduler.Result) {
+				if res.Err != nil {
+					logf("sync %s/%s failed after %s: %v", account, res.Name, res.FinishedAt.Sub(res.StartedAt).Round(time.Second), res.Err)
+				}
+			}
+			if err := scheduler.Run(ctx, interval, jobs, report); err != nil && !errors.Is(err, context.Canceled) {
+				logf("sync loop for %s stopped: %v", account, err)
+			}
+		}(id, jobs)
+	}
+}
+
+// Close stops the sync workers and releases every database.
+func (a *app) Close() {
+	a.workers.Wait()
+	if a.runtime != nil {
+		if err := a.runtime.Close(); err != nil {
+			logf("closing runtime: %v", err)
+		}
+	}
+	if a.control != nil {
+		if err := a.control.Close(); err != nil {
+			logf("closing control database: %v", err)
+		}
+	}
+}
+
+// accountPages reads the configured accounts and their coverage for the admin
+// pages. Coverage is per account and resource, so a partly mirrored account is
+// visible as partly mirrored.
+func (a *app) accountPages(ctx context.Context) ([]adminpage.Account, error) {
+	ids := a.runtime.Accounts()
+	out := make([]adminpage.Account, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, adminpage.Account{ID: id, DisplayName: displayName(a.cfg, id), Coverage: a.coverage(ctx, id)})
+	}
+	return out, nil
+}
+
+func (a *app) coverage(ctx context.Context, account string) []store.Coverage {
+	var out []store.Coverage
+	for _, resource := range []string{"produtos", "contatos", "pedidos"} {
+		c, err := a.runtime.Mirror().GetCoverage(ctx, account, resource)
+		if errors.Is(err, store.ErrNoCoverage) {
+			out = append(out, store.Coverage{AccountID: account, Resource: resource, Status: store.StatusPending})
+			continue
+		}
+		if err != nil {
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+func displayName(cfg *config.Config, id string) string {
+	for _, acc := range cfg.Accounts {
+		if acc.ID == id {
+			return acc.DisplayName
+		}
+	}
+	return id
+}
+
+// readTokenKey loads the 32-byte token encryption key from disk. Accepts either
+// raw bytes or base64 text, so a key file can be produced by hand or by
+// -generate-token-key.
+func readTokenKey(path string) ([]byte, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, errors.New("cannot read token_key_file")
+	}
+	trimmed := strings.TrimSpace(string(raw))
+	if decoded, err := base64.StdEncoding.DecodeString(trimmed); err == nil && len(decoded) == tokenKeyBytes {
+		return decoded, nil
+	}
+	if len(trimmed) == tokenKeyBytes {
+		return []byte(trimmed), nil
+	}
+	return nil, errors.New("token_key_file must hold 32 raw bytes or their base64 encoding")
+}
+
+// newTokenKey returns a random key and its base64 form.
+func newTokenKey() ([]byte, string, error) {
+	key := make([]byte, tokenKeyBytes)
+	if _, err := rand.Read(key); err != nil {
+		return nil, "", err
+	}
+	return key, base64.StdEncoding.EncodeToString(key), nil
+}
+
+// securityHeaders sets the headers every response carries. HSTS is included even
+// though the daemon speaks plain HTTP behind a TLS-terminating proxy: browsers
+// only honour it over TLS, so it is inert when it does not apply.
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		next.ServeHTTP(w, r)
+	})
+}
+
+// logf writes one line without ever including a request body, token or secret.
+func logf(format string, args ...any) {
+	fmt.Fprintf(os.Stderr, format+"\n", args...)
+}
