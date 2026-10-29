@@ -31,13 +31,21 @@ type ListOutput struct {
 	Items    []Item `json:"items"`
 }
 
-// NewWithMirror registers scoped reads. The verified token must carry the
-// server-side grant as Extra["accounts"] of type []string, not user input.
+// NewWithMirror registers the scoped read tools. The verified token must carry
+// the server-side grant as Extra["accounts"] of type []string; tool arguments
+// never widen it.
 func NewWithMirror(db Mirror) (*mcp.Server, error) {
 	if db == nil {
 		return nil, errors.New("mirror required")
 	}
+	readOnly, ok := db.(ReadStore)
+	if !ok {
+		return nil, errors.New("mirror must support single-record and coverage reads")
+	}
 	s := New()
+	if err := addAccountTools(s, readOnly); err != nil {
+		return nil, err
+	}
 	mcp.AddTool(s, &mcp.Tool{Name: "list_records", Description: "List locally mirrored records for a granted account."}, func(ctx context.Context, req *mcp.CallToolRequest, in ListInput) (*mcp.CallToolResult, ListOutput, error) {
 		out := ListOutput{}
 		if req.Extra == nil || req.Extra.TokenInfo == nil {
