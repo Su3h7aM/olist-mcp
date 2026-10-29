@@ -29,7 +29,7 @@ type DiagnosticsOutput struct {
 	Version    string `json:"version" jsonschema:"prototype version"`
 	Status     string `json:"status" jsonschema:"always ok while the process serves requests"`
 	Prototype  bool   `json:"prototype" jsonschema:"true: this build is not safe for production"`
-	ServerTime string `json:"server_time" jsonschema:"current UTC time, RFC3339"`
+	ServerTime string `json:"server_time" jsonschema:"current time in America/Sao_Paulo, RFC3339"`
 }
 
 // New returns an MCP server with the diagnostic tool registered.
@@ -37,10 +37,13 @@ func New() *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: serverName, Version: serverVersion}, nil)
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        diagnosticTool,
-		Description: "Returns non-confidential server metadata. Prototype only; no account data.",
+		Description: "Returns non-confidential server metadata. Prototype only; no account data. Example: {}.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, OpenWorldHint: boolPtr(false)},
 	}, diagnostics)
 	return s
 }
+
+func boolPtr(b bool) *bool { return &b }
 
 func diagnostics(_ context.Context, _ *mcp.CallToolRequest, _ DiagnosticsInput) (*mcp.CallToolResult, DiagnosticsOutput, error) {
 	return nil, DiagnosticsOutput{
@@ -48,7 +51,7 @@ func diagnostics(_ context.Context, _ *mcp.CallToolRequest, _ DiagnosticsInput) 
 		Version:    serverVersion,
 		Status:     "ok",
 		Prototype:  true,
-		ServerTime: time.Now().UTC().Format(time.RFC3339),
+		ServerTime: formatBrasilia(time.Now()),
 	}, nil
 }
 
