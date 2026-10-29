@@ -38,8 +38,9 @@ func validConfig() Config {
 		TokenKeyFile:        "/run/secrets/token-key",
 		SyncIntervalMinutes: 15,
 		Accounts: []Account{
-			{ID: "primary", DisplayName: "Primary", ClientID: "cid-1", ClientSecretFile: "/run/secrets/primary", ReadsPerMinute: 140},
-			{ID: "retail_2", DisplayName: "Retail 2", ClientID: "cid-2", ClientSecretFile: "/run/secrets/retail_2", ReadsPerMinute: 30},
+			{ID: "primary", DisplayName: "Primary", ClientID: "cid-1", ClientSecretFile: "/run/secrets/primary", ReadsPerMinute: 140, RateLimitPercentDay: 45, RateLimitPercentNight: 85},
+			// retail_2 omits the rate fields to exercise the documented defaults.
+			{ID: "retail_2", DisplayName: "Retail 2", ClientID: "cid-2", ClientSecretFile: "/run/secrets/retail_2"},
 		},
 	}
 }
@@ -64,8 +65,57 @@ func TestParseValidMultiAccount(t *testing.T) {
 	if len(cfg.Accounts) != 2 {
 		t.Fatalf("accounts = %d, want 2", len(cfg.Accounts))
 	}
-	if got := cfg.Accounts[1]; got.ID != "retail_2" || got.ReadsPerMinute != 30 || got.ClientSecretFile != "/run/secrets/retail_2" {
+	if got := cfg.Accounts[0]; got.ReadsPerMinute != 140 || got.RateLimitPercentDay != 45 || got.RateLimitPercentNight != 85 {
+		t.Fatalf("first account = %+v, want reads 140, day 45 and night 85", got)
+	}
+	// Omitted rate fields default: 60 reads per minute, day 50, night 80.
+	if got := cfg.Accounts[1]; got.ID != "retail_2" || got.ReadsPerMinute != 60 || got.RateLimitPercentDay != 50 || got.RateLimitPercentNight != 80 || got.ClientSecretFile != "/run/secrets/retail_2" {
 		t.Fatalf("second account = %+v", got)
+	}
+}
+
+func TestParseAppliesRateDefaults(t *testing.T) {
+	c := validConfig()
+	c.Accounts[0].ReadsPerMinute = 0
+	c.Accounts[0].RateLimitPercentDay = 0
+	c.Accounts[0].RateLimitPercentNight = 0
+	cfg, err := Parse(toJSON(t, c))
+	if err != nil {
+		t.Fatalf("Parse with omitted rate fields: %v", err)
+	}
+	if got := cfg.Accounts[0]; got.ReadsPerMinute != 60 || got.RateLimitPercentDay != 50 || got.RateLimitPercentNight != 80 {
+		t.Fatalf("first account = %+v, want defaults 60, 50 and 80", got)
+	}
+}
+
+func TestParseAcceptsRateLimitPercentRange(t *testing.T) {
+	for _, percent := range []int{10, 50, 60} {
+		c := validConfig()
+		c.Accounts[0].RateLimitPercentDay = percent
+		if _, err := Parse(toJSON(t, c)); err != nil {
+			t.Errorf("Parse with rate_limit_percent_day %d: %v", percent, err)
+		}
+	}
+	for _, percent := range []int{10, 80, 90} {
+		c := validConfig()
+		c.Accounts[0].RateLimitPercentNight = percent
+		if _, err := Parse(toJSON(t, c)); err != nil {
+			t.Errorf("Parse with rate_limit_percent_night %d: %v", percent, err)
+		}
+	}
+}
+
+func TestParseIgnoresLegacyRateLimitPercent(t *testing.T) {
+	// The old single share is deprecated and has no effect, but old files
+	// still load: the schedule below replaced it.
+	c := validConfig()
+	c.Accounts[0].RateLimitPercent = 5
+	cfg, err := Parse(toJSON(t, c))
+	if err != nil {
+		t.Fatalf("Parse with legacy rate_limit_percent: %v", err)
+	}
+	if got := cfg.Accounts[0]; got.RateLimitPercentDay != 45 || got.RateLimitPercentNight != 85 {
+		t.Fatalf("schedule = %+v, want day 45 and night 85 untouched by the legacy share", got)
 	}
 }
 
@@ -111,8 +161,11 @@ func TestValidationErrors(t *testing.T) {
 		{"missing client_id", func(c *Config) { c.Accounts[0].ClientID = "" }, "client_id: required"},
 		{"missing client_secret_file", func(c *Config) { c.Accounts[0].ClientSecretFile = "" }, "client_secret_file: required"},
 		{"relative client_secret_file", func(c *Config) { c.Accounts[0].ClientSecretFile = "secrets/primary" }, "must be an absolute path"},
-		{"zero reads_per_minute", func(c *Config) { c.Accounts[0].ReadsPerMinute = 0 }, "reads_per_minute: must be positive"},
 		{"negative reads_per_minute", func(c *Config) { c.Accounts[0].ReadsPerMinute = -5 }, "reads_per_minute: must be positive"},
+		{"rate_limit_percent_day too small", func(c *Config) { c.Accounts[0].RateLimitPercentDay = 9 }, "rate_limit_percent_day: must be between 10 and 60"},
+		{"rate_limit_percent_day too large", func(c *Config) { c.Accounts[0].RateLimitPercentDay = 61 }, "rate_limit_percent_day: must be between 10 and 60"},
+		{"rate_limit_percent_night too small", func(c *Config) { c.Accounts[0].RateLimitPercentNight = 9 }, "rate_limit_percent_night: must be between 10 and 90"},
+		{"rate_limit_percent_night too large", func(c *Config) { c.Accounts[0].RateLimitPercentNight = 91 }, "rate_limit_percent_night: must be between 10 and 90"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -135,10 +188,25 @@ func TestValidationReportsAllProblemsTogether(t *testing.T) {
 	if err == nil {
 		t.Fatal("empty config accepted")
 	}
-	for _, want := range []string{"listen", "public_url", "data_dir", "id: required", "client_secret_file", "reads_per_minute"} {
+	// reads_per_minute and rate_limit_percent are optional (zero means the
+	// documented default), so a bare account reports no rate error.
+	for _, want := range []string{"listen", "public_url", "data_dir", "id: required", "client_secret_file"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("combined error missing %q: %v", want, err)
 		}
+	}
+	if strings.Contains(err.Error(), "reads_per_minute") || strings.Contains(err.Error(), "rate_limit_percent") {
+		t.Fatalf("bare account reported a rate error: %v", err)
+	}
+}
+
+func TestValidateAcceptsOmittedRateFields(t *testing.T) {
+	c := validConfig()
+	c.Accounts[0].ReadsPerMinute = 0
+	c.Accounts[0].RateLimitPercentDay = 0
+	c.Accounts[0].RateLimitPercentNight = 0
+	if err := c.Validate(); err != nil {
+		t.Fatalf("Validate with omitted rate fields: %v", err)
 	}
 }
 
@@ -190,7 +258,7 @@ func TestLoadReadsFileWithoutReadingSecrets(t *testing.T) {
 
 	// Errors must not echo secret contents.
 	c.Accounts[0].ClientSecretFile = secret
-	c.Accounts[0].ReadsPerMinute = 0
+	c.Accounts[0].ReadsPerMinute = -1
 	_, err = Load(writeTemp(t, c))
 	if err == nil {
 		t.Fatal("invalid config accepted")

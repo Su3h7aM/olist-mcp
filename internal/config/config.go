@@ -57,7 +57,35 @@ type Account struct {
 	ClientID         string `json:"client_id"`
 	ClientSecretFile string `json:"client_secret_file"`
 	ReadsPerMinute   int    `json:"reads_per_minute"`
+	// RateLimitPercent is the daemon's share of the advertised per-minute
+	// limit. It is deprecated and ignored: the day/night schedule below
+	// replaced the single share. It is still parsed so old configuration
+	// files load, but it has no effect. ReadsPerMinute is optional: it is
+	// only the fallback budget used before Olist's first quota report, and
+	// defaults to defaultReadsPerMinute.
+	RateLimitPercent int `json:"rate_limit_percent"`
+	// RateLimitPercentDay is the daemon's background share of the advertised
+	// per-minute limit from 06:00 to 18:00 in America/Sao_Paulo. It is
+	// optional and defaults to defaultRateLimitPercentDay, and must be
+	// between 10 and 60 when set. Agent-driven reads may use the fixed day
+	// ceiling of 60 percent.
+	RateLimitPercentDay int `json:"rate_limit_percent_day"`
+	// RateLimitPercentNight is the daemon's background share of the
+	// advertised per-minute limit from 18:00 to 06:00 in
+	// America/Sao_Paulo. It is optional and defaults to
+	// defaultRateLimitPercentNight, and must be between 10 and 90 when set.
+	// Agent-driven reads may use the fixed night ceiling of 90 percent.
+	RateLimitPercentNight int `json:"rate_limit_percent_night"`
 }
+
+const (
+	// defaultReadsPerMinute applies when reads_per_minute is omitted.
+	defaultReadsPerMinute = 60
+	// defaultRateLimitPercentDay applies when rate_limit_percent_day is omitted.
+	defaultRateLimitPercentDay = 50
+	// defaultRateLimitPercentNight applies when rate_limit_percent_night is omitted.
+	defaultRateLimitPercentNight = 80
+)
 
 var accountIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
@@ -84,6 +112,17 @@ func Parse(data []byte) (*Config, error) {
 	var trailing any
 	if err := dec.Decode(&trailing); err != io.EOF {
 		return nil, errors.New("parse config: unexpected data after the JSON object")
+	}
+	for i := range cfg.Accounts {
+		if cfg.Accounts[i].ReadsPerMinute == 0 {
+			cfg.Accounts[i].ReadsPerMinute = defaultReadsPerMinute
+		}
+		if cfg.Accounts[i].RateLimitPercentDay == 0 {
+			cfg.Accounts[i].RateLimitPercentDay = defaultRateLimitPercentDay
+		}
+		if cfg.Accounts[i].RateLimitPercentNight == 0 {
+			cfg.Accounts[i].RateLimitPercentNight = defaultRateLimitPercentNight
+		}
 	}
 	if err := cfg.Validate(); err != nil {
 		return nil, err
@@ -211,8 +250,17 @@ func validateAccount(label string, a *Account) []error {
 	} else if !filepath.IsAbs(a.ClientSecretFile) {
 		errs = append(errs, fmt.Errorf("%s: client_secret_file: must be an absolute path", label))
 	}
-	if a.ReadsPerMinute <= 0 {
+	// ReadsPerMinute is optional: zero means the default. A negative budget
+	// is never valid.
+	if a.ReadsPerMinute < 0 {
 		errs = append(errs, fmt.Errorf("%s: reads_per_minute: must be positive", label))
+	}
+	// rate_limit_percent is deprecated and ignored, so any value parses.
+	if a.RateLimitPercentDay != 0 && (a.RateLimitPercentDay < 10 || a.RateLimitPercentDay > 60) {
+		errs = append(errs, fmt.Errorf("%s: rate_limit_percent_day: must be between 10 and 60", label))
+	}
+	if a.RateLimitPercentNight != 0 && (a.RateLimitPercentNight < 10 || a.RateLimitPercentNight > 90) {
+		errs = append(errs, fmt.Errorf("%s: rate_limit_percent_night: must be between 10 and 90", label))
 	}
 	return errs
 }

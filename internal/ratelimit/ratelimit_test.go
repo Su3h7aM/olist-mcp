@@ -9,15 +9,32 @@ import (
 )
 
 // fakeClock moves time forward only when Wait sleeps, so tests never
-// wait for a real minute.
+// wait out a real window. Its times are UTC; the limiter reads the period
+// from America/Sao_Paulo, which is UTC-3 on the dates below.
 type fakeClock struct {
 	mu    sync.Mutex
 	t     time.Time
 	waits []time.Duration
 }
 
+// newFakeClock starts at 12:00 UTC, 09:00 in Sao Paulo: the day period.
 func newFakeClock() *fakeClock {
-	return &fakeClock{t: time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC)}
+	return newFakeClockAt(time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC))
+}
+
+func newFakeClockAt(t time.Time) *fakeClock {
+	return &fakeClock{t: t}
+}
+
+// newFakeClockSP starts at a wall time in America/Sao_Paulo, so period
+// boundaries can be named in the zone the schedule uses.
+func newFakeClockSP(t *testing.T, hour, min, sec int) *fakeClock {
+	t.Helper()
+	loc, err := time.LoadLocation("America/Sao_Paulo")
+	if err != nil {
+		t.Fatalf("load schedule zone: %v", err)
+	}
+	return newFakeClockAt(time.Date(2026, 10, 29, hour, min, sec, 0, loc))
 }
 
 func (c *fakeClock) now() time.Time {
@@ -43,190 +60,354 @@ func (c *fakeClock) advance(d time.Duration) {
 	c.t = c.t.Add(d)
 }
 
-func (c *fakeClock) waitCount() int {
+func (c *fakeClock) waited() []time.Duration {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return len(c.waits)
+	return append([]time.Duration(nil), c.waits...)
 }
 
-func mustLimiter(t *testing.T, reads, reserved int, c clock) *Limiter {
+func mustLimiter(t *testing.T, fallback, day, night int, c clock, opts ...Option) *Limiter {
 	t.Helper()
-	l, err := newLimiter(reads, reserved, c)
+	l, err := newLimiter(fallback, day, night, c, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return l
 }
 
-func TestNewValidatesParameters(t *testing.T) {
-	invalid := []struct{ reads, reserved int }{
-		{0, 0},
-		{-1, 0},
-		{30, -1},
-		{30, 101},
-		{1, 100},
-		{1, 99}, // ceil(0.99) = 1 reserved leaves no background capacity
+func TestNewDefaultsAndValidates(t *testing.T) {
+	l, err := New(0, 0, 0)
+	if err != nil {
+		t.Fatalf("New(0, 0, 0): %v", err)
 	}
-	for _, c := range invalid {
-		if _, err := New(c.reads, c.reserved); err == nil {
-			t.Errorf("New(%d, %d) accepted invalid parameters", c.reads, c.reserved)
+	if got := l.Limit(); got != DefaultFallback {
+		t.Fatalf("fallback = %d, want %d", got, DefaultFallback)
+	}
+	for _, tc := range []struct{ fallback, day, night int }{
+		{-1, 50, 80},
+		{60, 9, 80},
+		{60, 61, 80},
+		{60, 50, 9},
+		{60, 50, 91},
+		{0, 0, 5},
+	} {
+		if _, err := New(tc.fallback, tc.day, tc.night); err == nil {
+			t.Errorf("New(%d, %d, %d) accepted invalid parameters", tc.fallback, tc.day, tc.night)
 		}
 	}
-	valid := []struct{ reads, reserved int }{
-		{30, 0},
-		{30, 20},
-		{1, 0},
-		{140, 99}, // reserve 139, one background slot left
-	}
-	for _, c := range valid {
-		if _, err := New(c.reads, c.reserved); err != nil {
-			t.Errorf("New(%d, %d): %v", c.reads, c.reserved, err)
+	for _, tc := range []struct{ fallback, day, night int }{
+		{60, 10, 10},
+		{60, 60, 90},
+		{1, 50, 80},
+		{140, 50, 80},
+	} {
+		if _, err := New(tc.fallback, tc.day, tc.night); err != nil {
+			t.Errorf("New(%d, %d, %d): %v", tc.fallback, tc.day, tc.night, err)
 		}
 	}
 }
 
-func TestWindowNeverExceedsLimit(t *testing.T) {
-	clock := newFakeClock()
-	l := mustLimiter(t, 3, 0, clock)
+func TestDayCeilingRespected(t *testing.T) {
+	clock := newFakeClock() // 09:00 in Sao Paulo: day, ceiling 60% of 10 = 6.
+	l := mustLimiter(t, 10, 50, 80, clock)
 	ctx := context.Background()
 
-	// Grants at 0s, 20s and 40s fill the window.
-	for i := 0; i < 3; i++ {
+	for i := 0; i < 6; i++ {
 		if err := l.Wait(ctx, true); err != nil {
-			t.Fatal(err)
+			t.Fatalf("on-demand read %d: %v", i, err)
 		}
-		clock.advance(20 * time.Second)
 	}
-	// At 60s the first grant (at 0s) has just left the window; the fourth
-	// read may proceed immediately.
-	if err := l.Wait(ctx, true); err != nil {
-		t.Fatal(err)
+	if got := len(clock.waited()); got != 0 {
+		t.Fatalf("spaced or waited %d times within the ceiling", got)
 	}
-	if clock.waitCount() != 0 {
-		t.Fatalf("waited %d times before window was full", clock.waitCount())
+	err := l.Wait(ctx, true)
+	denied, ok := err.(*DeniedError)
+	if !ok {
+		t.Fatalf("seventh read err = %v, want *DeniedError", err)
 	}
-	// Window now holds grants at 20s, 40s and 60s; the next read has to
-	// wait until the grant at 20s expires, i.e. 20s more.
-	if err := l.Wait(ctx, true); err != nil {
-		t.Fatal(err)
-	}
-	if len(clock.waits) != 1 || clock.waits[0] != 20*time.Second {
-		t.Fatalf("waits = %v, want [20s]", clock.waits)
+	if denied.RetryAfter != time.Minute {
+		t.Fatalf("retry after = %v, want 1m until the window resets", denied.RetryAfter)
 	}
 }
 
-func TestWaitBlocksUntilSlotFrees(t *testing.T) {
-	clock := newFakeClock()
-	start := clock.now()
-	l := mustLimiter(t, 5, 0, clock)
+func TestNightCeilingHigher(t *testing.T) {
+	clock := newFakeClockAt(time.Date(2026, 10, 29, 22, 0, 0, 0, time.UTC)) // 19:00 in Sao Paulo.
+	l := mustLimiter(t, 10, 50, 80, clock)
 	ctx := context.Background()
 
-	for i := 0; i < 5; i++ {
+	// Night ceiling 90% of 10 = 9.
+	for i := 0; i < 9; i++ {
 		if err := l.Wait(ctx, true); err != nil {
-			t.Fatal(err)
+			t.Fatalf("on-demand read %d: %v", i, err)
 		}
 	}
-	if err := l.Wait(ctx, true); err != nil {
-		t.Fatal(err)
-	}
-	if got := clock.now().Sub(start); got != time.Minute {
-		t.Fatalf("sixth read at +%v, want +1m", got)
+	if err := l.Wait(ctx, true); err == nil {
+		t.Fatal("tenth read allowed above the night ceiling of 9")
 	}
 }
 
-func TestBackgroundRespectsReserve(t *testing.T) {
-	clock := newFakeClock()
-	start := clock.now()
-	// 30% of 10 rounds up to 3 reserved, leaving 7 for background.
-	l := mustLimiter(t, 10, 30, clock)
+func TestDayNightBoundaries(t *testing.T) {
 	ctx := context.Background()
 
+	// 05:59:59 in Sao Paulo is night (ceiling 9 of 10); 06:00:00 is day
+	// (ceiling 6).
+	dawnClock := newFakeClockSP(t, 5, 59, 59)
+	dawn := mustLimiter(t, 10, 50, 80, dawnClock)
 	for i := 0; i < 7; i++ {
+		if err := dawn.Wait(ctx, true); err != nil {
+			t.Fatalf("night read %d: %v", i, err)
+		}
+	}
+	dawnClock.advance(time.Second) // 06:00:00, day.
+	if err := dawn.Wait(ctx, true); err == nil {
+		t.Fatal("eighth read allowed after the 06:00 switch to the day ceiling of 6")
+	} else if _, ok := err.(*DeniedError); !ok {
+		t.Fatalf("eighth read err = %v, want *DeniedError", err)
+	}
+
+	// 17:59 in Sao Paulo is day; 18:00 is night.
+	duskClock := newFakeClockSP(t, 17, 59, 0)
+	dusk := mustLimiter(t, 10, 50, 80, duskClock)
+	for i := 0; i < 6; i++ {
+		if err := dusk.Wait(ctx, true); err != nil {
+			t.Fatalf("day read %d: %v", i, err)
+		}
+	}
+	if err := dusk.Wait(ctx, true); err == nil {
+		t.Fatal("seventh read allowed under the day ceiling of 6")
+	}
+	duskClock.advance(time.Minute) // 18:00, night.
+	if err := dusk.Wait(ctx, true); err != nil {
+		t.Fatalf("read after the 18:00 switch to the night ceiling: %v", err)
+	}
+}
+
+func TestBackgroundTargetWithAgentActive(t *testing.T) {
+	clock := newFakeClock() // Day: ceiling 6, target 5, reserve 1.
+	l := mustLimiter(t, 10, 50, 80, clock)
+	ctx := context.Background()
+
+	if err := l.Wait(ctx, true); err != nil {
+		t.Fatalf("on-demand read: %v", err)
+	}
+	// The on-demand read counts, so four background reads fill the target of
+	// 5, paced 12 seconds apart across the minute.
+	for i := 0; i < 4; i++ {
 		if err := l.Wait(ctx, false); err != nil {
-			t.Fatal(err)
+			t.Fatalf("background read %d: %v", i, err)
 		}
 	}
-	if clock.waitCount() != 0 {
-		t.Fatalf("background waited while under its share: %v", clock.waits)
+	if got, want := clock.waited(), []time.Duration{12 * time.Second, 12 * time.Second, 12 * time.Second}; !equalDurations(got, want) {
+		t.Fatalf("pacing waits = %v, want %v", got, want)
 	}
-
-	// On-demand reads use the reserved share without waiting.
-	for i := 0; i < 3; i++ {
-		if err := l.Wait(ctx, true); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if clock.waitCount() != 0 {
-		t.Fatalf("on-demand waited while reserve was available: %v", clock.waits)
-	}
-
-	// The window is now full for both kinds; the eighth background read
-	// must wait for the first grant to expire.
-	if err := l.Wait(ctx, false); err != nil {
-		t.Fatal(err)
-	}
-	if got := clock.now().Sub(start); got != time.Minute {
-		t.Fatalf("background read at +%v, want +1m", got)
-	}
-}
-
-func TestOnDemandCanUseWholeBudget(t *testing.T) {
-	clock := newFakeClock()
+	// The fifth background read exceeds the target, so it waits for the
+	// window to reset even though the ceiling has room.
 	start := clock.now()
-	l := mustLimiter(t, 10, 30, clock)
-	ctx := context.Background()
+	if err := l.Wait(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := clock.now().Sub(start); got != 24*time.Second {
+		t.Fatalf("background read waited %v, want 24s to the window reset", got)
+	}
 
-	for i := 0; i < 10; i++ {
-		if err := l.Wait(ctx, true); err != nil {
-			t.Fatal(err)
+	// Two minutes after the on-demand read the reserve lapses: with no agent
+	// active the background may use the full ceiling again.
+	clock.advance(61 * time.Second)
+	before := len(clock.waited())
+	if err := l.Wait(ctx, false); err != nil {
+		t.Fatalf("background read after reserve lapse: %v", err)
+	}
+	for _, d := range clock.waited()[before:] {
+		if d >= time.Minute {
+			t.Fatalf("background waited %v after the reserve lapsed", d)
 		}
 	}
-	if clock.waitCount() != 0 {
-		t.Fatalf("on-demand waited before budget was used: %v", clock.waits)
+}
+
+func TestBackgroundUsesFullCeilingWhenAgentIdle(t *testing.T) {
+	clock := newFakeClock() // Day, no agent: background may use all 6.
+	start := clock.now()
+	l := mustLimiter(t, 10, 50, 80, clock)
+	ctx := context.Background()
+
+	for i := 0; i < 6; i++ {
+		if err := l.Wait(ctx, false); err != nil {
+			t.Fatalf("background read %d: %v", i, err)
+		}
 	}
-	// Background is blocked by the full window, not by its own share.
+	if got, want := clock.waited(), []time.Duration{10 * time.Second, 10 * time.Second, 10 * time.Second, 10 * time.Second, 10 * time.Second}; !equalDurations(got, want) {
+		t.Fatalf("pacing waits = %v, want %v", got, want)
+	}
+	// The seventh read must wait for the window to reset, then proceeds.
 	if err := l.Wait(ctx, false); err != nil {
 		t.Fatal(err)
 	}
 	if got := clock.now().Sub(start); got != time.Minute {
-		t.Fatalf("background read at +%v, want +1m", got)
+		t.Fatalf("seventh read at +%v, want +1m", got)
 	}
 }
 
-func TestInstancesAreIsolated(t *testing.T) {
-	clock := newFakeClock()
-	a := mustLimiter(t, 2, 0, clock)
-	b := mustLimiter(t, 2, 0, clock)
+func TestExternalConsumptionReducesCapacity(t *testing.T) {
+	clock := newFakeClock() // Day: ceiling 6, but others spent 6 of the 10.
+	l := mustLimiter(t, 10, 50, 80, clock)
 	ctx := context.Background()
 
+	l.Observe(10, 4, 60, clock.now())
+	if err := l.Wait(ctx, true); err == nil {
+		t.Fatal("on-demand read allowed although others spent the window")
+	} else {
+		denied, ok := err.(*DeniedError)
+		if !ok {
+			t.Fatalf("on-demand err = %v, want *DeniedError", err)
+		}
+		if denied.RetryAfter != time.Minute {
+			t.Fatalf("retry after = %v, want 1m", denied.RetryAfter)
+		}
+	}
+	if got := len(clock.waited()); got != 0 {
+		t.Fatalf("on-demand read waited %d times", got)
+	}
+	// A background read waits until the window resets.
+	if err := l.Wait(ctx, false); err != nil {
+		t.Fatalf("background Wait returned %v, want a window wait", err)
+	}
+	if got, want := clock.waited(), []time.Duration{60 * time.Second}; !equalDurations(got, want) {
+		t.Fatalf("background waits = %v, want %v", got, want)
+	}
+
+	// The reset restores capacity: the window ended, so only our own (zero)
+	// calls count.
+	clock.advance(time.Minute)
+	if err := l.Wait(ctx, true); err != nil {
+		t.Fatalf("on-demand after reset: %v", err)
+	}
+}
+
+func TestObservationsDoNotDoubleCountOurReads(t *testing.T) {
+	clock := newFakeClock() // Day ceiling 6.
+	// Others used 2, we used 2 more, and the next report saw our two:
+	// used is 4, not 6.
+	l := mustLimiter(t, 10, 50, 80, clock)
+	ctx := context.Background()
+
+	l.Observe(10, 8, 60, clock.now())
 	for i := 0; i < 2; i++ {
-		if err := a.Wait(ctx, true); err != nil {
+		if err := l.Wait(ctx, true); err != nil {
 			t.Fatal(err)
 		}
 	}
-	// A is exhausted; B must still grant without waiting.
-	before := clock.waitCount()
+	clock.advance(10 * time.Second)
+	l.Observe(10, 6, 50, clock.now())
 	for i := 0; i < 2; i++ {
-		if err := b.Wait(ctx, true); err != nil {
-			t.Fatal(err)
+		if err := l.Wait(ctx, true); err != nil {
+			t.Fatalf("read after fresh observation %d: %v", i, err)
 		}
 	}
-	if clock.waitCount() != before {
-		t.Fatal("account B waited because account A used its budget")
+	if err := l.Wait(ctx, true); err == nil {
+		t.Fatal("read allowed above used 6 of ceiling 6")
+	}
+}
+
+func TestBackgroundSpacingMinimumOneSecond(t *testing.T) {
+	// Night target 80 of 100 paces below a second, but the burst cap floors
+	// background reads at one second apart.
+	clock := newFakeClockAt(time.Date(2026, 10, 29, 22, 0, 0, 0, time.UTC))
+	l := mustLimiter(t, 100, 50, 80, clock)
+	ctx := context.Background()
+
+	if err := l.Wait(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Wait(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := clock.waited(), []time.Duration{time.Second}; !equalDurations(got, want) {
+		t.Fatalf("waits = %v, want %v", got, want)
+	}
+	// On-demand reads are never spaced.
+	if err := l.Wait(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Wait(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(clock.waited()); got != 1 {
+		t.Fatalf("on-demand reads waited: %v", clock.waited())
+	}
+}
+
+func TestRateLimited429BlocksBackground(t *testing.T) {
+	clock := newFakeClock() // Day ceiling 36 of 60.
+	l := mustLimiter(t, 60, 50, 80, clock)
+	ctx := context.Background()
+
+	l.NoteRateLimited(30 * time.Second)
+	if err := l.Wait(ctx, true); err == nil {
+		t.Fatal("on-demand read allowed through a 429 block")
+	} else {
+		denied, ok := err.(*DeniedError)
+		if !ok {
+			t.Fatalf("on-demand err = %v, want *DeniedError", err)
+		}
+		if denied.RetryAfter != 30*time.Second {
+			t.Fatalf("retry after = %v, want 30s", denied.RetryAfter)
+		}
+	}
+	if got := len(clock.waited()); got != 0 {
+		t.Fatalf("on-demand read waited: %v", clock.waited())
+	}
+
+	// A background read waits out the block, then proceeds.
+	if err := l.Wait(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := clock.waited(), []time.Duration{30 * time.Second}; !equalDurations(got, want) {
+		t.Fatalf("waits = %v, want %v", got, want)
+	}
+}
+
+func TestRateLimited429WaitsAtLeastOneSecond(t *testing.T) {
+	clock := newFakeClock()
+	l := mustLimiter(t, 60, 50, 80, clock)
+
+	l.NoteRateLimited(0)
+	if err := l.Wait(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := clock.waited(), []time.Duration{time.Second}; !equalDurations(got, want) {
+		t.Fatalf("waits = %v, want %v", got, want)
+	}
+}
+
+func TestOnLimitLearnedFiresOnAppearAndChange(t *testing.T) {
+	clock := newFakeClock()
+	var learned []int
+	l := mustLimiter(t, 60, 50, 80, clock, WithOnLimitLearned(func(limit int) { learned = append(learned, limit) }))
+	at := clock.now()
+
+	l.Observe(60, 59, 60, at)
+	l.Observe(60, 58, 59, at)
+	l.Observe(0, 0, 0, at) // invalid: ignored
+	l.Observe(30, 29, 60, at)
+	if len(learned) != 2 || learned[0] != 60 || learned[1] != 30 {
+		t.Fatalf("learned = %v, want [60 30]", learned)
+	}
+	if got := l.Limit(); got != 30 {
+		t.Fatalf("Limit = %d, want most recent 30", got)
 	}
 }
 
 func TestCancelledContextConsumesNoBudget(t *testing.T) {
 	clock := newFakeClock()
-	l := mustLimiter(t, 1, 0, clock)
+	l := mustLimiter(t, 10, 50, 80, clock)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if err := l.Wait(ctx, true); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Wait with cancelled ctx = %v, want context.Canceled", err)
 	}
-	if len(l.reads) != 0 {
-		t.Fatalf("cancelled wait recorded %d reads", len(l.reads))
+	if err := l.Wait(ctx, false); !errors.Is(err, context.Canceled) {
+		t.Fatalf("background Wait with cancelled ctx = %v, want context.Canceled", err)
 	}
 	if err := l.Wait(context.Background(), true); err != nil {
 		t.Fatal(err)
@@ -234,57 +415,41 @@ func TestCancelledContextConsumesNoBudget(t *testing.T) {
 }
 
 func TestCancelDuringWaitReturnsPromptly(t *testing.T) {
-	// Real clock: a second read must wait a full minute, so cancellation
-	// has to end it long before that.
-	l, err := New(1, 0)
+	// Real clock: with a day ceiling of 1 the second background read must
+	// wait out the window, so cancellation has to end it long before that.
+	l, err := New(1, 10, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := l.Wait(context.Background(), true); err != nil {
+	if err := l.Wait(context.Background(), false); err != nil {
 		t.Fatal(err)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
 	began := time.Now()
-	err = l.Wait(ctx, true)
+	err = l.Wait(ctx, false)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("Wait = %v, want context.DeadlineExceeded", err)
 	}
 	if elapsed := time.Since(began); elapsed > 5*time.Second {
 		t.Fatalf("cancelled wait took %v", elapsed)
 	}
-	if len(l.reads) != 1 {
-		t.Fatalf("cancelled wait changed budget: %d reads recorded", len(l.reads))
-	}
 }
 
-func TestConcurrentWaitsRespectWindowAndReserve(t *testing.T) {
-	clock := newFakeClock()
-	const limit, reserve = 20, 5 // 25% of 20; background capacity 15
-	l := mustLimiter(t, limit, 25, clock)
+func TestConcurrentOnDemandWaitsRespectCeiling(t *testing.T) {
+	clock := newFakeClock() // Day ceiling 120 of 200.
+	l := mustLimiter(t, 200, 50, 80, clock)
 
-	type grant struct {
-		at       time.Time
-		onDemand bool
-	}
-	var mu sync.Mutex
-	var grants []grant
-	l.onGrant = func(at time.Time, onDemand bool) {
-		mu.Lock()
-		defer mu.Unlock()
-		grants = append(grants, grant{at, onDemand})
-	}
-
-	const workers = 300
+	const workers = 120
 	var wg sync.WaitGroup
 	errs := make(chan error, workers)
 	for i := 0; i < workers; i++ {
 		wg.Add(1)
-		go func(onDemand bool) {
+		go func() {
 			defer wg.Done()
-			errs <- l.Wait(context.Background(), onDemand)
-		}(i%3 == 0)
+			errs <- l.Wait(context.Background(), true)
+		}()
 	}
 	wg.Wait()
 	close(errs)
@@ -293,26 +458,22 @@ func TestConcurrentWaitsRespectWindowAndReserve(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(grants) != workers {
-		t.Fatalf("granted %d reads, want %d", len(grants), workers)
+	if got := len(clock.waited()); got != 0 {
+		t.Fatalf("on-demand reads waited: %v", clock.waited())
 	}
+	if err := l.Wait(context.Background(), true); err == nil {
+		t.Fatal("read allowed above the day ceiling of 120")
+	}
+}
 
-	// Each grant must see at most the allowed count in the 60s ending at it.
-	for i, g := range grants {
-		inWindow, bgInWindow := 0, 0
-		for _, o := range grants[:i+1] {
-			if g.at.Sub(o.at) < time.Minute {
-				inWindow++
-				if !o.onDemand {
-					bgInWindow++
-				}
-			}
-		}
-		if inWindow > limit {
-			t.Fatalf("grant %d: %d reads in 60s, limit %d", i, inWindow, limit)
-		}
-		if !g.onDemand && inWindow > limit-reserve {
-			t.Fatalf("grant %d: background read used reserved share (%d in window)", i, inWindow)
+func equalDurations(got, want []time.Duration) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for i := range got {
+		if got[i] != want[i] {
+			return false
 		}
 	}
+	return true
 }

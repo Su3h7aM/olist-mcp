@@ -75,12 +75,20 @@ Tokens are opaque and stored as hashes. Access tokens last 30 minutes; refresh t
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |
-| `list_records` | `account`, `resource`, optional `limit` (1 to 100, default 50), optional `offset` (default 0) | one page of mirrored records |
-| `get_record` | `account`, `resource`, `id` | one record with its `observed_at` |
-| `sync_status` | `account` | per-resource coverage: status, class, last success, cursor |
+| `list_records` | `account` (optional with a single grant), `resource`, optional `view` (`summary` default, `full`), optional `limit` (1 to 100, default 50), optional `offset` (default 0) | one mirror page: `items`, `offset`, `limit`, `has_more`, `next_offset` (omitted on the last page), `view`, `source`, `coverage`, and a `note` while the mirror is incomplete (`total` is omitted: the mirror reports no counts) |
+| `get_record` | `account` (same rule), `resource`, `id` (required), optional `refresh` (default false) | one record with its `observed_at` |
+| `search_records` | `account` (same rule), `resource`, optional `view`, per-resource filters (see below), optional `limit` (1 to 25, default 10), optional `offset` (default 0), `newest_first`, `details` (default true) | one live page: `items`, `total`, `offset`, `limit`, `has_more`, `next_offset` (omitted on the last page), `view`, `source`, and a `note` when the page is short |
+| `sync_status` | `account` (same rule) | per-resource `status` (`pending`, `partial`, `complete`, `error`, `not_applicable`), `last_success_at`, and `progress` when the mirror reports it |
+| `list_accounts` | none | the accounts this token may read: `id` and `display_name` |
 | `olist_diagnostics` | none | server version and prototype flag; no account data |
 
-`resource` is one of `produtos`, `contatos`, `pedidos`. The `account` argument is always intersected with the token's grant, so a client cannot read an account the owner did not approve.
+`resource` is one of `products`, `customers`, `orders` (stored by Olist as `produtos`, `contatos`, `pedidos`). The `account` argument is always intersected with the token's grant, so a client cannot read an account the owner did not approve. When the token grants exactly one account, `account` may be omitted and defaults to it; otherwise it is required. Call `list_accounts` for the usable ids.
+
+`view` `summary` returns a small field set: products `id`, `sku`, `descricao`, `gtin`, `situacao`, `unidade`, `price`; customers `id`, `nome`, `cpfCnpj`, `email`, `telefone`, `situacao`; orders `id`, `numeroPedido`, `data`, `situacao`, `cliente` (`id` and `nome`), `valorTotalPedido`. `full` returns the whole stored payload.
+
+`search_records` reads Olist live (never the mirror): each call spends API quota, so keep `limit` small. Filters per resource: products `name`, `code` (SKU), `status`, `updated_since`; customers `name`, `code`, `tax_id` (CPF/CNPJ), `email`, `status`, `updated_since`; orders `number`, `name` (customer), `code` (customer code), `tax_id`, `status`, `date_from`, `date_to`, `updated_since`. Status domains: products `A` (active), `I` (inactive), `E` (deleted); customers situacao `B` (active), `A` (active with system access), `I` (inactive), `E` (deleted) or statusCrm `L` (lead), `P` (prospect), `C` (client), `I` (inactive); orders the numeric situation `0` (Aberta) to `10` (Em Devolucao). `newest_first` works for customers and orders but not products. `get_record` with `refresh` also reads live and shares the same quota behaviour; both report a rate limit as a retry delay.
+
+Date inputs are `YYYY-MM-DD` days in America/Sao_Paulo (`updated_since` is `YYYY-MM-DD HH:MM:SS` there); every output timestamp is UTC RFC3339.
 
 ## Sync
 
