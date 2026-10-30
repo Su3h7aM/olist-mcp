@@ -278,17 +278,17 @@ const consentTemplates = `
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Approve access</title>
 <style>
-body { font-family: system-ui, sans-serif; margin: 0; background: #f5f5f4; color: #1c1917; }
-main { max-width: 36rem; margin: 4rem auto; padding: 1.5rem; background: #fff; border: 1px solid #d6d3d1; border-radius: .5rem; }
+body { font-family: system-ui, sans-serif; margin: 0; background: #1c1917; color: #e7e5e4; color-scheme: dark; }
+main { max-width: 36rem; margin: 4rem auto; padding: 1.5rem; background: #292524; border: 1px solid #44403c; border-radius: .5rem; }
 h1 { font-size: 1.25rem; margin: 0 0 1rem; }
-fieldset { border: 1px solid #d6d3d1; border-radius: .25rem; margin: 0 0 1rem; padding: .75rem; }
+fieldset { border: 1px solid #44403c; border-radius: .25rem; margin: 0 0 1rem; padding: .75rem; }
 legend { font-size: .875rem; font-weight: 600; padding: 0 .25rem; }
 label { display: block; font-size: .875rem; padding: .25rem 0; }
 .actions { display: flex; gap: .5rem; }
-button { padding: .5rem .75rem; border: 1px solid #44403c; border-radius: .25rem; background: #292524; color: #fff; cursor: pointer; }
-button.secondary { background: #fff; color: #292524; }
-.error { padding: .5rem; margin: 0 0 1rem; background: #fef2f2; border: 1px solid #fca5a5; border-radius: .25rem; font-size: .875rem; }
-.muted { color: #78716c; font-size: .875rem; }
+button { padding: .5rem .75rem; border: 1px solid #57534e; border-radius: .25rem; background: #44403c; color: #f5f5f4; cursor: pointer; }
+button.secondary { background: #1c1917; color: #e7e5e4; }
+.error { padding: .5rem; margin: 0 0 1rem; background: #450a0a; border: 1px solid #991b1b; border-radius: .25rem; color: #fecaca; font-size: .875rem; }
+.muted { color: #a8a29e; font-size: .875rem; }
 </style>
 </head>
 <body>
@@ -325,8 +325,8 @@ button.secondary { background: #fff; color: #292524; }
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Access denied</title>
 <style>
-body { font-family: system-ui, sans-serif; margin: 0; background: #f5f5f4; color: #1c1917; }
-main { max-width: 36rem; margin: 4rem auto; padding: 1.5rem; background: #fff; border: 1px solid #d6d3d1; border-radius: .5rem; }
+body { font-family: system-ui, sans-serif; margin: 0; background: #1c1917; color: #e7e5e4; color-scheme: dark; }
+main { max-width: 36rem; margin: 4rem auto; padding: 1.5rem; background: #292524; border: 1px solid #44403c; border-radius: .5rem; }
 h1 { font-size: 1.25rem; margin: 0; }
 </style>
 </head>

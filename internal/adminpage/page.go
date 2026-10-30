@@ -497,13 +497,13 @@ const pageTemplates = `
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Olist admin sign in</title>
 <style>
-body { font-family: system-ui, sans-serif; margin: 0; background: #f5f5f4; color: #1c1917; }
-main { max-width: 24rem; margin: 4rem auto; padding: 1.5rem; background: #fff; border: 1px solid #d6d3d1; border-radius: .5rem; }
+body { font-family: system-ui, sans-serif; margin: 0; background: #1c1917; color: #e7e5e4; color-scheme: dark; }
+main { max-width: 24rem; margin: 4rem auto; padding: 1.5rem; background: #292524; border: 1px solid #44403c; border-radius: .5rem; }
 h1 { font-size: 1.25rem; margin: 0 0 1rem; }
 label { display: block; font-size: .875rem; margin-bottom: .25rem; }
-input[type=password] { width: 100%; box-sizing: border-box; padding: .5rem; border: 1px solid #a8a29e; border-radius: .25rem; }
-button { margin-top: 1rem; padding: .5rem .75rem; border: 1px solid #44403c; border-radius: .25rem; background: #292524; color: #fff; cursor: pointer; }
-.error { padding: .5rem; margin: 0 0 1rem; background: #fef2f2; border: 1px solid #fca5a5; border-radius: .25rem; font-size: .875rem; }
+input[type=password] { width: 100%; box-sizing: border-box; padding: .5rem; border: 1px solid #57534e; border-radius: .25rem; background: #1c1917; color: #e7e5e4; }
+button { margin-top: 1rem; padding: .5rem .75rem; border: 1px solid #57534e; border-radius: .25rem; background: #44403c; color: #f5f5f4; cursor: pointer; }
+.error { padding: .5rem; margin: 0 0 1rem; background: #450a0a; border: 1px solid #991b1b; border-radius: .25rem; color: #fecaca; font-size: .875rem; }
 </style>
 </head>
 <body>
@@ -527,18 +527,18 @@ button { margin-top: 1rem; padding: .5rem .75rem; border: 1px solid #44403c; bor
 <meta http-equiv="refresh" content="10">
 <title>Olist admin</title>
 <style>
-body { font-family: system-ui, sans-serif; margin: 0; background: #f5f5f4; color: #1c1917; }
-main { max-width: 64rem; margin: 2rem auto; padding: 1.5rem; background: #fff; border: 1px solid #d6d3d1; border-radius: .5rem; }
+body { font-family: system-ui, sans-serif; margin: 0; background: #1c1917; color: #e7e5e4; color-scheme: dark; }
+main { max-width: 64rem; margin: 2rem auto; padding: 1.5rem; background: #292524; border: 1px solid #44403c; border-radius: .5rem; }
 header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 1rem; }
 h1 { font-size: 1.25rem; margin: 0; }
 table { width: 100%; border-collapse: collapse; font-size: .875rem; }
-th, td { text-align: left; padding: .4rem .5rem; border-bottom: 1px solid #e7e5e4; vertical-align: top; }
-th { background: #fafaf9; font-weight: 600; }
-button { padding: .3rem .6rem; border: 1px solid #44403c; border-radius: .25rem; background: #292524; color: #fff; cursor: pointer; }
-.error { padding: .5rem; margin: 0 0 1rem; background: #fef2f2; border: 1px solid #fca5a5; border-radius: .25rem; font-size: .875rem; }
-.muted { color: #78716c; }
-.warn { padding: .5rem; margin: .5rem 0; background: #fffbeb; border: 1px solid #f59e0b; border-radius: .25rem; font-size: .875rem; }
-.summary { border: 1px solid #e7e5e4; border-radius: .25rem; padding: .5rem .75rem; margin: 0 0 1rem; font-size: .875rem; }
+th, td { text-align: left; padding: .4rem .5rem; border-bottom: 1px solid #44403c; vertical-align: top; }
+th { background: #1c1917; font-weight: 600; }
+button { padding: .3rem .6rem; border: 1px solid #57534e; border-radius: .25rem; background: #44403c; color: #f5f5f4; cursor: pointer; }
+.error { padding: .5rem; margin: 0 0 1rem; background: #450a0a; border: 1px solid #991b1b; border-radius: .25rem; color: #fecaca; font-size: .875rem; }
+.muted { color: #a8a29e; }
+.warn { padding: .5rem; margin: .5rem 0; background: #422006; border: 1px solid #b45309; color: #fde68a; border-radius: .25rem; font-size: .875rem; }
+.summary { border: 1px solid #44403c; border-radius: .25rem; padding: .5rem .75rem; margin: 0 0 1rem; font-size: .875rem; }
 .summary h2 { font-size: 1rem; margin: 0 0 .25rem; }
 .summary p { margin: .15rem 0; }
 </style>
