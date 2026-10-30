@@ -74,7 +74,7 @@ func progressParseOffset(message string) int64 {
 func progressMarkRunning(ctx context.Context, database *sql.DB, accountID string, endpoint Endpoint, nowText string) error {
 	const query = `INSERT INTO sync_progress(account_id, endpoint, stage, state, rows_done, updated_at)
 		VALUES(?, ?, ?, 'running', 0, ?)
-		ON CONFLICT(account_id, endpoint) DO UPDATE SET stage = excluded.stage, state = 'running', updated_at = excluded.updated_at`
+		ON CONFLICT(account_id, endpoint) DO UPDATE SET stage = excluded.stage, state = 'running', last_error = NULL, next_attempt_at = NULL, updated_at = excluded.updated_at`
 	if _, err := database.ExecContext(ctx, query, accountID, endpoint.Name, endpoint.Stage, nowText); err != nil {
 		return fmt.Errorf("replicasync: mark %s running: %w", endpoint.Name, err)
 	}
@@ -112,7 +112,7 @@ func progressMarkDone(ctx context.Context, database *sql.DB, accountID string, e
 	const query = `UPDATE sync_progress
 		SET stage = ?, state = 'done', rows_done = ?, last_success_at = ?,
 			expected_total = CASE WHEN ? > 0 THEN ? ELSE expected_total END,
-			updated_at = ?
+			last_error = NULL, next_attempt_at = NULL, updated_at = ?
 		WHERE account_id = ? AND endpoint = ?`
 	outcome, err := database.ExecContext(ctx, query, endpoint.Stage, rowsDone, nowText, expectedTotal, expectedTotal, nowText, accountID, endpoint.Name)
 	if err != nil {
