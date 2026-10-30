@@ -7,24 +7,26 @@ import (
 	"strconv"
 )
 
-// Reader serves read-only account-tool views over the relational replica.
+// Reader serves read-only account-tool records over the relational replica.
 // The zero value is not usable; build one with New.
 type Reader struct {
 	database *sql.DB
+	fetch    Fetcher
 }
 
-// New returns a Reader over database. It returns an error for a nil
-// database. The caller owns the database lifetime.
-func New(database *sql.DB) (*Reader, error) {
-	if database == nil {
-		return nil, fmt.Errorf("replicaread: nil database")
-	}
-	return &Reader{database: database}, nil
+// Fetcher obtains a missing related record and writes it into the replica.
+type Fetcher interface {
+	FetchRecord(ctx context.Context, account, resource, remoteID string) (found bool, err error)
+}
+
+// New returns a Reader over database. The caller owns the database lifetime.
+func New(database *sql.DB, fetch Fetcher) *Reader {
+	return &Reader{database: database, fetch: fetch}
 }
 
 // Row is one replica record. RemoteID is the integer id rendered as a
 // string, ObservedAt is the row's synced_at timestamp (RFC 3339), and
-// Fields holds the column values for the requested view (see package doc).
+// Fields holds the projected response fields (see package doc).
 type Row struct {
 	RemoteID   string
 	ObservedAt string
@@ -61,35 +63,51 @@ type resourceConfig struct {
 // resolveResource maps a public resource name to its table and endpoint.
 func resolveResource(resource string) (resourceConfig, error) {
 	switch resource {
+	case "notas":
+		return resourceConfig{table: "invoices", endpoint: "invoices"}, nil
+	case "orcamentos":
+		return resourceConfig{table: "quotes", endpoint: "quotes"}, nil
 	case "produtos":
 		return resourceConfig{table: "products", endpoint: "products"}, nil
 	case "contatos":
 		return resourceConfig{table: "contacts", endpoint: "contacts"}, nil
 	case "pedidos":
 		return resourceConfig{table: "orders", endpoint: "orders"}, nil
+	case "contas-pagar":
+		return resourceConfig{table: "payables", endpoint: "payables"}, nil
+	case "contas-receber":
+		return resourceConfig{table: "receivables", endpoint: "receivables"}, nil
+	case "caixa":
+		return resourceConfig{table: "cash_entries", endpoint: "cash"}, nil
+	case "extratos-bancarios":
+		return resourceConfig{table: "bank_statements", endpoint: "bank_statements"}, nil
+	case "depositos":
+		return resourceConfig{table: "deposits", endpoint: "deposits"}, nil
+	case "categorias/todas":
+		return resourceConfig{table: "categories", endpoint: "categories"}, nil
+	case "servicos":
+		return resourceConfig{table: "services", endpoint: "services"}, nil
+	case "crm/estagios":
+		return resourceConfig{table: "crm_stages", endpoint: "crm_stages"}, nil
+	case "separacao":
+		return resourceConfig{table: "separations", endpoint: "separations"}, nil
+	case "expedicao":
+		return resourceConfig{table: "shipment_groups", endpoint: "shipment_groups"}, nil
+	case "crm/assuntos":
+		return resourceConfig{table: "crm_cases", endpoint: "crm_cases"}, nil
+	case "ordem-servico":
+		return resourceConfig{table: "service_orders", endpoint: "service_orders"}, nil
 	default:
 		return resourceConfig{}, fmt.Errorf("replicaread: unknown resource %q", resource)
 	}
 }
 
-// checkView rejects anything but the two supported views.
-func checkView(view string) error {
-	if view != "summary" && view != "full" {
-		return fmt.Errorf("replicaread: unknown view %q", view)
-	}
-	return nil
-}
-
 // Page returns one page of rows for account and resource in remote-id
-// order. Resource is one of produtos, contatos or pedidos; view is summary
-// or full. It returns an error for an unknown resource or view, an empty
-// account, or a negative limit or offset.
-func (reader *Reader) Page(ctx context.Context, account, resource, view string, limit, offset int) (Page, error) {
+// order. It returns an error for an unknown resource, an empty account,
+// or a negative limit or offset.
+func (reader *Reader) Page(ctx context.Context, account, resource string, expand bool, limit, offset int) (Page, error) {
 	config, err := resolveResource(resource)
 	if err != nil {
-		return Page{}, err
-	}
-	if err := checkView(view); err != nil {
 		return Page{}, err
 	}
 	if account == "" {
@@ -98,7 +116,7 @@ func (reader *Reader) Page(ctx context.Context, account, resource, view string, 
 	if limit < 0 || offset < 0 {
 		return Page{}, fmt.Errorf("replicaread: invalid pagination")
 	}
-	fetched, err := reader.fetchRows(ctx, account, config, view, nil, limit, offset)
+	fetched, err := reader.fetchRows(ctx, account, resource, config, false, nil, limit, offset)
 	if err != nil {
 		return Page{}, err
 	}
@@ -108,19 +126,17 @@ func (reader *Reader) Page(ctx context.Context, account, resource, view string, 
 		fetched = fetched[:limit]
 	}
 	page.Items = fetched
+	reader.projectReferences(ctx, account, resource, page.Items, expand)
 	return page, nil
 }
 
 // Record returns the row for one remote id, or false when the account has
 // no such record. An id that is not an integer cannot match an Olist
 // integer id, so it reports not found. It returns an error for an unknown
-// resource or view or an empty account.
-func (reader *Reader) Record(ctx context.Context, account, resource, remoteID string, view string) (Row, bool, error) {
+// resource or an empty account.
+func (reader *Reader) Record(ctx context.Context, account, resource, remoteID string, expand bool) (Row, bool, error) {
 	config, err := resolveResource(resource)
 	if err != nil {
-		return Row{}, false, err
-	}
-	if err := checkView(view); err != nil {
 		return Row{}, false, err
 	}
 	if account == "" {
@@ -130,13 +146,14 @@ func (reader *Reader) Record(ctx context.Context, account, resource, remoteID st
 	if err != nil {
 		return Row{}, false, nil
 	}
-	fetched, err := reader.fetchRows(ctx, account, config, view, &remoteValue, 1, 0)
+	fetched, err := reader.fetchRows(ctx, account, resource, config, true, &remoteValue, 1, 0)
 	if err != nil {
 		return Row{}, false, err
 	}
 	if len(fetched) == 0 {
 		return Row{}, false, nil
 	}
+	reader.projectReferences(ctx, account, resource, fetched, expand)
 	return fetched[0], true, nil
 }
 
@@ -176,22 +193,20 @@ func (reader *Reader) Coverage(ctx context.Context, account, resource string) (C
 // fetchRows reads up to limit+1 rows (one past the page so HasMore is
 // exact) starting at offset, ordered by remote id. When onlyID is non-nil
 // it reads that single id. Every query filters by account_id.
-func (reader *Reader) fetchRows(ctx context.Context, account string, config resourceConfig, view string, onlyID *int64, limit, offset int) ([]Row, error) {
+func (reader *Reader) fetchRows(ctx context.Context, account string, resource string, config resourceConfig, detail bool, onlyID *int64, limit, offset int) ([]Row, error) {
 	if reader == nil || reader.database == nil {
 		return nil, fmt.Errorf("replicaread: nil database")
 	}
-	selectClause, fromClause, orderClause := selectFor(config, view)
-	query := "SELECT " + selectClause + " " + fromClause
+	if _, ok := projections[resource]; !ok {
+		return nil, fmt.Errorf("replicaread: no projection for %q", resource)
+	}
+	query := "SELECT * FROM " + config.table + " WHERE account_id = ?"
 	args := []any{account}
 	if onlyID != nil {
-		if config.table == "orders" && view == "summary" {
-			query += " AND o.id = ?"
-		} else {
-			query += " AND id = ?"
-		}
+		query += " AND id = ?"
 		args = append(args, *onlyID)
 	}
-	query += " " + orderClause + " LIMIT ? OFFSET ?"
+	query += " ORDER BY id LIMIT ? OFFSET ?"
 	args = append(args, limit+1, offset)
 	rows, err := reader.database.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -218,45 +233,13 @@ func (reader *Reader) fetchRows(ctx context.Context, account string, config reso
 	}
 	fetched := make([]Row, 0, len(records))
 	for _, record := range records {
-		row, err := reader.buildRow(ctx, account, config.table, view, record)
+		row, err := reader.buildRow(ctx, account, resource, detail, record)
 		if err != nil {
 			return nil, err
 		}
 		fetched = append(fetched, row)
 	}
 	return fetched, nil
-}
-
-// selectFor builds the SELECT list, FROM clause (with the cliente name
-// join for the orders summary) and ordering for one resource and view.
-func selectFor(config resourceConfig, view string) (string, string, string) {
-	if view == "full" {
-		// The full object is rebuilt per record (see full.go); the page
-		// query only lists ids in order.
-		if config.table == "orders" {
-			return "o.id, o.synced_at",
-				"FROM orders AS o WHERE o.account_id = ?",
-				"ORDER BY o.id"
-		}
-		return "id, synced_at", "FROM " + config.table + " WHERE account_id = ?", "ORDER BY id"
-	}
-	switch config.table {
-	case "products":
-		return "id, sku, descricao, gtin, situacao, unidade, preco_cents, synced_at",
-			"FROM products WHERE account_id = ?",
-			"ORDER BY id"
-	case "contacts":
-		return "id, nome, cpf_cnpj, email, telefone, situacao, synced_at",
-			"FROM contacts WHERE account_id = ?",
-			"ORDER BY id"
-	default:
-		return "o.id, o.numero_pedido, o.data_criacao, o.situacao, o.cliente_id, " +
-				"c.nome AS cliente_nome, o.valor_text, o.synced_at",
-			"FROM orders AS o LEFT JOIN contacts AS c " +
-				"ON c.account_id = o.account_id AND c.id = o.cliente_id " +
-				"WHERE o.account_id = ?",
-			"ORDER BY o.id"
-	}
 }
 
 // scanRecord reads the current result row into a column-name map, decoding
@@ -287,36 +270,17 @@ func plainValue(value any) any {
 	}
 }
 
-// buildRow assembles a Row from one scanned record. The full view rebuilds
-// the Olist detail shape from the relational tables (see full.go); the
-// summary view projects the summary contract.
-func (reader *Reader) buildRow(ctx context.Context, account, table, view string, record map[string]any) (Row, error) {
+// buildRow assembles a Row from one scanned record.
+func (reader *Reader) buildRow(ctx context.Context, account, resource string, detail bool, record map[string]any) (Row, error) {
 	remoteID, ok := remoteText(record["id"])
 	if !ok {
 		return Row{}, fmt.Errorf("replicaread: row without id")
 	}
-	row := Row{RemoteID: remoteID, ObservedAt: observedText(record["synced_at"])}
-	if view == "full" {
-		remoteValue, err := strconv.ParseInt(remoteID, 10, 64)
-		if err != nil {
-			return Row{}, fmt.Errorf("replicaread: row without id")
-		}
-		fields, err := reader.fullFields(ctx, account, table, remoteValue)
-		if err != nil {
-			return Row{}, err
-		}
-		row.Fields = fields
-		return row, nil
+	fields, err := projectFields(ctx, reader, account, projections[resource], detail, record)
+	if err != nil {
+		return Row{}, err
 	}
-	switch table {
-	case "products":
-		row.Fields = summarizeProduct(record)
-	case "contacts":
-		row.Fields = summarizeContact(record)
-	default:
-		row.Fields = summarizeOrder(record)
-	}
-	return row, nil
+	return Row{RemoteID: remoteID, ObservedAt: observedText(record["synced_at"]), Fields: fields}, nil
 }
 
 // remoteText renders an integer id column as a string.
@@ -373,54 +337,4 @@ func centsToReais(value any) (float64, bool) {
 	default:
 		return 0, false
 	}
-}
-
-// summarizeProduct projects the products summary contract: id, sku,
-// descricao, gtin, situacao, unidade and precos.preco (from preco_cents).
-func summarizeProduct(record map[string]any) map[string]any {
-	out := map[string]any{}
-	copyPresent(out, record, "id", "id")
-	copyPresent(out, record, "sku", "sku")
-	copyPresent(out, record, "descricao", "descricao")
-	copyPresent(out, record, "gtin", "gtin")
-	copyPresent(out, record, "situacao", "situacao")
-	copyPresent(out, record, "unidade", "unidade")
-	if cents, ok := record["preco_cents"]; ok && cents != nil {
-		if price, ok := centsToReais(cents); ok {
-			out["precos"] = map[string]any{"preco": price}
-		}
-	}
-	return out
-}
-
-// summarizeContact projects the customers summary contract: id, nome,
-// cpfCnpj, email, telefone, situacao.
-func summarizeContact(record map[string]any) map[string]any {
-	out := map[string]any{}
-	copyPresent(out, record, "id", "id")
-	copyPresent(out, record, "nome", "nome")
-	copyPresent(out, record, "cpf_cnpj", "cpfCnpj")
-	copyPresent(out, record, "email", "email")
-	copyPresent(out, record, "telefone", "telefone")
-	copyPresent(out, record, "situacao", "situacao")
-	return out
-}
-
-// summarizeOrder projects the orders summary contract: id, numeroPedido,
-// dataCriacao, situacao, cliente (id and nome), and valor.
-func summarizeOrder(record map[string]any) map[string]any {
-	out := map[string]any{}
-	copyPresent(out, record, "id", "id")
-	copyPresent(out, record, "numero_pedido", "numeroPedido")
-	copyPresent(out, record, "data_criacao", "dataCriacao")
-	copyPresent(out, record, "situacao", "situacao")
-	if clientID, ok := record["cliente_id"]; ok && clientID != nil {
-		cliente := map[string]any{"id": clientID}
-		if name, ok := record["cliente_nome"]; ok && name != nil {
-			cliente["nome"] = name
-		}
-		out["cliente"] = cliente
-	}
-	copyPresent(out, record, "valor_text", "valor")
-	return out
 }

@@ -78,10 +78,7 @@ func openSeededReader(test *testing.T) (*Reader, *sql.DB) {
 	now := time.Date(2026, 9, 16, 12, 0, 0, 0, time.UTC)
 	renamed := json.RawMessage(`{"id": 100, "sku": "SKU-OTHER", "descricao": "Other Widget", "tipo": "S", "situacao": "A"}`)
 	mustWrite(test, mustResult(replicaingest.WriteProductList(ctx, database, "acc-b", renamed, now)))
-	reader, err := New(database)
-	if err != nil {
-		test.Fatal(err)
-	}
+	reader := New(database, nil)
 	return reader, database
 }
 
@@ -108,7 +105,7 @@ func TestReaderResources(t *testing.T) {
 			resource: "produtos",
 			remoteID: "100",
 			wantSummary: map[string]any{
-				"id": int64(100), "sku": "SKU-1", "descricao": "Widget",
+				"id": int64(100), "sku": "SKU-1", "descricao": "Widget", "tipo": "S",
 				"gtin": "789", "situacao": "A", "unidade": "un", "precos": map[string]any{"preco": 10.0},
 			},
 		},
@@ -128,13 +125,13 @@ func TestReaderResources(t *testing.T) {
 			wantSummary: map[string]any{
 				"id": int64(12), "numeroPedido": int64(7),
 				"situacao": int64(1),
-				"cliente":  map[string]any{"id": int64(800), "nome": "Ada"},
+				"cliente":  map[string]any{"id": int64(800)},
 			},
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			page, err := reader.Page(ctx, "acc-a", tc.resource, "summary", 10, 0)
+			page, err := reader.Page(ctx, "acc-a", tc.resource, false, 10, 0)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -157,17 +154,7 @@ func TestReaderResources(t *testing.T) {
 			if !reflect.DeepEqual(got.Fields, tc.wantSummary) {
 				t.Fatalf("%s: summary = %#v, want %#v", tc.resource, got.Fields, tc.wantSummary)
 			}
-			record, found, err := reader.Record(ctx, "acc-a", tc.resource, tc.remoteID, "summary")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !found {
-				t.Fatalf("%s: record %s not found", tc.resource, tc.remoteID)
-			}
-			if !reflect.DeepEqual(record.Fields, tc.wantSummary) {
-				t.Fatalf("%s: record = %#v, want %#v", tc.resource, record.Fields, tc.wantSummary)
-			}
-			full, found, err := reader.Record(ctx, "acc-a", tc.resource, tc.remoteID, "full")
+			full, found, err := reader.Record(ctx, "acc-a", tc.resource, tc.remoteID, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -196,11 +183,8 @@ func TestReaderPagination(t *testing.T) {
 		product := json.RawMessage(`{"id": ` + itoa(id) + `, "sku": "SKU-` + itoa(id) + `", "descricao": "Widget", "tipo": "S", "situacao": "A"}`)
 		mustWrite(t, mustResult(replicaingest.WriteProductList(ctx, database, "acc-a", product, now)))
 	}
-	reader, err := New(database)
-	if err != nil {
-		t.Fatal(err)
-	}
-	first, err := reader.Page(ctx, "acc-a", "produtos", "summary", 2, 0)
+	reader := New(database, nil)
+	first, err := reader.Page(ctx, "acc-a", "produtos", false, 2, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +197,7 @@ func TestReaderPagination(t *testing.T) {
 	if first.Limit != 2 || first.Offset != 0 {
 		t.Fatalf("first page limit/offset = %d/%d, want 2/0", first.Limit, first.Offset)
 	}
-	second, err := reader.Page(ctx, "acc-a", "produtos", "summary", 2, 2)
+	second, err := reader.Page(ctx, "acc-a", "produtos", false, 2, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,10 +217,10 @@ func itoa(id int64) string {
 func TestReaderNotFound(t *testing.T) {
 	reader, _ := openSeededReader(t)
 	ctx := context.Background()
-	if _, found, err := reader.Record(ctx, "acc-a", "produtos", "999", "summary"); err != nil || found {
+	if _, found, err := reader.Record(ctx, "acc-a", "produtos", "999", false); err != nil || found {
 		t.Fatalf("missing record = found=%v err=%v, want found=false err=nil", found, err)
 	}
-	if _, found, err := reader.Record(ctx, "acc-a", "produtos", "not-an-id", "summary"); err != nil || found {
+	if _, found, err := reader.Record(ctx, "acc-a", "produtos", "not-an-id", false); err != nil || found {
 		t.Fatalf("invalid id = found=%v err=%v, want found=false err=nil", found, err)
 	}
 }
@@ -244,28 +228,28 @@ func TestReaderNotFound(t *testing.T) {
 func TestReaderAccountIsolation(t *testing.T) {
 	reader, _ := openSeededReader(t)
 	ctx := context.Background()
-	record, found, err := reader.Record(ctx, "acc-a", "produtos", "100", "summary")
+	record, found, err := reader.Record(ctx, "acc-a", "produtos", "100", false)
 	if err != nil || !found {
 		t.Fatalf("acc-a record: found=%v err=%v", found, err)
 	}
 	if record.Fields["sku"] != "SKU-1" {
 		t.Fatalf("acc-a sku = %v, want SKU-1", record.Fields["sku"])
 	}
-	other, found, err := reader.Record(ctx, "acc-b", "produtos", "100", "summary")
+	other, found, err := reader.Record(ctx, "acc-b", "produtos", "100", false)
 	if err != nil || !found {
 		t.Fatalf("acc-b record: found=%v err=%v", found, err)
 	}
 	if other.Fields["sku"] != "SKU-OTHER" {
 		t.Fatalf("acc-b sku = %v, want SKU-OTHER", other.Fields["sku"])
 	}
-	page, err := reader.Page(ctx, "acc-b", "produtos", "summary", 10, 0)
+	page, err := reader.Page(ctx, "acc-b", "produtos", false, 10, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(page.Items) != 1 || page.Items[0].Fields["sku"] != "SKU-OTHER" {
 		t.Fatalf("acc-b page leaks acc-a rows: %#v", page.Items)
 	}
-	if _, found, err := reader.Record(ctx, "acc-b", "pedidos", "12", "summary"); err != nil || !found {
+	if _, found, err := reader.Record(ctx, "acc-b", "pedidos", "12", false); err != nil || !found {
 		t.Fatalf("acc-b order: found=%v err=%v", found, err)
 	}
 }
@@ -320,14 +304,12 @@ func TestReaderOrdersValorTextFallback(t *testing.T) {
 	now := time.Date(2026, 9, 15, 12, 0, 0, 0, time.UTC)
 	list := json.RawMessage(`{"id": 42, "numeroPedido": 9, "situacao": 3, "dataCriacao": "2024-03-04", "valor": "123.45"}`)
 	mustWrite(t, mustResult(replicaingest.WriteOrderList(ctx, database, "acc-a", list, now)))
-	reader, err := New(database)
-	if err != nil {
-		t.Fatal(err)
+	reader := New(database, nil)
+	page, err := reader.Page(ctx, "acc-a", "pedidos", false, 10, 0)
+	if err != nil || len(page.Items) != 1 {
+		t.Fatalf("order 42: items=%d err=%v", len(page.Items), err)
 	}
-	record, found, err := reader.Record(ctx, "acc-a", "pedidos", "42", "summary")
-	if err != nil || !found {
-		t.Fatalf("order 42: found=%v err=%v", found, err)
-	}
+	record := page.Items[0]
 	if record.Fields["dataCriacao"] != "2024-03-04" {
 		t.Fatalf("dataCriacao = %v, want 2024-03-04", record.Fields["dataCriacao"])
 	}
@@ -340,30 +322,24 @@ func TestReaderOrdersValorTextFallback(t *testing.T) {
 }
 
 func TestReaderErrors(t *testing.T) {
-	if _, err := New(nil); err == nil {
-		t.Fatal("New(nil) accepted")
-	}
 	reader, _ := openSeededReader(t)
 	ctx := context.Background()
-	if _, err := reader.Page(ctx, "acc-a", "invoices", "summary", 10, 0); err == nil {
+	if _, err := reader.Page(ctx, "acc-a", "invoices", false, 10, 0); err == nil {
 		t.Fatal("unknown resource accepted")
 	}
-	if _, err := reader.Page(ctx, "acc-a", "produtos", "brief", 10, 0); err == nil {
-		t.Fatal("unknown view accepted")
-	}
-	if _, err := reader.Page(ctx, "", "produtos", "summary", 10, 0); err == nil {
+	if _, err := reader.Page(ctx, "", "produtos", false, 10, 0); err == nil {
 		t.Fatal("empty account accepted")
 	}
-	if _, err := reader.Page(ctx, "acc-a", "produtos", "summary", -1, 0); err == nil {
+	if _, err := reader.Page(ctx, "acc-a", "produtos", false, -1, 0); err == nil {
 		t.Fatal("negative limit accepted")
 	}
-	if _, err := reader.Page(ctx, "acc-a", "produtos", "summary", 10, -1); err == nil {
+	if _, err := reader.Page(ctx, "acc-a", "produtos", false, 10, -1); err == nil {
 		t.Fatal("negative offset accepted")
 	}
-	if _, _, err := reader.Record(ctx, "acc-a", "nope", "1", "summary"); err == nil {
+	if _, _, err := reader.Record(ctx, "acc-a", "nope", "1", false); err == nil {
 		t.Fatal("record unknown resource accepted")
 	}
-	if _, _, err := reader.Record(ctx, "", "produtos", "1", "summary"); err == nil {
+	if _, _, err := reader.Record(ctx, "", "produtos", "1", false); err == nil {
 		t.Fatal("record empty account accepted")
 	}
 	if _, err := reader.Coverage(ctx, "acc-a", "nope"); err == nil {

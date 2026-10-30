@@ -14,10 +14,7 @@ import (
 func saveOnDemandDB(test *testing.T) (*sql.DB, *replicaread.Reader) {
 	test.Helper()
 	db := openTestDB(test)
-	reader, err := replicaread.New(db)
-	if err != nil {
-		test.Fatal(err)
-	}
+	reader := replicaread.New(db, nil)
 	return db, reader
 }
 
@@ -29,7 +26,7 @@ func TestSaveOnDemandProductIsReadable(t *testing.T) {
 	if err := SaveOnDemand(ctx, db, "acc-a", "produtos", "100", payload, now); err != nil {
 		t.Fatal(err)
 	}
-	record, found, err := reader.Record(ctx, "acc-a", "produtos", "100", "summary")
+	record, found, err := reader.Record(ctx, "acc-a", "produtos", "100", false)
 	if err != nil || !found {
 		t.Fatalf("saved product: found=%v err=%v", found, err)
 	}
@@ -40,7 +37,7 @@ func TestSaveOnDemandProductIsReadable(t *testing.T) {
 		t.Fatal("empty observed_at")
 	}
 	// The other account must not see the row.
-	if _, found, err := reader.Record(ctx, "acc-b", "produtos", "100", "summary"); err != nil || found {
+	if _, found, err := reader.Record(ctx, "acc-b", "produtos", "100", false); err != nil || found {
 		t.Fatalf("acc-b: found=%v err=%v", found, err)
 	}
 }
@@ -53,14 +50,14 @@ func TestSaveOnDemandRoutesEachResource(t *testing.T) {
 	if err := SaveOnDemand(ctx, db, "acc-a", "contatos", "800", contact, now); err != nil {
 		t.Fatal(err)
 	}
-	if _, found, err := reader.Record(ctx, "acc-a", "contatos", "800", "summary"); err != nil || !found {
+	if _, found, err := reader.Record(ctx, "acc-a", "contatos", "800", false); err != nil || !found {
 		t.Fatalf("saved contact: found=%v err=%v", found, err)
 	}
 	order := json.RawMessage(`{"id": 12, "numeroPedido": 7, "situacao": 1}`)
 	if err := SaveOnDemand(ctx, db, "acc-a", "pedidos", "12", order, now); err != nil {
 		t.Fatal(err)
 	}
-	record, found, err := reader.Record(ctx, "acc-a", "pedidos", "12", "summary")
+	record, found, err := reader.Record(ctx, "acc-a", "pedidos", "12", false)
 	if err != nil || !found {
 		t.Fatalf("saved order: found=%v err=%v", found, err)
 	}

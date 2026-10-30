@@ -138,11 +138,8 @@ func TestFullProductRoundTrip(t *testing.T) {
 		"dataCriacao": "2024-01-10T12:00:00-03:00", "dataAlteracao": "2024-02-01T09:30:00-03:00"
 	}`)
 	mustWrite(t, mustResult(replicaingest.WriteProductDetail(ctx, database, "acc-a", fixture, now)))
-	reader, err := New(database)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, found, err := reader.Record(ctx, "acc-a", "produtos", "5140", "full")
+	reader := New(database, nil)
+	got, found, err := reader.Record(ctx, "acc-a", "produtos", "5140", false)
 	if err != nil || !found {
 		t.Fatalf("product 5140: found=%v err=%v", found, err)
 	}
@@ -184,11 +181,8 @@ func TestFullContactRoundTrip(t *testing.T) {
 		"tipos": [{"id": 40, "descricao": "Cliente"}]
 	}`)
 	mustWrite(t, mustResult(replicaingest.WriteContactDetail(ctx, database, "acc-a", fixture, now)))
-	reader, err := New(database)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, found, err := reader.Record(ctx, "acc-a", "contatos", "800", "full")
+	reader := New(database, nil)
+	got, found, err := reader.Record(ctx, "acc-a", "contatos", "800", false)
 	if err != nil || !found {
 		t.Fatalf("contact 800: found=%v err=%v", found, err)
 	}
@@ -237,11 +231,8 @@ func TestFullOrderRoundTrip(t *testing.T) {
 		"marcadores": [{"descricao": "fragil"}]
 	}`)
 	mustWrite(t, mustResult(replicaingest.WriteOrderDetail(ctx, database, "acc-a", fixture, now)))
-	reader, err := New(database)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, found, err := reader.Record(ctx, "acc-a", "pedidos", "12", "full")
+	reader := New(database, nil)
+	got, found, err := reader.Record(ctx, "acc-a", "pedidos", "12", false)
 	if err != nil || !found {
 		t.Fatalf("order 12: found=%v err=%v", found, err)
 	}
