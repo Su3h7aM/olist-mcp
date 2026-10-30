@@ -16,6 +16,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/su3h7am/olist-mcp/internal/timestamp"
 )
 
 const (
@@ -125,8 +127,8 @@ func (s *Store) Issue(ctx context.Context, session Session, ttl time.Duration) (
 	}
 	ttlSeconds := int64((ttl + time.Second - 1) / time.Second)
 	now := s.now().UTC()
-	stamp := now.Format(time.RFC3339Nano)
-	expires := now.Add(time.Duration(ttlSeconds) * time.Second).Format(time.RFC3339Nano)
+	stamp := timestamp.Format(now)
+	expires := timestamp.Format(now.Add(time.Duration(ttlSeconds) * time.Second))
 
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -213,7 +215,7 @@ func (s *Store) Rotate(ctx context.Context, token string) (Session, string, erro
 	// can consume the row.
 	res, err := tx.ExecContext(ctx, `UPDATE oauth_refresh_token SET rotated_at=?, replaced_by=?
 		WHERE token_hash=? AND rotated_at IS NULL`,
-		now.Format(time.RFC3339Nano), hash(fresh), hash(token))
+		timestamp.Format(now), hash(fresh), hash(token))
 	if err != nil {
 		return Session{}, "", fail(err)
 	}
@@ -226,7 +228,7 @@ func (s *Store) Rotate(ctx context.Context, token string) (Session, string, erro
 	}
 	expires := now.Add(time.Duration(ttlSeconds) * time.Second)
 	_, err = tx.ExecContext(ctx, `INSERT INTO oauth_refresh_token (token_hash, family_hash, expires_at) VALUES (?,?,?)`,
-		hash(fresh), familyHash, expires.Format(time.RFC3339Nano))
+		hash(fresh), familyHash, timestamp.Format(expires))
 	if err != nil {
 		return Session{}, "", fail(err)
 	}
@@ -259,7 +261,7 @@ func (s *Store) Revoke(ctx context.Context, token string) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE oauth_refresh_family SET revoked_at=?
 		WHERE revoked_at IS NULL
 		AND family_hash IN (SELECT family_hash FROM oauth_refresh_token WHERE token_hash = ?)`,
-		s.now().UTC().Format(time.RFC3339Nano), hash(token))
+		timestamp.Format(s.now()), hash(token))
 	if err != nil {
 		return fail(err)
 	}
@@ -270,7 +272,7 @@ func (s *Store) Revoke(ctx context.Context, token string) error {
 // so a replayed token cannot be retried and no sibling token survives.
 func revokeFamilyTx(ctx context.Context, tx *sql.Tx, familyHash []byte, now time.Time) error {
 	_, err := tx.ExecContext(ctx, `UPDATE oauth_refresh_family SET revoked_at=?
-		WHERE family_hash=? AND revoked_at IS NULL`, now.Format(time.RFC3339Nano), familyHash)
+		WHERE family_hash=? AND revoked_at IS NULL`, timestamp.Format(now), familyHash)
 	if err != nil {
 		return fail(err)
 	}

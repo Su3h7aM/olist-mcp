@@ -73,7 +73,7 @@ func TestInvoiceListThenDetail(test *testing.T) {
 	if got["valor_cents"] != int64(10050) {
 		test.Fatalf("valor rounding: %v", got["valor_cents"])
 	}
-	if got["list_seen_at"] != "2026-09-15T12:00:00Z" {
+	if got["list_seen_at"] != "2026-09-15T09:00:00-03:00" {
 		test.Fatalf("list_seen_at: %v", got["list_seen_at"])
 	}
 	if accA := invoiceChildCount(test, db, "invoice_items", "acc-a", 500); accA != 0 {
@@ -135,7 +135,7 @@ func TestInvoiceListThenDetail(test *testing.T) {
 	if got["numero"] != "123" || got["ecommerce_numero_pedido_ecommerce"] != "E1" {
 		test.Fatalf("list fields kept: %v", got)
 	}
-	if got["detail_state"] != "detail" || got["detail_synced_at"] != "2026-09-16T12:00:00Z" {
+	if got["detail_state"] != "detail" || got["detail_synced_at"] != "2026-09-16T09:00:00-03:00" {
 		test.Fatalf("detail state: %v", got)
 	}
 	if accACount := invoiceChildCount(test, db, "invoice_items", "acc-a", 500); accACount != 2 {
@@ -205,7 +205,7 @@ func TestInvoiceListThenDetail(test *testing.T) {
 	if got["observacoes"] != "obs" {
 		test.Fatalf("list must not NULL detail fields: %v", got["observacoes"])
 	}
-	if got["list_seen_at"] != "2026-09-16T12:00:00Z" {
+	if got["list_seen_at"] != "2026-09-16T09:00:00-03:00" {
 		test.Fatalf("list_seen_at: %v", got["list_seen_at"])
 	}
 	if finalItemCount := invoiceChildCount(test, db, "invoice_items", "acc-a", 500); finalItemCount != 1 {

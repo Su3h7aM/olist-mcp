@@ -86,7 +86,7 @@ func TestDashboardShowsActivity(t *testing.T) {
 	for _, want := range []string{
 		"running",
 		"full pass: 40 / 400 records (10%), 12 skipped, 3 pages",
-		"changes since 2026-10-29T11:00:00Z",
+		"changes since 2026-10-29T08:00:00-03:00",
 		"failed",
 		"boom ",
 		"cycle 9",

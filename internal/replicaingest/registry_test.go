@@ -349,7 +349,7 @@ func TestRegistryRealRowReplacesStub(test *testing.T) {
 		if got["is_stub"] != int64(0) {
 			test.Fatalf("%s/%d should be real: %v", writeCase.table, writeCase.id, got)
 		}
-		if got["synced_at"] != "2026-09-16T12:00:00Z" {
+		if got["synced_at"] != "2026-09-16T09:00:00-03:00" {
 			test.Fatalf("%s/%d synced_at: %v", writeCase.table, writeCase.id, got)
 		}
 	}
@@ -361,7 +361,7 @@ func TestRegistryRealRowReplacesStub(test *testing.T) {
 	if got := queryRegistry(test, db, "categories", "acc-a", 55); got["descricao"] != "Real Cat" || got["caminho_completo"] != "All > Cat" {
 		test.Fatalf("category: %v", got)
 	}
-	if got := queryRegistry(test, db, "categories", "acc-a", 55); got["list_seen_at"] != "2026-09-16T12:00:00Z" || got["detail_state"] != "list" {
+	if got := queryRegistry(test, db, "categories", "acc-a", 55); got["list_seen_at"] != "2026-09-16T09:00:00-03:00" || got["detail_state"] != "list" {
 		test.Fatalf("category list state: %v", got)
 	}
 	if got := queryRegistry(test, db, "deposits", "acc-a", 77); got["padrao"] != int64(1) || got["tipo"] != "P" || got["detail_state"] != "list" {
@@ -535,13 +535,13 @@ func TestRegistryDetailState(test *testing.T) {
 	if _, err := WriteDepositList(ctx, db, "acc-a", json.RawMessage(`{"id": 77, "descricao": "D"}`), testNow); err != nil {
 		test.Fatal(err)
 	}
-	if got := queryRegistry(test, db, "deposits", "acc-a", 77); got["detail_state"] != "list" || got["list_seen_at"] != "2026-09-15T12:00:00Z" {
+	if got := queryRegistry(test, db, "deposits", "acc-a", 77); got["detail_state"] != "list" || got["list_seen_at"] != "2026-09-15T09:00:00-03:00" {
 		test.Fatalf("deposit list state: %v", got)
 	}
 	if _, err := WriteDepositDetail(ctx, db, "acc-a", json.RawMessage(`{"id": 77, "descricao": "D2", "tipo": "P"}`), testNextDayNow); err != nil {
 		test.Fatal(err)
 	}
-	if got := queryRegistry(test, db, "deposits", "acc-a", 77); got["detail_state"] != "detail" || got["detail_synced_at"] != "2026-09-16T12:00:00Z" || got["descricao"] != "D2" {
+	if got := queryRegistry(test, db, "deposits", "acc-a", 77); got["detail_state"] != "detail" || got["detail_synced_at"] != "2026-09-16T09:00:00-03:00" || got["descricao"] != "D2" {
 		test.Fatalf("deposit detail state: %v", got)
 	}
 	if _, err := WriteDepositList(ctx, db, "acc-a", json.RawMessage(`{"id": 77, "descricao": "D3"}`), testNextDayNow); err != nil {

@@ -10,6 +10,7 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/su3h7am/olist-mcp/internal/replicaread"
+	"github.com/su3h7am/olist-mcp/internal/timestamp"
 )
 
 // ReplicaReader is the read-only replica surface used by the account tools.
@@ -216,11 +217,6 @@ func decodePayload(raw json.RawMessage) (any, error) {
 	return payload, nil
 }
 
-// formatObserved renders an observation timestamp as RFC3339 in America/Sao_Paulo time.
-func formatObserved(t time.Time) string {
-	return formatBrasilia(t)
-}
-
 // formatObservedString renders a replica RFC3339 timestamp in
 // America/Sao_Paulo time. Values that do not parse pass through unchanged;
 // an empty input stays empty.
@@ -229,7 +225,7 @@ func formatObservedString(raw string) string {
 		return ""
 	}
 	if parsed, err := time.Parse(time.RFC3339, raw); err == nil {
-		return formatBrasilia(parsed)
+		return timestamp.Format(parsed)
 	}
 	return raw
 }
@@ -261,7 +257,7 @@ func getRecordWithGateway(reader ReplicaReader, gw Gateway) func(context.Context
 			if err != nil {
 				return nil, RecordOutput{}, err
 			}
-			out = RecordOutput{Account: account, Resource: in.Resource, ID: res.ID, Payload: payload, ObservedAt: formatObserved(res.ObservedAt), Source: string(res.Source)}
+			out = RecordOutput{Account: account, Resource: in.Resource, ID: res.ID, Payload: payload, ObservedAt: timestamp.Format(res.ObservedAt), Source: string(res.Source)}
 			return nil, out, nil
 		}
 		row, found, err := reader.Record(ctx, account, in.Resource, in.ID, ViewFull)
@@ -345,7 +341,7 @@ func searchRecords(gw Gateway) func(context.Context, *mcp.CallToolRequest, searc
 			if view == ViewSummary {
 				payload = summarizeView(stored, payload)
 			}
-			items = append(items, Item{ID: r.ID, Payload: payload, ObservedAt: formatObserved(r.ObservedAt)})
+			items = append(items, Item{ID: r.ID, Payload: payload, ObservedAt: timestamp.Format(r.ObservedAt)})
 		}
 		out = searchRecordsOutput{
 			Account: account, Resource: in.Resource, Source: string(SourceOlist),

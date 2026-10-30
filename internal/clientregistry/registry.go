@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/su3h7am/olist-mcp/internal/timestamp"
 	_ "modernc.org/sqlite"
 )
 
@@ -123,7 +124,7 @@ func (r *Registry) Create(ctx context.Context, id string, redirectURIs []string)
 		return Client{}, ErrDuplicate
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO oauth_clients(client_id,redirect_uris,created_at,approved) VALUES(?,?,?,0)`,
-		id, string(encoded), created.Format(time.RFC3339Nano)); err != nil {
+		id, string(encoded), timestamp.Format(created)); err != nil {
 		return Client{}, err
 	}
 	if err = tx.Commit(); err != nil {

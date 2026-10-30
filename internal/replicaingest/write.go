@@ -8,15 +8,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/su3h7am/olist-mcp/internal/timestamp"
 	_ "modernc.org/sqlite"
 )
 
-// nowText returns now in UTC RFC 3339 for sync columns.
+// nowText returns now as RFC 3339 in America/Sao_Paulo for sync columns.
 func nowText(now time.Time) string {
 	if now.IsZero() {
-		now = time.Now().UTC()
+		now = time.Now()
 	}
-	return now.UTC().Format(time.RFC3339)
+	return timestamp.Format(now)
 }
 
 func beginTx(ctx context.Context, db *sql.DB) (*sql.Tx, error) {

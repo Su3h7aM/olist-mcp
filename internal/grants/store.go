@@ -12,6 +12,8 @@ import (
 	_ "modernc.org/sqlite"
 	"net/http"
 	"time"
+
+	"github.com/su3h7am/olist-mcp/internal/timestamp"
 )
 
 type Store struct {
@@ -61,7 +63,7 @@ func (s *Store) Put(ctx context.Context, token string, g Grant) error {
 		return err
 	}
 	hash := sha256.Sum256([]byte(token))
-	_, err = s.db.ExecContext(ctx, `INSERT INTO mcp_grants(token_hash,subject,audience,accounts,scopes,expires) VALUES(?,?,?,?,?,?)`, hash[:], g.Subject, g.Audience, string(accounts), string(scopes), g.Expires.UTC().Format(time.RFC3339Nano))
+	_, err = s.db.ExecContext(ctx, `INSERT INTO mcp_grants(token_hash,subject,audience,accounts,scopes,expires) VALUES(?,?,?,?,?,?)`, hash[:], g.Subject, g.Audience, string(accounts), string(scopes), timestamp.Format(g.Expires))
 	return err
 }
 func (s *Store) Revoke(ctx context.Context, token string) error {

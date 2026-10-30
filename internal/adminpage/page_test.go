@@ -374,7 +374,7 @@ func TestDashboardRendersAccounts(t *testing.T) {
 		t.Fatalf("dashboard returned %d, want 200", rec.Code)
 	}
 	body := rec.Body.String()
-	for _, want := range []string{"account-a", "account-b", "orders", "complete", "2026-10-29T12:00:00Z", "never", `action="/admin/connect"`, `action="/admin/logout"`} {
+	for _, want := range []string{"account-a", "account-b", "orders", "complete", "2026-10-29T09:00:00-03:00", "never", `action="/admin/connect"`, `action="/admin/logout"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("dashboard body lacks %q", want)
 		}
@@ -468,7 +468,7 @@ func TestDashboardShowsReplicaCoverageStates(t *testing.T) {
 		t.Fatalf("dashboard returned %d, want 200", rec.Code)
 	}
 	body := rec.Body.String()
-	for _, want := range []string{"products", "customers", "orders", "<td>complete</td>", "<td>partial</td>", "<td>error</td>", "<td>pending</td>", "2026-10-29T12:00:00Z", "never"} {
+	for _, want := range []string{"products", "customers", "orders", "<td>complete</td>", "<td>partial</td>", "<td>error</td>", "<td>pending</td>", "2026-10-29T09:00:00-03:00", "never"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("dashboard body lacks %q", want)
 		}

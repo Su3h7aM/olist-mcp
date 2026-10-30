@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/su3h7am/olist-mcp/internal/timestamp"
 )
 
 const (
@@ -51,7 +52,7 @@ func diagnostics(_ context.Context, _ *mcp.CallToolRequest, _ DiagnosticsInput) 
 		Version:    serverVersion,
 		Status:     "ok",
 		Prototype:  true,
-		ServerTime: formatBrasilia(time.Now()),
+		ServerTime: timestamp.Format(time.Now()),
 	}, nil
 }
 

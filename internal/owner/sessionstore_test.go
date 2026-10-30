@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/su3h7am/olist-mcp/internal/timestamp"
 	_ "modernc.org/sqlite"
 )
 
@@ -51,7 +52,7 @@ func TestSessionsPutGetRoundTrip(t *testing.T) {
 	s, _ := openTestSessions(t)
 	ctx := context.Background()
 	csrf := testCSRF(0)
-	expires := time.Now().Add(time.Hour).UTC()
+	expires := time.Now().Add(time.Hour)
 	if err := s.Put(ctx, "round-trip-id", csrf, expires); err != nil {
 		t.Fatal(err)
 	}
@@ -62,12 +63,8 @@ func TestSessionsPutGetRoundTrip(t *testing.T) {
 	if !bytes.Equal(gotCSRF, csrf) {
 		t.Fatalf("csrf mismatch: got %x want %x", gotCSRF, csrf)
 	}
-	wantExp, err := time.Parse(time.RFC3339Nano, expires.Format(time.RFC3339Nano))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !gotExp.Equal(wantExp) {
-		t.Fatalf("expiry mismatch: got %v want %v", gotExp, wantExp)
+	if gotExp.Unix() != expires.Unix() {
+		t.Fatalf("expiry mismatch: got %v want %v", gotExp, expires)
 	}
 }
 
@@ -107,7 +104,7 @@ func TestSessionsGetExpiredRemovesRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	sum := sha256.Sum256([]byte(id))
-	past := time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano)
+	past := timestamp.Format(time.Now().Add(-time.Minute))
 	if _, err := db.Exec(`UPDATE owner_sessions SET expires_at=? WHERE session_hash=?`, past, hex.EncodeToString(sum[:])); err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +144,7 @@ func TestSessionsCountIgnoresExpired(t *testing.T) {
 		t.Fatal(err)
 	}
 	sum := sha256.Sum256([]byte("dead-1"))
-	past := now.Add(-time.Minute).UTC().Format(time.RFC3339Nano)
+	past := timestamp.Format(now.Add(-time.Minute))
 	if _, err := db.Exec(`INSERT INTO owner_sessions(session_hash, csrf, expires_at) VALUES(?,?,?)`, hex.EncodeToString(sum[:]), testCSRF(6), past); err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +169,7 @@ func TestSessionsDeleteExpired(t *testing.T) {
 	}
 	for i, id := range []string{"dead-a", "dead-b"} {
 		sum := sha256.Sum256([]byte(id))
-		past := now.Add(-time.Duration(i+1) * time.Minute).UTC().Format(time.RFC3339Nano)
+		past := timestamp.Format(now.Add(-time.Duration(i+1) * time.Minute))
 		if _, err := db.Exec(`INSERT INTO owner_sessions(session_hash, csrf, expires_at) VALUES(?,?,?)`, hex.EncodeToString(sum[:]), testCSRF(byte(9+i)), past); err != nil {
 			t.Fatal(err)
 		}
@@ -221,12 +218,8 @@ func TestSessionsPutReplaces(t *testing.T) {
 	if !bytes.Equal(gotCSRF, newCSRF) {
 		t.Fatal("replacement csrf not stored")
 	}
-	wantExp, err := time.Parse(time.RFC3339Nano, newExp.UTC().Format(time.RFC3339Nano))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !gotExp.Equal(wantExp) {
-		t.Fatalf("replacement expiry mismatch: got %v want %v", gotExp, wantExp)
+	if gotExp.Unix() != newExp.Unix() {
+		t.Fatalf("replacement expiry mismatch: got %v want %v", gotExp, newExp)
 	}
 }
 

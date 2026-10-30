@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
+	"github.com/su3h7am/olist-mcp/internal/timestamp"
 )
 
 // Tokens and their encodings are compared with bytes.Contains and never printed.
@@ -160,14 +161,15 @@ func TestExpiredGrantFailsClosed(t *testing.T) {
 	s, _ := gsStore(t, filepath.Join(t.TempDir(), "control.db"), gsAudience)
 	token := gsToken(t)
 	g := gsGrant("client-1", "a")
-	g.Expires = time.Now().Add(300 * time.Millisecond)
+	// Stored expiry keeps whole seconds, so the TTL must clear the truncation.
+	g.Expires = time.Now().Add(2 * time.Second)
 	if err := s.Put(ctx, token, g); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Verify(ctx, token, nil); err != nil {
 		t.Fatalf("live grant rejected: %v", err)
 	}
-	time.Sleep(400 * time.Millisecond)
+	time.Sleep(2100 * time.Millisecond)
 	_, err := s.Verify(ctx, token, nil)
 	gsRequireInvalid(t, err)
 }
@@ -190,7 +192,7 @@ func TestMalformedStoredGrantsFailClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	hash := sha256.Sum256([]byte(token))
-	future := time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano)
+	future := timestamp.Format(time.Now().Add(time.Hour))
 
 	cases := map[string]map[string]any{
 		"accounts not JSON":    {"accounts": "a,b"},
@@ -203,7 +205,7 @@ func TestMalformedStoredGrantsFailClosed(t *testing.T) {
 		"subject empty":        {"subject": ""},
 		"expires garbage":      {"expires": "tomorrow"},
 		"expires empty":        {"expires": ""},
-		"expires past":         {"expires": time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano)},
+		"expires past":         {"expires": timestamp.Format(time.Now().Add(-time.Hour))},
 		"revoked flag other":   {"revoked": 2},
 		"audience changed":     {"audience": gsOther},
 	}

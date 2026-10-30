@@ -21,6 +21,7 @@ import (
 	"github.com/su3h7am/olist-mcp/internal/owner"
 	"github.com/su3h7am/olist-mcp/internal/replicaread"
 	"github.com/su3h7am/olist-mcp/internal/syncstate"
+	"github.com/su3h7am/olist-mcp/internal/timestamp"
 )
 
 const (
@@ -248,7 +249,7 @@ func (h *Handler) dashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := h.now()
-	data := dashboardData{CSRF: token, Updated: now.UTC().Format(time.RFC3339)}
+	data := dashboardData{CSRF: token, Updated: timestamp.Format(now)}
 	accounts, err := h.accounts(r.Context())
 	if err != nil {
 		data.Error = accountsFailedMsg
@@ -391,7 +392,7 @@ func progressText(r syncstate.Resource) string {
 		s = fmt.Sprintf("%s pass: %d records, %d skipped, %d pages", kind, p.Records, p.Skipped, p.Pages)
 	}
 	if r.Kind == syncstate.KindDelta && !r.Since.IsZero() {
-		s += " changes since " + r.Since.UTC().Format(time.RFC3339)
+		s += " changes since " + timestamp.Format(r.Since)
 	}
 	return s
 }
@@ -445,7 +446,7 @@ func demandText(act syncstate.Account) (string, string) {
 	d := act.Demand
 	last := "never"
 	if !d.LastAt.IsZero() {
-		last = d.LastAt.UTC().Format(time.RFC3339)
+		last = timestamp.Format(d.LastAt)
 	}
 	s := fmt.Sprintf("Agents: %d mirror hits, %d live fetches, %d live searches, %d errors, %d rate-limited; last at %s",
 		d.MirrorHits, d.LiveFetches, d.LiveSearches, d.Errors, d.RateLimited, last)
@@ -484,7 +485,7 @@ func lastSuccessText(value string) string {
 		return "never"
 	}
 	if parsed, err := time.Parse(time.RFC3339Nano, value); err == nil {
-		return parsed.UTC().Format(time.RFC3339)
+		return timestamp.Format(parsed)
 	}
 	return value
 }

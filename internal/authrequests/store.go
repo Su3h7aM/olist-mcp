@@ -18,6 +18,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/su3h7am/olist-mcp/internal/timestamp"
 )
 
 const (
@@ -146,7 +148,7 @@ func (s *Store) Create(ctx context.Context, req Request) (string, error) {
 		(request_hash, client_id, redirect_uri, code_challenge, scope, resource, state, expires_at, created_at)
 		VALUES (?,?,?,?,?,?,?,?,?)`,
 		hash(id), req.ClientID, req.RedirectURI, req.CodeChallenge, req.Scope, req.Resource, req.State,
-		now.Add(requestTTL).Format(time.RFC3339Nano), now.Format(time.RFC3339Nano))
+		timestamp.Format(now.Add(requestTTL)), timestamp.Format(now))
 	if err != nil {
 		return "", err
 	}
@@ -191,7 +193,7 @@ func (s *Store) Approve(ctx context.Context, requestID, owner string, accounts [
 		return "", ErrExpired
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO oauth_auth_approvals (request_hash, owner, accounts, approved_at) VALUES (?,?,?,?)`,
-		hash(requestID), owner, string(accountsJSON), now.Format(time.RFC3339Nano))
+		hash(requestID), owner, string(accountsJSON), timestamp.Format(now))
 	if err != nil {
 		if isUnique(err) {
 			return "", ErrAlreadyApproved
@@ -199,7 +201,7 @@ func (s *Store) Approve(ctx context.Context, requestID, owner string, accounts [
 		return "", err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO oauth_auth_codes (code_hash, request_hash, expires_at) VALUES (?,?,?)`,
-		hash(code), hash(requestID), now.Add(codeTTL).Format(time.RFC3339Nano))
+		hash(code), hash(requestID), timestamp.Format(now.Add(codeTTL)))
 	if err != nil {
 		return "", err
 	}
@@ -300,7 +302,7 @@ func (s *Store) Consume(ctx context.Context, code, clientID, redirectURI, verifi
 		return Grant{}, ErrMismatch
 	}
 	res, err := tx.ExecContext(ctx, `UPDATE oauth_auth_codes SET consumed_at=? WHERE code_hash=? AND consumed_at IS NULL`,
-		now.Format(time.RFC3339Nano), hash(code))
+		timestamp.Format(now), hash(code))
 	if err != nil {
 		return Grant{}, err
 	}

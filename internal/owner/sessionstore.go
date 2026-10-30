@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/su3h7am/olist-mcp/internal/timestamp"
 )
 
 // Sessions persists owner sessions so a restart does not sign the owner out.
@@ -45,7 +47,7 @@ func (s *Sessions) Put(ctx context.Context, id string, csrf []byte, expires time
 		return errors.New("owner session expiry must be in the future")
 	}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO owner_sessions(session_hash, csrf, expires_at) VALUES(?,?,?) ON CONFLICT(session_hash) DO UPDATE SET csrf=excluded.csrf, expires_at=excluded.expires_at`,
-		hashID(id), csrf, expires.UTC().Format(time.RFC3339Nano))
+		hashID(id), csrf, timestamp.Format(expires))
 	if err != nil {
 		return fmt.Errorf("owner session store: %w", err)
 	}

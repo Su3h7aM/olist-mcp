@@ -265,8 +265,8 @@ func TestCreatedAtUsesInjectedClock(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ := r.Get(ctx, "client-1")
-	if !got.CreatedAt.Equal(fixed) {
-		t.Fatalf("created at = %v, want %v", got.CreatedAt, fixed)
+	if !got.CreatedAt.Equal(fixed.Truncate(time.Second)) {
+		t.Fatalf("created at = %v, want %v", got.CreatedAt, fixed.Truncate(time.Second))
 	}
 }
 

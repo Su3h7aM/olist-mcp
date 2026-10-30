@@ -102,7 +102,7 @@ func TestProductListThenDetail(test *testing.T) {
 	if got["preco_custo_medio_cents"] != nil || got["observacoes"] != nil {
 		test.Fatalf("detail-only columns must be NULL: %v", got)
 	}
-	if got["list_seen_at"] != "2026-09-15T12:00:00Z" {
+	if got["list_seen_at"] != "2026-09-15T09:00:00-03:00" {
 		test.Fatalf("list_seen_at: %v", got["list_seen_at"])
 	}
 	detail := json.RawMessage(`{
@@ -130,7 +130,7 @@ func TestProductListThenDetail(test *testing.T) {
 	if got["preco_custo_medio_cents"] != int64(750) {
 		test.Fatalf("custo medio: %v", got["preco_custo_medio_cents"])
 	}
-	if got["detail_state"] != "detail" || got["detail_synced_at"] != "2026-09-16T12:00:00Z" {
+	if got["detail_state"] != "detail" || got["detail_synced_at"] != "2026-09-16T09:00:00-03:00" {
 		test.Fatalf("detail state: %v", got)
 	}
 	if variationCount := count(test, db, "SELECT count(*) FROM product_variations WHERE account_id = 'acc-a' AND product_id = 100"); variationCount != 1 {
@@ -185,10 +185,10 @@ func TestProductListDoesNotChangeDetailState(test *testing.T) {
 	if got["descricao"] != "D2" || got["sku"] != "S" {
 		test.Fatalf("list fields not updated: %v", got)
 	}
-	if got["list_seen_at"] != "2026-09-16T12:00:00Z" {
+	if got["list_seen_at"] != "2026-09-16T09:00:00-03:00" {
 		test.Fatalf("list_seen_at: %v", got)
 	}
-	if got["detail_synced_at"] != "2026-09-15T12:00:00Z" {
+	if got["detail_synced_at"] != "2026-09-15T09:00:00-03:00" {
 		test.Fatalf("detail_synced_at must be untouched: %v", got)
 	}
 }
@@ -235,7 +235,7 @@ func TestStockWrite(test *testing.T) {
 	if err := db.QueryRowContext(ctx, "SELECT saldo, disponivel, desconsiderar, snapshot_at FROM stock_balance WHERE account_id = 'acc-a' AND product_id = 501 AND deposit_id = 7").Scan(&balance, &available, &ignoreBalance, &snapshot); err != nil {
 		test.Fatal(err)
 	}
-	if balance != 10.5 || available != 8.5 || ignoreBalance != 1 || snapshot != "2026-09-15T12:00:00Z" {
+	if balance != 10.5 || available != 8.5 || ignoreBalance != 1 || snapshot != "2026-09-15T09:00:00-03:00" {
 		test.Fatalf("balance row: %v %v %v %q", balance, available, ignoreBalance, snapshot)
 	}
 	got := queryProduct(test, db, "acc-a", 501)

@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"fmt"
 	"strconv"
-	"time"
 )
 
 // Reader serves read-only account-tool views over the relational replica.
@@ -328,12 +327,6 @@ func observedText(value any) string {
 		return ""
 	}
 	text, _ := stringValue(value)
-	if text == "" {
-		return ""
-	}
-	if _, err := time.Parse(time.RFC3339, text); err != nil {
-		return text
-	}
 	return text
 }
 

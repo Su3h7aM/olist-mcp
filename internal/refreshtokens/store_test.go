@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/su3h7am/olist-mcp/internal/timestamp"
 	_ "modernc.org/sqlite"
 )
 
@@ -424,7 +425,7 @@ func TestOpenEnforcesForeignKeys(t *testing.T) {
 	}
 	bogus := bytes.Repeat([]byte{3}, 32)
 	_, err := db.Exec(`INSERT INTO oauth_refresh_token (token_hash, family_hash, expires_at) VALUES (?,?,?)`,
-		bytes.Repeat([]byte{4}, 32), bogus, time.Now().UTC().Format(time.RFC3339Nano))
+		bytes.Repeat([]byte{4}, 32), bogus, timestamp.Format(time.Now()))
 	if err == nil {
 		t.Fatal("insert with a bogus family was accepted")
 	}
