@@ -4,6 +4,9 @@ import (
 	"errors"
 	"slices"
 	"strconv"
+	"strings"
+
+	"github.com/su3h7am/olist-mcp/internal/replicasync"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -18,6 +21,46 @@ const (
 	ResourceOrders    = "orders"
 )
 
+// DetailResources is derived from the sync specifications and shared with the gateway.
+var DetailResources = func() map[string]replicasync.Endpoint {
+	routes := make(map[string]replicasync.Endpoint)
+	stages := [][]replicasync.Endpoint{replicasync.Stage0Endpoints(), replicasync.Stage1Endpoints(), replicasync.Stage2Endpoints(), replicasync.ChildrenEndpoints()}
+	for _, stage := range stages {
+		for _, endpoint := range stage {
+			if endpoint.Detail == nil {
+				continue
+			}
+			name := endpoint.Name
+			if name == "contacts" {
+				name = ResourceCustomers
+			}
+			routes[name] = endpoint
+		}
+	}
+	return routes
+}()
+
+func DetailResourceNames() []string {
+	names := make([]string, 0, len(DetailResources))
+	for name := range DetailResources {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
+}
+
+func DetailResource(resource string) (string, replicasync.Endpoint, bool) {
+	if endpoint, ok := DetailResources[resource]; ok {
+		return resource, endpoint, true
+	}
+	for name, endpoint := range DetailResources {
+		if resource == strings.TrimPrefix(endpoint.Path, "/") {
+			return name, endpoint, true
+		}
+	}
+	return "", replicasync.Endpoint{}, false
+}
+
 // ViewSummary returns the small per-resource field set; ViewFull returns the
 // whole stored payload.
 const (
@@ -28,7 +71,7 @@ const (
 var publicResources = []string{ResourceProducts, ResourceCustomers, ResourceOrders}
 
 // storedResource maps one public resource name to the name Olist and the
-// mirror store use: products to "produtos", customers to "contatos" and
+// replica store use: products to "produtos", customers to "contatos" and
 // orders to "pedidos".
 func storedResource(public string) (string, error) {
 	switch public {
@@ -46,7 +89,7 @@ func storedResource(public string) (string, error) {
 // resourceError reports an unsupported public resource name without leaking
 // anything but the name itself.
 func resourceError(public string) error {
-	return errors.New("unsupported resource " + strconv.Quote(public) + ": use one of products, customers, orders")
+	return errors.New("unsupported resource " + strconv.Quote(public) + ": no detail endpoint available; use one of " + strings.Join(DetailResourceNames(), ", "))
 }
 
 func parseResource(public string) (string, error) {
@@ -140,11 +183,11 @@ func resolveAccount(req *mcp.CallToolRequest, account string) (string, error) {
 
 // summarizeView projects a decoded stored payload onto the small explicit
 // per-resource summary field set. Full payloads pass through untouched.
-// Products: id, sku, descricao, gtin, situacao, unidade, price (from
-// precos.preco when present). Customers: id, nome, cpfCnpj, email, telefone,
-// situacao. Orders: id, numeroPedido, data (data, else dataCriacao),
-// situacao, cliente (id and nome), valorTotalPedido (valorTotalPedido, else
-// valor). A key is present only when its value is.
+// Products: id, sku, descricao, gtin, situacao, unidade. Customers: id, nome,
+// cpfCnpj, email, telefone, situacao. Orders: id, numeroPedido, data (detail
+// field data, else list field dataCriacao), situacao, cliente (id and nome),
+// valorTotalPedido (detail field valorTotalPedido, else list field valor).
+// A key is present only when its value is.
 func summarizeView(stored string, payload any) any {
 	m, ok := payload.(map[string]any)
 	if !ok {
@@ -152,13 +195,7 @@ func summarizeView(stored string, payload any) any {
 	}
 	switch stored {
 	case "produtos":
-		out := pickKeys(m, "id", "sku", "descricao", "gtin", "situacao", "unidade")
-		if precos, ok := m["precos"].(map[string]any); ok {
-			if price, ok := precos["preco"]; ok && price != nil {
-				out["price"] = price
-			}
-		}
-		return out
+		return pickKeys(m, "id", "sku", "descricao", "gtin", "situacao", "unidade")
 	case "contatos":
 		return pickKeys(m, "id", "nome", "cpfCnpj", "email", "telefone", "situacao")
 	case "pedidos":

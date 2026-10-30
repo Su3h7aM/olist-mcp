@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -26,24 +27,24 @@ type ReplicaReader interface {
 // RecordOutput is the envelope for one record. Resource is the public name
 // (products, customers or orders).
 type RecordOutput struct {
-	Account    string `json:"account"`
-	Resource   string `json:"resource"`
-	ID         string `json:"id"`
-	Payload    any    `json:"payload"`
-	ObservedAt string `json:"observed_at"`
-	Source     string `json:"source"`
+	Account          string `json:"account"`
+	Resource         string `json:"resource"`
+	ID               string `json:"id"`
+	Payload          any    `json:"payload"`
+	ObservedAt       string `json:"observed_at"`
+	Source           string `json:"source"`
+	ReplicaSaved     *bool  `json:"replica_saved,omitempty"`
+	ReplicaSaveError string `json:"replica_save_error,omitempty"`
 }
 
 // ResourceStatus is the sync state of one resource within an account.
-// Progress is present only when the mirror reports it.
 type ResourceStatus struct {
-	Resource      string   `json:"resource"`
-	Status        string   `json:"status"`
-	LastSuccessAt string   `json:"last_success_at,omitempty"`
-	Progress      *float64 `json:"progress,omitempty"`
+	Resource      string `json:"resource"`
+	Status        string `json:"status"`
+	LastSuccessAt string `json:"last_success_at,omitempty"`
 }
 
-// SyncStatusOutput lists every mirrored resource for one account.
+// SyncStatusOutput lists every replicated resource for one account.
 type SyncStatusOutput struct {
 	Account   string           `json:"account"`
 	Resources []ResourceStatus `json:"resources"`
@@ -62,7 +63,7 @@ type ListAccountsOutput struct {
 
 type getRecordInput struct {
 	Account  string `json:"account,omitempty" jsonschema:"Account ID granted to this client; omit it when the token grants exactly one account (see list_accounts)"`
-	Resource string `json:"resource" jsonschema:"One of products, customers or orders"`
+	Resource string `json:"resource" jsonschema:"Detail-bearing resource name"`
 	ID       string `json:"id" jsonschema:"Remote record ID (required)"`
 }
 
@@ -107,23 +108,23 @@ type searchRecordsOutput struct {
 }
 
 // getRecordDescription says what the tool reads and how to call it.
-const getRecordDescription = `Fetch one record by id for a granted account. Reads the local replica; on a replica miss when a live backend is configured, it reads Olist live and saves the record, which spends API quota and may answer rate-limited (wait the reported delay before retrying). resource is one of products, customers, orders (stored by Olist as produtos, contatos, pedidos). id is required. Output timestamps are RFC3339 in America/Sao_Paulo time (offset -03:00). account may be omitted when the token grants exactly one account; call list_accounts for your account ids. Example: {"resource": "orders", "id": "123"}.`
+var getRecordDescription = `Fetch one record by id for a granted account. On a replica miss, fetch and save from Olist. Supported resources: ` + strings.Join(DetailResourceNames(), ", ") + `. id is required; account must be granted.`
 
 // syncStatusDescription documents the status enum.
-const syncStatusDescription = `Report mirror sync status for every resource of a granted account. Reads the local mirror only. status per resource is one of pending, partial, complete, error, not_applicable; last_success_at is RFC3339 in America/Sao_Paulo time (offset -03:00); progress is present only when the mirror reports it. account may be omitted when the token grants exactly one account; call list_accounts for your account ids. Example: {"account": "loja-a"}.`
+const syncStatusDescription = `Report replica sync status for every resource of a granted account. Reads the local replica only. status per resource is one of pending, running, paused, done, error; last_success_at is RFC3339 in America/Sao_Paulo time (offset -03:00). account may be omitted when the token grants exactly one account; call list_accounts for your account ids. Example: {"account": "loja-a"}.`
 
 // listAccountsDescription documents the no-input read tool.
 const listAccountsDescription = `List the accounts this token may read (id and display_name). Reads local configuration only, no inputs. When the token grants exactly one account, the other tools default to it and account may be omitted; otherwise account is required. Example: {}.`
 
 // searchRecordsDescription tells an agent when to use the live search.
-const searchRecordsDescription = `Live query against Olist for a granted account; use for the latest/newest records, for lookups by name/tax id/email/order number/date, or when list_records says the mirror is incomplete. Reads Olist live, never the mirror: each call spends API quota, so keep limit small, and a call may answer rate-limited (wait the reported delay before retrying). resource is one of products, customers, orders (stored by Olist as produtos, contatos, pedidos). view is summary (default) or full. Summary fields: products: id, sku, descricao, gtin, situacao, unidade, price; customers: id, nome, cpfCnpj, email, telefone, situacao; orders: id, numeroPedido, data, situacao, cliente (id and nome), valorTotalPedido. Filters supported per resource: products: name, code (SKU), status, updated_since; customers: name, code, tax_id (CPF/CNPJ), email, status, updated_since; orders: number, name (customer), code (customer code), tax_id, status, date_from, date_to, updated_since. Status values: products status is A (active), I (inactive), E (deleted); customers status is situacao B (active), A (active with system access), I (inactive), E (deleted) or statusCrm L (lead), P (prospect), C (client), I (inactive); orders status is Olist's numeric situation: 0 Aberta, 1 Faturada, 2 Cancelada, 3 Aprovada, 4 Preparando Envio, 5 Enviada, 6 Entregue, 7 Pronto Envio, 8 Dados Incompletos, 9 Nao Entregue, 10 Em Devolucao. newest_first is supported for customers and orders but NOT produtos (the gateway returns an error for produtos). date_from/date_to filter by order creation date. Date inputs are YYYY-MM-DD days in America/Sao_Paulo and updated_since is YYYY-MM-DD HH:MM:SS in America/Sao_Paulo; output timestamps are RFC3339 in America/Sao_Paulo time (offset -03:00). account may be omitted when the token grants exactly one account; call list_accounts for your account ids. Example: {"resource": "orders", "status": "1", "limit": 10}.`
+const searchRecordsDescription = `Live query against Olist for a granted account; use for the latest/newest records, for lookups by name/tax id/email/order number/date, or when list_records says the replica is incomplete. Reads Olist live, never the replica: each call spends API quota, so keep limit small, and a call may answer rate-limited (wait the reported delay before retrying). resource is one of products, customers, orders (stored by Olist as produtos, contatos, pedidos). view is summary (default) or full. Summary fields: products: id, sku, descricao, gtin, situacao, unidade; customers: id, nome, cpfCnpj, email, telefone, situacao; orders: id, numeroPedido, data (detail data, else list dataCriacao), situacao, cliente (id and nome), valorTotalPedido (detail valorTotalPedido, else list valor). Filters supported per resource: products: name, code (SKU), status, updated_since; customers: name, code, tax_id (CPF/CNPJ), email, status, updated_since; orders: number, name (customer), code (customer code), tax_id, status, date_from, date_to, updated_since. Status values: products status is A (active), I (inactive), E (deleted); customers status is situacao B (active), A (active with system access), I (inactive), E (deleted) or statusCrm L (lead), P (prospect), C (client), I (inactive); orders status is Olist's numeric situation: 0 Aberta, 1 Faturada, 2 Cancelada, 3 Aprovada, 4 Preparando Envio, 5 Enviada, 6 Entregue, 7 Pronto Envio, 8 Dados Incompletos, 9 Nao Entregue, 10 Em Devolucao. newest_first is supported for customers and orders but NOT produtos (the gateway returns an error for produtos). date_from/date_to filter by order creation date. Date inputs are YYYY-MM-DD days in America/Sao_Paulo and updated_since is YYYY-MM-DD HH:MM:SS in America/Sao_Paulo; output timestamps are RFC3339 in America/Sao_Paulo time (offset -03:00). account may be omitted when the token grants exactly one account; call list_accounts for your account ids. Example: {"resource": "orders", "status": "1", "limit": 10}.`
 
-// publicResourcesOrder is the fixed mirrored set, always reported in this order.
+// publicResourcesOrder is the fixed replicated set, always reported in this order.
 var publicResourcesOrder = []string{ResourceProducts, ResourceCustomers, ResourceOrders}
 
 func getRecordInputSchema() (any, error) {
 	return inputSchema[getRecordInput](func(s *jsonschema.Schema) {
-		setEnum(s, "resource", publicResources...)
+		setEnum(s, "resource", DetailResourceNames()...)
 	})
 }
 
@@ -152,7 +153,7 @@ func addAccountTools(s *mcp.Server, reader ReplicaReader) error {
 }
 
 // addAccountToolsWithGateway registers the per-account tools. A nil gateway
-// keeps the mirror-only tools; a non-nil gateway adds live reads.
+// keeps the replica-only tools; a non-nil gateway adds live reads.
 func addAccountToolsWithGateway(s *mcp.Server, reader ReplicaReader, gw Gateway) error {
 	if s == nil || reader == nil {
 		return errors.New("server and replica reader required")
@@ -169,7 +170,7 @@ func addAccountToolsWithGateway(s *mcp.Server, reader ReplicaReader, gw Gateway)
 	if err != nil {
 		return err
 	}
-	// get_record reads live only on a mirror miss when a Gateway is configured,
+	// get_record reads live only on a replica miss when a Gateway is configured,
 	// so its open-world hint follows the Gateway.
 	mcp.AddTool(s, &mcp.Tool{Name: "get_record", Description: getRecordDescription, Annotations: toolAnnotations(gw != nil), InputSchema: getSchema}, getRecordWithGateway(reader, gw))
 	mcp.AddTool(s, &mcp.Tool{Name: "sync_status", Description: syncStatusDescription, Annotations: toolAnnotations(false), InputSchema: syncSchema}, syncStatus(reader))
@@ -205,12 +206,12 @@ func gatewayMessage(err error) error {
 func decodePayload(raw json.RawMessage) (any, error) {
 	var payload any
 	if !json.Valid(raw) {
-		return nil, errors.New("invalid mirror record")
+		return nil, errors.New("invalid replica record")
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
 	if err := decoder.Decode(&payload); err != nil {
-		return nil, errors.New("invalid mirror record")
+		return nil, errors.New("invalid replica record")
 	}
 	return payload, nil
 }
@@ -242,10 +243,11 @@ func getRecordWithGateway(reader ReplicaReader, gw Gateway) func(context.Context
 		if in.ID == "" {
 			return nil, out, errors.New("id is required")
 		}
-		stored, err := parseResource(in.Resource)
-		if err != nil {
-			return nil, out, err
+		endpoint, ok := DetailResources[in.Resource]
+		if !ok {
+			return nil, out, resourceError(in.Resource)
 		}
+		stored := strings.TrimPrefix(endpoint.Path, "/")
 		if gw != nil {
 			res, err := gw.Record(ctx, account, stored, in.ID)
 			if err != nil {
@@ -255,17 +257,17 @@ func getRecordWithGateway(reader ReplicaReader, gw Gateway) func(context.Context
 			if err != nil {
 				return nil, RecordOutput{}, err
 			}
-			out = RecordOutput{Account: account, Resource: in.Resource, ID: res.ID, Payload: payload, ObservedAt: timestamp.Format(res.ObservedAt), Source: string(res.Source)}
+			out = RecordOutput{Account: account, Resource: in.Resource, ID: res.ID, Payload: payload, ObservedAt: timestamp.Format(res.ObservedAt), Source: string(res.Source), ReplicaSaved: res.ReplicaSaved, ReplicaSaveError: res.ReplicaSaveError}
 			return nil, out, nil
 		}
 		row, found, err := reader.Record(ctx, account, in.Resource, in.ID, ViewFull)
 		if err != nil {
-			return nil, out, errors.New("mirror query failed")
+			return nil, out, errors.New("replica query failed")
 		}
 		if !found {
 			return nil, out, errors.New("record not found")
 		}
-		out = RecordOutput{Account: account, Resource: in.Resource, ID: row.RemoteID, Payload: row.Fields, ObservedAt: formatObservedString(row.ObservedAt), Source: string(SourceMirror)}
+		out = RecordOutput{Account: account, Resource: in.Resource, ID: row.RemoteID, Payload: row.Fields, ObservedAt: formatObservedString(row.ObservedAt), Source: string(SourceReplica)}
 		return nil, out, nil
 	}
 }

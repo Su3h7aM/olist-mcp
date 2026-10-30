@@ -58,13 +58,13 @@ func TestGetRecordGatewaySources(t *testing.T) {
 	seedReplicaCatalog(t, database, "a")
 	reader := openReplicaReader(t, database)
 	req := requestWithAccounts([]string{"a"})
-	// Nil gateway keeps mirror behaviour with source mirror.
+	// Nil gateway keeps replica behaviour with source replica.
 	_, out, err := getRecord(reader)(ctx, req, getRecordInput{Account: "a", Resource: "products", ID: "100"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.Source != "mirror" {
-		t.Fatalf("mirror source = %q", out.Source)
+	if out.Source != "replica" {
+		t.Fatalf("replica source = %q", out.Source)
 	}
 	// Gateway path reports olist source.
 	gw := &fakeGateway{recordRes: gwRecordResult()}
@@ -206,7 +206,7 @@ func toolNames(t *testing.T, reader ReplicaReader, gw Gateway) []string {
 	var wrapped http.Handler
 	var err error
 	if gw == nil {
-		wrapped, _, err = ProtectedMirror("https://example.com", verifier, reader)
+		wrapped, _, err = ProtectedReplica("https://example.com", verifier, reader)
 	} else {
 		wrapped, _, err = ProtectedGateway("https://example.com", verifier, reader, gw)
 	}
@@ -408,7 +408,7 @@ func TestListRecordsCoverageEndToEnd(t *testing.T) {
 	markReplicaDone(t, doneDatabase, "a", "products")
 	doneReader := openReplicaReader(t, doneDatabase)
 	got := callList(t, doneReader)
-	if got["source"] != "mirror" {
+	if got["source"] != "replica" {
 		t.Fatalf("source: %v", got)
 	}
 	cov := got["coverage"].(map[string]any)
@@ -452,7 +452,7 @@ func listServerTools(t *testing.T, reader ReplicaReader, gw Gateway) []*mcp.Tool
 	var wrapped http.Handler
 	var err error
 	if gw == nil {
-		wrapped, _, err = ProtectedMirror("https://example.com", verifier, reader)
+		wrapped, _, err = ProtectedReplica("https://example.com", verifier, reader)
 	} else {
 		wrapped, _, err = ProtectedGateway("https://example.com", verifier, reader, gw)
 	}
@@ -483,7 +483,7 @@ func TestToolSurfaceNamesAndAnnotations(t *testing.T) {
 	for _, tool := range mirrorTools {
 		mirrorNames[tool.Name] = tool
 	}
-	// Mirror-only surface: diagnostics, list, get, sync and accounts.
+	// Replica-only surface: diagnostics, list, get, sync and accounts.
 	for _, want := range []string{"olist_diagnostics", "list_records", "get_record", "sync_status", "list_accounts"} {
 		if _, ok := mirrorNames[want]; !ok {
 			t.Fatalf("mirror tools miss %q: %+v", want, mirrorTools)
@@ -517,5 +517,28 @@ func TestToolSurfaceNamesAndAnnotations(t *testing.T) {
 	}
 	if _, ok := byName["list_accounts"]; !ok {
 		t.Fatal("live tools miss list_accounts")
+	}
+}
+func TestGetRecordUngrantedDoesNotCallGateway(t *testing.T) {
+	db := openReplicaDB(t, "a")
+	reader := openReplicaReader(t, db)
+	gw := &fakeGateway{recordRes: gwRecordResult()}
+	_, _, err := getRecordWithGateway(reader, gw)(context.Background(), requestWithAccounts([]string{"a"}), getRecordInput{Account: "b", Resource: "invoices", ID: "77"})
+	if err == nil || gw.recordCalls != 0 {
+		t.Fatalf("err=%v calls=%d", err, gw.recordCalls)
+	}
+}
+
+func TestGetRecordReportsSaveFailure(t *testing.T) {
+	db := openReplicaDB(t, "a")
+	reader := openReplicaReader(t, db)
+	saved := false
+	result := gwRecordResult()
+	result.ReplicaSaved = &saved
+	result.ReplicaSaveError = "write_failed"
+	gw := &fakeGateway{recordRes: result}
+	_, out, err := getRecordWithGateway(reader, gw)(context.Background(), requestWithAccounts([]string{"a"}), getRecordInput{Resource: "invoices", ID: "9"})
+	if err != nil || out.ReplicaSaved == nil || *out.ReplicaSaved || out.ReplicaSaveError != "write_failed" {
+		t.Fatalf("out=%+v err=%v", out, err)
 	}
 }

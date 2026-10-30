@@ -21,7 +21,7 @@ func replicaVerifier(grant ...string) func(context.Context, string, *http.Reques
 
 func serveReplica(t *testing.T, reader ReplicaReader) *mcp.ClientSession {
 	t.Helper()
-	wrapped, _, err := ProtectedMirror("https://example.com", replicaVerifier("a"), reader)
+	wrapped, _, err := ProtectedReplica("https://example.com", replicaVerifier("a"), reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestListRecordsEnforcesGrant(t *testing.T) {
 	seedReplicaCatalog(t, database, "a")
 	seedReplicaCatalog(t, database, "b")
 	reader := openReplicaReader(t, database)
-	wrapped, _, err := ProtectedMirror("https://example.com", replicaVerifier("a"), reader)
+	wrapped, _, err := ProtectedReplica("https://example.com", replicaVerifier("a"), reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,14 +124,14 @@ func TestListRecordsPaginationAndView(t *testing.T) {
 		t.Fatalf("envelope: %v", first)
 	}
 	if _, present := first["total"]; present {
-		t.Fatalf("mirror total must be omitted when unknown: %v", first)
+		t.Fatalf("replica total must be omitted when unknown: %v", first)
 	}
 	items := first["items"].([]any)
 	if len(items) != 2 || first["has_more"] != true || first["next_offset"] != float64(2) || first["limit"] != float64(2) || first["offset"] != float64(0) {
 		t.Fatalf("first page: %v", first)
 	}
 	payload := items[0].(map[string]any)["payload"].(map[string]any)
-	for _, k := range []string{"id", "sku", "descricao", "gtin", "situacao", "unidade", "price"} {
+	for _, k := range []string{"id", "sku", "descricao", "gtin", "situacao", "unidade", "precos"} {
 		if _, present := payload[k]; !present {
 			t.Fatalf("summary misses %q: %v", k, payload)
 		}

@@ -12,9 +12,9 @@ import (
 type Source string
 
 const (
-	// SourceMirror is the local replica/cache; the record may lag Olist by up to
+	// SourceReplica is the local replica/cache; the record may lag Olist by up to
 	// the sync interval.
-	SourceMirror Source = "mirror"
+	SourceReplica Source = "replica"
 	// SourceOlist is a live read made for this request.
 	SourceOlist Source = "olist"
 )
@@ -37,10 +37,12 @@ func (e *RateLimitedError) Error() string {
 
 // RecordResult is one record and where it came from.
 type RecordResult struct {
-	ID         string
-	Payload    json.RawMessage
-	ObservedAt time.Time
-	Source     Source
+	ID               string
+	Payload          json.RawMessage
+	ObservedAt       time.Time
+	Source           Source
+	ReplicaSaved     *bool
+	ReplicaSaveError string
 }
 
 // SearchFilters are the live search criteria agents may use. Each resource
@@ -74,7 +76,7 @@ type SearchQuery struct {
 	Offset      int
 	NewestFirst bool
 	// Details fetches each match in full (one Olist read each, saved to the
-	// mirror). Without it the items are Olist's list summaries and are not saved.
+	// replica). Without it the items are Olist's list summaries and are not saved.
 	Details bool
 }
 
@@ -94,11 +96,11 @@ type SearchResult struct {
 
 // Gateway is the on-demand path to Olist. Everything it does for an agent has
 // priority over background sync, never sleeps out a rate limit, and saves what
-// it fetched to the mirror after the answer is ready, so an agent never waits
+// it fetched to the replica after the answer is ready, so an agent never waits
 // for a database write. Account authorization is the caller's job: the tools
 // check the token's grant before calling.
 type Gateway interface {
-	// Record returns one record. It reads the mirror first and asks Olist when
+	// Record returns one record. It reads the replica first and asks Olist when
 	// the record is missing.
 	Record(ctx context.Context, account, resource, id string) (RecordResult, error)
 	// Search queries Olist live.

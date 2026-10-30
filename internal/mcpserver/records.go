@@ -25,7 +25,7 @@ type Item struct {
 	ObservedAt string `json:"observed_at"`
 }
 
-// CoverageInfo describes how much of a resource the mirror holds.
+// CoverageInfo describes how much of a resource the replica holds.
 type CoverageInfo struct {
 	Status        string `json:"status"`
 	LastSuccessAt string `json:"last_success_at,omitempty"`
@@ -48,7 +48,7 @@ type ListOutput struct {
 }
 
 // listRecordsDescription says what the tool reads and how to call it.
-const listRecordsDescription = `Read one page from the local mirror for a granted account; fast, but may lag Olist and be incomplete until sync completes. Use search_records for live or filtered lookups. resource is one of products, customers, orders (stored by Olist as produtos, contatos, pedidos). view is summary (default) or full. Summary fields: products: id, sku, descricao, gtin, situacao, unidade, price; customers: id, nome, cpfCnpj, email, telefone, situacao; orders: id, numeroPedido, data, situacao, cliente (id and nome), valorTotalPedido. Output timestamps are RFC3339 in America/Sao_Paulo time (offset -03:00). account may be omitted when the token grants exactly one account; call list_accounts for your account ids. Example: {"resource": "products", "limit": 10}.`
+const listRecordsDescription = `Read one page from the local replica for a granted account; fast, but may lag Olist and be incomplete until sync completes. Use search_records for live or filtered lookups. resource is one of products, customers, orders (stored by Olist as produtos, contatos, pedidos). view is summary (default) or full. Summary fields: products: id, sku, descricao, gtin, situacao, unidade; customers: id, nome, cpfCnpj, email, telefone, situacao; orders: id, numeroPedido, data (detail data, else list dataCriacao), situacao, cliente (id and nome), valorTotalPedido (detail valorTotalPedido, else list valor). Output timestamps are RFC3339 in America/Sao_Paulo time (offset -03:00). account may be omitted when the token grants exactly one account; call list_accounts for your account ids. Example: {"resource": "products", "limit": 10}.`
 
 func listRecordsInputSchema() (any, error) {
 	return inputSchema[ListInput](func(s *jsonschema.Schema) {
@@ -59,15 +59,15 @@ func listRecordsInputSchema() (any, error) {
 	})
 }
 
-// NewWithMirror registers the scoped read tools. The verified token must carry
+// NewWithReplica registers the scoped read tools. The verified token must carry
 // the server-side grant as Extra["accounts"] of type []string; tool arguments
 // never widen it.
-func NewWithMirror(reader ReplicaReader) (*mcp.Server, error) {
+func NewWithReplica(reader ReplicaReader) (*mcp.Server, error) {
 	return NewWithGateway(reader, nil)
 }
 
 // NewWithGateway registers the scoped read tools with an optional on-demand
-// Gateway for live Olist reads. A nil gateway keeps the mirror-only tools.
+// Gateway for live Olist reads. A nil gateway keeps the replica-only tools.
 func NewWithGateway(reader ReplicaReader, gw Gateway) (*mcp.Server, error) {
 	if reader == nil {
 		return nil, errors.New("replica reader required")
@@ -107,15 +107,15 @@ func listRecords(reader ReplicaReader) func(context.Context, *mcp.CallToolReques
 		}
 		page, err := reader.Page(ctx, account, in.Resource, view, limit, in.Offset)
 		if err != nil {
-			return nil, out, errors.New("mirror query failed")
+			return nil, out, errors.New("replica query failed")
 		}
 		out.Account = account
 		out.Resource = in.Resource
-		out.Source = string(SourceMirror)
+		out.Source = string(SourceReplica)
 		out.View = view
 		out.Coverage = coverageInfo(ctx, reader, account, in.Resource)
 		if !out.Coverage.Complete {
-			out.Note = "The mirror is still being filled and results may be partial; use search_records for a live lookup."
+			out.Note = "The replica is still being filled and results may be partial; use search_records for a live lookup."
 		}
 		out.Offset = in.Offset
 		out.Limit = limit

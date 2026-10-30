@@ -172,7 +172,7 @@ func TestGetRecordRejectsBadResourceAndEmptyID(t *testing.T) {
 		name  string
 		input getRecordInput
 	}{
-		{"unsupported resource", getRecordInput{Account: "a", Resource: "notas", ID: "100"}},
+		{"unsupported resource", getRecordInput{Account: "a", Resource: "stock", ID: "100"}},
 		{"empty resource", getRecordInput{Account: "a", Resource: "", ID: "100"}},
 		{"empty id", getRecordInput{Account: "a", Resource: "products", ID: ""}},
 	} {
@@ -182,7 +182,7 @@ func TestGetRecordRejectsBadResourceAndEmptyID(t *testing.T) {
 			t.Fatalf("%s: expected empty output on error, got %+v", tc.name, out)
 		}
 	}
-	if _, _, err := getRecord(reader)(ctx, req, getRecordInput{Account: "a", Resource: "notas", ID: "100"}); err == nil || !strings.Contains(err.Error(), "unsupported resource") {
+	if _, _, err := getRecord(reader)(ctx, req, getRecordInput{Account: "a", Resource: "stock", ID: "100"}); err == nil || !strings.Contains(err.Error(), "unsupported resource") {
 		t.Fatalf("unsupported resource message: %v", err)
 	}
 }
@@ -234,14 +234,14 @@ func TestSyncStatusPendingAndValues(t *testing.T) {
 		}
 	}
 	got := out.Resources[0]
-	if got.Status != "done" || got.LastSuccessAt == "" || got.Progress != nil {
+	if got.Status != "done" || got.LastSuccessAt == "" {
 		t.Fatalf("products: %+v", got)
 	}
 	if _, err := time.Parse(time.RFC3339, got.LastSuccessAt); err != nil {
 		t.Fatalf("last_success_at %q is not RFC3339: %v", got.LastSuccessAt, err)
 	}
 	for _, r := range out.Resources[1:] {
-		if r.Status != "pending" || r.LastSuccessAt != "" || r.Progress != nil {
+		if r.Status != "pending" || r.LastSuccessAt != "" {
 			t.Fatalf("missing coverage must be pending and empty: %+v", r)
 		}
 	}
@@ -336,7 +336,7 @@ func TestInputSchemasCarryEnumsAndBounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := schemaProp(t, getSchema, "resource").Enum; len(got) != 3 {
+	if got := schemaProp(t, getSchema, "resource").Enum; len(got) != len(DetailResourceNames()) {
 		t.Fatalf("get_record resource enum: %v", got)
 	}
 	requireStringSet(t, getSchema, "resource", "id")
@@ -443,25 +443,16 @@ func TestSummarizeView(t *testing.T) {
 	if !ok {
 		t.Fatalf("type %T", summarizeView("produtos", product))
 	}
-	for _, k := range []string{"id", "sku", "descricao", "gtin", "situacao", "unidade", "price"} {
+	for _, k := range []string{"id", "sku", "descricao", "gtin", "situacao", "unidade"} {
 		if _, present := got[k]; !present {
 			t.Fatalf("products summary misses %q: %v", k, got)
 		}
 	}
-	if got["price"] != 9.5 {
-		t.Fatalf("price: %v", got)
-	}
-	for _, k := range []string{"precos", "estoque", "extra", "precoCusto"} {
+	for _, k := range []string{"precos", "estoque", "extra", "precoCusto", "price"} {
 		if _, present := got[k]; present {
 			t.Fatalf("products summary leaks %q: %v", k, got)
 		}
 	}
-	// price is present only when precos.preco is.
-	bare := summarizeView("produtos", map[string]any{"id": 1}).(map[string]any)
-	if _, present := bare["price"]; present {
-		t.Fatalf("price without precos: %v", bare)
-	}
-
 	customer := map[string]any{
 		"id": 2, "nome": "Ada", "cpfCnpj": "123", "email": "a@b.c",
 		"telefone": "999", "situacao": "B", "endereco": map[string]any{"uf": "SP"},

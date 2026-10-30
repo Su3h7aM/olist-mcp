@@ -132,15 +132,15 @@ func Parse(data []byte) (*Config, error) {
 
 // Validate checks every field and returns all problems joined together.
 func (c *Config) Validate() error {
-	errs := append(c.ValidateMirror(), c.validateDaemon()...)
+	errs := append(c.ValidateReplica(), c.validateDaemon()...)
 	return errors.Join(errs...)
 }
 
-// ValidateMirror checks only what the mirror needs: where to listen, the public
+// ValidateReplica checks only what the mirror needs: where to listen, the public
 // origin, the data directory and the accounts. The daemon validates the rest of
 // the configuration before it builds a runtime, so a caller that only mirrors
 // data is not forced to supply owner credentials.
-func (c *Config) ValidateMirror() []error {
+func (c *Config) ValidateReplica() []error {
 	var errs []error
 
 	if c.Listen == "" {
