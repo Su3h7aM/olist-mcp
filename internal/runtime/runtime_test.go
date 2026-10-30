@@ -646,6 +646,16 @@ func TestSyncWithoutConnectionFailsClosed(t *testing.T) {
 	if attempted != 1 {
 		t.Fatalf("endpoints failed = %d, want 1 (the cycle must stop at the first authorization failure)", attempted)
 	}
+	var failedEndpoint, lastError, nextAttempt string
+	if scanErr := f.rt.Replica().QueryRowContext(context.Background(), "SELECT endpoint, COALESCE(last_error, ''), COALESCE(next_attempt_at, '') FROM sync_progress WHERE account_id = ? AND state = 'error'", "acc-a").Scan(&failedEndpoint, &lastError, &nextAttempt); scanErr != nil {
+		t.Fatal(scanErr)
+	}
+	if !strings.Contains(lastError, "reauthorization") {
+		t.Fatalf("%s last_error = %q, want the reauthorization text", failedEndpoint, lastError)
+	}
+	if nextAttempt == "" {
+		t.Fatalf("%s next_attempt_at is empty, want a backoff timestamp", failedEndpoint)
+	}
 }
 
 func TestSyncOnceWritesNothingWhenCancelled(t *testing.T) {

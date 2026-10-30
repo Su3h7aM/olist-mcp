@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/su3h7am/olist-mcp/internal/olist"
+	"github.com/su3h7am/olist-mcp/internal/timestamp"
 )
 
 // Paging rules below come from /tmp/swagger.json: list parameters are
@@ -108,7 +109,7 @@ func (engine *Engine) RunEndpoint(ctx context.Context, endpoint Endpoint) error 
 		}
 		return engine.runChild(ctx, endpoint)
 	}
-	if err := progressMarkRunning(ctx, engine.engineDB, engine.engineAccount, endpoint, progressNowText(engine.engineClock())); err != nil {
+	if err := progressMarkRunning(ctx, engine.engineDB, engine.engineAccount, endpoint, timestamp.Format(engine.engineClock())); err != nil {
 		return err
 	}
 	if endpoint.Single {
@@ -153,7 +154,7 @@ func (engine *Engine) runSingle(ctx context.Context, endpoint Endpoint) error {
 		stubbedDelta += detailStubbed
 		rejectedDelta += detailRejected
 	}
-	nowText := progressNowText(engine.engineClock())
+	nowText := timestamp.Format(engine.engineClock())
 	durationMs := engine.engineClock().Sub(pageStart).Milliseconds()
 	bookkeeping := engine.bookkeepingContext(ctx)
 	rowsDone += writtenDelta
@@ -254,7 +255,7 @@ func (engine *Engine) runPages(ctx context.Context, endpoint Endpoint) error {
 			return err
 		}
 		if !endpoint.Paged || fetchedCount < limit {
-			if err := progressMarkDone(engine.bookkeepingContext(ctx), engine.engineDB, engine.engineAccount, endpoint, rowsDone, expectedTotal, progressNowText(engine.engineClock())); err != nil {
+			if err := progressMarkDone(engine.bookkeepingContext(ctx), engine.engineDB, engine.engineAccount, endpoint, rowsDone, expectedTotal, timestamp.Format(engine.engineClock())); err != nil {
 				if ctx.Err() != nil {
 					return ctx.Err()
 				}
@@ -268,7 +269,7 @@ func (engine *Engine) runPages(ctx context.Context, endpoint Endpoint) error {
 
 // checkpointPage stores the next offset and writes the page event row.
 func (engine *Engine) checkpointPage(ctx context.Context, endpoint Endpoint, rowsDone int64, expectedTotal int64, nextOffset int64, fetchedCount int64, writtenCount int64, stubbedCount int64, rejectedCount int64, requests int64, pageStart time.Time) error {
-	nowText := progressNowText(engine.engineClock())
+	nowText := timestamp.Format(engine.engineClock())
 	if err := progressCheckpoint(ctx, engine.engineDB, engine.engineAccount, endpoint, rowsDone, expectedTotal, nowText); err != nil {
 		return err
 	}
@@ -311,10 +312,10 @@ func (engine *Engine) failEndpoint(ctx context.Context, endpoint Endpoint, rowsD
 	if retryAfter, ok := olist.RetryAfter(fetchErr); ok {
 		wait = retryAfter
 	}
-	nowText := progressNowText(engine.engineClock())
+	nowText := timestamp.Format(engine.engineClock())
 	durationMs := engine.engineClock().Sub(pageStart).Milliseconds()
 	bookkeeping := engine.bookkeepingContext(ctx)
-	if err := progressMarkError(bookkeeping, engine.engineDB, engine.engineAccount, endpoint, rowsDone, fetchErr.Error(), progressNowText(engine.engineClock().Add(wait)), nowText); err != nil {
+	if err := progressMarkError(bookkeeping, engine.engineDB, engine.engineAccount, endpoint, rowsDone, fetchErr.Error(), timestamp.Format(engine.engineClock().Add(wait)), nowText); err != nil {
 		return fetchErr
 	}
 	if err := progressWriteEvent(bookkeeping, engine.engineDB, engine.engineAccount, endpoint.Name, progressErrorKind, 0, 0, 0, 0, requests, durationMs, fetchErr.Error(), nowText); err != nil {
@@ -373,14 +374,31 @@ func engineCloneFilter(filter url.Values) url.Values {
 // total when paginacao carries one, else zero.
 func engineExtractItems(body json.RawMessage, itemsKey string) ([]json.RawMessage, int64, error) {
 	if itemsKey == "" {
+		// A bare array is the documented shape (for example GET /depositos),
+		// but the live API also serves the house itens envelope there, so the
+		// bare decoder accepts both instead of failing the endpoint.
 		var items []json.RawMessage
-		if err := json.Unmarshal(body, &items); err != nil {
+		if err := json.Unmarshal(body, &items); err == nil {
+			if items == nil {
+				return nil, 0, nil
+			}
+			return items, 0, nil
+		}
+		var envelope map[string]json.RawMessage
+		if err := json.Unmarshal(body, &envelope); err != nil {
 			return nil, 0, fmt.Errorf("replicasync: expected array body: %w", err)
+		}
+		raw, ok := envelope["itens"]
+		if !ok {
+			return nil, 0, fmt.Errorf("replicasync: expected array body")
+		}
+		if err := json.Unmarshal(raw, &items); err != nil {
+			return nil, 0, fmt.Errorf("replicasync: items key %q is not an array: %w", "itens", err)
 		}
 		if items == nil {
 			return nil, 0, nil
 		}
-		return items, 0, nil
+		return items, engineExtractTotal(envelope), nil
 	}
 	var envelope map[string]json.RawMessage
 	if err := json.Unmarshal(body, &envelope); err != nil {

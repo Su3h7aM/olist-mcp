@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/su3h7am/olist-mcp/internal/olist"
+	"github.com/su3h7am/olist-mcp/internal/olistauth"
 	"github.com/su3h7am/olist-mcp/internal/ratelimit"
 	"github.com/su3h7am/olist-mcp/internal/replica"
 	"github.com/su3h7am/olist-mcp/internal/replicaingest"
@@ -502,5 +503,143 @@ func TestEngineRunsInStageOrder(t *testing.T) {
 		if paths[index] != wantPaths[index] {
 			t.Fatalf("paths = %v, want %v", paths, wantPaths)
 		}
+	}
+}
+
+func TestEngineBareListAcceptsBareArray(t *testing.T) {
+	ctx := context.Background()
+	body := `[` + engineBrandItem(1) + `,` + engineBrandItem(2) + `]`
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		_, _ = writer.Write([]byte(body))
+	}))
+	defer server.Close()
+	database := engineOpenTestDB(t)
+	engine := engineTestEngine(t, database, server)
+	endpoint := Endpoint{Name: "engine-bare-array", Stage: 0, Path: "/widgets", Write: engineBrandWrite}
+	if err := engine.RunEndpoint(ctx, endpoint); err != nil {
+		t.Fatal(err)
+	}
+	if got := engineCount(t, database, `SELECT COUNT(*) FROM brands WHERE account_id = ?`, engineTestAccount); got != 2 {
+		t.Fatalf("brands = %d, want 2", got)
+	}
+	state, rowsDone, _, _ := engineProgressState(t, database, "engine-bare-array")
+	if state != "done" || rowsDone != 2 {
+		t.Fatalf("progress = (%s, %d), want (done, 2)", state, rowsDone)
+	}
+}
+
+func TestEngineBareListAcceptsItensEnvelope(t *testing.T) {
+	ctx := context.Background()
+	body := `{"itens":[` + engineBrandItem(1) + `,` + engineBrandItem(2) + `],"paginacao":{"limit":100,"offset":0,"total":2}}`
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		_, _ = writer.Write([]byte(body))
+	}))
+	defer server.Close()
+	database := engineOpenTestDB(t)
+	engine := engineTestEngine(t, database, server)
+	endpoint := Endpoint{Name: "engine-bare-envelope", Stage: 0, Path: "/widgets", Write: engineBrandWrite}
+	if err := engine.RunEndpoint(ctx, endpoint); err != nil {
+		t.Fatal(err)
+	}
+	if got := engineCount(t, database, `SELECT COUNT(*) FROM brands WHERE account_id = ?`, engineTestAccount); got != 2 {
+		t.Fatalf("brands = %d, want 2", got)
+	}
+	state, rowsDone, _, _ := engineProgressState(t, database, "engine-bare-envelope")
+	if state != "done" || rowsDone != 2 {
+		t.Fatalf("progress = (%s, %d), want (done, 2)", state, rowsDone)
+	}
+}
+
+type engineErrorSource struct {
+	failErr error
+	calls   int
+}
+
+func (source *engineErrorSource) Get(ctx context.Context, path string, query url.Values) (json.RawMessage, error) {
+	source.calls++
+	return nil, source.failErr
+}
+
+func TestEngineReauthorizationRecordsErrorAndStops(t *testing.T) {
+	ctx := context.Background()
+	database := engineOpenTestDB(t)
+	fixedNow := time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC)
+	source := &engineErrorSource{failErr: olistauth.ErrReauthorization}
+	engine, err := NewEngine(database, engineTestAccount, source, func() time.Time { return fixedNow })
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpoint := engineBrandEndpoint("engine-reauth", "10")
+	err = engine.RunEndpoint(ctx, endpoint)
+	if !errors.Is(err, olistauth.ErrReauthorization) {
+		t.Fatalf("err = %v, want the reauthorization sentinel", err)
+	}
+	if source.calls != 1 {
+		t.Fatalf("source calls = %d, want 1", source.calls)
+	}
+	state, _, lastError, nextAttempt := engineProgressState(t, database, "engine-reauth")
+	if state != "error" {
+		t.Fatalf("progress state = %s, want error (never done)", state)
+	}
+	if !strings.Contains(lastError, "reauthorization") {
+		t.Fatalf("last_error = %q, want the reauthorization text", lastError)
+	}
+	if nextAttempt == "" {
+		t.Fatal("next_attempt_at is empty, want a backoff timestamp")
+	}
+}
+
+func TestEngineStaleRunningResumesAfterDeath(t *testing.T) {
+	server := engineNewTestServer()
+	server.items = []string{engineBrandItem(1), engineBrandItem(2), engineBrandItem(3), engineBrandItem(4), engineBrandItem(5)}
+	defer server.testServer.Close()
+	database := engineOpenTestDB(t)
+	oldEngine := engineTestEngine(t, database, server.testServer)
+	interruptible, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	writes := 0
+	dying := engineBrandEndpoint("engine-stale", "2")
+	dying.Write = func(ctx context.Context, database *sql.DB, account string, item json.RawMessage, now time.Time) (replicaingest.Result, error) {
+		outcome, err := replicaingest.WriteBrandList(ctx, database, account, item, now)
+		if err == nil {
+			writes++
+			if writes == 2 {
+				cancel()
+			}
+		}
+		return outcome, err
+	}
+	if err := oldEngine.RunEndpoint(interruptible, dying); !errors.Is(err, context.Canceled) {
+		t.Fatalf("first run err = %v, want context.Canceled", err)
+	}
+	if state, _, _, _ := engineProgressState(t, database, "engine-stale"); state != "running" {
+		t.Fatalf("progress state = %s, want the running row the dead pass left", state)
+	}
+	fetchedBefore := len(server.engineOffsets())
+	newEngine := engineTestEngine(t, database, server.testServer)
+	if err := newEngine.RunEndpoint(context.Background(), engineBrandEndpoint("engine-stale", "2")); err != nil {
+		t.Fatal(err)
+	}
+	offsets := server.engineOffsets()
+	wantOffsets := []string{"0", "2", "4"}
+	if len(offsets) != len(wantOffsets) {
+		t.Fatalf("offsets = %v, want %v", offsets, wantOffsets)
+	}
+	for index := range wantOffsets {
+		if offsets[index] != wantOffsets[index] {
+			t.Fatalf("offsets = %v, want %v", offsets, wantOffsets)
+		}
+	}
+	if fetchedBefore != 1 {
+		t.Fatalf("dead pass fetched %d pages, want 1", fetchedBefore)
+	}
+	if got := engineCount(t, database, `SELECT COUNT(*) FROM brands WHERE account_id = ?`, engineTestAccount); got != 5 {
+		t.Fatalf("brands = %d, want 5", got)
+	}
+	state, rowsDone, _, _ := engineProgressState(t, database, "engine-stale")
+	if state != "done" || rowsDone != 5 {
+		t.Fatalf("progress = (%s, %d), want (done, 5)", state, rowsDone)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/su3h7am/olist-mcp/internal/olist"
+	"github.com/su3h7am/olist-mcp/internal/timestamp"
 )
 
 // Parent ids come from the replica tables the parent endpoints already
@@ -121,7 +122,7 @@ func (engine *Engine) runChildParent(ctx context.Context, endpoint Endpoint, par
 	if completed == "done" {
 		return nil
 	}
-	if err := progressMarkRunning(ctx, engine.engineDB, engine.engineAccount, concrete, progressNowText(engine.engineClock())); err != nil {
+	if err := progressMarkRunning(ctx, engine.engineDB, engine.engineAccount, concrete, timestamp.Format(engine.engineClock())); err != nil {
 		return err
 	}
 	limit := enginePageLimit(endpoint)
@@ -144,7 +145,7 @@ func (engine *Engine) runChildParent(ctx context.Context, endpoint Endpoint, par
 				return ctx.Err()
 			}
 			if engineIsNotFound(fetchErr) {
-				return progressMarkDone(engine.bookkeepingContext(ctx), engine.engineDB, engine.engineAccount, concrete, rowsDone, 0, progressNowText(engine.engineClock()))
+				return progressMarkDone(engine.bookkeepingContext(ctx), engine.engineDB, engine.engineAccount, concrete, rowsDone, 0, timestamp.Format(engine.engineClock()))
 			}
 			return engine.failEndpoint(ctx, concrete, rowsDone, 1, pageStart, fetchErr)
 		}
@@ -168,7 +169,7 @@ func (engine *Engine) runChildParent(ctx context.Context, endpoint Endpoint, par
 		fetched := int64(len(items))
 		rowsDone += fetched
 		bookkeeping := engine.bookkeepingContext(ctx)
-		nowText := progressNowText(engine.engineClock())
+		nowText := timestamp.Format(engine.engineClock())
 		if err := progressCheckpoint(bookkeeping, engine.engineDB, engine.engineAccount, concrete, rowsDone, 0, nowText); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -183,7 +184,7 @@ func (engine *Engine) runChildParent(ctx context.Context, endpoint Endpoint, par
 			return err
 		}
 		if !endpoint.Paged || fetched < limit {
-			if err := progressMarkDone(bookkeeping, engine.engineDB, engine.engineAccount, concrete, rowsDone, 0, progressNowText(engine.engineClock())); err != nil {
+			if err := progressMarkDone(bookkeeping, engine.engineDB, engine.engineAccount, concrete, rowsDone, 0, timestamp.Format(engine.engineClock())); err != nil {
 				if ctx.Err() != nil {
 					return ctx.Err()
 				}
