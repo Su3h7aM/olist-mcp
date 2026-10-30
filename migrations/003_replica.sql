@@ -556,6 +556,9 @@ CREATE TABLE product_kit_items (
     product_id         INTEGER NOT NULL,
     position           INTEGER NOT NULL,
     component_product_id INTEGER,
+    component_sku      TEXT,
+    component_descricao TEXT,
+    component_tipo     TEXT CHECK (component_tipo IN ('P', 'S')),
     quantidade         REAL,
     PRIMARY KEY (account_id, product_id, position),
     FOREIGN KEY (account_id, product_id) REFERENCES products(account_id, id) ON DELETE CASCADE,
@@ -567,6 +570,9 @@ CREATE TABLE product_production_items (
     product_id         INTEGER NOT NULL,
     position           INTEGER NOT NULL,
     component_product_id INTEGER,
+    component_sku      TEXT,
+    component_descricao TEXT,
+    component_tipo     TEXT CHECK (component_tipo IN ('P', 'S')),
     quantidade         REAL,
     PRIMARY KEY (account_id, product_id, position),
     FOREIGN KEY (account_id, product_id) REFERENCES products(account_id, id) ON DELETE CASCADE,
@@ -604,11 +610,18 @@ CREATE TABLE product_tags (
     FOREIGN KEY (account_id, tag_id) REFERENCES tags(account_id, id),
     FOREIGN KEY (account_id, tag_group_id) REFERENCES tag_groups(account_id, id)
 );
--- GET /estoque (list) and GET /estoque/{idProduto}: one row per product.
--- depositos[] nested in each stock payload (DepositoModel: id, ...).
--- GET /estoque (list) and GET /estoque/{idProduto}: one row per product and
--- deposit. Product-level totals (saldo, reservado, disponivel) are derived
--- from these rows, not stored twice; localizacao lives on products.
+-- GET /estoque/{idProduto}: independently reported product totals.
+CREATE TABLE stock_totals (
+    account_id TEXT NOT NULL,
+    product_id INTEGER NOT NULL,
+    saldo REAL,
+    reservado REAL,
+    disponivel REAL,
+    synced_at TEXT,
+    PRIMARY KEY (account_id, product_id),
+    FOREIGN KEY (account_id, product_id) REFERENCES products(account_id, id) ON DELETE CASCADE
+);
+-- GET /estoque (list) and GET /estoque/{idProduto}: one row per product and deposit.
 CREATE TABLE stock_balance (
     account_id    TEXT NOT NULL,
     product_id    INTEGER NOT NULL,
@@ -617,6 +630,7 @@ CREATE TABLE stock_balance (
     reservado     REAL,
     disponivel    REAL,
     desconsiderar INTEGER CHECK (desconsiderar IN (0, 1)),
+    empresa       TEXT,
     snapshot_at   TEXT,
     PRIMARY KEY (account_id, product_id, deposit_id),
     FOREIGN KEY (account_id, product_id) REFERENCES products(account_id, id) ON DELETE CASCADE,
@@ -899,6 +913,7 @@ CREATE TABLE quote_markers (
 CREATE TABLE invoices (
     account_id                        TEXT NOT NULL REFERENCES accounts(id),
     id                                INTEGER NOT NULL,
+    link                              TEXT,
     numero                            TEXT,
     serie                             TEXT,
     tipo                              TEXT CHECK (tipo IN ('E', 'S')),
@@ -1332,6 +1347,25 @@ CREATE TABLE shipment_items (
     FOREIGN KEY (account_id, logistica_transportador_id) REFERENCES carriers(account_id, id),
     FOREIGN KEY (account_id, logistica_forma_frete_id) REFERENCES freight_methods(account_id, id)
 );
+-- Label URLs returned by the shipment group and shipment label endpoints.
+CREATE TABLE shipment_group_labels (
+    account_id TEXT NOT NULL,
+    shipment_group_id INTEGER NOT NULL,
+    position INTEGER NOT NULL,
+    url TEXT,
+    PRIMARY KEY (account_id, shipment_group_id, position),
+    FOREIGN KEY (account_id, shipment_group_id) REFERENCES shipment_groups(account_id, id) ON DELETE CASCADE
+);
+CREATE TABLE shipment_labels (
+    account_id TEXT NOT NULL,
+    shipment_group_id INTEGER NOT NULL,
+    shipment_id INTEGER NOT NULL,
+    position INTEGER NOT NULL,
+    url TEXT,
+    PRIMARY KEY (account_id, shipment_group_id, shipment_id, position),
+    FOREIGN KEY (account_id, shipment_group_id) REFERENCES shipment_groups(account_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (account_id, shipment_group_id, shipment_id) REFERENCES shipment_items(account_id, group_id, expedition_id) ON DELETE CASCADE
+);
 -- GET /crm/assuntos (list) and GET /crm/assuntos/{idAssunto} (detail adds
 -- acoesRecentes and anotacoesRecentes, covered by crm_actions/notes).
 -- cliente, estagio and proximaAcao are id-carrying nested objects and map
@@ -1391,6 +1425,7 @@ CREATE TABLE crm_actions (
     account_id       TEXT NOT NULL,
     case_id          INTEGER NOT NULL,
     action_id        INTEGER NOT NULL,
+    contact_id       INTEGER,
     descricao        TEXT,
     data             TEXT,
     data_criacao     TEXT,
@@ -1404,6 +1439,7 @@ CREATE TABLE crm_actions (
     list_seen_at TEXT,
     PRIMARY KEY (account_id, case_id, action_id),
     FOREIGN KEY (account_id, case_id) REFERENCES crm_cases(account_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (account_id, contact_id) REFERENCES contacts(account_id, id),
     FOREIGN KEY (account_id, usuario_id) REFERENCES users(account_id, id),
     FOREIGN KEY (account_id, responsavel_id) REFERENCES users(account_id, id)
 );
@@ -1715,6 +1751,7 @@ CREATE TABLE purchase_order_item (
     purchase_order_id INTEGER NOT NULL,
     position          INTEGER NOT NULL,
     product_id        INTEGER,
+    produto_tipo      TEXT CHECK (produto_tipo IN ('P', 'S')),
     quantity          REAL,
     unit_price_cents  INTEGER CHECK (unit_price_cents >= 0),
     ipi_cents         INTEGER CHECK (ipi_cents >= 0),
