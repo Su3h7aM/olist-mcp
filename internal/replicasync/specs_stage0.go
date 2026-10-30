@@ -7,7 +7,7 @@ import "github.com/su3h7am/olist-mcp/internal/replicaingest"
 func Stage0Endpoints() []Endpoint {
 	return []Endpoint{
 		{
-			Name:  "contact_types",
+			Name: "contact_types", Mode: ModeDimension,
 			Stage: 0,
 			Path:  "/contatos/tipos",
 			Paged: true,
@@ -15,7 +15,7 @@ func Stage0Endpoints() []Endpoint {
 			Write: replicaingest.WriteContactTypeList,
 		},
 		{
-			Name:  "users",
+			Name: "users", Mode: ModeDimension,
 			Stage: 0,
 			Path:  "/usuarios",
 			Paged: true,
@@ -23,7 +23,7 @@ func Stage0Endpoints() []Endpoint {
 			Write: replicaingest.WriteDimensionUserList,
 		},
 		{
-			Name:  "deposits",
+			Name: "deposits", Mode: ModeDimension,
 			Stage: 0,
 			Path:  "/depositos",
 			Write: replicaingest.WriteDepositList,
@@ -34,14 +34,14 @@ func Stage0Endpoints() []Endpoint {
 			},
 		},
 		{
-			Name:  "receipt_means",
+			Name: "receipt_means", Mode: ModeDimension,
 			Stage: 0,
 			Path:  "/meios-recebimento",
 			Items: "itens",
 			Write: replicaingest.WriteDimensionReceiptMeanList,
 		},
 		{
-			Name:   "categories",
+			Name: "categories", Mode: ModeDimension,
 			Stage:  0,
 			Path:   "/categorias/todas",
 			Single: true,
@@ -53,7 +53,7 @@ func Stage0Endpoints() []Endpoint {
 			},
 		},
 		{
-			Name:  "brands",
+			Name: "brands", Mode: ModeDimension,
 			Stage: 0,
 			Path:  "/marcas",
 			Paged: true,
@@ -61,7 +61,7 @@ func Stage0Endpoints() []Endpoint {
 			Write: replicaingest.WriteBrandList,
 		},
 		{
-			Name:  "tags",
+			Name: "tags", Mode: ModeDimension,
 			Stage: 0,
 			Path:  "/tags",
 			Paged: true,
@@ -69,7 +69,7 @@ func Stage0Endpoints() []Endpoint {
 			Write: replicaingest.WriteTagList,
 		},
 		{
-			Name:  "tag_groups",
+			Name: "tag_groups", Mode: ModeDimension,
 			Stage: 0,
 			Path:  "/grupos-tags",
 			Paged: true,
@@ -77,7 +77,7 @@ func Stage0Endpoints() []Endpoint {
 			Write: replicaingest.WriteTagGroupList,
 		},
 		{
-			Name:  "sellers",
+			Name: "sellers", Mode: ModeDimension,
 			Stage: 0,
 			Path:  "/vendedores",
 			Paged: true,
@@ -85,7 +85,7 @@ func Stage0Endpoints() []Endpoint {
 			Write: replicaingest.WriteSellerList,
 		},
 		{
-			Name:  "bank_accounts",
+			Name: "bank_accounts", Mode: ModeDimension,
 			Stage: 0,
 			Path:  "/contas-bancarias",
 			Paged: true,
@@ -93,7 +93,7 @@ func Stage0Endpoints() []Endpoint {
 			Write: replicaingest.WriteDimensionBankAccountList,
 		},
 		{
-			Name:  "financial_accounts",
+			Name: "financial_accounts", Mode: ModeDimension,
 			Stage: 0,
 			Path:  "/contas-financeiras",
 			Paged: true,
@@ -101,14 +101,14 @@ func Stage0Endpoints() []Endpoint {
 			Write: replicaingest.WriteDimensionFinancialAccountList,
 		},
 		{
-			Name:   "account_info",
+			Name: "account_info", Mode: ModeSingle,
 			Stage:  0,
 			Path:   "/info",
 			Single: true,
 			Write:  replicaingest.WriteDimensionAccountInfo,
 		},
 		{
-			Name:  "services",
+			Name: "services", Mode: ModeDimension,
 			Stage: 0,
 			Path:  "/servicos",
 			Paged: true,
@@ -121,7 +121,7 @@ func Stage0Endpoints() []Endpoint {
 			},
 		},
 		{
-			Name:  "crm_stages",
+			Name: "crm_stages", Mode: ModeDimension,
 			Stage: 0,
 			Path:  "/crm/estagios",
 			Paged: true,
@@ -133,7 +133,7 @@ func Stage0Endpoints() []Endpoint {
 			},
 		},
 		{
-			Name:  "quote_templates",
+			Name: "quote_templates", Mode: ModeDimension,
 			Stage: 0,
 			Path:  "/orcamentos/modelos",
 			Write: replicaingest.WriteQuoteTemplate,

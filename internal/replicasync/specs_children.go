@@ -23,62 +23,62 @@ import (
 func ChildrenEndpoints() []Endpoint {
 	return []Endpoint{
 		{
-			Name: "product_costs", Stage: 1, Path: "/produtos/{id}/custos", Paged: true, Items: "itens",
+			Name: "product_costs", Mode: ModeChild, Stage: 1, Path: "/produtos/{id}/custos", Paged: true, Items: "itens",
 			Write: childrenUnbound("product_costs"),
 			Child: &Child{Parent: "products", IDField: "id", PathTemplate: "/produtos/{id}/custos"},
 		},
 		{
-			Name: "stock_movements", Stage: 1, Path: "/estoque/{id}/logs-movimentacao", Paged: true, Items: "itens",
+			Name: "stock_movements", Mode: ModeChild, Stage: 1, Path: "/estoque/{id}/logs-movimentacao", Paged: true, Items: "itens",
 			Write: childrenUnbound("stock_movements"),
 			Child: &Child{Parent: "stock", IDField: "id", PathTemplate: "/estoque/{id}/logs-movimentacao"},
 		},
 		{
-			Name: "payable_receipts", Stage: 2, Path: "/contas-pagar/{id}/recebimentos", Items: "",
+			Name: "payable_receipts", Mode: ModeChild, Stage: 2, Path: "/contas-pagar/{id}/recebimentos", Items: "",
 			Write: childrenUnbound("payable_receipts"),
 			Child: &Child{Parent: "payables", IDField: "id", PathTemplate: "/contas-pagar/{id}/recebimentos"},
 		},
 		{
-			Name: "receivable_receipts", Stage: 2, Path: "/contas-receber/{id}/recebimentos", Items: "",
+			Name: "receivable_receipts", Mode: ModeChild, Stage: 2, Path: "/contas-receber/{id}/recebimentos", Items: "",
 			Write: childrenUnbound("receivable_receipts"),
 			Child: &Child{Parent: "receivables", IDField: "id", PathTemplate: "/contas-receber/{id}/recebimentos"},
 		},
 		{
-			Name: "crm_actions", Stage: 2, Path: "/crm/assuntos/{id}/acoes", Paged: true, Items: "itens",
+			Name: "crm_actions", Mode: ModeChild, Stage: 2, Path: "/crm/assuntos/{id}/acoes", Paged: true, Items: "itens",
 			Write: childrenUnbound("crm_actions"),
 			Child: &Child{Parent: "crm_cases", IDField: "id", PathTemplate: "/crm/assuntos/{id}/acoes"},
 		},
 		{
-			Name: "crm_notes", Stage: 2, Path: "/crm/assuntos/{id}/anotacoes", Paged: true, Items: "itens",
+			Name: "crm_notes", Mode: ModeChild, Stage: 2, Path: "/crm/assuntos/{id}/anotacoes", Paged: true, Items: "itens",
 			Write: childrenUnbound("crm_notes"),
 			Child: &Child{Parent: "crm_cases", IDField: "id", PathTemplate: "/crm/assuntos/{id}/anotacoes"},
 		},
 		{
-			Name: "product_changes", Stage: 3, Path: "/produtos/{id}/logs-alteracao", Paged: true, Items: "itens",
+			Name: "product_changes", Mode: ModeChild, Stage: 3, Path: "/produtos/{id}/logs-alteracao", Paged: true, Items: "itens",
 			Write: childrenUnbound("product_changes"),
 			Child: &Child{Parent: "products", IDField: "id", PathTemplate: "/produtos/{id}/logs-alteracao"},
 		},
 		{
-			Name: "payable_markers", Stage: 3, Path: "/contas-pagar/{id}/marcadores", Items: "",
+			Name: "payable_markers", Mode: ModeChild, Stage: 3, Path: "/contas-pagar/{id}/marcadores", Items: "",
 			Write: childrenUnbound("payable_markers"),
 			Child: &Child{Parent: "payables", IDField: "id", PathTemplate: "/contas-pagar/{id}/marcadores"},
 		},
 		{
-			Name: "receivable_markers", Stage: 3, Path: "/contas-receber/{id}/marcadores", Items: "",
+			Name: "receivable_markers", Mode: ModeChild, Stage: 3, Path: "/contas-receber/{id}/marcadores", Items: "",
 			Write: childrenUnbound("receivable_markers"),
 			Child: &Child{Parent: "receivables", IDField: "id", PathTemplate: "/contas-receber/{id}/marcadores"},
 		},
 		{
-			Name: "quote_markers", Stage: 3, Path: "/orcamentos/{id}/marcadores", Items: "",
+			Name: "quote_markers", Mode: ModeChild, Stage: 3, Path: "/orcamentos/{id}/marcadores", Items: "",
 			Write: childrenUnbound("quote_markers"),
 			Child: &Child{Parent: "quotes", IDField: "id", PathTemplate: "/orcamentos/{id}/marcadores"},
 		},
 		{
-			Name: "service_order_markers", Stage: 3, Path: "/ordem-servico/{id}/marcadores", Items: "",
+			Name: "service_order_markers", Mode: ModeChild, Stage: 3, Path: "/ordem-servico/{id}/marcadores", Items: "",
 			Write: childrenUnbound("service_order_markers"),
 			Child: &Child{Parent: "service_orders", IDField: "id", PathTemplate: "/ordem-servico/{id}/marcadores"},
 		},
 		{
-			Name: "crm_markers", Stage: 3, Path: "/crm/assuntos/{id}/marcadores", Items: "",
+			Name: "crm_markers", Mode: ModeChild, Stage: 3, Path: "/crm/assuntos/{id}/marcadores", Items: "",
 			Write: childrenUnbound("crm_markers"),
 			Child: &Child{Parent: "crm_cases", IDField: "id", PathTemplate: "/crm/assuntos/{id}/marcadores"},
 		},

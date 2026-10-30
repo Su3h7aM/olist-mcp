@@ -2,13 +2,14 @@ package replicasync
 
 import (
 	"github.com/su3h7am/olist-mcp/internal/replicaingest"
+	"net/url"
 )
 
 // Stage2Endpoints returns the quote, shipment and CRM case specifications.
 func Stage2Endpoints() []Endpoint {
 	return []Endpoint{
 		{
-			Name:   "quotes",
+			Name: "quotes", Mode: ModeWindow, WindowFrom: "dataInicio", WindowTo: "dataFim",
 			Stage:  2,
 			Path:   "/orcamentos",
 			Paged:  true,
@@ -17,7 +18,7 @@ func Stage2Endpoints() []Endpoint {
 			Detail: &Detail{PathTemplate: "/orcamentos/{id}", IDField: "id", Write: replicaingest.WriteQuoteDetail},
 		},
 		{
-			Name:   "separations",
+			Name: "separations", Mode: ModeWindow, WindowFrom: "dataInicial", WindowTo: "dataFinal",
 			Stage:  2,
 			Path:   "/separacao",
 			Paged:  true,
@@ -26,7 +27,7 @@ func Stage2Endpoints() []Endpoint {
 			Detail: &Detail{PathTemplate: "/separacao/{id}", IDField: "id", Write: replicaingest.WriteShipmentSeparationDetail},
 		},
 		{
-			Name:   "shipment_groups",
+			Name: "shipment_groups", Mode: ModeWindow, WindowFrom: "dataInicial", WindowTo: "dataFinal",
 			Stage:  2,
 			Path:   "/expedicao",
 			Paged:  true,
@@ -35,7 +36,8 @@ func Stage2Endpoints() []Endpoint {
 			Detail: &Detail{PathTemplate: "/expedicao/{id}", IDField: "id", Write: replicaingest.WriteShipmentGroupDetail},
 		},
 		{
-			Name:   "crm_cases",
+			Name: "crm_cases", Mode: ModeWindow, WindowFrom: "dataInicial", WindowTo: "dataFinal",
+			Filter: url.Values{"filtrarPor": {"data-criacao"}},
 			Stage:  2,
 			Path:   "/crm/assuntos",
 			Paged:  true,

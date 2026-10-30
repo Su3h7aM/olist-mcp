@@ -41,8 +41,34 @@ type Child struct {
 	PathTemplate string
 }
 
+const (
+	ModeTimestamp = "timestamp"
+	ModeWindow    = "window"
+	ModeChild     = "child"
+	ModeDimension = "dimension"
+	ModeSingle    = "single"
+)
+
+// Precision is the resolution of an update filter.
+// An endpoint with UpdatedFilter set and no explicit precision is PrecisionDate.
+// PrecisionInstant is only for filters whose documented example includes a clock time.
+// That example is not a live proof: the first live pass must confirm instant filtering.
+type Precision string
+
+const (
+	// PrecisionDate is a calendar day, sent as Y-m-d.
+	PrecisionDate Precision = "date"
+	// PrecisionInstant is a clock time. Unverified until the first live pass.
+	PrecisionInstant Precision = "instant"
+)
+
 // Endpoint describes one list endpoint the replica fetches, in stage order.
 type Endpoint struct {
+	Mode       string
+	WindowFrom string
+	WindowTo   string
+	DueFrom    string
+	DueTo      string
 	// Name is unique across endpoints; it is the sync_progress key.
 	Name string
 	// Stage orders the backfill: lower stages run first.
@@ -53,6 +79,8 @@ type Endpoint struct {
 	Filter url.Values
 	// UpdatedFilter is the remote update query parameter; empty means immutable by assumption.
 	UpdatedFilter string
+	// UpdatePrecision is the filter resolution. Empty with UpdatedFilter set means PrecisionDate.
+	UpdatePrecision Precision
 	// UpdatedField and UpdatedColumn identify list and stored update times.
 	UpdatedField  string
 	UpdatedColumn string

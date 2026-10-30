@@ -156,7 +156,7 @@ func TestChildrenRunsOncePerParent(t *testing.T) {
 		}
 	}
 	engine := engineTestEngine(t, database, server.testServer)
-	if err := engine.RunEndpoint(ctx, childrenEndpoint(t, "product_costs")); err != nil {
+	if err := engine.RunChildPass(ctx, childrenEndpoint(t, "product_costs"), []int64{101, 202}); err != nil {
 		t.Fatal(err)
 	}
 	if got := server.childrenCallCount("/produtos/101/custos"); got != 1 {
@@ -201,7 +201,7 @@ func TestChildrenRestartSkipsCompletedParent(t *testing.T) {
 		}
 	}
 	engine := engineTestEngine(t, database, server.testServer)
-	if err := engine.RunEndpoint(ctx, childrenEndpoint(t, "product_costs")); err == nil {
+	if err := engine.RunChildPass(ctx, childrenEndpoint(t, "product_costs"), []int64{101, 202}); err == nil {
 		t.Fatal("first run err = nil, want the parent 202 failure")
 	}
 	state, _, _, _ := engineProgressState(t, database, "product_costs:101")
@@ -213,11 +213,11 @@ func TestChildrenRestartSkipsCompletedParent(t *testing.T) {
 		t.Fatalf("parent 202 state = %s, want error", state)
 	}
 	server.childrenClearFail("/produtos/202/custos")
-	if err := engine.RunEndpoint(ctx, childrenEndpoint(t, "product_costs")); err != nil {
+	if err := engine.RunChildPass(ctx, childrenEndpoint(t, "product_costs"), []int64{101, 202}); err != nil {
 		t.Fatal(err)
 	}
-	if got := server.childrenCallCount("/produtos/101/custos"); got != 1 {
-		t.Fatalf("parent 101 calls = %d, want 1 (skipped on restart)", got)
+	if got := server.childrenCallCount("/produtos/101/custos"); got != 2 {
+		t.Fatalf("parent 101 calls = %d, want 2 (refreshed on restart)", got)
 	}
 	if got := server.childrenCallCount("/produtos/202/custos"); got != 2 {
 		t.Fatalf("parent 202 calls = %d, want 2 (retried on restart)", got)
@@ -239,7 +239,7 @@ func TestChildrenNotFoundCountsAsDone(t *testing.T) {
 		t.Fatal(err)
 	}
 	engine := engineTestEngine(t, database, server.testServer)
-	if err := engine.RunEndpoint(ctx, childrenEndpoint(t, "product_costs")); err != nil {
+	if err := engine.RunChildPass(ctx, childrenEndpoint(t, "product_costs"), []int64{101, 202}); err != nil {
 		t.Fatal(err)
 	}
 	state, _, _, _ := engineProgressState(t, database, "product_costs:101")
@@ -268,7 +268,7 @@ func TestChildrenPageErrorSetsErrorForThatChildOnly(t *testing.T) {
 		}
 	}
 	engine := engineTestEngine(t, database, server.testServer)
-	if err := engine.RunEndpoint(ctx, childrenEndpoint(t, "product_costs")); err == nil {
+	if err := engine.RunChildPass(ctx, childrenEndpoint(t, "product_costs"), []int64{101, 202}); err == nil {
 		t.Fatal("run err = nil, want the parent 202 failure")
 	}
 	state, _, _, _ := engineProgressState(t, database, "product_costs:101")
@@ -300,7 +300,7 @@ func TestChildrenCancelReturnsPromptly(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	err := engine.RunEndpoint(ctx, childrenEndpoint(t, "product_costs"))
+	err := engine.RunChildPass(ctx, childrenEndpoint(t, "product_costs"), []int64{101, 202})
 	elapsed := time.Since(start)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("err = %v, want context.DeadlineExceeded", err)
@@ -324,7 +324,7 @@ func TestChildrenUnpagedWholeList(t *testing.T) {
 		t.Fatal(err)
 	}
 	engine := engineTestEngine(t, database, server.testServer)
-	if err := engine.RunEndpoint(ctx, childrenEndpoint(t, "payable_markers")); err != nil {
+	if err := engine.RunChildPass(ctx, childrenEndpoint(t, "payable_markers"), []int64{11}); err != nil {
 		t.Fatal(err)
 	}
 	if got := engineCount(t, database, `SELECT COUNT(*) FROM payable_markers WHERE account_id = ? AND payable_id = 11 AND descricao = 'vip'`, engineTestAccount); got != 1 {
@@ -347,7 +347,7 @@ func TestChildrenPerItemWriter(t *testing.T) {
 		t.Fatal(err)
 	}
 	engine := engineTestEngine(t, database, server.testServer)
-	if err := engine.RunEndpoint(ctx, childrenEndpoint(t, "crm_actions")); err != nil {
+	if err := engine.RunChildPass(ctx, childrenEndpoint(t, "crm_actions"), []int64{7}); err != nil {
 		t.Fatal(err)
 	}
 	if got := engineCount(t, database, `SELECT COUNT(*) FROM crm_actions WHERE account_id = ? AND case_id = 7`, engineTestAccount); got != 2 {

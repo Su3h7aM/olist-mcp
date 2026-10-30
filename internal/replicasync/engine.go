@@ -27,10 +27,13 @@ const (
 	// engineDefaultPageLimit is the limit sent when the endpoint Filter
 	// names none. Verified: the swagger default on list limit parameters.
 	engineDefaultPageLimit = 100
-	// The one-hour margin for server clock skew is a guess, unverified until the first live pass.
+	// engineIncrementalOverlap is the PrecisionInstant margin. One hour is a guess for clock skew.
+	// Instant filtering itself is unverified until the first live pass.
 	engineIncrementalOverlap = time.Hour
 	// The accepted update-filter date format is unverified; check it on the first live pass.
 	engineUpdateDateFormat = "2006-01-02 15:04:05"
+	// engineUpdateDayFormat is Y-m-d for PrecisionDate filters.
+	engineUpdateDayFormat = "2006-01-02"
 	// engineErrorBackoff is the wait before retrying an endpoint whose
 	// Source call failed without a server-named wait. Engine-local choice;
 	// a 429 names its own wait through olist.RetryAfter instead.
@@ -86,6 +89,9 @@ func (engine *Engine) Run(ctx context.Context, endpoints []Endpoint) error {
 	})
 	var firstErr error
 	for _, endpoint := range ordered {
+		if endpoint.Child != nil {
+			continue
+		}
 		if err := engine.RunEndpoint(ctx, endpoint); err != nil && firstErr == nil {
 			firstErr = err
 		}
@@ -111,7 +117,7 @@ func (engine *Engine) RunEndpoint(ctx context.Context, endpoint Endpoint) error 
 		if endpoint.Detail != nil {
 			return fmt.Errorf("replicasync: endpoint %s cannot combine child and detail", endpoint.Name)
 		}
-		return engine.runChild(ctx, endpoint)
+		return fmt.Errorf("replicasync: child endpoint %s requires current-cycle parent IDs via RunChildPass", endpoint.Name)
 	}
 	completed, watermark, started, _, previousRejected, err := progressPass(ctx, engine.engineDB, engine.engineAccount, endpoint.Name)
 	if err != nil {
@@ -119,7 +125,7 @@ func (engine *Engine) RunEndpoint(ctx context.Context, endpoint Endpoint) error 
 	}
 	// The owner believes endpoints without update filters immutable; this is not verified.
 	// In particular, old /contas-pagar status changes may never be observed.
-	if completed && !previousRejected && endpoint.UpdatedFilter == "" && started == "" {
+	if completed && !previousRejected && endpoint.UpdatedFilter == "" && started == "" && endpoint.Mode == "" {
 		return nil
 	}
 	resume := started != ""
@@ -134,22 +140,66 @@ func (engine *Engine) RunEndpoint(ctx context.Context, endpoint Endpoint) error 
 	}
 	if endpoint.Single {
 		err = engine.runSingle(ctx, endpoint)
+	} else if completed && endpoint.Mode == ModeWindow && endpoint.DueFrom != "" && watermark != "" {
+		for _, phase := range []struct{ from, to string }{{endpoint.WindowFrom, endpoint.WindowTo}, {endpoint.DueFrom, endpoint.DueTo}} {
+			part := endpoint
+			part.Filter = engineCloneFilter(endpoint.Filter)
+			part.Filter.Set(phase.from, watermark)
+			part.Filter.Set(phase.to, engine.engineClock().In(timestamp.Zone).Format(engineUpdateDayFormat))
+			part.WindowFrom, part.WindowTo = "", ""
+			err = engine.runPages(ctx, part, false, "", false, previousRejected)
+			if err != nil {
+				break
+			}
+		}
 	} else {
 		err = engine.runPages(ctx, endpoint, completed, watermark, resume, previousRejected)
 	}
 	if err != nil {
 		return err
 	}
-	if endpoint.UpdatedFilter != "" {
+	if endpoint.UpdatedFilter != "" || endpoint.Mode == ModeWindow {
 		startedTime, parseErr := time.Parse(time.RFC3339, started)
 		if parseErr != nil {
 			return parseErr
 		}
-		watermark = startedTime.Add(-engineIncrementalOverlap).In(timestamp.Zone).Format(engineUpdateDateFormat)
+		watermark = engineUpdateWatermark(endpoint, startedTime)
 	} else {
 		watermark = ""
 	}
 	return progressFinishPass(engine.bookkeepingContext(ctx), engine.engineDB, engine.engineAccount, endpoint, watermark)
+}
+
+// RunReconciliation performs an unfiltered window read using separate progress.
+func (engine *Engine) RunReconciliation(ctx context.Context, endpoint Endpoint) error {
+	if endpoint.Mode != ModeWindow || endpoint.Child != nil {
+		return fmt.Errorf("replicasync: endpoint %s is not a window", endpoint.Name)
+	}
+	endpoint.Filter = engineCloneFilter(endpoint.Filter)
+	for _, key := range []string{endpoint.WindowFrom, endpoint.WindowTo, endpoint.DueFrom, endpoint.DueTo} {
+		if key != "" {
+			endpoint.Filter.Del(key)
+		}
+	}
+	endpoint.Name += ":reconcile"
+	endpoint.WindowFrom, endpoint.WindowTo, endpoint.DueFrom, endpoint.DueTo = "", "", "", ""
+	return engine.RunEndpoint(ctx, endpoint)
+}
+
+// engineUpdateWatermark is the lower bound stored after a clean pass and sent
+// on the next incremental pass. The bound is taken from pass_started_at, so a
+// resumed pass keeps the day or hour of the original start.
+// PrecisionDate: the America/Sao_Paulo calendar date of that start, minus one
+// full day, as Y-m-d. A pass that starts on the 28th stores the 27th.
+// PrecisionInstant: that start minus one hour, in the instant layout.
+// Missing precision with an update filter is PrecisionDate.
+func engineUpdateWatermark(endpoint Endpoint, started time.Time) string {
+	local := started.In(timestamp.Zone)
+	if endpoint.UpdatePrecision == PrecisionInstant {
+		return local.Add(-engineIncrementalOverlap).Format(engineUpdateDateFormat)
+	}
+	day := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, timestamp.Zone)
+	return day.AddDate(0, 0, -1).Format(engineUpdateDayFormat)
 }
 
 // runSingle writes a one-object body as a single item with no paging.
@@ -170,6 +220,14 @@ func (engine *Engine) runSingle(ctx context.Context, endpoint Endpoint) error {
 		}
 		return engine.failEndpoint(ctx, endpoint, rowsDone, 1, pageStart, fetchErr)
 	}
+	var newCategoryItems []json.RawMessage
+	if endpoint.Mode == ModeDimension && endpoint.Name == "categories" {
+		var categoryErr error
+		newCategoryItems, categoryErr = engine.newCategories(ctx, endpoint, body)
+		if categoryErr != nil {
+			return engine.failEndpoint(ctx, endpoint, rowsDone, 1, pageStart, categoryErr)
+		}
+	}
 	var writtenDelta, stubbedDelta, rejectedDelta int64
 	writeResult, writeErr := endpoint.Write(ctx, engine.engineDB, engine.engineAccount, body, engine.engineClock())
 	if writeErr != nil {
@@ -179,7 +237,7 @@ func (engine *Engine) runSingle(ctx context.Context, endpoint Endpoint) error {
 		stubbedDelta = int64(len(writeResult.Skipped))
 	}
 	requests := int64(1)
-	if writeErr == nil && endpoint.Detail != nil {
+	if writeErr == nil && endpoint.Detail != nil && endpoint.Mode != ModeDimension {
 		detailWritten, detailStubbed, detailRejected, stopErr := engine.writeDetail(ctx, body, endpoint.Detail, &requests)
 		if stopErr != nil {
 			return engine.failEndpoint(ctx, endpoint, rowsDone+writtenDelta, requests, pageStart, stopErr)
@@ -187,6 +245,20 @@ func (engine *Engine) runSingle(ctx context.Context, endpoint Endpoint) error {
 		writtenDelta += detailWritten
 		stubbedDelta += detailStubbed
 		rejectedDelta += detailRejected
+	}
+	if writeErr == nil && endpoint.Mode == ModeDimension && endpoint.Detail != nil {
+		for _, item := range newCategoryItems {
+			dw, ds, dr, stopErr := engine.writeDetail(ctx, item, endpoint.Detail, &requests)
+			if stopErr != nil {
+				return engine.failEndpoint(ctx, endpoint, rowsDone+writtenDelta, requests, pageStart, stopErr)
+			}
+			if dr > 0 {
+				return engine.failEndpoint(ctx, endpoint, rowsDone, requests, pageStart, fmt.Errorf("replicasync: dimension detail rejected"))
+			}
+			writtenDelta += dw
+			stubbedDelta += ds
+			rejectedDelta += dr
+		}
 	}
 	if rejectedDelta > 0 {
 		if err := progressReject(ctx, engine.engineDB, engine.engineAccount, endpoint.Name); err != nil {
@@ -241,6 +313,10 @@ func (engine *Engine) runPages(ctx context.Context, endpoint Endpoint, completed
 		if completed && endpoint.UpdatedFilter != "" && watermark != "" {
 			query.Set(endpoint.UpdatedFilter, watermark)
 		}
+		if completed && endpoint.Mode == ModeWindow && endpoint.WindowFrom != "" && watermark != "" {
+			query.Set(endpoint.WindowFrom, watermark)
+			query.Set(endpoint.WindowTo, engine.engineClock().In(timestamp.Zone).Format(engineUpdateDayFormat))
+		}
 		if endpoint.Paged {
 			query.Set("limit", strconv.FormatInt(limit, 10))
 			query.Set("offset", strconv.FormatInt(baseOffset+offset, 10))
@@ -276,6 +352,14 @@ func (engine *Engine) runPages(ctx context.Context, endpoint Endpoint, completed
 					continue
 				}
 			}
+			known := false
+			if endpoint.Mode == ModeDimension && endpoint.Detail != nil {
+				var knownErr error
+				known, knownErr = engine.dimensionKnown(ctx, endpoint, item)
+				if knownErr != nil {
+					return engine.failEndpoint(ctx, endpoint, rowsDone, requests, pageStart, knownErr)
+				}
+			}
 			writeResult, writeErr := endpoint.Write(ctx, engine.engineDB, engine.engineAccount, item, engine.engineClock())
 			if writeErr != nil {
 				rejectedCount++
@@ -283,7 +367,7 @@ func (engine *Engine) runPages(ctx context.Context, endpoint Endpoint, completed
 			}
 			writtenCount++
 			stubbedCount += int64(len(writeResult.Skipped))
-			if endpoint.Detail == nil {
+			if endpoint.Detail == nil || known {
 				continue
 			}
 			detailWritten, detailStubbed, detailRejected, stopErr := engine.writeDetail(ctx, item, endpoint.Detail, &requests)
@@ -293,6 +377,9 @@ func (engine *Engine) runPages(ctx context.Context, endpoint Endpoint, completed
 				}
 				rowsDone += writtenCount
 				return engine.failEndpoint(ctx, endpoint, rowsDone, requests, pageStart, stopErr)
+			}
+			if endpoint.Mode == ModeDimension && detailRejected > 0 {
+				return engine.failEndpoint(ctx, endpoint, rowsDone, requests, pageStart, fmt.Errorf("replicasync: dimension detail rejected"))
 			}
 			writtenCount += detailWritten
 			stubbedCount += detailStubbed
