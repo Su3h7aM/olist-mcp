@@ -2,6 +2,7 @@ package replicasync
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -35,7 +36,52 @@ func (engine *Engine) RunChildPass(ctx context.Context, endpoint Endpoint, paren
 		return fmt.Errorf("replicasync: endpoint %s is not a child", endpoint.Name)
 	}
 	for _, id := range parentIDs {
+		if endpoint.Name == "shipment_labels" || endpoint.Name == "invoice_item_detail" || endpoint.Name == "crm_action_detail" {
+			if err := engine.runNestedChildren(ctx, endpoint, id); err != nil {
+				return err
+			}
+			continue
+		}
 		if err := engine.runChildParentPass(ctx, endpoint, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (engine *Engine) runNestedChildren(ctx context.Context, endpoint Endpoint, groupID int64) error {
+	query := `SELECT expedition_id FROM shipment_items WHERE account_id=? AND group_id=? ORDER BY expedition_id`
+	if endpoint.Name == "invoice_item_detail" {
+		query = `SELECT item_id FROM invoice_items WHERE account_id=? AND invoice_id=? ORDER BY item_id`
+	}
+	if endpoint.Name == "crm_action_detail" {
+		query = `SELECT action_id FROM crm_actions WHERE account_id=? AND case_id=? ORDER BY action_id`
+	}
+	rows, err := engine.engineDB.QueryContext(ctx, query, engine.engineAccount, groupID)
+	if err != nil {
+		return err
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		ids = append(ids, id)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		concrete := endpoint
+		concrete.Name = endpoint.Name + ":" + strconv.FormatInt(id, 10)
+		child := *endpoint.Child
+		child.PathTemplate = strings.ReplaceAll(child.PathTemplate, "{nested}", strconv.FormatInt(id, 10))
+		concrete.Child = &child
+		if err := engine.runChildParentPass(ctx, concrete, groupID); err != nil {
 			return err
 		}
 	}
@@ -54,6 +100,7 @@ func (engine *Engine) runChildParentPass(ctx context.Context, endpoint Endpoint,
 	baseOffset := engineFilterBaseOffset(endpoint)
 	var rowsDone int64
 	var pageOffset int64
+	seenPersons := make(map[int64]struct{})
 	for {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -74,7 +121,17 @@ func (engine *Engine) runChildParentPass(ctx context.Context, endpoint Endpoint,
 			}
 			return engine.failEndpoint(ctx, concrete, rowsDone, 1, pageStart, fetchErr)
 		}
-		items, _, parseErr := engineExtractItems(body, endpoint.Items)
+		var items []json.RawMessage
+		var parseErr error
+		if endpoint.Single {
+			if !json.Valid(body) {
+				parseErr = fmt.Errorf("replicasync: invalid single child response")
+			} else {
+				items = []json.RawMessage{body}
+			}
+		} else {
+			items, _, parseErr = engineExtractItems(body, endpoint.Items)
+		}
 		if parseErr != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -90,6 +147,17 @@ func (engine *Engine) runChildParentPass(ctx context.Context, endpoint Endpoint,
 				return ctx.Err()
 			}
 			return engine.failEndpoint(ctx, concrete, rowsDone, 1, pageStart, writeErr)
+		}
+		if endpoint.Name == "contact_persons" {
+			for _, item := range items {
+				var person struct {
+					ID int64 `json:"id"`
+				}
+				if err := json.Unmarshal(item, &person); err != nil || person.ID <= 0 {
+					return engine.failEndpoint(ctx, concrete, rowsDone, 1, pageStart, fmt.Errorf("replicasync: invalid contact person id"))
+				}
+				seenPersons[person.ID] = struct{}{}
+			}
 		}
 		fetched := int64(len(items))
 		rowsDone += fetched
@@ -109,6 +177,11 @@ func (engine *Engine) runChildParentPass(ctx context.Context, endpoint Endpoint,
 			return err
 		}
 		if !endpoint.Paged || fetched < limit {
+			if endpoint.Name == "contact_persons" {
+				if err := engine.removeMissingPersons(ctx, parentID, seenPersons); err != nil {
+					return engine.failEndpoint(ctx, concrete, rowsDone, 1, pageStart, err)
+				}
+			}
 			if err := progressMarkDone(bookkeeping, engine.engineDB, engine.engineAccount, concrete, rowsDone, 0, timestamp.Format(engine.engineClock())); err != nil {
 				if ctx.Err() != nil {
 					return ctx.Err()
@@ -119,4 +192,38 @@ func (engine *Engine) runChildParentPass(ctx context.Context, endpoint Endpoint,
 		}
 		pageOffset += fetched
 	}
+}
+
+func (engine *Engine) removeMissingPersons(ctx context.Context, parentID int64, seen map[int64]struct{}) error {
+	tx, err := engine.engineDB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	rows, err := tx.QueryContext(ctx, `SELECT person_id FROM contact_persons WHERE account_id=? AND contact_id=?`, engine.engineAccount, parentID)
+	if err != nil {
+		return err
+	}
+	var missing []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		if _, ok := seen[id]; !ok {
+			missing = append(missing, id)
+		}
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	for _, id := range missing {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM contact_persons WHERE account_id=? AND contact_id=? AND person_id=?`, engine.engineAccount, parentID, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }

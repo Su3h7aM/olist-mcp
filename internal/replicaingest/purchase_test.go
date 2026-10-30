@@ -43,7 +43,7 @@ func TestPurchaseLifecycle(test *testing.T) {
 		if detail {
 			row, err = purchaseWriteDetail(ctx, db, "a", json.RawMessage(text), now)
 		} else {
-			row, err = purchaseWriteList(ctx, db, "a", json.RawMessage(text), now)
+			row, err = WriteReferencePurchaseOrder(ctx, db, "a", json.RawMessage(text), now)
 		}
 		if err != nil {
 			test.Fatal(err)

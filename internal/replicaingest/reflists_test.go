@@ -23,7 +23,7 @@ var refListCases = []refListCase{
 	{
 		name:  "price_lists",
 		table: "price_lists",
-		write: refListWritePriceList,
+		write: WriteReferencePriceList,
 		real:  `{"id": 5, "descricao": "Atacado", "acrescimoDesconto": 10.5}`,
 		want:  map[string]any{"descricao": "Atacado", "acrescimo_desconto": 10.5},
 		bad:   []string{`{"descricao": "no id"}`},
@@ -31,7 +31,7 @@ var refListCases = []refListCase{
 	{
 		name:  "payment_methods",
 		table: "payment_methods",
-		write: refListWritePaymentMethod,
+		write: WriteReferencePaymentMethod,
 		real:  `{"id": 5, "nome": "Boleto", "situacao": "1"}`,
 		want:  map[string]any{"nome": "Boleto", "situacao": "1"},
 		bad:   []string{`{"id": 5, "nome": "X", "situacao": "9"}`, `{"nome": "no id", "situacao": "1"}`},
@@ -39,7 +39,7 @@ var refListCases = []refListCase{
 	{
 		name:  "receipt_methods",
 		table: "receipt_methods",
-		write: refListWriteReceiptMethod,
+		write: WriteReferenceReceiptMethod,
 		real:  `{"id": 5, "nome": "Cartao", "situacao": 2, "forma": 3}`,
 		want:  map[string]any{"nome": "Cartao", "situacao": "2", "forma": int64(3)},
 		bad:   []string{`{"id": 5, "forma": 16}`, `{"id": 5, "situacao": "3"}`, `{"nome": "no id"}`},
@@ -47,7 +47,7 @@ var refListCases = []refListCase{
 	{
 		name:  "shipping_methods",
 		table: "shipping_methods",
-		write: refListWriteShippingMethod,
+		write: WriteReferenceShippingMethod,
 		real:  `{"id": 5, "nome": "Correios", "situacao": "1", "tipo": "1", "gatewayLogistico": {"id": 9, "nome": "G"}}`,
 		want:  map[string]any{"nome": "Correios", "situacao": "1", "tipo": "1"},
 		bad:   []string{`{"id": 5, "tipo": "36"}`, `{"id": 5, "situacao": "0"}`, `{"nome": "no id"}`},
@@ -55,7 +55,7 @@ var refListCases = []refListCase{
 	{
 		name:  "intermediaries",
 		table: "intermediaries",
-		write: refListWriteIntermediary,
+		write: WriteReferenceIntermediary,
 		real:  `{"id": 5, "nome": "Inter", "cnpj": "00000000000191", "canalVenda": "Site"}`,
 		want:  map[string]any{"nome": "Inter", "cnpj": "00000000000191", "canal_venda": "Site"},
 		bad:   []string{`{"nome": "no id"}`},
@@ -63,7 +63,7 @@ var refListCases = []refListCase{
 	{
 		name:  "revenue_expense_categories",
 		table: "revenue_expense_categories",
-		write: refListWriteRevenueCategory,
+		write: WriteReferenceRevenueCategory,
 		real:  `{"id": 5, "descricao": "Vendas", "grupo": "Receita"}`,
 		want:  map[string]any{"descricao": "Vendas", "grupo": "Receita"},
 		bad:   []string{`{"descricao": "no id"}`},
@@ -229,11 +229,11 @@ func TestRefListRejectedRecordWritesNothing(test *testing.T) {
 func TestRefListSkippedFields(test *testing.T) {
 	ctx := context.Background()
 	db := openTestDB(test)
-	result, err := refListWriteShippingMethod(ctx, db, "acc-a", json.RawMessage(`{"id": 5, "nome": "Sedex", "situacao": 2, "tipo": "1", "gatewayLogistico": {"id": 9}, "zzz": 1}`), testNow)
+	result, err := WriteReferenceShippingMethod(ctx, db, "acc-a", json.RawMessage(`{"id": 5, "nome": "Sedex", "situacao": 2, "tipo": "1", "gatewayLogistico": {"id": 9}, "zzz": 1}`), testNow)
 	if err != nil {
 		test.Fatal(err)
 	}
-	if !has(result.Skipped, "gatewayLogistico") || !has(result.Skipped, "zzz") {
+	if has(result.Skipped, "gatewayLogistico") || !has(result.Skipped, "zzz") {
 		test.Fatalf("skipped fields: %v", result.Skipped)
 	}
 	state := refListRowState(test, db, "shipping_methods", "acc-a", []string{"situacao"})

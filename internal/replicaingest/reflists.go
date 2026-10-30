@@ -36,7 +36,7 @@ var refListTables = map[string]refListTableSpec{
 		hasDetail: true,
 	},
 	"shipping_methods": {
-		columns:   []string{"nome", "situacao", "tipo"},
+		columns:   []string{"nome", "situacao", "tipo", "gateway_id"},
 		hasDetail: true,
 	},
 	"intermediaries": {
@@ -172,13 +172,11 @@ func refListMapReceiptMethod(raw json.RawMessage) (*RegistryItem, Result, error)
 	})
 }
 
-// refListMapShippingMethod maps one GET /formas-envio list item. The
-// gatewayLogistico object names shipping_gateways, which has no entry in
-// stubTextCols, so no stub can be created and gateway_id is not written; the
-// field is reported as skipped.
+// refListMapShippingMethod maps one GET /formas-envio list item.
 func refListMapShippingMethod(raw json.RawMessage) (*RegistryItem, Result, error) {
 	known := map[string]bool{"id": true, "nome": true, "situacao": true, "tipo": true, "gatewayLogistico": true}
-	return refListMapItem("shipping_methods", raw, known, func(object rawObj, res *Result, row *RegistryRow) error {
+	var stubs []Stub
+	mapped, res, err := refListMapItem("shipping_methods", raw, known, func(object rawObj, res *Result, row *RegistryRow) error {
 		if text, ok := optString(object, res, "", "nome"); ok {
 			row.setText("nome", text)
 		}
@@ -188,11 +186,25 @@ func refListMapShippingMethod(raw json.RawMessage) (*RegistryItem, Result, error
 		if err := refListEnumField(object, res, row, "tipo", "tipo", refListShippingTipoSet); err != nil {
 			return err
 		}
-		if !isNull(object["gatewayLogistico"]) {
-			res.add("gatewayLogistico")
+		if gateway, ok := optObj(object, res, "", "gatewayLogistico"); ok {
+			if id, ok := optID(gateway, res, "gatewayLogistico.", "id"); ok {
+				row.setInt("gateway_id", id)
+				stub := Stub{Table: "shipping_gateways", ID: *id, Texts: map[string]string{}}
+				if name, ok := optString(gateway, res, "gatewayLogistico.", "nome"); ok {
+					stub.Texts["nome"] = *name
+				}
+				stubs = append(stubs, stub)
+			}
+			for _, key := range unknownTop(gateway, map[string]bool{"id": true, "nome": true}) {
+				res.add("gatewayLogistico." + key)
+			}
 		}
 		return nil
 	})
+	if mapped != nil {
+		mapped.Stubs = stubs
+	}
+	return mapped, res, err
 }
 
 func refListMapIntermediary(raw json.RawMessage) (*RegistryItem, Result, error) {
@@ -292,28 +304,4 @@ func refListWriteItem(ctx context.Context, db *sql.DB, accountID, table string, 
 		return result, fmt.Errorf("replicaingest: commit %s: %w", table, err)
 	}
 	return result, nil
-}
-
-func refListWritePriceList(ctx context.Context, db *sql.DB, accountID string, item json.RawMessage, now time.Time) (Result, error) {
-	return refListWriteItem(ctx, db, accountID, "price_lists", refListMapPriceList, item, now)
-}
-
-func refListWritePaymentMethod(ctx context.Context, db *sql.DB, accountID string, item json.RawMessage, now time.Time) (Result, error) {
-	return refListWriteItem(ctx, db, accountID, "payment_methods", refListMapPaymentMethod, item, now)
-}
-
-func refListWriteReceiptMethod(ctx context.Context, db *sql.DB, accountID string, item json.RawMessage, now time.Time) (Result, error) {
-	return refListWriteItem(ctx, db, accountID, "receipt_methods", refListMapReceiptMethod, item, now)
-}
-
-func refListWriteShippingMethod(ctx context.Context, db *sql.DB, accountID string, item json.RawMessage, now time.Time) (Result, error) {
-	return refListWriteItem(ctx, db, accountID, "shipping_methods", refListMapShippingMethod, item, now)
-}
-
-func refListWriteIntermediary(ctx context.Context, db *sql.DB, accountID string, item json.RawMessage, now time.Time) (Result, error) {
-	return refListWriteItem(ctx, db, accountID, "intermediaries", refListMapIntermediary, item, now)
-}
-
-func refListWriteRevenueCategory(ctx context.Context, db *sql.DB, accountID string, item json.RawMessage, now time.Time) (Result, error) {
-	return refListWriteItem(ctx, db, accountID, "revenue_expense_categories", refListMapRevenueCategory, item, now)
 }

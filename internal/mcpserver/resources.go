@@ -22,18 +22,15 @@ const (
 // DetailResources is derived from the sync specifications and shared with the gateway.
 var DetailResources = func() map[string]replicasync.Endpoint {
 	routes := make(map[string]replicasync.Endpoint)
-	stages := [][]replicasync.Endpoint{replicasync.Stage0Endpoints(), replicasync.Stage1Endpoints(), replicasync.Stage2Endpoints(), replicasync.ChildrenEndpoints()}
-	for _, stage := range stages {
-		for _, endpoint := range stage {
-			if endpoint.Detail == nil {
-				continue
-			}
-			name := strings.TrimPrefix(endpoint.Path, "/")
-			if _, exists := routes[name]; exists {
-				panic("duplicate detail resource: " + name)
-			}
-			routes[name] = endpoint
+	for _, endpoint := range replicasync.AllEndpoints() {
+		if endpoint.Detail == nil {
+			continue
 		}
+		name := strings.TrimPrefix(endpoint.Path, "/")
+		if _, exists := routes[name]; exists {
+			panic("duplicate detail resource: " + name)
+		}
+		routes[name] = endpoint
 	}
 	return routes
 }()

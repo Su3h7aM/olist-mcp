@@ -53,6 +53,7 @@ func init() {
 	stubTextCols["operation_natures"] = []string{"nome"}
 	stubTextCols["carriers"] = []string{"nome"}
 	stubTextCols["shipping_methods"] = []string{"nome"}
+	stubTextCols["shipping_gateways"] = []string{"nome"}
 	stubTextCols["freight_methods"] = []string{"nome"}
 	stubTextCols["receipt_methods"] = []string{"nome"}
 	stubTextCols["payment_means"] = []string{"nome"}

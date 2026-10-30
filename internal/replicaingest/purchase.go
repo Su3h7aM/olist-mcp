@@ -17,6 +17,8 @@ type purchaseRecord struct {
 	stubs        []Stub
 	items        []purchaseChild
 	installments []purchaseChild
+	stubFields   map[string]map[string]any
+	hasItems     bool
 }
 type purchaseChild struct {
 	position int
@@ -33,7 +35,7 @@ func purchaseMap(raw json.RawMessage, detail bool) (*purchaseRecord, Result, err
 	if !ok {
 		return nil, res, fmt.Errorf("purchase order without id")
 	}
-	row := &purchaseRecord{id: *id, values: map[string]any{}}
+	row := &purchaseRecord{id: *id, values: map[string]any{}, stubFields: map[string]map[string]any{}}
 	known := map[string]bool{"id": true, "numero": true, "numeroPedido": true, "data": true, "dataPrevista": true, "situacao": true, "contato": true, "categoria": true, "frete": true, "pvFrete": true, "fretePorConta": true, "desconto": true, "totalProdutos": true, "totalPedidoCompra": true, "observacoes": true, "observacoesInternas": true, "notaFiscal": true, "itens": true, "parcelas": true}
 	for _, key := range unknownTop(object, known) {
 		res.add(key)
@@ -63,9 +65,32 @@ func purchaseMap(raw json.RawMessage, detail bool) (*purchaseRecord, Result, err
 			if idValue, ok := optID(sub, &res, item.key+".", "id"); ok {
 				row.values[item.col] = idValue
 				row.stubs = append(row.stubs, Stub{Table: item.table, ID: *idValue})
-			}
-			for _, key := range unknownTop(sub, map[string]bool{"id": true}) {
-				res.add(item.key + "." + key)
+				fields := map[string]any{}
+				mapping := map[string]string{"nome": "descricao", "caminhoCompleto": "caminho_completo"}
+				if item.table == "contacts" {
+					mapping = map[string]string{"nome": "nome", "codigo": "codigo", "fantasia": "fantasia", "tipoPessoa": "tipo_pessoa", "cpfCnpj": "cpf_cnpj", "inscricaoEstadual": "inscricao_estadual", "rg": "rg", "telefone": "telefone", "celular": "celular", "email": "email"}
+				}
+				knownSub := map[string]bool{"id": true}
+				for key, col := range mapping {
+					knownSub[key] = true
+					if value, ok := optString(sub, &res, item.key+".", key); ok {
+						fields[col] = *value
+					}
+				}
+				if item.table == "contacts" {
+					knownSub["endereco"] = true
+					if address, ok := optObj(sub, &res, "contato.", "endereco"); ok {
+						for key, col := range map[string]string{"endereco": "endereco_logradouro", "numero": "endereco_numero", "complemento": "endereco_complemento", "bairro": "endereco_bairro", "municipio": "endereco_municipio", "cep": "endereco_cep", "uf": "endereco_uf", "pais": "endereco_pais"} {
+							if value, ok := optString(address, &res, "contato.endereco.", key); ok {
+								fields[col] = *value
+							}
+						}
+					}
+				}
+				row.stubFields[item.table] = fields
+				for _, key := range unknownTop(sub, knownSub) {
+					res.add(item.key + "." + key)
+				}
 			}
 		}
 	}
@@ -77,16 +102,8 @@ func purchaseMap(raw json.RawMessage, detail bool) (*purchaseRecord, Result, err
 			res.add("notaFiscal." + key)
 		}
 	}
-	if !detail {
-		if _, ok := object["itens"]; ok {
-			res.add("itens")
-		}
-		if _, ok := object["parcelas"]; ok {
-			res.add("parcelas")
-		}
-		return row, res.finish(), nil
-	}
 	if arr, ok := optArray(object, &res, "", "itens"); ok {
+		row.hasItems = true
 		for index, raw := range arr {
 			sub, err := asObject(raw)
 			if err != nil {
@@ -98,11 +115,23 @@ func purchaseMap(raw json.RawMessage, detail bool) (*purchaseRecord, Result, err
 				purchaseField(sub, &res, "itens.", field.key, field.col, field.kind, lineItem.values)
 			}
 			if produto, ok := optObj(sub, &res, "itens.", "produto"); ok {
+				if tipo, ok := optString(produto, &res, "itens.produto.", "tipo"); ok {
+					if err := checkEnum("itens.produto.tipo", *tipo, map[string]bool{"P": true, "S": true}); err != nil {
+						return nil, res, err
+					}
+					lineItem.values["produto_tipo"] = *tipo
+				}
 				if id, ok := optID(produto, &res, "itens.produto.", "id"); ok {
 					lineItem.values["product_id"] = id
-					row.stubs = append(row.stubs, Stub{Table: "products", ID: *id})
+					stub := Stub{Table: "products", ID: *id, Texts: map[string]string{}}
+					for _, key := range []string{"sku", "descricao"} {
+						if value, ok := optString(produto, &res, "itens.produto.", key); ok {
+							stub.Texts[key] = *value
+						}
+					}
+					row.stubs = append(row.stubs, stub)
 				}
-				for _, key := range unknownTop(produto, map[string]bool{"id": true}) {
+				for _, key := range unknownTop(produto, map[string]bool{"id": true, "sku": true, "descricao": true, "tipo": true}) {
 					res.add("itens.produto." + key)
 				}
 			}
@@ -112,7 +141,7 @@ func purchaseMap(raw json.RawMessage, detail bool) (*purchaseRecord, Result, err
 			row.items = append(row.items, lineItem)
 		}
 	}
-	if arr, ok := optArray(object, &res, "", "parcelas"); ok {
+	if arr, ok := optArray(object, &res, "", "parcelas"); ok && detail {
 		for _, raw := range arr {
 			sub, err := asObject(raw)
 			if err != nil {
@@ -214,6 +243,14 @@ func purchaseWrite(ctx context.Context, db *sql.DB, account string, raw json.Raw
 	if err = ensureStubs(ctx, tx, account, record.stubs, stamp); err != nil {
 		return res, err
 	}
+	for _, stub := range record.stubs {
+		for column, value := range record.stubFields[stub.Table] {
+			query := "UPDATE " + stub.Table + " SET " + column + "=COALESCE(" + column + ", ?) WHERE account_id=? AND id=? AND is_stub=1"
+			if _, err = tx.ExecContext(ctx, query, value, account, stub.ID); err != nil {
+				return res, err
+			}
+		}
+	}
 	names := []string{"account_id", "id"}
 	args := []any{account, record.id}
 	var cols []string
@@ -243,11 +280,14 @@ func purchaseWrite(ctx context.Context, db *sql.DB, account string, raw json.Raw
 	if _, err = tx.ExecContext(ctx, query, args...); err != nil {
 		return res, err
 	}
-	if detail {
+	if detail || record.hasItems {
 		for _, part := range []struct {
 			table, key string
 			children   []purchaseChild
 		}{{"purchase_order_item", "position", record.items}, {"purchase_order_installment", "number", record.installments}} {
+			if !detail && part.table == "purchase_order_installment" {
+				continue
+			}
 			if err = deleteChildren(ctx, tx, account, part.table, "purchase_order_id", record.id); err != nil {
 				return res, err
 			}
@@ -272,7 +312,7 @@ func purchaseWrite(ctx context.Context, db *sql.DB, account string, raw json.Raw
 	}
 	return res, tx.Commit()
 }
-func purchaseWriteList(ctx context.Context, db *sql.DB, account string, raw json.RawMessage, now time.Time) (Result, error) {
+func WriteReferencePurchaseOrder(ctx context.Context, db *sql.DB, account string, raw json.RawMessage, now time.Time) (Result, error) {
 	return purchaseWrite(ctx, db, account, raw, now, false)
 }
 func purchaseWriteDetail(ctx context.Context, db *sql.DB, account string, raw json.RawMessage, now time.Time) (Result, error) {

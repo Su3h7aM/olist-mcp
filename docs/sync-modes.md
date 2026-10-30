@@ -23,3 +23,7 @@ The service-order list documentation describes a single object despite specifyin
 Each account cycle runs parent passes before child passes. Children receive only IDs successfully written in that cycle for that account; empty parent results do not start a child pass. Parent failures can still leave successfully written IDs for child refresh, while child failures are recorded against the child and parent ID and do not prevent other child endpoints from running.
 
 A pass advances its watermark only when no records were rejected. Interrupted passes retain their original start. Timestamps written by this package use RFC 3339 in America/Sao_Paulo, normally with offset `-03:00`.
+
+The invoice `/notas/{idNota}/comprovante` and `/notas/{idNota}/xml` endpoints are not replicated: they return PDF or HTML and XML document bodies respectively, rather than relational data.
+
+The invoice item detail path contains `{idItem}`, but its OpenAPI parameter list documents only `idNota`. The sync obtains item IDs from the invoice's documented item records; the missing parameter definition remains unverified.

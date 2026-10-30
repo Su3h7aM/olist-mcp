@@ -14,7 +14,7 @@ func TestEndpointModeClassification(t *testing.T) {
 		ModeWindow:    {"invoices", "payables", "cash", "bank_statements", "quotes", "separations", "shipment_groups", "crm_cases", "service_orders"},
 		ModeDimension: {"contact_types", "users", "deposits", "receipt_means", "categories", "brands", "tags", "tag_groups", "sellers", "bank_accounts", "financial_accounts", "services", "crm_stages", "quote_templates"},
 		ModeSingle:    {"account_info"},
-		ModeChild:     {"product_costs", "stock_movements", "payable_receipts", "receivable_receipts", "crm_actions", "crm_notes", "product_changes", "payable_markers", "receivable_markers", "quote_markers", "service_order_markers", "crm_markers"},
+		ModeChild:     {"crm_action_detail", "invoice_item_detail", "purchase_order_markers", "order_markers", "invoice_markers", "shipment_labels", "shipment_group_labels", "invoice_link", "contact_persons", "product_attachments", "product_tags", "product_kit", "product_production", "stock_detail", "product_costs", "stock_movements", "payable_receipts", "receivable_receipts", "crm_actions", "crm_notes", "product_changes", "payable_markers", "receivable_markers", "quote_markers", "service_order_markers", "crm_markers"},
 	} {
 		for _, name := range names {
 			want[name] = mode

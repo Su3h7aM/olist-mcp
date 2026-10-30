@@ -178,6 +178,14 @@ func (f *fakeOlist) serveReplica(w http.ResponseWriter, request *http.Request, r
 		fmt.Fprint(w, `[]`)
 		return
 	case isReplicaChild(rest):
+		if strings.HasSuffix(rest, "/anexos") || strings.HasSuffix(rest, "/kit") {
+			fmt.Fprint(w, `[]`)
+			return
+		}
+		if strings.HasSuffix(rest, "/fabricado") || strings.HasSuffix(rest, "/tags") || strings.HasSuffix(rest, "/link") || strings.HasSuffix(rest, "/etiquetas") {
+			http.NotFound(w, request)
+			return
+		}
 		if strings.Contains(rest, "/recebimentos") || strings.Contains(rest, "/marcadores") {
 			fmt.Fprint(w, `[]`)
 			return
@@ -206,7 +214,12 @@ func (f *fakeOlist) serveReplica(w http.ResponseWriter, request *http.Request, r
 // isReplicaChild reports the per-parent paths the engine derives from its
 // child templates.
 func isReplicaChild(rest string) bool {
-	for _, marker := range []string{"/custos", "/logs-movimentacao", "/logs-alteracao", "/recebimentos", "/marcadores", "/acoes", "/anotacoes"} {
+	parts := strings.Split(strings.TrimPrefix(rest, "/public-api/v3/"), "/")
+	if len(parts) == 3 && parts[0] == "produtos" && parts[2] == "tags" {
+		id, err := strconv.ParseInt(parts[1], 10, 64)
+		return err == nil && id > 0
+	}
+	for _, marker := range []string{"/custos", "/logs-movimentacao", "/logs-alteracao", "/recebimentos", "/marcadores", "/acoes", "/anotacoes", "/anexos", "/kit", "/fabricado", "/pessoas", "/link", "/etiquetas"} {
 		if strings.Contains(rest, marker) {
 			return true
 		}

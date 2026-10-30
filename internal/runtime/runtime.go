@@ -321,11 +321,13 @@ func (rt *Runtime) SyncOnce(ctx context.Context, accountID string) error {
 	if err != nil {
 		return err
 	}
-	var endpoints []replicasync.Endpoint
-	endpoints = append(endpoints, replicasync.Stage0Endpoints()...)
-	endpoints = append(endpoints, replicasync.Stage1Endpoints()...)
-	endpoints = append(endpoints, replicasync.Stage2Endpoints()...)
-	children := replicasync.ChildrenEndpoints()
+	endpoints := replicasync.AllEndpoints()
+	var children []replicasync.Endpoint
+	for _, endpoint := range endpoints {
+		if endpoint.Mode == replicasync.ModeChild {
+			children = append(children, endpoint)
+		}
+	}
 	parentFields := make(map[string]string)
 	for _, child := range children {
 		parentFields[child.Child.Parent] = child.Child.IDField
