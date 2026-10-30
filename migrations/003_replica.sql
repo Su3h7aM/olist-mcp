@@ -742,6 +742,7 @@ CREATE TABLE quote_templates (
     condicoes_comerciais_tipo                  TEXT CHECK (condicoes_comerciais_tipo IN ('Nenhuma', 'Parcelas', 'Texto livre')),
     condicoes_comerciais_texto_livre           TEXT,
     condicoes_gerais_data_prevista_entrega     TEXT,
+    condicoes_comerciais_parcelas_condicao     TEXT,
     condicoes_gerais_descricao_prazo_entrega   TEXT,
     condicoes_gerais_validade                 INTEGER,
     extras_desconto_cents                      INTEGER CHECK (extras_desconto_cents >= 0),
@@ -834,6 +835,7 @@ CREATE TABLE quotes (
     endereco_alternativo_uf                    TEXT,
     condicoes_comerciais_tipo                  TEXT CHECK (condicoes_comerciais_tipo IN ('Nenhuma', 'Parcelas', 'Texto livre')),
     condicoes_comerciais_texto_livre           TEXT,
+    condicoes_comerciais_parcelas_condicao     TEXT,
     condicoes_gerais_data_prevista_entrega     TEXT,
     condicoes_gerais_descricao_prazo_entrega   TEXT,
     condicoes_gerais_validade                 INTEGER,
@@ -941,6 +943,8 @@ CREATE TABLE invoices (
     intermediador_id                  INTEGER,
     natureza_operacao_id              INTEGER,
     ecommerce_id                      INTEGER,
+    ecommerce_nome                    TEXT,
+    ecommerce_canal_venda             TEXT,
     ecommerce_numero_pedido_canal_venda TEXT,
     ecommerce_numero_pedido_ecommerce TEXT,
     endereco_entrega_bairro           TEXT,
@@ -1084,6 +1088,7 @@ CREATE TABLE invoice_markers (
     invoice_id INTEGER NOT NULL,
     position   INTEGER NOT NULL,
     descricao  TEXT,
+    cor        TEXT,
     PRIMARY KEY (account_id, invoice_id, position),
     FOREIGN KEY (account_id, invoice_id) REFERENCES invoices(account_id, id) ON DELETE CASCADE
 );

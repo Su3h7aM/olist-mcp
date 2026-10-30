@@ -37,13 +37,15 @@ type InvoiceRow struct {
 	URLRastreamento    *string
 	FretePorConta      *string
 
-	FormaEnvioID       *int64
-	FormaFreteID       *int64
-	FormaPagamentoID   *int64
-	MeioPagamentoID    *int64
-	IntermediadorID    *int64
-	NaturezaOperacaoID *int64
-	EcommerceID        *int64
+	FormaEnvioID        *int64
+	FormaFreteID        *int64
+	FormaPagamentoID    *int64
+	MeioPagamentoID     *int64
+	IntermediadorID     *int64
+	NaturezaOperacaoID  *int64
+	EcommerceID         *int64
+	EcommerceNome       *string
+	EcommerceCanalVenda *string
 
 	EcommerceNumeroPedidoCanalVenda *string
 	EcommerceNumeroPedidoEcommerce  *string
@@ -118,6 +120,7 @@ var invoiceColumns = []string{
 	"codigo_rastreamento", "url_rastreamento", "frete_por_conta",
 	"forma_envio_id", "forma_frete_id", "forma_pagamento_id", "meio_pagamento_id",
 	"intermediador_id", "natureza_operacao_id", "ecommerce_id",
+	"ecommerce_nome", "ecommerce_canal_venda",
 	"ecommerce_numero_pedido_canal_venda", "ecommerce_numero_pedido_ecommerce",
 	"endereco_entrega_bairro", "endereco_entrega_cep", "endereco_entrega_complemento",
 	"endereco_entrega_cpf_cnpj", "endereco_entrega_endereco",
@@ -145,7 +148,8 @@ var invoiceListColumns = map[string]bool{
 	"cliente_id": true, "vendedor_id": true,
 	"codigo_rastreamento": true, "url_rastreamento": true, "frete_por_conta": true,
 	"forma_envio_id": true, "forma_frete_id": true,
-	"ecommerce_id":                        true,
+	"ecommerce_id":   true,
+	"ecommerce_nome": true, "ecommerce_canal_venda": true,
 	"ecommerce_numero_pedido_canal_venda": true, "ecommerce_numero_pedido_ecommerce": true,
 	"endereco_entrega_bairro": true, "endereco_entrega_cep": true,
 	"endereco_entrega_complemento": true, "endereco_entrega_cpf_cnpj": true,
@@ -215,6 +219,10 @@ func (row *InvoiceRow) value(col string) any {
 		return row.NaturezaOperacaoID
 	case "ecommerce_id":
 		return row.EcommerceID
+	case "ecommerce_nome":
+		return row.EcommerceNome
+	case "ecommerce_canal_venda":
+		return row.EcommerceCanalVenda
 	case "ecommerce_numero_pedido_canal_venda":
 		return row.EcommerceNumeroPedidoCanalVenda
 	case "ecommerce_numero_pedido_ecommerce":
@@ -370,6 +378,7 @@ type InvoiceIntegratedPayment struct {
 type InvoiceMarker struct {
 	Position  int
 	Descricao *string
+	Cor       *string
 }
 
 type InvoiceList struct {
@@ -754,10 +763,12 @@ func mapInvoiceBase(obj rawObj, res *Result, row *InvoiceRow, prefix string, stu
 		texts := map[string]string{}
 		if name, present := optString(ecommerce, res, prefix+"ecommerce.", "nome"); present {
 			texts["nome"] = *name
-			res.add(prefix + "ecommerce.nome")
+			row.EcommerceNome = name
+			row.set("ecommerce_nome")
 		}
-		if _, present := optString(ecommerce, res, prefix+"ecommerce.", "canalVenda"); present {
-			res.add(prefix + "ecommerce.canalVenda")
+		if value, present := optString(ecommerce, res, prefix+"ecommerce.", "canalVenda"); present {
+			row.EcommerceCanalVenda = value
+			row.set("ecommerce_canal_venda")
 		}
 		if channelID, present := optID(ecommerce, res, prefix+"ecommerce.", "id"); present {
 			row.EcommerceID = channelID
@@ -1191,8 +1202,8 @@ func MapInvoiceDetail(raw json.RawMessage) (*InvoiceDetail, Result, error) {
 			if text, present := optString(marcador, &res, "marcadores.", "descricao"); present {
 				marker.Descricao = text
 			}
-			if _, present := optString(marcador, &res, "marcadores.", "cor"); present {
-				res.add("marcadores.cor")
+			if value, present := optString(marcador, &res, "marcadores.", "cor"); present {
+				marker.Cor = value
 			}
 			mapped.Markers = append(mapped.Markers, marker)
 		}
@@ -1337,8 +1348,8 @@ func invoiceWriteDetailTx(ctx context.Context, tx *sql.Tx, accountID string, map
 		}
 	}
 	for _, marker := range mapped.Markers {
-		query := `INSERT INTO invoice_markers(account_id, invoice_id, position, descricao) VALUES(?, ?, ?, ?)`
-		if _, err := tx.ExecContext(ctx, query, accountID, invoiceID, marker.Position, marker.Descricao); err != nil {
+		query := `INSERT INTO invoice_markers(account_id, invoice_id, position, descricao, cor) VALUES(?, ?, ?, ?, ?)`
+		if _, err := tx.ExecContext(ctx, query, accountID, invoiceID, marker.Position, marker.Descricao, marker.Cor); err != nil {
 			return fmt.Errorf("replicaingest: insert invoice marker: %w", err)
 		}
 	}

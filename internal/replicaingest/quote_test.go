@@ -38,7 +38,7 @@ func TestQuoteWriters(test *testing.T) {
 	if _, err = WriteQuoteList(ctx, database, "a", json.RawMessage(`{"id":1,"contato":{"id":4},"valorTotal":"1.25"}`), now); err != nil {
 		test.Fatal(err)
 	}
-	detail := json.RawMessage(`{"id":1,"observacao":"detail","itens":[{"produto":{"id":8},"valorUnitario":2.345}],"condicoesComerciais":{"tipo":"Parcelas","parcelas":{"dias":["30"],"obs":["x"]}}}`)
+	detail := json.RawMessage(`{"id":1,"observacao":"detail","itens":[{"produto":{"id":8},"valorUnitario":2.345}],"condicoesComerciais":{"tipo":"Parcelas","parcelas":{"condicao":"30 60","dias":["30"],"obs":["x"]}}}`)
 	if _, err = WriteQuoteDetail(ctx, database, "a", detail, now); err != nil {
 		test.Fatal(err)
 	}
@@ -70,5 +70,9 @@ func TestQuoteWriters(test *testing.T) {
 	}
 	if _, err = WriteQuoteTemplate(ctx, database, "b", detail, now); err != nil {
 		test.Fatal(err)
+	}
+	var condition string
+	if err = database.QueryRowContext(ctx, "SELECT condicoes_comerciais_parcelas_condicao FROM quote_templates WHERE account_id = ? AND id = ?", "b", 1).Scan(&condition); err != nil || condition != "30 60" {
+		test.Fatalf("template condition: %q %v", condition, err)
 	}
 }

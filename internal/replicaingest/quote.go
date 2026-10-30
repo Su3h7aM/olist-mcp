@@ -128,8 +128,8 @@ func quoteMap(raw json.RawMessage, detail bool) (*quoteMapping, Result, error) {
 				for _, key := range unknownTop(parcels, map[string]bool{"condicao": true, "dias": true, "obs": true}) {
 					result.add("condicoesComerciais.parcelas." + key)
 				}
-				if _, exists := parcels["condicao"]; exists {
-					result.add("condicoesComerciais.parcelas.condicao")
+				if value, exists := optString(parcels, &result, "condicoesComerciais.parcelas.", "condicao"); exists {
+					mapping.values["condicoes_comerciais_parcelas_condicao"] = value
 				}
 				for _, key := range []string{"dias", "obs"} {
 					entries, _ := optArray(parcels, &result, "condicoesComerciais.parcelas.", key)

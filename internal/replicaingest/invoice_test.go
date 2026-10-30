@@ -54,7 +54,7 @@ func TestInvoiceListThenDetail(test *testing.T) {
 	if err != nil {
 		test.Fatal(err)
 	}
-	if !has(res.Skipped, "zzz") || !has(res.Skipped, "origem.bogus") || !has(res.Skipped, "cliente.email") || !has(res.Skipped, "vendedor.nome") || !has(res.Skipped, "ecommerce.nome") {
+	if !has(res.Skipped, "zzz") || !has(res.Skipped, "origem.bogus") || !has(res.Skipped, "cliente.email") || !has(res.Skipped, "vendedor.nome") || has(res.Skipped, "ecommerce.nome") || has(res.Skipped, "ecommerce.canalVenda") {
 		test.Fatalf("drift not reported: %v", res.Skipped)
 	}
 	got := invoiceQueryRow(test, db, "acc-a", 500)
