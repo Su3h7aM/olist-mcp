@@ -26,10 +26,10 @@ func TestSaveOnDemandProductIsReadable(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 9, 15, 12, 0, 0, 0, time.UTC)
 	payload := json.RawMessage(`{"id": 100, "sku": "SKU-1", "descricao": "Widget", "tipo": "S", "situacao": "A", "unidade": "un"}`)
-	if err := SaveOnDemand(ctx, db, "acc-a", "products", "100", payload, now); err != nil {
+	if err := SaveOnDemand(ctx, db, "acc-a", "produtos", "100", payload, now); err != nil {
 		t.Fatal(err)
 	}
-	record, found, err := reader.Record(ctx, "acc-a", "products", "100", "summary")
+	record, found, err := reader.Record(ctx, "acc-a", "produtos", "100", "summary")
 	if err != nil || !found {
 		t.Fatalf("saved product: found=%v err=%v", found, err)
 	}
@@ -40,7 +40,7 @@ func TestSaveOnDemandProductIsReadable(t *testing.T) {
 		t.Fatal("empty observed_at")
 	}
 	// The other account must not see the row.
-	if _, found, err := reader.Record(ctx, "acc-b", "products", "100", "summary"); err != nil || found {
+	if _, found, err := reader.Record(ctx, "acc-b", "produtos", "100", "summary"); err != nil || found {
 		t.Fatalf("acc-b: found=%v err=%v", found, err)
 	}
 }
@@ -50,17 +50,17 @@ func TestSaveOnDemandRoutesEachResource(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 9, 15, 12, 0, 0, 0, time.UTC)
 	contact := json.RawMessage(`{"id": 800, "nome": "Ada", "tipoPessoa": "F"}`)
-	if err := SaveOnDemand(ctx, db, "acc-a", "customers", "800", contact, now); err != nil {
+	if err := SaveOnDemand(ctx, db, "acc-a", "contatos", "800", contact, now); err != nil {
 		t.Fatal(err)
 	}
-	if _, found, err := reader.Record(ctx, "acc-a", "customers", "800", "summary"); err != nil || !found {
+	if _, found, err := reader.Record(ctx, "acc-a", "contatos", "800", "summary"); err != nil || !found {
 		t.Fatalf("saved contact: found=%v err=%v", found, err)
 	}
 	order := json.RawMessage(`{"id": 12, "numeroPedido": 7, "situacao": 1}`)
-	if err := SaveOnDemand(ctx, db, "acc-a", "orders", "12", order, now); err != nil {
+	if err := SaveOnDemand(ctx, db, "acc-a", "pedidos", "12", order, now); err != nil {
 		t.Fatal(err)
 	}
-	record, found, err := reader.Record(ctx, "acc-a", "orders", "12", "summary")
+	record, found, err := reader.Record(ctx, "acc-a", "pedidos", "12", "summary")
 	if err != nil || !found {
 		t.Fatalf("saved order: found=%v err=%v", found, err)
 	}
@@ -81,19 +81,19 @@ func TestSaveOnDemandRejects(t *testing.T) {
 		raw      json.RawMessage
 	}{
 		"unknown resource": {"acc-a", "invoices", "100", payload},
-		"empty account":    {"", "products", "100", payload},
-		"empty remote id":  {"acc-a", "products", "", payload},
-		"bad remote id":    {"acc-a", "products", "abc", payload},
-		"mismatched id":    {"acc-a", "products", "101", payload},
-		"missing id":       {"acc-a", "products", "100", json.RawMessage(`{"descricao": "Widget"}`)},
-		"broken json":      {"acc-a", "products", "100", json.RawMessage(`{`)},
+		"empty account":    {"", "produtos", "100", payload},
+		"empty remote id":  {"acc-a", "produtos", "", payload},
+		"bad remote id":    {"acc-a", "produtos", "abc", payload},
+		"mismatched id":    {"acc-a", "produtos", "101", payload},
+		"missing id":       {"acc-a", "produtos", "100", json.RawMessage(`{"descricao": "Widget"}`)},
+		"broken json":      {"acc-a", "produtos", "100", json.RawMessage(`{`)},
 	} {
 		if err := SaveOnDemand(ctx, db, tc.account, tc.resource, tc.remoteID, tc.raw, now); err == nil {
 			t.Errorf("%s accepted", name)
 		}
 	}
 	// A string id in canonical form matches the numeric payload id.
-	if err := SaveOnDemand(ctx, db, "acc-a", "products", " 100 ", payload, now); err != nil {
+	if err := SaveOnDemand(ctx, db, "acc-a", "produtos", " 100 ", payload, now); err != nil {
 		t.Fatalf("canonical id rejected: %v", err)
 	}
 	// The rejected writes above stored nothing real except the one accepted

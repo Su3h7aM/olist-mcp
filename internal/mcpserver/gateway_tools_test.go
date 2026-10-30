@@ -59,7 +59,7 @@ func TestGetRecordGatewaySources(t *testing.T) {
 	reader := openReplicaReader(t, database)
 	req := requestWithAccounts([]string{"a"})
 	// Nil gateway keeps replica behaviour with source replica.
-	_, out, err := getRecord(reader)(ctx, req, getRecordInput{Account: "a", Resource: "products", ID: "100"})
+	_, out, err := getRecord(reader)(ctx, req, getRecordInput{Account: "a", Resource: "produtos", ID: "100"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestGetRecordGatewaySources(t *testing.T) {
 	}
 	// Gateway path reports olist source.
 	gw := &fakeGateway{recordRes: gwRecordResult()}
-	_, gout, err := getRecordWithGateway(reader, gw)(ctx, req, getRecordInput{Account: "a", Resource: "products", ID: "9"})
+	_, gout, err := getRecordWithGateway(reader, gw)(ctx, req, getRecordInput{Account: "a", Resource: "produtos", ID: "9"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestGetRecordGatewaySources(t *testing.T) {
 		t.Fatalf("gateway record = %+v", gout)
 	}
 	// The public name maps to the stored name before the backend call.
-	if gw.gotResource != "produtos" || gout.Resource != "products" {
+	if gw.gotResource != "produtos" || gout.Resource != "produtos" {
 		t.Fatalf("mapping: backend %q output %q", gw.gotResource, gout.Resource)
 	}
 }
@@ -99,27 +99,27 @@ func TestGetRecordGatewayErrors(t *testing.T) {
 	}
 	for _, tc := range cases {
 		gw := &fakeGateway{recordErr: tc.err}
-		_, _, err := getRecordWithGateway(reader, gw)(ctx, req, getRecordInput{Account: "a", Resource: "products", ID: "100"})
+		_, _, err := getRecordWithGateway(reader, gw)(ctx, req, getRecordInput{Account: "a", Resource: "produtos", ID: "100"})
 		if err == nil || err.Error() != tc.want {
 			t.Fatalf("%s: got %v want %q", tc.name, err, tc.want)
 		}
 	}
 	// Unknown error text must not leak.
 	gw := &fakeGateway{recordErr: errors.New("super secret internals")}
-	_, _, err := getRecordWithGateway(reader, gw)(ctx, req, getRecordInput{Account: "a", Resource: "products", ID: "100"})
+	_, _, err := getRecordWithGateway(reader, gw)(ctx, req, getRecordInput{Account: "a", Resource: "produtos", ID: "100"})
 	if err == nil || strings.Contains(err.Error(), "super secret") {
 		t.Fatalf("leaked internals: %v", err)
 	}
 	// Grant and validation run before any Gateway call.
 	gw = &fakeGateway{recordRes: gwRecordResult()}
 	bad := requestWithAccounts([]string{"a"})
-	if _, _, err := getRecordWithGateway(reader, gw)(ctx, bad, getRecordInput{Account: "b", Resource: "products", ID: "100"}); err == nil || err.Error() != "account access denied" {
+	if _, _, err := getRecordWithGateway(reader, gw)(ctx, bad, getRecordInput{Account: "b", Resource: "produtos", ID: "100"}); err == nil || err.Error() != "account access denied" {
 		t.Fatalf("grant: %v", err)
 	}
 	if _, _, err := getRecordWithGateway(reader, gw)(ctx, bad, getRecordInput{Account: "a", Resource: "nope", ID: "100"}); err == nil {
 		t.Fatal("expected resource error")
 	}
-	if _, _, err := getRecordWithGateway(reader, gw)(ctx, bad, getRecordInput{Account: "a", Resource: "products", ID: ""}); err == nil || err.Error() != "id is required" {
+	if _, _, err := getRecordWithGateway(reader, gw)(ctx, bad, getRecordInput{Account: "a", Resource: "produtos", ID: ""}); err == nil || err.Error() != "id is required" {
 		t.Fatalf("empty id: %v", err)
 	}
 	if gw.recordCalls != 0 {
@@ -137,7 +137,7 @@ func TestSearchRecordsValidation(t *testing.T) {
 	h := searchHandler(gw)
 	req := requestWithAccounts([]string{"a"})
 	// Grant denied for account b.
-	if _, _, err := h(ctx, req, searchRecordsInput{Account: "b", Resource: "products"}); err == nil || err.Error() != "account access denied" {
+	if _, _, err := h(ctx, req, searchRecordsInput{Account: "b", Resource: "produtos"}); err == nil || err.Error() != "account access denied" {
 		t.Fatalf("grant: %v", err)
 	}
 	for _, tc := range []struct {
@@ -145,15 +145,15 @@ func TestSearchRecordsValidation(t *testing.T) {
 		in   searchRecordsInput
 	}{
 		{"bad resource", searchRecordsInput{Account: "a", Resource: "notas"}},
-		{"stored name rejected", searchRecordsInput{Account: "a", Resource: "produtos"}},
-		{"limit too big", searchRecordsInput{Account: "a", Resource: "products", Limit: MaxSearchLimit + 1}},
-		{"negative limit", searchRecordsInput{Account: "a", Resource: "products", Limit: -1}},
-		{"negative offset", searchRecordsInput{Account: "a", Resource: "products", Offset: -1}},
-		{"bad status for resource", searchRecordsInput{Account: "a", Resource: "products", Status: "B"}},
-		{"bad date_from", searchRecordsInput{Account: "a", Resource: "orders", DateFrom: "2026/01/02"}},
-		{"bad date_to", searchRecordsInput{Account: "a", Resource: "orders", DateTo: "Jan 2"}},
-		{"bad updated_since", searchRecordsInput{Account: "a", Resource: "products", UpdatedSince: "2026-01-02"}},
-		{"bad view", searchRecordsInput{Account: "a", Resource: "products", View: "tiny"}},
+		{"old name rejected", searchRecordsInput{Account: "a", Resource: "products"}},
+		{"limit too big", searchRecordsInput{Account: "a", Resource: "produtos", Limit: MaxSearchLimit + 1}},
+		{"negative limit", searchRecordsInput{Account: "a", Resource: "produtos", Limit: -1}},
+		{"negative offset", searchRecordsInput{Account: "a", Resource: "produtos", Offset: -1}},
+		{"bad status for resource", searchRecordsInput{Account: "a", Resource: "produtos", Status: "B"}},
+		{"bad date_from", searchRecordsInput{Account: "a", Resource: "pedidos", DateFrom: "2026/01/02"}},
+		{"bad date_to", searchRecordsInput{Account: "a", Resource: "pedidos", DateTo: "Jan 2"}},
+		{"bad updated_since", searchRecordsInput{Account: "a", Resource: "produtos", UpdatedSince: "2026-01-02"}},
+		{"bad view", searchRecordsInput{Account: "a", Resource: "produtos", View: "tiny"}},
 	} {
 		if _, _, err := h(ctx, req, tc.in); err == nil {
 			t.Fatalf("%s accepted", tc.name)
@@ -166,7 +166,7 @@ func TestSearchRecordsDefaultsAndPassthrough(t *testing.T) {
 	gw := &fakeGateway{searchRes: SearchResult{Items: []RecordResult{{ID: "1", Payload: json.RawMessage(`{"id":1}`), ObservedAt: time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC), Source: SourceOlist}}, Total: 1}}
 	h := searchHandler(gw)
 	req := requestWithAccounts([]string{"a"})
-	_, out, err := h(ctx, req, searchRecordsInput{Account: "a", Resource: "products"})
+	_, out, err := h(ctx, req, searchRecordsInput{Account: "a", Resource: "produtos"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +177,7 @@ func TestSearchRecordsDefaultsAndPassthrough(t *testing.T) {
 	if gw.gotQuery.Resource != "produtos" {
 		t.Fatalf("resource not mapped: %+v", gw.gotQuery)
 	}
-	if out.Source != "olist" || out.Resource != "products" || out.View != "summary" || out.Total != 1 || out.Offset != 0 || out.Limit != 10 || len(out.Items) != 1 || out.Items[0].ID != "1" {
+	if out.Source != "olist" || out.Resource != "produtos" || out.View != "summary" || out.Total != 1 || out.Offset != 0 || out.Limit != 10 || len(out.Items) != 1 || out.Items[0].ID != "1" {
 		t.Fatalf("output: %+v", out)
 	}
 	if out.HasMore || out.NextOffset != nil {
@@ -187,7 +187,7 @@ func TestSearchRecordsDefaultsAndPassthrough(t *testing.T) {
 	f := false
 	gw2 := &fakeGateway{searchRes: SearchResult{}}
 	h2 := searchHandler(gw2)
-	in := searchRecordsInput{Account: "a", Resource: "orders", Name: "ada", Code: "C1", TaxID: "123", Email: "a@b.c", Number: 7, Status: "1", DateFrom: "2026-01-01", DateTo: "2026-02-01", UpdatedSince: "2026-01-01 10:00:00", NewestFirst: true, Limit: 5, Offset: 2, Details: &f}
+	in := searchRecordsInput{Account: "a", Resource: "pedidos", Name: "ada", Code: "C1", TaxID: "123", Email: "a@b.c", Number: 7, Status: "1", DateFrom: "2026-01-01", DateTo: "2026-02-01", UpdatedSince: "2026-01-01 10:00:00", NewestFirst: true, Limit: 5, Offset: 2, Details: &f}
 	if _, _, err := h2(ctx, req, in); err != nil {
 		t.Fatal(err)
 	}
@@ -256,11 +256,11 @@ func TestSearchRecordsErrorMapping(t *testing.T) {
 	ctx := context.Background()
 	req := requestWithAccounts([]string{"a"})
 	gw := &fakeGateway{searchErr: ErrNotConnected}
-	if _, _, err := searchHandler(gw)(ctx, req, searchRecordsInput{Account: "a", Resource: "products"}); err == nil || err.Error() != ErrNotConnected.Error() {
+	if _, _, err := searchHandler(gw)(ctx, req, searchRecordsInput{Account: "a", Resource: "produtos"}); err == nil || err.Error() != ErrNotConnected.Error() {
 		t.Fatalf("not connected: %v", err)
 	}
 	gw2 := &fakeGateway{searchErr: errors.New("secret backend")}
-	if _, _, err := searchHandler(gw2)(ctx, req, searchRecordsInput{Account: "a", Resource: "products"}); err == nil || err.Error() != "could not read the record" || strings.Contains(err.Error(), "secret") {
+	if _, _, err := searchHandler(gw2)(ctx, req, searchRecordsInput{Account: "a", Resource: "produtos"}); err == nil || err.Error() != "could not read the record" || strings.Contains(err.Error(), "secret") {
 		t.Fatalf("unknown: %v", err)
 	}
 }
@@ -270,7 +270,7 @@ func TestSearchRecordsNotePassthrough(t *testing.T) {
 	req := requestWithAccounts([]string{"a"})
 	// Empty note stays empty.
 	gw := &fakeGateway{searchRes: SearchResult{Total: 0}}
-	_, out, err := searchHandler(gw)(ctx, req, searchRecordsInput{Account: "a", Resource: "products"})
+	_, out, err := searchHandler(gw)(ctx, req, searchRecordsInput{Account: "a", Resource: "produtos"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +279,7 @@ func TestSearchRecordsNotePassthrough(t *testing.T) {
 	}
 	// A short-page explanation reaches the agent.
 	gw2 := &fakeGateway{searchRes: SearchResult{Total: 5, Note: "rate limit stopped the search after 2 matches"}}
-	_, out2, err := searchHandler(gw2)(ctx, req, searchRecordsInput{Account: "a", Resource: "orders"})
+	_, out2, err := searchHandler(gw2)(ctx, req, searchRecordsInput{Account: "a", Resource: "pedidos"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,7 +296,7 @@ func TestSearchRecordsHasMoreAndView(t *testing.T) {
 	}
 	// A full page of a larger set pages on.
 	gw := &fakeGateway{searchRes: SearchResult{Items: []RecordResult{mkItem("1"), mkItem("2")}, Total: 5, Offset: 0}}
-	_, out, err := searchHandler(gw)(ctx, req, searchRecordsInput{Account: "a", Resource: "products", Limit: 2})
+	_, out, err := searchHandler(gw)(ctx, req, searchRecordsInput{Account: "a", Resource: "produtos", Limit: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -315,7 +315,7 @@ func TestSearchRecordsHasMoreAndView(t *testing.T) {
 	}
 	// Full view keeps the whole payload.
 	gw2 := &fakeGateway{searchRes: SearchResult{Items: []RecordResult{mkItem("1")}, Total: 1, Offset: 0}}
-	_, full, err := searchHandler(gw2)(ctx, req, searchRecordsInput{Account: "a", Resource: "products", View: "full"})
+	_, full, err := searchHandler(gw2)(ctx, req, searchRecordsInput{Account: "a", Resource: "produtos", View: "full"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -341,7 +341,7 @@ func TestListRecordsCoverageFields(t *testing.T) {
 	seedReplicaCatalog(t, database, "a")
 	markReplicaDone(t, database, "a", "products")
 	reader := openReplicaReader(t, database)
-	info := coverageInfo(ctx, reader, "a", "products")
+	info := coverageInfo(ctx, reader, "a", "produtos")
 	if info.Status != "done" || !info.Complete || info.LastSuccessAt == "" {
 		t.Fatalf("done: %+v", info)
 	}
@@ -349,11 +349,11 @@ func TestListRecordsCoverageFields(t *testing.T) {
 		`INSERT INTO sync_progress(account_id, endpoint, stage, state, rows_done) VALUES('a', 'contacts', 1, 'running', 1)`); err != nil {
 		t.Fatal(err)
 	}
-	info = coverageInfo(ctx, reader, "a", "customers")
+	info = coverageInfo(ctx, reader, "a", "contatos")
 	if info.Status != "running" || info.Complete {
 		t.Fatalf("running: %+v", info)
 	}
-	info = coverageInfo(ctx, reader, "a", "orders")
+	info = coverageInfo(ctx, reader, "a", "pedidos")
 	if info.Status != "pending" || info.Complete {
 		t.Fatalf("missing: %+v", info)
 	}
@@ -380,7 +380,7 @@ func callList(t *testing.T, reader ReplicaReader) map[string]any {
 		t.Fatal(err)
 	}
 	defer session.Close()
-	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "list_records", Arguments: map[string]any{"account": "a", "resource": "products"}})
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "list_records", Arguments: map[string]any{"account": "a", "resource": "produtos"}})
 	if err != nil || res.IsError {
 		t.Fatalf("list: %v %+v", err, res)
 	}
@@ -523,7 +523,7 @@ func TestGetRecordUngrantedDoesNotCallGateway(t *testing.T) {
 	db := openReplicaDB(t, "a")
 	reader := openReplicaReader(t, db)
 	gw := &fakeGateway{recordRes: gwRecordResult()}
-	_, _, err := getRecordWithGateway(reader, gw)(context.Background(), requestWithAccounts([]string{"a"}), getRecordInput{Account: "b", Resource: "invoices", ID: "77"})
+	_, _, err := getRecordWithGateway(reader, gw)(context.Background(), requestWithAccounts([]string{"a"}), getRecordInput{Account: "b", Resource: "notas", ID: "77"})
 	if err == nil || gw.recordCalls != 0 {
 		t.Fatalf("err=%v calls=%d", err, gw.recordCalls)
 	}
@@ -537,7 +537,7 @@ func TestGetRecordReportsSaveFailure(t *testing.T) {
 	result.ReplicaSaved = &saved
 	result.ReplicaSaveError = "write_failed"
 	gw := &fakeGateway{recordRes: result}
-	_, out, err := getRecordWithGateway(reader, gw)(context.Background(), requestWithAccounts([]string{"a"}), getRecordInput{Resource: "invoices", ID: "9"})
+	_, out, err := getRecordWithGateway(reader, gw)(context.Background(), requestWithAccounts([]string{"a"}), getRecordInput{Resource: "notas", ID: "9"})
 	if err != nil || out.ReplicaSaved == nil || *out.ReplicaSaved || out.ReplicaSaveError != "write_failed" {
 		t.Fatalf("out=%+v err=%v", out, err)
 	}

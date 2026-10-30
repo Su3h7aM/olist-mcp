@@ -1,6 +1,6 @@
 # Replica schema
 
-The replica database is created by `migrations/003_replica.sql`. `internal/replica/schema.go` embeds a copy of that file (`003_replica.sql` in the same package) and `Apply` runs it in one transaction. `TableNames` lists every table below, in this order. The migration creates `accounts` itself. There is no JSON payload column. `list_records` reads only `products`, `customers` and `orders` (`internal/replicaread`). The other detail resources are not readable from the replica yet. `get_record` serves them with a live fetch and save.
+The replica database is created by `migrations/003_replica.sql`. `internal/replica/schema.go` embeds a copy of that file (`003_replica.sql` in the same package) and `Apply` runs it in one transaction. `TableNames` lists every table below, in this order. The migration creates `accounts` itself. There is no JSON payload column. `list_records` reads only `produtos`, `contatos` and `pedidos` (`internal/replicaread`). The other detail resources are not readable from the replica yet. `get_record` serves them with a live fetch and save.
 
 Conventions taken from the migration and from `ParseTimestamp` in `internal/replica/schema.go`:
 
@@ -376,6 +376,8 @@ Column definitions below are the migration text with comments removed and whites
 - `PRIMARY KEY (account_id, id)`
 
 ### contacts
+
+There is one contacts table; contact types live in contact_types, linked by contact_type_links; the contatos resource is every contact, and the Olist GET /contatos endpoint has no type filter.
 
 | Column | Definition |
 | --- | --- |

@@ -104,8 +104,8 @@ func TestReaderResources(t *testing.T) {
 		wantSummary map[string]any
 	}{
 		{
-			name:     "products",
-			resource: "products",
+			name:     "produtos",
+			resource: "produtos",
 			remoteID: "100",
 			wantSummary: map[string]any{
 				"id": int64(100), "sku": "SKU-1", "descricao": "Widget",
@@ -113,8 +113,8 @@ func TestReaderResources(t *testing.T) {
 			},
 		},
 		{
-			name:     "customers",
-			resource: "customers",
+			name:     "contatos",
+			resource: "contatos",
 			remoteID: "800",
 			wantSummary: map[string]any{
 				"id": int64(800), "nome": "Ada", "cpfCnpj": "11122233344",
@@ -122,8 +122,8 @@ func TestReaderResources(t *testing.T) {
 			},
 		},
 		{
-			name:     "orders",
-			resource: "orders",
+			name:     "pedidos",
+			resource: "pedidos",
 			remoteID: "12",
 			wantSummary: map[string]any{
 				"id": int64(12), "numeroPedido": int64(7),
@@ -200,7 +200,7 @@ func TestReaderPagination(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first, err := reader.Page(ctx, "acc-a", "products", "summary", 2, 0)
+	first, err := reader.Page(ctx, "acc-a", "produtos", "summary", 2, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +213,7 @@ func TestReaderPagination(t *testing.T) {
 	if first.Limit != 2 || first.Offset != 0 {
 		t.Fatalf("first page limit/offset = %d/%d, want 2/0", first.Limit, first.Offset)
 	}
-	second, err := reader.Page(ctx, "acc-a", "products", "summary", 2, 2)
+	second, err := reader.Page(ctx, "acc-a", "produtos", "summary", 2, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,10 +233,10 @@ func itoa(id int64) string {
 func TestReaderNotFound(t *testing.T) {
 	reader, _ := openSeededReader(t)
 	ctx := context.Background()
-	if _, found, err := reader.Record(ctx, "acc-a", "products", "999", "summary"); err != nil || found {
+	if _, found, err := reader.Record(ctx, "acc-a", "produtos", "999", "summary"); err != nil || found {
 		t.Fatalf("missing record = found=%v err=%v, want found=false err=nil", found, err)
 	}
-	if _, found, err := reader.Record(ctx, "acc-a", "products", "not-an-id", "summary"); err != nil || found {
+	if _, found, err := reader.Record(ctx, "acc-a", "produtos", "not-an-id", "summary"); err != nil || found {
 		t.Fatalf("invalid id = found=%v err=%v, want found=false err=nil", found, err)
 	}
 }
@@ -244,28 +244,28 @@ func TestReaderNotFound(t *testing.T) {
 func TestReaderAccountIsolation(t *testing.T) {
 	reader, _ := openSeededReader(t)
 	ctx := context.Background()
-	record, found, err := reader.Record(ctx, "acc-a", "products", "100", "summary")
+	record, found, err := reader.Record(ctx, "acc-a", "produtos", "100", "summary")
 	if err != nil || !found {
 		t.Fatalf("acc-a record: found=%v err=%v", found, err)
 	}
 	if record.Fields["sku"] != "SKU-1" {
 		t.Fatalf("acc-a sku = %v, want SKU-1", record.Fields["sku"])
 	}
-	other, found, err := reader.Record(ctx, "acc-b", "products", "100", "summary")
+	other, found, err := reader.Record(ctx, "acc-b", "produtos", "100", "summary")
 	if err != nil || !found {
 		t.Fatalf("acc-b record: found=%v err=%v", found, err)
 	}
 	if other.Fields["sku"] != "SKU-OTHER" {
 		t.Fatalf("acc-b sku = %v, want SKU-OTHER", other.Fields["sku"])
 	}
-	page, err := reader.Page(ctx, "acc-b", "products", "summary", 10, 0)
+	page, err := reader.Page(ctx, "acc-b", "produtos", "summary", 10, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(page.Items) != 1 || page.Items[0].Fields["sku"] != "SKU-OTHER" {
 		t.Fatalf("acc-b page leaks acc-a rows: %#v", page.Items)
 	}
-	if _, found, err := reader.Record(ctx, "acc-b", "orders", "12", "summary"); err != nil || !found {
+	if _, found, err := reader.Record(ctx, "acc-b", "pedidos", "12", "summary"); err != nil || !found {
 		t.Fatalf("acc-b order: found=%v err=%v", found, err)
 	}
 }
@@ -273,7 +273,7 @@ func TestReaderAccountIsolation(t *testing.T) {
 func TestReaderCoverage(t *testing.T) {
 	reader, database := openSeededReader(t)
 	ctx := context.Background()
-	coverage, err := reader.Coverage(ctx, "acc-a", "products")
+	coverage, err := reader.Coverage(ctx, "acc-a", "produtos")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,7 +284,7 @@ func TestReaderCoverage(t *testing.T) {
 		`INSERT INTO sync_progress(account_id, endpoint, stage, state, rows_done, last_success_at) VALUES('acc-a', 'products', 1, 'running', 3, '2026-09-15T12:00:00Z')`); err != nil {
 		t.Fatal(err)
 	}
-	coverage, err = reader.Coverage(ctx, "acc-a", "products")
+	coverage, err = reader.Coverage(ctx, "acc-a", "produtos")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,14 +298,14 @@ func TestReaderCoverage(t *testing.T) {
 		`UPDATE sync_progress SET state = 'done' WHERE account_id = 'acc-a' AND endpoint = 'products'`); err != nil {
 		t.Fatal(err)
 	}
-	coverage, err = reader.Coverage(ctx, "acc-a", "products")
+	coverage, err = reader.Coverage(ctx, "acc-a", "produtos")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if coverage.Status != "done" || !coverage.Complete {
 		t.Fatalf("done coverage = %#v, want Status=done Complete=true", coverage)
 	}
-	other, err := reader.Coverage(ctx, "acc-b", "products")
+	other, err := reader.Coverage(ctx, "acc-b", "produtos")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -324,7 +324,7 @@ func TestReaderOrdersValorTextFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	record, found, err := reader.Record(ctx, "acc-a", "orders", "42", "summary")
+	record, found, err := reader.Record(ctx, "acc-a", "pedidos", "42", "summary")
 	if err != nil || !found {
 		t.Fatalf("order 42: found=%v err=%v", found, err)
 	}
@@ -348,22 +348,22 @@ func TestReaderErrors(t *testing.T) {
 	if _, err := reader.Page(ctx, "acc-a", "invoices", "summary", 10, 0); err == nil {
 		t.Fatal("unknown resource accepted")
 	}
-	if _, err := reader.Page(ctx, "acc-a", "products", "brief", 10, 0); err == nil {
+	if _, err := reader.Page(ctx, "acc-a", "produtos", "brief", 10, 0); err == nil {
 		t.Fatal("unknown view accepted")
 	}
-	if _, err := reader.Page(ctx, "", "products", "summary", 10, 0); err == nil {
+	if _, err := reader.Page(ctx, "", "produtos", "summary", 10, 0); err == nil {
 		t.Fatal("empty account accepted")
 	}
-	if _, err := reader.Page(ctx, "acc-a", "products", "summary", -1, 0); err == nil {
+	if _, err := reader.Page(ctx, "acc-a", "produtos", "summary", -1, 0); err == nil {
 		t.Fatal("negative limit accepted")
 	}
-	if _, err := reader.Page(ctx, "acc-a", "products", "summary", 10, -1); err == nil {
+	if _, err := reader.Page(ctx, "acc-a", "produtos", "summary", 10, -1); err == nil {
 		t.Fatal("negative offset accepted")
 	}
 	if _, _, err := reader.Record(ctx, "acc-a", "nope", "1", "summary"); err == nil {
 		t.Fatal("record unknown resource accepted")
 	}
-	if _, _, err := reader.Record(ctx, "", "products", "1", "summary"); err == nil {
+	if _, _, err := reader.Record(ctx, "", "produtos", "1", "summary"); err == nil {
 		t.Fatal("record empty account accepted")
 	}
 	if _, err := reader.Coverage(ctx, "acc-a", "nope"); err == nil {

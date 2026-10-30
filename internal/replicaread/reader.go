@@ -61,11 +61,11 @@ type resourceConfig struct {
 // resolveResource maps a public resource name to its table and endpoint.
 func resolveResource(resource string) (resourceConfig, error) {
 	switch resource {
-	case "products":
+	case "produtos":
 		return resourceConfig{table: "products", endpoint: "products"}, nil
-	case "customers":
+	case "contatos":
 		return resourceConfig{table: "contacts", endpoint: "contacts"}, nil
-	case "orders":
+	case "pedidos":
 		return resourceConfig{table: "orders", endpoint: "orders"}, nil
 	default:
 		return resourceConfig{}, fmt.Errorf("replicaread: unknown resource %q", resource)
@@ -81,7 +81,7 @@ func checkView(view string) error {
 }
 
 // Page returns one page of rows for account and resource in remote-id
-// order. Resource is one of products, customers or orders; view is summary
+// order. Resource is one of produtos, contatos or pedidos; view is summary
 // or full. It returns an error for an unknown resource or view, an empty
 // account, or a negative limit or offset.
 func (reader *Reader) Page(ctx context.Context, account, resource, view string, limit, offset int) (Page, error) {

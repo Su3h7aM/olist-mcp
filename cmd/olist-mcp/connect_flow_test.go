@@ -190,7 +190,7 @@ func TestConnectAccountEndToEnd(t *testing.T) {
 	// A full cycle walks every endpoint at the paced rate, so it takes longer than
 	// the default wait; the wait is bounded, not open-ended.
 	waitForWithin(t, "the sync to run after the account was connected", 3*time.Minute, func() bool {
-		for _, resource := range []string{"products", "customers", "orders"} {
+		for _, resource := range []string{"produtos", "contatos", "pedidos"} {
 			cov, err := d.app.local.Coverage(context.Background(), "acc-a", resource)
 			if err != nil || !cov.Complete {
 				return false
@@ -209,7 +209,7 @@ func TestConnectAccountEndToEnd(t *testing.T) {
 			t.Fatalf("API call authenticated with %q", h)
 		}
 	}
-	for _, resource := range []string{"products", "customers", "orders"} {
+	for _, resource := range []string{"produtos", "contatos", "pedidos"} {
 		cov, err := d.app.local.Coverage(context.Background(), "acc-a", resource)
 		if err != nil || !cov.Complete {
 			t.Fatalf("coverage for %s = %+v, %v", resource, cov, err)

@@ -147,7 +147,7 @@ func TestRecordMissReadsOlistThenSaves(t *testing.T) {
 		t.Fatalf("%+v", res)
 	}
 	f.drain(t)
-	saved := f.stored(t, ctx, "orders", "901")
+	saved := f.stored(t, ctx, "pedidos", "901")
 	if saved.Fields["numeroPedido"] != int64(77) {
 		t.Fatalf("saved fields = %#v", saved.Fields)
 	}
@@ -170,7 +170,7 @@ func TestRecordHitStaysLocal(t *testing.T) {
 	f := newFixture(t, orderServer)
 	ctx := context.Background()
 	stale := json.RawMessage(`{"id":901,"numeroPedido":70,"situacao":1}`)
-	if err := replicaingest.SaveOnDemand(ctx, f.database, "a", "orders", "901", stale, time.Now().Add(-time.Hour)); err != nil {
+	if err := replicaingest.SaveOnDemand(ctx, f.database, "a", "pedidos", "901", stale, time.Now().Add(-time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	res, err := f.gw.Record(ctx, "a", "pedidos", "901")
@@ -239,7 +239,7 @@ func TestRecordRejectsAMismatchedID(t *testing.T) {
 		t.Fatal("accepted a mismatched id")
 	}
 	f.drain(t)
-	if _, found, err := f.local.Record(context.Background(), "a", "orders", "1234", "full"); err != nil || found {
+	if _, found, err := f.local.Record(context.Background(), "a", "pedidos", "1234", "full"); err != nil || found {
 		t.Fatalf("saved a record the agent did not ask for: found=%v err=%v", found, err)
 	}
 }
@@ -258,7 +258,7 @@ func TestSearchLastSaleOfTheDay(t *testing.T) {
 		t.Fatalf("%+v", res)
 	}
 	f.drain(t)
-	f.stored(t, context.Background(), "orders", "901")
+	f.stored(t, context.Background(), "pedidos", "901")
 }
 
 func TestSearchSendsOlistsParameters(t *testing.T) {
@@ -325,7 +325,7 @@ func TestSearchRateLimitedMidwayReturnsPartialWithNote(t *testing.T) {
 		t.Fatalf("%+v", res)
 	}
 	f.drain(t)
-	f.stored(t, context.Background(), "orders", "901")
+	f.stored(t, context.Background(), "pedidos", "901")
 }
 
 // Without details a search returns Olist's list summaries and saves nothing.
@@ -339,14 +339,14 @@ func TestSearchSummariesAreNotSaved(t *testing.T) {
 		t.Fatal("summaries fetched details")
 	}
 	f.drain(t)
-	if _, found, err := f.local.Record(context.Background(), "a", "orders", "901", "full"); err != nil || found {
+	if _, found, err := f.local.Record(context.Background(), "a", "pedidos", "901", "full"); err != nil || found {
 		t.Fatalf("a list summary was saved as if it were a detail record: found=%v err=%v", found, err)
 	}
 }
 
 func TestInvoiceMissSavesSynchronously(t *testing.T) {
 	f := newFixture(t, func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{"id":77}`)) })
-	result, err := f.gw.Record(context.Background(), "a", "invoices", "77")
+	result, err := f.gw.Record(context.Background(), "a", "notas", "77")
 	if err != nil || result.ReplicaSaved == nil || !*result.ReplicaSaved {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}
@@ -361,12 +361,12 @@ func TestInvoiceMissSavesSynchronously(t *testing.T) {
 
 func TestSaveFailureReturnsLivePayload(t *testing.T) {
 	f := newFixture(t, orderServer)
-	route := f.gw.routes["orders"]
+	route := f.gw.routes["pedidos"]
 	route.Write = func(context.Context, *sql.DB, string, json.RawMessage, time.Time) (replicaingest.Result, error) {
 		return replicaingest.Result{}, errors.New("secret")
 	}
-	f.gw.routes["orders"] = route
-	result, err := f.gw.Record(context.Background(), "a", "orders", "901")
+	f.gw.routes["pedidos"] = route
+	result, err := f.gw.Record(context.Background(), "a", "pedidos", "901")
 	if err != nil || result.ReplicaSaved == nil || *result.ReplicaSaved || result.ReplicaSaveError != "write_failed" || len(result.Payload) == 0 {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}

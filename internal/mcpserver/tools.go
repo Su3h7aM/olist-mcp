@@ -25,7 +25,7 @@ type ReplicaReader interface {
 }
 
 // RecordOutput is the envelope for one record. Resource is the public name
-// (products, customers or orders).
+// (produtos, contatos or pedidos).
 type RecordOutput struct {
 	Account          string `json:"account"`
 	Resource         string `json:"resource"`
@@ -76,16 +76,16 @@ type listAccountsInput struct{}
 
 type searchRecordsInput struct {
 	Account      string `json:"account,omitempty" jsonschema:"Account ID granted to this client; omit it when the token grants exactly one account (see list_accounts)"`
-	Resource     string `json:"resource" jsonschema:"One of products, customers or orders"`
+	Resource     string `json:"resource" jsonschema:"One of produtos, contatos or pedidos"`
 	View         string `json:"view,omitempty" jsonschema:"summary for the small field set (default) or full for the whole payload"`
 	Name         string `json:"name,omitempty" jsonschema:"Name filter"`
 	Code         string `json:"code,omitempty" jsonschema:"SKU or customer code filter"`
 	TaxID        string `json:"tax_id,omitempty" jsonschema:"CPF/CNPJ filter"`
 	Email        string `json:"email,omitempty" jsonschema:"Email filter"`
-	Number       int    `json:"number,omitempty" jsonschema:"Order number filter (orders only)"`
+	Number       int    `json:"number,omitempty" jsonschema:"Order number filter (pedidos only)"`
 	Status       string `json:"status,omitempty" jsonschema:"Status filter, validated against the resource domain"`
-	DateFrom     string `json:"date_from,omitempty" jsonschema:"Start date YYYY-MM-DD in America/Sao_Paulo (orders only)"`
-	DateTo       string `json:"date_to,omitempty" jsonschema:"End date YYYY-MM-DD in America/Sao_Paulo (orders only)"`
+	DateFrom     string `json:"date_from,omitempty" jsonschema:"Start date YYYY-MM-DD in America/Sao_Paulo (pedidos only)"`
+	DateTo       string `json:"date_to,omitempty" jsonschema:"End date YYYY-MM-DD in America/Sao_Paulo (pedidos only)"`
 	UpdatedSince string `json:"updated_since,omitempty" jsonschema:"Updated since, format YYYY-MM-DD HH:MM:SS in America/Sao_Paulo"`
 	NewestFirst  bool   `json:"newest_first,omitempty" jsonschema:"Order newest first"`
 	Limit        int    `json:"limit,omitempty" jsonschema:"Page size from 1 to 25, default 10"`
@@ -117,10 +117,10 @@ const syncStatusDescription = `Report replica sync status for every resource of 
 const listAccountsDescription = `List the accounts this token may read (id and display_name). Reads local configuration only, no inputs. When the token grants exactly one account, the other tools default to it and account may be omitted; otherwise account is required. Example: {}.`
 
 // searchRecordsDescription tells an agent when to use the live search.
-const searchRecordsDescription = `Live query against Olist for a granted account; use for the latest/newest records, for lookups by name/tax id/email/order number/date, or when list_records says the replica is incomplete. Reads Olist live, never the replica: each call spends API quota, so keep limit small, and a call may answer rate-limited (wait the reported delay before retrying). resource is one of products, customers, orders (stored by Olist as produtos, contatos, pedidos). view is summary (default) or full. Summary fields: products: id, sku, descricao, gtin, situacao, unidade; customers: id, nome, cpfCnpj, email, telefone, situacao; orders: id, numeroPedido, data (detail data, else list dataCriacao), situacao, cliente (id and nome), valorTotalPedido (detail valorTotalPedido, else list valor). Filters supported per resource: products: name, code (SKU), status, updated_since; customers: name, code, tax_id (CPF/CNPJ), email, status, updated_since; orders: number, name (customer), code (customer code), tax_id, status, date_from, date_to, updated_since. Status values: products status is A (active), I (inactive), E (deleted); customers status is situacao B (active), A (active with system access), I (inactive), E (deleted) or statusCrm L (lead), P (prospect), C (client), I (inactive); orders status is Olist's numeric situation: 0 Aberta, 1 Faturada, 2 Cancelada, 3 Aprovada, 4 Preparando Envio, 5 Enviada, 6 Entregue, 7 Pronto Envio, 8 Dados Incompletos, 9 Nao Entregue, 10 Em Devolucao. newest_first is supported for customers and orders but NOT produtos (the gateway returns an error for produtos). date_from/date_to filter by order creation date. Date inputs are YYYY-MM-DD days in America/Sao_Paulo and updated_since is YYYY-MM-DD HH:MM:SS in America/Sao_Paulo; output timestamps are RFC3339 in America/Sao_Paulo time (offset -03:00). account may be omitted when the token grants exactly one account; call list_accounts for your account ids. Example: {"resource": "orders", "status": "1", "limit": 10}.`
+const searchRecordsDescription = `Live query against Olist for a granted account; use for the latest/newest records, for lookups by name/tax id/email/order number/date, or when list_records says the replica is incomplete. Reads Olist live, never the replica: each call spends API quota, so keep limit small, and a call may answer rate-limited (wait the reported delay before retrying). resource is one of produtos, contatos, pedidos. view is summary (default) or full. Summary fields: produtos: id, sku, descricao, gtin, situacao, unidade; contatos: id, nome, cpfCnpj, email, telefone, situacao; pedidos: id, numeroPedido, data (detail data, else list dataCriacao), situacao, cliente (id and nome), valorTotalPedido (detail valorTotalPedido, else list valor). Filters supported per resource: produtos: name, code (SKU), status, updated_since; contatos: name, code, tax_id (CPF/CNPJ), email, status, updated_since; pedidos: number, name (customer), code (customer code), tax_id, status, date_from, date_to, updated_since. Status values: produtos status is A (active), I (inactive), E (deleted); contatos status is situacao B (active), A (active with system access), I (inactive), E (deleted) or statusCrm L (lead), P (prospect), C (client), I (inactive); pedidos status is Olist's numeric situation: 0 Aberta, 1 Faturada, 2 Cancelada, 3 Aprovada, 4 Preparando Envio, 5 Enviada, 6 Entregue, 7 Pronto Envio, 8 Dados Incompletos, 9 Nao Entregue, 10 Em Devolucao. newest_first is supported for contatos and pedidos but NOT produtos (the gateway returns an error for produtos). date_from/date_to filter by order creation date. Date inputs are YYYY-MM-DD days in America/Sao_Paulo and updated_since is YYYY-MM-DD HH:MM:SS in America/Sao_Paulo; output timestamps are RFC3339 in America/Sao_Paulo time (offset -03:00). account may be omitted when the token grants exactly one account; call list_accounts for your account ids. Example: {"resource": "pedidos", "status": "1", "limit": 10}.`
 
 // publicResourcesOrder is the fixed replicated set, always reported in this order.
-var publicResourcesOrder = []string{ResourceProducts, ResourceCustomers, ResourceOrders}
+var publicResourcesOrder = []string{ResourceProdutos, ResourceContatos, ResourcePedidos}
 
 func getRecordInputSchema() (any, error) {
 	return inputSchema[getRecordInput](func(s *jsonschema.Schema) {

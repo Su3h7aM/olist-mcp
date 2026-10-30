@@ -13,7 +13,7 @@ const defaultPageSize = 50
 
 type ListInput struct {
 	Account  string `json:"account,omitempty" jsonschema:"Account ID granted to this client; omit it when the token grants exactly one account (see list_accounts)"`
-	Resource string `json:"resource" jsonschema:"One of products, customers or orders"`
+	Resource string `json:"resource" jsonschema:"One of produtos, contatos or pedidos"`
 	View     string `json:"view,omitempty" jsonschema:"summary for the small field set (default) or full for the whole payload"`
 	Limit    int    `json:"limit,omitempty" jsonschema:"Page size from 1 to 100, default 50"`
 	Offset   int    `json:"offset,omitempty" jsonschema:"Zero-based record offset, default 0"`
@@ -48,7 +48,7 @@ type ListOutput struct {
 }
 
 // listRecordsDescription says what the tool reads and how to call it.
-const listRecordsDescription = `Read one page from the local replica for a granted account; fast, but may lag Olist and be incomplete until sync completes. Use search_records for live or filtered lookups. resource is one of products, customers, orders (stored by Olist as produtos, contatos, pedidos). view is summary (default) or full. Summary fields: products: id, sku, descricao, gtin, situacao, unidade; customers: id, nome, cpfCnpj, email, telefone, situacao; orders: id, numeroPedido, data (detail data, else list dataCriacao), situacao, cliente (id and nome), valorTotalPedido (detail valorTotalPedido, else list valor). Output timestamps are RFC3339 in America/Sao_Paulo time (offset -03:00). account may be omitted when the token grants exactly one account; call list_accounts for your account ids. Example: {"resource": "products", "limit": 10}.`
+const listRecordsDescription = `Read one page from the local replica for a granted account; fast, but may lag Olist and be incomplete until sync completes. Use search_records for live or filtered lookups. resource is one of produtos, contatos, pedidos. view is summary (default) or full. Summary fields: produtos: id, sku, descricao, gtin, situacao, unidade; contatos: id, nome, cpfCnpj, email, telefone, situacao; pedidos: id, numeroPedido, data (detail data, else list dataCriacao), situacao, cliente (id and nome), valorTotalPedido (detail valorTotalPedido, else list valor). Output timestamps are RFC3339 in America/Sao_Paulo time (offset -03:00). account may be omitted when the token grants exactly one account; call list_accounts for your account ids. Example: {"resource": "produtos", "limit": 10}.`
 
 func listRecordsInputSchema() (any, error) {
 	return inputSchema[ListInput](func(s *jsonschema.Schema) {

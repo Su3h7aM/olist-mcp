@@ -12,13 +12,11 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// Public resource names and the single mapping to Olist's stored names.
-// Agents only ever see the English names; every backend call uses the mapped
-// stored name. Reject anything else through the schema enum and parseResource.
+// Public resource names follow Olist endpoint paths.
 const (
-	ResourceProducts  = "products"
-	ResourceCustomers = "customers"
-	ResourceOrders    = "orders"
+	ResourceProdutos = "produtos"
+	ResourceContatos = "contatos"
+	ResourcePedidos  = "pedidos"
 )
 
 // DetailResources is derived from the sync specifications and shared with the gateway.
@@ -30,9 +28,9 @@ var DetailResources = func() map[string]replicasync.Endpoint {
 			if endpoint.Detail == nil {
 				continue
 			}
-			name := endpoint.Name
-			if name == "contacts" {
-				name = ResourceCustomers
+			name := strings.TrimPrefix(endpoint.Path, "/")
+			if _, exists := routes[name]; exists {
+				panic("duplicate detail resource: " + name)
 			}
 			routes[name] = endpoint
 		}
@@ -53,11 +51,6 @@ func DetailResource(resource string) (string, replicasync.Endpoint, bool) {
 	if endpoint, ok := DetailResources[resource]; ok {
 		return resource, endpoint, true
 	}
-	for name, endpoint := range DetailResources {
-		if resource == strings.TrimPrefix(endpoint.Path, "/") {
-			return name, endpoint, true
-		}
-	}
 	return "", replicasync.Endpoint{}, false
 }
 
@@ -68,23 +61,7 @@ const (
 	ViewFull    = "full"
 )
 
-var publicResources = []string{ResourceProducts, ResourceCustomers, ResourceOrders}
-
-// storedResource maps one public resource name to the name Olist and the
-// replica store use: products to "produtos", customers to "contatos" and
-// orders to "pedidos".
-func storedResource(public string) (string, error) {
-	switch public {
-	case ResourceProducts:
-		return "produtos", nil
-	case ResourceCustomers:
-		return "contatos", nil
-	case ResourceOrders:
-		return "pedidos", nil
-	default:
-		return "", resourceError(public)
-	}
-}
+var publicResources = []string{ResourceProdutos, ResourceContatos, ResourcePedidos}
 
 // resourceError reports an unsupported public resource name without leaking
 // anything but the name itself.
@@ -93,11 +70,10 @@ func resourceError(public string) error {
 }
 
 func parseResource(public string) (string, error) {
-	stored, err := storedResource(public)
-	if err != nil {
-		return "", resourceError(public)
+	if slices.Contains(publicResources, public) {
+		return public, nil
 	}
-	return stored, nil
+	return "", resourceError(public)
 }
 
 // parseView resolves the view parameter, defaulting an omission to summary.
@@ -112,8 +88,8 @@ func parseView(view string) (string, error) {
 }
 
 // Status domains from the Olist API schema (/tmp/swagger.json). Products use
-// situacao A/I/E; customers use situacao B/A/I/E or statusCrm L/P/C/I;
-// orders use the numeric situation codes 0 to 10.
+// situacao A/I/E; contatos use situacao B/A/I/E or statusCrm L/P/C/I;
+// pedidos use the numeric situation codes 0 to 10.
 var (
 	productStatuses  = []string{"A", "I", "E"}
 	customerStatuses = []string{"A", "B", "C", "E", "I", "L", "P"}
@@ -129,21 +105,21 @@ func validateStatus(public, status string) error {
 		return nil
 	}
 	switch public {
-	case ResourceProducts:
+	case ResourceProdutos:
 		if slices.Contains(productStatuses, status) {
 			return nil
 		}
-		return errors.New("invalid status for products: use one of A (active), I (inactive), E (deleted)")
-	case ResourceCustomers:
+		return errors.New("invalid status for produtos: use one of A (active), I (inactive), E (deleted)")
+	case ResourceContatos:
 		if slices.Contains(customerStatuses, status) {
 			return nil
 		}
-		return errors.New("invalid status for customers: use situacao B (active), A (active with system access), I (inactive), E (deleted) or statusCrm L (lead), P (prospect), C (client), I (inactive)")
-	case ResourceOrders:
+		return errors.New("invalid status for contatos: use situacao B (active), A (active with system access), I (inactive), E (deleted) or statusCrm L (lead), P (prospect), C (client), I (inactive)")
+	case ResourcePedidos:
 		if n, err := strconv.Atoi(status); err == nil && n >= 0 && n <= 10 {
 			return nil
 		}
-		return errors.New("invalid status for orders: use a situation code from 0 (Aberta) to 10 (Em Devolucao)")
+		return errors.New("invalid status for pedidos: use a situation code from 0 (Aberta) to 10 (Em Devolucao)")
 	default:
 		return resourceError(public)
 	}

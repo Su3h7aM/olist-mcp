@@ -364,7 +364,7 @@ func (a *app) syncStatus(ctx context.Context, account string) ([]adminpage.SyncS
 // coverage reports the replica coverage of each public resource for one account.
 func (a *app) coverage(ctx context.Context, account string) []adminpage.Coverage {
 	var out []adminpage.Coverage
-	for _, resource := range []string{"products", "customers", "orders"} {
+	for _, resource := range []string{"produtos", "contatos", "pedidos"} {
 		c, err := a.local.Coverage(ctx, account, resource)
 		if err != nil {
 			logf("coverage %s %s: %s", account, resource, oneLine(err))

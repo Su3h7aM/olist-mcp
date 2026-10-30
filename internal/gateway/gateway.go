@@ -27,7 +27,7 @@ type Reader interface {
 // Local is the account-scoped replica the gateway reads first. It reports
 // whether the account holds the record; a miss is the normal cue to ask
 // Olist. It is satisfied by *replicaread.Reader. Resource is the public
-// name (products, customers, orders) and view is summary or full.
+// name (produtos, contatos, pedidos) and view is summary or full.
 type Local interface {
 	Record(ctx context.Context, account, resource, remoteID, view string) (replicaread.Row, bool, error)
 }
@@ -66,9 +66,7 @@ type Gateway struct {
 
 var _ mcpserver.Gateway = (*Gateway)(nil)
 
-// storedFor maps a resource to the name Olist documents for it. The gateway
-// accepts both the public name (products) agents use and the stored name
-// (produtos) the mirror layers use, so either caller keeps working.
+// storedName validates the public endpoint path name.
 func storedName(resource string) (string, bool) {
 	_, endpoint, ok := mcpserver.DetailResource(resource)
 	return strings.TrimPrefix(endpoint.Path, "/"), ok

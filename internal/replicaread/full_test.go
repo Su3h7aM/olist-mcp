@@ -142,11 +142,11 @@ func TestFullProductRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, found, err := reader.Record(ctx, "acc-a", "products", "5140", "full")
+	got, found, err := reader.Record(ctx, "acc-a", "produtos", "5140", "full")
 	if err != nil || !found {
 		t.Fatalf("product 5140: found=%v err=%v", found, err)
 	}
-	requireDetailShape(t, "products", got.Fields)
+	requireDetailShape(t, "produtos", got.Fields)
 	wantFields := decodeObject(t, fixture)
 	delete(wantFields, "dataCriacao")
 	delete(wantFields, "dataAlteracao")
@@ -188,11 +188,11 @@ func TestFullContactRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, found, err := reader.Record(ctx, "acc-a", "customers", "800", "full")
+	got, found, err := reader.Record(ctx, "acc-a", "contatos", "800", "full")
 	if err != nil || !found {
 		t.Fatalf("contact 800: found=%v err=%v", found, err)
 	}
-	requireDetailShape(t, "customers", got.Fields)
+	requireDetailShape(t, "contatos", got.Fields)
 	want := normalizeNumbers(decodeObject(t, fixture))
 	actual := normalizeNumbers(got.Fields)
 	if !reflect.DeepEqual(actual, want) {
@@ -241,11 +241,11 @@ func TestFullOrderRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, found, err := reader.Record(ctx, "acc-a", "orders", "12", "full")
+	got, found, err := reader.Record(ctx, "acc-a", "pedidos", "12", "full")
 	if err != nil || !found {
 		t.Fatalf("order 12: found=%v err=%v", found, err)
 	}
-	requireDetailShape(t, "orders", got.Fields)
+	requireDetailShape(t, "pedidos", got.Fields)
 	want := normalizeNumbers(decodeObject(t, fixture))
 	actual := normalizeNumbers(got.Fields)
 	if !reflect.DeepEqual(actual, want) {

@@ -347,8 +347,8 @@ func sampleAccounts(test *testing.T) func(context.Context) ([]Account, error) {
 	database := openReplicaDB(test, "account-a", "account-b")
 	writeProgress(test, database, "account-a", "orders", "done", "2026-10-29T12:00:00Z")
 	writeProgress(test, database, "account-a", "products", "running", "")
-	orders := coverageRow(test, database, "account-a", "orders")
-	products := coverageRow(test, database, "account-a", "products")
+	orders := coverageRow(test, database, "account-a", "pedidos")
+	products := coverageRow(test, database, "account-a", "produtos")
 	return func(context.Context) ([]Account, error) {
 		return []Account{
 			{
@@ -371,7 +371,7 @@ func TestDashboardRendersAccounts(t *testing.T) {
 		t.Fatalf("dashboard returned %d, want 200", rec.Code)
 	}
 	body := rec.Body.String()
-	for _, want := range []string{"account-a", "account-b", "orders", "complete", "2026-10-29T09:00:00-03:00", "never", `action="/admin/connect"`, `action="/admin/logout"`} {
+	for _, want := range []string{"account-a", "account-b", "pedidos", "complete", "2026-10-29T09:00:00-03:00", "never", `action="/admin/connect"`, `action="/admin/logout"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("dashboard body lacks %q", want)
 		}
@@ -447,10 +447,10 @@ func TestDashboardShowsReplicaCoverageStates(t *testing.T) {
 	writeProgress(t, database, "account-c", "contacts", "paused", "")
 	writeProgress(t, database, "account-c", "orders", "error", "")
 	writeProgress(t, database, "account-d", "products", "pending", "")
-	products := coverageRow(t, database, "account-c", "products")
-	customers := coverageRow(t, database, "account-c", "customers")
-	orders := coverageRow(t, database, "account-c", "orders")
-	waiting := coverageRow(t, database, "account-d", "products")
+	products := coverageRow(t, database, "account-c", "produtos")
+	customers := coverageRow(t, database, "account-c", "contatos")
+	orders := coverageRow(t, database, "account-c", "pedidos")
+	waiting := coverageRow(t, database, "account-d", "produtos")
 	accounts := func(context.Context) ([]Account, error) {
 		return []Account{
 			{ID: "account-c", DisplayName: "Third account", Coverage: []Coverage{products, customers, orders}},
@@ -465,7 +465,7 @@ func TestDashboardShowsReplicaCoverageStates(t *testing.T) {
 		t.Fatalf("dashboard returned %d, want 200", rec.Code)
 	}
 	body := rec.Body.String()
-	for _, want := range []string{"products", "customers", "orders", "<td>complete</td>", "<td>partial</td>", "<td>error</td>", "<td>pending</td>", "2026-10-29T09:00:00-03:00", "never"} {
+	for _, want := range []string{"produtos", "contatos", "pedidos", "<td>complete</td>", "<td>partial</td>", "<td>error</td>", "<td>pending</td>", "2026-10-29T09:00:00-03:00", "never"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("dashboard body lacks %q", want)
 		}

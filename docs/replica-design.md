@@ -12,7 +12,7 @@ Rules for this stage:
 
 ## Purpose
 
-The daemon keeps one local relational replica per connected account. It is the database the read tools query. It is not a cache of a JSON document: `migrations/003_replica.sql` has no payload column. `list_records` serves only `products`, `customers` and `orders` from that database. The other detail resources have no replica reader yet. `get_record` serves those through a live fetch and save.
+The daemon keeps one local relational replica per connected account. It is the database the read tools query. It is not a cache of a JSON document: `migrations/003_replica.sql` has no payload column. `list_records` serves only `produtos`, `contatos` and `pedidos` from that database. The other detail resources have no replica reader yet. `get_record` serves those through a live fetch and save.
 
 ## Decisions that match the migration
 
@@ -71,7 +71,7 @@ Recorded counts for one account. Not re-counted for this edit. `docs/sync-modes.
 
 ## Confirmed by the user
 
-- Contacts are staged: list first, detail later in the background. A `get_record` for `products`, `customers` or `orders` reads the replica and fetches from Olist only on a miss. For every other detail resource the replica reader does not exist yet, so `get_record` fetches from Olist and saves the row (`internal/gateway.Gateway.Record` falls through when `replicaread` returns an error).
+- Contacts are staged: list first, detail later in the background. A `get_record` for `produtos`, `contatos` or `pedidos` reads the replica and fetches from Olist only on a miss. For every other detail resource the replica reader does not exist yet, so `get_record` fetches from Olist and saves the row (`internal/gateway.Gateway.Record` falls through when `replicaread` returns an error).
 - The replica is read-only for now. A two-way sync may come later; it is not designed here.
 - The owner needs a log of what is done and what is left. That log is the two tables below.
 

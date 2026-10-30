@@ -61,7 +61,7 @@ func TestListRecordsEnforcesGrant(t *testing.T) {
 	}
 	defer session.Close()
 	// A client may omit limit and offset; the schema must not require them.
-	omitted, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "list_records", Arguments: map[string]any{"account": "a", "resource": "products"}})
+	omitted, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "list_records", Arguments: map[string]any{"account": "a", "resource": "produtos"}})
 	if err != nil || omitted.IsError {
 		t.Fatalf("list without limit and offset: %v, %+v", err, omitted)
 	}
@@ -70,7 +70,7 @@ func TestListRecordsEnforcesGrant(t *testing.T) {
 	}
 	// An explicit bad value is still refused, not silently replaced.
 	for _, limit := range []int{-1, 101} {
-		bad, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "list_records", Arguments: map[string]any{"account": "a", "resource": "products", "limit": limit}})
+		bad, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "list_records", Arguments: map[string]any{"account": "a", "resource": "produtos", "limit": limit}})
 		if err != nil || !bad.IsError {
 			t.Fatalf("limit %d accepted: %v", limit, err)
 		}
@@ -79,7 +79,7 @@ func TestListRecordsEnforcesGrant(t *testing.T) {
 		account string
 		denied  bool
 	}{{"a", false}, {"b", true}} {
-		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "list_records", Arguments: map[string]any{"account": tc.account, "resource": "products", "limit": 10, "offset": 0}})
+		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "list_records", Arguments: map[string]any{"account": tc.account, "resource": "produtos", "limit": 10, "offset": 0}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -119,8 +119,8 @@ func TestListRecordsPaginationAndView(t *testing.T) {
 	reader := openReplicaReader(t, database)
 	session := serveReplica(t, reader)
 	// The public name maps to the replica rows.
-	first := listPage(t, session, map[string]any{"account": "a", "resource": "products", "limit": 2})
-	if first["resource"] != "products" || first["view"] != "summary" {
+	first := listPage(t, session, map[string]any{"account": "a", "resource": "produtos", "limit": 2})
+	if first["resource"] != "produtos" || first["view"] != "summary" {
 		t.Fatalf("envelope: %v", first)
 	}
 	if _, present := first["total"]; present {
@@ -139,14 +139,14 @@ func TestListRecordsPaginationAndView(t *testing.T) {
 	if _, present := payload["account_id"]; present {
 		t.Fatalf("summary leaks account scope: %v", payload)
 	}
-	second := listPage(t, session, map[string]any{"account": "a", "resource": "products", "limit": 2, "offset": 2})
+	second := listPage(t, session, map[string]any{"account": "a", "resource": "produtos", "limit": 2, "offset": 2})
 	if len(second["items"].([]any)) != 1 || second["has_more"] != false {
 		t.Fatalf("second page: %v", second)
 	}
 	if _, present := second["next_offset"]; present {
 		t.Fatalf("last page must omit next_offset: %v", second)
 	}
-	full := listPage(t, session, map[string]any{"account": "a", "resource": "products", "view": "full", "limit": 1})
+	full := listPage(t, session, map[string]any{"account": "a", "resource": "produtos", "view": "full", "limit": 1})
 	fullPayload := full["items"].([]any)[0].(map[string]any)["payload"].(map[string]any)
 	if full["view"] != "full" {
 		t.Fatalf("view: %v", full)
@@ -174,7 +174,7 @@ func TestListRecordsIsolatesAccounts(t *testing.T) {
 	}
 	reader := openReplicaReader(t, database)
 	session := serveReplica(t, reader)
-	got := listPage(t, session, map[string]any{"account": "a", "resource": "products", "limit": 10})
+	got := listPage(t, session, map[string]any{"account": "a", "resource": "produtos", "limit": 10})
 	items := got["items"].([]any)
 	if len(items) != 1 {
 		t.Fatalf("items: %v", got)

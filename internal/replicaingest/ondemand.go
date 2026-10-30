@@ -30,7 +30,7 @@ func SaveOnDemand(ctx context.Context, database *sql.DB, account, resource, remo
 		return fmt.Errorf("replicaingest: invalid remote id %q", remoteID)
 	}
 	switch resource {
-	case "products", "customers", "orders":
+	case "produtos", "contatos", "pedidos":
 	default:
 		return fmt.Errorf("replicaingest: unknown resource %q", resource)
 	}
@@ -42,11 +42,11 @@ func SaveOnDemand(ctx context.Context, database *sql.DB, account, resource, remo
 		return fmt.Errorf("replicaingest: payload id %s does not match remote id %s", got, want)
 	}
 	switch resource {
-	case "products":
+	case "produtos":
 		_, err = WriteProductDetail(ctx, database, account, payload, now)
-	case "customers":
+	case "contatos":
 		_, err = WriteContactDetail(ctx, database, account, payload, now)
-	case "orders":
+	case "pedidos":
 		_, err = WriteOrderDetail(ctx, database, account, payload, now)
 	}
 	if err != nil {
