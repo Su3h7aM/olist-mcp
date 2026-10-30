@@ -109,7 +109,7 @@ func TestReaderResources(t *testing.T) {
 			remoteID: "100",
 			wantSummary: map[string]any{
 				"id": int64(100), "sku": "SKU-1", "descricao": "Widget",
-				"gtin": "789", "situacao": "A", "unidade": "un", "price": 10.0,
+				"gtin": "789", "situacao": "A", "unidade": "un", "precos": map[string]any{"preco": 10.0},
 			},
 		},
 		{
@@ -126,10 +126,9 @@ func TestReaderResources(t *testing.T) {
 			resource: "orders",
 			remoteID: "12",
 			wantSummary: map[string]any{
-				"id": int64(12), "numeroPedido": int64(7), "data": "2024-02-03",
-				"situacao":         int64(1),
-				"cliente":          map[string]any{"id": int64(800), "nome": "Ada"},
-				"valorTotalPedido": 12.5,
+				"id": int64(12), "numeroPedido": int64(7),
+				"situacao": int64(1),
+				"cliente":  map[string]any{"id": int64(800), "nome": "Ada"},
 			},
 		},
 	}
@@ -329,11 +328,11 @@ func TestReaderOrdersValorTextFallback(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("order 42: found=%v err=%v", found, err)
 	}
-	if record.Fields["data"] != "2024-03-04" {
-		t.Fatalf("data fallback = %v, want 2024-03-04", record.Fields["data"])
+	if record.Fields["dataCriacao"] != "2024-03-04" {
+		t.Fatalf("dataCriacao = %v, want 2024-03-04", record.Fields["dataCriacao"])
 	}
-	if record.Fields["valorTotalPedido"] != 123.45 {
-		t.Fatalf("valor fallback = %v, want 123.45", record.Fields["valorTotalPedido"])
+	if record.Fields["valor"] != "123.45" {
+		t.Fatalf("valor = %v, want 123.45", record.Fields["valor"])
 	}
 	if _, present := record.Fields["cliente"]; present {
 		t.Fatalf("cliente without cliente_id: %#v", record.Fields)

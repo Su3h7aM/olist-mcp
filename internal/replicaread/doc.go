@@ -13,20 +13,17 @@
 //
 // Views: view is either "summary" or "full".
 //
-// Summary returns exactly the field names of the current summary contract
-// in internal/mcpserver, keyed by the Olist field names used today. A key
+// Summary returns fields documented in the Olist list response. A key
 // is present only when its value is non-NULL:
 //
-//	products:  id, sku, descricao, gtin, situacao, unidade, price.
-//	            price is precos.preco in reais, rebuilt as
+//	products:  id, sku, descricao, gtin, situacao, unidade, precos.preco.
+//	            preco is in reais, rebuilt as
 //	            float64(preco_cents) / 100.
 //	customers: id, nome, cpfCnpj (from cpf_cnpj), email, telefone, situacao.
-//	orders:    id, numeroPedido (from numero_pedido), data (from data, else
-//	            data_criacao), situacao, cliente (an object holding id and,
+//	orders:    id, numeroPedido (from numero_pedido), dataCriacao,
+//	            situacao, cliente (an object holding id and,
 //	            when the referenced contact names it, nome; absent when the
-//	            order has no cliente_id), valorTotalPedido (from
-//	            valor_total_pedido_cents / 100, else valor_text parsed as a
-//	            number when possible, else kept verbatim).
+//	            order has no cliente_id), valor (the stored list string).
 //
 // Full rebuilds the Olist detail object that GET returns for the resource
 // (GET /produtos/{id}, GET /contatos/{id}, GET /pedidos/{idPedido}), with

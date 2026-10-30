@@ -222,7 +222,9 @@ func (reader *Reader) fullProduct(ctx context.Context, account string, id int64)
 	if dimensions := productDimensions(record); len(dimensions) > 0 {
 		out["dimensoes"] = dimensions
 	}
-	if seo := reader.productSEO(ctx, account, id, record); len(seo) > 0 {
+	if seo, err := reader.productSEO(ctx, account, id, record); err != nil {
+		return nil, err
+	} else if len(seo) > 0 {
 		out["seo"] = seo
 	}
 	if taxation := productTaxation(record); len(taxation) > 0 {
@@ -230,8 +232,6 @@ func (reader *Reader) fullProduct(ctx context.Context, account string, id int64)
 	}
 	putText(out, record, "codigo_lista_servicos", "codigoListaServicos")
 	putText(out, record, "tipo_variacao", "tipoVariacao")
-	putText(out, record, "data_criacao", "dataCriacao")
-	putText(out, record, "data_alteracao", "dataAlteracao")
 	if suppliers, err := reader.productSuppliers(ctx, account, id); err != nil {
 		return nil, err
 	} else if len(suppliers) > 0 {
@@ -315,7 +315,7 @@ func productDimensions(record map[string]any) map[string]any {
 
 // productSEO rebuilds seo from the products SEO columns plus the
 // product_seo_keywords child rows in position order.
-func (reader *Reader) productSEO(ctx context.Context, account string, id int64, record map[string]any) map[string]any {
+func (reader *Reader) productSEO(ctx context.Context, account string, id int64, record map[string]any) (map[string]any, error) {
 	seo := map[string]any{}
 	putText(seo, record, "seo_descricao", "descricao")
 	putText(seo, record, "seo_link_video", "linkVideo")
@@ -324,20 +324,21 @@ func (reader *Reader) productSEO(ctx context.Context, account string, id int64, 
 	children, err := queryChildRows(ctx, reader.database,
 		"SELECT keyword FROM product_seo_keywords WHERE account_id = ? AND product_id = ? ORDER BY position",
 		account, id)
-	if err == nil {
-		var keywords []any
-		for _, child := range children {
-			if text, ok := child["keyword"]; ok && text != nil {
-				if keyword, ok := stringValue(text); ok {
-					keywords = append(keywords, keyword)
-				}
+	if err != nil {
+		return nil, err
+	}
+	var keywords []any
+	for _, child := range children {
+		if text, ok := child["keyword"]; ok && text != nil {
+			if keyword, ok := stringValue(text); ok {
+				keywords = append(keywords, keyword)
 			}
 		}
-		if len(keywords) > 0 {
-			seo["keywords"] = keywords
-		}
 	}
-	return seo
+	if len(keywords) > 0 {
+		seo["keywords"] = keywords
+	}
+	return seo, nil
 }
 
 // productTaxation rebuilds tributacao from the products tax columns.
@@ -850,7 +851,6 @@ func orderInvoice(record map[string]any) map[string]any {
 	putText(invoice, record, "nota_serie", "serie")
 	putText(invoice, record, "nota_chave_acesso", "chaveAcesso")
 	putText(invoice, record, "nota_data_emissao", "dataEmissao")
-	putText(invoice, record, "nota_hora_emissao", "horaEmissao")
 	putMoney(invoice, record, "nota_valor_cents", "valor")
 	putText(invoice, record, "nota_situacao", "situacao")
 	return invoice

@@ -250,8 +250,8 @@ func selectFor(config resourceConfig, view string) (string, string, string) {
 			"FROM contacts WHERE account_id = ?",
 			"ORDER BY id"
 	default:
-		return "o.id, o.numero_pedido, o.data, o.data_criacao, o.situacao, o.cliente_id, " +
-				"c.nome AS cliente_nome, o.valor_total_pedido_cents, o.valor_text, o.synced_at",
+		return "o.id, o.numero_pedido, o.data_criacao, o.situacao, o.cliente_id, " +
+				"c.nome AS cliente_nome, o.valor_text, o.synced_at",
 			"FROM orders AS o LEFT JOIN contacts AS c " +
 				"ON c.account_id = o.account_id AND c.id = o.cliente_id " +
 				"WHERE o.account_id = ?",
@@ -376,7 +376,7 @@ func centsToReais(value any) (float64, bool) {
 }
 
 // summarizeProduct projects the products summary contract: id, sku,
-// descricao, gtin, situacao, unidade, price (from preco_cents).
+// descricao, gtin, situacao, unidade and precos.preco (from preco_cents).
 func summarizeProduct(record map[string]any) map[string]any {
 	out := map[string]any{}
 	copyPresent(out, record, "id", "id")
@@ -387,7 +387,7 @@ func summarizeProduct(record map[string]any) map[string]any {
 	copyPresent(out, record, "unidade", "unidade")
 	if cents, ok := record["preco_cents"]; ok && cents != nil {
 		if price, ok := centsToReais(cents); ok {
-			out["price"] = price
+			out["precos"] = map[string]any{"preco": price}
 		}
 	}
 	return out
@@ -407,17 +407,12 @@ func summarizeContact(record map[string]any) map[string]any {
 }
 
 // summarizeOrder projects the orders summary contract: id, numeroPedido,
-// data (data, else data_criacao), situacao, cliente (id and nome), and
-// valorTotalPedido (cents, else valor_text).
+// dataCriacao, situacao, cliente (id and nome), and valor.
 func summarizeOrder(record map[string]any) map[string]any {
 	out := map[string]any{}
 	copyPresent(out, record, "id", "id")
 	copyPresent(out, record, "numero_pedido", "numeroPedido")
-	if data, ok := record["data"]; ok && data != nil {
-		out["data"] = data
-	} else if created, ok := record["data_criacao"]; ok && created != nil {
-		out["data"] = created
-	}
+	copyPresent(out, record, "data_criacao", "dataCriacao")
 	copyPresent(out, record, "situacao", "situacao")
 	if clientID, ok := record["cliente_id"]; ok && clientID != nil {
 		cliente := map[string]any{"id": clientID}
@@ -426,18 +421,6 @@ func summarizeOrder(record map[string]any) map[string]any {
 		}
 		out["cliente"] = cliente
 	}
-	if cents, ok := record["valor_total_pedido_cents"]; ok && cents != nil {
-		if total, ok := centsToReais(cents); ok {
-			out["valorTotalPedido"] = total
-		}
-	} else if text, ok := record["valor_text"]; ok && text != nil {
-		if raw, ok := stringValue(text); ok {
-			if parsed, err := strconv.ParseFloat(raw, 64); err == nil {
-				out["valorTotalPedido"] = parsed
-			} else {
-				out["valorTotalPedido"] = raw
-			}
-		}
-	}
+	copyPresent(out, record, "valor_text", "valor")
 	return out
 }

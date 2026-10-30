@@ -147,7 +147,10 @@ func TestFullProductRoundTrip(t *testing.T) {
 		t.Fatalf("product 5140: found=%v err=%v", found, err)
 	}
 	requireDetailShape(t, "products", got.Fields)
-	want := normalizeNumbers(decodeObject(t, fixture))
+	wantFields := decodeObject(t, fixture)
+	delete(wantFields, "dataCriacao")
+	delete(wantFields, "dataAlteracao")
+	want := normalizeNumbers(wantFields)
 	actual := normalizeNumbers(got.Fields)
 	if !reflect.DeepEqual(actual, want) {
 		wantText, _ := json.MarshalIndent(want, "", "  ")
@@ -230,7 +233,7 @@ func TestFullOrderRoundTrip(t *testing.T) {
 		"dataEnvio": "2024-02-05T10:00:00-03:00", "observacoes": "entregar tarde",
 		"observacoesInternas": "cliente vip", "origemPedido": 0,
 		"notaFiscal": {"numero": "123", "serie": "1", "chaveAcesso": "CHAVE",
-			"dataEmissao": "2024-02-02", "horaEmissao": "10:00", "valor": 112.5, "situacao": "1"},
+			"dataEmissao": "2024-02-02", "valor": 112.5, "situacao": "1"},
 		"marcadores": [{"descricao": "fragil"}]
 	}`)
 	mustWrite(t, mustResult(replicaingest.WriteOrderDetail(ctx, database, "acc-a", fixture, now)))
