@@ -10,21 +10,21 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-func openAt(t *testing.T, ctx context.Context, path string) *sql.DB {
+func openAt(t *testing.T, ctx context.Context, path string) Pair {
 	t.Helper()
-	db, err := Open(ctx, path)
+	pair, err := Open(ctx, path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = db.Close() })
-	return db
+	t.Cleanup(func() { _ = pair.Close() })
+	return pair
 }
 
 func TestOpenFreshPathCreatesSchema(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "replica.db")
-	db := openAt(t, ctx, path)
-	rows, err := db.QueryContext(ctx, "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+	pair := openAt(t, ctx, path)
+	rows, err := pair.Writer.QueryContext(ctx, "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,11 +53,11 @@ func TestOpenFreshPathCreatesSchema(t *testing.T) {
 func TestOpenReopenKeepsData(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "replica.db")
-	db := openAt(t, ctx, path)
-	if _, err := db.ExecContext(ctx, "INSERT INTO accounts (id) VALUES ('acc-a')"); err != nil {
+	pair := openAt(t, ctx, path)
+	if _, err := pair.Writer.ExecContext(ctx, "INSERT INTO accounts (id) VALUES ('acc-a')"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, "INSERT INTO products (account_id, id, descricao) VALUES ('acc-a', 100, 'Widget')"); err != nil {
+	if _, err := pair.Writer.ExecContext(ctx, "INSERT INTO products (account_id, id, descricao) VALUES ('acc-a', 100, 'Widget')"); err != nil {
 		t.Fatal(err)
 	}
 	// Reopen through a second handle, as a restart would.
@@ -67,14 +67,14 @@ func TestOpenReopenKeepsData(t *testing.T) {
 	}
 	defer reopened.Close()
 	var descricao string
-	if err := reopened.QueryRowContext(ctx, "SELECT descricao FROM products WHERE account_id = 'acc-a' AND id = 100").Scan(&descricao); err != nil {
+	if err := reopened.Reader.QueryRowContext(ctx, "SELECT descricao FROM products WHERE account_id = 'acc-a' AND id = 100").Scan(&descricao); err != nil {
 		t.Fatal(err)
 	}
 	if descricao != "Widget" {
 		t.Fatalf("descricao = %q, want %q", descricao, "Widget")
 	}
 	var foreignKeys string
-	if err := reopened.QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&foreignKeys); err != nil {
+	if err := reopened.Writer.QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&foreignKeys); err != nil {
 		t.Fatal(err)
 	}
 	if foreignKeys != "1" {
