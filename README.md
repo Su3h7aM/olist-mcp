@@ -1,6 +1,6 @@
 # Olist ERP MCP
 
-A Go MCP server for Olist ERP (Tiny API v3) with a local mirror per account. It is an MCP server only: there is no command-line client. Agents connect with a URL, sign in through OAuth, and read account-scoped data from the mirror.
+A Go MCP server for Olist ERP (Tiny API v3). It is an MCP server only: there is no command-line client. Agents connect with a URL, sign in through OAuth, and read account-scoped data from the local replica.
 
 ## What runs
 
@@ -8,16 +8,16 @@ A Go MCP server for Olist ERP (Tiny API v3) with a local mirror per account. It 
 olist-mcp -config /etc/olist-mcp/config.json
 ```
 
-One always-on daemon serves:
+The binary is `cmd/olist-mcp`. Flags are `-config`, `-generate-owner-secret` and `-generate-token-key`. One always-on process serves:
 
 | Path | Purpose |
 | --- | --- |
 | `/mcp` | MCP Streamable HTTP, bearer-token protected |
 | `/oauth/authorize`, `/oauth/token`, `/oauth/revoke` | Authorization server for MCP clients |
 | `/oauth/register` | RFC 7591 dynamic client registration (grants nothing on its own) |
-| `/.well-known/oauth-protected-resource[/mcp]` | RFC 9728 protected resource metadata |
+| `/.well-known/oauth-protected-resource` and `/.well-known/oauth-protected-resource/mcp` | RFC 9728 protected resource metadata |
 | `/.well-known/oauth-authorization-server` | RFC 8414 authorization server metadata |
-| `/admin` | Owner dashboard: accounts, mirror coverage, connect buttons |
+| `/admin` | Owner dashboard: accounts, replica coverage, connect buttons |
 | `/admin/login`, `/admin/logout` | Owner password session |
 | `/admin/consent` | Approves an MCP client and the accounts it may read |
 | `/admin/connect`, `/oauth/olist/callback` | One-time Olist consent per account |
@@ -55,66 +55,63 @@ Then write `config.json` (JSON, unknown fields rejected):
 
 `public_url` must be an https origin with no path: it is the OAuth issuer, the token audience and the base of the Olist redirect URI. That redirect URI, `<public_url>/oauth/olist/callback`, must be registered in every Olist app.
 
-`listen` must be loopback unless `allow_public_listen` is set, because TLS is expected from a proxy in front. Set `trust_proxy_headers` with `trusted_proxy_cidr` only when a proxy you control terminates TLS.
+`listen` must be loopback unless `allow_public_listen` is set. Set `trust_proxy_headers` together with `trusted_proxy_cidr` only when a proxy you control terminates TLS. `reads_per_minute` is optional and defaults to 60; it is the budget used before Olist's first quota report. `rate_limit_percent_day` defaults to 50 and `rate_limit_percent_night` defaults to 80 (see `docs/replica-design.md`). `rate_limit_percent` is accepted and ignored.
 
 ## Connecting an account
 
 1. Open `/admin`, sign in with the owner password.
 2. Press **Connect** next to an account. This starts the Olist OAuth flow.
-3. Approve the application in Olist. The callback stores an encrypted token.
+3. Approve the application in Olist. The callback stores an encrypted token in `control.db`.
 
-Access tokens last 4 hours and refresh tokens 1 day. The daemon refreshes proactively and persists the rotated token before using it. If refresh is rejected the account needs the owner to connect it again; sync reports `account requires reauthorization` and pauses for that account only.
+The daemon renews an Olist access token from the expiry Olist returns and persists the rotated token before using it. If renewal is rejected the account needs the owner to connect it again. The error text is `account requires reauthorization`.
 
 ## Connecting an MCP client
 
-Point the client at `<public_url>/mcp`. It discovers the metadata, registers itself, then sends the owner to `/oauth/authorize`. The owner signs in, picks the accounts and whether the client may write, and approves. Registration alone grants nothing: the client is approved by that consent, and the tokens carry only the approved accounts.
+Point the client at `<public_url>/mcp`. It discovers the metadata, registers itself, then sends the owner to `/oauth/authorize`. The owner signs in, picks the accounts and whether the client may write, and approves. Registration alone grants nothing.
 
-Tokens are opaque and stored as hashes. Access tokens last 30 minutes; refresh tokens rotate on every use and replaying one revokes the whole family.
+MCP access tokens are opaque, stored as hashes, and last 30 minutes. MCP client renewal tokens last 30 days, rotate on every use, and replaying one revokes the whole family.
 
 ## Tools
 
+Registered in `internal/mcpserver`: `New` in `server.go` adds `olist_diagnostics`; `NewWithGateway` in `records.go` adds `list_records` and calls `addAccountToolsWithGateway` in `tools.go`. The daemon passes a non-nil gateway (`cmd/olist-mcp/app.go`), so `search_records` is registered too. There is no argument that forces a live read. `list_records` serves only `products`, `customers` and `orders` from the replica (`internal/replicaread` knows only those three). `get_record` reads the replica for those three and calls Olist only on a miss. The other detail resources have no replica reader yet, so `get_record` gets a reader error, then fetches the record from Olist and saves it.
+
+`account` is intersected with the token grant. When the token grants exactly one account, `account` may be omitted. Otherwise it is required.
+
 | Tool | Arguments | Returns |
 | --- | --- | --- |
-| `list_records` | `account` (optional with a single grant), `resource`, optional `view` (`summary` default, `full`), optional `limit` (1 to 100, default 50), optional `offset` (default 0) | one mirror page: `items`, `offset`, `limit`, `has_more`, `next_offset` (omitted on the last page), `view`, `source`, `coverage`, and a `note` while the mirror is incomplete (`total` is omitted: the mirror reports no counts) |
-| `get_record` | `account` (same rule), `resource`, `id` (required), optional `refresh` (default false) | one record with its `observed_at` |
-| `search_records` | `account` (same rule), `resource`, optional `view`, per-resource filters (see below), optional `limit` (1 to 25, default 10), optional `offset` (default 0), `newest_first`, `details` (default true) | one live page: `items`, `total`, `offset`, `limit`, `has_more`, `next_offset` (omitted on the last page), `view`, `source`, and a `note` when the page is short |
-| `sync_status` | `account` (same rule) | per-resource `status` (`pending`, `partial`, `complete`, `error`, `not_applicable`), `last_success_at`, and `progress` when the mirror reports it |
-| `list_accounts` | none | the accounts this token may read: `id` and `display_name` |
-| `olist_diagnostics` | none | server version and prototype flag; no account data |
+| `olist_diagnostics` | none | `server`, `version`, `status`, `prototype`, `server_time`. No account data. |
+| `list_accounts` | none | `accounts`: `id` and `display_name`. `display_name` is the account id. The replica has no account directory. |
+| `list_records` | `account`, `resource` (`products`, `customers`, `orders`), optional `view` (`summary` default, `full`), optional `limit` (1 to 100, default 50), optional `offset` (default 0) | `items` (`id`, `payload`, `observed_at`), `offset`, `limit`, `has_more`, `next_offset` when another page exists, `view`, `source` (`replica`), `coverage` (`status`, `last_success_at`, `complete`), and a `note` while coverage is incomplete. `total` is not set. |
+| `get_record` | `account`, `resource` (the detail-endpoint names below), `id` | `id`, `payload`, `observed_at`, `source` (`replica` or `olist`). A live read may also set `replica_saved` and `replica_save_error`. |
+| `search_records` | `account`, `resource` (`products`, `customers`, `orders`), optional `view`, optional filters below, optional `limit` (1 to 25, default 10), optional `offset`, optional `newest_first`, optional `details` (default true) | One live page: `items`, `total`, `offset`, `limit`, `has_more`, `next_offset` when another page exists, `view`, `source` (`olist`), and `note` when the gateway sets one. |
+| `sync_status` | `account` | For `products`, `customers` and `orders`: `status` and `last_success_at`. The handler does not set `progress`. |
 
-`resource` is one of `products`, `customers`, `orders` (stored by Olist as `produtos`, `contatos`, `pedidos`). The `account` argument is always intersected with the token's grant, so a client cannot read an account the owner did not approve. When the token grants exactly one account, `account` may be omitted and defaults to it; otherwise it is required. Call `list_accounts` for the usable ids.
+`get_record` `resource` is one of `bank_statements`, `cash`, `categories`, `crm_cases`, `crm_stages`, `customers`, `deposits`, `invoices`, `orders`, `payables`, `products`, `quotes`, `receivables`, `separations`, `services`, `shipment_groups`. `customers` is the public name for the `contacts` endpoint. `list_records` and `search_records` accept only `products`, `customers` and `orders` (Olist paths `produtos`, `contatos`, `pedidos`). For every other name in that `get_record` list, the replica reader is not built, so the tool answers from a live fetch and save rather than from a replica page.
 
-`view` `summary` returns a small field set: products `id`, `sku`, `descricao`, `gtin`, `situacao`, `unidade`, `price`; customers `id`, `nome`, `cpfCnpj`, `email`, `telefone`, `situacao`; orders `id`, `numeroPedido`, `data`, `situacao`, `cliente` (`id` and `nome`), `valorTotalPedido`. `full` returns the whole stored payload.
+`view` `summary` keeps a small field set. Products: `id`, `sku`, `descricao`, `gtin`, `situacao`, `unidade`, and `price` from `precos.preco`. Customers: `id`, `nome`, `cpfCnpj`, `email`, `telefone`, `situacao`. Orders: `id`, `numeroPedido`, `situacao`, `data` (or `dataCriacao`), `cliente` (`id` and `nome`), `valorTotalPedido` (or `valor`). A summary key is present only when the value is. `full` returns the stored object. Summary applies to `search_records` for those three resources; other detail resources have no summary projection.
 
-`search_records` reads Olist live (never the mirror): each call spends API quota, so keep `limit` small. Filters per resource: products `name`, `code` (SKU), `status`, `updated_since`; customers `name`, `code`, `tax_id` (CPF/CNPJ), `email`, `status`, `updated_since`; orders `number`, `name` (customer), `code` (customer code), `tax_id`, `status`, `date_from`, `date_to`, `updated_since`. Status domains: products `A` (active), `I` (inactive), `E` (deleted); customers situacao `B` (active), `A` (active with system access), `I` (inactive), `E` (deleted) or statusCrm `L` (lead), `P` (prospect), `C` (client), `I` (inactive); orders the numeric situation `0` (Aberta) to `10` (Em Devolucao). `newest_first` works for customers and orders but not products. `get_record` with `refresh` also reads live and shares the same quota behaviour; both report a rate limit as a retry delay.
-
-Date inputs are `YYYY-MM-DD` days in America/Sao_Paulo (`updated_since` is `YYYY-MM-DD HH:MM:SS` there); every output timestamp is UTC RFC3339.
+`search_records` reads Olist, not the replica. Filters the handler accepts: `name`, `code`, `tax_id`, `email`, `number` (orders), `status`, `date_from`, `date_to` (orders, `YYYY-MM-DD`), `updated_since` (`YYYY-MM-DD HH:MM:SS`). Status values the handler allows: products `A`, `I`, `E`; customers `A`, `B`, `C`, `E`, `I`, `L`, `P`; orders `0` through `10`. `newest_first` is sent only for `contatos` and `pedidos`. Output timestamps are RFC 3339 in `America/Sao_Paulo`.
 
 ## Sync
 
-The first pass for each resource copies everything: one list request per hundred records, then one detail request per record, all within the account's read budget (`reads_per_minute`). A large catalogue therefore takes a while to backfill, and a failed backfill starts over. `reads_per_minute` is your own cap, not Olist's: the real quota depends on your Olist plan, is shared with every other app on the account, and is reported in each response's `X-RateLimit-Limit` header. Raise the setting if your plan allows more. If Olist answers 429 anyway, a read waits for the time it names (`Retry-After` or `X-RateLimit-Reset`, at most two minutes) and retries up to three times before the pass fails.
-
-After that, a pass asks Olist only for records changed since the previous pass began, minus one hour of overlap, using the documented `dataAlteracao` (produtos) and `dataAtualizacao` (contatos, pedidos) filters. The time is sent in São Paulo local time. A full pass runs again once a day, because a change filter cannot report deletions and trusts Olist's own timestamps; until then a record deleted in Olist stays in the mirror. The pass start times live in the coverage `cursor`.
-
-Limitation: how Olist compares the filter value (at or after, versus the exact day) is not stated in its documentation and has not been checked against the live API. The daily full pass bounds the damage if it is stricter than assumed.
+`sync_interval_minutes` is how often each account is synced. Endpoint modes after the first backfill are `docs/sync-modes.md`. The day and night rate budget is `docs/replica-design.md`.
 
 ## Storage
 
-| File | Holds |
+| File under `data_dir` | Holds |
 | --- | --- |
-| `data_dir/olist.db` | the mirror: records keyed by account and remote ID, plus sync coverage |
-| `data_dir/control.db` | encrypted Olist tokens |
-| `data_dir/oauth.db` | OAuth authorization requests, grants, refresh tokens, owner sessions |
-| `data_dir/clients.db` | registered OAuth clients |
+| `replica.db` | the replica (`internal/runtime`) |
+| `control.db` | encrypted Olist tokens (`internal/tokenstore`) |
+| `oauth.db` | authorization requests, grants, MCP renewal tokens, owner sessions |
+| `clients.db` | registered OAuth clients |
 
-Mirror rows are never merged across accounts. Identity keys are a projection, and ambiguous keys are flagged rather than merged.
+Rows are keyed by account. The replica code does not merge rows across accounts.
 
 ## Development
 
 ```
 CGO_ENABLED=0 go build ./...
 CGO_ENABLED=0 go test ./...
-python3 -m unittest discover -s tests -v   # migration checks
 ```
 
-The design documents are `ARCHITECTURE-v2.1-reconciled.md`, `ARCHITECTURE-v2.3-multiaccount-schema.md` and `DESIGN-client-oauth.md`. `openapi.json` is the Olist API v3 specification.
+Replica layout: `docs/replica-design.md` and `docs/replica-schema.md`. Sync modes: `docs/sync-modes.md`. `openapi.json` is the Olist API v3 specification shipped in this repository.

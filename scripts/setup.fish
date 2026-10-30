@@ -30,13 +30,13 @@ set -l confdir $HOME/.config/olist-mcp
 mkdir -p $state/data $confdir
 chmod 700 $state $confdir
 
-set -l binary olistd
-if test -x ./olistd
-    set binary ./olistd
-else if type -q olistd
-    set binary olistd
+set -l binary olist-mcp
+if test -x ./olist-mcp
+    set binary ./olist-mcp
+else if type -q olist-mcp
+    set binary olist-mcp
 else
-    echo "build first: CGO_ENABLED=0 go build -o olistd ./cmd/olist-mcp" >&2
+    echo "build first: CGO_ENABLED=0 go build -o olist-mcp ./cmd/olist-mcp" >&2
     exit 1
 end
 
