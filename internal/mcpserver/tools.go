@@ -64,7 +64,6 @@ type getRecordInput struct {
 	Account  string `json:"account,omitempty" jsonschema:"Account ID granted to this client; omit it when the token grants exactly one account (see list_accounts)"`
 	Resource string `json:"resource" jsonschema:"One of products, customers or orders"`
 	ID       string `json:"id" jsonschema:"Remote record ID (required)"`
-	Refresh  bool   `json:"refresh,omitempty" jsonschema:"When true, re-read the record live from Olist even if the mirror has it"`
 }
 
 type syncStatusInput struct {
@@ -107,9 +106,8 @@ type searchRecordsOutput struct {
 	Note       string `json:"note,omitempty"`
 }
 
-// getRecordDescription says what the tool reads, what refresh costs, and how
-// to call it.
-const getRecordDescription = `Fetch one record by id for a granted account. Reads the local mirror; with refresh true, or on a mirror miss when a live backend is configured, it reads Olist live, which spends API quota and may answer rate-limited (wait the reported delay before retrying). resource is one of products, customers, orders (stored by Olist as produtos, contatos, pedidos). id is required. Output timestamps are RFC3339 in America/Sao_Paulo time (offset -03:00). account may be omitted when the token grants exactly one account; call list_accounts for your account ids. Example: {"resource": "orders", "id": "123"}.`
+// getRecordDescription says what the tool reads and how to call it.
+const getRecordDescription = `Fetch one record by id for a granted account. Reads the local replica; on a replica miss when a live backend is configured, it reads Olist live and saves the record, which spends API quota and may answer rate-limited (wait the reported delay before retrying). resource is one of products, customers, orders (stored by Olist as produtos, contatos, pedidos). id is required. Output timestamps are RFC3339 in America/Sao_Paulo time (offset -03:00). account may be omitted when the token grants exactly one account; call list_accounts for your account ids. Example: {"resource": "orders", "id": "123"}.`
 
 // syncStatusDescription documents the status enum.
 const syncStatusDescription = `Report mirror sync status for every resource of a granted account. Reads the local mirror only. status per resource is one of pending, partial, complete, error, not_applicable; last_success_at is RFC3339 in America/Sao_Paulo time (offset -03:00); progress is present only when the mirror reports it. account may be omitted when the token grants exactly one account; call list_accounts for your account ids. Example: {"account": "loja-a"}.`
@@ -171,8 +169,8 @@ func addAccountToolsWithGateway(s *mcp.Server, reader ReplicaReader, gw Gateway)
 	if err != nil {
 		return err
 	}
-	// get_record reads live only when a Gateway is configured (refresh or a
-	// mirror miss), so its open-world hint follows the Gateway.
+	// get_record reads live only on a mirror miss when a Gateway is configured,
+	// so its open-world hint follows the Gateway.
 	mcp.AddTool(s, &mcp.Tool{Name: "get_record", Description: getRecordDescription, Annotations: toolAnnotations(gw != nil), InputSchema: getSchema}, getRecordWithGateway(reader, gw))
 	mcp.AddTool(s, &mcp.Tool{Name: "sync_status", Description: syncStatusDescription, Annotations: toolAnnotations(false), InputSchema: syncSchema}, syncStatus(reader))
 	mcp.AddTool(s, &mcp.Tool{Name: "list_accounts", Description: listAccountsDescription, Annotations: toolAnnotations(false), InputSchema: accountsSchema}, listAccounts())
@@ -249,7 +247,7 @@ func getRecordWithGateway(reader ReplicaReader, gw Gateway) func(context.Context
 			return nil, out, err
 		}
 		if gw != nil {
-			res, err := gw.Record(ctx, account, stored, in.ID, in.Refresh)
+			res, err := gw.Record(ctx, account, stored, in.ID)
 			if err != nil {
 				return nil, out, gatewayMessage(err)
 			}

@@ -141,7 +141,7 @@ func orderServer(w http.ResponseWriter, r *http.Request) {
 func TestRecordMissReadsOlistThenSaves(t *testing.T) {
 	f := newFixture(t, orderServer)
 	ctx := context.Background()
-	res, err := f.gw.Record(ctx, "a", "pedidos", "901", false)
+	res, err := f.gw.Record(ctx, "a", "pedidos", "901")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,29 +170,20 @@ func mustContain(t *testing.T, raw json.RawMessage, want string) bool {
 	return false
 }
 
-// A mirror hit costs Olist nothing; refresh forces a live read.
-func TestRecordHitStaysLocalAndRefreshGoesLive(t *testing.T) {
+// A mirror hit costs Olist nothing.
+func TestRecordHitStaysLocal(t *testing.T) {
 	f := newFixture(t, orderServer)
 	ctx := context.Background()
 	stale := json.RawMessage(`{"id":901,"numeroPedido":70,"situacao":1}`)
 	if err := replicaingest.SaveOnDemand(ctx, f.database, "a", "orders", "901", stale, time.Now().Add(-time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	res, err := f.gw.Record(ctx, "a", "pedidos", "901", false)
+	res, err := f.gw.Record(ctx, "a", "pedidos", "901")
 	if err != nil || res.Source != mcpserver.SourceMirror || !mustContain(t, res.Payload, `"numeroPedido":70`) {
 		t.Fatalf("%+v %v", res, err)
 	}
 	if f.count("/pedidos/901") != 0 {
 		t.Fatal("a mirror hit called Olist")
-	}
-	res, err = f.gw.Record(ctx, "a", "pedidos", "901", true)
-	if err != nil || res.Source != mcpserver.SourceOlist || !mustContain(t, res.Payload, `"numeroPedido":77`) {
-		t.Fatalf("%+v %v", res, err)
-	}
-	f.drain(t)
-	saved := f.stored(t, ctx, "orders", "901")
-	if saved.Fields["numeroPedido"] != int64(77) {
-		t.Fatalf("refresh did not update the mirror: %#v", saved.Fields)
 	}
 }
 
@@ -206,7 +197,7 @@ func TestAgentDoesNotWaitForTheDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := time.Now()
-	res, err := gw.Record(context.Background(), "a", "pedidos", "901", false)
+	res, err := gw.Record(context.Background(), "a", "pedidos", "901")
 	if err != nil || res.Source != mcpserver.SourceOlist {
 		t.Fatalf("%+v %v", res, err)
 	}
@@ -246,24 +237,24 @@ func TestRecordErrorsAreAgentSafe(t *testing.T) {
 	})
 	ctx := context.Background()
 	status.Store(404)
-	if _, err := f.gw.Record(ctx, "a", "pedidos", "5", false); !errors.Is(err, mcpserver.ErrNotFound) {
+	if _, err := f.gw.Record(ctx, "a", "pedidos", "5"); !errors.Is(err, mcpserver.ErrNotFound) {
 		t.Fatalf("404 -> %v", err)
 	}
 	status.Store(401)
-	if _, err := f.gw.Record(ctx, "a", "pedidos", "5", false); !errors.Is(err, mcpserver.ErrNotConnected) {
+	if _, err := f.gw.Record(ctx, "a", "pedidos", "5"); !errors.Is(err, mcpserver.ErrNotConnected) {
 		t.Fatalf("401 -> %v", err)
 	}
 	status.Store(429)
 	var rl *mcpserver.RateLimitedError
-	if _, err := f.gw.Record(ctx, "a", "pedidos", "5", false); !errors.As(err, &rl) || rl.RetryAfter != 9*time.Second {
+	if _, err := f.gw.Record(ctx, "a", "pedidos", "5"); !errors.As(err, &rl) || rl.RetryAfter != 9*time.Second {
 		t.Fatalf("429 -> %v", err)
 	}
 	status.Store(500)
-	_, err := f.gw.Record(ctx, "a", "pedidos", "5", false)
+	_, err := f.gw.Record(ctx, "a", "pedidos", "5")
 	if err == nil || mustLeak(t, err.Error(), "500", f.olist.URL) {
 		t.Fatalf("500 leaked internals: %v", err)
 	}
-	if _, err := f.gw.Record(ctx, "a", "pedidos", "../etc", false); !errors.Is(err, mcpserver.ErrNotFound) {
+	if _, err := f.gw.Record(ctx, "a", "pedidos", "../etc"); !errors.Is(err, mcpserver.ErrNotFound) {
 		t.Fatalf("a path-like id reached the URL: %v", err)
 	}
 	if f.count("/pedidos/../etc") != 0 {
@@ -288,7 +279,7 @@ func containsText(text, want string) bool {
 // Olist answering with a different record than asked for is never trusted or saved.
 func TestRecordRejectsAMismatchedID(t *testing.T) {
 	f := newFixture(t, func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{"id":1234}`)) })
-	if _, err := f.gw.Record(context.Background(), "a", "pedidos", "5", false); err == nil {
+	if _, err := f.gw.Record(context.Background(), "a", "pedidos", "5"); err == nil {
 		t.Fatal("accepted a mismatched id")
 	}
 	f.drain(t)

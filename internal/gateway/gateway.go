@@ -141,7 +141,7 @@ func New(cfg Config) (*Gateway, error) {
 func (g *Gateway) Close(ctx context.Context) error { return g.cache.close(ctx) }
 
 // Record implements mcpserver.Gateway.
-func (g *Gateway) Record(ctx context.Context, account, resource, id string, refresh bool) (mcpserver.RecordResult, error) {
+func (g *Gateway) Record(ctx context.Context, account, resource, id string) (mcpserver.RecordResult, error) {
 	started := g.now()
 	numeric, err := parseID(id)
 	if err != nil {
@@ -151,18 +151,16 @@ func (g *Gateway) Record(ctx context.Context, account, resource, id string, refr
 	if !ok {
 		return mcpserver.RecordResult{}, errors.New("unsupported resource")
 	}
-	if !refresh {
-		row, found, err := g.local.Record(ctx, account, public, numeric, "full")
-		if err == nil && found {
-			g.events.Demand(account, syncstate.DemandMirrorHit, resource, "", g.now().Sub(started))
-			return localResult(row, g.now().UTC()), nil
-		}
-		// A miss is the normal cue to ask Olist. A broken replica must not
-		// stop an agent either, so any read error falls through to the live
-		// path.
-		if err != nil {
-			g.events.Demand(account, syncstate.DemandError, resource, "replica read failed: "+err.Error(), 0)
-		}
+	row, found, err := g.local.Record(ctx, account, public, numeric, "full")
+	if err == nil && found {
+		g.events.Demand(account, syncstate.DemandMirrorHit, resource, "", g.now().Sub(started))
+		return localResult(row, g.now().UTC()), nil
+	}
+	// A miss is the normal cue to ask Olist. A broken replica must not
+	// stop an agent either, so any read error falls through to the live
+	// path.
+	if err != nil {
+		g.events.Demand(account, syncstate.DemandError, resource, "replica read failed: "+err.Error(), 0)
 	}
 	ctx, cancel := context.WithTimeout(ctx, g.timeout)
 	defer cancel()
@@ -175,8 +173,7 @@ func (g *Gateway) Record(ctx context.Context, account, resource, id string, refr
 }
 
 // localResult turns a replica row into the record agents see. The full view
-// carries the stored columns, which is also what a later refresh compares
-// against.
+// carries the stored columns.
 func localResult(row replicaread.Row, now time.Time) mcpserver.RecordResult {
 	raw, err := json.Marshal(row.Fields)
 	if err != nil {

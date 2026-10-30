@@ -99,8 +99,8 @@ type SearchResult struct {
 // check the token's grant before calling.
 type Gateway interface {
 	// Record returns one record. It reads the mirror first and asks Olist when
-	// the record is missing or refresh is true.
-	Record(ctx context.Context, account, resource, id string, refresh bool) (RecordResult, error)
+	// the record is missing.
+	Record(ctx context.Context, account, resource, id string) (RecordResult, error)
 	// Search queries Olist live.
 	Search(ctx context.Context, account string, q SearchQuery) (SearchResult, error)
 }

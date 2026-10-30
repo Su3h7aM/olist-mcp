@@ -18,7 +18,6 @@ import (
 type fakeGateway struct {
 	recordRes   RecordResult
 	recordErr   error
-	gotRefresh  bool
 	gotAccount  string
 	gotResource string
 	searchRes   SearchResult
@@ -29,11 +28,10 @@ type fakeGateway struct {
 	recordCalls int
 }
 
-func (f *fakeGateway) Record(_ context.Context, account, resource, id string, refresh bool) (RecordResult, error) {
+func (f *fakeGateway) Record(_ context.Context, account, resource, id string) (RecordResult, error) {
 	f.recordCalls++
 	f.gotAccount = account
 	f.gotResource = resource
-	f.gotRefresh = refresh
 	if f.recordErr != nil {
 		return RecordResult{}, f.recordErr
 	}
@@ -80,14 +78,6 @@ func TestGetRecordGatewaySources(t *testing.T) {
 	// The public name maps to the stored name before the backend call.
 	if gw.gotResource != "produtos" || gout.Resource != "products" {
 		t.Fatalf("mapping: backend %q output %q", gw.gotResource, gout.Resource)
-	}
-	// Refresh passes through to the Gateway.
-	gw2 := &fakeGateway{recordRes: gwRecordResult()}
-	if _, _, err := getRecordWithGateway(reader, gw2)(ctx, req, getRecordInput{Account: "a", Resource: "products", ID: "9", Refresh: true}); err != nil {
-		t.Fatal(err)
-	}
-	if !gw2.gotRefresh {
-		t.Fatal("refresh not passed to the Gateway")
 	}
 }
 
