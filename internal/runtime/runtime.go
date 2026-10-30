@@ -24,7 +24,6 @@ import (
 	"github.com/su3h7am/olist-mcp/internal/ratelimit"
 	"github.com/su3h7am/olist-mcp/internal/replica"
 	"github.com/su3h7am/olist-mcp/internal/replicasync"
-	"github.com/su3h7am/olist-mcp/internal/syncstate"
 	"github.com/su3h7am/olist-mcp/internal/tokenstore"
 	"golang.org/x/oauth2"
 )
@@ -58,9 +57,6 @@ type Options struct {
 	APIBaseURL string
 	// ReadSecret loads a client secret file. Default os.ReadFile.
 	ReadSecret func(path string) ([]byte, error)
-	// Events receives what sync and agent reads are doing. Nil gets a registry
-	// that discards its log lines, which keeps tests quiet.
-	Events *syncstate.Registry
 }
 
 type account struct {
@@ -78,17 +74,17 @@ type account struct {
 	onDemand *olist.LimitedReader
 }
 
-// Runtime holds the composed services. Close releases all three databases.
+// Runtime holds the composed services. Close releases the token store and both replica pools.
 type Runtime struct {
-	replica  *sql.DB
-	tokens   *tokenstore.Store
-	states   *oauthstate.Registry
-	admin    *admin.Handler
-	accounts map[string]*account
-	order    []string
+	replicaWriter *sql.DB
+	replicaReader *sql.DB
+	tokens        *tokenstore.Store
+	states        *oauthstate.Registry
+	admin         *admin.Handler
+	accounts      map[string]*account
+	order         []string
 	// authOrigin is the origin of the provider's authorization endpoint.
 	authOrigin string
-	events     *syncstate.Registry
 }
 
 // New opens the replica and token databases under the configured data directory
@@ -98,7 +94,7 @@ func New(ctx context.Context, opts Options) (*Runtime, error) {
 	if opts.Config == nil {
 		return nil, errors.New("configuration required")
 	}
-	if err := errors.Join(opts.Config.ValidateMirror()...); err != nil {
+	if err := errors.Join(opts.Config.ValidateReplica()...); err != nil {
 		return nil, fmt.Errorf("invalid configuration: %w", err)
 	}
 	if opts.OwnerAuth == nil {
@@ -140,11 +136,7 @@ func New(ctx context.Context, opts Options) (*Runtime, error) {
 		tokens.Close()
 		return nil, fmt.Errorf("open replica: %w", err)
 	}
-	events := opts.Events
-	if events == nil {
-		events = syncstate.New(nil, nil)
-	}
-	rt := &Runtime{replica: replicaDB, tokens: tokens, accounts: map[string]*account{}, authOrigin: originOf(authURL), events: events}
+	rt := &Runtime{replicaWriter: replicaDB.Writer, replicaReader: replicaDB.Reader, tokens: tokens, accounts: map[string]*account{}, authOrigin: originOf(authURL)}
 	if err := rt.build(ctx, opts, authURL, tokenURL, apiBase, readSecret); err != nil {
 		rt.Close()
 		return nil, err
@@ -211,10 +203,9 @@ func (rt *Runtime) build(ctx context.Context, opts Options, authURL, tokenURL, a
 		if err != nil {
 			return fmt.Errorf("account %s: %w", a.ID, err)
 		}
-		reader.OnThrottle(func(wait time.Duration) { rt.ev().BackgroundThrottled(a.ID, wait) })
 		// The replica carries its own accounts stand-in (see replica.Open)
 		// so the composite foreign keys resolve during the backfill.
-		if _, err := rt.replica.ExecContext(ctx, `INSERT INTO accounts(id) VALUES(?) ON CONFLICT(id) DO NOTHING`, a.ID); err != nil {
+		if _, err := rt.replicaWriter.ExecContext(ctx, `INSERT INTO accounts(id) VALUES(?) ON CONFLICT(id) DO NOTHING`, a.ID); err != nil {
 			return fmt.Errorf("account %s: %w", a.ID, err)
 		}
 		rt.accounts[a.ID] = &account{id: a.ID, oauth: oc, tokens: manager, limiter: limiter, reader: reader, onDemand: onDemand, syncSlot: make(chan struct{}, 1)}
@@ -296,10 +287,17 @@ func (rt *Runtime) Admin() *admin.Handler {
 	return rt.admin
 }
 
-// Replica returns the relational replica database, for read-only inspection
-// by callers.
+// Replica returns the query_only reader pool. MCP local replica reads and
+// list/get/search use it, so a sync write cannot block them. Writes go
+// through ReplicaWriter.
 func (rt *Runtime) Replica() *sql.DB {
-	return rt.replica
+	return rt.replicaReader
+}
+
+// ReplicaWriter returns the single-connection writer pool used by sync and
+// on-demand saves.
+func (rt *Runtime) ReplicaWriter() *sql.DB {
+	return rt.replicaWriter
 }
 
 // SyncOnce runs one account's replica backfill in stage order and returns
@@ -319,34 +317,24 @@ func (rt *Runtime) SyncOnce(ctx context.Context, accountID string) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	engine, err := replicasync.NewEngine(rt.replica, accountID, a.reader, time.Now)
+	engine, err := replicasync.NewEngine(rt.replicaWriter, accountID, a.reader, time.Now)
 	if err != nil {
 		return err
 	}
-	// engine.Run sorts its input by stage, then top-level before children,
-	// then name, so this concatenation is already in run order. Runtime
-	// drives one endpoint at a time instead of a single engine.Run call so
-	// every pass has PassStarted and PassFinished events with its endpoint
-	// name; the engine cannot report per-endpoint progress on its own.
 	var endpoints []replicasync.Endpoint
 	endpoints = append(endpoints, replicasync.Stage0Endpoints()...)
 	endpoints = append(endpoints, replicasync.Stage1Endpoints()...)
 	endpoints = append(endpoints, replicasync.Stage2Endpoints()...)
-	endpoints = append(endpoints, replicasync.ChildrenEndpoints()...)
-	names := make([]string, 0, len(endpoints))
-	for _, endpoint := range endpoints {
-		names = append(names, endpoint.Name)
-	}
-	rt.ev().CycleStarted(accountID, names)
 	var errs []error
 	for _, endpoint := range endpoints {
+		if endpoint.Mode == replicasync.ModeChild {
+			continue
+		}
 		if err := ctx.Err(); err != nil {
 			errs = append(errs, err)
 			break
 		}
-		rt.ev().PassStarted(accountID, endpoint.Name, syncstate.KindFull, time.Time{})
 		err := engine.RunEndpoint(ctx, endpoint)
-		rt.ev().PassFinished(accountID, endpoint.Name, syncstate.Progress{}, err)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", endpoint.Name, err))
 			// Without authorization every later request fails the same way, so the
@@ -356,35 +344,23 @@ func (rt *Runtime) SyncOnce(ctx context.Context, accountID string) error {
 			}
 		}
 	}
-	rt.ev().CycleFinished(accountID)
 	return errors.Join(errs...)
 }
 
-// Close releases all three databases.
+// Close releases the token store and both replica pools.
 func (rt *Runtime) Close() error {
 	var errs []error
 	if rt.tokens != nil {
 		errs = append(errs, rt.tokens.Close())
 	}
-	if rt.replica != nil {
-		errs = append(errs, rt.replica.Close())
+	if rt.replicaReader != nil {
+		errs = append(errs, rt.replicaReader.Close())
+	}
+	if rt.replicaWriter != nil {
+		errs = append(errs, rt.replicaWriter.Close())
 	}
 	return errors.Join(errs...)
 }
-
-// discardEvents serves runtimes built without a registry, such as in tests.
-var discardEvents = syncstate.New(nil, nil)
-
-// ev returns the sync and agent event registry, never nil.
-func (rt *Runtime) ev() *syncstate.Registry {
-	if rt.events == nil {
-		return discardEvents
-	}
-	return rt.events
-}
-
-// Events returns the registry the dashboard and logs read.
-func (rt *Runtime) Events() *syncstate.Registry { return rt.ev() }
 
 // OnDemandReader returns the agent-facing Olist reader for one account. It
 // never sleeps out a rate limit, so an agent gets an answer or a wait time.

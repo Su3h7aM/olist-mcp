@@ -5,11 +5,8 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
-	"log/slog"
 	"net/http"
 	"os"
 	"strings"
@@ -28,10 +25,9 @@ import (
 	"github.com/su3h7am/olist-mcp/internal/mcpserver"
 	"github.com/su3h7am/olist-mcp/internal/owner"
 	"github.com/su3h7am/olist-mcp/internal/refreshtokens"
-	"github.com/su3h7am/olist-mcp/internal/replicaingest"
+
 	"github.com/su3h7am/olist-mcp/internal/replicaread"
 	"github.com/su3h7am/olist-mcp/internal/runtime"
-	"github.com/su3h7am/olist-mcp/internal/syncstate"
 )
 
 // tokenKeyBytes is the AES/XChaCha key size the token store requires.
@@ -51,7 +47,6 @@ type app struct {
 	kicks map[string]chan struct{}
 	// events is what sync and agent reads report to; the dashboard and the
 	// periodic status line read it.
-	events  *syncstate.Registry
 	gateway *gateway.Gateway
 	// local reads the relational replica for the owner pages and agent reads.
 	local *replicaread.Reader
@@ -126,7 +121,6 @@ func newAppWith(ctx context.Context, cfg *config.Config, tune func(*runtime.Opti
 		Config:    cfg,
 		OwnerAuth: ownerManager.Owner,
 		TokenKey:  key,
-		Events:    syncstate.New(slog.New(slog.NewTextHandler(log.Writer(), nil)), nil),
 	}
 	if tune != nil {
 		tune(&options)
@@ -135,7 +129,6 @@ func newAppWith(ctx context.Context, cfg *config.Config, tune func(*runtime.Opti
 	if err != nil {
 		return fail(err)
 	}
-	a.events = a.runtime.Events()
 	a.local, err = replicaread.New(a.runtime.Replica())
 	if err != nil {
 		return fail(err)
@@ -150,7 +143,7 @@ func newAppWith(ctx context.Context, cfg *config.Config, tune func(*runtime.Opti
 		}
 		readers[id] = reader
 	}
-	a.gateway, err = gateway.New(gateway.Config{Local: a.local, Saver: replicaSaver{database: a.runtime.Replica()}, Readers: readers, Events: a.events})
+	a.gateway, err = gateway.New(gateway.Config{Reader: a.runtime.Replica(), Writer: a.runtime.ReplicaWriter(), Readers: readers})
 	if err != nil {
 		return fail(err)
 	}
@@ -269,7 +262,6 @@ func (a *app) syncLoop(ctx context.Context, account string, interval time.Durati
 		started := time.Now()
 		err := a.runtime.SyncOnce(ctx, account)
 		next := time.Now().Add(interval)
-		a.events.SetNextRun(account, next)
 		switch {
 		case ctx.Err() != nil:
 			return
@@ -336,26 +328,37 @@ func (a *app) accountPages(ctx context.Context) ([]adminpage.Account, error) {
 	ids := a.runtime.Accounts()
 	out := make([]adminpage.Account, 0, len(ids))
 	for _, id := range ids {
+		activity, err := a.syncStatus(ctx, id)
+		if err != nil {
+			return nil, err
+		}
 		out = append(out, adminpage.Account{
 			ID:          id,
 			DisplayName: displayName(a.cfg, id),
 			Coverage:    a.coverage(ctx, id),
 			Connected:   a.runtime.Connected(ctx, id),
-			Activity:    a.events.Snapshot(id),
+			Activity:    activity,
 		})
 	}
 	return out, nil
 }
 
-// replicaSaver writes records that agent reads fetched from Olist into the
-// relational replica, so the next read of the same record is local.
-type replicaSaver struct {
-	database *sql.DB
-}
-
-// Save stores one record fetched on demand. It is the gateway's Saver.
-func (saver replicaSaver) Save(ctx context.Context, account, resource, remoteID string, payload json.RawMessage, now time.Time) error {
-	return replicaingest.SaveOnDemand(ctx, saver.database, account, resource, remoteID, payload, now)
+// syncStatus reads persisted endpoint progress from the query-only replica pool.
+func (a *app) syncStatus(ctx context.Context, account string) ([]adminpage.SyncStatus, error) {
+	rows, err := a.runtime.Replica().QueryContext(ctx, `SELECT endpoint, COALESCE(stage,0), state, COALESCE(expected_total,0), rows_done, COALESCE(last_success_at,''), COALESCE(last_error,''), COALESCE(next_attempt_at,''), COALESCE(updated_at,'') FROM sync_progress WHERE account_id = ? ORDER BY stage, endpoint`, account)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []adminpage.SyncStatus
+	for rows.Next() {
+		var r adminpage.SyncStatus
+		if err := rows.Scan(&r.Endpoint, &r.Stage, &r.State, &r.ExpectedTotal, &r.RowsDone, &r.LastSuccessAt, &r.LastError, &r.NextAttemptAt, &r.UpdatedAt); err != nil {
+			return nil, err
+		}
+		result = append(result, r)
+	}
+	return result, rows.Err()
 }
 
 // coverage reports the replica coverage of each public resource for one account.
@@ -446,22 +449,18 @@ func (a *app) statusLoop(ctx context.Context, every time.Duration) {
 	}
 }
 
-// logStatus writes one summary line per account. It carries counts and states
-// only: no record data and no credentials.
+// logStatus reports persisted endpoint states without credentials.
 func (a *app) logStatus() {
-	for _, id := range a.events.Accounts() {
-		s := a.events.Snapshot(id)
-		var parts []string
-		for _, r := range s.Resources {
-			part := r.Name + "=" + string(r.Phase)
-			if r.Phase == syncstate.PhaseRunning {
-				part += fmt.Sprintf("(%d records)", r.Progress.Records)
-			}
-			parts = append(parts, part)
+	for _, id := range a.runtime.Accounts() {
+		statuses, err := a.syncStatus(context.Background(), id)
+		if err != nil {
+			logf("status %s: %v", id, err)
+			continue
 		}
-		logf("status %s: cycle=%d sync[%s] agents[mirror=%d live=%d search=%d errors=%d rate_limited=%d] cache[queued=%d saved=%d dropped=%d]",
-			id, s.Cycle, strings.Join(parts, " "),
-			s.Demand.MirrorHits, s.Demand.LiveFetches, s.Demand.LiveSearches, s.Demand.Errors, s.Demand.RateLimited,
-			s.Cache.Queued, s.Cache.Written, s.Cache.Dropped)
+		var parts []string
+		for _, r := range statuses {
+			parts = append(parts, r.Endpoint+"="+r.State)
+		}
+		logf("status %s: sync[%s]", id, strings.Join(parts, " "))
 	}
 }

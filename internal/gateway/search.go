@@ -9,7 +9,6 @@ import (
 	"strconv"
 
 	"github.com/su3h7am/olist-mcp/internal/mcpserver"
-	"github.com/su3h7am/olist-mcp/internal/syncstate"
 )
 
 // filterParam maps a search filter to the query parameter Olist documents for
@@ -30,7 +29,6 @@ var orderable = map[string]bool{"contatos": true, "pedidos": true}
 // Search implements mcpserver.Gateway: one live list request, then, when
 // details are wanted, one read per match.
 func (g *Gateway) Search(ctx context.Context, account string, q mcpserver.SearchQuery) (mcpserver.SearchResult, error) {
-	started := g.now()
 	stored, ok := storedName(q.Resource)
 	if !ok {
 		return mcpserver.SearchResult{}, errors.New("unsupported resource")
@@ -62,7 +60,6 @@ func (g *Gateway) Search(ctx context.Context, account string, q mcpserver.Search
 		} `json:"paginacao"`
 	}
 	if err := json.Unmarshal(raw, &page); err != nil || page.Items == nil || page.Pagination == nil {
-		g.events.Demand(account, syncstate.DemandError, q.Resource, "unreadable list response", 0)
 		return mcpserver.SearchResult{}, errors.New("Olist returned a response this server could not read")
 	}
 
@@ -71,7 +68,6 @@ func (g *Gateway) Search(ctx context.Context, account string, q mcpserver.Search
 	for _, item := range page.Items {
 		id, err := idOf(item)
 		if err != nil {
-			g.events.Demand(account, syncstate.DemandError, q.Resource, "list item without a usable id", 0)
 			return mcpserver.SearchResult{}, errors.New("Olist returned a response this server could not read")
 		}
 		if !q.Details {
@@ -84,11 +80,8 @@ func (g *Gateway) Search(ctx context.Context, account string, q mcpserver.Search
 		// quota, the same localResult path Record uses. A miss or a broken
 		// replica falls back to the live fetch below.
 		if row, found, readErr := g.local.Record(ctx, account, public, id, "full"); readErr == nil && found {
-			g.events.Demand(account, syncstate.DemandMirrorHit, q.Resource, "", g.now().Sub(started))
 			out.Items = append(out.Items, localResult(row, g.now().UTC()))
 			continue
-		} else if readErr != nil {
-			g.events.Demand(account, syncstate.DemandError, q.Resource, "replica read failed: "+readErr.Error(), 0)
 		}
 		res, err := g.fetch(ctx, account, q.Resource, id)
 		if err != nil {
@@ -103,7 +96,6 @@ func (g *Gateway) Search(ctx context.Context, account string, q mcpserver.Search
 		}
 		out.Items = append(out.Items, res)
 	}
-	g.events.Demand(account, syncstate.DemandLiveSearch, q.Resource, "", g.now().Sub(started))
 	return out, nil
 }
 

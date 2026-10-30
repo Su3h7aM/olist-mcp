@@ -20,7 +20,6 @@ import (
 	"github.com/su3h7am/olist-mcp/internal/admin"
 	"github.com/su3h7am/olist-mcp/internal/owner"
 	"github.com/su3h7am/olist-mcp/internal/replicaread"
-	"github.com/su3h7am/olist-mcp/internal/syncstate"
 	"github.com/su3h7am/olist-mcp/internal/timestamp"
 )
 
@@ -62,10 +61,20 @@ type Account struct {
 	// says nothing about whether they still work: a revoked token reads as
 	// connected until a sync finds out.
 	Connected bool
-	// Activity is the live sync picture for the account, filled in from
-	// syncstate.Registry.Snapshot. The zero value means nothing has been
-	// observed yet and renders as "no activity yet".
-	Activity syncstate.Account
+	Activity  []SyncStatus
+}
+
+// SyncStatus is the persisted progress for one endpoint.
+type SyncStatus struct {
+	Endpoint      string
+	Stage         int
+	State         string
+	ExpectedTotal int64
+	RowsDone      int64
+	LastSuccessAt string
+	LastError     string
+	NextAttemptAt string
+	UpdatedAt     string
 }
 
 // Config holds the owner UI dependencies. All fields are required.
@@ -287,177 +296,57 @@ type dashboardData struct {
 	Updated   string
 }
 
-// rowView is one table row. The first row of an account carries the account
-// identity and the connect form; the remaining rows carry the coverage.
 type rowView struct {
-	First       bool
-	ID          string
-	DisplayName string
-	NoCoverage  bool
-	Connected   bool
-	Resource    string
-	Status      string
-	LastSuccess string
-	// Live fields from Activity.Resources, matched by resource name. Phase is
-	// "no activity yet" when no entry matches, so a zero Activity never shows
-	// a bare "error" or an empty cell that looks broken.
-	Phase        string
-	Progress     string
-	RunningFor   string
-	LastDuration string
-	LastError    string
+	First                                                                               bool
+	ID, DisplayName                                                                     string
+	NoCoverage, Connected                                                               bool
+	Resource, Status, LastSuccess, Phase, Progress, RunningFor, LastDuration, LastError string
 }
-
-// accountView is the per-account summary block above the table.
 type accountView struct {
-	ID          string
-	DisplayName string
-	NoActivity  bool
-	Cycle       string
-	NextRun     string
-	Throttled   string
-	Demand      string
-	DemandError string
-	Cache       string
-	CacheWarn   bool
+	ID, DisplayName string
+	NoActivity      bool
+	Cycle           string
 }
 
-// rows flattens accounts and their coverage into table rows, joining each row
-// to its live Activity.Resources entry by resource name.
 func rows(accounts []Account, now time.Time) []rowView {
 	var out []rowView
 	for _, a := range accounts {
-		if len(a.Coverage) == 0 {
-			live := liveFor(a.Activity, "", now)
-			out = append(out, rowView{First: true, ID: a.ID, DisplayName: a.DisplayName, NoCoverage: true, Connected: a.Connected, Phase: live.Phase, Progress: live.Progress, RunningFor: live.RunningFor, LastDuration: live.LastDuration, LastError: live.LastError})
+		if len(a.Activity) == 0 {
+			if len(a.Coverage) == 0 {
+				out = append(out, rowView{First: true, ID: a.ID, DisplayName: a.DisplayName, Connected: a.Connected, NoCoverage: true, Phase: "no activity yet"})
+				continue
+			}
+			for i, c := range a.Coverage {
+				out = append(out, rowView{First: i == 0, ID: a.ID, DisplayName: a.DisplayName, Connected: a.Connected, Resource: c.Resource, Status: coverageStatus(c.Status), LastSuccess: lastSuccessText(c.LastSuccessAt), Phase: "no activity yet"})
+			}
 			continue
 		}
-		for i, c := range a.Coverage {
-			live := liveFor(a.Activity, c.Resource, now)
-			row := rowView{
-				First:        i == 0,
-				ID:           a.ID,
-				DisplayName:  a.DisplayName,
-				Connected:    a.Connected,
-				Resource:     c.Resource,
-				Status:       coverageStatus(c.Status),
-				LastSuccess:  lastSuccessText(c.LastSuccessAt),
-				Phase:        live.Phase,
-				Progress:     live.Progress,
-				RunningFor:   live.RunningFor,
-				LastDuration: live.LastDuration,
-				LastError:    live.LastError,
+		for i, r := range a.Activity {
+			progress := fmt.Sprintf("%d rows", r.RowsDone)
+			if r.ExpectedTotal > 0 {
+				progress = fmt.Sprintf("%d / %d rows", r.RowsDone, r.ExpectedTotal)
 			}
-			out = append(out, row)
+			out = append(out, rowView{First: i == 0, ID: a.ID, DisplayName: a.DisplayName, Connected: a.Connected, Resource: r.Endpoint, Status: coverageStatus(r.State) + " (" + r.State + ")", LastSuccess: lastSuccessText(r.LastSuccessAt), Phase: fmt.Sprintf("%d", r.Stage), Progress: progress, RunningFor: r.NextAttemptAt, LastDuration: r.UpdatedAt, LastError: r.LastError})
 		}
 	}
 	return out
 }
-
-// liveFor resolves the live columns for one resource row.
-func liveFor(act syncstate.Account, resource string, now time.Time) rowView {
-	for _, r := range act.Resources {
-		if r.Name != resource {
-			continue
-		}
-		v := rowView{Phase: string(r.Phase), Progress: progressText(r), LastError: r.LastError}
-		if v.Phase == "" {
-			v.Phase = string(syncstate.PhaseIdle)
-		}
-		if r.Phase == syncstate.PhaseRunning && !r.StartedAt.IsZero() {
-			v.RunningFor = now.Sub(r.StartedAt).Round(time.Second).String()
-		}
-		if r.LastDuration > 0 {
-			v.LastDuration = r.LastDuration.String()
-		}
-		return v
-	}
-	return rowView{Phase: "no activity yet"}
-}
-
-// progressText describes one pass, e.g. a full backfill with a known total or
-// a delta pass bounded by a timestamp. The percentage is omitted when Total
-// is 0 (unknown size) so the page never shows a bogus 0%.
-func progressText(r syncstate.Resource) string {
-	kind := string(r.Kind)
-	if kind == "" {
-		kind = string(syncstate.KindFull)
-	}
-	p := r.Progress
-	var s string
-	if p.Total > 0 {
-		pct := p.Records * 100 / p.Total
-		s = fmt.Sprintf("%s pass: %d / %d records (%d%%), %d skipped, %d pages", kind, p.Records, p.Total, pct, p.Skipped, p.Pages)
-	} else {
-		s = fmt.Sprintf("%s pass: %d records, %d skipped, %d pages", kind, p.Records, p.Skipped, p.Pages)
-	}
-	if r.Kind == syncstate.KindDelta && !r.Since.IsZero() {
-		s += " changes since " + timestamp.Format(r.Since)
-	}
-	return s
-}
-
-// summaries builds one summary block per account.
 func summaries(accounts []Account, now time.Time) []accountView {
 	out := make([]accountView, 0, len(accounts))
 	for _, a := range accounts {
-		act := a.Activity
-		v := accountView{ID: a.ID, DisplayName: a.DisplayName}
-		if len(act.Resources) == 0 && act.Cycle == 0 && act.NextRun.IsZero() && act.Throttled.IsZero() &&
-			act.Demand == (syncstate.Demand{}) && act.Cache == (syncstate.Cache{}) {
-			v.NoActivity = true
+		latest := ""
+		for _, r := range a.Activity {
+			if r.UpdatedAt > latest {
+				latest = r.UpdatedAt
+			}
 		}
-		v.Cycle = fmt.Sprintf("cycle %d", act.Cycle)
-		v.NextRun = nextRunText(act, now)
-		v.Throttled = throttleText(act, now)
-		v.Demand, v.DemandError = demandText(act)
-		v.Cache, v.CacheWarn = cacheText(act)
+		v := accountView{ID: a.ID, DisplayName: a.DisplayName, NoActivity: len(a.Activity) == 0}
+		if latest != "" {
+			v.Cycle = "cycle updated " + latest
+		}
 		out = append(out, v)
 	}
 	return out
-}
-
-// nextRunText says when the next cycle starts, or that one is running now.
-func nextRunText(act syncstate.Account, now time.Time) string {
-	for _, r := range act.Resources {
-		if r.Phase == syncstate.PhaseRunning {
-			return "running now"
-		}
-	}
-	if act.NextRun.IsZero() {
-		return "no next run scheduled"
-	}
-	if d := act.NextRun.Sub(now); d > 0 {
-		return fmt.Sprintf("next run in %d minutes", int(d.Minutes()))
-	}
-	return "next run due"
-}
-
-// throttleText reports a recent 429 backoff; older ones are history.
-func throttleText(act syncstate.Account, now time.Time) string {
-	if !act.Throttled.IsZero() && now.Sub(act.Throttled) < 5*time.Minute {
-		return fmt.Sprintf("rate limited, waited %s", act.Waiting.String())
-	}
-	return "not throttled"
-}
-
-// demandText counts agent-facing reads since the daemon started.
-func demandText(act syncstate.Account) (string, string) {
-	d := act.Demand
-	last := "never"
-	if !d.LastAt.IsZero() {
-		last = timestamp.Format(d.LastAt)
-	}
-	s := fmt.Sprintf("Agents: %d mirror hits, %d live fetches, %d live searches, %d errors, %d rate-limited; last at %s",
-		d.MirrorHits, d.LiveFetches, d.LiveSearches, d.Errors, d.RateLimited, last)
-	return s, d.LastError
-}
-
-// cacheText describes the write-behind queue; drops always warn.
-func cacheText(act syncstate.Account) (string, bool) {
-	c := act.Cache
-	s := fmt.Sprintf("Cache: %d queued, %d saved, %d dropped", c.Queued, c.Written, c.Dropped)
-	return s, c.Dropped > 0
 }
 
 // coverageStatus maps a replica sync state to the dashboard status word. The
@@ -547,7 +436,7 @@ button { padding: .3rem .6rem; border: 1px solid #57534e; border-radius: .25rem;
 <body>
 <main>
 <header>
-<h1>Olist mirror accounts</h1>
+<h1>Olist replica accounts</h1>
 <form method="post" action="/admin/logout">
 <input type="hidden" name="csrf_token" value="{{.CSRF}}">
 <button type="submit">Sign out</button>
@@ -558,16 +447,13 @@ button { padding: .3rem .6rem; border: 1px solid #57534e; border-radius: .25rem;
 {{if .Summaries}}{{range .Summaries}}<section class="summary">
 <h2>{{.ID}}</h2>
 {{if .NoActivity}}<p class="muted">no activity yet</p>{{end}}
-<p>{{.Cycle}}, {{.NextRun}}</p>
-<p>{{.Throttled}}</p>
-<p>{{.Demand}}{{if .DemandError}}: last error {{.DemandError}}{{end}}</p>
-{{if .CacheWarn}}<p class="warn" role="alert">{{.Cache}} (warning: cache drops)</p>{{else}}<p>{{.Cache}}</p>{{end}}
+<p>{{.Cycle}}</p>
 </section>
 {{end}}{{end}}
 {{if .Rows}}
 <table>
 <thead>
-<tr><th scope="col">Account</th><th scope="col">Name</th><th scope="col">Resource</th><th scope="col">Status</th><th scope="col">Last success</th><th scope="col">Phase</th><th scope="col">Progress</th><th scope="col">Running</th><th scope="col">Last pass</th><th scope="col">Last error</th><th scope="col">Olist connection</th></tr>
+<tr><th scope="col">Account</th><th scope="col">Name</th><th scope="col">Resource</th><th scope="col">Status</th><th scope="col">Last success</th><th scope="col">Stage</th><th scope="col">Progress</th><th scope="col">Next attempt</th><th scope="col">Updated</th><th scope="col">Last error</th><th scope="col">Olist connection</th></tr>
 </thead>
 {{range .Rows}}<tr>
 {{if .First}}<td>{{.ID}}</td><td>{{.DisplayName}}</td>{{else}}<td></td><td></td>{{end}}

@@ -19,7 +19,6 @@ import (
 	"github.com/su3h7am/olist-mcp/internal/replica"
 	"github.com/su3h7am/olist-mcp/internal/replicaingest"
 	"github.com/su3h7am/olist-mcp/internal/replicaread"
-	"github.com/su3h7am/olist-mcp/internal/syncstate"
 	_ "modernc.org/sqlite"
 )
 
@@ -41,7 +40,6 @@ type fixture struct {
 	gw       *Gateway
 	database *sql.DB
 	local    *replicaread.Reader
-	events   *syncstate.Registry
 	olist    *httptest.Server
 	reader   Reader
 	hits     *sync.Map // path -> *atomic.Int32
@@ -90,7 +88,7 @@ func newFixture(t *testing.T, handler func(w http.ResponseWriter, r *http.Reques
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fixture{database: database, local: local, hits: &sync.Map{}, events: syncstate.New(nil, nil)}
+	f := &fixture{database: database, local: local, hits: &sync.Map{}}
 	f.olist = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, _ := f.hits.LoadOrStore(r.URL.Path, &atomic.Int32{})
 		c.(*atomic.Int32).Add(1)
@@ -107,7 +105,7 @@ func newFixture(t *testing.T, handler func(w http.ResponseWriter, r *http.Reques
 		t.Fatal(err)
 	}
 	f.reader = reader
-	f.gw, err = New(Config{Local: local, Saver: saveAdapter{database}, Readers: map[string]Reader{"a": reader}, Events: f.events})
+	f.gw, err = New(Config{Reader: database, Writer: database, Readers: map[string]Reader{"a": reader}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,9 +151,6 @@ func TestRecordMissReadsOlistThenSaves(t *testing.T) {
 	if saved.Fields["numeroPedido"] != int64(77) {
 		t.Fatalf("saved fields = %#v", saved.Fields)
 	}
-	if demand := f.events.Snapshot("a").Demand; demand.LiveFetches != 1 {
-		t.Fatalf("%+v", demand)
-	}
 }
 
 func mustContain(t *testing.T, raw json.RawMessage, want string) bool {
@@ -179,51 +174,12 @@ func TestRecordHitStaysLocal(t *testing.T) {
 		t.Fatal(err)
 	}
 	res, err := f.gw.Record(ctx, "a", "pedidos", "901")
-	if err != nil || res.Source != mcpserver.SourceMirror || !mustContain(t, res.Payload, `"numeroPedido":70`) {
+	if err != nil || res.Source != mcpserver.SourceReplica || !mustContain(t, res.Payload, `"numeroPedido":70`) {
 		t.Fatalf("%+v %v", res, err)
 	}
 	if f.count("/pedidos/901") != 0 {
 		t.Fatal("a mirror hit called Olist")
 	}
-}
-
-// The agent's answer must not wait for the database: with every save stuck, a
-// live read still returns at once.
-func TestAgentDoesNotWaitForTheDatabase(t *testing.T) {
-	f := newFixture(t, orderServer)
-	release := make(chan struct{})
-	gw, err := New(Config{Local: f.local, Saver: stuckSaver{release: release}, Readers: map[string]Reader{"a": f.reader}, Events: f.events})
-	if err != nil {
-		t.Fatal(err)
-	}
-	start := time.Now()
-	res, err := gw.Record(context.Background(), "a", "pedidos", "901")
-	if err != nil || res.Source != mcpserver.SourceOlist {
-		t.Fatalf("%+v %v", res, err)
-	}
-	if took := time.Since(start); took > time.Second {
-		t.Fatalf("the agent waited %v for a stuck database", took)
-	}
-	close(release)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := gw.Close(ctx); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// stuckSaver reads nothing and never finishes a save until released. It
-// stands in for a wedged database, not for the database itself.
-type stuckSaver struct {
-	release chan struct{}
-}
-
-func (m stuckSaver) Save(ctx context.Context, _ string, _ string, _ string, _ json.RawMessage, _ time.Time) error {
-	select {
-	case <-m.release:
-	case <-ctx.Done():
-	}
-	return nil
 }
 
 func TestRecordErrorsAreAgentSafe(t *testing.T) {
@@ -388,94 +344,30 @@ func TestSearchSummariesAreNotSaved(t *testing.T) {
 	}
 }
 
-// A full queue drops writes, counts them, and never blocks the caller.
-// A repeated details search serves stored records from the mirror and never
-// asks Olist for them again; only the list request goes live.
-func TestSearchDetailsReadsThroughToMirror(t *testing.T) {
+func TestInvoiceMissSavesSynchronously(t *testing.T) {
+	f := newFixture(t, func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{"id":77}`)) })
+	result, err := f.gw.Record(context.Background(), "a", "invoices", "77")
+	if err != nil || result.ReplicaSaved == nil || !*result.ReplicaSaved {
+		t.Fatalf("result=%+v err=%v", result, err)
+	}
+	if f.count("/notas/77") != 1 {
+		t.Fatal("detail endpoint not called")
+	}
+	var count int
+	if err := f.database.QueryRow("SELECT count(*) FROM invoices WHERE account_id = ? AND id = ?", "a", 77).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("count=%d err=%v", count, err)
+	}
+}
+
+func TestSaveFailureReturnsLivePayload(t *testing.T) {
 	f := newFixture(t, orderServer)
-	ctx := context.Background()
-	query := mcpserver.SearchQuery{Resource: "pedidos", Limit: 10, Details: true}
-	first, err := f.gw.Search(ctx, "a", query)
-	if err != nil {
-		t.Fatal(err)
+	route := f.gw.routes["orders"]
+	route.Write = func(context.Context, *sql.DB, string, json.RawMessage, time.Time) (replicaingest.Result, error) {
+		return replicaingest.Result{}, errors.New("secret")
 	}
-	if len(first.Items) != 2 || first.Items[0].Source != mcpserver.SourceOlist {
-		t.Fatalf("first search was not live: %+v", first)
+	f.gw.routes["orders"] = route
+	result, err := f.gw.Record(context.Background(), "a", "orders", "901")
+	if err != nil || result.ReplicaSaved == nil || *result.ReplicaSaved || result.ReplicaSaveError != "write_failed" || len(result.Payload) == 0 {
+		t.Fatalf("result=%+v err=%v", result, err)
 	}
-	// The live details are saved behind a queue, so wait until both land.
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		_, firstFound, _ := f.local.Record(ctx, "a", "orders", "901", "full")
-		_, secondFound, _ := f.local.Record(ctx, "a", "orders", "900", "full")
-		if firstFound && secondFound {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("live details were not saved")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	firstDetail901, firstDetail900 := f.count("/pedidos/901"), f.count("/pedidos/900")
-	second, err := f.gw.Search(ctx, "a", query)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(second.Items) != 2 {
-		t.Fatalf("%+v", second)
-	}
-	for _, item := range second.Items {
-		if item.Source != mcpserver.SourceMirror || !mustContain(t, item.Payload, "numeroPedido") {
-			t.Fatalf("repeated search went live: %+v", second)
-		}
-	}
-	if got := f.count("/pedidos/901"); got != firstDetail901 {
-		t.Fatalf("/pedidos/901 called %d times, want %d", got, firstDetail901)
-	}
-	if got := f.count("/pedidos/900"); got != firstDetail900 {
-		t.Fatalf("/pedidos/900 called %d times, want %d", got, firstDetail900)
-	}
-	if demand := f.events.Snapshot("a").Demand; demand.MirrorHits != 2 {
-		t.Fatalf("mirror hits = %d, want 2: %+v", demand.MirrorHits, demand)
-	}
-}
-
-// A full queue drops writes, counts them, and never blocks the caller.
-func TestCacheDropsWhenFullWithoutBlocking(t *testing.T) {
-	events := syncstate.New(nil, nil)
-	block := make(chan struct{})
-	c := newCache(blockingSaver{release: block}, events, 1)
-	done := make(chan struct{})
-	go func() {
-		for i := 0; i < 20; i++ {
-			c.enqueue(savedRecord{Account: "a", Resource: "orders", RemoteID: "1", Payload: json.RawMessage(`{}`)})
-		}
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("enqueue blocked on a stuck database")
-	}
-	if d := events.Snapshot("a").Cache.Dropped; d < 10 {
-		t.Fatalf("dropped = %d", d)
-	}
-	close(block)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	if err := c.close(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if c.enqueue(savedRecord{Account: "a"}) {
-		t.Fatal("accepted a write after close")
-	}
-}
-
-type blockingSaver struct{ release chan struct{} }
-
-func (b blockingSaver) Save(ctx context.Context, _ string, _ string, _ string, _ json.RawMessage, _ time.Time) error {
-	select {
-	case <-b.release:
-	case <-ctx.Done():
-	}
-	return nil
 }
