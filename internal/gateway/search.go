@@ -36,6 +36,10 @@ func (g *Gateway) Search(ctx context.Context, account string, q mcpserver.Search
 		return mcpserver.SearchResult{}, errors.New("unsupported resource")
 	}
 	q.Resource = stored
+	public, ok := publicName(q.Resource)
+	if !ok {
+		return mcpserver.SearchResult{}, errors.New("unsupported resource")
+	}
 	query, err := searchQuery(q)
 	if err != nil {
 		return mcpserver.SearchResult{}, err
@@ -75,6 +79,16 @@ func (g *Gateway) Search(ctx context.Context, account string, q mcpserver.Search
 			// returned but never saved.
 			out.Items = append(out.Items, mcpserver.RecordResult{ID: id, Payload: item, ObservedAt: now, Source: mcpserver.SourceOlist})
 			continue
+		}
+		// Read-through: a stored detail answers at once without spending Olist
+		// quota, the same localResult path Record uses. A miss or a broken
+		// replica falls back to the live fetch below.
+		if row, found, readErr := g.local.Record(ctx, account, public, id, "full"); readErr == nil && found {
+			g.events.Demand(account, syncstate.DemandMirrorHit, q.Resource, "", g.now().Sub(started))
+			out.Items = append(out.Items, localResult(row, g.now().UTC()))
+			continue
+		} else if readErr != nil {
+			g.events.Demand(account, syncstate.DemandError, q.Resource, "replica read failed: "+readErr.Error(), 0)
 		}
 		res, err := g.fetch(ctx, account, q.Resource, id)
 		if err != nil {

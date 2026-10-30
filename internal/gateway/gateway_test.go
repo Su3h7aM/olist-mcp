@@ -401,6 +401,57 @@ func TestSearchSummariesAreNotSaved(t *testing.T) {
 }
 
 // A full queue drops writes, counts them, and never blocks the caller.
+// A repeated details search serves stored records from the mirror and never
+// asks Olist for them again; only the list request goes live.
+func TestSearchDetailsReadsThroughToMirror(t *testing.T) {
+	f := newFixture(t, orderServer)
+	ctx := context.Background()
+	query := mcpserver.SearchQuery{Resource: "pedidos", Limit: 10, Details: true}
+	first, err := f.gw.Search(ctx, "a", query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first.Items) != 2 || first.Items[0].Source != mcpserver.SourceOlist {
+		t.Fatalf("first search was not live: %+v", first)
+	}
+	// The live details are saved behind a queue, so wait until both land.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		_, firstFound, _ := f.local.Record(ctx, "a", "orders", "901", "full")
+		_, secondFound, _ := f.local.Record(ctx, "a", "orders", "900", "full")
+		if firstFound && secondFound {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("live details were not saved")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	firstDetail901, firstDetail900 := f.count("/pedidos/901"), f.count("/pedidos/900")
+	second, err := f.gw.Search(ctx, "a", query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(second.Items) != 2 {
+		t.Fatalf("%+v", second)
+	}
+	for _, item := range second.Items {
+		if item.Source != mcpserver.SourceMirror || !mustContain(t, item.Payload, "numero_pedido") {
+			t.Fatalf("repeated search went live: %+v", second)
+		}
+	}
+	if got := f.count("/pedidos/901"); got != firstDetail901 {
+		t.Fatalf("/pedidos/901 called %d times, want %d", got, firstDetail901)
+	}
+	if got := f.count("/pedidos/900"); got != firstDetail900 {
+		t.Fatalf("/pedidos/900 called %d times, want %d", got, firstDetail900)
+	}
+	if demand := f.events.Snapshot("a").Demand; demand.MirrorHits != 2 {
+		t.Fatalf("mirror hits = %d, want 2: %+v", demand.MirrorHits, demand)
+	}
+}
+
+// A full queue drops writes, counts them, and never blocks the caller.
 func TestCacheDropsWhenFullWithoutBlocking(t *testing.T) {
 	events := syncstate.New(nil, nil)
 	block := make(chan struct{})
