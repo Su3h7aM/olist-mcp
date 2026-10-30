@@ -5,9 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"time"
-
-	"github.com/su3h7am/olist-mcp/internal/timestamp"
 )
 
 // Checkpoint design: sync_progress carries no page-offset column and the
@@ -23,14 +20,6 @@ const (
 	// progressErrorKind marks a failed fetch that stopped an endpoint.
 	progressErrorKind = "error"
 )
-
-// progressNowText returns now as RFC 3339 in America/Sao_Paulo for sync columns.
-func progressNowText(now time.Time) string {
-	if now.IsZero() {
-		now = time.Now()
-	}
-	return timestamp.Format(now)
-}
 
 // progressStateOf returns the stored state for one account endpoint, or ""
 // when no row exists yet. It lets per-parent runs skip completed parents.

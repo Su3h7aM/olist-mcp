@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/su3h7am/olist-mcp/internal/timestamp"
 	_ "modernc.org/sqlite"
 )
 
@@ -45,13 +46,13 @@ func TestDonePassClearsStaleError(t *testing.T) {
 	db := openProgressDB(t)
 	endpoint := Endpoint{Name: "contact_types", Stage: 1}
 
-	if err := progressMarkRunning(ctx, db, "acc-a", endpoint, progressNowText(time.Now())); err != nil {
+	if err := progressMarkRunning(ctx, db, "acc-a", endpoint, timestamp.Format(time.Now())); err != nil {
 		t.Fatal(err)
 	}
-	if err := progressMarkError(ctx, db, "acc-a", endpoint, 3, "account requires reauthorization", progressNowText(time.Now().Add(time.Hour)), progressNowText(time.Now())); err != nil {
+	if err := progressMarkError(ctx, db, "acc-a", endpoint, 3, "account requires reauthorization", timestamp.Format(time.Now().Add(time.Hour)), timestamp.Format(time.Now())); err != nil {
 		t.Fatal(err)
 	}
-	if err := progressMarkRunning(ctx, db, "acc-a", endpoint, progressNowText(time.Now())); err != nil {
+	if err := progressMarkRunning(ctx, db, "acc-a", endpoint, timestamp.Format(time.Now())); err != nil {
 		t.Fatal(err)
 	}
 	var state string
@@ -62,7 +63,7 @@ func TestDonePassClearsStaleError(t *testing.T) {
 	if state != "running" || lastErr.Valid || nextAttempt.Valid {
 		t.Fatalf("after running: state=%q last_error=%v next_attempt_at=%v, want running with both cleared", state, lastErr, nextAttempt)
 	}
-	if err := progressMarkDone(ctx, db, "acc-a", endpoint, 10, 10, progressNowText(time.Now())); err != nil {
+	if err := progressMarkDone(ctx, db, "acc-a", endpoint, 10, 10, timestamp.Format(time.Now())); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.QueryRowContext(ctx, `SELECT state, last_error, next_attempt_at FROM sync_progress WHERE account_id = ? AND endpoint = ?`, "acc-a", endpoint.Name).Scan(&state, &lastErr, &nextAttempt); err != nil {
