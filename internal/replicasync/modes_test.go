@@ -11,7 +11,7 @@ func TestEndpointModeClassification(t *testing.T) {
 	want := map[string]string{}
 	for mode, names := range map[string][]string{
 		ModeTimestamp: {"contacts", "products", "orders", "receivables", "stock"},
-		ModeWindow:    {"invoices", "payables", "cash", "bank_statements", "quotes", "separations", "shipment_groups", "crm_cases"},
+		ModeWindow:    {"invoices", "payables", "cash", "bank_statements", "quotes", "separations", "shipment_groups", "crm_cases", "service_orders"},
 		ModeDimension: {"contact_types", "users", "deposits", "receipt_means", "categories", "brands", "tags", "tag_groups", "sellers", "bank_accounts", "financial_accounts", "services", "crm_stages", "quote_templates"},
 		ModeSingle:    {"account_info"},
 		ModeChild:     {"product_costs", "stock_movements", "payable_receipts", "receivable_receipts", "crm_actions", "crm_notes", "product_changes", "payable_markers", "receivable_markers", "quote_markers", "service_order_markers", "crm_markers"},

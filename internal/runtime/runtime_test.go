@@ -101,12 +101,13 @@ type olistReq struct {
 // fakeOlist serves the Olist API. Each access token maps to an account label,
 // and the records it returns carry that label so tests can detect leakage.
 type fakeOlist struct {
-	srv    *httptest.Server
-	mu     sync.Mutex
-	reqs   []olistReq
-	owners map[string]string // access token -> account label
-	counts map[string]int    // account label -> number of products, contacts and orders
-	quota  bool              // when set, responses carry X-RateLimit headers
+	srv       *httptest.Server
+	mu        sync.Mutex
+	reqs      []olistReq
+	owners    map[string]string // access token -> account label
+	counts    map[string]int    // account label -> number of products, contacts and orders
+	quota     bool              // when set, responses carry X-RateLimit headers
+	failChild string
 }
 
 func newFakeOlist(t *testing.T, counts map[string]int) *fakeOlist {
@@ -123,9 +124,14 @@ func newFakeOlist(t *testing.T, counts map[string]int) *fakeOlist {
 		n := f.counts[label]
 		served := len(f.reqs)
 		quota := f.quota
+		failChild := f.failChild
 		f.mu.Unlock()
 		if !ok {
 			http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+			return
+		}
+		if failChild != "" && strings.HasSuffix(request.URL.Path, failChild) {
+			http.Error(w, "child failure", http.StatusInternalServerError)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -746,5 +752,76 @@ func TestSyncOnceCancelledWhileWaitingForAccount(t *testing.T) {
 	cancel()
 	if err := rt.SyncOnce(ctx, "a"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected cancellation, got %v", err)
+	}
+}
+
+func TestSyncChildrenUseCurrentAccountWrites(t *testing.T) {
+	f := setup(t, acceptOwner, 6000)
+	connect(t, f.rt, "acc-a", "code-a")
+	connect(t, f.rt, "acc-b", "code-b")
+	for _, account := range []string{"acc-a", "acc-b"} {
+		if err := f.rt.SyncOnce(context.Background(), account); err != nil {
+			t.Fatal(err)
+		}
+	}
+	counts := map[string]map[string]int{"tok-a-1": {}, "tok-b-1": {}}
+	for _, req := range f.olist.requests() {
+		if strings.HasSuffix(req.path, "/custos") {
+			counts[req.token][req.path]++
+		}
+	}
+	for token, n := range map[string]int{"tok-a-1": 3, "tok-b-1": 2} {
+		if len(counts[token]) != n {
+			t.Fatalf("%s: child requests %v", token, counts[token])
+		}
+		for i := 1; i <= n; i++ {
+			path := fmt.Sprintf("/public-api/v3/produtos/%d/custos", i)
+			if counts[token][path] != 1 {
+				t.Fatalf("%s: requests %v", token, counts[token])
+			}
+		}
+	}
+}
+
+func TestSyncEmptyParentsSkipChildren(t *testing.T) {
+	f := setup(t, acceptOwner, 6000)
+	f.olist.mu.Lock()
+	f.olist.counts["a"] = 0
+	f.olist.mu.Unlock()
+	connect(t, f.rt, "acc-a", "code-a")
+	if err := f.rt.SyncOnce(context.Background(), "acc-a"); err != nil {
+		t.Fatal(err)
+	}
+	for _, req := range f.olist.requests() {
+		if isReplicaChild(req.path) {
+			t.Fatalf("unexpected child request %s", req.path)
+		}
+	}
+}
+
+func TestSyncChildErrorContinuesOtherChildren(t *testing.T) {
+	f := setup(t, acceptOwner, 6000)
+	f.olist.mu.Lock()
+	f.olist.failChild = "/custos"
+	f.olist.mu.Unlock()
+	connect(t, f.rt, "acc-a", "code-a")
+	if err := f.rt.SyncOnce(context.Background(), "acc-a"); err == nil {
+		t.Fatal("expected child error")
+	}
+	found := false
+	for _, req := range f.olist.requests() {
+		if strings.HasSuffix(req.path, "/logs-alteracao") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("later child endpoint did not run")
+	}
+	var status string
+	if err := f.rt.replicaReader.QueryRow(`SELECT state FROM sync_progress WHERE account_id = ? AND endpoint = ?`, "acc-a", "product_costs:1").Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != "error" {
+		t.Fatalf("status = %q", status)
 	}
 }

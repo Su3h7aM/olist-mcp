@@ -199,7 +199,7 @@ func TestGetRecordEmptyIDMessage(t *testing.T) {
 }
 
 func TestDetailResourcePathNames(t *testing.T) {
-	want := []string{"depositos", "categorias/todas", "servicos", "crm/estagios", "contatos", "produtos", "pedidos", "notas", "contas-pagar", "contas-receber", "caixa", "extratos-bancarios", "orcamentos", "separacao", "expedicao", "crm/assuntos"}
+	want := []string{"depositos", "categorias/todas", "servicos", "crm/estagios", "contatos", "produtos", "pedidos", "notas", "contas-pagar", "contas-receber", "caixa", "extratos-bancarios", "orcamentos", "separacao", "expedicao", "crm/assuntos", "ordem-servico"}
 	if len(DetailResources) != len(want) {
 		t.Fatalf("got %d detail resources, want %d", len(DetailResources), len(want))
 	}

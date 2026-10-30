@@ -9,6 +9,12 @@ import (
 func Stage2Endpoints() []Endpoint {
 	return []Endpoint{
 		{
+			Name: "service_orders", Mode: ModeWindow, WindowFrom: "dataInicialEmissao", WindowTo: "dataFinalEmissao",
+			Stage: 2, Path: "/ordem-servico", Single: true,
+			Write:  replicaingest.WriteServiceOrderList,
+			Detail: &Detail{PathTemplate: "/ordem-servico/{id}", IDField: "id", Write: replicaingest.WriteServiceOrderDetail},
+		},
+		{
 			Name: "quotes", Mode: ModeWindow, WindowFrom: "dataInicio", WindowTo: "dataFim",
 			Stage:  2,
 			Path:   "/orcamentos",

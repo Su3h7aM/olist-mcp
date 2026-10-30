@@ -16,6 +16,10 @@ All date arithmetic uses the America/Sao_Paulo calendar. For date-precision upda
 
 For window endpoints, an incremental pass uses the prior clean pass start's Brasília date minus one full day through today's Brasília date, both formatted `Y-m-d`, with the endpoint's configured parameter names. For example, a pass starting on 2026-10-29 gives a lower bound of 2026-10-28. Payables use separate emission and due requests with the same bounds. First passes omit date parameters; the API documents no maximum range for these endpoints.
 
-`RunReconciliation` reads a window endpoint without date parameters and keeps its own progress key. Its cadence is an open owner decision. Incremental document-date windows can miss later changes to old records between reconciliations. An unfiltered read does not by itself identify remote deletions.
+`RunReconciliation` reads a window endpoint without date parameters and keeps its own progress key. Its cadence is an open owner decision. Incremental document-date windows can miss later changes to old records between reconciliations, including edits to service orders emitted outside the window. An unfiltered read does not by itself identify remote deletions.
+
+The service-order list documentation describes a single object despite specifying limit and offset parameters. The implementation reads that documented object without paging; the response shape and paging rule remain unverified.
+
+Each account cycle runs parent passes before child passes. Children receive only IDs successfully written in that cycle for that account; empty parent results do not start a child pass. Parent failures can still leave successfully written IDs for child refresh, while child failures are recorded against the child and parent ID and do not prevent other child endpoints from running.
 
 A pass advances its watermark only when no records were rejected. Interrupted passes retain their original start. Timestamps written by this package use RFC 3339 in America/Sao_Paulo, normally with offset `-03:00`.

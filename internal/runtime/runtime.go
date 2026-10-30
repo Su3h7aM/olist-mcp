@@ -325,6 +325,12 @@ func (rt *Runtime) SyncOnce(ctx context.Context, accountID string) error {
 	endpoints = append(endpoints, replicasync.Stage0Endpoints()...)
 	endpoints = append(endpoints, replicasync.Stage1Endpoints()...)
 	endpoints = append(endpoints, replicasync.Stage2Endpoints()...)
+	children := replicasync.ChildrenEndpoints()
+	parentFields := make(map[string]string)
+	for _, child := range children {
+		parentFields[child.Child.Parent] = child.Child.IDField
+	}
+	parentIDs := make(map[string][]int64)
 	var errs []error
 	for _, endpoint := range endpoints {
 		if endpoint.Mode == replicasync.ModeChild {
@@ -334,7 +340,12 @@ func (rt *Runtime) SyncOnce(ctx context.Context, accountID string) error {
 			errs = append(errs, err)
 			break
 		}
-		err := engine.RunEndpoint(ctx, endpoint)
+		var err error
+		if field, ok := parentFields[endpoint.Name]; ok {
+			parentIDs[endpoint.Name], err = engine.RunParentPass(ctx, endpoint, field)
+		} else {
+			err = engine.RunEndpoint(ctx, endpoint)
+		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", endpoint.Name, err))
 			// Without authorization every later request fails the same way, so the
@@ -342,6 +353,15 @@ func (rt *Runtime) SyncOnce(ctx context.Context, accountID string) error {
 			if errors.Is(err, olistauth.ErrReauthorization) {
 				break
 			}
+		}
+	}
+	for _, child := range children {
+		ids := parentIDs[child.Child.Parent]
+		if len(ids) == 0 || ctx.Err() != nil {
+			continue
+		}
+		if err := engine.RunChildPass(ctx, child, ids); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", child.Name, err))
 		}
 	}
 	return errors.Join(errs...)

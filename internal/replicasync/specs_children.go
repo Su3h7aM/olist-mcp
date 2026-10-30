@@ -30,7 +30,7 @@ func ChildrenEndpoints() []Endpoint {
 		{
 			Name: "stock_movements", Mode: ModeChild, Stage: 1, Path: "/estoque/{id}/logs-movimentacao", Paged: true, Items: "itens",
 			Write: childrenUnbound("stock_movements"),
-			Child: &Child{Parent: "stock", IDField: "id", PathTemplate: "/estoque/{id}/logs-movimentacao"},
+			Child: &Child{Parent: "stock", IDField: "idProduto", PathTemplate: "/estoque/{id}/logs-movimentacao"},
 		},
 		{
 			Name: "payable_receipts", Mode: ModeChild, Stage: 2, Path: "/contas-pagar/{id}/recebimentos", Items: "",

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/su3h7am/olist-mcp/internal/olist"
+	"github.com/su3h7am/olist-mcp/internal/replicaingest"
 	"github.com/su3h7am/olist-mcp/internal/timestamp"
 )
 
@@ -139,6 +140,11 @@ func (engine *Engine) RunEndpoint(ctx context.Context, endpoint Endpoint) error 
 		}
 	}
 	if endpoint.Single {
+		if completed && endpoint.Mode == ModeWindow && endpoint.WindowFrom != "" && watermark != "" {
+			endpoint.Filter = engineCloneFilter(endpoint.Filter)
+			endpoint.Filter.Set(endpoint.WindowFrom, watermark)
+			endpoint.Filter.Set(endpoint.WindowTo, engine.engineClock().In(timestamp.Zone).Format(engineUpdateDayFormat))
+		}
 		err = engine.runSingle(ctx, endpoint)
 	} else if completed && endpoint.Mode == ModeWindow && endpoint.DueFrom != "" && watermark != "" {
 		for _, phase := range []struct{ from, to string }{{endpoint.WindowFrom, endpoint.WindowTo}, {endpoint.DueFrom, endpoint.DueTo}} {
@@ -168,6 +174,27 @@ func (engine *Engine) RunEndpoint(ctx context.Context, endpoint Endpoint) error 
 		watermark = ""
 	}
 	return progressFinishPass(engine.bookkeepingContext(ctx), engine.engineDB, engine.engineAccount, endpoint, watermark)
+}
+
+// RunParentPass returns IDs of successfully written parent items, even if a later request fails.
+func (engine *Engine) RunParentPass(ctx context.Context, endpoint Endpoint, idField string) ([]int64, error) {
+	var ids []int64
+	seen := make(map[int64]bool)
+	write := endpoint.Write
+	endpoint.Write = func(ctx context.Context, db *sql.DB, account string, item json.RawMessage, now time.Time) (replicaingest.Result, error) {
+		result, err := write(ctx, db, account, item, now)
+		if err == nil {
+			if text, ok := engineDetailID(item, idField); ok {
+				if id, err := strconv.ParseInt(text, 10, 64); err == nil && id > 0 && !seen[id] {
+					seen[id] = true
+					ids = append(ids, id)
+				}
+			}
+		}
+		return result, err
+	}
+	err := engine.RunEndpoint(ctx, endpoint)
+	return ids, err
 }
 
 // RunReconciliation performs an unfiltered window read using separate progress.
