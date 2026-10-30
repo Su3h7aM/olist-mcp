@@ -28,18 +28,38 @@
 //	            valor_total_pedido_cents / 100, else valor_text parsed as a
 //	            number when possible, else kept verbatim).
 //
-// Full returns every column of the main table for the resource except
-// account_id, which is request scope and never record data. Column values
-// are returned as stored (money stays integer cents, timestamps stay TEXT);
-// NULL columns are present with a nil value. Child tables are left out:
+// Full rebuilds the Olist detail object that GET returns for the resource
+// (GET /produtos/{id}, GET /contatos/{id}, GET /pedidos/{idPedido}), with
+// the same keys, nesting and value types: money stored as integer cents
+// comes back as JSON numbers in reais, stored 0/1 flags come back as JSON
+// booleans, and stored timestamps come back verbatim. A key is present only
+// when its column or child row is stored; empty arrays and empty objects
+// are omitted because the writer stores nothing for them. Internal columns
+// (account_id, detail_state, is_stub, synced_at, list_seen_at,
+// detail_synced_at, deleted_at) never appear, and money never appears as
+// integer cents. Child tables are rebuilt in stable order (by position, id
+// or recorded date):
 //
-//	products: product_seo_keywords, product_cost_history,
-//	            product_suppliers, product_variations, variation_grades,
-//	            product_kit_items, product_production_items,
-//	            product_production_steps, product_attachments, product_tags.
-//	customers (contacts): contact_persons, contact_type_links.
-//	orders: order_items, order_installments, order_integrated_payments,
-//	            order_markers.
+//	products: precos, estoque, dimensoes (with embalagem), seo (with
+//	            keywords[]), tributacao, fornecedores[], variacoes[] (each
+//	            with precos, estoque and grade[]), kit[], producao (etapas[]
+//	            and produtos[]), anexos[], tags[], custos[].
+//	customers (contacts): endereco, enderecoCobranca, vendedor ({id}),
+//	            contatos[], tipos[] (each with the name stored on the
+//	            contact_types row).
+//	orders: cliente, vendedor, deposito, intermediador, listaPreco and
+//	            naturezaOperacao ({id}); ecommerce and transportador (with
+//	            their stored fields); enderecoEntrega; notaFiscal (with its
+//	            stored fields); pagamento (with parcelas[]); itens[];
+//	            pagamentosIntegrados[]; marcadores[].
+//
+// Fields the writer does not store cannot come back and stay absent: the
+// display names behind bare id references (categoria.nome,
+// categoria.caminhoCompleto, marca.nome, produtoPai details beyond id,
+// kit/producao produto details beyond id, vendedor.nome, ecommerce.nome and
+// canalVenda, transportador/forma/categoria/meio names), the orders
+// list-only valor and dataCriacao columns, and any detail key the payload
+// never carried.
 //
 // Ordering and pagination: rows are ordered by remote id ascending
 // (numeric). Page applies limit and offset and reports HasMore exactly by

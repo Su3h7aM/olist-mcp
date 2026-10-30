@@ -1,7 +1,7 @@
 -- Replica schema (stage 0-N): relational mirror of Olist's read API.
 -- One file, dependency order: every referenced table is created first.
--- Earlier migrations (001_mirror.sql, 002_typed.sql) are neither dropped nor
--- altered here; the accounts table they define is referenced, not recreated.
+-- The replica is its own database, so this file creates the accounts parent
+-- those foreign keys need.
 -- Conventions (see docs/replica-design.md):
 --   * every entity table: PRIMARY KEY (account_id, id), Olist integer id.
 --   * every registry/entity table carries is_stub, synced_at, deleted_at.
@@ -11,6 +11,8 @@
 --     booleans INTEGER CHECK IN (0,1), dates TEXT RFC 3339 with the America/Sao_Paulo offset.
 --   * child tables: PRIMARY KEY (account_id, parent_id, position) or a
 --     natural key, with a composite FK to the parent ON DELETE CASCADE.
+
+CREATE TABLE accounts (id TEXT PRIMARY KEY);
 
 PRAGMA foreign_keys = ON;
 

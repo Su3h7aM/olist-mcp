@@ -21,10 +21,13 @@ func purchaseDB(test *testing.T) *sql.DB {
 	db.SetMaxOpenConns(1)
 	test.Cleanup(func() { db.Close() })
 	ctx := context.Background()
-	if _, err = db.Exec("PRAGMA foreign_keys=ON; CREATE TABLE accounts(id TEXT PRIMARY KEY); INSERT INTO accounts VALUES('a'),('b')"); err != nil {
+	if _, err = db.Exec("PRAGMA foreign_keys=ON"); err != nil {
 		test.Fatal(err)
 	}
 	if err = replica.Apply(ctx, db); err != nil {
+		test.Fatal(err)
+	}
+	if _, err = db.Exec("INSERT INTO accounts(id) VALUES('a'),('b')"); err != nil {
 		test.Fatal(err)
 	}
 	return db

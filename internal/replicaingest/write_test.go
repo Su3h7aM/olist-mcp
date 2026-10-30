@@ -29,9 +29,6 @@ func openTestDB(test *testing.T) *sql.DB {
 	if _, err := db.ExecContext(ctx, "PRAGMA foreign_keys = ON"); err != nil {
 		test.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, "CREATE TABLE accounts (id TEXT PRIMARY KEY)"); err != nil {
-		test.Fatal(err)
-	}
 	if err := replica.Apply(ctx, db); err != nil {
 		test.Fatal(err)
 	}

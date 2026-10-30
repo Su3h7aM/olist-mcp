@@ -14,12 +14,6 @@ import (
 // opens replica.db: one connection (writes serialize and foreign keys stay
 // on), WAL mode, and a 5s busy timeout like the mirror store.
 //
-// The schema references accounts(id) but never creates it: that table comes
-// from the mirror migrations, which live in a separate database file. The
-// replica carries its own minimal accounts stand-in so its composite
-// foreign keys resolve; without it every account-scoped insert fails with
-// "no such table: main.accounts".
-//
 // When no replica table exists the schema is applied; when every table in
 // TableNames exists the database is returned as is; a database with only
 // some of the tables is closed and refused, naming the missing tables, so
@@ -42,9 +36,6 @@ func Open(ctx context.Context, path string) (*sql.DB, error) {
 	}
 	if _, err := db.ExecContext(ctx, "PRAGMA busy_timeout = 5000"); err != nil {
 		return fail(fmt.Errorf("replica: busy timeout: %w", err))
-	}
-	if _, err := db.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS accounts (id TEXT PRIMARY KEY)"); err != nil {
-		return fail(fmt.Errorf("replica: create accounts: %w", err))
 	}
 	names := TableNames()
 	placeholders := make([]string, len(names))

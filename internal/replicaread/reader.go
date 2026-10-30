@@ -202,23 +202,27 @@ func (reader *Reader) fetchRows(ctx context.Context, account string, config reso
 	if err != nil {
 		return nil, fmt.Errorf("replicaread: read columns: %w", err)
 	}
-	var fetched []Row
+	var records []map[string]any
 	for rows.Next() {
 		record, err := scanRecord(rows, columns)
 		if err != nil {
 			return nil, err
 		}
-		row, err := buildRow(config.table, view, record)
-		if err != nil {
-			return nil, err
-		}
-		fetched = append(fetched, row)
+		records = append(records, record)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("replicaread: read %s: %w", config.table, err)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, fmt.Errorf("replicaread: read %s: %w", config.table, err)
+	}
+	fetched := make([]Row, 0, len(records))
+	for _, record := range records {
+		row, err := reader.buildRow(ctx, account, config.table, view, record)
+		if err != nil {
+			return nil, err
+		}
+		fetched = append(fetched, row)
 	}
 	return fetched, nil
 }
@@ -227,7 +231,14 @@ func (reader *Reader) fetchRows(ctx context.Context, account string, config reso
 // join for the orders summary) and ordering for one resource and view.
 func selectFor(config resourceConfig, view string) (string, string, string) {
 	if view == "full" {
-		return "*", "FROM " + config.table + " WHERE account_id = ?", "ORDER BY id"
+		// The full object is rebuilt per record (see full.go); the page
+		// query only lists ids in order.
+		if config.table == "orders" {
+			return "o.id, o.synced_at",
+				"FROM orders AS o WHERE o.account_id = ?",
+				"ORDER BY o.id"
+		}
+		return "id, synced_at", "FROM " + config.table + " WHERE account_id = ?", "ORDER BY id"
 	}
 	switch config.table {
 	case "products":
@@ -276,20 +287,23 @@ func plainValue(value any) any {
 	}
 }
 
-// buildRow assembles a Row from one scanned record.
-func buildRow(table, view string, record map[string]any) (Row, error) {
+// buildRow assembles a Row from one scanned record. The full view rebuilds
+// the Olist detail shape from the relational tables (see full.go); the
+// summary view projects the summary contract.
+func (reader *Reader) buildRow(ctx context.Context, account, table, view string, record map[string]any) (Row, error) {
 	remoteID, ok := remoteText(record["id"])
 	if !ok {
 		return Row{}, fmt.Errorf("replicaread: row without id")
 	}
 	row := Row{RemoteID: remoteID, ObservedAt: observedText(record["synced_at"])}
 	if view == "full" {
-		fields := make(map[string]any, len(record))
-		for column, value := range record {
-			if column == "account_id" {
-				continue
-			}
-			fields[column] = value
+		remoteValue, err := strconv.ParseInt(remoteID, 10, 64)
+		if err != nil {
+			return Row{}, fmt.Errorf("replicaread: row without id")
+		}
+		fields, err := reader.fullFields(ctx, account, table, remoteValue)
+		if err != nil {
+			return Row{}, err
 		}
 		row.Fields = fields
 		return row, nil

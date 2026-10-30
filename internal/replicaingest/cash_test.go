@@ -23,9 +23,6 @@ func cashTestDB(test *testing.T) *sql.DB {
 		}
 	})
 	ctx := context.Background()
-	if _, err = database.ExecContext(ctx, "CREATE TABLE accounts (id TEXT PRIMARY KEY)"); err != nil {
-		test.Fatal(err)
-	}
 	if err = replica.Apply(ctx, database); err != nil {
 		test.Fatal(err)
 	}

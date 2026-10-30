@@ -80,9 +80,6 @@ func newFixture(t *testing.T, handler func(w http.ResponseWriter, r *http.Reques
 	if _, err := database.ExecContext(ctx, "PRAGMA foreign_keys = ON"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := database.ExecContext(ctx, "CREATE TABLE accounts (id TEXT PRIMARY KEY)"); err != nil {
-		t.Fatal(err)
-	}
 	if err := replica.Apply(ctx, database); err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +150,7 @@ func TestRecordMissReadsOlistThenSaves(t *testing.T) {
 	}
 	f.drain(t)
 	saved := f.stored(t, ctx, "orders", "901")
-	if saved.Fields["numero_pedido"] != int64(77) {
+	if saved.Fields["numeroPedido"] != int64(77) {
 		t.Fatalf("saved fields = %#v", saved.Fields)
 	}
 	if demand := f.events.Snapshot("a").Demand; demand.LiveFetches != 1 {
@@ -182,7 +179,7 @@ func TestRecordHitStaysLocalAndRefreshGoesLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	res, err := f.gw.Record(ctx, "a", "pedidos", "901", false)
-	if err != nil || res.Source != mcpserver.SourceMirror || !mustContain(t, res.Payload, `"numero_pedido":70`) {
+	if err != nil || res.Source != mcpserver.SourceMirror || !mustContain(t, res.Payload, `"numeroPedido":70`) {
 		t.Fatalf("%+v %v", res, err)
 	}
 	if f.count("/pedidos/901") != 0 {
@@ -194,7 +191,7 @@ func TestRecordHitStaysLocalAndRefreshGoesLive(t *testing.T) {
 	}
 	f.drain(t)
 	saved := f.stored(t, ctx, "orders", "901")
-	if saved.Fields["numero_pedido"] != int64(77) {
+	if saved.Fields["numeroPedido"] != int64(77) {
 		t.Fatalf("refresh did not update the mirror: %#v", saved.Fields)
 	}
 }
@@ -436,7 +433,7 @@ func TestSearchDetailsReadsThroughToMirror(t *testing.T) {
 		t.Fatalf("%+v", second)
 	}
 	for _, item := range second.Items {
-		if item.Source != mcpserver.SourceMirror || !mustContain(t, item.Payload, "numero_pedido") {
+		if item.Source != mcpserver.SourceMirror || !mustContain(t, item.Payload, "numeroPedido") {
 			t.Fatalf("repeated search went live: %+v", second)
 		}
 	}

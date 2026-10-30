@@ -9,10 +9,8 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// openDB returns a database with the accounts parent table present and the
-// replica schema applied. accounts comes from migrations/001_mirror.sql,
-// which Apply deliberately does not recreate; the test provides a minimal
-// stand-in so composite foreign keys have a real parent to resolve to.
+// openDB returns a database with the replica schema applied, including the
+// accounts parent the schema creates.
 func openDB(t *testing.T, ctx context.Context) *sql.DB {
 	t.Helper()
 	db, err := sql.Open("sqlite", ":memory:")
@@ -21,9 +19,6 @@ func openDB(t *testing.T, ctx context.Context) *sql.DB {
 	}
 	db.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = db.Close() })
-	if _, err := db.ExecContext(ctx, "CREATE TABLE accounts (id TEXT PRIMARY KEY)"); err != nil {
-		t.Fatal(err)
-	}
 	if err := Apply(ctx, db); err != nil {
 		t.Fatal(err)
 	}
@@ -45,9 +40,6 @@ func TestApplyCreatesAllTables(t *testing.T) {
 	}
 	db.SetMaxOpenConns(1)
 	defer db.Close()
-	if _, err := db.ExecContext(ctx, "CREATE TABLE accounts (id TEXT PRIMARY KEY)"); err != nil {
-		t.Fatal(err)
-	}
 	if err := Apply(ctx, db); err != nil {
 		t.Fatal(err)
 	}

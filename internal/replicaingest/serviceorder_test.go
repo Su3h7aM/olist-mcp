@@ -25,7 +25,7 @@ func serviceOrderTestDB(test *testing.T) *sql.DB {
 			test.Error(closeErr)
 		}
 	})
-	for _, query := range []string{"PRAGMA foreign_keys=ON", "CREATE TABLE accounts(id TEXT PRIMARY KEY)"} {
+	for _, query := range []string{"PRAGMA foreign_keys=ON"} {
 		if _, err = database.ExecContext(ctx, query); err != nil {
 			test.Fatal(err)
 		}

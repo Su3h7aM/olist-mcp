@@ -25,6 +25,7 @@ var Schema string
 // database holds exactly these tables after Apply.
 func TableNames() []string {
 	return []string{
+		"accounts",
 		"contact_types",
 		"users",
 		"deposits",

@@ -297,9 +297,6 @@ func openReplicaDB(test *testing.T, ids ...string) *sql.DB {
 	if _, err := database.ExecContext(ctx, "PRAGMA foreign_keys = ON"); err != nil {
 		test.Fatal(err)
 	}
-	if _, err := database.ExecContext(ctx, "CREATE TABLE accounts (id TEXT PRIMARY KEY)"); err != nil {
-		test.Fatal(err)
-	}
 	if err := replica.Apply(ctx, database); err != nil {
 		test.Fatal(err)
 	}

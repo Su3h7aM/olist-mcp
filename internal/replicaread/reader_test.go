@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,9 +28,6 @@ func openReaderDB(test *testing.T) *sql.DB {
 	database.SetMaxOpenConns(1)
 	test.Cleanup(func() { _ = database.Close() })
 	if _, err := database.ExecContext(ctx, "PRAGMA foreign_keys = ON"); err != nil {
-		test.Fatal(err)
-	}
-	if _, err := database.ExecContext(ctx, "CREATE TABLE accounts (id TEXT PRIMARY KEY)"); err != nil {
 		test.Fatal(err)
 	}
 	if err := replica.Apply(ctx, database); err != nil {
@@ -177,11 +175,15 @@ func TestReaderResources(t *testing.T) {
 			if !found {
 				t.Fatalf("%s: full record %s not found", tc.resource, tc.remoteID)
 			}
-			if len(full.Fields) <= len(tc.wantSummary) {
-				t.Fatalf("%s: full keys %d, want more than summary keys %d: %#v", tc.resource, len(full.Fields), len(tc.wantSummary), fieldKeys(full.Fields))
-			}
 			if _, present := full.Fields["account_id"]; present {
 				t.Fatalf("%s: full view leaks account_id", tc.resource)
+			}
+			// The full view rebuilds the Olist detail shape: nested objects
+			// use camelCase keys and money is reais, never cents columns.
+			for key := range full.Fields {
+				if strings.Contains(key, "_") {
+					t.Fatalf("%s: full view leaks storage column %q", tc.resource, key)
+				}
 			}
 		})
 	}
