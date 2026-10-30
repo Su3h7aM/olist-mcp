@@ -129,10 +129,6 @@ func newAppWith(ctx context.Context, cfg *config.Config, tune func(*runtime.Opti
 	if err != nil {
 		return fail(err)
 	}
-	a.local, err = replicaread.New(a.runtime.Replica())
-	if err != nil {
-		return fail(err)
-	}
 	// Agent reads go through the gateway: mirror first, then Olist on the
 	// on-demand budget, saved to the mirror after the answer is sent.
 	readers := map[string]gateway.Reader{}
@@ -147,6 +143,8 @@ func newAppWith(ctx context.Context, cfg *config.Config, tune func(*runtime.Opti
 	if err != nil {
 		return fail(err)
 	}
+
+	a.local = replicaread.New(a.runtime.Replica(), a.gateway)
 
 	// One wake-up channel per account. Buffered by one so a connection that lands
 	// while a cycle is running is remembered, and a burst collapses into one.

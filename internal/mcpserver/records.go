@@ -14,7 +14,7 @@ const defaultPageSize = 50
 type ListInput struct {
 	Account  string `json:"account,omitempty" jsonschema:"Account ID granted to this client; omit it when the token grants exactly one account (see list_accounts)"`
 	Resource string `json:"resource" jsonschema:"One of produtos, contatos or pedidos"`
-	View     string `json:"view,omitempty" jsonschema:"summary for the small field set (default) or full for the whole payload"`
+	Expand   bool   `json:"expand,omitempty" jsonschema:"Resolve foreign-key references to current related records; default false"`
 	Limit    int    `json:"limit,omitempty" jsonschema:"Page size from 1 to 100, default 50"`
 	Offset   int    `json:"offset,omitempty" jsonschema:"Zero-based record offset, default 0"`
 }
@@ -36,7 +36,6 @@ type ListOutput struct {
 	Account    string       `json:"account"`
 	Resource   string       `json:"resource"`
 	Source     string       `json:"source"`
-	View       string       `json:"view"`
 	Coverage   CoverageInfo `json:"coverage"`
 	Note       string       `json:"note,omitempty"`
 	Items      []Item       `json:"items"`
@@ -48,12 +47,12 @@ type ListOutput struct {
 }
 
 // listRecordsDescription says what the tool reads and how to call it.
-const listRecordsDescription = `Read one page from the local replica for a granted account; fast, but may lag Olist and be incomplete until sync completes. Use search_records for live or filtered lookups. resource is one of produtos, contatos, pedidos. view is summary (default) or full. Summary fields: produtos: id, sku, descricao, gtin, situacao, unidade; contatos: id, nome, cpfCnpj, email, telefone, situacao; pedidos: id, numeroPedido, data (detail data, else list dataCriacao), situacao, cliente (id and nome), valorTotalPedido (detail valorTotalPedido, else list valor). Output timestamps are RFC3339 in America/Sao_Paulo time (offset -03:00). account may be omitted when the token grants exactly one account; call list_accounts for your account ids. Example: {"resource": "produtos", "limit": 10}.`
+
+const listRecordsDescription = `Read one page from SQLite for a granted account; results may be incomplete until sync completes. expand=false (default) returns the Olist response shape with foreign keys as IDs only. expand=true resolves foreign-key references into related records, fetching missing references from Olist and saving them first; references Olist cannot return remain IDs and are marked unresolved. Resolved data is the current replica value, not the snapshot when the parent was created. Callers cannot pick fields. Reads use SQLite first and fall back to Olist only for missing records. resource is one of produtos, contatos, pedidos.`
 
 func listRecordsInputSchema() (any, error) {
 	return inputSchema[ListInput](func(s *jsonschema.Schema) {
 		setEnum(s, "resource", publicResources...)
-		setEnum(s, "view", ViewSummary, ViewFull)
 		setBounds(s, "limit", floatPtr(1), floatPtr(100))
 		setBounds(s, "offset", floatPtr(0), nil)
 	})
@@ -80,7 +79,7 @@ func NewWithGateway(reader ReplicaReader, gw Gateway) (*mcp.Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	mcp.AddTool(s, &mcp.Tool{Name: "list_records", Description: listRecordsDescription, Annotations: toolAnnotations(false), InputSchema: schema}, listRecords(reader))
+	mcp.AddTool(s, &mcp.Tool{Name: "list_records", Description: listRecordsDescription, Annotations: toolAnnotations(true), InputSchema: schema}, listRecords(reader))
 	return s, nil
 }
 
@@ -94,10 +93,6 @@ func listRecords(reader ReplicaReader) func(context.Context, *mcp.CallToolReques
 		if _, err := parseResource(in.Resource); err != nil {
 			return nil, out, err
 		}
-		view, err := parseView(in.View)
-		if err != nil {
-			return nil, out, err
-		}
 		limit := in.Limit
 		if limit == 0 {
 			limit = defaultPageSize
@@ -105,17 +100,16 @@ func listRecords(reader ReplicaReader) func(context.Context, *mcp.CallToolReques
 		if limit < 1 || limit > 100 || in.Offset < 0 {
 			return nil, out, errors.New("invalid pagination")
 		}
-		page, err := reader.Page(ctx, account, in.Resource, view, limit, in.Offset)
+		page, err := reader.Page(ctx, account, in.Resource, in.Expand, limit, in.Offset)
 		if err != nil {
 			return nil, out, errors.New("replica query failed")
 		}
 		out.Account = account
 		out.Resource = in.Resource
 		out.Source = string(SourceReplica)
-		out.View = view
 		out.Coverage = coverageInfo(ctx, reader, account, in.Resource)
 		if !out.Coverage.Complete {
-			out.Note = "The replica is still being filled and results may be partial; use search_records for a live lookup."
+			out.Note = "The replica is still being filled and results may be partial."
 		}
 		out.Offset = in.Offset
 		out.Limit = limit

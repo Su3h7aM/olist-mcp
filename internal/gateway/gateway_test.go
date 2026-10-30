@@ -7,7 +7,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -56,7 +55,7 @@ func (f *fixture) count(path string) int32 {
 
 func (f *fixture) stored(t *testing.T, ctx context.Context, resource, remoteID string) replicaread.Row {
 	t.Helper()
-	row, found, err := f.local.Record(ctx, "a", resource, remoteID, "full")
+	row, found, err := f.local.Record(ctx, "a", resource, remoteID, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,10 +83,7 @@ func newFixture(t *testing.T, handler func(w http.ResponseWriter, r *http.Reques
 	if _, err := database.ExecContext(ctx, "INSERT INTO accounts(id) VALUES('a')"); err != nil {
 		t.Fatal(err)
 	}
-	local, err := replicaread.New(database)
-	if err != nil {
-		t.Fatal(err)
-	}
+	local := replicaread.New(database, nil)
 	f := &fixture{database: database, local: local, hits: &sync.Map{}}
 	f.olist = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, _ := f.hits.LoadOrStore(r.URL.Path, &atomic.Int32{})
@@ -239,111 +235,12 @@ func TestRecordRejectsAMismatchedID(t *testing.T) {
 		t.Fatal("accepted a mismatched id")
 	}
 	f.drain(t)
-	if _, found, err := f.local.Record(context.Background(), "a", "pedidos", "1234", "full"); err != nil || found {
+	if _, found, err := f.local.Record(context.Background(), "a", "pedidos", "1234", false); err != nil || found {
 		t.Fatalf("saved a record the agent did not ask for: found=%v err=%v", found, err)
 	}
 }
 
 // "Last sale of the day": newest first, today's date, details fetched and saved.
-func TestSearchLastSaleOfTheDay(t *testing.T) {
-	f := newFixture(t, orderServer)
-	res, err := f.gw.Search(context.Background(), "a", mcpserver.SearchQuery{
-		Resource: "pedidos", Limit: 1, NewestFirst: true, Details: true,
-		Filters: mcpserver.SearchFilters{DateFrom: "2026-10-29"},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(res.Items) != 2 || res.Items[0].ID != "901" || res.Total != 2 || res.Note != "" {
-		t.Fatalf("%+v", res)
-	}
-	f.drain(t)
-	f.stored(t, context.Background(), "pedidos", "901")
-}
-
-func TestSearchSendsOlistsParameters(t *testing.T) {
-	var got url.Values
-	f := newFixture(t, func(w http.ResponseWriter, r *http.Request) {
-		got = r.URL.Query()
-		w.Write([]byte(`{"itens":[],"paginacao":{"limit":5,"offset":10,"total":0}}`))
-	})
-	_, err := f.gw.Search(context.Background(), "a", mcpserver.SearchQuery{
-		Resource: "pedidos", Limit: 5, Offset: 10, NewestFirst: true,
-		Filters: mcpserver.SearchFilters{Number: 77, Name: "Ana", TaxID: "123", Status: "3", DateFrom: "2026-10-01", DateTo: "2026-10-29", UpdatedSince: "2026-10-29 10:00:00"},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := map[string]string{"limit": "5", "offset": "10", "orderBy": "desc", "numero": "77", "nomeCliente": "Ana", "cpfCnpj": "123",
-		"situacao": "3", "dataInicial": "2026-10-01", "dataFinal": "2026-10-29", "dataAtualizacao": "2026-10-29 10:00:00"}
-	for k, v := range want {
-		if got.Get(k) != v {
-			t.Errorf("%s = %q, want %q (all: %v)", k, got.Get(k), v, got)
-		}
-	}
-}
-
-func TestSearchRejectsFiltersTheResourceLacks(t *testing.T) {
-	f := newFixture(t, orderServer)
-	ctx := context.Background()
-	for name, q := range map[string]mcpserver.SearchQuery{
-		"email on pedidos":   {Resource: "pedidos", Limit: 5, Filters: mcpserver.SearchFilters{Email: "x@y"}},
-		"tax id on produtos": {Resource: "produtos", Limit: 5, Filters: mcpserver.SearchFilters{TaxID: "1"}},
-		"dates on contatos":  {Resource: "contatos", Limit: 5, Filters: mcpserver.SearchFilters{DateFrom: "2026-01-01"}},
-		"newest on produtos": {Resource: "produtos", Limit: 5, NewestFirst: true},
-		"limit too big":      {Resource: "pedidos", Limit: mcpserver.MaxSearchLimit + 1},
-		"unknown resource":   {Resource: "notas", Limit: 5},
-		"negative offset":    {Resource: "pedidos", Limit: 5, Offset: -1},
-	} {
-		if _, err := f.gw.Search(ctx, "a", q); err == nil {
-			t.Errorf("%s: accepted", name)
-		}
-	}
-	if n := f.count("/pedidos") + f.count("/produtos") + f.count("/contatos"); n != 0 {
-		t.Fatalf("a rejected search still called Olist %d times", n)
-	}
-}
-
-// Rate limit midway: the matches already read are returned with a note, and are saved.
-func TestSearchRateLimitedMidwayReturnsPartialWithNote(t *testing.T) {
-	f := newFixture(t, func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/pedidos":
-			w.Write([]byte(`{"itens":[{"id":901},{"id":900}],"paginacao":{"limit":10,"offset":0,"total":2}}`))
-		case "/pedidos/901":
-			w.Write([]byte(`{"id":901,"numeroPedido":77,"situacao":1}`))
-		default:
-			w.Header().Set("Retry-After", "6")
-			w.WriteHeader(http.StatusTooManyRequests)
-		}
-	})
-	res, err := f.gw.Search(context.Background(), "a", mcpserver.SearchQuery{Resource: "pedidos", Limit: 10, Details: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(res.Items) != 1 || !containsText(res.Note, "rate limit") || !containsText(res.Note, "6 seconds") {
-		t.Fatalf("%+v", res)
-	}
-	f.drain(t)
-	f.stored(t, context.Background(), "pedidos", "901")
-}
-
-// Without details a search returns Olist's list summaries and saves nothing.
-func TestSearchSummariesAreNotSaved(t *testing.T) {
-	f := newFixture(t, orderServer)
-	res, err := f.gw.Search(context.Background(), "a", mcpserver.SearchQuery{Resource: "pedidos", Limit: 10, Details: false})
-	if err != nil || len(res.Items) != 2 {
-		t.Fatalf("%+v %v", res, err)
-	}
-	if f.count("/pedidos/901") != 0 {
-		t.Fatal("summaries fetched details")
-	}
-	f.drain(t)
-	if _, found, err := f.local.Record(context.Background(), "a", "pedidos", "901", "full"); err != nil || found {
-		t.Fatalf("a list summary was saved as if it were a detail record: found=%v err=%v", found, err)
-	}
-}
-
 func TestInvoiceMissSavesSynchronously(t *testing.T) {
 	f := newFixture(t, func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{"id":77}`)) })
 	result, err := f.gw.Record(context.Background(), "a", "notas", "77")

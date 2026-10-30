@@ -42,10 +42,7 @@ func openReplicaDB(test *testing.T, accounts ...string) *sql.DB {
 // openReplicaReader wraps database in a *replicaread.Reader.
 func openReplicaReader(test *testing.T, database *sql.DB) *replicaread.Reader {
 	test.Helper()
-	reader, err := replicaread.New(database)
-	if err != nil {
-		test.Fatal(err)
-	}
+	reader := replicaread.New(database, nil)
 	return reader
 }
 

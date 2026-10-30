@@ -19,8 +19,8 @@ import (
 // get_record and Coverage serves sync_status and the list_records coverage
 // block.
 type ReplicaReader interface {
-	Page(ctx context.Context, account, resource, view string, limit, offset int) (replicaread.Page, error)
-	Record(ctx context.Context, account, resource, remoteID, view string) (replicaread.Row, bool, error)
+	Page(ctx context.Context, account, resource string, expand bool, limit, offset int) (replicaread.Page, error)
+	Record(ctx context.Context, account, resource, remoteID string, expand bool) (replicaread.Row, bool, error)
 	Coverage(ctx context.Context, account, resource string) (replicaread.Coverage, error)
 }
 
@@ -65,6 +65,7 @@ type getRecordInput struct {
 	Account  string `json:"account,omitempty" jsonschema:"Account ID granted to this client; omit it when the token grants exactly one account (see list_accounts)"`
 	Resource string `json:"resource" jsonschema:"Detail-bearing resource name"`
 	ID       string `json:"id" jsonschema:"Remote record ID (required)"`
+	Expand   bool   `json:"expand,omitempty" jsonschema:"Resolve foreign-key references to current related records; default false"`
 }
 
 type syncStatusInput struct {
@@ -74,50 +75,14 @@ type syncStatusInput struct {
 // listAccountsInput takes no arguments.
 type listAccountsInput struct{}
 
-type searchRecordsInput struct {
-	Account      string `json:"account,omitempty" jsonschema:"Account ID granted to this client; omit it when the token grants exactly one account (see list_accounts)"`
-	Resource     string `json:"resource" jsonschema:"One of produtos, contatos or pedidos"`
-	View         string `json:"view,omitempty" jsonschema:"summary for the small field set (default) or full for the whole payload"`
-	Name         string `json:"name,omitempty" jsonschema:"Name filter"`
-	Code         string `json:"code,omitempty" jsonschema:"SKU or customer code filter"`
-	TaxID        string `json:"tax_id,omitempty" jsonschema:"CPF/CNPJ filter"`
-	Email        string `json:"email,omitempty" jsonschema:"Email filter"`
-	Number       int    `json:"number,omitempty" jsonschema:"Order number filter (pedidos only)"`
-	Status       string `json:"status,omitempty" jsonschema:"Status filter, validated against the resource domain"`
-	DateFrom     string `json:"date_from,omitempty" jsonschema:"Start date YYYY-MM-DD in America/Sao_Paulo (pedidos only)"`
-	DateTo       string `json:"date_to,omitempty" jsonschema:"End date YYYY-MM-DD in America/Sao_Paulo (pedidos only)"`
-	UpdatedSince string `json:"updated_since,omitempty" jsonschema:"Updated since, format YYYY-MM-DD HH:MM:SS in America/Sao_Paulo"`
-	NewestFirst  bool   `json:"newest_first,omitempty" jsonschema:"Order newest first"`
-	Limit        int    `json:"limit,omitempty" jsonschema:"Page size from 1 to 25, default 10"`
-	Offset       int    `json:"offset,omitempty" jsonschema:"Zero-based result offset, default 0"`
-	Details      *bool  `json:"details,omitempty" jsonschema:"Fetch each match in full (default true)"`
-}
-
-type searchRecordsOutput struct {
-	Account    string `json:"account"`
-	Resource   string `json:"resource"`
-	Source     string `json:"source"`
-	View       string `json:"view"`
-	Total      int    `json:"total"`
-	Offset     int    `json:"offset"`
-	Limit      int    `json:"limit"`
-	HasMore    bool   `json:"has_more"`
-	NextOffset *int   `json:"next_offset,omitempty"`
-	Items      []Item `json:"items"`
-	Note       string `json:"note,omitempty"`
-}
-
 // getRecordDescription says what the tool reads and how to call it.
-var getRecordDescription = `Fetch one record by id for a granted account. On a replica miss, fetch and save from Olist. Supported resources: ` + strings.Join(DetailResourceNames(), ", ") + `. id is required; account must be granted.`
+var getRecordDescription = `Read one record from SQLite for a granted account, falling back to Olist and saving on a miss. expand=false (default) returns the Olist response shape with foreign keys as IDs only. expand=true resolves foreign-key references into related records, fetching missing references from Olist and saving them first; references Olist cannot return remain IDs and are marked unresolved. Resolved data is the current replica value, not the snapshot when the parent was created. Callers cannot pick fields. Supported resources: ` + strings.Join(DetailResourceNames(), ", ") + `. id is required; account must be granted.`
 
 // syncStatusDescription documents the status enum.
 const syncStatusDescription = `Report replica sync status for every resource of a granted account. Reads the local replica only. status per resource is one of pending, running, paused, done, error; last_success_at is RFC3339 in America/Sao_Paulo time (offset -03:00). account may be omitted when the token grants exactly one account; call list_accounts for your account ids. Example: {"account": "loja-a"}.`
 
 // listAccountsDescription documents the no-input read tool.
 const listAccountsDescription = `List the accounts this token may read (id and display_name). Reads local configuration only, no inputs. When the token grants exactly one account, the other tools default to it and account may be omitted; otherwise account is required. Example: {}.`
-
-// searchRecordsDescription tells an agent when to use the live search.
-const searchRecordsDescription = `Live query against Olist for a granted account; use for the latest/newest records, for lookups by name/tax id/email/order number/date, or when list_records says the replica is incomplete. Reads Olist live, never the replica: each call spends API quota, so keep limit small, and a call may answer rate-limited (wait the reported delay before retrying). resource is one of produtos, contatos, pedidos. view is summary (default) or full. Summary fields: produtos: id, sku, descricao, gtin, situacao, unidade; contatos: id, nome, cpfCnpj, email, telefone, situacao; pedidos: id, numeroPedido, data (detail data, else list dataCriacao), situacao, cliente (id and nome), valorTotalPedido (detail valorTotalPedido, else list valor). Filters supported per resource: produtos: name, code (SKU), status, updated_since; contatos: name, code, tax_id (CPF/CNPJ), email, status, updated_since; pedidos: number, name (customer), code (customer code), tax_id, status, date_from, date_to, updated_since. Status values: produtos status is A (active), I (inactive), E (deleted); contatos status is situacao B (active), A (active with system access), I (inactive), E (deleted) or statusCrm L (lead), P (prospect), C (client), I (inactive); pedidos status is Olist's numeric situation: 0 Aberta, 1 Faturada, 2 Cancelada, 3 Aprovada, 4 Preparando Envio, 5 Enviada, 6 Entregue, 7 Pronto Envio, 8 Dados Incompletos, 9 Nao Entregue, 10 Em Devolucao. newest_first is supported for contatos and pedidos but NOT produtos (the gateway returns an error for produtos). date_from/date_to filter by order creation date. Date inputs are YYYY-MM-DD days in America/Sao_Paulo and updated_since is YYYY-MM-DD HH:MM:SS in America/Sao_Paulo; output timestamps are RFC3339 in America/Sao_Paulo time (offset -03:00). account may be omitted when the token grants exactly one account; call list_accounts for your account ids. Example: {"resource": "pedidos", "status": "1", "limit": 10}.`
 
 // publicResourcesOrder is the fixed replicated set, always reported in this order.
 var publicResourcesOrder = []string{ResourceProdutos, ResourceContatos, ResourcePedidos}
@@ -134,16 +99,6 @@ func syncStatusInputSchema() (any, error) {
 
 func listAccountsInputSchema() (any, error) {
 	return inputSchema[listAccountsInput](nil)
-}
-
-func searchRecordsInputSchema() (any, error) {
-	return inputSchema[searchRecordsInput](func(s *jsonschema.Schema) {
-		setEnum(s, "resource", publicResources...)
-		setEnum(s, "view", ViewSummary, ViewFull)
-		setEnum(s, "status", searchStatusValues...)
-		setBounds(s, "limit", floatPtr(1), floatPtr(MaxSearchLimit))
-		setBounds(s, "offset", floatPtr(0), nil)
-	})
 }
 
 // addAccountTools registers the per-account read tools. Authorization for every
@@ -175,13 +130,7 @@ func addAccountToolsWithGateway(s *mcp.Server, reader ReplicaReader, gw Gateway)
 	mcp.AddTool(s, &mcp.Tool{Name: "get_record", Description: getRecordDescription, Annotations: toolAnnotations(gw != nil), InputSchema: getSchema}, getRecordWithGateway(reader, gw))
 	mcp.AddTool(s, &mcp.Tool{Name: "sync_status", Description: syncStatusDescription, Annotations: toolAnnotations(false), InputSchema: syncSchema}, syncStatus(reader))
 	mcp.AddTool(s, &mcp.Tool{Name: "list_accounts", Description: listAccountsDescription, Annotations: toolAnnotations(false), InputSchema: accountsSchema}, listAccounts())
-	if gw != nil {
-		searchSchema, err := searchRecordsInputSchema()
-		if err != nil {
-			return err
-		}
-		mcp.AddTool(s, &mcp.Tool{Name: "search_records", Description: searchRecordsDescription, Annotations: toolAnnotations(true), InputSchema: searchSchema}, searchRecords(gw))
-	}
+
 	return nil
 }
 
@@ -247,118 +196,36 @@ func getRecordWithGateway(reader ReplicaReader, gw Gateway) func(context.Context
 		if !ok {
 			return nil, out, resourceError(in.Resource)
 		}
-		stored := strings.TrimPrefix(endpoint.Path, "/")
-		if gw != nil {
-			res, err := gw.Record(ctx, account, stored, in.ID)
+		_ = endpoint
+		row, found, err := reader.Record(ctx, account, in.Resource, in.ID, in.Expand)
+		if err != nil {
+			return nil, out, errors.New("replica query failed")
+		}
+		if !found {
+			if gw == nil {
+				return nil, out, errors.New("record not found")
+			}
+			res, err := gw.Record(ctx, account, in.Resource, in.ID)
 			if err != nil {
 				return nil, out, gatewayMessage(err)
 			}
 			payload, err := decodePayload(res.Payload)
 			if err != nil {
-				return nil, RecordOutput{}, err
+				return nil, out, err
+			}
+			if res.Source == SourceReplica || (res.ReplicaSaved != nil && *res.ReplicaSaved) {
+				row, found, err = reader.Record(ctx, account, in.Resource, in.ID, in.Expand)
+				if err != nil {
+					return nil, out, errors.New("replica query failed")
+				}
+				if found {
+					payload = row.Fields
+				}
 			}
 			out = RecordOutput{Account: account, Resource: in.Resource, ID: res.ID, Payload: payload, ObservedAt: timestamp.Format(res.ObservedAt), Source: string(res.Source), ReplicaSaved: res.ReplicaSaved, ReplicaSaveError: res.ReplicaSaveError}
 			return nil, out, nil
 		}
-		row, found, err := reader.Record(ctx, account, in.Resource, in.ID, ViewFull)
-		if err != nil {
-			return nil, out, errors.New("replica query failed")
-		}
-		if !found {
-			return nil, out, errors.New("record not found")
-		}
 		out = RecordOutput{Account: account, Resource: in.Resource, ID: row.RemoteID, Payload: row.Fields, ObservedAt: formatObservedString(row.ObservedAt), Source: string(SourceReplica)}
-		return nil, out, nil
-	}
-}
-
-func searchRecords(gw Gateway) func(context.Context, *mcp.CallToolRequest, searchRecordsInput) (*mcp.CallToolResult, searchRecordsOutput, error) {
-	return func(ctx context.Context, req *mcp.CallToolRequest, in searchRecordsInput) (*mcp.CallToolResult, searchRecordsOutput, error) {
-		out := searchRecordsOutput{}
-		account, err := resolveAccount(req, in.Account)
-		if err != nil {
-			return nil, out, err
-		}
-		stored, err := parseResource(in.Resource)
-		if err != nil {
-			return nil, out, err
-		}
-		view, err := parseView(in.View)
-		if err != nil {
-			return nil, out, err
-		}
-		if err := validateStatus(in.Resource, in.Status); err != nil {
-			return nil, out, err
-		}
-		limit := in.Limit
-		if limit == 0 {
-			limit = 10
-		}
-		if limit < 1 || limit > MaxSearchLimit {
-			return nil, out, errors.New("invalid pagination")
-		}
-		if in.Offset < 0 {
-			return nil, out, errors.New("invalid pagination")
-		}
-		if in.DateFrom != "" {
-			if _, err := time.Parse("2006-01-02", in.DateFrom); err != nil {
-				return nil, out, errors.New("invalid date_from: use YYYY-MM-DD")
-			}
-		}
-		if in.DateTo != "" {
-			if _, err := time.Parse("2006-01-02", in.DateTo); err != nil {
-				return nil, out, errors.New("invalid date_to: use YYYY-MM-DD")
-			}
-		}
-		if in.UpdatedSince != "" {
-			if _, err := time.Parse("2006-01-02 15:04:05", in.UpdatedSince); err != nil {
-				return nil, out, errors.New("invalid updated_since: use YYYY-MM-DD HH:MM:SS")
-			}
-		}
-		details := true
-		if in.Details != nil {
-			details = *in.Details
-		}
-		q := SearchQuery{
-			Resource: stored,
-			Filters: SearchFilters{
-				Name: in.Name, Code: in.Code, TaxID: in.TaxID, Email: in.Email,
-				Number: in.Number, Status: in.Status, DateFrom: in.DateFrom,
-				DateTo: in.DateTo, UpdatedSince: in.UpdatedSince,
-			},
-			Limit: limit, Offset: in.Offset, NewestFirst: in.NewestFirst, Details: details,
-		}
-		res, err := gw.Search(ctx, account, q)
-		if err != nil {
-			return nil, out, gatewayMessage(err)
-		}
-		items := make([]Item, 0, len(res.Items))
-		for _, r := range res.Items {
-			payload, err := decodePayload(r.Payload)
-			if err != nil {
-				return nil, searchRecordsOutput{}, err
-			}
-			if view == ViewSummary {
-				payload = summarizeView(stored, payload)
-			}
-			items = append(items, Item{ID: r.ID, Payload: payload, ObservedAt: timestamp.Format(r.ObservedAt)})
-		}
-		out = searchRecordsOutput{
-			Account: account, Resource: in.Resource, Source: string(SourceOlist),
-			View: view, Total: res.Total, Offset: res.Offset, Limit: limit,
-			Items: items, Note: res.Note,
-		}
-		// Why: a short page needs an explanation, e.g. the rate limit
-		// stopped the search, so the agent does not mistake it for all there is.
-		if res.Total > 0 {
-			out.HasMore = res.Offset+len(items) < res.Total
-		} else {
-			out.HasMore = len(items) == limit && len(items) > 0
-		}
-		if out.HasMore {
-			next := res.Offset + len(items)
-			out.NextOffset = &next
-		}
 		return nil, out, nil
 	}
 }

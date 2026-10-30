@@ -6,13 +6,13 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/su3h7am/olist-mcp/internal/replicaread"
 )
 
 type fakeGateway struct {
@@ -20,10 +20,6 @@ type fakeGateway struct {
 	recordErr   error
 	gotAccount  string
 	gotResource string
-	searchRes   SearchResult
-	searchErr   error
-	gotQuery    SearchQuery
-	gotSearchAc string
 	searchCalls int
 	recordCalls int
 }
@@ -38,18 +34,39 @@ func (f *fakeGateway) Record(_ context.Context, account, resource, id string) (R
 	return f.recordRes, nil
 }
 
-func (f *fakeGateway) Search(_ context.Context, account string, q SearchQuery) (SearchResult, error) {
-	f.searchCalls++
-	f.gotSearchAc = account
-	f.gotQuery = q
-	if f.searchErr != nil {
-		return SearchResult{}, f.searchErr
-	}
-	return f.searchRes, nil
-}
-
 func gwRecordResult() RecordResult {
 	return RecordResult{ID: "9", Payload: json.RawMessage(`{"id":9}`), ObservedAt: time.Date(2026, 10, 2, 3, 4, 5, 0, time.UTC), Source: SourceOlist}
+}
+
+type expansionReader struct {
+	ReplicaReader
+	pageExpand, recordExpand bool
+}
+
+func (r *expansionReader) Page(ctx context.Context, account, resource string, expand bool, limit, offset int) (replicaread.Page, error) {
+	r.pageExpand = expand
+	return r.ReplicaReader.Page(ctx, account, resource, expand, limit, offset)
+}
+
+func (r *expansionReader) Record(ctx context.Context, account, resource, id string, expand bool) (replicaread.Row, bool, error) {
+	r.recordExpand = expand
+	return r.ReplicaReader.Record(ctx, account, resource, id, expand)
+}
+
+func TestReadToolsPassExpandAndUseReplicaFirst(t *testing.T) {
+	db := openReplicaDB(t, "a")
+	seedReplicaCatalog(t, db, "a")
+	r := &expansionReader{ReplicaReader: openReplicaReader(t, db)}
+	req := requestWithAccounts([]string{"a"})
+	ctx := context.Background()
+	if _, _, err := listRecords(r)(ctx, req, ListInput{Resource: "produtos", Expand: true}); err != nil || !r.pageExpand {
+		t.Fatalf("list expand: %v, %v", r.pageExpand, err)
+	}
+	gw := &fakeGateway{recordRes: gwRecordResult()}
+	_, out, err := getRecordWithGateway(r, gw)(ctx, req, getRecordInput{Resource: "produtos", ID: "100", Expand: true})
+	if err != nil || !r.recordExpand || gw.recordCalls != 0 || out.Source != "replica" {
+		t.Fatalf("record expand=%v calls=%d output=%+v err=%v", r.recordExpand, gw.recordCalls, out, err)
+	}
 }
 
 func TestGetRecordGatewaySources(t *testing.T) {
@@ -99,24 +116,24 @@ func TestGetRecordGatewayErrors(t *testing.T) {
 	}
 	for _, tc := range cases {
 		gw := &fakeGateway{recordErr: tc.err}
-		_, _, err := getRecordWithGateway(reader, gw)(ctx, req, getRecordInput{Account: "a", Resource: "produtos", ID: "100"})
+		_, _, err := getRecordWithGateway(reader, gw)(ctx, req, getRecordInput{Account: "a", Resource: "produtos", ID: "999"})
 		if err == nil || err.Error() != tc.want {
 			t.Fatalf("%s: got %v want %q", tc.name, err, tc.want)
 		}
 	}
 	// Unknown error text must not leak.
 	gw := &fakeGateway{recordErr: errors.New("super secret internals")}
-	_, _, err := getRecordWithGateway(reader, gw)(ctx, req, getRecordInput{Account: "a", Resource: "produtos", ID: "100"})
+	_, _, err := getRecordWithGateway(reader, gw)(ctx, req, getRecordInput{Account: "a", Resource: "produtos", ID: "999"})
 	if err == nil || strings.Contains(err.Error(), "super secret") {
 		t.Fatalf("leaked internals: %v", err)
 	}
 	// Grant and validation run before any Gateway call.
 	gw = &fakeGateway{recordRes: gwRecordResult()}
 	bad := requestWithAccounts([]string{"a"})
-	if _, _, err := getRecordWithGateway(reader, gw)(ctx, bad, getRecordInput{Account: "b", Resource: "produtos", ID: "100"}); err == nil || err.Error() != "account access denied" {
+	if _, _, err := getRecordWithGateway(reader, gw)(ctx, bad, getRecordInput{Account: "b", Resource: "produtos", ID: "999"}); err == nil || err.Error() != "account access denied" {
 		t.Fatalf("grant: %v", err)
 	}
-	if _, _, err := getRecordWithGateway(reader, gw)(ctx, bad, getRecordInput{Account: "a", Resource: "nope", ID: "100"}); err == nil {
+	if _, _, err := getRecordWithGateway(reader, gw)(ctx, bad, getRecordInput{Account: "a", Resource: "nope", ID: "999"}); err == nil {
 		t.Fatal("expected resource error")
 	}
 	if _, _, err := getRecordWithGateway(reader, gw)(ctx, bad, getRecordInput{Account: "a", Resource: "produtos", ID: ""}); err == nil || err.Error() != "id is required" {
@@ -124,76 +141,6 @@ func TestGetRecordGatewayErrors(t *testing.T) {
 	}
 	if gw.recordCalls != 0 {
 		t.Fatalf("gateway called %d times before validation", gw.recordCalls)
-	}
-}
-
-func searchHandler(gw Gateway) func(context.Context, *mcp.CallToolRequest, searchRecordsInput) (*mcp.CallToolResult, searchRecordsOutput, error) {
-	return searchRecords(gw)
-}
-
-func TestSearchRecordsValidation(t *testing.T) {
-	ctx := context.Background()
-	gw := &fakeGateway{searchRes: SearchResult{Items: nil, Total: 0}}
-	h := searchHandler(gw)
-	req := requestWithAccounts([]string{"a"})
-	// Grant denied for account b.
-	if _, _, err := h(ctx, req, searchRecordsInput{Account: "b", Resource: "produtos"}); err == nil || err.Error() != "account access denied" {
-		t.Fatalf("grant: %v", err)
-	}
-	for _, tc := range []struct {
-		name string
-		in   searchRecordsInput
-	}{
-		{"bad resource", searchRecordsInput{Account: "a", Resource: "notas"}},
-		{"old name rejected", searchRecordsInput{Account: "a", Resource: "products"}},
-		{"limit too big", searchRecordsInput{Account: "a", Resource: "produtos", Limit: MaxSearchLimit + 1}},
-		{"negative limit", searchRecordsInput{Account: "a", Resource: "produtos", Limit: -1}},
-		{"negative offset", searchRecordsInput{Account: "a", Resource: "produtos", Offset: -1}},
-		{"bad status for resource", searchRecordsInput{Account: "a", Resource: "produtos", Status: "B"}},
-		{"bad date_from", searchRecordsInput{Account: "a", Resource: "pedidos", DateFrom: "2026/01/02"}},
-		{"bad date_to", searchRecordsInput{Account: "a", Resource: "pedidos", DateTo: "Jan 2"}},
-		{"bad updated_since", searchRecordsInput{Account: "a", Resource: "produtos", UpdatedSince: "2026-01-02"}},
-		{"bad view", searchRecordsInput{Account: "a", Resource: "produtos", View: "tiny"}},
-	} {
-		if _, _, err := h(ctx, req, tc.in); err == nil {
-			t.Fatalf("%s accepted", tc.name)
-		}
-	}
-}
-
-func TestSearchRecordsDefaultsAndPassthrough(t *testing.T) {
-	ctx := context.Background()
-	gw := &fakeGateway{searchRes: SearchResult{Items: []RecordResult{{ID: "1", Payload: json.RawMessage(`{"id":1}`), ObservedAt: time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC), Source: SourceOlist}}, Total: 1}}
-	h := searchHandler(gw)
-	req := requestWithAccounts([]string{"a"})
-	_, out, err := h(ctx, req, searchRecordsInput{Account: "a", Resource: "produtos"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Why defaults matter: omitting limit/details must still bound the live query.
-	if gw.gotQuery.Limit != 10 || !gw.gotQuery.Details {
-		t.Fatalf("defaults: %+v", gw.gotQuery)
-	}
-	if gw.gotQuery.Resource != "produtos" {
-		t.Fatalf("resource not mapped: %+v", gw.gotQuery)
-	}
-	if out.Source != "olist" || out.Resource != "produtos" || out.View != "summary" || out.Total != 1 || out.Offset != 0 || out.Limit != 10 || len(out.Items) != 1 || out.Items[0].ID != "1" {
-		t.Fatalf("output: %+v", out)
-	}
-	if out.HasMore || out.NextOffset != nil {
-		t.Fatalf("last page must not page on: %+v", out)
-	}
-	// Filters and newest_first pass through.
-	f := false
-	gw2 := &fakeGateway{searchRes: SearchResult{}}
-	h2 := searchHandler(gw2)
-	in := searchRecordsInput{Account: "a", Resource: "pedidos", Name: "ada", Code: "C1", TaxID: "123", Email: "a@b.c", Number: 7, Status: "1", DateFrom: "2026-01-01", DateTo: "2026-02-01", UpdatedSince: "2026-01-01 10:00:00", NewestFirst: true, Limit: 5, Offset: 2, Details: &f}
-	if _, _, err := h2(ctx, req, in); err != nil {
-		t.Fatal(err)
-	}
-	q := gw2.gotQuery
-	if q.Resource != "pedidos" || q.Filters.Name != "ada" || q.Filters.Code != "C1" || q.Filters.TaxID != "123" || q.Filters.Email != "a@b.c" || q.Filters.Number != 7 || q.Filters.Status != "1" || q.Filters.DateFrom != "2026-01-01" || q.Filters.DateTo != "2026-02-01" || q.Filters.UpdatedSince != "2026-01-01 10:00:00" || !q.NewestFirst || q.Limit != 5 || q.Offset != 2 || q.Details {
-		t.Fatalf("passthrough: %+v", q)
 	}
 }
 
@@ -240,99 +187,6 @@ func seededGatewayReader(t *testing.T) ReplicaReader {
 	database := openReplicaDB(t, "a")
 	seedReplicaCatalog(t, database, "a")
 	return openReplicaReader(t, database)
-}
-
-func TestSearchToolAbsentWithoutGateway(t *testing.T) {
-	reader := seededGatewayReader(t)
-	if slices.Contains(toolNames(t, reader, nil), "search_records") {
-		t.Fatal("search_records present without a Gateway")
-	}
-	if !slices.Contains(toolNames(t, reader, &fakeGateway{}), "search_records") {
-		t.Fatal("search_records missing with a Gateway")
-	}
-}
-
-func TestSearchRecordsErrorMapping(t *testing.T) {
-	ctx := context.Background()
-	req := requestWithAccounts([]string{"a"})
-	gw := &fakeGateway{searchErr: ErrNotConnected}
-	if _, _, err := searchHandler(gw)(ctx, req, searchRecordsInput{Account: "a", Resource: "produtos"}); err == nil || err.Error() != ErrNotConnected.Error() {
-		t.Fatalf("not connected: %v", err)
-	}
-	gw2 := &fakeGateway{searchErr: errors.New("secret backend")}
-	if _, _, err := searchHandler(gw2)(ctx, req, searchRecordsInput{Account: "a", Resource: "produtos"}); err == nil || err.Error() != "could not read the record" || strings.Contains(err.Error(), "secret") {
-		t.Fatalf("unknown: %v", err)
-	}
-}
-
-func TestSearchRecordsNotePassthrough(t *testing.T) {
-	ctx := context.Background()
-	req := requestWithAccounts([]string{"a"})
-	// Empty note stays empty.
-	gw := &fakeGateway{searchRes: SearchResult{Total: 0}}
-	_, out, err := searchHandler(gw)(ctx, req, searchRecordsInput{Account: "a", Resource: "produtos"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if out.Note != "" {
-		t.Fatalf("note: %q", out.Note)
-	}
-	// A short-page explanation reaches the agent.
-	gw2 := &fakeGateway{searchRes: SearchResult{Total: 5, Note: "rate limit stopped the search after 2 matches"}}
-	_, out2, err := searchHandler(gw2)(ctx, req, searchRecordsInput{Account: "a", Resource: "pedidos"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if out2.Note != "rate limit stopped the search after 2 matches" {
-		t.Fatalf("note: %q", out2.Note)
-	}
-}
-
-func TestSearchRecordsHasMoreAndView(t *testing.T) {
-	ctx := context.Background()
-	req := requestWithAccounts([]string{"a"})
-	mkItem := func(id string) RecordResult {
-		return RecordResult{ID: id, Payload: json.RawMessage(`{"id":` + id + `,"sku":"S","descricao":"D","situacao":"A"}`), ObservedAt: time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC), Source: SourceOlist}
-	}
-	// A full page of a larger set pages on.
-	gw := &fakeGateway{searchRes: SearchResult{Items: []RecordResult{mkItem("1"), mkItem("2")}, Total: 5, Offset: 0}}
-	_, out, err := searchHandler(gw)(ctx, req, searchRecordsInput{Account: "a", Resource: "produtos", Limit: 2})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !out.HasMore || out.NextOffset == nil || *out.NextOffset != 2 {
-		t.Fatalf("has_more: %+v", out)
-	}
-	// Summary view projects the small field set.
-	m, ok := out.Items[0].Payload.(map[string]any)
-	if !ok {
-		t.Fatalf("payload type %T", out.Items[0].Payload)
-	}
-	for _, k := range []string{"id", "sku", "descricao", "situacao"} {
-		if _, present := m[k]; !present {
-			t.Fatalf("summary misses %q: %v", k, m)
-		}
-	}
-	// Full view keeps the whole payload.
-	gw2 := &fakeGateway{searchRes: SearchResult{Items: []RecordResult{mkItem("1")}, Total: 1, Offset: 0}}
-	_, full, err := searchHandler(gw2)(ctx, req, searchRecordsInput{Account: "a", Resource: "produtos", View: "full"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if full.View != "full" {
-		t.Fatalf("view: %+v", full)
-	}
-	if full.HasMore || full.NextOffset != nil {
-		t.Fatalf("single match must not page on: %+v", full)
-	}
-}
-
-func TestSearchDescriptionDocumentsStatuses(t *testing.T) {
-	for _, want := range []string{"10 Em Devolucao", "A (active)", "NOT produtos", "order creation date"} {
-		if !strings.Contains(searchRecordsDescription, want) {
-			t.Fatalf("description missing %q", want)
-		}
-	}
 }
 
 func TestListRecordsCoverageFields(t *testing.T) {
@@ -430,7 +284,7 @@ func TestListRecordsCoverageEndToEnd(t *testing.T) {
 		t.Fatalf("running: %v", cov)
 	}
 	note, _ := got["note"].(string)
-	if !strings.Contains(note, "search_records") {
+	if !strings.Contains(note, "partial") {
 		t.Fatalf("running note: %q", note)
 	}
 	got = callList(t, newSeeded(t))
@@ -438,7 +292,7 @@ func TestListRecordsCoverageEndToEnd(t *testing.T) {
 	if cov["status"] != "pending" || cov["complete"] != false {
 		t.Fatalf("pending: %v", cov)
 	}
-	if note, _ := got["note"].(string); !strings.Contains(note, "search_records") {
+	if note, _ := got["note"].(string); !strings.Contains(note, "partial") {
 		t.Fatalf("pending note: %q", note)
 	}
 }
@@ -497,8 +351,8 @@ func TestToolSurfaceNamesAndAnnotations(t *testing.T) {
 		if tool.Annotations == nil || !tool.Annotations.ReadOnlyHint || !tool.Annotations.IdempotentHint {
 			t.Fatalf("%s annotations: %+v", tool.Name, tool.Annotations)
 		}
-		if tool.Annotations.OpenWorldHint == nil || *tool.Annotations.OpenWorldHint {
-			t.Fatalf("%s must not be open-world: %+v", tool.Name, tool.Annotations)
+		if tool.Annotations.OpenWorldHint == nil || *tool.Annotations.OpenWorldHint != (tool.Name == "list_records") {
+			t.Fatalf("%s open-world hint: %+v", tool.Name, tool.Annotations)
 		}
 	}
 	liveTools := listServerTools(t, seededGatewayReader(t), &fakeGateway{})
@@ -506,7 +360,10 @@ func TestToolSurfaceNamesAndAnnotations(t *testing.T) {
 	for _, tool := range liveTools {
 		byName[tool.Name] = tool
 	}
-	for _, want := range []string{"search_records", "get_record"} {
+	if _, ok := byName["search_records"]; ok {
+		t.Fatal("search_records present with a Gateway")
+	}
+	for _, want := range []string{"get_record"} {
 		tool, ok := byName[want]
 		if !ok {
 			t.Fatalf("live tools miss %q", want)

@@ -51,13 +51,6 @@ func DetailResource(resource string) (string, replicasync.Endpoint, bool) {
 	return "", replicasync.Endpoint{}, false
 }
 
-// ViewSummary returns the small per-resource field set; ViewFull returns the
-// whole stored payload.
-const (
-	ViewSummary = "summary"
-	ViewFull    = "full"
-)
-
 var publicResources = []string{ResourceProdutos, ResourceContatos, ResourcePedidos}
 
 // resourceError reports an unsupported public resource name without leaking
@@ -71,55 +64,6 @@ func parseResource(public string) (string, error) {
 		return public, nil
 	}
 	return "", resourceError(public)
-}
-
-// parseView resolves the view parameter, defaulting an omission to summary.
-func parseView(view string) (string, error) {
-	if view == "" {
-		return ViewSummary, nil
-	}
-	if view != ViewSummary && view != ViewFull {
-		return "", errors.New("unsupported view " + strconv.Quote(view) + ": use summary or full")
-	}
-	return view, nil
-}
-
-// Status domains from the Olist API schema (/tmp/swagger.json). Products use
-// situacao A/I/E; contatos use situacao B/A/I/E or statusCrm L/P/C/I;
-// pedidos use the numeric situation codes 0 to 10.
-var (
-	productStatuses  = []string{"A", "I", "E"}
-	customerStatuses = []string{"A", "B", "C", "E", "I", "L", "P"}
-)
-
-// searchStatusValues is the union of every per-resource status domain, so the
-// schema enum can reject anything else while the handler refines per resource.
-var searchStatusValues = []string{"A", "B", "C", "E", "I", "L", "P", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"}
-
-// validateStatus checks a status filter against the resource's own domain.
-func validateStatus(public, status string) error {
-	if status == "" {
-		return nil
-	}
-	switch public {
-	case ResourceProdutos:
-		if slices.Contains(productStatuses, status) {
-			return nil
-		}
-		return errors.New("invalid status for produtos: use one of A (active), I (inactive), E (deleted)")
-	case ResourceContatos:
-		if slices.Contains(customerStatuses, status) {
-			return nil
-		}
-		return errors.New("invalid status for contatos: use situacao B (active), A (active with system access), I (inactive), E (deleted) or statusCrm L (lead), P (prospect), C (client), I (inactive)")
-	case ResourcePedidos:
-		if n, err := strconv.Atoi(status); err == nil && n >= 0 && n <= 10 {
-			return nil
-		}
-		return errors.New("invalid status for pedidos: use a situation code from 0 (Aberta) to 10 (Em Devolucao)")
-	default:
-		return resourceError(public)
-	}
 }
 
 // grantAccounts returns the account IDs the verified token grants.
@@ -152,54 +96,6 @@ func resolveAccount(req *mcp.CallToolRequest, account string) (string, error) {
 		return grant[0], nil
 	}
 	return "", errors.New("account is required when the token grants more than one account; call list_accounts to choose one")
-}
-
-// summarizeView projects a decoded stored payload onto the small explicit
-// per-resource summary field set. Full payloads pass through untouched.
-// Products: id, sku, descricao, gtin, situacao, unidade. Customers: id, nome,
-// cpfCnpj, email, telefone, situacao. Orders: id, numeroPedido, data (detail
-// field data, else list field dataCriacao), situacao, cliente (id and nome),
-// valorTotalPedido (detail field valorTotalPedido, else list field valor).
-// A key is present only when its value is.
-func summarizeView(stored string, payload any) any {
-	m, ok := payload.(map[string]any)
-	if !ok {
-		return payload
-	}
-	switch stored {
-	case "produtos":
-		return pickKeys(m, "id", "sku", "descricao", "gtin", "situacao", "unidade")
-	case "contatos":
-		return pickKeys(m, "id", "nome", "cpfCnpj", "email", "telefone", "situacao")
-	case "pedidos":
-		out := pickKeys(m, "id", "numeroPedido", "situacao")
-		if v, ok := m["data"]; ok && v != nil {
-			out["data"] = v
-		} else if v, ok := m["dataCriacao"]; ok && v != nil {
-			out["data"] = v
-		}
-		if cliente, ok := m["cliente"].(map[string]any); ok && cliente != nil {
-			out["cliente"] = pickKeys(cliente, "id", "nome")
-		}
-		if v, ok := m["valorTotalPedido"]; ok && v != nil {
-			out["valorTotalPedido"] = v
-		} else if v, ok := m["valor"]; ok && v != nil {
-			out["valorTotalPedido"] = v
-		}
-		return out
-	default:
-		return payload
-	}
-}
-
-func pickKeys(m map[string]any, keys ...string) map[string]any {
-	out := make(map[string]any, len(keys))
-	for _, k := range keys {
-		if v, ok := m[k]; ok && v != nil {
-			out[k] = v
-		}
-	}
-	return out
 }
 
 // inputSchema builds the tool's input schema from its typed input and lets

@@ -73,24 +73,21 @@ MCP access tokens are opaque, stored as hashes, and last 30 minutes. MCP client 
 
 ## Tools
 
-Registered in `internal/mcpserver`: `New` in `server.go` adds `olist_diagnostics`; `NewWithGateway` in `records.go` adds `list_records` and calls `addAccountToolsWithGateway` in `tools.go`. The daemon passes a non-nil gateway (`cmd/olist-mcp/app.go`), so `search_records` is registered too. There is no argument that forces a live read. `list_records` serves only `produtos`, `contatos` and `pedidos` from the replica (`internal/replicaread` knows only those three). `get_record` reads the replica for those three and calls Olist only on a miss. The other detail resources have no replica reader yet, so `get_record` gets a reader error, then fetches the record from Olist and saves it.
+Reads use SQLite first and fall back to the Olist API only for missing records. `list_records` pages the replica; missing referenced records may be fetched when expansion is enabled. API responses are saved to the account's replica. A failed save does not fail a direct record read and is reported in `replica_saved`.
 
 `account` is intersected with the token grant. When the token grants exactly one account, `account` may be omitted. Otherwise it is required.
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |
-| `olist_diagnostics` | none | `server`, `version`, `status`, `prototype`, `server_time`. No account data. |
-| `list_accounts` | none | `accounts`: `id` and `display_name`. `display_name` is the account id. The replica has no account directory. |
-| `list_records` | `account`, `resource` (`produtos`, `contatos`, `pedidos`), optional `view` (`summary` default, `full`), optional `limit` (1 to 100, default 50), optional `offset` (default 0) | `items` (`id`, `payload`, `observed_at`), `offset`, `limit`, `has_more`, `next_offset` when another page exists, `view`, `source` (`replica`), `coverage` (`status`, `last_success_at`, `complete`), and a `note` while coverage is incomplete. `total` is not set. |
-| `get_record` | `account`, `resource` (the detail-endpoint names below), `id` | `id`, `payload`, `observed_at`, `source` (`replica` or `olist`). A live read may also set `replica_saved` and `replica_save_error`. |
-| `search_records` | `account`, `resource` (`produtos`, `contatos`, `pedidos`), optional `view`, optional filters below, optional `limit` (1 to 25, default 10), optional `offset`, optional `newest_first`, optional `details` (default true) | One live page: `items`, `total`, `offset`, `limit`, `has_more`, `next_offset` when another page exists, `view`, `source` (`olist`), and `note` when the gateway sets one. |
-| `sync_status` | `account` | For `produtos`, `contatos` and `pedidos`: `status` and `last_success_at`. The handler does not set `progress`. |
+| `olist_diagnostics` | none | Server diagnostics without account data. |
+| `list_accounts` | none | Granted account IDs and display names. |
+| `list_records` | `account`, `resource` (`produtos`, `contatos`, `pedidos`), optional `expand` (boolean, default false), `limit` (1 to 100, default 50), `offset` (default 0) | Replica page, pagination and coverage. |
+| `get_record` | `account`, `resource`, `id`, optional `expand` (boolean, default false) | Record, source, and save status on an Olist fetch. |
+| `sync_status` | `account` | Replica coverage for produtos, contatos and pedidos. |
 
-`get_record` `resource` is one of `caixa`, `categorias/todas`, `contas-pagar`, `contas-receber`, `contatos`, `crm/assuntos`, `crm/estagios`, `depositos`, `expedicao`, `extratos-bancarios`, `notas`, `orcamentos`, `pedidos`, `produtos`, `separacao`, `servicos`. There is one contacts table; contact types live in contact_types, linked by contact_type_links; the contatos resource is every contact, and the Olist GET /contatos endpoint has no type filter. `list_records` and `search_records` accept only `produtos`, `contatos` and `pedidos` (those names are the Olist path segments). For every other name in that `get_record` list, the replica reader is not built, so the tool answers from a live fetch and save rather than from a replica page.
+With `expand=false`, the payload has the Olist response shape with foreign keys as IDs only. With `expand=true`, each foreign-key reference is resolved to the related record; a missing reference is fetched from Olist and saved first. If Olist cannot return a reference, it remains an ID and is marked unresolved. Resolved data is the current replica value, not the snapshot Olist returned when the parent was created. The server does not let callers pick fields.
 
-`view` `summary` keeps a small field set. Products: `id`, `sku`, `descricao`, `gtin`, `situacao`, `unidade`, and `price` from `precos.preco`. Customers: `id`, `nome`, `cpfCnpj`, `email`, `telefone`, `situacao`. Orders: `id`, `numeroPedido`, `situacao`, `data` (or `dataCriacao`), `cliente` (`id` and `nome`), `valorTotalPedido` (or `valor`). A summary key is present only when the value is. `full` returns the stored object. Summary applies to `search_records` for those three resources; other detail resources have no summary projection.
-
-`search_records` reads Olist, not the replica. Filters the handler accepts: `name`, `code`, `tax_id`, `email`, `number` (pedidos), `status`, `date_from`, `date_to` (pedidos, `YYYY-MM-DD`), `updated_since` (`YYYY-MM-DD HH:MM:SS`). Status values the handler allows: produtos `A`, `I`, `E`; contatos `A`, `B`, `C`, `E`, `I`, `L`, `P`; pedidos `0` through `10`. `newest_first` is sent only for `contatos` and `pedidos`. Output timestamps are RFC 3339 in `America/Sao_Paulo`.
+`get_record` supports the configured Olist detail-endpoint resource names. `list_records` supports `produtos`, `contatos` and `pedidos`. Output timestamps are RFC 3339 in `America/Sao_Paulo`.
 
 ## Sync
 

@@ -29,7 +29,7 @@ type Reader interface {
 // Olist. It is satisfied by *replicaread.Reader. Resource is the public
 // name (produtos, contatos, pedidos) and view is summary or full.
 type Local interface {
-	Record(ctx context.Context, account, resource, remoteID, view string) (replicaread.Row, bool, error)
+	Record(ctx context.Context, account, resource, remoteID string, expand bool) (replicaread.Row, bool, error)
 }
 
 // Route describes a detail endpoint and its replica writer.
@@ -88,10 +88,7 @@ func New(cfg Config) (*Gateway, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	local, err := replicaread.New(cfg.Reader)
-	if err != nil {
-		return nil, err
-	}
+	local := replicaread.New(cfg.Reader, nil)
 	routes := make(map[string]Route)
 	for _, route := range cfg.Routes {
 		routes[route.Public] = route
@@ -124,7 +121,7 @@ func (g *Gateway) Record(ctx context.Context, account, resource, id string) (mcp
 	if !ok {
 		return mcpserver.RecordResult{}, errors.New("unsupported resource")
 	}
-	row, found, err := g.local.Record(ctx, account, public, numeric, "full")
+	row, found, err := g.local.Record(ctx, account, public, numeric, false)
 	if err == nil && found {
 		return localResult(row, g.now().UTC()), nil
 	}
@@ -138,6 +135,28 @@ func (g *Gateway) Record(ctx context.Context, account, resource, id string) (mcp
 		return mcpserver.RecordResult{}, g.fail(account, resource, err)
 	}
 	return res, nil
+}
+
+// FetchRecord fetches and saves one missing referenced record.
+func (g *Gateway) FetchRecord(ctx context.Context, account, resource, remoteID string) (bool, error) {
+	id, err := parseID(remoteID)
+	if err != nil {
+		return false, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, g.timeout)
+	defer cancel()
+	result, err := g.fetch(ctx, account, resource, id)
+	if err != nil {
+		err = g.fail(account, resource, err)
+		if errors.Is(err, mcpserver.ErrNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	if result.ReplicaSaved == nil || !*result.ReplicaSaved {
+		return false, errors.New("replica write failed")
+	}
+	return true, nil
 }
 
 // localResult turns a replica row into the record agents see. The full view
