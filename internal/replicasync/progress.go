@@ -163,7 +163,7 @@ func progressRowsDone(ctx context.Context, database *sql.DB, accountID string, e
 // progressResumeOffset returns the next offset after the last page event.
 func progressResumeOffset(ctx context.Context, database *sql.DB, accountID string, endpointName string) (int64, error) {
 	var message sql.NullString
-	err := database.QueryRowContext(ctx, `SELECT message FROM sync_event WHERE account_id = ? AND endpoint = ? AND kind = ? ORDER BY id DESC LIMIT 1`, accountID, endpointName, progressPageKind).Scan(&message)
+	err := database.QueryRowContext(ctx, `SELECT message FROM sync_event WHERE account_id = ? AND endpoint = ? AND kind IN (?, 'pass_start') ORDER BY id DESC LIMIT 1`, accountID, endpointName, progressPageKind).Scan(&message)
 	if err == sql.ErrNoRows {
 		return 0, nil
 	}
@@ -184,4 +184,41 @@ func progressWriteEvent(ctx context.Context, database *sql.DB, accountID string,
 		return fmt.Errorf("replicasync: record %s event: %w", endpointName, err)
 	}
 	return nil
+}
+
+// progressPass reads durable completion and pass state before opening a pass.
+func progressPass(ctx context.Context, db *sql.DB, account, endpoint string) (bool, string, string, string, bool, error) {
+	var completed, rejected bool
+	var watermark, started sql.NullString
+	var state string
+	err := db.QueryRowContext(ctx, `SELECT full_completed, watermark, pass_started_at, state, pass_rejected FROM sync_progress WHERE account_id=? AND endpoint=?`, account, endpoint).Scan(&completed, &watermark, &started, &state, &rejected)
+	if err == sql.ErrNoRows {
+		return false, "", "", "", false, nil
+	}
+	return completed, watermark.String, started.String, state, rejected, err
+}
+
+func progressStartPass(ctx context.Context, db *sql.DB, account string, endpoint Endpoint, started string) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `UPDATE sync_progress SET pass_started_at=?, pass_rejected=0 WHERE account_id=? AND endpoint=?`, started, account, endpoint.Name); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO sync_event(account_id, endpoint, kind, message, created_at) VALUES(?, ?, 'pass_start', ?, ?)`, account, endpoint.Name, progressCheckpointMessage(0), started); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func progressFinishPass(ctx context.Context, db *sql.DB, account string, endpoint Endpoint, watermark string) error {
+	_, err := db.ExecContext(ctx, `UPDATE sync_progress SET full_completed=1, watermark=CASE WHEN pass_rejected=0 THEN NULLIF(?, '') ELSE watermark END, pass_started_at=NULL WHERE account_id=? AND endpoint=?`, watermark, account, endpoint.Name)
+	return err
+}
+
+func progressReject(ctx context.Context, db *sql.DB, account, endpoint string) error {
+	_, err := db.ExecContext(ctx, `UPDATE sync_progress SET pass_rejected=1 WHERE account_id=? AND endpoint=?`, account, endpoint)
+	return err
 }

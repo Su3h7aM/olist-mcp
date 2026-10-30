@@ -51,6 +51,11 @@ type Endpoint struct {
 	Path string
 	// Filter holds fixed query parameters; the engine adds paging keys.
 	Filter url.Values
+	// UpdatedFilter is the remote update query parameter; empty means immutable by assumption.
+	UpdatedFilter string
+	// UpdatedField and UpdatedColumn identify list and stored update times.
+	UpdatedField  string
+	UpdatedColumn string
 	// Paged is true when the endpoint accepts limit and offset.
 	Paged bool
 	// Items names the JSON key that holds the array; empty when the body

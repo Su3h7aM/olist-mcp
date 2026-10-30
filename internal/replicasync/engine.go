@@ -27,6 +27,10 @@ const (
 	// engineDefaultPageLimit is the limit sent when the endpoint Filter
 	// names none. Verified: the swagger default on list limit parameters.
 	engineDefaultPageLimit = 100
+	// The one-hour margin for server clock skew is a guess, unverified until the first live pass.
+	engineIncrementalOverlap = time.Hour
+	// The accepted update-filter date format is unverified; check it on the first live pass.
+	engineUpdateDateFormat = "2006-01-02 15:04:05"
 	// engineErrorBackoff is the wait before retrying an endpoint whose
 	// Source call failed without a server-named wait. Engine-local choice;
 	// a 429 names its own wait through olist.RetryAfter instead.
@@ -109,13 +113,43 @@ func (engine *Engine) RunEndpoint(ctx context.Context, endpoint Endpoint) error 
 		}
 		return engine.runChild(ctx, endpoint)
 	}
+	completed, watermark, started, _, previousRejected, err := progressPass(ctx, engine.engineDB, engine.engineAccount, endpoint.Name)
+	if err != nil {
+		return err
+	}
+	// The owner believes endpoints without update filters immutable; this is not verified.
+	// In particular, old /contas-pagar status changes may never be observed.
+	if completed && !previousRejected && endpoint.UpdatedFilter == "" && started == "" {
+		return nil
+	}
+	resume := started != ""
 	if err := progressMarkRunning(ctx, engine.engineDB, engine.engineAccount, endpoint, timestamp.Format(engine.engineClock())); err != nil {
 		return err
 	}
-	if endpoint.Single {
-		return engine.runSingle(ctx, endpoint)
+	if !resume {
+		started = timestamp.Format(engine.engineClock())
+		if err := progressStartPass(ctx, engine.engineDB, engine.engineAccount, endpoint, started); err != nil {
+			return err
+		}
 	}
-	return engine.runPages(ctx, endpoint)
+	if endpoint.Single {
+		err = engine.runSingle(ctx, endpoint)
+	} else {
+		err = engine.runPages(ctx, endpoint, completed, watermark, resume, previousRejected)
+	}
+	if err != nil {
+		return err
+	}
+	if endpoint.UpdatedFilter != "" {
+		startedTime, parseErr := time.Parse(time.RFC3339, started)
+		if parseErr != nil {
+			return parseErr
+		}
+		watermark = startedTime.Add(-engineIncrementalOverlap).In(timestamp.Zone).Format(engineUpdateDateFormat)
+	} else {
+		watermark = ""
+	}
+	return progressFinishPass(engine.bookkeepingContext(ctx), engine.engineDB, engine.engineAccount, endpoint, watermark)
 }
 
 // runSingle writes a one-object body as a single item with no paging.
@@ -154,6 +188,11 @@ func (engine *Engine) runSingle(ctx context.Context, endpoint Endpoint) error {
 		stubbedDelta += detailStubbed
 		rejectedDelta += detailRejected
 	}
+	if rejectedDelta > 0 {
+		if err := progressReject(ctx, engine.engineDB, engine.engineAccount, endpoint.Name); err != nil {
+			return err
+		}
+	}
 	nowText := timestamp.Format(engine.engineClock())
 	durationMs := engine.engineClock().Sub(pageStart).Milliseconds()
 	bookkeeping := engine.bookkeepingContext(ctx)
@@ -180,12 +219,15 @@ func (engine *Engine) runSingle(ctx context.Context, endpoint Endpoint) error {
 }
 
 // runPages walks a list endpoint page by page from the last checkpoint.
-func (engine *Engine) runPages(ctx context.Context, endpoint Endpoint) error {
+func (engine *Engine) runPages(ctx context.Context, endpoint Endpoint, completed bool, watermark string, resume bool, previousRejected bool) error {
 	limit := enginePageLimit(endpoint)
 	baseOffset := engineFilterBaseOffset(endpoint)
 	offset, err := progressResumeOffset(ctx, engine.engineDB, engine.engineAccount, endpoint.Name)
 	if err != nil {
 		return err
+	}
+	if !resume {
+		offset = 0
 	}
 	rowsDone, err := progressRowsDone(ctx, engine.engineDB, engine.engineAccount, endpoint.Name)
 	if err != nil {
@@ -196,6 +238,9 @@ func (engine *Engine) runPages(ctx context.Context, endpoint Endpoint) error {
 			return ctx.Err()
 		}
 		query := engineCloneFilter(endpoint.Filter)
+		if completed && endpoint.UpdatedFilter != "" && watermark != "" {
+			query.Set(endpoint.UpdatedFilter, watermark)
+		}
 		if endpoint.Paged {
 			query.Set("limit", strconv.FormatInt(limit, 10))
 			query.Set("offset", strconv.FormatInt(baseOffset+offset, 10))
@@ -222,6 +267,15 @@ func (engine *Engine) runPages(ctx context.Context, endpoint Endpoint) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
+			if completed && watermark != "" && !resume && !previousRejected && endpoint.UpdatedColumn != "" {
+				unchanged, err := engine.unchanged(ctx, endpoint, item)
+				if err != nil {
+					return engine.failEndpoint(ctx, endpoint, rowsDone, requests, pageStart, err)
+				}
+				if unchanged {
+					continue
+				}
+			}
 			writeResult, writeErr := endpoint.Write(ctx, engine.engineDB, engine.engineAccount, item, engine.engineClock())
 			if writeErr != nil {
 				rejectedCount++
@@ -238,14 +292,16 @@ func (engine *Engine) runPages(ctx context.Context, endpoint Endpoint) error {
 					return ctx.Err()
 				}
 				rowsDone += writtenCount
-				if bookkeepingErr := engine.checkpointPage(engine.bookkeepingContext(ctx), endpoint, rowsDone, expectedTotal, offset+fetchedCount, fetchedCount, writtenCount, stubbedCount, rejectedCount, requests, pageStart); bookkeepingErr != nil {
-					return bookkeepingErr
-				}
 				return engine.failEndpoint(ctx, endpoint, rowsDone, requests, pageStart, stopErr)
 			}
 			writtenCount += detailWritten
 			stubbedCount += detailStubbed
 			rejectedCount += detailRejected
+		}
+		if rejectedCount > 0 {
+			if err := progressReject(ctx, engine.engineDB, engine.engineAccount, endpoint.Name); err != nil {
+				return err
+			}
 		}
 		rowsDone += writtenCount
 		if err := engine.checkpointPage(engine.bookkeepingContext(ctx), endpoint, rowsDone, expectedTotal, offset+fetchedCount, fetchedCount, writtenCount, stubbedCount, rejectedCount, requests, pageStart); err != nil {
@@ -456,4 +512,37 @@ func engineDetailID(item json.RawMessage, field string) (string, bool) {
 		return strconv.FormatInt(int64(floatValue), 10), true
 	}
 	return "", false
+}
+
+// unchanged checks the account-scoped stored update time before list writes.
+func (engine *Engine) unchanged(ctx context.Context, endpoint Endpoint, item json.RawMessage) (bool, error) {
+	if endpoint.Detail == nil {
+		return false, nil
+	}
+	// Only built-in identifiers are accepted: never interpolate arbitrary SQL identifiers.
+	allowed := map[string]string{"products": "data_alteracao", "contacts": "data_atualizacao", "receivables": "data_atualizacao"}
+	if allowed[endpoint.Name] != endpoint.UpdatedColumn || endpoint.UpdatedColumn == "" {
+		return false, fmt.Errorf("replicasync: unsupported update column")
+	}
+	id, ok := engineDetailID(item, endpoint.Detail.IDField)
+	if !ok {
+		return false, nil
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(item, &fields) != nil {
+		return false, nil
+	}
+	var updated string
+	if json.Unmarshal(fields[endpoint.UpdatedField], &updated) != nil || updated == "" {
+		return false, nil
+	}
+	var stored sql.NullString
+	err := engine.engineDB.QueryRowContext(ctx, "SELECT "+endpoint.UpdatedColumn+" FROM "+endpoint.Name+" WHERE account_id=? AND id=?", engine.engineAccount, id).Scan(&stored)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return stored.Valid && stored.String == updated, nil
 }

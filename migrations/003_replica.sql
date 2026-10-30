@@ -1904,6 +1904,11 @@ CREATE TABLE sync_progress (
     expected_total INTEGER,
     rows_done      INTEGER NOT NULL DEFAULT 0,
     stubs_pending  INTEGER NOT NULL DEFAULT 0,
+    -- Remote update time for the next filter, after subtracting overlap.
+    watermark TEXT,
+    pass_started_at TEXT,
+    full_completed INTEGER NOT NULL DEFAULT 0,
+    pass_rejected INTEGER NOT NULL DEFAULT 0,
     last_success_at TEXT,
     last_error     TEXT,
     next_attempt_at TEXT,

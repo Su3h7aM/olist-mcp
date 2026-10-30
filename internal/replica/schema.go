@@ -134,6 +134,9 @@ func Apply(ctx context.Context, db *sql.DB) error {
 	if _, err := db.ExecContext(ctx, "PRAGMA foreign_keys = ON"); err != nil {
 		return fmt.Errorf("replica: enable foreign keys: %w", err)
 	}
+	if err := checkSyncProgressColumns(ctx, db); err != nil {
+		return err
+	}
 	names := TableNames()
 	placeholders := make([]string, len(names))
 	args := make([]any, len(names))
@@ -227,4 +230,47 @@ func ParseTimestamp(value string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("replica: unparseable timestamp %q", value)
+}
+
+// requiredSyncProgressColumns are the sync_progress columns the incremental
+// sync needs. An older database cannot be upgraded in place (the project has
+// no backward compatibility), so Apply names the problem and stops.
+var requiredSyncProgressColumns = []string{"watermark", "pass_started_at", "full_completed", "pass_rejected"}
+
+// checkSyncProgressColumns refuses a database whose sync_progress predates the
+// incremental sync columns. A database without sync_progress is fresh and passes.
+func checkSyncProgressColumns(ctx context.Context, db *sql.DB) error {
+	rows, err := db.QueryContext(ctx, "SELECT name FROM pragma_table_info(?)", "sync_progress")
+	if err != nil {
+		return fmt.Errorf("replica: inspect sync_progress: %w", err)
+	}
+	have := map[string]bool{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			rows.Close()
+			return fmt.Errorf("replica: inspect sync_progress: %w", err)
+		}
+		have[name] = true
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return fmt.Errorf("replica: inspect sync_progress: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("replica: inspect sync_progress: %w", err)
+	}
+	if len(have) == 0 {
+		return nil
+	}
+	var missing []string
+	for _, column := range requiredSyncProgressColumns {
+		if !have[column] {
+			missing = append(missing, column)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("replica: sync_progress predates the incremental sync schema (missing %s); recreate the replica database", strings.Join(missing, ", "))
+	}
+	return nil
 }
