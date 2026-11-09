@@ -1,0 +1,67 @@
+#!/bin/sh
+#MISE description="Show all issues grouped by status (reads .agents/work/issues/, writes nothing). Add --all to list done issues too."
+set -eu
+
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+all=0
+[ "${1:-}" = "--all" ] && all=1
+
+set -- "$root"/.agents/work/issues/[0-9]*.md
+if [ ! -e "$1" ]; then
+    echo "no issues"
+    exit 0
+fi
+
+awk -v all="$all" '
+function field(name,   v) {
+    v = $0
+    sub("^- " name ": *", "", v)
+    return v
+}
+FNR == 1 {
+    n++
+    id[n] = ""; title[n] = ""
+    if (match($0, /^# [0-9]+: /)) {
+        id[n] = substr($0, 3, RLENGTH - 4)
+        title[n] = substr($0, RLENGTH + 1)
+    }
+}
+/^- status: /     { status[n] = field("status") }
+/^- agent: /      { agent[n] = field("agent") }
+/^- depends-on: / { deps[n] = field("depends-on") }
+/^- touches: /    { touches[n] = field("touches") }
+END {
+    for (i = 1; i <= n; i++) state[id[i]] = status[i]
+    for (i = 1; i <= n; i++) {
+        s = status[i]
+        waiting = ""
+        if (s == "open" || s == "blocked") {
+            m = split(deps[i], d, /[ ,]+/)
+            for (k = 1; k <= m; k++)
+                if (d[k] ~ /^[0-9]+$/ && state[d[k]] != "done")
+                    waiting = waiting (waiting == "" ? "" : ", ") d[k]
+        }
+        if (s == "in-progress") group = "In progress"
+        else if (s == "done") group = "Done"
+        else if (s == "blocked" || waiting != "") group = "Blocked"
+        else group = "Ready"
+        count[group]++
+        line = sprintf("  %-6s %s", id[i], title[i])
+        if (group == "In progress") line = line sprintf("  [%s]", agent[i])
+        if (group == "Blocked")
+            line = line sprintf("  (waiting on: %s)", waiting != "" ? waiting : "see issue")
+        if (group == "Ready" || group == "In progress")
+            line = line sprintf("  touches: %s", touches[i])
+        out[group] = out[group] line "\n"
+    }
+    split("In progress,Ready,Blocked,Done", order, ",")
+    for (g = 1; g <= 4; g++) {
+        name = order[g]
+        if (name == "Done" && !all) {
+            if (count[name]) printf "Done: %d (use --all to list)\n", count[name]
+            continue
+        }
+        if (count[name]) printf "%s (%d)\n%s\n", name, count[name], out[name]
+    }
+}
+' "$@"

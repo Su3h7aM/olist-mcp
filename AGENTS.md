@@ -1,0 +1,88 @@
+# Repository guidance
+
+Instructions for every agent working in this repository: the coordinator and the sub-agents that implement issues. The project is an MCP server for the Olist ERP API V3, written in Go. `TESTING.md` defines the project's build and check commands, and `.agents/work/README.md` maps the VCS terms below (workspace, change, bookmark, main) to Git and Jujutsu commands.
+
+`PLAN.md` is the guiding plan: phases, the v0.1 backlog and the acceptance criteria. Issue IDs such as `P1-02` refer to its backlog. Decisions go to `.agents/DECISIONS.md`, not `docs/adr/`, because this repository already uses `.agents/` (see D0003). Pending items and blocked steps go to `docs/status.md`.
+
+Read these before you start any work:
+
+1. `PLAN.md`: the guiding plan.
+2. `ARCH.md`: the architecture. It is the design reference. Do not silently deviate from it. If the design needs to change, say so in your issue log and propose an edit.
+2. `TESTING.md`: how we test, and the gate every change must pass.
+3. `.agents/DECISIONS-INDEX.md`: the index of all decisions, grouped by category. Read it first, then open `.agents/DECISIONS.md` only for the entries your work touches. Append to `DECISIONS.md`, never rewrite it.
+4. `.agents/work/README.md`: the work tracking process (issues, workspaces, merging).
+5. Your issue file in `.agents/work/issues/`.
+
+## Communication
+
+Use ASD-STE100 Simplified Technical English for all text you write: questions, updates, explanations, final answers, commit messages, PR descriptions, and review comments. Be as concise as possible. Keep quotations, code, commands, paths, identifiers, and required technical terms unchanged.
+
+When a step doesn't need the developer's input, keep going. Put status notes in the same message as your next action. Stop and ask only when you can't continue without the developer, or before anything destructive: deleting data, force-pushing, or changing anything outside this repository.
+
+For work with more than a few steps, keep a checklist in `.agents/TASKS.md` at the workspace root (the VCS ignores it). Tick each item when it is done, and add new items that you find. The file stays available after the context is summarized.
+
+For an audit or migration that divides into independent areas, give each area to its own subagent. Check the evidence in each subagent's report before you accept it. Finish with one table.
+
+Mark each claim that you could not confirm, and say where you looked.
+
+**Non-negotiable** rules protect user data, released contracts, and security. Change them only on an explicit developer decision. All other rules are defaults: follow the developer's preference and state which default you set aside. Do not argue by citing this file.
+
+## Non-negotiable
+
+Always build code cleanly, modularly, and with proper architecture and separation of concerns. Never simply bolt on a feature because I asked for it. If you can't find an easy way to build it naturally, and you'd recommend a refactor to make the whole thing cleanly, stop your work ahead of time and say so.
+
+Build for high performance, modern systems and data-oriented programming.
+
+Design for readability, scalability, and orthogonality of concepts. Simplicity is complicated to get right, clear is better than clever.
+
+Do not duplicate definitions or logic. When the same constant, type, validation, or block of logic appears in more than one place, abstract it into a shared helper/utility and reuse it.
+
+## Code conventions
+
+- Tools and tasks: we use [mise](https://mise.jdx.dev/) as tool manager and task runner. Pin tool versions there. Every task is a POSIX `sh` script in `scripts/` (shebang `#!/bin/sh`, `set -eu`, no bashisms) with mise annotations in `#MISE` comments. A script must also work when you run it directly.
+- Go: the module is `github.com/Su3h7aM/olist-mcp`. Use `gofmt` and `go vet` (warnings are errors) and `go test -race`. Use the standard library first; `golang.org/x/...` packages named in `PLAN.md` are allowed when recorded in `.agents/DECISIONS.md`.
+- Follow the formatter, linter and style rules of the project's language. `TESTING.md` lists the tasks (`mise run <task>`). Formatter and linter must be clean, with warnings treated as errors.
+- Never commit or log credentials, Olist tokens, client secrets, encryption keys or personal data. Tests use fictional accounts and fake servers only. Secrets come from files or environment variables outside the repository.
+- Do not call the real Olist API from tests or from the gate. Any live check needs an authorized account and is a manual step, recorded in `docs/status.md`.
+- Add a dependency only when it saves real work, and keep the set minimal. Record each new dependency in `.agents/DECISIONS.md` (and in its index).
+- Prefer plain, direct code. Comments explain *why*, not what.
+- Keep packages focused, no speculative abstraction.
+- Markdown: break a line only where the text needs it: between paragraphs, list items, headings, tables and code blocks. Never wrap lines at a fixed width (80, 100, 160 columns) and never reflow a paragraph by hand.
+- Every feature comes with tests. Unit tests sit next to the code; behavior tests go where `TESTING.md` says.
+- Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/): `type(scope): imperative summary`, with a body when the reason is not obvious. Allowed types: `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`. Mark a breaking change with `!` after the type or scope, and with a `BREAKING CHANGE:` footer. Name the issue in a footer: `Refs: NNNN`.
+
+## Oracle
+
+- `.refs/REFERENCES.md`: that file lists each reference with its project, URL and exact commit. When you add a reference or move one to another commit, update that file in the same change.
+- `.refs/`: read-only reference material (reference implementations, specs, sample data). Never modify it. The VCS ignores it.
+
+## Workflow (sub-agents)
+
+You work on exactly one issue at a time, in your own workspace under `.workspaces/`, on the bookmark/branch `issue/NNNN-slug`. The coordinator creates the workspace for you.
+
+1. Read the issue. Set `status: in-progress` in its header and commit that.
+2. Work in small steps and **commit often** on your bookmark/branch. The message format is Conventional Commits.
+3. Keep the issue file's `## Log` section current: what you did, what you found, open questions. This file is how context survives between agents and sessions.
+4. If you make a design decision that others must know about, append it to `.agents/DECISIONS.md` on your bookmark/branch (format given in that file) and add its line to `.agents/DECISIONS-INDEX.md` under its category, in the same commit.
+5. If you discover follow-up work, list it under `## Follow-ups` in your issue. Do not create new issue files; the coordinator does that.
+6. When the acceptance criteria are met:
+    - set `status: done` in the issue header and fill in `## Result` (what landed, how to use it, known gaps),
+    - commit,
+    - check that your line is up to date with `dev`. If `dev` moved, rebase your line onto `dev`, run the gate (see `TESTING.md`) and fix any failure; never weaken the gate to get green. Leave the line ready on your own bookmark.
+    - Do not move `dev` or `main`. The coordinator brings your line into `dev` (fast-forward).
+7. Report back to the coordinator with a short summary: what landed, the commit range, follow-ups, anything surprising.
+
+Rules:
+
+- Branches and who moves them:
+    - `main`: moved only by the developer. No agent and no coordinator moves `main`.
+    - `dev`: the integration bookmark, usually ahead of `main`. Only the coordinator (the orchestrator) moves `dev`. Sub-agents never move `dev`. `dev` is never checked out in a workspace other than the default one.
+    - Issue or feature bookmarks: each agent works only on the bookmark of its own issue, in its own workspace. Rebase it onto `dev` before you report done.
+- Never commit directly on `main` or `dev`, and never push anywhere. `dev` must always pass the gate.
+- Never use state that every workspace shares (for example `git stash`): agents working in parallel mix it up. Set work aside as a WIP commit on your bookmark/branch, or as a patch file in `.agents/scratch/<issue-id>/`.
+- Do not edit other agents' issue files. The board is not a file: `mise run board` builds it from the issue headers, so keep your own `status:` header current.
+- Put scratch files, logs and large outputs in `.agents/scratch/<issue-id>/`, which the VCS ignores. Put external checkouts in a directory of the primary checkout that is ignored too, so that all workspaces share one copy.
+- Run anything that can hang (test suites, servers, external engines) with a timeout. A hung command blocks you silently.
+- If you are blocked or an issue turns out to be much bigger than described, stop and tell the coordinator instead of expanding the scope on your own.
+- Stay inside the areas listed in your issue's `touches:` field. If you need to change something outside them, say so in the log and keep the change minimal: other agents may be working there in parallel.
+- While iterating, run only the checks that your change can break. Run the full gate once, at merge time.

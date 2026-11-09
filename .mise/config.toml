@@ -1,0 +1,7 @@
+# Tool versions and task runner. Tasks are POSIX scripts in scripts/ (see AGENTS.md).
+# Paths are relative to the project root.
+[tools]
+go = "1.27.4"
+
+[task_config]
+includes = ["scripts"]

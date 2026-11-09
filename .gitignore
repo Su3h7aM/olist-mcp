@@ -1,0 +1,19 @@
+# workspaces for sub-agents (one per agent)
+/.workspaces/
+# read-only reference material; only the file that pins the versions is versioned
+/.refs/*
+!/.refs/REFERENCES.md
+# scratch space: logs, large outputs, locks. Never committed.
+/.agents/scratch/
+# agent checklist, per workspace
+/.agents/TASKS.md
+# build output
+/bin/
+# local secrets and configuration: never committed (see AGENTS.md)
+/.env
+/.env.*
+!/.env.example
+/secrets/
+/data/
+*.pem
+*.key

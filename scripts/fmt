@@ -1,0 +1,9 @@
+#!/bin/sh
+#MISE description="Format Go sources in place (gofmt)"
+set -eu
+
+cd -- "$(dirname -- "$0")/.."
+dirs=$(timeout 120 go list -f '{{.Dir}}' ./...)
+# gofmt without arguments reads stdin; never call it with an empty list.
+[ -n "$dirs" ] || exit 0
+timeout 120 gofmt -w $dirs

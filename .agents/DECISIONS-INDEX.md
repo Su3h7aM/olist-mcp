@@ -1,0 +1,32 @@
+# Decisions index
+
+Read this file first. It lists every decision in `.agents/DECISIONS.md` by category, one line each, so you can find what you need without reading the whole log. Open `DECISIONS.md` only for the entries that touch your work.
+
+Rules:
+
+- Every new decision gets an entry here in the same commit that adds it to `DECISIONS.md`.
+- Put the entry under its category. Reuse an existing category when one fits; add a new `##` heading only when none does. Keep categories in alphabetical order.
+- One line per decision: `- [D0001](DECISIONS.md#d0001-short-title) Short title. Status.` The link is the anchor of the entry's heading in `DECISIONS.md`.
+- When a decision is superseded, keep its line, mark it `superseded by D0002` and add the new decision to the same category.
+- The index only grows by lines. Do not rewrite or reorder entries, except to mark a status.
+
+## Build and tooling
+
+- [D0001](DECISIONS.md#d0001-go-toolchain-module-and-checks) Go 1.27.4 pinned, module path, gofmt and go vet as checks. accepted.
+
+## Caching
+
+- [D0021](DECISIONS.md#d0021-deeporg-response-cache-behavior-verified-from-source) DeepORG cache keys, remote fragments and global TTL verified in source. accepted.
+
+## Process
+
+- [D0003](DECISIONS.md#d0003-decisions-and-status-live-in-agents-and-docsstatusmd) Decisions and status live in `.agents/` and `docs/status.md`, not `docs/adr/`. accepted.
+- [D0004](DECISIONS.md#d0004-prototype-branch-is-not-reused) The `prototype` branch is not reused without a new decision. accepted.
+
+## Security
+
+- [D0011](DECISIONS.md#d0011-the-gateway-performs-olist-oauth-deeporg-uses-a-fixed-service-credential) The Gateway performs Olist OAuth; DeepORG uses a fixed service credential. accepted.
+
+## Upstream DeepORG
+
+- [D0002](DECISIONS.md#d0002-deeporg-pinned-to-v3231) DeepORG pinned to tag v3.23.1, commit `a1d7da65`. accepted.

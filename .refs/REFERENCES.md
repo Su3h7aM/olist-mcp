@@ -1,0 +1,25 @@
+# References
+
+The other files in `.refs/` are not versioned. This file is, so that anyone can fetch the same references again. Each row names one reference: what it is, where it comes from, and the exact commit we use.
+
+Rules:
+
+- Add a row when you add a reference. Update the commit in the same change that updates the checkout.
+- Always pin a full commit hash, never a branch or a tag alone. Add the tag in the notes if it helps.
+- Put each reference in its own directory in `.refs/`, named as in the `directory` column.
+- References are read-only. Never modify them.
+
+| directory | project | url | commit | purpose |
+| --- | --- | --- | --- | --- |
+| `deeporg/` | DeepORG (formerly GraphJin), tag `v3.23.1` | https://github.com/dosco/deeporg.git | `a1d7da65c1410935747ae9fab2bdcd21fda62d45` | Upstream MCP/GraphQL engine. Source of truth for the configuration checks in `docs/spike.md`. Apache-2.0. |
+
+## Fetching
+
+Fetch a missing reference at its pinned commit, for example:
+
+```sh
+git clone <url> .refs/<directory>
+git -C .refs/<directory> checkout <commit>
+```
+
+With Jujutsu: `jj git clone <url> .refs/<directory>`, then `jj -R .refs/<directory> new <commit>`.

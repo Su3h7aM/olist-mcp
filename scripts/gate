@@ -1,0 +1,18 @@
+#!/bin/sh
+#MISE description="Gate: every check a change must pass before it enters main"
+set -eu
+
+# Keep this list in sync with the gate section of TESTING.md. Never weaken it
+# to get green. Steps run in order and stop at the first failure.
+cd -- "$(dirname -- "$0")/.."
+
+echo "gate: lint" >&2
+scripts/lint
+
+echo "gate: test" >&2
+scripts/test
+
+echo "gate: build" >&2
+scripts/build
+
+echo "gate: passed" >&2

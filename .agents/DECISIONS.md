@@ -1,0 +1,108 @@
+# Decisions
+
+Decisions made during implementation. Append only: never rewrite or reorder an entry. To change a decision, add a new entry that supersedes it and cite the old ID.
+
+Every entry also gets a line in `DECISIONS-INDEX.md`, grouped by category, so readers can find a decision without reading this whole file. The index has the rules.
+
+Each issue gets its own ID range from the coordinator, so parallel agents never collide.
+
+## Format
+
+```markdown
+### D0001: Short title
+
+- Date: YYYY-MM-DD
+- Issue: NNNN
+- Category: the heading used in `DECISIONS-INDEX.md`
+- Status: accepted | superseded by D0002
+
+**Context.** The problem and the constraints.
+
+**Decision.** What we chose.
+
+**Consequences.** What gets easier, what gets harder, what to watch.
+```
+
+## Log
+
+### D0001: Go toolchain, module and checks
+
+- Date: 2026-11-26
+- Issue: 0001
+- Category: Build and tooling
+- Status: accepted
+
+**Context.** The Gateway is written in Go. The repository had no toolchain pin and no code. `PLAN.md` asks for pinned versions and a clean gate.
+
+**Decision.** Pin `go = "1.27.4"` in `.mise/config.toml`. The module path is `github.com/Su3h7aM/olist-mcp`, taken from the LICENSE holder and the Git user; change it if the repository moves. The lint step is `gofmt -l` plus `go vet`, with any finding treated as failure. No third-party linter is added yet. The gateway uses the standard library until a dependency saves real work (recorded here when added).
+
+**Consequences.** Lint is strict but small. A staticcheck or golangci-lint step needs its own decision and pin. `scripts/*` run with `go` from `PATH` or from mise.
+
+### D0002: DeepORG pinned to v3.23.1
+
+- Date: 2026-11-26
+- Issue: 0001
+- Category: Upstream DeepORG
+- Status: accepted
+
+**Context.** `PLAN.md` names GraphJin, but the project is now published as DeepORG (`github.com/dosco/deeporg`, CLI `deeporg`, alias `graphjin`). The latest release is `v3.23.1`, tag commit `a1d7da65c1410935747ae9fab2bdcd21fda62d45`, license Apache-2.0. The install script downloads release archives named `deeporg_<version>_<os>_<arch>`.
+
+**Decision.** Pin the upstream to tag `v3.23.1` and to that full commit. The source is in `.refs/deeporg` (read-only, listed in `.refs/REFERENCES.md`). The configuration reference is its `CONFIG.md` at that commit. The container image tag and digest are fixed in issue 0002 after the image is pulled and checked.
+
+**Consequences.** Upgrades need a new decision and a re-run of the spike. Docs on the website may describe a newer version; the pinned source wins.
+
+### D0003: Decisions and status live in .agents/ and docs/status.md
+
+- Date: 2026-11-26
+- Issue: 0001
+- Category: Process
+- Status: accepted
+
+**Context.** `PLAN.md` section 1 asks for decisions in `docs/adr/` and status in `docs/status.md`. This repository already has `.agents/DECISIONS.md` and `.agents/work/`, and `PLAN.md` also says to preserve conventions already adopted.
+
+**Decision.** Record decisions in `.agents/DECISIONS.md` with an index line in `.agents/DECISIONS-INDEX.md`. Use `docs/status.md` only for pending items and blocked steps. Track phase progress with the checkboxes in `PLAN.md`. `docs/adr/` is not created.
+
+**Consequences.** One decision log for agents and humans. Readers of `PLAN.md` must map `docs/adr/` to `.agents/DECISIONS.md`. `AGENTS.md` says so.
+
+### D0004: Prototype branch is not reused
+
+- Date: 2026-11-26
+- Issue: 0001
+- Category: Process
+- Status: accepted
+
+**Context.** The repository has a bookmark `prototype` with about 130 earlier commits (October to November 2026). It is a Go implementation with its own MCP server, a replica and an admin page. It does not match the v0.1 design in `PLAN.md`. `main` starts from the setup commit only.
+
+**Decision.** Leave `prototype` unchanged. Do not copy code from it into v0.1 without a new decision. Whether to keep, archive or delete it is the developer's choice.
+
+**Consequences.** Code that already exists for OAuth or budgets is written again here. The developer must confirm this choice before any code is taken from the prototype.
+
+### D0011: The Gateway performs Olist OAuth; DeepORG uses a fixed service credential
+
+- Date: 2026-11-26
+- Issue: 0002
+- Category: Security
+- Status: accepted
+
+**Context.** Olist uses OAuth 2.0 per account (`client_id`, `client_secret`, `redirect_url`, see the Olist help page on API V3 applications). DeepORG's OpenAPI auth schemes are `bearer`, `basic`, `api_key`, `oauth2_client_credentials` and `token_exchange` (`CONFIG.md`, OpenAPI section). It has no `authorization_code` flow. Per-request credential pass-through is documented as not yet working (`token_from_request` is "reserved").
+
+**Decision.** The Gateway runs the authorization code flow, stores and refreshes the tokens, and calls Olist. DeepORG authenticates to the Gateway with one static bearer token, read from a secret file. Olist tokens and client secrets never reach DeepORG or an agent.
+
+**Consequences.** The Gateway is the single place for Olist credentials. The service token must be rotated by an operator. DeepORG's per-user RBAC still decides which agent may call which account source.
+
+### D0021: DeepORG response cache behavior verified from source
+
+- Date: 2026-11-26
+- Issue: 0003
+- Category: Caching
+- Status: accepted
+
+**Context.** `CONFIG.md` describes an in-memory LRU response cache, on by default, with `caching.ttl` (default 3600 s) and `caching.fresh_ttl` (default 300 s). Cache entries are keyed by operation name, query, variables, role and database scope. Anonymous queries are not cached. Source reading (`core/cache_key.go`, `core/cache_fragment.go`, `core/remote_join.go`, `core/gstate.go`, tag `v3.23.1`) shows:
+
+- Remote fragments from OpenAPI roots are cached too. Their key includes role, namespace, query name, source, scope (spec key), operation fingerprint, id and selection.
+- A remote fragment is not stored when the bridge uses the caller's own credentials. `UsesRequestCredentials` (`core/openapi/request_headers.go`) is true only for `bearer` or `api_key` with `token_from_request` set. A static bearer token, basic auth and OAuth2 client credentials do not set it.
+- The TTL is global. Only the filesystem source has per-source cache options in the code path read.
+
+**Decision.** Use the response cache with named operations only. Accept that TTLs are global. Per-resource TTLs from `PLAN.md` are not configurable in v3.23.1 and are not promised. The final cache setting (global TTL, or cache disabled) is decided after the runtime test in issue 0003 counts upstream calls.
+
+**Consequences.** Cache isolation by account depends on the spec key (scope) being unique per account. The spike must test it with two accounts that share IDs. Agents must send named operations to benefit from the cache.
