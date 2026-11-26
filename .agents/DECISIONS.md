@@ -146,3 +146,22 @@ Only the coordinator writes entries. Sub-agents propose decisions in `PROPOSALS.
 
 **Consequences.** One owner keeps the decision log and the architecture coherent, and issue lines do not conflict on these files. Parallel agents append proposals without ID collisions; conflicts in the two proposal files are resolved by keeping both sides. A sub-agent may wait for an answer before it continues work that depends on a decision.
 
+
+### D0035: Gateway dependencies for storage, OAuth and budget
+
+- Date: 2026-11-26
+- Issue: 0005
+- Category: Build and tooling
+- Status: accepted
+
+**Context.** P1-01 to P1-04 need a PostgreSQL driver, schema migrations, the OAuth 2.0 authorization code flow with PKCE, and a token bucket. `PLAN.md` section 4 names `pgx`, Goose, `golang.org/x/oauth2` and `golang.org/x/time/rate`. `AGENTS.md` asks for a minimal set of dependencies.
+
+**Decision.** Add these modules, at the latest stable version when the issue adds them:
+
+- `github.com/jackc/pgx/v5` (with `pgxpool`): the PostgreSQL driver. No ORM, no query builder.
+- `golang.org/x/oauth2`: authorization URL, PKCE (`GenerateVerifier`, `S256ChallengeOption`, `VerifierOption`), code exchange and refresh requests. The Gateway owns token storage, locking and the refresh schedule; it does not use `oauth2.ReuseTokenSource` or an auto-refreshing client.
+- `golang.org/x/time/rate`: the per-account token bucket.
+
+Migrations do not use Goose. They are plain SQL files embedded with `embed`, applied in order by a small runner in `internal/storage`, in one transaction per file, recorded in a `schema_migrations` table, under a PostgreSQL advisory lock. Migrations only go forward; a fix is a new migration.
+
+**Consequences.** Three modules (plus their own dependencies) instead of four. The migration runner is our code and needs its own tests. Any other module needs a new decision.

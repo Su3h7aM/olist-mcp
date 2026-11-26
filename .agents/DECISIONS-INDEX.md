@@ -14,6 +14,7 @@ Rules:
 ## Build and tooling
 
 - [D0001](DECISIONS.md#d0001-go-toolchain-module-and-checks) Go 1.27.4 pinned, module path, gofmt and go vet as checks. accepted.
+- [D0035](DECISIONS.md#d0035-gateway-dependencies-for-storage-oauth-and-budget) Gateway dependencies: pgx v5, x/oauth2, x/time/rate; own embedded SQL migrations. accepted.
 
 ## Caching
 
