@@ -3,12 +3,7 @@ package replicaread
 import "context"
 
 func init() {
-	register("contact_types", projection{list: entityContactType, detail: entityContactType})
-	register("brands", projection{list: entityBrand, detail: entityBrand})
-	register("contatos", projection{list: entityContactList, detail: entityContactDetail, refs: []refSpec{
-		{path: []string{"vendedor"}, idKey: "id", target: "sellers"},
-		{path: []string{"tipos", "id"}, target: "contact_types"},
-	}})
+	register("contatos", projection{list: entityContactList, detail: entityContactDetail})
 }
 
 func entityContactType(_ context.Context, _ *Reader, _ string, row map[string]any) (map[string]any, error) {

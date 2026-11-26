@@ -144,7 +144,7 @@ func newAppWith(ctx context.Context, cfg *config.Config, tune func(*runtime.Opti
 		return fail(err)
 	}
 
-	a.local = replicaread.New(a.runtime.Replica(), a.gateway)
+	a.local = replicaread.New(a.runtime.Replica())
 
 	// One wake-up channel per account. Buffered by one so a connection that lands
 	// while a cycle is running is remembered, and a burst collapses into one.

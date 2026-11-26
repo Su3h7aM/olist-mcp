@@ -115,3 +115,11 @@ Confirmed. Product 5234 was created at 17:45:30 Brasília time. Its `dataCriacao
 Storage rule. Every Olist datetime is parsed by `replica.ParseTimestamp` with the zone `America/Sao_Paulo`, then stored as RFC 3339 with the America/Sao_Paulo offset (for example 2026-10-29T17:45:30-03:00). Date-only values stay DATE with no zone. Order dates (`dataCriacao` on `/pedidos`) are date-only; product dates carry a time.
 
 Open point. The API date for product 5234 and order 408 is 2026-10-29, but the working date in the session is 2026-10-30. The time-of-day match settles the zone. The date needs the owner's confirmation.
+
+## Embedded customer snapshots and current limitations
+
+`orders` and `invoices` store the documented customer snapshot in `cliente_*` columns independently of the referenced contact. Invoice seller names are stored in `vendedor_nome`. List and detail payloads update carried snapshot members; an absent member preserves its previous value and an explicit null clears it. Snapshot values never update contacts.
+
+Invoice list and detail writes replace `invoice_items` atomically, keyed by account, invoice and position; nullable item IDs are accepted and non-null IDs are unique per invoice. Independently fetched `invoice_item_details` rows survive replacement of the parent item array. This schema is not yet a complete mirror of all documented embedded objects.
+
+Purchase-order documents keep contact snapshot fields in `purchase_order.contato_*`, category name/path in `categoria_nome` and `categoria_caminho_completo`, and product SKU and description in `purchase_order_item.produto_sku` and `produto_descricao`. Contact and product stubs are created only by account-scoped ID; snapshots do not update those entity rows. Purchase-order completeness remains interim; installment number is used as the current child key.

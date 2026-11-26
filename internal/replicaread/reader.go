@@ -3,44 +3,22 @@ package replicaread
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"strconv"
 )
 
 // Reader serves read-only account-tool records over the relational replica.
 // The zero value is not usable; build one with New.
-type Reader struct {
-	database *sql.DB
-	fetch    Fetcher
-}
+type Reader struct{ database *sql.DB }
 
-// Fetcher obtains a missing related record and writes it into the replica.
-type Fetcher interface {
-	FetchRecord(ctx context.Context, account, resource, remoteID string) (found bool, err error)
-}
+func New(database *sql.DB) *Reader { return &Reader{database: database} }
 
-// New returns a Reader over database. The caller owns the database lifetime.
-func New(database *sql.DB, fetch Fetcher) *Reader {
-	return &Reader{database: database, fetch: fetch}
-}
-
-// Row is one replica record. RemoteID is the integer id rendered as a
-// string, ObservedAt is the row's synced_at timestamp (RFC 3339), and
-// Fields holds the projected response fields (see package doc).
-type Row struct {
-	RemoteID   string
-	ObservedAt string
-	Fields     map[string]any
-}
-
-// Page is one slice of rows in remote-id order. Items holds at most Limit
-// rows, HasMore is exact (true only when rows remain past this page), and
-// Limit and Offset echo the effective pagination.
 type Page struct {
-	Items   []Row
-	HasMore bool
-	Limit   int
-	Offset  int
+	Items  []json.RawMessage
+	Total  int
+	Offset int
+	Limit  int
 }
 
 // Coverage is the sync state of one resource within one account. Status is
@@ -102,10 +80,8 @@ func resolveResource(resource string) (resourceConfig, error) {
 	}
 }
 
-// Page returns one page of rows for account and resource in remote-id
-// order. It returns an error for an unknown resource, an empty account,
-// or a negative limit or offset.
-func (reader *Reader) Page(ctx context.Context, account, resource string, expand bool, limit, offset int) (Page, error) {
+// Page returns account-scoped records in remote ID order.
+func (reader *Reader) Page(ctx context.Context, account, resource string, limit, offset int) (Page, error) {
 	config, err := resolveResource(resource)
 	if err != nil {
 		return Page{}, err
@@ -116,45 +92,52 @@ func (reader *Reader) Page(ctx context.Context, account, resource string, expand
 	if limit < 0 || offset < 0 {
 		return Page{}, fmt.Errorf("replicaread: invalid pagination")
 	}
-	fetched, err := reader.fetchRows(ctx, account, resource, config, false, nil, limit, offset)
+	if reader == nil || reader.database == nil {
+		return Page{}, fmt.Errorf("replicaread: nil database")
+	}
+	page := Page{Items: make([]json.RawMessage, 0), Limit: limit, Offset: offset}
+	if err := reader.database.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+config.table+" WHERE account_id = ?", account).Scan(&page.Total); err != nil {
+		return Page{}, fmt.Errorf("replicaread: count records: %w", err)
+	}
+	rows, err := reader.fetchRows(ctx, account, resource, config, true, nil, limit, offset)
 	if err != nil {
 		return Page{}, err
 	}
-	page := Page{Limit: limit, Offset: offset}
-	if len(fetched) > limit {
-		page.HasMore = true
-		fetched = fetched[:limit]
+	for _, row := range rows {
+		item, err := json.Marshal(row)
+		if err != nil {
+			return Page{}, err
+		}
+		page.Items = append(page.Items, item)
 	}
-	page.Items = fetched
-	reader.projectReferences(ctx, account, resource, page.Items, expand)
 	return page, nil
 }
 
-// Record returns the row for one remote id, or false when the account has
-// no such record. An id that is not an integer cannot match an Olist
-// integer id, so it reports not found. It returns an error for an unknown
-// resource or an empty account.
-func (reader *Reader) Record(ctx context.Context, account, resource, remoteID string, expand bool) (Row, bool, error) {
+// Record returns an account-scoped record, or false if absent.
+func (reader *Reader) Record(ctx context.Context, account, resource, remoteID string) (json.RawMessage, bool, error) {
 	config, err := resolveResource(resource)
 	if err != nil {
-		return Row{}, false, err
+		return nil, false, err
 	}
 	if account == "" {
-		return Row{}, false, fmt.Errorf("replicaread: account is required")
+		return nil, false, fmt.Errorf("replicaread: account is required")
 	}
-	remoteValue, err := strconv.ParseInt(remoteID, 10, 64)
+	id, err := strconv.ParseInt(remoteID, 10, 64)
 	if err != nil {
-		return Row{}, false, nil
+		return nil, false, nil
 	}
-	fetched, err := reader.fetchRows(ctx, account, resource, config, true, &remoteValue, 1, 0)
+	rows, err := reader.fetchRows(ctx, account, resource, config, true, &id, 1, 0)
 	if err != nil {
-		return Row{}, false, err
+		return nil, false, err
 	}
-	if len(fetched) == 0 {
-		return Row{}, false, nil
+	if len(rows) == 0 {
+		return nil, false, nil
 	}
-	reader.projectReferences(ctx, account, resource, fetched, expand)
-	return fetched[0], true, nil
+	item, err := json.Marshal(rows[0])
+	if err != nil {
+		return nil, false, err
+	}
+	return item, true, nil
 }
 
 // Coverage returns the sync state for account and resource. Status is
@@ -193,7 +176,7 @@ func (reader *Reader) Coverage(ctx context.Context, account, resource string) (C
 // fetchRows reads up to limit+1 rows (one past the page so HasMore is
 // exact) starting at offset, ordered by remote id. When onlyID is non-nil
 // it reads that single id. Every query filters by account_id.
-func (reader *Reader) fetchRows(ctx context.Context, account string, resource string, config resourceConfig, detail bool, onlyID *int64, limit, offset int) ([]Row, error) {
+func (reader *Reader) fetchRows(ctx context.Context, account string, resource string, config resourceConfig, detail bool, onlyID *int64, limit, offset int) ([]map[string]any, error) {
 	if reader == nil || reader.database == nil {
 		return nil, fmt.Errorf("replicaread: nil database")
 	}
@@ -207,7 +190,7 @@ func (reader *Reader) fetchRows(ctx context.Context, account string, resource st
 		args = append(args, *onlyID)
 	}
 	query += " ORDER BY id LIMIT ? OFFSET ?"
-	args = append(args, limit+1, offset)
+	args = append(args, limit, offset)
 	rows, err := reader.database.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("replicaread: query %s: %w", config.table, err)
@@ -231,7 +214,7 @@ func (reader *Reader) fetchRows(ctx context.Context, account string, resource st
 	if err := rows.Close(); err != nil {
 		return nil, fmt.Errorf("replicaread: read %s: %w", config.table, err)
 	}
-	fetched := make([]Row, 0, len(records))
+	fetched := make([]map[string]any, 0, len(records))
 	for _, record := range records {
 		row, err := reader.buildRow(ctx, account, resource, detail, record)
 		if err != nil {
@@ -270,17 +253,15 @@ func plainValue(value any) any {
 	}
 }
 
-// buildRow assembles a Row from one scanned record.
-func (reader *Reader) buildRow(ctx context.Context, account, resource string, detail bool, record map[string]any) (Row, error) {
-	remoteID, ok := remoteText(record["id"])
-	if !ok {
-		return Row{}, fmt.Errorf("replicaread: row without id")
-	}
+func (reader *Reader) buildRow(ctx context.Context, account, resource string, detail bool, record map[string]any) (map[string]any, error) {
 	fields, err := projectFields(ctx, reader, account, projections[resource], detail, record)
 	if err != nil {
-		return Row{}, err
+		return nil, err
 	}
-	return Row{RemoteID: remoteID, ObservedAt: observedText(record["synced_at"]), Fields: fields}, nil
+	if shape, ok := documentShapes[resource]; ok {
+		return shapeDocument(shape, fields).(map[string]any), nil
+	}
+	return fields, nil
 }
 
 // remoteText renders an integer id column as a string.

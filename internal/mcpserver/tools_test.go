@@ -132,16 +132,13 @@ func TestGetRecordPreservesIntegerIDs(t *testing.T) {
 	if !ok {
 		t.Fatalf("payload type %T", out.Payload)
 	}
-	// Replica integer columns arrive as int64, never lossy float64.
-	id, ok := m["id"].(int64)
-	if !ok || id != 12 {
-		t.Fatalf("id = %v (%T), want int64 12", m["id"], m["id"])
+	// JSON numbers preserve integer precision.
+	id, ok := m["id"].(json.Number)
+	if !ok || id != "12" {
+		t.Fatalf("id = %v (%T), want 12", m["id"], m["id"])
 	}
-	if out.ID != "12" || out.Account != "a" || out.Resource != "pedidos" || out.ObservedAt == "" {
+	if out.ID != "12" || out.Account != "a" || out.Resource != "pedidos" {
 		t.Fatalf("envelope: %+v", out)
-	}
-	if _, err := time.Parse(time.RFC3339, out.ObservedAt); err != nil {
-		t.Fatalf("observed_at %q is not RFC3339: %v", out.ObservedAt, err)
 	}
 }
 
@@ -290,9 +287,6 @@ func TestGetRecordSuccess(t *testing.T) {
 	if !ok || m["nome"] != "Ada" {
 		t.Fatalf("payload: %v", out.Payload)
 	}
-	if _, err := time.Parse(time.RFC3339, out.ObservedAt); err != nil {
-		t.Fatalf("observed_at: %v", err)
-	}
 }
 
 func TestListAccounts(t *testing.T) {
@@ -373,7 +367,20 @@ func TestInputSchemasCarryEnumsAndBounds(t *testing.T) {
 		t.Fatalf("list_records offset bounds: %+v", offset)
 	}
 	requireStringSet(t, listSchema, "resource")
-
+	for _, tc := range []struct {
+		schema any
+		want   []string
+	}{{getSchema, []string{"account", "resource", "id"}}, {listSchema, []string{"account", "resource", "limit", "offset"}}} {
+		props := tc.schema.(*jsonschema.Schema).Properties
+		if len(props) != len(tc.want) {
+			t.Fatalf("properties = %v, want %v", props, tc.want)
+		}
+		for _, name := range tc.want {
+			if _, ok := props[name]; !ok {
+				t.Fatalf("missing property %q", name)
+			}
+		}
+	}
 }
 
 func ctxForTest() context.Context { return context.Background() }

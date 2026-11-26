@@ -327,12 +327,12 @@ func writeProgress(test *testing.T, database *sql.DB, account, endpoint, state, 
 // and tags it with the dashboard resource name.
 func coverageRow(test *testing.T, database *sql.DB, account, resource string) Coverage {
 	test.Helper()
-	reader := replicaread.New(database, nil)
-	found, err := reader.Coverage(context.Background(), account, resource)
+	reader := replicaread.New(database)
+	coverage, err := reader.Coverage(context.Background(), account, resource)
 	if err != nil {
 		test.Fatal(err)
 	}
-	return Coverage{Resource: resource, Coverage: found}
+	return Coverage{Resource: resource, Coverage: coverage}
 }
 
 // sampleAccounts builds the dashboard fixture from a real replica database:

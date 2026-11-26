@@ -266,16 +266,8 @@ func opsDetailProjection(kind string) projectionFields {
 }
 
 func init() {
-	register("separacao", projection{list: opsListProjection("separacao"), detail: opsDetailProjection("separacao"), refs: []refSpec{
-		{path: []string{"cliente"}, target: "contatos"}, {path: []string{"ecommerce"}, target: "sales_channels"}, {path: []string{"formaEnvio"}, target: "shipping_methods"}, {path: []string{"idUsuarioEmbalador"}, target: "users"}, {path: []string{"itens", "produto"}, target: "produtos"}, {path: []string{"venda"}, idKey: "id", target: "pedidos"}, {path: []string{"notaFiscal"}, idKey: "id", target: "notas"},
-	}})
-	register("expedicao", projection{list: opsListProjection("expedicao"), detail: opsDetailProjection("expedicao"), refs: []refSpec{
-		{path: []string{"formaEnvio"}, target: "shipping_methods"}, {path: []string{"expedicoes", "destinatario"}, target: "contatos"}, {path: []string{"expedicoes", "notaFiscal"}, target: "notas"}, {path: []string{"expedicoes", "venda"}, target: "pedidos"}, {path: []string{"expedicoes", "logistica", "formaFrete"}, target: "freight_methods"}, {path: []string{"expedicoes", "logistica", "transportador"}, target: "carriers"},
-	}})
-	register("crm/assuntos", projection{list: opsListProjection("crm/assuntos"), detail: opsDetailProjection("crm/assuntos"), refs: []refSpec{
-		{path: []string{"estagio"}, target: "crm/estagios"}, {path: []string{"acoesRecentes", "itens", "idUsuario"}, target: "users"}, {path: []string{"acoesRecentes", "itens", "idUsuarioResponsavel"}, target: "users"}, {path: []string{"anotacoesRecentes", "itens", "usuario"}, target: "users"},
-	}})
-	register("ordem-servico", projection{list: opsListProjection("ordem-servico"), detail: opsDetailProjection("ordem-servico"), refs: []refSpec{
-		{path: []string{"cliente"}, target: "contatos"}, {path: []string{"contato"}, target: "contatos"}, {path: []string{"vendedor"}, target: "contatos"}, {path: []string{"categoria"}, target: "revenue_expense_categories"}, {path: []string{"formaRecebimento"}, target: "receipt_methods"},
-	}})
+	register("separacao", projection{list: opsListProjection("separacao"), detail: opsDetailProjection("separacao")})
+	register("expedicao", projection{list: opsListProjection("expedicao"), detail: opsDetailProjection("expedicao")})
+	register("crm/assuntos", projection{list: opsListProjection("crm/assuntos"), detail: opsDetailProjection("crm/assuntos")})
+	register("ordem-servico", projection{list: opsListProjection("ordem-servico"), detail: opsDetailProjection("ordem-servico")})
 }

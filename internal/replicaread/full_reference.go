@@ -9,11 +9,11 @@ func init() {
 	register("depositos", projection{list: projectDeposit, detail: projectDeposit})
 	register("servicos", projection{list: projectService, detail: projectService})
 	register("crm/estagios", projection{list: projectStage, detail: projectStage})
-	register("categorias/todas", projection{list: projectCategoryList, detail: projectCategoryDetail, refs: []refSpec{{path: []string{"categoriaPai"}, idKey: "id", target: "categorias/todas"}}})
+	register("categorias/todas", projection{list: projectCategoryList, detail: projectCategoryDetail})
 }
 
 func projectDeposit(_ context.Context, _ *Reader, _ string, row map[string]any) (map[string]any, error) {
-	out := map[string]any{}
+	out := map[string]any{"id": nil, "descricao": nil, "tipo": nil, "desconsideraSaldo": nil, "padrao": nil, "possuiReserva": nil}
 	putInt(out, row, "id", "id")
 	putText(out, row, "descricao", "descricao")
 	putText(out, row, "tipo", "tipo")
@@ -24,7 +24,7 @@ func projectDeposit(_ context.Context, _ *Reader, _ string, row map[string]any) 
 }
 
 func projectService(_ context.Context, _ *Reader, _ string, row map[string]any) (map[string]any, error) {
-	out := map[string]any{}
+	out := map[string]any{"id": nil, "nome": nil, "codigo": nil, "preco": nil, "situacao": nil, "descricaoComplementar": nil, "observacoes": nil, "unidade": nil, "tipoItemSped": nil, "nbs": nil, "codigoListaServicos": nil}
 	putInt(out, row, "id", "id")
 	putText(out, row, "nome", "nome")
 	putText(out, row, "codigo", "codigo")
@@ -41,7 +41,7 @@ func projectService(_ context.Context, _ *Reader, _ string, row map[string]any) 
 }
 
 func projectStage(_ context.Context, _ *Reader, _ string, row map[string]any) (map[string]any, error) {
-	out := map[string]any{}
+	out := map[string]any{"id": nil, "descricao": nil, "ordem": nil}
 	putInt(out, row, "id", "id")
 	putText(out, row, "descricao", "descricao")
 	putInt(out, row, "ordem", "ordem")
@@ -83,10 +83,10 @@ func projectCategory(ctx context.Context, reader *Reader, account string, row ma
 		}
 		path[id] = true
 		defer delete(path, id)
-		out := map[string]any{}
+		out := map[string]any{"id": nil, "descricao": nil}
 		putInt(out, byID[id], "id", "id")
 		putText(out, byID[id], "descricao", "descricao")
-		var entries []any
+		entries := []any{}
 		for _, child := range children[id] {
 			entry, err := tree(child, path)
 			if err != nil {
@@ -94,9 +94,7 @@ func projectCategory(ctx context.Context, reader *Reader, account string, row ma
 			}
 			entries = append(entries, entry)
 		}
-		if len(entries) > 0 {
-			out["filhas"] = entries
-		}
+		out["filhas"] = entries
 		return out, nil
 	}
 	out, err := tree(id, map[int64]bool{})
@@ -104,8 +102,9 @@ func projectCategory(ctx context.Context, reader *Reader, account string, row ma
 		return nil, err
 	}
 	if detail {
+		out["categoriaPai"] = nil
 		if parent, ok := intColumn(row, "parent_id"); ok {
-			obj := map[string]any{"id": parent}
+			obj := map[string]any{"id": parent, "descricao": nil}
 			// categoriaPai is a documented embedded object, not an ID-only field.
 			if record := byID[parent]; record != nil {
 				putText(obj, record, "descricao", "descricao")

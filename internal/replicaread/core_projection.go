@@ -7,15 +7,6 @@ type projectionFields func(context.Context, *Reader, string, map[string]any) (ma
 
 type projection struct {
 	list, detail projectionFields
-	refs         []refSpec
-}
-
-// refSpec describes a reference in the projected object. path traverses
-// object keys and arrays; idKey is the ID key in an object, or empty for a scalar.
-type refSpec struct {
-	path   []string
-	idKey  string
-	target string
 }
 
 var projections = map[string]projection{}

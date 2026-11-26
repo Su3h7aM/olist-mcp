@@ -17,7 +17,6 @@ type purchaseRecord struct {
 	stubs        []Stub
 	items        []purchaseChild
 	installments []purchaseChild
-	stubFields   map[string]map[string]any
 	hasItems     bool
 }
 type purchaseChild struct {
@@ -35,7 +34,7 @@ func purchaseMap(raw json.RawMessage, detail bool) (*purchaseRecord, Result, err
 	if !ok {
 		return nil, res, fmt.Errorf("purchase order without id")
 	}
-	row := &purchaseRecord{id: *id, values: map[string]any{}, stubFields: map[string]map[string]any{}}
+	row := &purchaseRecord{id: *id, values: map[string]any{}}
 	known := map[string]bool{"id": true, "numero": true, "numeroPedido": true, "data": true, "dataPrevista": true, "situacao": true, "contato": true, "categoria": true, "frete": true, "pvFrete": true, "fretePorConta": true, "desconto": true, "totalProdutos": true, "totalPedidoCompra": true, "observacoes": true, "observacoesInternas": true, "notaFiscal": true, "itens": true, "parcelas": true}
 	for _, key := range unknownTop(object, known) {
 		res.add(key)
@@ -60,40 +59,50 @@ func purchaseMap(raw json.RawMessage, detail bool) (*purchaseRecord, Result, err
 			row.values[entry.col] = value
 		}
 	}
-	for _, item := range []struct{ key, col, table, text string }{{"contato", "supplier_contact_id", "contacts", "nome"}, {"categoria", "category_id", "categories", "descricao"}} {
-		if sub, ok := optObj(object, &res, "", item.key); ok {
-			if idValue, ok := optID(sub, &res, item.key+".", "id"); ok {
-				row.values[item.col] = idValue
-				row.stubs = append(row.stubs, Stub{Table: item.table, ID: *idValue})
-				fields := map[string]any{}
-				mapping := map[string]string{"nome": "descricao", "caminhoCompleto": "caminho_completo"}
-				if item.table == "contacts" {
-					mapping = map[string]string{"nome": "nome", "codigo": "codigo", "fantasia": "fantasia", "tipoPessoa": "tipo_pessoa", "cpfCnpj": "cpf_cnpj", "inscricaoEstadual": "inscricao_estadual", "rg": "rg", "telefone": "telefone", "celular": "celular", "email": "email"}
+	for _, entry := range []struct {
+		key, idcol, table string
+		fields            map[string]string
+	}{
+		{"contato", "supplier_contact_id", "contacts", map[string]string{"nome": "contato_nome", "codigo": "contato_codigo", "fantasia": "contato_fantasia", "tipoPessoa": "contato_tipo_pessoa", "cpfCnpj": "contato_cpf_cnpj", "inscricaoEstadual": "contato_inscricao_estadual", "rg": "contato_rg", "telefone": "contato_telefone", "celular": "contato_celular", "email": "contato_email"}},
+		{"categoria", "category_id", "categories", map[string]string{"nome": "categoria_nome", "caminhoCompleto": "categoria_caminho_completo"}},
+	} {
+		if sub, ok := optObj(object, &res, "", entry.key); ok {
+			if id, ok := optID(sub, &res, entry.key+".", "id"); ok {
+				row.values[entry.idcol] = id
+				row.stubs = append(row.stubs, Stub{Table: entry.table, ID: *id})
+			}
+			known := map[string]bool{"id": true}
+			for key, col := range entry.fields {
+				known[key] = true
+				if raw, exists := sub[key]; exists && isNull(raw) {
+					row.values[col] = nil
+				} else if value, ok := optString(sub, &res, entry.key+".", key); ok {
+					row.values[col] = value
 				}
-				knownSub := map[string]bool{"id": true}
-				for key, col := range mapping {
-					knownSub[key] = true
-					if value, ok := optString(sub, &res, item.key+".", key); ok {
-						fields[col] = *value
+			}
+			if entry.key == "contato" {
+				known["endereco"] = true
+				addressFields := map[string]string{"endereco": "contato_endereco_endereco", "numero": "contato_endereco_numero", "complemento": "contato_endereco_complemento", "bairro": "contato_endereco_bairro", "municipio": "contato_endereco_municipio", "cep": "contato_endereco_cep", "uf": "contato_endereco_uf", "pais": "contato_endereco_pais"}
+				if raw, exists := sub["endereco"]; exists && isNull(raw) {
+					for _, col := range addressFields {
+						row.values[col] = nil
 					}
-				}
-				if item.table == "contacts" {
-					knownSub["endereco"] = true
-					if address, ok := optObj(sub, &res, "contato.", "endereco"); ok {
-						for key, col := range map[string]string{"endereco": "endereco_logradouro", "numero": "endereco_numero", "complemento": "endereco_complemento", "bairro": "endereco_bairro", "municipio": "endereco_municipio", "cep": "endereco_cep", "uf": "endereco_uf", "pais": "endereco_pais"} {
-							if value, ok := optString(address, &res, "contato.endereco.", key); ok {
-								fields[col] = *value
-							}
+				} else if address, ok := optObj(sub, &res, "contato.", "endereco"); ok {
+					for key, col := range addressFields {
+						if raw, exists := address[key]; exists && isNull(raw) {
+							row.values[col] = nil
+						} else if value, ok := optString(address, &res, "contato.endereco.", key); ok {
+							row.values[col] = value
 						}
 					}
 				}
-				row.stubFields[item.table] = fields
-				for _, key := range unknownTop(sub, knownSub) {
-					res.add(item.key + "." + key)
-				}
+			}
+			for _, key := range unknownTop(sub, known) {
+				res.add(entry.key + "." + key)
 			}
 		}
 	}
+
 	if sub, ok := optObj(object, &res, "", "notaFiscal"); ok {
 		for _, field := range []struct{ key, col, kind string }{{"id", "invoice_id", "i"}, {"numero", "invoice_number", "s"}, {"natureza", "invoice_nature", "s"}, {"dataEmissao", "invoice_date", "t"}, {"valor", "invoice_total_cents", "m"}} {
 			purchaseField(sub, &res, "notaFiscal.", field.key, field.col, field.kind, row.values)
@@ -123,13 +132,12 @@ func purchaseMap(raw json.RawMessage, detail bool) (*purchaseRecord, Result, err
 				}
 				if id, ok := optID(produto, &res, "itens.produto.", "id"); ok {
 					lineItem.values["product_id"] = id
-					stub := Stub{Table: "products", ID: *id, Texts: map[string]string{}}
-					for _, key := range []string{"sku", "descricao"} {
-						if value, ok := optString(produto, &res, "itens.produto.", key); ok {
-							stub.Texts[key] = *value
-						}
+					row.stubs = append(row.stubs, Stub{Table: "products", ID: *id})
+				}
+				for key, col := range map[string]string{"sku": "produto_sku", "descricao": "produto_descricao"} {
+					if value, ok := optString(produto, &res, "itens.produto.", key); ok {
+						lineItem.values[col] = value
 					}
-					row.stubs = append(row.stubs, stub)
 				}
 				for _, key := range unknownTop(produto, map[string]bool{"id": true, "sku": true, "descricao": true, "tipo": true}) {
 					res.add("itens.produto." + key)
@@ -243,14 +251,7 @@ func purchaseWrite(ctx context.Context, db *sql.DB, account string, raw json.Raw
 	if err = ensureStubs(ctx, tx, account, record.stubs, stamp); err != nil {
 		return res, err
 	}
-	for _, stub := range record.stubs {
-		for column, value := range record.stubFields[stub.Table] {
-			query := "UPDATE " + stub.Table + " SET " + column + "=COALESCE(" + column + ", ?) WHERE account_id=? AND id=? AND is_stub=1"
-			if _, err = tx.ExecContext(ctx, query, value, account, stub.ID); err != nil {
-				return res, err
-			}
-		}
-	}
+
 	names := []string{"account_id", "id"}
 	args := []any{account, record.id}
 	var cols []string

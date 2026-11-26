@@ -26,8 +26,8 @@ func orderListProjection(_ context.Context, _ *Reader, _ string, row map[string]
 		key    string
 		fields map[string]string
 	}{
-		{"ecommerce", map[string]string{"ecommerce_id": "id", "ecommerce_numero_pedido_ecommerce": "numeroPedidoEcommerce", "ecommerce_numero_pedido_canal_venda": "numeroPedidoCanalVenda"}},
-		{"transportador", map[string]string{"transportador_id": "id", "transportador_frete_por_conta": "fretePorConta", "transportador_codigo_rastreamento": "codigoRastreamento", "transportador_url_rastreamento": "urlRastreamento", "transportador_forma_envio_id": "formaEnvio", "transportador_forma_frete_id": "formaFrete"}},
+		{"ecommerce", map[string]string{"ecommerce_id": "id", "ecommerce_nome": "nome", "ecommerce_canal_venda": "canalVenda", "ecommerce_numero_pedido_ecommerce": "numeroPedidoEcommerce", "ecommerce_numero_pedido_canal_venda": "numeroPedidoCanalVenda"}},
+		{"transportador", map[string]string{"transportador_id": "id", "transportador_nome": "nome", "transportador_frete_por_conta": "fretePorConta", "transportador_codigo_rastreamento": "codigoRastreamento", "transportador_url_rastreamento": "urlRastreamento", "transportador_forma_envio_id": "formaEnvio", "transportador_forma_frete_id": "formaFrete"}},
 	} {
 		obj := map[string]any{}
 		for col, key := range spec.fields {
@@ -54,12 +54,26 @@ func orderDetailProjection(ctx context.Context, r *Reader, account string, row m
 	})
 	orderMoney(out, row, map[string]string{"valor_total_produtos_cents": "valorTotalProdutos", "valor_total_pedido_cents": "valorTotalPedido", "valor_desconto_cents": "valorDesconto", "valor_frete_cents": "valorFrete", "valor_frete_pago_empresa_cents": "valorFretePagoEmpresa", "valor_outras_despesas_cents": "valorOutrasDespesas"})
 	orderRefs(out, row, map[string]string{"lista_preco_id": "listaPreco", "cliente_id": "cliente", "deposito_id": "deposito", "vendedor_id": "vendedor", "natureza_operacao_id": "naturezaOperacao", "intermediador_id": "intermediador"})
+	out["cliente"] = documentContact(row)
 	address := map[string]any{}
 	copyOrderFields(address, row, map[string]string{"endereco_entrega_endereco": "endereco", "endereco_entrega_numero": "numero", "endereco_entrega_complemento": "complemento", "endereco_entrega_bairro": "bairro", "endereco_entrega_municipio": "municipio", "endereco_entrega_cep": "cep", "endereco_entrega_uf": "uf", "endereco_entrega_pais": "pais", "endereco_entrega_nome_destinatario": "nomeDestinatario", "endereco_entrega_cpf_cnpj": "cpfCnpj", "endereco_entrega_tipo_pessoa": "tipoPessoa", "endereco_entrega_telefone": "telefone", "endereco_entrega_inscricao_estadual": "inscricaoEstadual"})
 	if len(address) > 0 {
 		out["enderecoEntrega"] = address
 	}
 	list, _ := orderListProjection(ctx, r, account, row)
+	for _, ref := range []struct{ key, id, name string }{{"formaEnvio", "transportador_forma_envio_id", "transportador_forma_envio_nome"}, {"formaFrete", "transportador_forma_frete_id", "transportador_forma_frete_nome"}} {
+		if row[ref.id] != nil || row[ref.name] != nil {
+			transport, ok := list["transportador"].(map[string]any)
+			if !ok {
+				transport = map[string]any{}
+				list["transportador"] = transport
+			}
+			transport[ref.key] = map[string]any{"id": row[ref.id], "nome": row[ref.name]}
+		}
+	}
+	if row["vendedor_id"] != nil || row["vendedor_nome"] != nil {
+		out["vendedor"] = map[string]any{"id": row["vendedor_id"], "nome": row["vendedor_nome"]}
+	}
 	for _, key := range []string{"ecommerce", "transportador"} {
 		if v, ok := list[key]; ok {
 			out[key] = v
@@ -74,6 +88,11 @@ func orderDetailProjection(ctx context.Context, r *Reader, account string, row m
 	payment := map[string]any{}
 	copyOrderFields(payment, row, map[string]string{"pagamento_condicao": "condicaoPagamento"})
 	orderRefs(payment, row, map[string]string{"pagamento_categoria_id": "categoria", "pagamento_forma_recebimento_id": "formaRecebimento", "pagamento_meio_pagamento_id": "meioPagamento"})
+	for _, ref := range []struct{ key, id, value, field string }{{"categoria", "pagamento_categoria_id", "pagamento_categoria_descricao", "descricao"}, {"formaRecebimento", "pagamento_forma_recebimento_id", "pagamento_forma_recebimento_nome", "nome"}, {"meioPagamento", "pagamento_meio_pagamento_id", "pagamento_meio_pagamento_nome", "nome"}} {
+		if row[ref.id] != nil || row[ref.value] != nil {
+			payment[ref.key] = map[string]any{"id": row[ref.id], ref.field: row[ref.value]}
+		}
+	}
 	for _, group := range []struct {
 		table, order, key   string
 		fields, refs, money map[string]string
@@ -93,7 +112,15 @@ func orderDetailProjection(ctx context.Context, r *Reader, account string, row m
 			copyOrderFields(item, child, group.fields)
 			orderRefs(item, child, group.refs)
 			orderMoney(item, child, group.money)
+			if group.table == "order_items" && (child["product_id"] != nil || child["produto_sku"] != nil || child["produto_descricao"] != nil || child["produto_tipo"] != nil) {
+				item["produto"] = map[string]any{"id": child["product_id"], "sku": child["produto_sku"], "descricao": child["produto_descricao"], "tipo": child["produto_tipo"]}
+			}
 			if group.table == "order_installments" {
+				for _, ref := range []struct{ key, id, name string }{{"formaRecebimento", "forma_recebimento_id", "forma_recebimento_nome"}, {"meioPagamento", "meio_pagamento_id", "meio_pagamento_nome"}} {
+					if child[ref.id] != nil || child[ref.name] != nil {
+						item[ref.key] = map[string]any{"id": child[ref.id], "nome": child[ref.name]}
+					}
+				}
 				transaction := map[string]any{}
 				copyOrderFields(transaction, child, map[string]string{"transacao_id_externo": "idExterno", "transacao_id_pagamento_externo": "idPagamentoExterno"})
 				if len(transaction) > 0 {
@@ -139,23 +166,5 @@ func orderMoney(out, row map[string]any, fields map[string]string) {
 }
 
 func init() {
-	register("pedidos", projection{list: orderListProjection, detail: orderDetailProjection, refs: []refSpec{
-		{path: []string{"cliente"}, idKey: "id", target: "contatos"},
-		{path: []string{"ecommerce"}, idKey: "id", target: "sales_channels"},
-		{path: []string{"vendedor"}, idKey: "id", target: "sellers"},
-		{path: []string{"transportador"}, idKey: "id", target: "carriers"},
-		{path: []string{"transportador", "formaEnvio"}, idKey: "id", target: "shipping_methods"},
-		{path: []string{"transportador", "formaFrete"}, idKey: "id", target: "freight_methods"},
-		{path: []string{"listaPreco"}, idKey: "id", target: "price_lists"},
-		{path: []string{"deposito"}, idKey: "id", target: "depositos"},
-		{path: []string{"naturezaOperacao"}, idKey: "id", target: "operation_natures"},
-		{path: []string{"intermediador"}, idKey: "id", target: "intermediaries"},
-		{path: []string{"pagamento", "formaRecebimento"}, idKey: "id", target: "receipt_methods"},
-		{path: []string{"pagamento", "meioPagamento"}, idKey: "id", target: "payment_means"},
-		{path: []string{"pagamento", "categoria"}, idKey: "id", target: "revenue_expense_categories"},
-		{path: []string{"pagamento", "parcelas", "formaRecebimento"}, idKey: "id", target: "receipt_methods"},
-		{path: []string{"pagamento", "parcelas", "meioPagamento"}, idKey: "id", target: "payment_means"},
-		{path: []string{"itens", "produto"}, idKey: "id", target: "produtos"},
-		{path: []string{"notaFiscal"}, idKey: "id", target: "notas"},
-	}})
+	register("pedidos", projection{list: orderListProjection, detail: orderDetailProjection})
 }

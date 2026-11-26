@@ -14,7 +14,7 @@ import (
 func saveOnDemandDB(test *testing.T) (*sql.DB, *replicaread.Reader) {
 	test.Helper()
 	db := openTestDB(test)
-	reader := replicaread.New(db, nil)
+	reader := replicaread.New(db)
 	return db, reader
 }
 
@@ -26,18 +26,19 @@ func TestSaveOnDemandProductIsReadable(t *testing.T) {
 	if err := SaveOnDemand(ctx, db, "acc-a", "produtos", "100", payload, now); err != nil {
 		t.Fatal(err)
 	}
-	record, found, err := reader.Record(ctx, "acc-a", "produtos", "100", false)
+	record, found, err := reader.Record(ctx, "acc-a", "produtos", "100")
 	if err != nil || !found {
 		t.Fatalf("saved product: found=%v err=%v", found, err)
 	}
-	if record.RemoteID != "100" || record.Fields["sku"] != "SKU-1" {
-		t.Fatalf("record = %+v", record)
+	var product struct {
+		ID  int64  `json:"id"`
+		SKU string `json:"sku"`
 	}
-	if record.ObservedAt == "" {
-		t.Fatal("empty observed_at")
+	if err := json.Unmarshal(record, &product); err != nil || product.ID != 100 || product.SKU != "SKU-1" {
+		t.Fatalf("record = %s: %v", record, err)
 	}
 	// The other account must not see the row.
-	if _, found, err := reader.Record(ctx, "acc-b", "produtos", "100", false); err != nil || found {
+	if _, found, err := reader.Record(ctx, "acc-b", "produtos", "100"); err != nil || found {
 		t.Fatalf("acc-b: found=%v err=%v", found, err)
 	}
 }
@@ -50,19 +51,22 @@ func TestSaveOnDemandRoutesEachResource(t *testing.T) {
 	if err := SaveOnDemand(ctx, db, "acc-a", "contatos", "800", contact, now); err != nil {
 		t.Fatal(err)
 	}
-	if _, found, err := reader.Record(ctx, "acc-a", "contatos", "800", false); err != nil || !found {
+	if _, found, err := reader.Record(ctx, "acc-a", "contatos", "800"); err != nil || !found {
 		t.Fatalf("saved contact: found=%v err=%v", found, err)
 	}
 	order := json.RawMessage(`{"id": 12, "numeroPedido": 7, "situacao": 1}`)
 	if err := SaveOnDemand(ctx, db, "acc-a", "pedidos", "12", order, now); err != nil {
 		t.Fatal(err)
 	}
-	record, found, err := reader.Record(ctx, "acc-a", "pedidos", "12", false)
+	record, found, err := reader.Record(ctx, "acc-a", "pedidos", "12")
 	if err != nil || !found {
 		t.Fatalf("saved order: found=%v err=%v", found, err)
 	}
-	if record.Fields["numeroPedido"] != int64(7) {
-		t.Fatalf("order fields = %#v", record.Fields)
+	var saved struct {
+		NumeroPedido int64 `json:"numeroPedido"`
+	}
+	if err := json.Unmarshal(record, &saved); err != nil || saved.NumeroPedido != 7 {
+		t.Fatalf("order = %s: %v", record, err)
 	}
 }
 

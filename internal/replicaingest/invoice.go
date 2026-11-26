@@ -11,8 +11,9 @@ import (
 )
 
 type InvoiceRow struct {
-	ID      int64
-	Present map[string]bool
+	ID        int64
+	Present   map[string]bool
+	Snapshots map[string]*string
 
 	Numero           *string
 	Serie            *string
@@ -104,7 +105,7 @@ type InvoiceRow struct {
 }
 
 func newInvoiceRow(id int64) *InvoiceRow {
-	return &InvoiceRow{ID: id, Present: map[string]bool{}}
+	return &InvoiceRow{ID: id, Present: map[string]bool{}, Snapshots: map[string]*string{}}
 }
 
 func (row *InvoiceRow) set(col string) {
@@ -112,6 +113,25 @@ func (row *InvoiceRow) set(col string) {
 }
 
 var invoiceColumns = []string{
+	"cliente_nome",
+	"cliente_codigo",
+	"cliente_fantasia",
+	"cliente_tipo_pessoa",
+	"cliente_cpf_cnpj",
+	"cliente_inscricao_estadual",
+	"cliente_rg",
+	"cliente_telefone",
+	"cliente_celular",
+	"cliente_email",
+	"cliente_endereco_endereco",
+	"cliente_endereco_numero",
+	"cliente_endereco_complemento",
+	"cliente_endereco_bairro",
+	"cliente_endereco_municipio",
+	"cliente_endereco_cep",
+	"cliente_endereco_uf",
+	"cliente_endereco_pais",
+	"vendedor_nome",
 	"numero", "serie", "tipo", "situacao", "finalidade", "regime_tributario",
 	"data_emissao", "data_inclusao", "data_prevista",
 	"cliente_id", "vendedor_id",
@@ -143,7 +163,26 @@ var invoiceColumns = []string{
 }
 
 var invoiceListColumns = map[string]bool{
-	"numero": true, "serie": true, "tipo": true, "situacao": true,
+	"cliente_nome":                 true,
+	"cliente_codigo":               true,
+	"cliente_fantasia":             true,
+	"cliente_tipo_pessoa":          true,
+	"cliente_cpf_cnpj":             true,
+	"cliente_inscricao_estadual":   true,
+	"cliente_rg":                   true,
+	"cliente_telefone":             true,
+	"cliente_celular":              true,
+	"cliente_email":                true,
+	"cliente_endereco_endereco":    true,
+	"cliente_endereco_numero":      true,
+	"cliente_endereco_complemento": true,
+	"cliente_endereco_bairro":      true,
+	"cliente_endereco_municipio":   true,
+	"cliente_endereco_cep":         true,
+	"cliente_endereco_uf":          true,
+	"cliente_endereco_pais":        true,
+	"vendedor_nome":                true,
+	"numero":                       true, "serie": true, "tipo": true, "situacao": true,
 	"data_emissao": true, "data_prevista": true,
 	"cliente_id": true, "vendedor_id": true,
 	"codigo_rastreamento": true, "url_rastreamento": true, "frete_por_conta": true,
@@ -164,6 +203,9 @@ var invoiceListColumns = map[string]bool{
 }
 
 func (row *InvoiceRow) value(col string) any {
+	if value, ok := row.Snapshots[col]; ok {
+		return value
+	}
 	switch col {
 	case "numero":
 		return row.Numero
@@ -322,7 +364,8 @@ func (row *InvoiceRow) value(col string) any {
 }
 
 type InvoiceItem struct {
-	ItemID                     int64
+	Position                   int
+	ItemID                     *int64
 	Codigo                     *string
 	Descricao                  *string
 	Cfop                       *string
@@ -383,6 +426,7 @@ type InvoiceMarker struct {
 
 type InvoiceList struct {
 	Row   *InvoiceRow
+	Items []InvoiceItem
 	Stubs []Stub
 }
 
@@ -499,6 +543,61 @@ var invoiceClienteKnown = map[string]bool{
 	"tipoPessoa": true, "cpfCnpj": true, "inscricaoEstadual": true,
 	"rg": true, "telefone": true, "celular": true, "email": true,
 	"endereco": true,
+}
+
+// markInvoiceSnapshotNulls distinguishes explicit null from an absent key.
+func markInvoiceSnapshotNulls(obj rawObj, row *InvoiceRow) {
+	groups := map[string]map[string]string{
+		"cliente":         {"id": "cliente_id", "nome": "cliente_nome", "codigo": "cliente_codigo", "fantasia": "cliente_fantasia", "tipoPessoa": "cliente_tipo_pessoa", "cpfCnpj": "cliente_cpf_cnpj", "inscricaoEstadual": "cliente_inscricao_estadual", "rg": "cliente_rg", "telefone": "cliente_telefone", "celular": "cliente_celular", "email": "cliente_email"},
+		"vendedor":        {"id": "vendedor_id", "nome": "vendedor_nome"},
+		"enderecoEntrega": {"bairro": "endereco_entrega_bairro", "cep": "endereco_entrega_cep", "complemento": "endereco_entrega_complemento", "cpfCnpj": "endereco_entrega_cpf_cnpj", "endereco": "endereco_entrega_endereco", "inscricaoEstadual": "endereco_entrega_inscricao_estadual", "municipio": "endereco_entrega_municipio", "nomeDestinatario": "endereco_entrega_nome_destinatario", "numero": "endereco_entrega_numero", "pais": "endereco_entrega_pais", "telefone": "endereco_entrega_telefone", "tipoPessoa": "endereco_entrega_tipo_pessoa", "uf": "endereco_entrega_uf"},
+		"transportador":   {"nome": "transportador_nome", "cpfCnpj": "transportador_cpf_cnpj", "endereco": "transportador_endereco", "ie": "transportador_ie", "municipio": "transportador_municipio", "uf": "transportador_uf"},
+		"ecommerce":       {"id": "ecommerce_id", "nome": "ecommerce_nome", "canalVenda": "ecommerce_canal_venda", "numeroPedidoCanalVenda": "ecommerce_numero_pedido_canal_venda", "numeroPedidoEcommerce": "ecommerce_numero_pedido_ecommerce"},
+		"origem":          {"id": "origem_id", "tipo": "origem_tipo"},
+	}
+	address := map[string]string{"endereco": "cliente_endereco_endereco", "numero": "cliente_endereco_numero", "complemento": "cliente_endereco_complemento", "bairro": "cliente_endereco_bairro", "municipio": "cliente_endereco_municipio", "cep": "cliente_endereco_cep", "uf": "cliente_endereco_uf", "pais": "cliente_endereco_pais"}
+	mark := func(col string) { row.set(col) }
+	for name, fields := range groups {
+		raw, exists := obj[name]
+		if !exists {
+			continue
+		}
+		if isNull(raw) {
+			for _, col := range fields {
+				mark(col)
+			}
+			if name == "cliente" {
+				for _, col := range address {
+					mark(col)
+				}
+			}
+			continue
+		}
+		nested, err := asObject(raw)
+		if err != nil {
+			continue
+		}
+		for key, col := range fields {
+			if v, ok := nested[key]; ok && isNull(v) {
+				mark(col)
+			}
+		}
+		if name == "cliente" {
+			if v, ok := nested["endereco"]; ok {
+				if isNull(v) {
+					for _, col := range address {
+						mark(col)
+					}
+				} else if a, err := asObject(v); err == nil {
+					for key, col := range address {
+						if value, ok := a[key]; ok && isNull(value) {
+							mark(col)
+						}
+					}
+				}
+			}
+		}
+	}
 }
 
 func invoiceCodeToText(obj rawObj, res *Result, prefix, key string, allowed map[string]bool) (*string, bool, error) {
@@ -687,18 +786,86 @@ func mapInvoiceBase(obj rawObj, res *Result, row *InvoiceRow, prefix string, stu
 		for _, key := range unknownTop(cliente, invoiceClienteKnown) {
 			res.add(prefix + "cliente." + key)
 		}
-		texts := map[string]string{}
-		if name, present := optString(cliente, res, prefix+"cliente.", "nome"); present {
-			texts["nome"] = *name
-		}
 		if contactID, present := optID(cliente, res, prefix+"cliente.", "id"); present {
 			row.ClienteID = contactID
 			row.set("cliente_id")
-			*stubs = append(*stubs, Stub{Table: "contacts", ID: *contactID, Texts: texts})
+			*stubs = append(*stubs, Stub{Table: "contacts", ID: *contactID})
 		}
-		for _, key := range []string{"codigo", "fantasia", "tipoPessoa", "cpfCnpj", "inscricaoEstadual", "rg", "telefone", "celular", "email", "endereco"} {
-			if raw, carried := cliente[key]; carried && !isNull(raw) {
-				res.add(prefix + "cliente." + key)
+		if value, present := optString(cliente, res, prefix+"cliente.", "nome"); present {
+			row.Snapshots["cliente_nome"] = value
+			row.set("cliente_nome")
+		}
+		if value, present := optString(cliente, res, prefix+"cliente.", "codigo"); present {
+			row.Snapshots["cliente_codigo"] = value
+			row.set("cliente_codigo")
+		}
+		if value, present := optString(cliente, res, prefix+"cliente.", "fantasia"); present {
+			row.Snapshots["cliente_fantasia"] = value
+			row.set("cliente_fantasia")
+		}
+		if value, present := optString(cliente, res, prefix+"cliente.", "tipoPessoa"); present {
+			row.Snapshots["cliente_tipo_pessoa"] = value
+			row.set("cliente_tipo_pessoa")
+		}
+		if value, present := optString(cliente, res, prefix+"cliente.", "cpfCnpj"); present {
+			row.Snapshots["cliente_cpf_cnpj"] = value
+			row.set("cliente_cpf_cnpj")
+		}
+		if value, present := optString(cliente, res, prefix+"cliente.", "inscricaoEstadual"); present {
+			row.Snapshots["cliente_inscricao_estadual"] = value
+			row.set("cliente_inscricao_estadual")
+		}
+		if value, present := optString(cliente, res, prefix+"cliente.", "rg"); present {
+			row.Snapshots["cliente_rg"] = value
+			row.set("cliente_rg")
+		}
+		if value, present := optString(cliente, res, prefix+"cliente.", "telefone"); present {
+			row.Snapshots["cliente_telefone"] = value
+			row.set("cliente_telefone")
+		}
+		if value, present := optString(cliente, res, prefix+"cliente.", "celular"); present {
+			row.Snapshots["cliente_celular"] = value
+			row.set("cliente_celular")
+		}
+		if value, present := optString(cliente, res, prefix+"cliente.", "email"); present {
+			row.Snapshots["cliente_email"] = value
+			row.set("cliente_email")
+		}
+		if endereco, present := optObj(cliente, res, prefix+"cliente.", "endereco"); present {
+			for _, key := range unknownTop(endereco, map[string]bool{"endereco": true, "numero": true, "complemento": true, "bairro": true, "municipio": true, "cep": true, "uf": true, "pais": true}) {
+				res.add(prefix + "cliente.endereco." + key)
+			}
+			if value, present := optString(endereco, res, prefix+"cliente.endereco.", "endereco"); present {
+				row.Snapshots["cliente_endereco_endereco"] = value
+				row.set("cliente_endereco_endereco")
+			}
+			if value, present := optString(endereco, res, prefix+"cliente.endereco.", "numero"); present {
+				row.Snapshots["cliente_endereco_numero"] = value
+				row.set("cliente_endereco_numero")
+			}
+			if value, present := optString(endereco, res, prefix+"cliente.endereco.", "complemento"); present {
+				row.Snapshots["cliente_endereco_complemento"] = value
+				row.set("cliente_endereco_complemento")
+			}
+			if value, present := optString(endereco, res, prefix+"cliente.endereco.", "bairro"); present {
+				row.Snapshots["cliente_endereco_bairro"] = value
+				row.set("cliente_endereco_bairro")
+			}
+			if value, present := optString(endereco, res, prefix+"cliente.endereco.", "municipio"); present {
+				row.Snapshots["cliente_endereco_municipio"] = value
+				row.set("cliente_endereco_municipio")
+			}
+			if value, present := optString(endereco, res, prefix+"cliente.endereco.", "cep"); present {
+				row.Snapshots["cliente_endereco_cep"] = value
+				row.set("cliente_endereco_cep")
+			}
+			if value, present := optString(endereco, res, prefix+"cliente.endereco.", "uf"); present {
+				row.Snapshots["cliente_endereco_uf"] = value
+				row.set("cliente_endereco_uf")
+			}
+			if value, present := optString(endereco, res, prefix+"cliente.endereco.", "pais"); present {
+				row.Snapshots["cliente_endereco_pais"] = value
+				row.set("cliente_endereco_pais")
 			}
 		}
 	}
@@ -726,8 +893,9 @@ func mapInvoiceBase(obj rawObj, res *Result, row *InvoiceRow, prefix string, stu
 			row.set("vendedor_id")
 			*stubs = append(*stubs, Stub{Table: "sellers", ID: *sellerID})
 		}
-		if _, present := optString(vendedor, res, prefix+"vendedor.", "nome"); present {
-			res.add(prefix + "vendedor.nome")
+		if name, present := optString(vendedor, res, prefix+"vendedor.", "nome"); present {
+			row.Snapshots["vendedor_nome"] = name
+			row.set("vendedor_nome")
 		}
 	}
 	invoiceBareRef(obj, res, "idFormaEnvio", "shipping_methods", "forma_envio_id", row, stubs)
@@ -807,7 +975,7 @@ func mapInvoiceBase(obj rawObj, res *Result, row *InvoiceRow, prefix string, stu
 	return nil
 }
 
-// MapInvoiceList maps one /notas list item. itens[] is carried by the list but a list write never touches children, so it stays unmapped.
+// MapInvoiceList maps one /notas list item, including documented items.
 func MapInvoiceList(raw json.RawMessage) (*InvoiceList, Result, error) {
 	var res Result
 	obj, err := asObject(raw)
@@ -825,6 +993,14 @@ func MapInvoiceList(raw json.RawMessage) (*InvoiceList, Result, error) {
 	if err := mapInvoiceBase(obj, &res, mapped.Row, "", &mapped.Stubs); err != nil {
 		return nil, res, err
 	}
+	if itens, present := optArray(obj, &res, "", "itens"); present {
+		for position, rawItem := range itens {
+			if item, ok := mapInvoiceItem(rawItem, &res, &mapped.Stubs, position); ok {
+				mapped.Items = append(mapped.Items, *item)
+			}
+		}
+	}
+	markInvoiceSnapshotNulls(obj, mapped.Row)
 	return mapped, res.finish(), nil
 }
 
@@ -842,7 +1018,7 @@ func mapInvoiceItemTax(itemObj rawObj, res *Result, key string) *int64 {
 	return nil
 }
 
-func mapInvoiceItem(raw json.RawMessage, res *Result, stubs *[]Stub) (*InvoiceItem, bool) {
+func mapInvoiceItem(raw json.RawMessage, res *Result, stubs *[]Stub, position int) (*InvoiceItem, bool) {
 	itemObj, err := asObject(raw)
 	if err != nil {
 		res.add("itens")
@@ -851,12 +1027,8 @@ func mapInvoiceItem(raw json.RawMessage, res *Result, stubs *[]Stub) (*InvoiceIt
 	for _, key := range unknownTop(itemObj, invoiceItemKnown) {
 		res.add("itens." + key)
 	}
-	id, present := optID(itemObj, res, "itens.", "idItem")
-	if !present {
-		res.add("itens.idItem")
-		return nil, false
-	}
-	item := &InvoiceItem{ItemID: *id}
+	id, _ := optID(itemObj, res, "itens.", "idItem")
+	item := &InvoiceItem{ItemID: id, Position: position}
 	if text, present := optString(itemObj, res, "itens.", "codigo"); present {
 		item.Codigo = text
 	}
@@ -954,6 +1126,19 @@ func mapInvoiceItem(raw json.RawMessage, res *Result, stubs *[]Stub) (*InvoiceIt
 }
 
 // MapInvoiceDetail maps one GET /notas/{idNota} detail.
+func insertInvoiceItems(ctx context.Context, tx *sql.Tx, accountID string, invoiceID int64, items []InvoiceItem) error {
+	if err := deleteChildren(ctx, tx, accountID, "invoice_items", "invoice_id", invoiceID); err != nil {
+		return err
+	}
+	for _, item := range items {
+		_, err := tx.ExecContext(ctx, `INSERT INTO invoice_items(account_id, invoice_id, position, item_id, product_id, codigo, descricao, cfop, natureza_operacao, ncm, unidade, quantidade, valor_unitario_cents, valor_total_cents) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, accountID, invoiceID, item.Position, item.ItemID, item.ProductID, item.Codigo, item.Descricao, item.Cfop, item.NaturezaOperacao, item.Ncm, item.Unidade, item.Quantidade, item.ValorUnitarioCents, item.ValorTotalCents)
+		if err != nil {
+			return fmt.Errorf("replicaingest: insert invoice item: %w", err)
+		}
+	}
+	return nil
+}
+
 func MapInvoiceDetail(raw json.RawMessage) (*InvoiceDetail, Result, error) {
 	var res Result
 	obj, err := asObject(raw)
@@ -1114,8 +1299,8 @@ func MapInvoiceDetail(raw json.RawMessage) (*InvoiceDetail, Result, error) {
 		}
 	}
 	if itens, present := optArray(obj, &res, "", "itens"); present {
-		for _, rawItem := range itens {
-			item, mappedItem := mapInvoiceItem(rawItem, &res, &mapped.Stubs)
+		for position, rawItem := range itens {
+			item, mappedItem := mapInvoiceItem(rawItem, &res, &mapped.Stubs, position)
 			if !mappedItem {
 				continue
 			}
@@ -1208,6 +1393,7 @@ func MapInvoiceDetail(raw json.RawMessage) (*InvoiceDetail, Result, error) {
 			mapped.Markers = append(mapped.Markers, marker)
 		}
 	}
+	markInvoiceSnapshotNulls(obj, mapped.Row)
 	return mapped, res.finish(), nil
 }
 
@@ -1282,10 +1468,13 @@ func invoiceWriteListTx(ctx context.Context, tx *sql.Tx, accountID string, mappe
 	if err := ensureStubs(ctx, tx, accountID, mapped.Stubs, nowStr); err != nil {
 		return err
 	}
-	return upsertInvoiceRow(ctx, tx, accountID, mapped.Row, carriedInvoiceListCols(mapped.Row), nowStr, false)
+	if err := upsertInvoiceRow(ctx, tx, accountID, mapped.Row, carriedInvoiceListCols(mapped.Row), nowStr, false); err != nil {
+		return err
+	}
+	return insertInvoiceItems(ctx, tx, accountID, mapped.Row.ID, mapped.Items)
 }
 
-// WriteInvoiceList writes one /notas list item: the carried list columns plus list_seen_at. Detail fields, detail_state and children stay untouched.
+// WriteInvoiceList replaces documented items atomically with the header.
 func WriteInvoiceList(ctx context.Context, db *sql.DB, accountID string, item json.RawMessage, now time.Time) (Result, error) {
 	if accountID == "" {
 		return Result{}, fmt.Errorf("replicaingest: account id required")
@@ -1320,7 +1509,6 @@ func invoiceWriteDetailTx(ctx context.Context, tx *sql.Tx, accountID string, map
 	}
 	invoiceID := mapped.Row.ID
 	for _, child := range []struct{ table, col string }{
-		{"invoice_items", "invoice_id"},
 		{"invoice_installments", "invoice_id"},
 		{"invoice_integrated_payments", "invoice_id"},
 		{"invoice_markers", "invoice_id"},
@@ -1329,11 +1517,8 @@ func invoiceWriteDetailTx(ctx context.Context, tx *sql.Tx, accountID string, map
 			return err
 		}
 	}
-	for _, item := range mapped.Items {
-		query := `INSERT INTO invoice_items(account_id, invoice_id, item_id, codigo, descricao, cfop, natureza_operacao, ncm, unidade, quantidade, valor_unitario_cents, valor_total_cents, product_id, tipo, peso_bruto, peso_liq, info_adicional, obs, origem, numero_pedido_compra, numero_item_pedido_compra, gtin, gtin_embalagem, valor_frete_cents, valor_total_com_impostos_cents, cofins_valor_imposto_cents, pis_valor_imposto_cents, ipi_valor_imposto_cents, icms_valor_imposto_cents, simples_valor_imposto_cents, ibscbsis_c_class_trib, ibscbsis_cst, ibscbsis_valor_cbs_cents, ibscbsis_valor_ibs_uf_cents) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-		if _, err := tx.ExecContext(ctx, query, accountID, invoiceID, item.ItemID, item.Codigo, item.Descricao, item.Cfop, item.NaturezaOperacao, item.Ncm, item.Unidade, item.Quantidade, item.ValorUnitarioCents, item.ValorTotalCents, item.ProductID, item.Tipo, item.PesoBruto, item.PesoLiq, item.InfoAdicional, item.Obs, item.Origem, item.NumeroPedidoCompra, item.NumeroItemPedidoCompra, item.Gtin, item.GtinEmbalagem, item.ValorFreteCents, item.ValorTotalComImpostosCents, item.CofinsValorImpostoCents, item.PisValorImpostoCents, item.IpiValorImpostoCents, item.IcmsValorImpostoCents, item.SimplesValorImpostoCents, item.IbsCbsIsCClassTrib, item.IbsCbsIsCst, item.IbsCbsIsValorCbsCents, item.IbsCbsIsValorIbsUfCents); err != nil {
-			return fmt.Errorf("replicaingest: insert invoice item: %w", err)
-		}
+	if err := insertInvoiceItems(ctx, tx, accountID, invoiceID, mapped.Items); err != nil {
+		return err
 	}
 	for _, installment := range mapped.Installments {
 		query := `INSERT INTO invoice_installments(account_id, invoice_id, position, data, dias, valor_cents, observacoes, forma_pagamento_ref, meio_pagamento_ref) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`

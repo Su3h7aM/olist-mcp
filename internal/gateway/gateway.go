@@ -27,9 +27,9 @@ type Reader interface {
 // Local is the account-scoped replica the gateway reads first. It reports
 // whether the account holds the record; a miss is the normal cue to ask
 // Olist. It is satisfied by *replicaread.Reader. Resource is the public
-// name (produtos, contatos, pedidos) and view is summary or full.
+// name (produtos, contatos, pedidos).
 type Local interface {
-	Record(ctx context.Context, account, resource, remoteID string, expand bool) (replicaread.Row, bool, error)
+	Record(ctx context.Context, account, resource, remoteID string) (json.RawMessage, bool, error)
 }
 
 // Route describes a detail endpoint and its replica writer.
@@ -88,7 +88,7 @@ func New(cfg Config) (*Gateway, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	local := replicaread.New(cfg.Reader, nil)
+	local := replicaread.New(cfg.Reader)
 	routes := make(map[string]Route)
 	for _, route := range cfg.Routes {
 		routes[route.Public] = route
@@ -121,9 +121,9 @@ func (g *Gateway) Record(ctx context.Context, account, resource, id string) (mcp
 	if !ok {
 		return mcpserver.RecordResult{}, errors.New("unsupported resource")
 	}
-	row, found, err := g.local.Record(ctx, account, public, numeric, false)
+	row, found, err := g.local.Record(ctx, account, public, numeric)
 	if err == nil && found {
-		return localResult(row, g.now().UTC()), nil
+		return mcpserver.RecordResult{ID: numeric, Payload: row, Source: mcpserver.SourceReplica}, nil
 	}
 	// A miss is the normal cue to ask Olist. A broken replica must not
 	// stop an agent either, so any read error falls through to the live
@@ -135,42 +135,6 @@ func (g *Gateway) Record(ctx context.Context, account, resource, id string) (mcp
 		return mcpserver.RecordResult{}, g.fail(account, resource, err)
 	}
 	return res, nil
-}
-
-// FetchRecord fetches and saves one missing referenced record.
-func (g *Gateway) FetchRecord(ctx context.Context, account, resource, remoteID string) (bool, error) {
-	id, err := parseID(remoteID)
-	if err != nil {
-		return false, nil
-	}
-	ctx, cancel := context.WithTimeout(ctx, g.timeout)
-	defer cancel()
-	result, err := g.fetch(ctx, account, resource, id)
-	if err != nil {
-		err = g.fail(account, resource, err)
-		if errors.Is(err, mcpserver.ErrNotFound) {
-			return false, nil
-		}
-		return false, err
-	}
-	if result.ReplicaSaved == nil || !*result.ReplicaSaved {
-		return false, errors.New("replica write failed")
-	}
-	return true, nil
-}
-
-// localResult turns a replica row into the record agents see. The full view
-// carries the stored columns.
-func localResult(row replicaread.Row, now time.Time) mcpserver.RecordResult {
-	raw, err := json.Marshal(row.Fields)
-	if err != nil {
-		raw = json.RawMessage(`{}`)
-	}
-	observed := now
-	if parsed, err := time.Parse(time.RFC3339, row.ObservedAt); err == nil {
-		observed = parsed
-	}
-	return mcpserver.RecordResult{ID: row.RemoteID, Payload: raw, ObservedAt: observed, Source: mcpserver.SourceReplica}
 }
 
 // fetch reads one record from Olist and saves it before returning.

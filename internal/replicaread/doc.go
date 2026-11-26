@@ -1,7 +1,7 @@
-// Package replicaread reads account-scoped records and sync coverage from the relational replica.
-// Page projects the documented list item shape and Record projects the documented detail shape. Only stored data can be returned; source pagination metadata and fields not persisted by ingest are unavailable.
-//
-// Each resource registers a projection with register. Its list and detail projectionFields functions receive the account and a scanned row from that account's resource table, and return maps keyed by documented API field names. Child-table reads must also filter by account. A refSpec identifies a reference by its projected path, its object ID key (or an empty key for a scalar), and the target public resource. Paths traverse arrays as well as objects. References must be represented by their stored ID or documented embedded object when expansion is disabled.
-//
-// Expansion resolves declared references one level deep against the same account, optionally fetching missing public records, with per-call memoization and a limit of 50 fetches. Internal reference tables have no gateway fetch route; missing, stub, and unregistered targets remain unresolved. purchase_order_item cannot be resolved by ID because its key is account, parent order, and position. Unresolved references are represented as an object with id and resolved=false. Fetch failures do not fail the read. Reader queries never expose sync bookkeeping. Coverage reflects the stored sync state, and Page uses ascending remote IDs with exact HasMore pagination.
+// Package replicaread reads account-scoped Olist records from the local replica.
+// Page and Record use the same detail projection and never fetch upstream.
+// The completed depositos, categorias/todas, servicos and crm/estagios
+// projections emit unavailable documented fields as null, absent nested
+// objects as null, and empty arrays as []. Other projections remain incomplete
+// and do not yet consistently follow these rules or the documented schemas.
 package replicaread

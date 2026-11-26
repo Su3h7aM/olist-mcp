@@ -132,33 +132,8 @@ func financeProjection(table string, detail bool) projectionFields {
 }
 
 func init() {
-	for target, columns := range map[string]map[string]string{
-		"revenue_expense_categories": {"id": "id", "descricao": "descricao", "grupo": "grupo"},
-		"payment_methods":            {"id": "id", "nome": "nome", "situacao": "situacao"},
-		"receipt_methods":            {"id": "id", "nome": "nome", "situacao": "situacao", "forma": "forma"},
-		"financial_accounts":         {"id": "id", "descricao": "descricao", "situacao": "situacao"},
-		"payment_means":              {"id": "id", "nome": "nome"},
-	} {
-		fields := func(_ context.Context, _ *Reader, _ string, row map[string]any) (map[string]any, error) {
-			out := map[string]any{}
-			for column, key := range columns {
-				copyPresent(out, row, column, key)
-			}
-			return out, nil
-		}
-		register(target, projection{list: fields, detail: fields})
-	}
-	register("contas-pagar", projection{list: financeProjection("payables", false), detail: financeProjection("payables", true), refs: []refSpec{
-		{path: []string{"cliente"}, target: "contatos"}, {path: []string{"contato"}, target: "contatos"},
-		{path: []string{"categoria"}, target: "revenue_expense_categories"}, {path: []string{"formaPagamento"}, target: "payment_methods"},
-	}})
-	register("contas-receber", projection{list: financeProjection("receivables", false), detail: financeProjection("receivables", true), refs: []refSpec{
-		{path: []string{"cliente"}, target: "contatos"}, {path: []string{"categoria"}, target: "revenue_expense_categories"}, {path: []string{"formaRecebimento"}, target: "receipt_methods"},
-	}})
-	register("caixa", projection{list: financeProjection("cash_entries", false), detail: financeProjection("cash_entries", true), refs: []refSpec{
-		{path: []string{"conta"}, target: "financial_accounts"}, {path: []string{"contato"}, target: "contatos"}, {path: []string{"categoria"}, target: "revenue_expense_categories"},
-	}})
-	register("extratos-bancarios", projection{list: financeProjection("bank_statements", false), detail: financeProjection("bank_statements", true), refs: []refSpec{
-		{path: []string{"conta"}, target: "financial_accounts"}, {path: []string{"movimentacoes", "categoria"}, target: "revenue_expense_categories"}, {path: []string{"movimentacoes", "contato"}, target: "contatos"}, {path: []string{"movimentacoes", "lancamentoCaixa"}, target: "caixa"},
-	}})
+	register("contas-pagar", projection{list: financeProjection("payables", false), detail: financeProjection("payables", true)})
+	register("contas-receber", projection{list: financeProjection("receivables", false), detail: financeProjection("receivables", true)})
+	register("caixa", projection{list: financeProjection("cash_entries", false), detail: financeProjection("cash_entries", true)})
+	register("extratos-bancarios", projection{list: financeProjection("bank_statements", false), detail: financeProjection("bank_statements", true)})
 }

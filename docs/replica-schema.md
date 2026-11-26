@@ -1108,7 +1108,9 @@ There is one contacts table; contact types live in contact_types, linked by cont
 | --- | --- |
 | `account_id` | `account_id TEXT NOT NULL` |
 | `invoice_id` | `invoice_id INTEGER NOT NULL` |
-| `item_id` | `item_id INTEGER NOT NULL` |
+| `position` | `position INTEGER NOT NULL` |
+| `item_id` | `item_id INTEGER` |
+| `product_id` | `product_id INTEGER` |
 | `codigo` | `codigo TEXT` |
 | `descricao` | `descricao TEXT` |
 | `cfop` | `cfop TEXT` |
@@ -1118,32 +1120,52 @@ There is one contacts table; contact types live in contact_types, linked by cont
 | `quantidade` | `quantidade REAL` |
 | `valor_unitario_cents` | `valor_unitario_cents INTEGER CHECK (valor_unitario_cents >= 0)` |
 | `valor_total_cents` | `valor_total_cents INTEGER CHECK (valor_total_cents >= 0)` |
-| `product_id` | `product_id INTEGER` |
-| `tipo` | `tipo TEXT CHECK (tipo IN ('P', 'S'))` |
-| `peso_bruto` | `peso_bruto REAL` |
-| `peso_liq` | `peso_liq REAL` |
-| `info_adicional` | `info_adicional TEXT` |
-| `obs` | `obs TEXT` |
-| `origem` | `origem TEXT` |
-| `numero_pedido_compra` | `numero_pedido_compra TEXT` |
-| `numero_item_pedido_compra` | `numero_item_pedido_compra INTEGER` |
-| `gtin` | `gtin TEXT` |
-| `gtin_embalagem` | `gtin_embalagem TEXT` |
-| `valor_frete_cents` | `valor_frete_cents INTEGER CHECK (valor_frete_cents >= 0)` |
-| `valor_total_com_impostos_cents` | `valor_total_com_impostos_cents INTEGER CHECK (valor_total_com_impostos_cents >= 0)` |
-| `cofins_valor_imposto_cents` | `cofins_valor_imposto_cents INTEGER CHECK (cofins_valor_imposto_cents >= 0)` |
-| `pis_valor_imposto_cents` | `pis_valor_imposto_cents INTEGER CHECK (pis_valor_imposto_cents >= 0)` |
-| `ipi_valor_imposto_cents` | `ipi_valor_imposto_cents INTEGER CHECK (ipi_valor_imposto_cents >= 0)` |
-| `icms_valor_imposto_cents` | `icms_valor_imposto_cents INTEGER CHECK (icms_valor_imposto_cents >= 0)` |
-| `simples_valor_imposto_cents` | `simples_valor_imposto_cents INTEGER CHECK (simples_valor_imposto_cents >= 0)` |
-| `ibscbsis_c_class_trib` | `ibscbsis_c_class_trib TEXT` |
-| `ibscbsis_cst` | `ibscbsis_cst TEXT` |
-| `ibscbsis_valor_cbs_cents` | `ibscbsis_valor_cbs_cents INTEGER CHECK (ibscbsis_valor_cbs_cents >= 0)` |
-| `ibscbsis_valor_ibs_uf_cents` | `ibscbsis_valor_ibs_uf_cents INTEGER CHECK (ibscbsis_valor_ibs_uf_cents >= 0)` |
+- `PRIMARY KEY (account_id, invoice_id, position)`
+- `FOREIGN KEY (account_id, invoice_id) REFERENCES invoices(account_id, id) ON DELETE CASCADE`
+- `FOREIGN KEY (account_id, product_id) REFERENCES products(account_id, id)`
+- Non-null item IDs are unique per account and invoice.
+
+### invoice_item_details
+
+| Column | Definition |
+| --- | --- |
+| `account_id` | `account_id                        TEXT NOT NULL` |
+| `invoice_id` | `invoice_id                        INTEGER NOT NULL` |
+| `item_id` | `item_id INTEGER NOT NULL` |
+| `codigo` | `codigo                            TEXT` |
+| `descricao` | `descricao                         TEXT` |
+| `cfop` | `cfop                              TEXT` |
+| `natureza_operacao` | `natureza_operacao                 TEXT` |
+| `ncm` | `ncm                               TEXT` |
+| `unidade` | `unidade                           TEXT` |
+| `quantidade` | `quantidade                        REAL` |
+| `valor_unitario_cents` | `valor_unitario_cents              INTEGER CHECK (valor_unitario_cents >= 0)` |
+| `valor_total_cents` | `valor_total_cents                 INTEGER CHECK (valor_total_cents >= 0)` |
+| `product_id` | `product_id                        INTEGER` |
+| `tipo` | `tipo                              TEXT CHECK (tipo IN ('P', 'S'))` |
+| `peso_bruto` | `peso_bruto                        REAL` |
+| `peso_liq` | `peso_liq                          REAL` |
+| `info_adicional` | `info_adicional                    TEXT` |
+| `obs` | `obs                               TEXT` |
+| `origem` | `origem                            TEXT` |
+| `numero_pedido_compra` | `numero_pedido_compra              TEXT` |
+| `numero_item_pedido_compra` | `numero_item_pedido_compra         INTEGER` |
+| `gtin` | `gtin                              TEXT` |
+| `gtin_embalagem` | `gtin_embalagem                    TEXT` |
+| `valor_frete_cents` | `valor_frete_cents                 INTEGER CHECK (valor_frete_cents >= 0)` |
+| `valor_total_com_impostos_cents` | `valor_total_com_impostos_cents    INTEGER CHECK (valor_total_com_impostos_cents >= 0)` |
+| `cofins_valor_imposto_cents` | `cofins_valor_imposto_cents        INTEGER CHECK (cofins_valor_imposto_cents >= 0)` |
+| `pis_valor_imposto_cents` | `pis_valor_imposto_cents           INTEGER CHECK (pis_valor_imposto_cents >= 0)` |
+| `ipi_valor_imposto_cents` | `ipi_valor_imposto_cents           INTEGER CHECK (ipi_valor_imposto_cents >= 0)` |
+| `icms_valor_imposto_cents` | `icms_valor_imposto_cents          INTEGER CHECK (icms_valor_imposto_cents >= 0)` |
+| `simples_valor_imposto_cents` | `simples_valor_imposto_cents       INTEGER CHECK (simples_valor_imposto_cents >= 0)` |
+| `ibscbsis_c_class_trib` | `ibscbsis_c_class_trib             TEXT` |
+| `ibscbsis_cst` | `ibscbsis_cst                      TEXT` |
+| `ibscbsis_valor_cbs_cents` | `ibscbsis_valor_cbs_cents          INTEGER CHECK (ibscbsis_valor_cbs_cents >= 0)` |
+| `ibscbsis_valor_ibs_uf_cents` | `ibscbsis_valor_ibs_uf_cents       INTEGER CHECK (ibscbsis_valor_ibs_uf_cents >= 0)` |
 | `detail_state` | `detail_state TEXT NOT NULL DEFAULT 'list' CHECK (detail_state IN ('list', 'detail'))` |
 | `detail_synced_at` | `detail_synced_at TEXT` |
 | `list_seen_at` | `list_seen_at TEXT` |
-
 - `PRIMARY KEY (account_id, invoice_id, item_id)`
 - `FOREIGN KEY (account_id, invoice_id) REFERENCES invoices(account_id, id) ON DELETE CASCADE`
 - `FOREIGN KEY (account_id, product_id) REFERENCES products(account_id, id)`
@@ -2084,3 +2106,11 @@ There is one contacts table; contact types live in contact_types, linked by cont
 - `stock_movement_by_product_time` on `stock_movement` (account_id, product_id, occurred_at)
 - `stock_movement_by_origin` on `stock_movement` (account_id, origin_document_type, origin_document_id)
 - `sync_event_by_account_time` on `sync_event` (account_id, created_at)
+
+## Embedded customer snapshots and current limitations
+
+`orders` and `invoices` store the documented customer snapshot in `cliente_*` columns independently of the referenced contact. Invoice seller names are stored in `vendedor_nome`. List and detail payloads update carried snapshot members; an absent member preserves its previous value and an explicit null clears it. Snapshot values never update contacts.
+
+Invoice list and detail writes replace `invoice_items` atomically, keyed by account, invoice and position; nullable item IDs are accepted and non-null IDs are unique per invoice. The independently fetched `invoice_item_details` rows are not deleted when the parent item array is replaced. This schema is not yet a complete mirror of all documented embedded objects.
+
+Purchase-order documents keep contact snapshot fields in `purchase_order.contato_*`, category name/path in `categoria_nome` and `categoria_caminho_completo`, and product SKU and description in `purchase_order_item.produto_sku` and `produto_descricao`. Contact and product stubs are created only by account-scoped ID; snapshots do not update those entity rows. Purchase-order completeness remains interim; installment number is used as the current child key.

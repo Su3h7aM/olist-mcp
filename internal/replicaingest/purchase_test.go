@@ -101,3 +101,30 @@ func TestPurchaseInvalidEnumAndMoney(test *testing.T) {
 		test.Fatal(freight, err)
 	}
 }
+func TestPurchaseSnapshotsDoNotMergeContactOrProduct(t *testing.T) {
+	db := purchaseDB(t)
+	ctx := context.Background()
+	if _, err := db.Exec(`INSERT INTO contacts(account_id,id,nome) VALUES('a',2,'Existing contact'); INSERT INTO products(account_id,id,descricao,sku) VALUES('a',4,'Existing product','OLD')`); err != nil {
+		t.Fatal(err)
+	}
+	raw := json.RawMessage(`{"id":1,"contato":{"id":2,"nome":"Document contact","codigo":"C","endereco":{"endereco":"Rua"}},"categoria":{"id":3,"nome":"Category","caminhoCompleto":"A > B"},"itens":[{"produto":{"id":4,"sku":"DOC","descricao":"Document product","tipo":"P"},"quantidade":2,"preco":5}]}`)
+	if _, err := purchaseWriteDetail(ctx, db, "a", raw, testNow); err != nil {
+		t.Fatal(err)
+	}
+	var contact, product, sku, snapshot, street, docsku, docproduct string
+	if err := db.QueryRow(`SELECT nome FROM contacts WHERE account_id='a' AND id=2`).Scan(&contact); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`SELECT descricao, sku FROM products WHERE account_id='a' AND id=4`).Scan(&product, &sku); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`SELECT contato_nome, contato_endereco_endereco FROM purchase_order WHERE account_id='a' AND id=1`).Scan(&snapshot, &street); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`SELECT produto_sku, produto_descricao FROM purchase_order_item WHERE account_id='a' AND purchase_order_id=1`).Scan(&docsku, &docproduct); err != nil {
+		t.Fatal(err)
+	}
+	if contact != "Existing contact" || product != "Existing product" || sku != "OLD" || snapshot != "Document contact" || street != "Rua" || docsku != "DOC" || docproduct != "Document product" {
+		t.Fatalf("identity or snapshot changed: %q %q %q %q %q %q %q", contact, product, sku, snapshot, street, docsku, docproduct)
+	}
+}

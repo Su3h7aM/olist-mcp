@@ -913,6 +913,26 @@ CREATE TABLE quote_markers (
 -- are inlined. GET /notas/{idNota}/itens/{idItem} adds per-item tax
 -- breakdowns and fulfilment fields.
 CREATE TABLE invoices (
+
+    cliente_nome TEXT,
+    cliente_codigo TEXT,
+    cliente_fantasia TEXT,
+    cliente_tipo_pessoa TEXT,
+    cliente_cpf_cnpj TEXT,
+    cliente_inscricao_estadual TEXT,
+    cliente_rg TEXT,
+    cliente_telefone TEXT,
+    cliente_celular TEXT,
+    cliente_email TEXT,
+    cliente_endereco_endereco TEXT,
+    cliente_endereco_numero TEXT,
+    cliente_endereco_complemento TEXT,
+    cliente_endereco_bairro TEXT,
+    cliente_endereco_municipio TEXT,
+    cliente_endereco_cep TEXT,
+    cliente_endereco_uf TEXT,
+    cliente_endereco_pais TEXT,
+    vendedor_nome TEXT,
     account_id                        TEXT NOT NULL REFERENCES accounts(id),
     id                                INTEGER NOT NULL,
     link                              TEXT,
@@ -1009,12 +1029,32 @@ CREATE TABLE invoices (
     FOREIGN KEY (account_id, natureza_operacao_id) REFERENCES operation_natures(account_id, id),
     FOREIGN KEY (account_id, ecommerce_id) REFERENCES sales_channels(account_id, id)
 );
--- itens[] on the invoice; idItem is the natural key. Tax breakdowns
--- (cofins, pis, ipi, icms, simples, ibsCbsIs) carry only valorImposto.
+-- Invoice items are positional because idItem is nullable.
 CREATE TABLE invoice_items (
+    account_id TEXT NOT NULL,
+    invoice_id INTEGER NOT NULL,
+    position INTEGER NOT NULL,
+    item_id INTEGER,
+    product_id INTEGER,
+    codigo TEXT,
+    descricao TEXT,
+    cfop TEXT,
+    natureza_operacao TEXT,
+    ncm TEXT,
+    unidade TEXT,
+    quantidade REAL,
+    valor_unitario_cents INTEGER CHECK (valor_unitario_cents >= 0),
+    valor_total_cents INTEGER CHECK (valor_total_cents >= 0),
+    PRIMARY KEY (account_id, invoice_id, position),
+    FOREIGN KEY (account_id, invoice_id) REFERENCES invoices(account_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (account_id, product_id) REFERENCES products(account_id, id)
+);
+CREATE UNIQUE INDEX invoice_items_remote_id ON invoice_items(account_id, invoice_id, item_id) WHERE item_id IS NOT NULL;
+-- Independently fetched item details survive replacement of the parent item array.
+CREATE TABLE invoice_item_details (
     account_id                        TEXT NOT NULL,
     invoice_id                        INTEGER NOT NULL,
-    item_id                           INTEGER NOT NULL,
+    item_id INTEGER NOT NULL,
     codigo                            TEXT,
     descricao                         TEXT,
     cfop                              TEXT,
@@ -1097,6 +1137,34 @@ CREATE TABLE invoice_markers (
 -- naturezaOperacao, notaFiscal, observacoes, pagamento, pagamentosIntegrados
 -- and totals). notaFiscal nests NotaFiscalPedidoResponseModel.
 CREATE TABLE orders (
+
+    ecommerce_nome TEXT,
+    ecommerce_canal_venda TEXT,
+    vendedor_nome TEXT,
+    transportador_nome TEXT,
+    transportador_forma_envio_nome TEXT,
+    transportador_forma_frete_nome TEXT,
+    pagamento_forma_recebimento_nome TEXT,
+    pagamento_meio_pagamento_nome TEXT,
+    pagamento_categoria_descricao TEXT,
+    cliente_nome TEXT,
+    cliente_codigo TEXT,
+    cliente_fantasia TEXT,
+    cliente_tipo_pessoa TEXT,
+    cliente_cpf_cnpj TEXT,
+    cliente_inscricao_estadual TEXT,
+    cliente_rg TEXT,
+    cliente_telefone TEXT,
+    cliente_celular TEXT,
+    cliente_email TEXT,
+    cliente_endereco_endereco TEXT,
+    cliente_endereco_numero TEXT,
+    cliente_endereco_complemento TEXT,
+    cliente_endereco_bairro TEXT,
+    cliente_endereco_municipio TEXT,
+    cliente_endereco_cep TEXT,
+    cliente_endereco_uf TEXT,
+    cliente_endereco_pais TEXT,
     account_id                            TEXT NOT NULL REFERENCES accounts(id),
     id                                    INTEGER NOT NULL,
     numero_pedido                         INTEGER,
@@ -1185,6 +1253,10 @@ CREATE TABLE orders (
 
 -- itens[] on the order detail.
 CREATE TABLE order_items (
+
+    produto_sku TEXT,
+    produto_descricao TEXT,
+    produto_tipo TEXT,
     account_id         TEXT NOT NULL,
     order_id           INTEGER NOT NULL,
     position           INTEGER NOT NULL,
@@ -1199,6 +1271,9 @@ CREATE TABLE order_items (
 -- pagamento.parcelas[] on the order detail, with per-installment
 -- formaRecebimento, meioPagamento and transacao (external payment ids).
 CREATE TABLE order_installments (
+
+    forma_recebimento_nome TEXT,
+    meio_pagamento_nome TEXT,
     account_id                 TEXT NOT NULL,
     order_id                   INTEGER NOT NULL,
     installment                INTEGER NOT NULL,
@@ -1716,6 +1791,27 @@ CREATE TABLE accounting_accounts (
 -- references a purchase invoice that may never appear in /notas, so its id
 -- stays an unenforced INTEGER.
 CREATE TABLE purchase_order (
+
+    categoria_nome TEXT,
+    categoria_caminho_completo TEXT,
+    contato_nome TEXT,
+    contato_codigo TEXT,
+    contato_fantasia TEXT,
+    contato_tipo_pessoa TEXT,
+    contato_cpf_cnpj TEXT,
+    contato_inscricao_estadual TEXT,
+    contato_rg TEXT,
+    contato_telefone TEXT,
+    contato_celular TEXT,
+    contato_email TEXT,
+    contato_endereco_endereco TEXT,
+    contato_endereco_numero TEXT,
+    contato_endereco_complemento TEXT,
+    contato_endereco_bairro TEXT,
+    contato_endereco_municipio TEXT,
+    contato_endereco_cep TEXT,
+    contato_endereco_uf TEXT,
+    contato_endereco_pais TEXT,
     account_id           TEXT NOT NULL REFERENCES accounts(id),
     id                   INTEGER NOT NULL,
     order_number         TEXT,
@@ -1752,6 +1848,9 @@ CREATE TABLE purchase_order (
 -- itens[] on the purchase order. The item schema carries no id, so the key
 -- is the position; confirm live.
 CREATE TABLE purchase_order_item (
+
+    produto_sku TEXT,
+    produto_descricao TEXT,
     account_id        TEXT NOT NULL,
     purchase_order_id INTEGER NOT NULL,
     position          INTEGER NOT NULL,

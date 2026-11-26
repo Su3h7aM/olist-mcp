@@ -11,7 +11,7 @@ func TestNestedChildrenUseAccountScopedIDs(t *testing.T) {
 	defer s.testServer.Close()
 	s.raw = map[string]string{"/expedicao/5/expedicao/7/etiquetas": `{"urls":["https://example.test/label"]}`, "/notas/6/itens/8": `{"id":8,"descricao":"Item"}`}
 	db := engineOpenTestDB(t)
-	for _, q := range []string{`INSERT INTO accounts(id) VALUES('other')`, `INSERT INTO shipment_groups(account_id,id) VALUES('acc-test',5),('other',5)`, `INSERT INTO shipment_items(account_id,group_id,expedition_id) VALUES('acc-test',5,7),('other',5,99)`, `INSERT INTO invoices(account_id,id) VALUES('acc-test',6)`, `INSERT INTO invoice_items(account_id,invoice_id,item_id) VALUES('acc-test',6,8)`} {
+	for _, q := range []string{`INSERT INTO accounts(id) VALUES('other')`, `INSERT INTO shipment_groups(account_id,id) VALUES('acc-test',5),('other',5)`, `INSERT INTO shipment_items(account_id,group_id,expedition_id) VALUES('acc-test',5,7),('other',5,99)`, `INSERT INTO invoices(account_id,id) VALUES('acc-test',6)`, `INSERT INTO invoice_items(account_id,invoice_id,position,item_id) VALUES('acc-test',6,1,8)`} {
 		if _, err := db.Exec(q); err != nil {
 			t.Fatal(err)
 		}

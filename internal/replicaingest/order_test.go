@@ -2,6 +2,7 @@ package replicaingest
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"testing"
 	"time"
@@ -85,5 +86,62 @@ func TestOrderDetailReplacement(test *testing.T) {
 		if count(test, db, "SELECT count(*) FROM "+table+" WHERE order_id=12") != 0 {
 			test.Fatalf("%s not replaced", table)
 		}
+	}
+}
+func TestOrderCustomerSnapshot(t *testing.T) {
+	ctx := context.Background()
+	db := openTestDB(t)
+	detail := json.RawMessage(`{"id":42,"cliente":{"id":19,"nome":"Cliente","codigo":"C1","tipoPessoa":"F","cpfCnpj":"123","endereco":{"endereco":"Rua","numero":"2"}}}`)
+	if _, err := WriteOrderDetail(ctx, db, "acc-a", detail, testNow); err != nil {
+		t.Fatal(err)
+	}
+	list := json.RawMessage(`{"id":42,"cliente":{"nome":null,"endereco":{"numero":null}}}`)
+	if _, err := WriteOrderList(ctx, db, "acc-a", list, testNow); err != nil {
+		t.Fatal(err)
+	}
+	var id int64
+	var name, code, person, tax, street, number sql.NullString
+	if err := db.QueryRowContext(ctx, `SELECT cliente_id, cliente_nome, cliente_codigo, cliente_tipo_pessoa, cliente_cpf_cnpj, cliente_endereco_endereco, cliente_endereco_numero FROM orders WHERE account_id=? AND id=?`, "acc-a", 42).Scan(&id, &name, &code, &person, &tax, &street, &number); err != nil {
+		t.Fatal(err)
+	}
+	if id != 19 || name.Valid || number.Valid || code.String != "C1" || person.String != "F" || tax.String != "123" || street.String != "Rua" {
+		t.Fatalf("snapshot: %d %v %v %v %v %v %v", id, name, code, person, tax, street, number)
+	}
+	var contactName sql.NullString
+	if err := db.QueryRowContext(ctx, `SELECT nome FROM contacts WHERE account_id=? AND id=?`, "acc-a", 19).Scan(&contactName); err != nil || contactName.Valid {
+		t.Fatalf("snapshot merged into contact: %v %v", contactName, err)
+	}
+}
+func TestOrderEmbeddedReferenceSnapshots(t *testing.T) {
+	ctx := context.Background()
+	db := openTestDB(t)
+	raw := json.RawMessage(`{"id":51,"ecommerce":{"id":2,"nome":"Loja","canalVenda":"Web"},"vendedor":{"id":3,"nome":"Vendedora"},"transportador":{"id":4,"nome":"Transportadora","formaEnvio":{"id":5,"nome":"Envio"},"formaFrete":{"id":6,"nome":"Frete"}},"pagamento":{"formaRecebimento":{"id":7,"nome":"Forma"},"meioPagamento":{"id":8,"nome":"Meio"},"categoria":{"id":9,"descricao":"Receita"},"parcelas":[{"formaRecebimento":{"id":7,"nome":"Parcela forma"},"meioPagamento":{"id":8,"nome":"Parcela meio"}}]},"itens":[{"produto":{"id":10,"sku":"SNAP","descricao":"Produto vendido","tipo":"P"},"quantidade":2,"valorUnitario":12.5}]}`)
+	if _, err := WriteOrderDetail(ctx, db, "acc-a", raw, testNow); err != nil {
+		t.Fatal(err)
+	}
+	var ecommerce, channel, seller, carrier, shipping, freight, method, mean, category string
+	if err := db.QueryRowContext(ctx, `SELECT ecommerce_nome,ecommerce_canal_venda,vendedor_nome,transportador_nome,transportador_forma_envio_nome,transportador_forma_frete_nome,pagamento_forma_recebimento_nome,pagamento_meio_pagamento_nome,pagamento_categoria_descricao FROM orders WHERE account_id=? AND id=?`, "acc-a", 51).Scan(&ecommerce, &channel, &seller, &carrier, &shipping, &freight, &method, &mean, &category); err != nil {
+		t.Fatal(err)
+	}
+	if ecommerce != "Loja" || channel != "Web" || seller != "Vendedora" || carrier != "Transportadora" || shipping != "Envio" || freight != "Frete" || method != "Forma" || mean != "Meio" || category != "Receita" {
+		t.Fatalf("header snapshots: %q %q %q %q %q %q %q %q %q", ecommerce, channel, seller, carrier, shipping, freight, method, mean, category)
+	}
+	var sku, description, kind, installmentMethod, installmentMean string
+	if err := db.QueryRowContext(ctx, `SELECT produto_sku,produto_descricao,produto_tipo FROM order_items WHERE account_id=? AND order_id=? AND position=0`, "acc-a", 51).Scan(&sku, &description, &kind); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT forma_recebimento_nome,meio_pagamento_nome FROM order_installments WHERE account_id=? AND order_id=? AND installment=0`, "acc-a", 51).Scan(&installmentMethod, &installmentMean); err != nil {
+		t.Fatal(err)
+	}
+	if sku != "SNAP" || description != "Produto vendido" || kind != "P" || installmentMethod != "Parcela forma" || installmentMean != "Parcela meio" {
+		t.Fatalf("child snapshots: %q %q %q %q %q", sku, description, kind, installmentMethod, installmentMean)
+	}
+	list := json.RawMessage(`{"id":51,"ecommerce":{"nome":null},"vendedor":{"nome":null}}`)
+	if _, err := WriteOrderList(ctx, db, "acc-a", list, testNextDayNow); err != nil {
+		t.Fatal(err)
+	}
+	var cleared, preserved sql.NullString
+	if err := db.QueryRowContext(ctx, `SELECT ecommerce_nome,ecommerce_canal_venda FROM orders WHERE account_id=? AND id=?`, "acc-a", 51).Scan(&cleared, &preserved); err != nil || cleared.Valid || preserved.String != "Web" {
+		t.Fatalf("null and absent: %v %v %v", cleared, preserved, err)
 	}
 }

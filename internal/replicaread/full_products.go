@@ -153,12 +153,5 @@ func productPriceStock(out, row map[string]any) {
 }
 
 func init() {
-	register("produtos", projection{list: productListProjection, detail: productDetailProjection, refs: []refSpec{
-		{path: []string{"produtoPai"}, idKey: "id", target: "produtos"},
-		{path: []string{"categoria"}, idKey: "id", target: "categorias/todas"},
-		{path: []string{"marca"}, idKey: "id", target: "brands"},
-		{path: []string{"fornecedores"}, idKey: "id", target: "contatos"},
-		{path: []string{"kit", "produto"}, idKey: "id", target: "produtos"},
-		{path: []string{"producao", "produtos", "produto"}, idKey: "id", target: "produtos"},
-	}})
+	register("produtos", projection{list: productListProjection, detail: productDetailProjection})
 }

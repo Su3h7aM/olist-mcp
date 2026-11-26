@@ -45,7 +45,7 @@ func TestReferenceGatewayAndPurchase(t *testing.T) {
 	if err = db.QueryRow(`SELECT produto_tipo FROM purchase_order_item WHERE account_id='a' AND purchase_order_id=1`).Scan(&name); err != nil || name != "P" {
 		t.Fatalf("product kind %q %v", name, err)
 	}
-	if err = db.QueryRow(`SELECT endereco_municipio FROM contacts WHERE account_id='a' AND id=2`).Scan(&name); err != nil || name != "X" {
-		t.Fatalf("contact %q %v", name, err)
+	if err = db.QueryRow(`SELECT contato_endereco_municipio FROM purchase_order WHERE account_id='a' AND id=1`).Scan(&name); err != nil || name != "X" {
+		t.Fatalf("contact snapshot %q %v", name, err)
 	}
 }

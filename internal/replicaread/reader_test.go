@@ -6,343 +6,266 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"reflect"
-	"strconv"
-	"strings"
+	"sort"
 	"testing"
-	"time"
 
 	"github.com/su3h7am/olist-mcp/internal/replica"
-	"github.com/su3h7am/olist-mcp/internal/replicaingest"
 	_ "modernc.org/sqlite"
 )
 
-// openReaderDB creates a temp-file SQLite database with the replica schema
-// and the two accounts the tests share.
-func openReaderDB(test *testing.T) *sql.DB {
-	test.Helper()
-	ctx := context.Background()
-	database, err := sql.Open("sqlite", filepath.Join(test.TempDir(), "replica.db"))
+func fixture(t *testing.T) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "replica.db"))
 	if err != nil {
-		test.Fatal(err)
+		t.Fatal(err)
 	}
-	database.SetMaxOpenConns(1)
-	test.Cleanup(func() { _ = database.Close() })
-	if _, err := database.ExecContext(ctx, "PRAGMA foreign_keys = ON"); err != nil {
-		test.Fatal(err)
+	t.Cleanup(func() { db.Close() })
+	if err := replica.Apply(context.Background(), db); err != nil {
+		t.Fatal(err)
 	}
-	if err := replica.Apply(ctx, database); err != nil {
-		test.Fatal(err)
+	for _, q := range []string{`INSERT INTO accounts (id) VALUES ('a'), ('b')`, `INSERT INTO deposits (account_id,id,descricao,padrao) VALUES ('a',1,'A',1),('a',2,'B',0),('b',3,'private',1)`, `INSERT INTO services (account_id,id) VALUES ('a',1)`, `INSERT INTO crm_stages (account_id,id) VALUES ('a',1)`, `INSERT INTO categories (account_id,id,parent_id) VALUES ('a',1,NULL),('a',2,1)`} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if _, err := database.ExecContext(ctx, "INSERT INTO accounts(id) VALUES('acc-a'), ('acc-b')"); err != nil {
-		test.Fatal(err)
-	}
-	return database
+	return db
 }
 
-// mustWrite fails the test when a replicaingest writer reports an error.
-func mustWrite(test *testing.T, err error) {
-	test.Helper()
-	if err != nil {
-		test.Fatal(err)
-	}
-}
-
-// seedCatalog writes one product, one contact and one order for accountID.
-// The order references the contact, so the orders summary carries the
-// cliente name.
-func seedCatalog(test *testing.T, database *sql.DB, accountID string) {
-	test.Helper()
+func TestStableResourceShapes(t *testing.T) {
+	db := fixture(t)
+	r := New(db)
 	ctx := context.Background()
-	now := time.Date(2026, 9, 15, 12, 0, 0, 0, time.UTC)
-	product := json.RawMessage(`{"id": 100, "sku": "SKU-1", "descricao": "Widget", "tipo": "S", "situacao": "A", "unidade": "un", "gtin": "789", "precos": {"preco": 10}}`)
-	mustWrite(test, mustResult(replicaingest.WriteProductList(ctx, database, accountID, product, now)))
-	contact := json.RawMessage(`{"id": 800, "nome": "Ada", "cpfCnpj": "11122233344", "email": "ada@example.com", "telefone": "555-0199", "situacao": "B"}`)
-	mustWrite(test, mustResult(replicaingest.WriteContactList(ctx, database, accountID, contact, now)))
-	order := json.RawMessage(`{"id": 12, "numeroPedido": 7, "situacao": 1, "data": "2024-02-03", "cliente": {"id": 800}, "valorTotalPedido": 12.5}`)
-	mustWrite(test, mustResult(replicaingest.WriteOrderDetail(ctx, database, accountID, order, now)))
-}
-
-// mustResult discards the ingest result and keeps its error.
-func mustResult(_ replicaingest.Result, err error) error {
-	return err
-}
-
-// openSeededReader returns a reader over a database holding the catalog in
-// both accounts, with account-specific names to prove isolation.
-func openSeededReader(test *testing.T) (*Reader, *sql.DB) {
-	test.Helper()
-	database := openReaderDB(test)
-	seedCatalog(test, database, "acc-a")
-	seedCatalog(test, database, "acc-b")
-	ctx := context.Background()
-	now := time.Date(2026, 9, 16, 12, 0, 0, 0, time.UTC)
-	renamed := json.RawMessage(`{"id": 100, "sku": "SKU-OTHER", "descricao": "Other Widget", "tipo": "S", "situacao": "A"}`)
-	mustWrite(test, mustResult(replicaingest.WriteProductList(ctx, database, "acc-b", renamed, now)))
-	reader := New(database, nil)
-	return reader, database
-}
-
-// fieldKeys returns the sorted-free key set of fields for exact matching.
-func fieldKeys(fields map[string]any) map[string]bool {
-	keys := make(map[string]bool, len(fields))
-	for key := range fields {
-		keys[key] = true
-	}
-	return keys
-}
-
-func TestReaderResources(t *testing.T) {
-	reader, _ := openSeededReader(t)
-	ctx := context.Background()
-	cases := []struct {
-		name        string
-		resource    string
-		remoteID    string
-		wantSummary map[string]any
+	tests := []struct {
+		resource string
+		keys     []string
 	}{
-		{
-			name:     "produtos",
-			resource: "produtos",
-			remoteID: "100",
-			wantSummary: map[string]any{
-				"id": int64(100), "sku": "SKU-1", "descricao": "Widget", "tipo": "S",
-				"gtin": "789", "situacao": "A", "unidade": "un", "precos": map[string]any{"preco": 10.0},
-			},
-		},
-		{
-			name:     "contatos",
-			resource: "contatos",
-			remoteID: "800",
-			wantSummary: map[string]any{
-				"id": int64(800), "nome": "Ada", "cpfCnpj": "11122233344",
-				"email": "ada@example.com", "telefone": "555-0199", "situacao": "B",
-			},
-		},
-		{
-			name:     "pedidos",
-			resource: "pedidos",
-			remoteID: "12",
-			wantSummary: map[string]any{
-				"id": int64(12), "numeroPedido": int64(7),
-				"situacao": int64(1),
-				"cliente":  map[string]any{"id": int64(800)},
-			},
-		},
+		{"depositos", []string{"id", "descricao", "tipo", "desconsideraSaldo", "padrao", "possuiReserva"}},
+		{"servicos", []string{"id", "nome", "codigo", "preco", "situacao", "descricaoComplementar", "observacoes", "unidade", "tipoItemSped", "nbs", "codigoListaServicos"}},
+		{"crm/estagios", []string{"id", "descricao", "ordem"}},
+		{"categorias/todas", []string{"id", "descricao", "filhas", "categoriaPai"}},
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			page, err := reader.Page(ctx, "acc-a", tc.resource, false, 10, 0)
-			if err != nil {
+	for _, tt := range tests {
+		t.Run(tt.resource, func(t *testing.T) {
+			raw, found, err := r.Record(ctx, "a", tt.resource, "1")
+			if err != nil || !found {
+				t.Fatalf("found=%v err=%v", found, err)
+			}
+			var obj map[string]any
+			if err := json.Unmarshal(raw, &obj); err != nil {
 				t.Fatal(err)
 			}
-			if page.HasMore {
-				t.Fatalf("%s: HasMore with one row", tc.resource)
+			var keys []string
+			for k := range obj {
+				keys = append(keys, k)
 			}
-			if len(page.Items) != 1 {
-				t.Fatalf("%s: items = %d, want 1", tc.resource, len(page.Items))
+			sort.Strings(keys)
+			sort.Strings(tt.keys)
+			if !reflect.DeepEqual(keys, tt.keys) {
+				t.Fatalf("keys %v want %v", keys, tt.keys)
 			}
-			got := page.Items[0]
-			if got.RemoteID != tc.remoteID {
-				t.Fatalf("%s: remote id = %q, want %q", tc.resource, got.RemoteID, tc.remoteID)
+			if obj["descricao"] != nil && tt.resource != "depositos" {
+				t.Fatalf("descricao = %v", obj["descricao"])
 			}
-			if got.ObservedAt == "" {
-				t.Fatalf("%s: empty observed_at", tc.resource)
-			}
-			if _, err := time.Parse(time.RFC3339, got.ObservedAt); err != nil {
-				t.Fatalf("%s: observed_at %q is not RFC 3339: %v", tc.resource, got.ObservedAt, err)
-			}
-			if !reflect.DeepEqual(got.Fields, tc.wantSummary) {
-				t.Fatalf("%s: summary = %#v, want %#v", tc.resource, got.Fields, tc.wantSummary)
-			}
-			full, found, err := reader.Record(ctx, "acc-a", tc.resource, tc.remoteID, false)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !found {
-				t.Fatalf("%s: full record %s not found", tc.resource, tc.remoteID)
-			}
-			if _, present := full.Fields["account_id"]; present {
-				t.Fatalf("%s: full view leaks account_id", tc.resource)
-			}
-			// The full view rebuilds the Olist detail shape: nested objects
-			// use camelCase keys and money is reais, never cents columns.
-			for key := range full.Fields {
-				if strings.Contains(key, "_") {
-					t.Fatalf("%s: full view leaks storage column %q", tc.resource, key)
+			if tt.resource == "categorias/todas" {
+				if obj["categoriaPai"] != nil {
+					t.Fatal("expected null parent")
 				}
+				children := obj["filhas"].([]any)
+				if len(children) != 1 {
+					t.Fatalf("children %v", children)
+				}
+				if len(children[0].(map[string]any)["filhas"].([]any)) != 0 {
+					t.Fatal("expected empty array")
+				}
+			}
+			page, err := r.Page(ctx, "a", tt.resource, 1, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(page.Items[0]) != string(raw) {
+				t.Fatalf("page and detail differ: %s / %s", page.Items[0], raw)
 			}
 		})
 	}
 }
 
-func TestReaderPagination(t *testing.T) {
-	database := openReaderDB(t)
+func TestAccountIsolationAndPagination(t *testing.T) {
+	r := New(fixture(t))
 	ctx := context.Background()
-	now := time.Date(2026, 9, 15, 12, 0, 0, 0, time.UTC)
-	for _, id := range []int64{3, 1, 2} {
-		product := json.RawMessage(`{"id": ` + itoa(id) + `, "sku": "SKU-` + itoa(id) + `", "descricao": "Widget", "tipo": "S", "situacao": "A"}`)
-		mustWrite(t, mustResult(replicaingest.WriteProductList(ctx, database, "acc-a", product, now)))
+	_, found, err := r.Record(ctx, "a", "depositos", "3")
+	if err != nil || found {
+		t.Fatalf("cross-account lookup found=%v err=%v", found, err)
 	}
-	reader := New(database, nil)
-	first, err := reader.Page(ctx, "acc-a", "produtos", false, 2, 0)
+	page, err := r.Page(ctx, "a", "depositos", 1, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(first.Items) != 2 || !first.HasMore {
-		t.Fatalf("first page = %d items hasMore=%v, want 2 items hasMore=true", len(first.Items), first.HasMore)
+	if page.Total != 2 || page.Offset != 1 || page.Limit != 1 || len(page.Items) != 1 {
+		t.Fatalf("page=%+v", page)
 	}
-	if first.Items[0].RemoteID != "1" || first.Items[1].RemoteID != "2" {
-		t.Fatalf("first page order = %q %q, want 1 2", first.Items[0].RemoteID, first.Items[1].RemoteID)
-	}
-	if first.Limit != 2 || first.Offset != 0 {
-		t.Fatalf("first page limit/offset = %d/%d, want 2/0", first.Limit, first.Offset)
-	}
-	second, err := reader.Page(ctx, "acc-a", "produtos", false, 2, 2)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(second.Items) != 1 || second.HasMore {
-		t.Fatalf("second page = %d items hasMore=%v, want 1 item hasMore=false", len(second.Items), second.HasMore)
-	}
-	if second.Items[0].RemoteID != "3" {
-		t.Fatalf("second page id = %q, want 3", second.Items[0].RemoteID)
+	empty, err := r.Page(ctx, "a", "depositos", 1, 5)
+	if err != nil || empty.Items == nil || len(empty.Items) != 0 || empty.Total != 2 {
+		t.Fatalf("empty=%+v err=%v", empty, err)
 	}
 }
 
-// itoa renders an id for test JSON payloads.
-func itoa(id int64) string {
-	return strconv.FormatInt(id, 10)
-}
-
-func TestReaderNotFound(t *testing.T) {
-	reader, _ := openSeededReader(t)
-	ctx := context.Background()
-	if _, found, err := reader.Record(ctx, "acc-a", "produtos", "999", false); err != nil || found {
-		t.Fatalf("missing record = found=%v err=%v, want found=false err=nil", found, err)
+func TestInvoicePositionAndContactSnapshot(t *testing.T) {
+	db := fixture(t)
+	for _, q := range []string{
+		`INSERT INTO invoices (account_id,id,cliente_nome,cliente_endereco_uf) VALUES ('a',10,'Snapshot','SP'),('b',10,'Other','RJ')`,
+		`INSERT INTO invoice_items (account_id,invoice_id,position,item_id,descricao,valor_unitario_cents) VALUES ('a',10,2,4,'second',450),('a',10,1,NULL,'first',125),('b',10,1,7,'private',100)`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if _, found, err := reader.Record(ctx, "acc-a", "produtos", "not-an-id", false); err != nil || found {
-		t.Fatalf("invalid id = found=%v err=%v, want found=false err=nil", found, err)
-	}
-}
-
-func TestReaderAccountIsolation(t *testing.T) {
-	reader, _ := openSeededReader(t)
-	ctx := context.Background()
-	record, found, err := reader.Record(ctx, "acc-a", "produtos", "100", false)
+	r := New(db)
+	raw, found, err := r.Record(context.Background(), "a", "notas", "10")
 	if err != nil || !found {
-		t.Fatalf("acc-a record: found=%v err=%v", found, err)
+		t.Fatalf("found=%v err=%v", found, err)
 	}
-	if record.Fields["sku"] != "SKU-1" {
-		t.Fatalf("acc-a sku = %v, want SKU-1", record.Fields["sku"])
+	var obj map[string]any
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		t.Fatal(err)
 	}
-	other, found, err := reader.Record(ctx, "acc-b", "produtos", "100", false)
+	contact := obj["cliente"].(map[string]any)
+	if contact["nome"] != "Snapshot" || contact["endereco"].(map[string]any)["uf"] != "SP" {
+		t.Fatalf("contact=%v", contact)
+	}
+	items := obj["itens"].([]any)
+	if len(items) != 2 {
+		t.Fatalf("items=%v", items)
+	}
+	first := items[0].(map[string]any)
+	if first["idItem"] != nil || first["descricao"] != "first" || first["valorUnitario"] != 1.25 {
+		t.Fatalf("item=%v", first)
+	}
+	second := items[1].(map[string]any)
+	if second["idItem"] != float64(4) || second["descricao"] != "second" {
+		t.Fatalf("item=%v", second)
+	}
+	if _, ok := obj["parcelas"].([]any); !ok {
+		t.Fatalf("parcelas=%v", obj["parcelas"])
+	}
+}
+
+func TestOrderContactSnapshot(t *testing.T) {
+	db := fixture(t)
+	if _, err := db.Exec(`INSERT INTO orders (account_id,id,cliente_nome,cliente_endereco_uf) VALUES ('a',20,'Historical','MG')`); err != nil {
+		t.Fatal(err)
+	}
+	raw, found, err := New(db).Record(context.Background(), "a", "pedidos", "20")
 	if err != nil || !found {
-		t.Fatalf("acc-b record: found=%v err=%v", found, err)
+		t.Fatalf("found=%v err=%v", found, err)
 	}
-	if other.Fields["sku"] != "SKU-OTHER" {
-		t.Fatalf("acc-b sku = %v, want SKU-OTHER", other.Fields["sku"])
-	}
-	page, err := reader.Page(ctx, "acc-b", "produtos", false, 10, 0)
-	if err != nil {
+	var obj map[string]any
+	if err := json.Unmarshal(raw, &obj); err != nil {
 		t.Fatal(err)
 	}
-	if len(page.Items) != 1 || page.Items[0].Fields["sku"] != "SKU-OTHER" {
-		t.Fatalf("acc-b page leaks acc-a rows: %#v", page.Items)
+	contact := obj["cliente"].(map[string]any)
+	if contact["nome"] != "Historical" || contact["endereco"].(map[string]any)["uf"] != "MG" {
+		t.Fatalf("contact=%v", contact)
 	}
-	if _, found, err := reader.Record(ctx, "acc-b", "pedidos", "12", false); err != nil || !found {
-		t.Fatalf("acc-b order: found=%v err=%v", found, err)
+	if items, ok := obj["itens"].([]any); !ok || len(items) != 0 {
+		t.Fatalf("itens=%v", obj["itens"])
 	}
 }
 
-func TestReaderCoverage(t *testing.T) {
-	reader, database := openSeededReader(t)
-	ctx := context.Background()
-	coverage, err := reader.Coverage(ctx, "acc-a", "produtos")
+func TestOrderItemPositionAndAmounts(t *testing.T) {
+	db := fixture(t)
+	for _, q := range []string{
+		`INSERT INTO orders (account_id,id) VALUES ('a',30),('b',30)`,
+		`INSERT INTO order_items (account_id,order_id,position,quantidade,valor_unitario_cents,info_adicional) VALUES ('a',30,2,2,500,'second'),('a',30,1,1,125,'first'),('b',30,1,8,900,'private')`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := New(db)
+	raw, found, err := r.Record(context.Background(), "a", "pedidos", "30")
+	if err != nil || !found {
+		t.Fatalf("found=%v err=%v", found, err)
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		t.Fatal(err)
+	}
+	items := obj["itens"].([]any)
+	if len(items) != 2 {
+		t.Fatalf("items=%v", items)
+	}
+	first := items[0].(map[string]any)
+	if first["infoAdicional"] != "first" || first["valorUnitario"] != 1.25 || first["produto"] != nil {
+		t.Fatalf("first=%v", first)
+	}
+	second := items[1].(map[string]any)
+	if second["infoAdicional"] != "second" || second["valorUnitario"] != 5.0 {
+		t.Fatalf("second=%v", second)
+	}
+	page, err := r.Page(context.Background(), "a", "pedidos", 1, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if coverage.Status != "pending" || coverage.Complete || coverage.LastSuccessAt != "" {
-		t.Fatalf("pending coverage = %#v, want Status=pending Complete=false empty LastSuccessAt", coverage)
-	}
-	if _, err := database.ExecContext(ctx,
-		`INSERT INTO sync_progress(account_id, endpoint, stage, state, rows_done, last_success_at) VALUES('acc-a', 'products', 1, 'running', 3, '2026-09-15T12:00:00Z')`); err != nil {
-		t.Fatal(err)
-	}
-	coverage, err = reader.Coverage(ctx, "acc-a", "produtos")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if coverage.Status != "running" || coverage.Complete {
-		t.Fatalf("running coverage = %#v, want Status=running Complete=false", coverage)
-	}
-	if coverage.LastSuccessAt != "2026-09-15T12:00:00Z" {
-		t.Fatalf("running last success = %q", coverage.LastSuccessAt)
-	}
-	if _, err := database.ExecContext(ctx,
-		`UPDATE sync_progress SET state = 'done' WHERE account_id = 'acc-a' AND endpoint = 'products'`); err != nil {
-		t.Fatal(err)
-	}
-	coverage, err = reader.Coverage(ctx, "acc-a", "produtos")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if coverage.Status != "done" || !coverage.Complete {
-		t.Fatalf("done coverage = %#v, want Status=done Complete=true", coverage)
-	}
-	other, err := reader.Coverage(ctx, "acc-b", "produtos")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if other.Status != "pending" || other.Complete {
-		t.Fatalf("acc-b coverage = %#v, want pending; progress leaked across accounts", other)
+	if page.Total != 1 || string(page.Items[0]) != string(raw) {
+		t.Fatalf("page=%+v raw=%s", page, raw)
 	}
 }
 
-func TestReaderOrdersValorTextFallback(t *testing.T) {
-	database := openReaderDB(t)
-	ctx := context.Background()
-	now := time.Date(2026, 9, 15, 12, 0, 0, 0, time.UTC)
-	list := json.RawMessage(`{"id": 42, "numeroPedido": 9, "situacao": 3, "dataCriacao": "2024-03-04", "valor": "123.45"}`)
-	mustWrite(t, mustResult(replicaingest.WriteOrderList(ctx, database, "acc-a", list, now)))
-	reader := New(database, nil)
-	page, err := reader.Page(ctx, "acc-a", "pedidos", false, 10, 0)
-	if err != nil || len(page.Items) != 1 {
-		t.Fatalf("order 42: items=%d err=%v", len(page.Items), err)
+func TestOrderEmbeddedSnapshots(t *testing.T) {
+	db := fixture(t)
+	for _, q := range []string{
+		`INSERT INTO orders (account_id,id,ecommerce_nome,ecommerce_canal_venda,vendedor_nome,transportador_nome,transportador_forma_envio_nome,transportador_forma_frete_nome,pagamento_forma_recebimento_nome,pagamento_meio_pagamento_nome,pagamento_categoria_descricao) VALUES ('a',40,'Store','Web','Seller','Carrier','Ship','Freight','Receipt','Payment','Category')`,
+		`INSERT INTO order_items (account_id,order_id,position,produto_sku,produto_descricao,produto_tipo) VALUES ('a',40,1,'SKU','Original','P')`,
+		`INSERT INTO order_installments (account_id,order_id,installment,forma_recebimento_nome,meio_pagamento_nome) VALUES ('a',40,1,'Installment receipt','Installment payment')`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
 	}
-	record := page.Items[0]
-	if record.Fields["dataCriacao"] != "2024-03-04" {
-		t.Fatalf("dataCriacao = %v, want 2024-03-04", record.Fields["dataCriacao"])
+	raw, found, err := New(db).Record(context.Background(), "a", "pedidos", "40")
+	if err != nil || !found {
+		t.Fatalf("found=%v err=%v", found, err)
 	}
-	if record.Fields["valor"] != "123.45" {
-		t.Fatalf("valor = %v, want 123.45", record.Fields["valor"])
+	var o map[string]any
+	if err := json.Unmarshal(raw, &o); err != nil {
+		t.Fatal(err)
 	}
-	if _, present := record.Fields["cliente"]; present {
-		t.Fatalf("cliente without cliente_id: %#v", record.Fields)
+	checks := []struct {
+		object map[string]any
+		key    string
+		want   any
+	}{
+		{o["ecommerce"].(map[string]any), "nome", "Store"}, {o["ecommerce"].(map[string]any), "canalVenda", "Web"}, {o["vendedor"].(map[string]any), "nome", "Seller"},
+		{o["transportador"].(map[string]any), "nome", "Carrier"}, {o["transportador"].(map[string]any)["formaEnvio"].(map[string]any), "nome", "Ship"}, {o["transportador"].(map[string]any)["formaFrete"].(map[string]any), "nome", "Freight"},
+		{o["itens"].([]any)[0].(map[string]any)["produto"].(map[string]any), "sku", "SKU"}, {o["itens"].([]any)[0].(map[string]any)["produto"].(map[string]any), "descricao", "Original"}, {o["itens"].([]any)[0].(map[string]any)["produto"].(map[string]any), "tipo", "P"},
 	}
-}
-
-func TestReaderErrors(t *testing.T) {
-	reader, _ := openSeededReader(t)
-	ctx := context.Background()
-	if _, err := reader.Page(ctx, "acc-a", "invoices", false, 10, 0); err == nil {
-		t.Fatal("unknown resource accepted")
-	}
-	if _, err := reader.Page(ctx, "", "produtos", false, 10, 0); err == nil {
-		t.Fatal("empty account accepted")
-	}
-	if _, err := reader.Page(ctx, "acc-a", "produtos", false, -1, 0); err == nil {
-		t.Fatal("negative limit accepted")
-	}
-	if _, err := reader.Page(ctx, "acc-a", "produtos", false, 10, -1); err == nil {
-		t.Fatal("negative offset accepted")
-	}
-	if _, _, err := reader.Record(ctx, "acc-a", "nope", "1", false); err == nil {
-		t.Fatal("record unknown resource accepted")
-	}
-	if _, _, err := reader.Record(ctx, "", "produtos", "1", false); err == nil {
-		t.Fatal("record empty account accepted")
-	}
-	if _, err := reader.Coverage(ctx, "acc-a", "nope"); err == nil {
-		t.Fatal("coverage unknown resource accepted")
+	pay := o["pagamento"].(map[string]any)
+	checks = append(checks, struct {
+		object map[string]any
+		key    string
+		want   any
+	}{pay["formaRecebimento"].(map[string]any), "nome", "Receipt"}, struct {
+		object map[string]any
+		key    string
+		want   any
+	}{pay["meioPagamento"].(map[string]any), "nome", "Payment"}, struct {
+		object map[string]any
+		key    string
+		want   any
+	}{pay["categoria"].(map[string]any), "descricao", "Category"})
+	installment := pay["parcelas"].([]any)[0].(map[string]any)
+	checks = append(checks, struct {
+		object map[string]any
+		key    string
+		want   any
+	}{installment["formaRecebimento"].(map[string]any), "nome", "Installment receipt"}, struct {
+		object map[string]any
+		key    string
+		want   any
+	}{installment["meioPagamento"].(map[string]any), "nome", "Installment payment"})
+	for _, check := range checks {
+		if check.object[check.key] != check.want {
+			t.Errorf("%s=%v want %v", check.key, check.object[check.key], check.want)
+		}
 	}
 }

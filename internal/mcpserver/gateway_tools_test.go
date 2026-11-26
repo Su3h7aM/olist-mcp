@@ -12,7 +12,6 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/su3h7am/olist-mcp/internal/replicaread"
 )
 
 type fakeGateway struct {
@@ -38,34 +37,19 @@ func gwRecordResult() RecordResult {
 	return RecordResult{ID: "9", Payload: json.RawMessage(`{"id":9}`), ObservedAt: time.Date(2026, 10, 2, 3, 4, 5, 0, time.UTC), Source: SourceOlist}
 }
 
-type expansionReader struct {
-	ReplicaReader
-	pageExpand, recordExpand bool
-}
-
-func (r *expansionReader) Page(ctx context.Context, account, resource string, expand bool, limit, offset int) (replicaread.Page, error) {
-	r.pageExpand = expand
-	return r.ReplicaReader.Page(ctx, account, resource, expand, limit, offset)
-}
-
-func (r *expansionReader) Record(ctx context.Context, account, resource, id string, expand bool) (replicaread.Row, bool, error) {
-	r.recordExpand = expand
-	return r.ReplicaReader.Record(ctx, account, resource, id, expand)
-}
-
-func TestReadToolsPassExpandAndUseReplicaFirst(t *testing.T) {
+func TestReadToolsUseReplicaFirst(t *testing.T) {
 	db := openReplicaDB(t, "a")
 	seedReplicaCatalog(t, db, "a")
-	r := &expansionReader{ReplicaReader: openReplicaReader(t, db)}
+	r := openReplicaReader(t, db)
 	req := requestWithAccounts([]string{"a"})
 	ctx := context.Background()
-	if _, _, err := listRecords(r)(ctx, req, ListInput{Resource: "produtos", Expand: true}); err != nil || !r.pageExpand {
-		t.Fatalf("list expand: %v, %v", r.pageExpand, err)
+	if _, _, err := listRecords(r)(ctx, req, ListInput{Resource: "produtos"}); err != nil {
+		t.Fatal(err)
 	}
 	gw := &fakeGateway{recordRes: gwRecordResult()}
-	_, out, err := getRecordWithGateway(r, gw)(ctx, req, getRecordInput{Resource: "produtos", ID: "100", Expand: true})
-	if err != nil || !r.recordExpand || gw.recordCalls != 0 || out.Source != "replica" {
-		t.Fatalf("record expand=%v calls=%d output=%+v err=%v", r.recordExpand, gw.recordCalls, out, err)
+	_, out, err := getRecordWithGateway(r, gw)(ctx, req, getRecordInput{Resource: "produtos", ID: "100"})
+	if err != nil || gw.recordCalls != 0 || out.Source != "replica" {
+		t.Fatalf("calls=%d output=%+v err=%v", gw.recordCalls, out, err)
 	}
 }
 
@@ -351,7 +335,7 @@ func TestToolSurfaceNamesAndAnnotations(t *testing.T) {
 		if tool.Annotations == nil || !tool.Annotations.ReadOnlyHint || !tool.Annotations.IdempotentHint {
 			t.Fatalf("%s annotations: %+v", tool.Name, tool.Annotations)
 		}
-		if tool.Annotations.OpenWorldHint == nil || *tool.Annotations.OpenWorldHint != (tool.Name == "list_records") {
+		if tool.Annotations.OpenWorldHint == nil || *tool.Annotations.OpenWorldHint {
 			t.Fatalf("%s open-world hint: %+v", tool.Name, tool.Annotations)
 		}
 	}

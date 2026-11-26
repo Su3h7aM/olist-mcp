@@ -53,9 +53,9 @@ func (f *fixture) count(path string) int32 {
 	return v.(*atomic.Int32).Load()
 }
 
-func (f *fixture) stored(t *testing.T, ctx context.Context, resource, remoteID string) replicaread.Row {
+func (f *fixture) stored(t *testing.T, ctx context.Context, resource, remoteID string) json.RawMessage {
 	t.Helper()
-	row, found, err := f.local.Record(ctx, "a", resource, remoteID, false)
+	row, found, err := f.local.Record(ctx, "a", resource, remoteID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func newFixture(t *testing.T, handler func(w http.ResponseWriter, r *http.Reques
 	if _, err := database.ExecContext(ctx, "INSERT INTO accounts(id) VALUES('a')"); err != nil {
 		t.Fatal(err)
 	}
-	local := replicaread.New(database, nil)
+	local := replicaread.New(database)
 	f := &fixture{database: database, local: local, hits: &sync.Map{}}
 	f.olist = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, _ := f.hits.LoadOrStore(r.URL.Path, &atomic.Int32{})
@@ -144,8 +144,8 @@ func TestRecordMissReadsOlistThenSaves(t *testing.T) {
 	}
 	f.drain(t)
 	saved := f.stored(t, ctx, "pedidos", "901")
-	if saved.Fields["numeroPedido"] != int64(77) {
-		t.Fatalf("saved fields = %#v", saved.Fields)
+	if !mustContain(t, saved, `"numeroPedido":77`) {
+		t.Fatalf("saved = %s", saved)
 	}
 }
 
@@ -235,7 +235,7 @@ func TestRecordRejectsAMismatchedID(t *testing.T) {
 		t.Fatal("accepted a mismatched id")
 	}
 	f.drain(t)
-	if _, found, err := f.local.Record(context.Background(), "a", "pedidos", "1234", false); err != nil || found {
+	if _, found, err := f.local.Record(context.Background(), "a", "pedidos", "1234"); err != nil || found {
 		t.Fatalf("saved a record the agent did not ask for: found=%v err=%v", found, err)
 	}
 }

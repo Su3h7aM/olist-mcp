@@ -11,7 +11,41 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/su3h7am/olist-mcp/internal/replicaingest"
+	"github.com/su3h7am/olist-mcp/internal/replicaread"
 )
+
+type shapeReader struct{}
+
+func (shapeReader) Page(_ context.Context, _, _ string, limit, offset int) (replicaread.Page, error) {
+	return replicaread.Page{Items: []json.RawMessage{json.RawMessage(`{"id":9007199254740993,"nested":{"label":"kept"}}`)}, Total: 3, Limit: limit, Offset: offset}, nil
+}
+
+func (shapeReader) Record(context.Context, string, string, string) (json.RawMessage, bool, error) {
+	return json.RawMessage(`{"id":9007199254740993,"nested":{"label":"kept"}}`), true, nil
+}
+
+func (shapeReader) Coverage(context.Context, string, string) (replicaread.Coverage, error) {
+	return replicaread.Coverage{Status: "done", Complete: true}, nil
+}
+
+func TestRecordShapesAndPagination(t *testing.T) {
+	ctx := context.Background()
+	req := requestWithAccounts([]string{"a"})
+	_, list, err := listRecords(shapeReader{})(ctx, req, ListInput{Resource: "produtos", Limit: 1, Offset: 1})
+	if err != nil || list.Total != 3 || !list.HasMore || list.NextOffset == nil || *list.NextOffset != 2 {
+		t.Fatalf("list=%+v err=%v", list, err)
+	}
+	_, record, err := getRecord(shapeReader{})(ctx, req, getRecordInput{Resource: "produtos", ID: "9007199254740993"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range []any{list.Items[0], record.Payload} {
+		object := item.(map[string]any)
+		if object["id"] != json.Number("9007199254740993") || object["nested"].(map[string]any)["label"] != "kept" {
+			t.Fatalf("shape changed: %#v", object)
+		}
+	}
+}
 
 func replicaVerifier(grant ...string) func(context.Context, string, *http.Request) (*auth.TokenInfo, error) {
 	return func(context.Context, string, *http.Request) (*auth.TokenInfo, error) {
@@ -123,7 +157,7 @@ func TestListRecordsIsolatesAccounts(t *testing.T) {
 	if len(items) != 1 {
 		t.Fatalf("items: %v", got)
 	}
-	payload := items[0].(map[string]any)["payload"].(map[string]any)
+	payload := items[0].(map[string]any)
 	if payload["sku"] != "SKU-1" {
 		t.Fatalf("account a leaks account b rows: %v", payload)
 	}

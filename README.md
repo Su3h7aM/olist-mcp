@@ -73,7 +73,7 @@ MCP access tokens are opaque, stored as hashes, and last 30 minutes. MCP client 
 
 ## Tools
 
-Reads use SQLite first and fall back to the Olist API only for missing records. `list_records` pages the replica; missing referenced records may be fetched when expansion is enabled. API responses are saved to the account's replica. A failed save does not fail a direct record read and is reported in `replica_saved`.
+Reads use the local replica first. `list_records` pages the replica; `get_record` fetches from Olist only on a miss and saves the response to the account's replica. A failed save does not fail a direct record read and is reported in `replica_saved`.
 
 `account` is intersected with the token grant. When the token grants exactly one account, `account` may be omitted. Otherwise it is required.
 
@@ -81,11 +81,11 @@ Reads use SQLite first and fall back to the Olist API only for missing records. 
 | --- | --- | --- |
 | `olist_diagnostics` | none | Server diagnostics without account data. |
 | `list_accounts` | none | Granted account IDs and display names. |
-| `list_records` | `account`, `resource` (`produtos`, `contatos`, `pedidos`), optional `expand` (boolean, default false), `limit` (1 to 100, default 50), `offset` (default 0) | Replica page, pagination and coverage. |
-| `get_record` | `account`, `resource`, `id`, optional `expand` (boolean, default false) | Record, source, and save status on an Olist fetch. |
+| `list_records` | `account`, `resource` (`produtos`, `contatos`, `pedidos`), `limit` (1 to 100, default 50), `offset` (default 0) | Replica page, pagination and coverage. |
+| `get_record` | `account`, `resource`, `id` | Record, source, and save status on an Olist fetch. |
 | `sync_status` | `account` | Replica coverage for produtos, contatos and pedidos. |
 
-With `expand=false`, the payload has the Olist response shape with foreign keys as IDs only. With `expand=true`, each foreign-key reference is resolved to the related record; a missing reference is fetched from Olist and saved first. If Olist cannot return a reference, it remains an ID and is marked unresolved. Resolved data is the current replica value, not the snapshot Olist returned when the parent was created. The server does not let callers pick fields.
+List items and record payloads have the Olist API response shape for the resource, including nested objects as documented by the API.
 
 `get_record` supports the configured Olist detail-endpoint resource names. `list_records` supports `produtos`, `contatos` and `pedidos`. Output timestamps are RFC 3339 in `America/Sao_Paulo`.
 

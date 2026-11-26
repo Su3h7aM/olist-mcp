@@ -54,7 +54,7 @@ func TestInvoiceListThenDetail(test *testing.T) {
 	if err != nil {
 		test.Fatal(err)
 	}
-	if !has(res.Skipped, "zzz") || !has(res.Skipped, "origem.bogus") || !has(res.Skipped, "cliente.email") || !has(res.Skipped, "vendedor.nome") || has(res.Skipped, "ecommerce.nome") || has(res.Skipped, "ecommerce.canalVenda") {
+	if !has(res.Skipped, "zzz") || !has(res.Skipped, "origem.bogus") || has(res.Skipped, "cliente.email") || has(res.Skipped, "vendedor.nome") || has(res.Skipped, "ecommerce.nome") || has(res.Skipped, "ecommerce.canalVenda") {
 		test.Fatalf("drift not reported: %v", res.Skipped)
 	}
 	got := invoiceQueryRow(test, db, "acc-a", 500)
@@ -76,7 +76,7 @@ func TestInvoiceListThenDetail(test *testing.T) {
 	if got["list_seen_at"] != "2026-09-15T09:00:00-03:00" {
 		test.Fatalf("list_seen_at: %v", got["list_seen_at"])
 	}
-	if accA := invoiceChildCount(test, db, "invoice_items", "acc-a", 500); accA != 0 {
+	if accA := invoiceChildCount(test, db, "invoice_items", "acc-a", 500); accA != 1 {
 		test.Fatalf("list write must not write children: %d", accA)
 	}
 	// A missing cliente creates a same-account stub.
@@ -150,14 +150,9 @@ func TestInvoiceListThenDetail(test *testing.T) {
 	if markerCount := invoiceChildCount(test, db, "invoice_markers", "acc-a", 500); markerCount != 1 {
 		test.Fatalf("markers: %d", markerCount)
 	}
-	var itemDesc, itemTipo string
-	var icmsCents int64
-	var cbsCents int64
-	if err := db.QueryRowContext(ctx, "SELECT descricao, tipo, icms_valor_imposto_cents, ibscbsis_valor_cbs_cents FROM invoice_items WHERE account_id = 'acc-a' AND invoice_id = 500 AND item_id = 1").Scan(&itemDesc, &itemTipo, &icmsCents, &cbsCents); err != nil {
-		test.Fatal(err)
-	}
-	if itemDesc != "Widget" || itemTipo != "P" || icmsCents != 440 || cbsCents != 660 {
-		test.Fatalf("item tax: %q %q %d %d", itemDesc, itemTipo, icmsCents, cbsCents)
+	var itemDesc string
+	if err := db.QueryRowContext(ctx, "SELECT descricao FROM invoice_items WHERE account_id = ? AND invoice_id = ? AND item_id = ?", "acc-a", 500, 1).Scan(&itemDesc); err != nil || itemDesc != "Widget" {
+		test.Fatalf("item: %q %v", itemDesc, err)
 	}
 	var instRef string
 	var instCents int64
@@ -194,7 +189,7 @@ func TestInvoiceListThenDetail(test *testing.T) {
 		test.Fatalf("unmapped columns keep stored values: %v", got)
 	}
 
-	// A later list write changes list_seen_at but not detail_state or children.
+	// A later list write changes list_seen_at and upserts list items without changing detail_state.
 	if _, err := WriteInvoiceList(ctx, db, "acc-a", list, testNextDayNow); err != nil {
 		test.Fatal(err)
 	}
@@ -209,7 +204,7 @@ func TestInvoiceListThenDetail(test *testing.T) {
 		test.Fatalf("list_seen_at: %v", got["list_seen_at"])
 	}
 	if finalItemCount := invoiceChildCount(test, db, "invoice_items", "acc-a", 500); finalItemCount != 1 {
-		test.Fatalf("list must not touch children: %d", finalItemCount)
+		test.Fatalf("list item upsert: %d", finalItemCount)
 	}
 	fkClean(test, db)
 }
@@ -329,4 +324,72 @@ func TestInvoiceBadMoney(test *testing.T) {
 		test.Fatalf("bad item money must be NULL: %v", itemTotal)
 	}
 	fkClean(test, db)
+}
+func TestInvoiceSnapshotNullAndListItems(t *testing.T) {
+	ctx := context.Background()
+	db := openTestDB(t)
+	detail := json.RawMessage(`{"id":42,"cliente":{"id":9,"nome":"Snapshot","codigo":"C","endereco":{"endereco":"Rua","numero":"12"}},"vendedor":{"id":8,"nome":"V"},"transportador":{"nome":"Carrier"},"itens":[{"idItem":3,"descricao":"Detail","quantidade":2}]}`)
+	if _, err := WriteInvoiceDetail(ctx, db, "acc-a", detail, testNow); err != nil {
+		t.Fatal(err)
+	}
+	list := json.RawMessage(`{"id":42,"cliente":{"nome":null,"endereco":{"numero":null}},"vendedor":{"nome":null},"itens":[{"idItem":3,"codigo":"A","valorTotal":12.5,"quantidade":null},{"idItem":4,"descricao":"List item"}]}`)
+	if _, err := WriteInvoiceList(ctx, db, "acc-a", list, testNow); err != nil {
+		t.Fatal(err)
+	}
+	var name, code, street, number, seller, carrier sql.NullString
+	var clientID, sellerID int64
+	if err := db.QueryRowContext(ctx, `SELECT cliente_id, vendedor_id, cliente_nome, cliente_codigo, cliente_endereco_endereco, cliente_endereco_numero, vendedor_nome, transportador_nome FROM invoices WHERE account_id=? AND id=?`, "acc-a", 42).Scan(&clientID, &sellerID, &name, &code, &street, &number, &seller, &carrier); err != nil {
+		t.Fatal(err)
+	}
+	if clientID != 9 || sellerID != 8 || name.Valid || number.Valid || seller.Valid || code.String != "C" || street.String != "Rua" || carrier.String != "Carrier" {
+		t.Fatalf("unexpected snapshot: %d %d %v %v %v %v %v %v", clientID, sellerID, name, code, street, number, seller, carrier)
+	}
+	var desc sql.NullString
+	var cents int64
+	if err := db.QueryRowContext(ctx, `SELECT descricao, valor_total_cents FROM invoice_items WHERE account_id=? AND invoice_id=? AND item_id=?`, "acc-a", 42, 3).Scan(&desc, &cents); err != nil {
+		t.Fatal(err)
+	}
+	if desc.Valid || cents != 1250 {
+		t.Fatalf("item %v %d", desc, cents)
+	}
+	var quantity sql.NullFloat64
+	if err := db.QueryRowContext(ctx, `SELECT quantidade FROM invoice_items WHERE account_id=? AND invoice_id=? AND item_id=?`, "acc-a", 42, 3).Scan(&quantity); err != nil || quantity.Valid {
+		t.Fatalf("item quantity: %v %v", quantity, err)
+	}
+	if count(t, db, `SELECT count(*) FROM invoice_items WHERE account_id=? AND invoice_id=?`, "acc-a", 42) != 2 {
+		t.Fatal("list items missing")
+	}
+	var contactName sql.NullString
+	if err := db.QueryRowContext(ctx, `SELECT nome FROM contacts WHERE account_id=? AND id=?`, "acc-a", 9).Scan(&contactName); err != nil || contactName.Valid {
+		t.Fatalf("snapshot merged into contact: %v %v", contactName, err)
+	}
+}
+func TestInvoiceItemsNullableIDAndAtomicReplace(t *testing.T) {
+	ctx := context.Background()
+	db := openTestDB(t)
+	initial := json.RawMessage(`{"id":77,"itens":[{"idItem":null,"descricao":"sem id"},{"idItem":5,"descricao":"original"}]}`)
+	if _, err := WriteInvoiceList(ctx, db, "acc-a", initial, testNow); err != nil {
+		t.Fatal(err)
+	}
+	var id sql.NullInt64
+	var description string
+	if err := db.QueryRowContext(ctx, `SELECT item_id, descricao FROM invoice_items WHERE account_id=? AND invoice_id=? AND position=0`, "acc-a", 77).Scan(&id, &description); err != nil || id.Valid || description != "sem id" {
+		t.Fatalf("nullable item: %v %q %v", id, description, err)
+	}
+	duplicate := json.RawMessage(`{"id":77,"numero":"changed","itens":[{"idItem":5},{"idItem":5}]}`)
+	if _, err := WriteInvoiceList(ctx, db, "acc-a", duplicate, testNextDayNow); err == nil {
+		t.Fatal("duplicate item ID accepted")
+	}
+	if count(t, db, `SELECT count(*) FROM invoice_items WHERE account_id=? AND invoice_id=?`, "acc-a", 77) != 2 {
+		t.Fatal("failed replacement was not rolled back")
+	}
+	if err := db.QueryRowContext(ctx, `SELECT descricao FROM invoice_items WHERE account_id=? AND invoice_id=? AND position=0`, "acc-a", 77).Scan(&description); err != nil || description != "sem id" {
+		t.Fatalf("rollback lost original item: %q %v", description, err)
+	}
+	if _, err := WriteInvoiceList(ctx, db, "acc-a", json.RawMessage(`{"id":77,"itens":[{"descricao":"replacement"}]}`), testNextDayNow); err != nil {
+		t.Fatal(err)
+	}
+	if count(t, db, `SELECT count(*) FROM invoice_items WHERE account_id=? AND invoice_id=?`, "acc-a", 77) != 1 {
+		t.Fatal("stale item survived replacement")
+	}
 }

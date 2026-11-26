@@ -19,8 +19,8 @@ import (
 // get_record and Coverage serves sync_status and the list_records coverage
 // block.
 type ReplicaReader interface {
-	Page(ctx context.Context, account, resource string, expand bool, limit, offset int) (replicaread.Page, error)
-	Record(ctx context.Context, account, resource, remoteID string, expand bool) (replicaread.Row, bool, error)
+	Page(ctx context.Context, account, resource string, limit, offset int) (replicaread.Page, error)
+	Record(ctx context.Context, account, resource, remoteID string) (json.RawMessage, bool, error)
 	Coverage(ctx context.Context, account, resource string) (replicaread.Coverage, error)
 }
 
@@ -31,7 +31,7 @@ type RecordOutput struct {
 	Resource         string `json:"resource"`
 	ID               string `json:"id"`
 	Payload          any    `json:"payload"`
-	ObservedAt       string `json:"observed_at"`
+	ObservedAt       string `json:"observed_at,omitempty"`
 	Source           string `json:"source"`
 	ReplicaSaved     *bool  `json:"replica_saved,omitempty"`
 	ReplicaSaveError string `json:"replica_save_error,omitempty"`
@@ -65,7 +65,6 @@ type getRecordInput struct {
 	Account  string `json:"account,omitempty" jsonschema:"Account ID granted to this client; omit it when the token grants exactly one account (see list_accounts)"`
 	Resource string `json:"resource" jsonschema:"Detail-bearing resource name"`
 	ID       string `json:"id" jsonschema:"Remote record ID (required)"`
-	Expand   bool   `json:"expand,omitempty" jsonschema:"Resolve foreign-key references to current related records; default false"`
 }
 
 type syncStatusInput struct {
@@ -76,7 +75,7 @@ type syncStatusInput struct {
 type listAccountsInput struct{}
 
 // getRecordDescription says what the tool reads and how to call it.
-var getRecordDescription = `Read one record from SQLite for a granted account, falling back to Olist and saving on a miss. expand=false (default) returns the Olist response shape with foreign keys as IDs only. expand=true resolves foreign-key references into related records, fetching missing references from Olist and saving them first; references Olist cannot return remain IDs and are marked unresolved. Resolved data is the current replica value, not the snapshot when the parent was created. Callers cannot pick fields. Supported resources: ` + strings.Join(DetailResourceNames(), ", ") + `. id is required; account must be granted.`
+var getRecordDescription = `Read one record from the local replica first, fetching it from Olist and saving on a miss. The payload has the Olist API response shape for the resource, including nested objects as the API documents them. Supported resources: ` + strings.Join(DetailResourceNames(), ", ") + `. id is required; account must be granted.`
 
 // syncStatusDescription documents the status enum.
 const syncStatusDescription = `Report replica sync status for every resource of a granted account. Reads the local replica only. status per resource is one of pending, running, paused, done, error; last_success_at is RFC3339 in America/Sao_Paulo time (offset -03:00). account may be omitted when the token grants exactly one account; call list_accounts for your account ids. Example: {"account": "loja-a"}.`
@@ -197,7 +196,7 @@ func getRecordWithGateway(reader ReplicaReader, gw Gateway) func(context.Context
 			return nil, out, resourceError(in.Resource)
 		}
 		_ = endpoint
-		row, found, err := reader.Record(ctx, account, in.Resource, in.ID, in.Expand)
+		raw, found, err := reader.Record(ctx, account, in.Resource, in.ID)
 		if err != nil {
 			return nil, out, errors.New("replica query failed")
 		}
@@ -213,19 +212,14 @@ func getRecordWithGateway(reader ReplicaReader, gw Gateway) func(context.Context
 			if err != nil {
 				return nil, out, err
 			}
-			if res.Source == SourceReplica || (res.ReplicaSaved != nil && *res.ReplicaSaved) {
-				row, found, err = reader.Record(ctx, account, in.Resource, in.ID, in.Expand)
-				if err != nil {
-					return nil, out, errors.New("replica query failed")
-				}
-				if found {
-					payload = row.Fields
-				}
-			}
 			out = RecordOutput{Account: account, Resource: in.Resource, ID: res.ID, Payload: payload, ObservedAt: timestamp.Format(res.ObservedAt), Source: string(res.Source), ReplicaSaved: res.ReplicaSaved, ReplicaSaveError: res.ReplicaSaveError}
 			return nil, out, nil
 		}
-		out = RecordOutput{Account: account, Resource: in.Resource, ID: row.RemoteID, Payload: row.Fields, ObservedAt: formatObservedString(row.ObservedAt), Source: string(SourceReplica)}
+		payload, err := decodePayload(raw)
+		if err != nil {
+			return nil, out, err
+		}
+		out = RecordOutput{Account: account, Resource: in.Resource, ID: in.ID, Payload: payload, Source: string(SourceReplica)}
 		return nil, out, nil
 	}
 }

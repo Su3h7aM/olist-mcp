@@ -87,7 +87,16 @@ func MapOrderList(raw json.RawMessage) (*OrderList, Result, error) {
 	orderList.VendedorID = ref(object, "", "vendedor", "sellers", "vendedor_id")
 	orderList.EcommerceID = ref(object, "", "ecommerce", "sales_channels", "ecommerce_id")
 	orderList.TransportadorID = ref(object, "", "transportador", "carriers", "transportador_id")
+	snapshot := func(obj rawObj, prefix, key, col string, dest map[string]any) {
+		if raw, ok := obj[key]; ok && isNull(raw) {
+			dest[col] = nil
+		} else if value, ok := optString(obj, &res, prefix, key); ok {
+			dest[col] = value
+		}
+	}
 	if entry, ok := optObj(object, &res, "", "ecommerce"); ok {
+		snapshot(entry, "ecommerce.", "nome", "ecommerce_nome", orderList.Present)
+		snapshot(entry, "ecommerce.", "canalVenda", "ecommerce_canal_venda", orderList.Present)
 		if numeroPedidoCanalVenda, ok := optString(entry, &res, "ecommerce.", "numeroPedidoCanalVenda"); ok {
 			orderList.EcommerceNumeroPedidoCanalVenda = numeroPedidoCanalVenda
 			set("ecommerce_numero_pedido_canal_venda", numeroPedidoCanalVenda)
@@ -96,11 +105,17 @@ func MapOrderList(raw json.RawMessage) (*OrderList, Result, error) {
 			orderList.EcommerceNumeroPedidoEcommerce = numeroPedidoEcommerce
 			set("ecommerce_numero_pedido_ecommerce", numeroPedidoEcommerce)
 		}
-		for _, key := range unknownTop(entry, map[string]bool{"id": true, "numeroPedidoCanalVenda": true, "numeroPedidoEcommerce": true}) {
+		for _, key := range unknownTop(entry, map[string]bool{"id": true, "nome": true, "canalVenda": true, "numeroPedidoCanalVenda": true, "numeroPedidoEcommerce": true}) {
 			res.add("ecommerce." + key)
 		}
 	}
 	if carrier, ok := optObj(object, &res, "", "transportador"); ok {
+		snapshot(carrier, "transportador.", "nome", "transportador_nome", orderList.Present)
+		for key, col := range map[string]string{"formaEnvio": "transportador_forma_envio_nome", "formaFrete": "transportador_forma_frete_nome"} {
+			if sub, ok := optObj(carrier, &res, "transportador.", key); ok {
+				snapshot(sub, "transportador."+key+".", "nome", col, orderList.Present)
+			}
+		}
 		if codigoRastreamento, ok := optString(carrier, &res, "transportador.", "codigoRastreamento"); ok {
 			orderList.TransportadorCodigoRastreamento = codigoRastreamento
 			set("transportador_codigo_rastreamento", codigoRastreamento)
@@ -118,17 +133,77 @@ func MapOrderList(raw json.RawMessage) (*OrderList, Result, error) {
 		}
 		orderList.TransportadorFormaEnvioID = ref(carrier, "transportador.", "formaEnvio", "shipping_methods", "transportador_forma_envio_id")
 		orderList.TransportadorFormaFreteID = ref(carrier, "transportador.", "formaFrete", "freight_methods", "transportador_forma_frete_id")
-		for _, key := range unknownTop(carrier, map[string]bool{"id": true, "codigoRastreamento": true, "urlRastreamento": true, "fretePorConta": true, "formaEnvio": true, "formaFrete": true}) {
+		for _, key := range unknownTop(carrier, map[string]bool{"id": true, "nome": true, "codigoRastreamento": true, "urlRastreamento": true, "fretePorConta": true, "formaEnvio": true, "formaFrete": true}) {
 			res.add("transportador." + key)
 		}
 	}
-	for _, key := range []string{"cliente", "vendedor"} {
-		if sub, ok := optObj(object, &res, "", key); ok {
-			for _, field := range unknownTop(sub, map[string]bool{"id": true}) {
-				res.add(key + "." + field)
+	customerFields := map[string]string{"nome": "cliente_nome", "codigo": "cliente_codigo", "fantasia": "cliente_fantasia", "tipoPessoa": "cliente_tipo_pessoa", "cpfCnpj": "cliente_cpf_cnpj", "inscricaoEstadual": "cliente_inscricao_estadual", "rg": "cliente_rg", "telefone": "cliente_telefone", "celular": "cliente_celular", "email": "cliente_email"}
+	addressFields := map[string]string{"endereco": "cliente_endereco_endereco", "numero": "cliente_endereco_numero", "complemento": "cliente_endereco_complemento", "bairro": "cliente_endereco_bairro", "municipio": "cliente_endereco_municipio", "cep": "cliente_endereco_cep", "uf": "cliente_endereco_uf", "pais": "cliente_endereco_pais"}
+	mapTextFields := func(obj rawObj, prefix string, fields map[string]string) {
+		for key, col := range fields {
+			if raw, exists := obj[key]; exists && isNull(raw) {
+				set(col, nil)
+			} else if value, present := optString(obj, &res, prefix, key); present {
+				set(col, value)
 			}
 		}
 	}
+	if raw, exists := object["cliente"]; exists && isNull(raw) {
+		set("cliente_id", nil)
+		for _, col := range customerFields {
+			set(col, nil)
+		}
+		for _, col := range addressFields {
+			set(col, nil)
+		}
+	} else if customer, ok := optObj(object, &res, "", "cliente"); ok {
+		if raw, exists := customer["id"]; exists && isNull(raw) {
+			set("cliente_id", nil)
+		}
+		mapTextFields(customer, "cliente.", customerFields)
+		if raw, exists := customer["endereco"]; exists && isNull(raw) {
+			for _, col := range addressFields {
+				set(col, nil)
+			}
+		} else if address, ok := optObj(customer, &res, "cliente.", "endereco"); ok {
+			mapTextFields(address, "cliente.endereco.", addressFields)
+			known := map[string]bool{}
+			for key := range addressFields {
+				known[key] = true
+			}
+			for _, key := range unknownTop(address, known) {
+				res.add("cliente.endereco." + key)
+			}
+		}
+		known := map[string]bool{"id": true, "endereco": true}
+		for key := range customerFields {
+			known[key] = true
+		}
+		for _, key := range unknownTop(customer, known) {
+			res.add("cliente." + key)
+		}
+	}
+	if sub, ok := optObj(object, &res, "", "vendedor"); ok {
+		snapshot(sub, "vendedor.", "nome", "vendedor_nome", orderList.Present)
+		for _, field := range unknownTop(sub, map[string]bool{"id": true, "nome": true}) {
+			res.add("vendedor." + field)
+		}
+	}
+	for key, cols := range map[string][]string{"ecommerce": {"ecommerce_nome", "ecommerce_canal_venda"}, "vendedor": {"vendedor_nome"}, "transportador": {"transportador_nome", "transportador_forma_envio_nome", "transportador_forma_frete_nome"}} {
+		if raw, ok := object[key]; ok && isNull(raw) {
+			for _, col := range cols {
+				set(col, nil)
+			}
+		}
+	}
+	if carrier, ok := optObj(object, &res, "", "transportador"); ok {
+		for key, col := range map[string]string{"formaEnvio": "transportador_forma_envio_nome", "formaFrete": "transportador_forma_frete_nome"} {
+			if raw, exists := carrier[key]; exists && isNull(raw) {
+				set(col, nil)
+			}
+		}
+	}
+
 	return orderList, res.finish(), nil
 }
 
@@ -266,6 +341,20 @@ func MapOrderDetail(raw json.RawMessage) (*OrderDetail, Result, error) {
 			row.Stubs = append(row.Stubs, Stub{Table: table, ID: *id})
 		}
 		known := map[string]bool{"id": true}
+		for jsonKey, column := range map[string]string{"nome": col + "_nome", "descricao": col + "_descricao", "sku": col + "_sku", "tipo": col + "_tipo"} {
+			if (key == "formaRecebimento" || key == "meioPagamento") && jsonKey == "nome" || key == "categoria" && jsonKey == "descricao" || key == "produto" && (jsonKey == "sku" || jsonKey == "descricao" || jsonKey == "tipo") {
+				known[jsonKey] = true
+				column = strings.TrimSuffix(col, "_id") + "_" + jsonKey
+				if key == "produto" {
+					column = "produto_" + jsonKey
+				}
+				if raw, ok := sub[jsonKey]; ok && isNull(raw) {
+					dest[column] = nil
+				} else if value, ok := optString(sub, &res, prefix+key+".", jsonKey); ok {
+					dest[column] = value
+				}
+			}
+		}
 		if key == "notaFiscal" {
 			for _, field := range []string{"numero", "serie", "chaveAcesso", "dataEmissao", "horaEmissao", "valor", "situacao"} {
 				known[field] = true
@@ -308,7 +397,17 @@ func MapOrderDetail(raw json.RawMessage) (*OrderDetail, Result, error) {
 			row.Present["nota_situacao"] = situacaoValue
 		}
 	}
+	if raw, exists := object["pagamento"]; exists && isNull(raw) {
+		for _, col := range []string{"pagamento_categoria_descricao", "pagamento_forma_recebimento_nome", "pagamento_meio_pagamento_nome"} {
+			row.Present[col] = nil
+		}
+	}
 	if pay, ok := optObj(object, &res, "", "pagamento"); ok {
+		for key, col := range map[string]string{"categoria": "pagamento_categoria_descricao", "formaRecebimento": "pagamento_forma_recebimento_nome", "meioPagamento": "pagamento_meio_pagamento_nome"} {
+			if raw, exists := pay[key]; exists && isNull(raw) {
+				row.Present[col] = nil
+			}
+		}
 		if condicaoPagamento, ok := optString(pay, &res, "pagamento.", "condicaoPagamento"); ok {
 			row.Present["pagamento_condicao"] = condicaoPagamento
 		}

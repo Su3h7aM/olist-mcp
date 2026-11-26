@@ -14,15 +14,8 @@ const defaultPageSize = 50
 type ListInput struct {
 	Account  string `json:"account,omitempty" jsonschema:"Account ID granted to this client; omit it when the token grants exactly one account (see list_accounts)"`
 	Resource string `json:"resource" jsonschema:"One of produtos, contatos or pedidos"`
-	Expand   bool   `json:"expand,omitempty" jsonschema:"Resolve foreign-key references to current related records; default false"`
 	Limit    int    `json:"limit,omitempty" jsonschema:"Page size from 1 to 100, default 50"`
 	Offset   int    `json:"offset,omitempty" jsonschema:"Zero-based record offset, default 0"`
-}
-
-type Item struct {
-	ID         string `json:"id"`
-	Payload    any    `json:"payload"`
-	ObservedAt string `json:"observed_at"`
 }
 
 // CoverageInfo describes how much of a resource the replica holds.
@@ -38,8 +31,8 @@ type ListOutput struct {
 	Source     string       `json:"source"`
 	Coverage   CoverageInfo `json:"coverage"`
 	Note       string       `json:"note,omitempty"`
-	Items      []Item       `json:"items"`
-	Total      *int         `json:"total,omitempty"`
+	Items      []any        `json:"items"`
+	Total      int          `json:"total"`
 	Offset     int          `json:"offset"`
 	Limit      int          `json:"limit"`
 	HasMore    bool         `json:"has_more"`
@@ -48,7 +41,7 @@ type ListOutput struct {
 
 // listRecordsDescription says what the tool reads and how to call it.
 
-const listRecordsDescription = `Read one page from SQLite for a granted account; results may be incomplete until sync completes. expand=false (default) returns the Olist response shape with foreign keys as IDs only. expand=true resolves foreign-key references into related records, fetching missing references from Olist and saving them first; references Olist cannot return remain IDs and are marked unresolved. Resolved data is the current replica value, not the snapshot when the parent was created. Callers cannot pick fields. Reads use SQLite first and fall back to Olist only for missing records. resource is one of produtos, contatos, pedidos.`
+const listRecordsDescription = `Read one page from the local replica for a granted account; results may be incomplete until sync completes. Each item has the Olist API response shape for the resource, including nested objects as the API documents them. Individual records are read from the local replica first and fetched from Olist only on a miss using get_record. resource is one of produtos, contatos, pedidos.`
 
 func listRecordsInputSchema() (any, error) {
 	return inputSchema[ListInput](func(s *jsonschema.Schema) {
@@ -79,7 +72,7 @@ func NewWithGateway(reader ReplicaReader, gw Gateway) (*mcp.Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	mcp.AddTool(s, &mcp.Tool{Name: "list_records", Description: listRecordsDescription, Annotations: toolAnnotations(true), InputSchema: schema}, listRecords(reader))
+	mcp.AddTool(s, &mcp.Tool{Name: "list_records", Description: listRecordsDescription, Annotations: toolAnnotations(false), InputSchema: schema}, listRecords(reader))
 	return s, nil
 }
 
@@ -100,7 +93,7 @@ func listRecords(reader ReplicaReader) func(context.Context, *mcp.CallToolReques
 		if limit < 1 || limit > 100 || in.Offset < 0 {
 			return nil, out, errors.New("invalid pagination")
 		}
-		page, err := reader.Page(ctx, account, in.Resource, in.Expand, limit, in.Offset)
+		page, err := reader.Page(ctx, account, in.Resource, limit, in.Offset)
 		if err != nil {
 			return nil, out, errors.New("replica query failed")
 		}
@@ -113,14 +106,19 @@ func listRecords(reader ReplicaReader) func(context.Context, *mcp.CallToolReques
 		}
 		out.Offset = in.Offset
 		out.Limit = limit
-		out.HasMore = page.HasMore
-		if page.HasMore {
+		out.Total = page.Total
+		out.HasMore = in.Offset+len(page.Items) < page.Total
+		if out.HasMore {
 			next := in.Offset + len(page.Items)
 			out.NextOffset = &next
 		}
-		out.Items = make([]Item, 0, len(page.Items))
-		for _, row := range page.Items {
-			out.Items = append(out.Items, Item{ID: row.RemoteID, Payload: row.Fields, ObservedAt: formatObservedString(row.ObservedAt)})
+		out.Items = make([]any, 0, len(page.Items))
+		for _, raw := range page.Items {
+			item, err := decodePayload(raw)
+			if err != nil {
+				return nil, ListOutput{}, err
+			}
+			out.Items = append(out.Items, item)
 		}
 		return nil, out, nil
 	}
