@@ -9,12 +9,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 )
 
@@ -22,7 +24,7 @@ type failingStore struct {
 	Store
 }
 
-func (s failingStore) SaveTokens(context.Context, string, []byte, storage.Tokens) error {
+func (s failingStore) SaveTokens(context.Context, string, []byte, storage.Tokens, ...storage.AuthorizationActor) error {
 	return errors.New("private database error")
 }
 
@@ -105,7 +107,7 @@ func TestAuthorizationPostgres(t *testing.T) {
 		t.Fatal("PKCE was not disabled")
 	}
 	noPKCEHash := sha256.Sum256([]byte(parsed.Query().Get("state")))
-	if _, verifier, err := store.ConsumeState(ctx, noPKCEHash[:], time.Now()); err != nil || verifier != "" {
+	if state, err := store.ConsumeState(ctx, noPKCEHash[:], nil, time.Now()); err != nil || state.Verifier != "" {
 		t.Fatal("unexpected verifier", err)
 	}
 	concurrentState, _ := makeState()
@@ -123,7 +125,7 @@ func TestAuthorizationPostgres(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, _, err := store.ConsumeState(ctx, concurrentHash[:], time.Now())
+			_, err := store.ConsumeState(ctx, concurrentHash[:], nil, time.Now())
 			results <- err
 		}()
 	}
@@ -170,16 +172,20 @@ func TestAuthorizationPostgres(t *testing.T) {
 		t.Fatal("expired state accepted")
 	}
 	state, _ = makeState()
-	if w := callback(state, "&error=access_denied"); w.Code != 400 {
-		t.Fatal("denial accepted")
+	if result := m.CompleteAuthorization(ctx, url.Values{"state": {state}, "error": {"access_denied"}}, nil, netip.Addr{}); result.Status != 400 || !result.Denied || result.Failure != accounts.FailureDenied {
+		t.Fatalf("denial: %+v", result)
 	}
 	if w := callback(state, "&code=fake-code"); w.Code != 400 {
 		t.Fatal("denied state reused")
 	}
 	state, _ = makeState()
 	tokenFail = true
-	if w := callback(state, "&code=fake-code"); w.Code != 502 {
-		t.Fatal("token failure accepted")
+	if result := m.CompleteAuthorization(ctx, url.Values{"state": {state}, "code": {"fake-code"}}, nil, netip.Addr{}); result.Status != 502 || result.Failure != accounts.FailureClient {
+		t.Fatalf("token failure: %+v", result)
+	}
+	state, _ = makeState()
+	if result := m.CompleteAuthorization(ctx, url.Values{"state": {state}, "error": {"invalid_client"}}, nil, netip.Addr{}); result.Failure != accounts.FailureClient {
+		t.Fatalf("client rejected at consent: %+v", result)
 	}
 	tokenFail = false
 	state, _ = makeState()
@@ -227,6 +233,45 @@ func TestAuthorizationPostgres(t *testing.T) {
 	}
 	if err := pool.QueryRow(ctx, "SELECT version FROM oauth_tokens WHERE account_id=$1", a.ID).Scan(&version); err != nil || version != 3 {
 		t.Fatal("refresh did not store the pair", version, err)
+	}
+
+	// Dashboard-initiated state requires the matching browser nonce hash and
+	// does not consume the state when the nonce is missing or wrong.
+	if err := store.CreateUser(ctx, "oauth_user_"+slug, "fake-hash", storage.AuditEvent{Action: "user.create"}); err != nil {
+		t.Fatal(err)
+	}
+	user, err := store.UserByName(ctx, "oauth_user_"+slug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	sessHash := sha256.Sum256([]byte("session-" + slug))
+	if err := store.StartSession(ctx, user, nil, sessHash[:], now, now.Add(time.Hour), now.Add(30*time.Minute), storage.AuditEvent{ActorID: user.ID, Action: "user.login"}); err != nil {
+		t.Fatal(err)
+	}
+	nonceHash := sha256.Sum256([]byte("browser-nonce"))
+	wrongHash := sha256.Sum256([]byte("wrong-browser-nonce"))
+	boundURL, err := m.AuthorizeFor(ctx, slug, &storage.AuthorizationActor{
+		SessionHash:      sessHash[:],
+		BrowserNonceHash: nonceHash[:],
+		Event:            storage.AuditEvent{ActorID: user.ID, Action: "account.authorize_start"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	boundParsed, err := url.Parse(boundURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	boundState := boundParsed.Query().Get("state")
+	if res := m.CompleteAuthorization(ctx, url.Values{"state": {boundState}, "code": {"fake-code"}}, nil, netip.Addr{}); res.Status != http.StatusBadRequest {
+		t.Fatalf("missing browser nonce: %+v", res)
+	}
+	if res := m.CompleteAuthorization(ctx, url.Values{"state": {boundState}, "code": {"fake-code"}}, wrongHash[:], netip.Addr{}); res.Status != http.StatusBadRequest {
+		t.Fatalf("wrong browser nonce: %+v", res)
+	}
+	if res := m.CompleteAuthorization(ctx, url.Values{"state": {boundState}, "code": {"fake-code"}}, nonceHash[:], netip.Addr{}); res.Status != http.StatusOK {
+		t.Fatalf("right browser nonce after failed attempts: %+v", res)
 	}
 }
 

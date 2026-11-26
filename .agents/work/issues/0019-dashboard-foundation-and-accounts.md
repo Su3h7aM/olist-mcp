@@ -26,6 +26,8 @@ Use the `design` skill direction: clean, dense admin UI, not a template look. Ke
 ## Log
 
 - Pinned templ and Tailwind. Added an embedded stylesheet and a generation check that does not write to the workspace.
+- Added migration 004 for users, sessions and audit. The migration runner permits the gap before issue 0018 adds migration 003. Login tests check cookie attributes, rate limits, session expiry and rotation, and CSRF.
+- Reuse the OAuth state and token transactions in `internal/oauth` and `internal/storage`. Bind dashboard state to the session and attach the actor to the audit entry.
 
 ## Follow-ups
 

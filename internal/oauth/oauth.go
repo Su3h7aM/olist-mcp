@@ -13,12 +13,14 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
 
 	"golang.org/x/oauth2"
 
+	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 )
 
@@ -26,9 +28,9 @@ import (
 type Store interface {
 	CredentialsBySlug(ctx context.Context, slug string) (credentials storage.Credentials, err error)
 	CredentialsByID(ctx context.Context, accountID string) (credentials storage.Credentials, err error)
-	SaveState(ctx context.Context, stateHash []byte, accountID, verifier string, expiry time.Time) (err error)
-	ConsumeState(ctx context.Context, stateHash []byte, now time.Time) (accountID, verifier string, err error)
-	SaveTokens(ctx context.Context, accountID string, identity []byte, tokens storage.Tokens) (err error)
+	SaveState(ctx context.Context, stateHash []byte, accountID, verifier string, expiry time.Time, actor *storage.AuthorizationActor) error
+	ConsumeState(ctx context.Context, stateHash, browserNonceHash []byte, now time.Time) (storage.AuthorizationState, error)
+	SaveTokens(ctx context.Context, accountID string, identity []byte, tokens storage.Tokens, actors ...storage.AuthorizationActor) error
 	TokenState(ctx context.Context, accountID string) (state storage.TokenState, err error)
 	UpdateTokens(ctx context.Context, accountID string, update func(current storage.TokenState) (change storage.TokenChange, err error)) (err error)
 	RequireReauthorization(ctx context.Context, ref storage.TokenRef) (marked bool, err error)
@@ -135,6 +137,10 @@ func (m *Manager) oauthConfig(c storage.Credentials) oauth2.Config {
 
 // Authorize creates a single-use state and returns the consent URL.
 func (m *Manager) Authorize(ctx context.Context, slug string) (string, error) {
+	return m.AuthorizeFor(ctx, slug, nil)
+}
+
+func (m *Manager) AuthorizeFor(ctx context.Context, slug string, actor *storage.AuthorizationActor) (string, error) {
 	c, err := m.store.CredentialsBySlug(ctx, slug)
 	if err != nil {
 		return "", err
@@ -151,11 +157,23 @@ func (m *Manager) Authorize(ctx context.Context, slug string) (string, error) {
 		verifier = oauth2.GenerateVerifier()
 		opts = append(opts, oauth2.S256ChallengeOption(verifier))
 	}
-	if err = m.store.SaveState(ctx, hash[:], c.Account.ID, verifier, m.config.Clock.Now().Add(m.config.StateTTL)); err != nil {
+	if err = m.store.SaveState(ctx, hash[:], c.Account.ID, verifier, m.config.Clock.Now().Add(m.config.StateTTL), actor); err != nil {
 		return "", err
 	}
 	cfg := m.oauthConfig(c)
 	return cfg.AuthCodeURL(state, opts...), nil
+}
+
+type AuthorizationResult struct {
+	AccountID string
+	ActorID   string
+	Status    int
+	Message   string
+	// Denied is true when the operator refused consent at the provider.
+	Denied bool
+	// Failure is the reason category of a failed authorization of a known
+	// account; empty on success or when the state is not valid.
+	Failure accounts.Failure
 }
 
 // Callback handles a provider response without exposing provider errors or credentials.
@@ -163,66 +181,94 @@ func (m *Manager) Callback(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	fail := func(status int, msg string) { http.Error(w, msg, status) }
 	if r.Method != http.MethodGet {
-		fail(http.StatusMethodNotAllowed, "Method not allowed")
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	q := r.URL.Query()
-	if len(q["state"]) != 1 || q.Get("state") == "" {
-		fail(http.StatusBadRequest, "Invalid authorization state")
+	result := m.CompleteAuthorization(r.Context(), r.URL.Query(), nil, netip.Addr{})
+	if result.Status != http.StatusOK {
+		http.Error(w, result.Message, result.Status)
 		return
+	}
+	fmt.Fprintln(w, result.Message)
+}
+
+func (m *Manager) CompleteAuthorization(ctx context.Context, q url.Values, browserNonceHash []byte, ip netip.Addr) AuthorizationResult {
+	var result AuthorizationResult
+	finish := func(status int, message string) AuthorizationResult {
+		result.Status, result.Message = status, message
+		return result
+	}
+	if len(q["state"]) != 1 || q.Get("state") == "" {
+		return finish(http.StatusBadRequest, "Invalid authorization state")
 	}
 	hash := sha256.Sum256([]byte(q.Get("state")))
-	id, verifier, err := m.store.ConsumeState(r.Context(), hash[:], m.config.Clock.Now())
+	state, err := m.store.ConsumeState(ctx, hash[:], browserNonceHash, m.config.Clock.Now())
+	result.AccountID, result.ActorID = state.AccountID, state.ActorID
 	if err != nil {
-		fail(http.StatusBadRequest, "Invalid or expired authorization state")
-		return
+		return finish(http.StatusBadRequest, "Invalid or expired authorization state")
 	}
 	if q.Get("error") != "" {
-		fail(http.StatusBadRequest, "Authorization was denied or failed")
-		return
+		switch q.Get("error") {
+		case "access_denied":
+			result.Denied, result.Failure = true, accounts.FailureDenied
+		case "invalid_client", "unauthorized_client":
+			result.Failure = accounts.FailureClient
+		default:
+			result.Failure = accounts.FailureError
+		}
+		return finish(http.StatusBadRequest, "Authorization was denied or failed")
 	}
 	if len(q["code"]) != 1 || q.Get("code") == "" {
-		fail(http.StatusBadRequest, "Missing authorization code")
-		return
+		result.Failure = accounts.FailureError
+		return finish(http.StatusBadRequest, "Missing authorization code")
 	}
-	c, err := m.store.CredentialsByID(r.Context(), id)
+	c, err := m.store.CredentialsByID(ctx, state.AccountID)
 	if err != nil {
-		fail(http.StatusBadRequest, "Account is not available")
-		return
+		result.Failure = accounts.FailureError
+		return finish(http.StatusBadRequest, "Account is not available")
 	}
 	cfg := m.oauthConfig(c)
 	var opts []oauth2.AuthCodeOption
-	if verifier != "" {
-		opts = append(opts, oauth2.VerifierOption(verifier))
+	if state.Verifier != "" {
+		opts = append(opts, oauth2.VerifierOption(state.Verifier))
 	}
-	ctx := context.WithValue(r.Context(), oauth2.HTTPClient, m.client)
+	ctx = context.WithValue(ctx, oauth2.HTTPClient, m.client)
 	obtained := m.config.Clock.Now()
 	token, err := cfg.Exchange(ctx, q.Get("code"), opts...)
 	if err != nil {
-		fail(http.StatusBadGateway, "Token exchange failed")
-		return
+		// The usual cause is a wrong client ID or secret.
+		result.Failure = accounts.FailureClient
+		return finish(http.StatusBadGateway, "Token exchange failed")
 	}
 	stored, err := storedTokens(token, obtained)
 	if err != nil {
-		fail(http.StatusBadGateway, "Invalid token response")
-		return
+		result.Failure = accounts.FailureError
+		return finish(http.StatusBadGateway, "Invalid token response")
 	}
 	identity, name, err := m.info(ctx, stored.Access)
 	if err != nil {
-		fail(http.StatusBadGateway, "Account identity check failed")
-		return
+		result.Failure = accounts.FailureError
+		return finish(http.StatusBadGateway, "Account identity check failed")
 	}
-	if err := m.store.SaveTokens(ctx, id, identity, stored); err != nil {
+	var actors []storage.AuthorizationActor
+	if state.ActorID != "" {
+		actors = append(actors, storage.AuthorizationActor{SessionHash: state.SessionHash, Event: storage.AuditEvent{
+			ActorID: state.ActorID, Action: "account.authorize", Target: state.AccountID, ClientIP: ip,
+		}})
+	}
+	if err := m.store.SaveTokens(ctx, state.AccountID, identity, stored, actors...); err != nil {
 		if errors.Is(err, storage.ErrIdentityMismatch) {
-			fail(http.StatusConflict, fmt.Sprintf("This Olist login belongs to a different company than account %s. Log in with the correct Olist account.", c.Account.Slug))
-		} else {
-			fail(http.StatusInternalServerError, "Account authorization could not be saved")
+			result.Failure = accounts.FailureIdentity
+			return finish(http.StatusConflict, fmt.Sprintf("This Olist login belongs to a different company than account %s. Log in with the correct Olist account.", c.Account.Slug))
 		}
-		return
+		result.Failure = accounts.FailureError
+		return finish(http.StatusInternalServerError, "Account authorization could not be saved")
 	}
-	fmt.Fprintf(w, "Account %s authorized: %s\n", c.Account.Slug, name)
+	if state.ActorID != "" {
+		return finish(http.StatusOK, fmt.Sprintf("Account %s is authorized.", c.Account.Slug))
+	}
+	return finish(http.StatusOK, fmt.Sprintf("Account %s authorized: %s", c.Account.Slug, name))
 }
 
 func (m *Manager) info(ctx context.Context, access string) ([]byte, string, error) {

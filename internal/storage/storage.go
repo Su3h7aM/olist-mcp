@@ -158,6 +158,14 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 
 // Add registers an account and seals its client secret.
 func (s *Store) Add(ctx context.Context, slug, name, clientID string, secret []byte) (accounts.Account, error) {
+	return s.addAccount(ctx, slug, name, clientID, secret, nil)
+}
+
+func (s *Store) AddAccount(ctx context.Context, slug, name, clientID string, secret []byte, audit AuditEvent) (accounts.Account, error) {
+	return s.addAccount(ctx, slug, name, clientID, secret, &audit)
+}
+
+func (s *Store) addAccount(ctx context.Context, slug, name, clientID string, secret []byte, audit *AuditEvent) (accounts.Account, error) {
 	if err := accounts.ValidateSlug(slug); err != nil {
 		return accounts.Account{}, err
 	}
@@ -177,7 +185,7 @@ func (s *Store) Add(ctx context.Context, slug, name, clientID string, secret []b
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "accounts_slug_key" {
-			return a, fmt.Errorf("slug already exists: %w", err)
+			return a, ErrSlugExists
 		}
 		return a, fmt.Errorf("insert account: %w", err)
 	}
@@ -188,6 +196,12 @@ func (s *Store) Add(ctx context.Context, slug, name, clientID string, secret []b
 	_, err = tx.Exec(ctx, "INSERT INTO client_credentials(account_id,client_id,secret_key_id,secret_nonce,secret_ciphertext) VALUES($1,$2,$3,$4,$5)", append([]any{a.ID, clientID}, sealed.Values()...)...)
 	if err != nil {
 		return a, fmt.Errorf("insert client credentials: %w", err)
+	}
+	if audit != nil {
+		audit.Target = a.ID
+		if err = writeAudit(ctx, tx, *audit); err != nil {
+			return accounts.Account{}, err
+		}
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return accounts.Account{}, fmt.Errorf("commit account: %w", err)
@@ -221,12 +235,6 @@ func (s *Store) Disable(ctx context.Context, slug string) error {
 	if err := accounts.ValidateSlug(slug); err != nil {
 		return err
 	}
-	tag, err := s.pool.Exec(ctx, "UPDATE accounts SET status='disabled', updated_at=now() WHERE slug=$1", slug)
-	if err != nil {
-		return fmt.Errorf("disable account: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return errors.New("account not found")
-	}
-	return nil
+	var id string
+	return noRows(s.pool.QueryRow(ctx, disableAccount, slug).Scan(&id))
 }

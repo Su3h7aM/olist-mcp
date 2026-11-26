@@ -6,7 +6,11 @@ import (
 	"regexp"
 )
 
-var slugPattern = regexp.MustCompile(`^[a-z0-9_]{1,40}$`)
+// SlugPattern is the form of a slug, without anchors, so an HTML pattern
+// attribute can use it too.
+const SlugPattern = `[a-z0-9_]{1,40}`
+
+var slugPattern = regexp.MustCompile(`^` + SlugPattern + `$`)
 
 // ValidateSlug checks the account slug format.
 func ValidateSlug(slug string) error {
@@ -46,3 +50,18 @@ type Account struct {
 	// Status is the account authorization state.
 	Status Status
 }
+
+// Failure is the reason category of the last failed authorization of an
+// account. It names what the operator can do next, never provider details.
+type Failure string
+
+const (
+	// FailureDenied: the operator refused consent at Olist.
+	FailureDenied Failure = "denied"
+	// FailureClient: Olist rejected the client ID or secret.
+	FailureClient Failure = "client"
+	// FailureIdentity: the Olist login belongs to another company.
+	FailureIdentity Failure = "identity"
+	// FailureError: any other failure; a retry can succeed.
+	FailureError Failure = "error"
+)

@@ -25,3 +25,8 @@ ALTER TABLE oauth_authorization_states
  ADD COLUMN browser_nonce_hash bytea CHECK (browser_nonce_hash IS NULL OR octet_length(browser_nonce_hash) = 32);
 CREATE INDEX oauth_states_dashboard_session ON oauth_authorization_states(dashboard_session_hash)
  WHERE dashboard_session_hash IS NOT NULL;
+ALTER TABLE accounts
+ ADD COLUMN authorization_failure text CHECK (authorization_failure IN ('denied','client','identity','error')),
+ ADD COLUMN authorization_failed_at timestamptz,
+ ADD COLUMN credentials_unverified boolean NOT NULL DEFAULT false,
+ ADD CONSTRAINT accounts_authorization_failure_time CHECK ((authorization_failure IS NULL) = (authorization_failed_at IS NULL));
