@@ -6,7 +6,7 @@ Source of truth for the scope and phases: `PLAN.md`. This file describes the des
 
 ## Purpose
 
-An MCP endpoint for authorized agents. The agents query six independent accounts of the Olist ERP API V3 through one connection. v0.1 is read-only and has no local copy of commercial data.
+A hub for the six independent accounts of the Olist ERP API V3. The Gateway holds the Olist OAuth logins and exposes one API to several clients, each limited by its own credential to granted accounts, operations and filters. One client is DeepORG, which gives MCP access to authorized agents; others are partners (for example a debt-collection company that reads overdue receivables). An operator manages accounts, credentials and permissions, and reads the access log, in the Gateway's dashboard. v0.1 is read-only and has no local copy of commercial data.
 
 ## Goals
 
@@ -15,9 +15,11 @@ In priority order. Each design decision below should trace to one of these.
 - **G1.** Keep Olist credentials and tokens inside the Gateway. Never send them to DeepORG or to an agent.
 - **G2.** Keep the six accounts isolated. The same external ID in two accounts must never mix data.
 - **G3.** Respect the request budget of each account. The budget is shared with other Olist apps of that account.
-- **G4.** Expose only read operations in v0.1. No write route exists.
+- **G4.** Forward only read operations in v0.1. The permission model knows read and write, but no write is forwarded.
 - **G5.** Use one Go implementation for all accounts. Do not copy the API client per company.
 - **G6.** Keep the boundaries needed for a later replica (read path, sync path, database roles) without building them now.
+- **G7.** Give each client only what its credential grants (accounts, operations, fixed filters), and record what each credential did.
+- **G8.** Derive routes, permissions and filters from the Olist OpenAPI document, not from hard-coded routes.
 
 ## Non-goals
 
@@ -31,20 +33,23 @@ In priority order. Each design decision below should trace to one of these.
 
 ```mermaid
 flowchart TD
-    A[Authorized agents] -->|MCP over HTTP, service credential| D[DeepORG v3.23.1]
-    D -->|GET /v1/accounts/slug/route, fixed service bearer| G[Gateway in Go]
+    A[Authorized agents] -->|MCP| D[DeepORG]
+    D -->|credential: deeporg| CF[Cloudflare Tunnel, TLS]
+    X[Partners, for example collection company] -->|credential: partner| CF
+    U[Operator browser] -->|dashboard login| CF
+    CF -->|api listener| G[Gateway in Go]
+    CF -->|web listener: dashboard, OAuth callback| G
     G -->|OAuth 2.0 tokens, per account| O[Olist API V3, six accounts]
-    G --> P[(PostgreSQL: accounts, encrypted credentials, OAuth state)]
-    D -. response cache, in memory .-> D
+    G --> P[(PostgreSQL: accounts, sealed secrets, credentials, permissions, users, access log, audit)]
 ```
 
 Flow of one read:
 
-1. An agent calls an MCP tool of DeepORG. DeepORG checks the caller's role.
-2. DeepORG maps the tool to an OpenAPI operation of one account source (`empresa_01`, ...).
-3. DeepORG calls the Gateway route for that account, with a fixed service bearer token.
-4. The Gateway resolves the slug to an account, checks the route allowlist, takes the account's budget, gets a valid access token (refreshing if needed), and calls Olist.
-5. The Gateway returns the Olist response unchanged, or a typed error. It never returns a token.
+1. A client (DeepORG or a partner) calls `GET /v1/accounts/{slug}/{route}` with its credential bearer.
+2. The Gateway authenticates the credential (D0041), matches the route against the operation catalog (D0044), and checks the grant: account, operation, fixed filters (applied, never overridable).
+3. It takes the account's budget (and the credential's rate, when set), gets a valid access token (refreshing if needed), and calls Olist.
+4. It returns the Olist response unchanged, or a typed error. It never returns a token.
+5. It writes one access-log row for the request (D0046).
 
 Replica boundary (v0.2 and later, not built now): a Sync Engine uses the same Go client, OAuth manager and budget as the Gateway. DeepORG will get a read-only database role for the replica. Live queries stay explicit. There is no silent fallback to Olist.
 
@@ -52,22 +57,29 @@ Replica boundary (v0.2 and later, not built now): a Sync Engine uses the same Go
 
 ### gateway (`cmd/gateway`, `internal/...`)
 
-Responsibility: the only process that talks to Olist. It owns accounts, OAuth, token storage, refresh, the route allowlist and the per-account budget.
+Responsibility: the only process that talks to Olist. It owns accounts, OAuth, token storage, refresh, the operation catalog, the per-account budget, credentials and permissions, the dashboard, the access log and the audit trail.
 
-Public interface (internal network only):
+Layers:
 
-- `GET /v1/accounts/{slug}/{route}`: allowlisted read routes, one per Olist resource, forwarded to the account's Olist host. The `{slug}` is a stable account slug (for example `empresa_01`), not a CNPJ and not a token.
-- `GET /healthz` and `GET /readyz`: liveness and readiness. Readiness does not require all six accounts to be authorized.
-- OAuth callback route for account consent, on its own listener (D0038). Only this listener is exposed through the ingress.
-- Every proxy request needs the service bearer (D0038).
+- `internal/admin`: the use cases (accounts and OAuth authorization, credentials and permissions, users, audit). The dashboard and the CLI call it; they hold no business rules (D0045).
+- `internal/web`: the dashboard (Datastar, templ, DatastarUI components, Tailwind; D0045).
+- `internal/proxy`, `internal/olist`, `internal/ratelimit`, `internal/oauth`, `internal/catalog`: the read path.
+- `internal/storage`: PostgreSQL. `internal/config`: environment variables only (D0043).
+
+Interfaces (both listeners bind to loopback and are published only through Cloudflare Tunnel, D0042; no TLS in the Gateway):
+
+- api listener: `GET /v1/accounts/{slug}/{route}` for credentials; `/healthz`, `/readyz`; `/metrics` with its own bearer.
+- web listener: the dashboard (own login) and the OAuth callback.
+- CLI: `serve` (applies migrations at start), `user create`, `user reset-password`. Everything else is in the dashboard.
 
 Invariants:
 
 - Account identity is the internal `account_id` (UUID) and the unique `slug`. External IDs are never keys across accounts.
-- Tokens and client secrets are stored encrypted (AEAD, per-record nonce, key ID). The key comes from a file or secret store outside the repository.
+- Client secrets, tokens and the company identity are sealed (AEAD, per-record nonce, key ID). Keys come from `GATEWAY_ENCRYPTION_KEYS` (D0043). Credential tokens and session IDs are stored only as hashes; passwords as Argon2id hashes.
 - Refresh runs at most once at a time per account. The new token pair is saved before any consumer uses it.
-- Upstream hosts come from trusted configuration only. The caller never supplies a host, a URL or a credential header.
-- Only `GET` is forwarded in v0.1.
+- Upstream hosts come from trusted configuration only. The caller never supplies a host, a URL or a credential header. Forwarding headers from Cloudflare are removed, never forwarded.
+- A credential reaches only its granted accounts and operations, with its fixed filters always applied. Only `GET` is forwarded in v0.1.
+- Every api request leaves one access-log row; every administrative action leaves one audit row. Neither holds tokens or response bodies.
 - Errors keep their meaning: 429, 5xx, timeout, expired credential, and missing permission are different results. A partial page is never reported as complete.
 
 ### deeporg (upstream image, pinned)
@@ -87,7 +99,7 @@ Open items for the DeepORG spike are listed in `docs/status.md`.
 
 ### postgres
 
-Responsibility: durable state of the Gateway (accounts, encrypted credentials, OAuth state). Possible metadata database of DeepORG, in a separate database and role if the upstream needs one (to be verified in the spike).
+Responsibility: durable state of the Gateway (accounts, sealed secrets, OAuth state, credentials and permissions, dashboard users and sessions, access log, audit trail). Possible metadata database of DeepORG, in a separate database and role if the upstream needs one (to be verified in the spike).
 
 Invariant: DeepORG never gets a role that can read the credential tables.
 
@@ -111,7 +123,13 @@ Decisions that shape this design are in `.agents/DECISIONS.md`:
 - D0035: Gateway dependencies (pgx v5, x/oauth2, x/time/rate) and embedded SQL migrations.
 - D0036: Gateway schema and key file.
 - D0037: the proxy consumes a token interface; `cmd/gateway` wires OAuth and proxy.
-- D0038: two listeners (internal API, OAuth callback), service bearer on the proxy, own Prometheus-format metrics.
+- D0038: own Prometheus-format metrics (its listener and auth parts are superseded).
+- D0041: hub for several clients, permissions per credential.
+- D0042: TLS at Cloudflare, Gateway behind Cloudflare Tunnel, api and web listeners.
+- D0043: configuration only from environment variables.
+- D0044: operation catalog generated from the OpenAPI document.
+- D0045: dashboard stack and management through the dashboard.
+- D0046: persistent access log per credential.
 
 Olist API facts with their sources: `docs/olist-api.md`.
 

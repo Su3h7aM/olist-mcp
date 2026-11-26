@@ -14,6 +14,8 @@ Rules:
 ## Build and tooling
 
 - [D0001](DECISIONS.md#d0001-go-toolchain-module-and-checks) Go 1.27.4 pinned, module path, gofmt and go vet as checks. accepted.
+- [D0043](DECISIONS.md#d0043-configuration-only-from-environment-variables) Configuration only from environment variables. accepted.
+- [D0045](DECISIONS.md#d0045-dashboard-stack-and-management-through-the-dashboard) Dashboard stack (Datastar, templ, DatastarUI, Tailwind) and management through the dashboard. accepted.
 - [D0035](DECISIONS.md#d0035-gateway-dependencies-for-storage-oauth-and-budget) Gateway dependencies: pgx v5, x/oauth2, x/time/rate; own embedded SQL migrations. accepted.
 
 ## Caching
@@ -26,6 +28,7 @@ Rules:
 - [D0032](DECISIONS.md#d0032-gateway-budget-follows-the-olist-rate-limit-headers) Gateway budget follows the Olist rate-limit headers. accepted.
 - [D0039](DECISIONS.md#d0039-refresh-retry-policy-after-an-uncertain-result) Refresh retry policy after an uncertain result (answers P0007-1). accepted.
 - [D0040](DECISIONS.md#d0040-the-budget-adapts-only-to-the-per-minute-limit) The budget adapts only to the per-minute limit (short limit found live). accepted.
+- [D0044](DECISIONS.md#d0044-operation-catalog-generated-from-the-openapi-document) Operation catalog generated from the OpenAPI document. accepted.
 
 ## Process
 
@@ -37,8 +40,11 @@ Rules:
 ## Security
 
 - [D0011](DECISIONS.md#d0011-the-gateway-performs-olist-oauth-deeporg-uses-a-fixed-service-credential) The Gateway performs Olist OAuth; DeepORG uses a fixed service credential. accepted.
-- [D0036](DECISIONS.md#d0036-gateway-schema-and-key-file-of-v01) Gateway schema and key file of v0.1. accepted.
-- [D0038](DECISIONS.md#d0038-gateway-listeners-service-authentication-and-metrics) Gateway listeners, service authentication and metrics. accepted.
+- [D0036](DECISIONS.md#d0036-gateway-schema-and-key-file-of-v01) Gateway schema and key file of v0.1. accepted; key file superseded by D0043.
+- [D0038](DECISIONS.md#d0038-gateway-listeners-service-authentication-and-metrics) Gateway listeners, service authentication and metrics. superseded by D0041, D0042 (metrics part stays).
+- [D0041](DECISIONS.md#d0041-the-gateway-is-a-hub-for-several-clients-with-permissions-per-credential) The Gateway is a hub for several clients, with permissions per credential. accepted.
+- [D0042](DECISIONS.md#d0042-tls-ends-at-cloudflare-the-gateway-runs-behind-cloudflare-tunnel) TLS ends at Cloudflare; the Gateway runs behind Cloudflare Tunnel. accepted.
+- [D0046](DECISIONS.md#d0046-persistent-access-log-per-credential-with-a-dashboard-page) Persistent access log per credential, with a dashboard page. accepted.
 
 ## Upstream DeepORG
 

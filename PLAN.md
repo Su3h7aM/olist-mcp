@@ -270,7 +270,8 @@ Somente após v1.0 e autorização explícita: endpoints de comando específicos
 | P1-03 | Refresh seguro e testes concorrentes | P1-02 |
 | P1-04 | Proxy GET, allowlist, rate limit e retries | P1-03 |
 | P1-05 | Segurança, métricas e testes de integração | P1-04 |
-| P2-01 | Geração das seis specs e configuração DeepORG | P0-02, P1-04 |
+| P1-06 | Gateway como hub: config por ambiente, catálogo de operações, credenciais e permissões, log de acesso, dashboard (D0041–D0046; issues 0016–0020) | P1-05 |
+| P2-01 | Geração das seis specs e configuração DeepORG | P0-02, P1-06 |
 | P2-02 | Cache, RBAC, MCP autenticado e testes | P0-03, P2-01 |
 | P2-03 | Piloto uma conta real e rollout seis contas | P1-05, P2-02 |
 | P2-04 | README/runbooks, CI e aceite v0.1 | P2-03 |
