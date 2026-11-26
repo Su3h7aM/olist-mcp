@@ -6,21 +6,19 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net/http"
-	"net/url"
+	"log/slog"
 	"os"
 	"os/signal"
 	"strings"
-	"sync"
 	"syscall"
-	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Su3h7aM/olist-mcp/internal/config"
+	"github.com/Su3h7aM/olist-mcp/internal/gateway"
 	"github.com/Su3h7aM/olist-mcp/internal/keyring"
-	gatewayoauth "github.com/Su3h7aM/olist-mcp/internal/oauth"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
+	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
 type commandEnv struct {
@@ -79,7 +77,12 @@ func withStore(env commandEnv, needsKeys bool, run func(*pgxpool.Pool, *storage.
 	if err != nil {
 		return err
 	}
-	pool, err := pgxpool.New(env.ctx, cfg.DatabaseURL)
+	poolConfig, err := pgxpool.ParseConfig(cfg.DatabaseURL)
+	if err != nil {
+		return errors.New("invalid database configuration")
+	}
+	poolConfig.MaxConns = cfg.PoolMaxConns
+	pool, err := pgxpool.NewWithConfig(env.ctx, poolConfig)
 	if err != nil {
 		return errors.New("invalid database configuration")
 	}
@@ -183,18 +186,6 @@ func disableCommand(env commandEnv, args []string) error {
 	return withStore(env, false, func(_ *pgxpool.Pool, store *storage.Store) error { return store.Disable(env.ctx, fs.Arg(0)) })
 }
 
-func oauthManager(store *storage.Store, c config.Config) *gatewayoauth.Manager {
-	return gatewayoauth.New(store, gatewayoauth.Config{
-		AuthorizationURL: c.AuthorizationURL,
-		TokenURL:         c.TokenURL,
-		APIURL:           c.APIURL,
-		RedirectURL:      c.RedirectURL,
-		StateTTL:         c.StateTTL,
-		PKCE:             c.PKCE,
-		Refresh:          c.Refresh,
-	})
-}
-
 func authorizeCommand(env commandEnv, args []string) error {
 	fs := flags(env, "account authorize")
 	if err := fs.Parse(args); err != nil {
@@ -208,20 +199,13 @@ func authorizeCommand(env commandEnv, args []string) error {
 		return err
 	}
 	return withStore(env, true, func(_ *pgxpool.Pool, store *storage.Store) error {
-		u, err := oauthManager(store, c).Authorize(env.ctx, fs.Arg(0))
+		u, err := gateway.NewManager(store, c, nil, nil).Authorize(env.ctx, fs.Arg(0))
 		if err != nil {
 			return err
 		}
 		_, err = fmt.Fprintln(env.stdout, u)
 		return err
 	})
-}
-
-func callbackMux(callbackURL string, handler http.HandlerFunc) *http.ServeMux {
-	u, _ := url.Parse(callbackURL)
-	mux := http.NewServeMux()
-	mux.HandleFunc(u.Path, handler)
-	return mux
 }
 
 func serveCommand(env commandEnv, args []string) error {
@@ -236,41 +220,16 @@ func serveCommand(env commandEnv, args []string) error {
 	if err != nil {
 		return err
 	}
-	return withStore(env, true, func(_ *pgxpool.Pool, store *storage.Store) error {
-		manager := oauthManager(store, c)
-		server := &http.Server{
-			Addr:              c.ListenAddr,
-			Handler:           callbackMux(c.RedirectURL, manager.Callback),
-			ReadHeaderTimeout: 5 * time.Second,
-			ReadTimeout:       15 * time.Second,
-			WriteTimeout:      30 * time.Second,
-			IdleTimeout:       60 * time.Second,
+	logger := telemetry.NewLogger(env.stderr, slog.LevelInfo)
+	slog.SetDefault(logger)
+	return withStore(env, true, func(pool *pgxpool.Pool, store *storage.Store) error {
+		g, err := gateway.New(c, gateway.Dependencies{Pool: pool, Store: store, Logger: logger})
+		if err != nil {
+			return err
 		}
 		ctx, stop := signal.NotifyContext(env.ctx, os.Interrupt, syscall.SIGTERM)
-		var refreshLoop sync.WaitGroup
-		defer refreshLoop.Wait()
-		// Deferred calls run in reverse order: stop ends the loop before Wait.
 		defer stop()
-		refreshLoop.Go(func() { manager.RunRefreshLoop(ctx) })
-		done := make(chan error, 1)
-		go func() { done <- server.ListenAndServe() }()
-		select {
-		case err := <-done:
-			if errors.Is(err, http.ErrServerClosed) {
-				return nil
-			}
-			return err
-		case <-ctx.Done():
-			shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			if err := server.Shutdown(shutdown); err != nil {
-				return err
-			}
-			err := <-done
-			if errors.Is(err, http.ErrServerClosed) {
-				return nil
-			}
-			return err
-		}
+		go func() { <-ctx.Done(); stop() }()
+		return g.Serve(ctx)
 	})
 }

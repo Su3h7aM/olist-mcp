@@ -11,7 +11,10 @@ Rules:
 
 ## Open
 
+
 ## Accepted
+
+- [P0009-1](PROPOSALS.md#p0009-1-report-the-outcome-of-each-token-refresh) Report the outcome of each token refresh. Issue 0009. accepted (coordinator answer).
 
 - [P0007-1](PROPOSALS.md#p0007-1-retry-policy-for-uncertain-refresh-results) Retry policy for uncertain refresh results. Issue 0007. accepted (D0039).
 
