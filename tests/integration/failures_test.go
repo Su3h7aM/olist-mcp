@@ -67,8 +67,8 @@ func TestUpstreamFailures(t *testing.T) {
 	}
 	g.assertMetrics(
 		`gateway_upstream_limit_responses_total{account="empresa_02"} 1`,
-		`gateway_requests_total{route="/pedidos",account="empresa_05",status="504",code="upstream_timeout"} 1`,
-		`gateway_requests_total{route="/pedidos",account="empresa_01",status="403",code="permission_denied"} 1`,
+		`gateway_requests_total{route="/pedidos",account="empresa_05",credential="partner",status="504",code="upstream_timeout"} 1`,
+		`gateway_requests_total{route="/pedidos",account="empresa_01",credential="partner",status="403",code="permission_denied"} 1`,
 	)
 }
 

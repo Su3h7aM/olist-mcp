@@ -14,32 +14,26 @@ import (
 
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 	"github.com/Su3h7aM/olist-mcp/internal/catalog"
+	"github.com/Su3h7aM/olist-mcp/internal/proxy"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 )
 
 const (
 	// TokenPrefix is the readable prefix of every gateway credential bearer token.
-	TokenPrefix = "olgw_"
+	TokenPrefix = proxy.TokenPrefix
 	// TokenRandomBytes is the number of random bytes in each generated token.
-	TokenRandomBytes = 32
-	// tokenPrefixDisplayChars is the number of encoded characters shown after TokenPrefix.
-	tokenPrefixDisplayChars = 8
-	// minPrefixExtractLen ensures short or non-gateway tokens never leak a prefix.
-	minPrefixExtractLen = len(TokenPrefix) + 16
+	TokenRandomBytes = proxy.TokenRandomBytes
 )
 
 // HashToken returns the SHA-256 digest of a bearer token.
 func HashToken(token string) [sha256.Size]byte {
-	return sha256.Sum256([]byte(token))
+	return proxy.HashToken(token)
 }
 
 // ExtractTokenPrefix returns the safe display prefix of a gateway token, or
 // empty when the token does not match the gateway token format.
 func ExtractTokenPrefix(token string) string {
-	if !strings.HasPrefix(token, TokenPrefix) || len(token) < minPrefixExtractLen {
-		return ""
-	}
-	return token[:len(TokenPrefix)+tokenPrefixDisplayChars]
+	return proxy.ExtractTokenPrefix(token)
 }
 
 // CredentialStore is the persistence contract used by Credentials.
@@ -147,7 +141,7 @@ func generateToken() (token, prefix string, hash [sha256.Size]byte, err error) {
 	}
 	encoded := base64.RawURLEncoding.EncodeToString(raw)
 	token = TokenPrefix + encoded
-	prefix = TokenPrefix + encoded[:tokenPrefixDisplayChars]
+	prefix = ExtractTokenPrefix(token)
 	hash = HashToken(token)
 	return token, prefix, hash, nil
 }

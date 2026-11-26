@@ -1,6 +1,6 @@
 // Package server is the HTTP surface of the gateway: the routes of its two
 // listeners, the authentication of callers, the log and the metrics of each
-// request, and the life of the servers (D0038).
+// request, and the life of the servers (D0038, D0041, D0042, D0046).
 //
 // It holds no policy of Olist. The proxy and the OAuth callback come in as
 // handlers.
@@ -32,8 +32,8 @@ type API struct {
 	// Proxy serves proxy.PathPrefix. Give Report to it as its report
 	// function.
 	Proxy http.Handler
-	// Service is the credential of the proxy requests.
-	Service *Bearer
+	// Credentials authenticates caller bearer tokens by SHA-256 hash (D0041).
+	Credentials Authenticator
 	// Scrape is the credential of the metrics. Nil means that the metrics are
 	// not served.
 	Scrape *Bearer
@@ -41,24 +41,27 @@ type API struct {
 	Metrics http.Handler
 	// Ready reports whether the database answers.
 	Ready Check
+	// AccessLog receives one entry per API proxy request (D0046). Optional.
+	AccessLog *AccessLogger
 }
 
-// NewAPI returns the handler of the internal listener: the proxy behind the
-// service credential, the health routes and the metrics.
+// NewAPI returns the handler of the internal listener: the proxy behind
+// forwarding-header stripping and credential authentication, the health routes,
+// and the metrics.
 func NewAPI(observer *Observer, api API) (http.Handler, error) {
-	if observer == nil || api.Proxy == nil || api.Service == nil || api.Ready == nil {
-		return nil, errors.New("server: an observer, Proxy, Service and Ready are required")
+	if observer == nil || api.Proxy == nil || api.Credentials == nil || api.Ready == nil {
+		return nil, errors.New("server: an observer, Proxy, Credentials and Ready are required")
 	}
 	if api.Scrape != nil && api.Metrics == nil {
 		return nil, errors.New("server: Metrics is required with Scrape")
 	}
-	reads := observer.observe(proxyRoute, requireBearer(api.Service, api.Proxy))
+	reads := observer.observe(proxyRoute, api.AccessLog, stripForwardingHeaders(requireCredential(api.Credentials, api.Proxy)))
 	probes := map[string]http.Handler{
-		healthPath: observer.observe(probeRoute(healthPath), getOnly(http.HandlerFunc(healthy))),
-		readyPath:  observer.observe(probeRoute(readyPath), getOnly(ready(api.Ready))),
+		healthPath: observer.observe(probeRoute(healthPath), nil, getOnly(http.HandlerFunc(healthy))),
+		readyPath:  observer.observe(probeRoute(readyPath), nil, getOnly(ready(api.Ready))),
 	}
 	if api.Scrape != nil {
-		probes[metricsPath] = observer.observe(probeRoute(metricsPath), getOnly(requireBearer(api.Scrape, api.Metrics)))
+		probes[metricsPath] = observer.observe(probeRoute(metricsPath), nil, getOnly(requireBearer(api.Scrape, api.Metrics)))
 	}
 	// No http.ServeMux here: it redirects a path with dot segments to the
 	// cleaned path, which can name another account. The proxy gets each path as
@@ -91,6 +94,6 @@ func getOnly(next http.Handler) http.Handler {
 // callback path only.
 func NewCallback(observer *Observer, path string, callback http.Handler) http.Handler {
 	mux := http.NewServeMux()
-	mux.Handle(path, observer.observe(route{name: callbackRoute}, callback))
+	mux.Handle(path, observer.observe(route{name: callbackRoute}, nil, callback))
 	return mux
 }

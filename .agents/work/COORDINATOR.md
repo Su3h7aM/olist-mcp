@@ -21,6 +21,13 @@ Notes for the coordinator (the main agent).
 - Check the history of `dev`, remove the workspace, and commit. Check `mise run board` for what is ready next.
 - Relay follow-ups that belong to other agents' areas.
 
+## Dashboard UI council
+Before the coordinator approves any dashboard interface, a council reviews it:
+- At least three different models, each in a different harness, score the UI from 1 to 10 and give feedback.
+- Every round is blind and new: reviewers get only the way to run the dashboard and the bar below. Never give them earlier scores, earlier feedback or who built it.
+- The coordinator passes the feedback to the implementer, the implementer refines, and a new blind round starts. Repeat until the council approves.
+- Bar: good user experience, visually pleasant, direct, simple, clean. No redundant elements, little text. Functional and complete for its scope, but not saturated or heavy.
+
 ## Health checks (when an agent has been quiet for a while)
 - Check each agent's status. An agent that is idle but has not reported may have lost its final message: read its last answer.
 - List processes that run for more than ~15 minutes (test runners, servers, build tools). Probably a hang: kill it and tell the agent.

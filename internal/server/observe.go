@@ -6,8 +6,10 @@ import (
 	"crypto/rand"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"runtime/debug"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/proxy"
@@ -48,7 +50,7 @@ func NewObserver(logger *slog.Logger, metrics *telemetry.Registry) *Observer {
 	return &Observer{
 		logger: logger,
 		requests: metrics.NewCounter("gateway_requests_total",
-			"HTTP requests that the gateway answered.", "route", "account", "status", "code"),
+			"HTTP requests that the gateway answered.", "route", "account", "credential", "status", "code"),
 		duration: metrics.NewHistogram("gateway_request_duration_seconds",
 			"Time to answer an HTTP request, with all waits and upstream attempts.", durationBounds, "route"),
 		attempts: metrics.NewCounter("gateway_upstream_attempts_total",
@@ -56,25 +58,53 @@ func NewObserver(logger *slog.Logger, metrics *telemetry.Registry) *Observer {
 	}
 }
 
-type reportKey struct{}
+type obsStateKey struct{}
+
+type obsState struct {
+	report      proxy.Report
+	clientIP    string
+	credID      string
+	credName    string
+	tokenPrefix string
+}
 
 // Report records what a handler knows about the request of ctx. It is the
 // report function of the proxy. It does nothing for a context that no observed
 // request owns.
 func Report(ctx context.Context, report proxy.Report) {
-	if slot, ok := ctx.Value(reportKey{}).(*proxy.Report); ok {
-		*slot = report
+	if slot, ok := ctx.Value(obsStateKey{}).(*obsState); ok {
+		slot.report = report
 	}
 }
 
-// observe measures a request, recovers a panic of its handler and writes its
-// log line.
-func (o *Observer) observe(rt route, next http.Handler) http.Handler {
+func recordClientIP(ctx context.Context, ip string) {
+	if slot, ok := ctx.Value(obsStateKey{}).(*obsState); ok {
+		slot.clientIP = ip
+	}
+}
+
+func recordCredential(ctx context.Context, cred *proxy.Credential) {
+	if slot, ok := ctx.Value(obsStateKey{}).(*obsState); ok && cred != nil {
+		slot.credID = cred.ID
+		slot.credName = cred.Name
+		slot.tokenPrefix = cred.TokenPrefix
+	}
+}
+
+func recordFailedAuth(ctx context.Context, tokenPrefix string) {
+	if slot, ok := ctx.Value(obsStateKey{}).(*obsState); ok {
+		slot.tokenPrefix = tokenPrefix
+	}
+}
+
+// observe measures a request, recovers a panic of its handler, writes its
+// structured log line, and enqueues an access_log entry when accessLog is set.
+func (o *Observer) observe(rt route, accessLog *AccessLogger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		id := rand.Text()
 		w.Header().Set(requestIDHeader, id)
-		report := new(proxy.Report)
+		state := new(obsState)
 		recorder := &statusRecorder{ResponseWriter: w}
 		defer func() {
 			value := recover()
@@ -82,13 +112,18 @@ func (o *Observer) observe(rt route, next http.Handler) http.Handler {
 			if value == http.ErrAbortHandler {
 				panic(value)
 			}
-			cut := value != nil && o.panicked(recorder, report, id, value)
-			o.record(r.Context(), rt, id, recorder.sent(), time.Since(start), *report)
+			cut := value != nil && o.panicked(recorder, &state.report, id, value)
+			elapsed := time.Since(start)
+			status := recorder.sent()
+			o.record(r.Context(), rt, id, status, elapsed, state)
+			if accessLog != nil && !rt.probe {
+				accessLog.Record(buildAccessLogEntry(start, id, r, status, recorder.bytes, elapsed, state))
+			}
 			if cut {
 				panic(http.ErrAbortHandler)
 			}
 		}()
-		next.ServeHTTP(recorder, r.WithContext(context.WithValue(r.Context(), reportKey{}, report)))
+		next.ServeHTTP(recorder, r.WithContext(context.WithValue(r.Context(), obsStateKey{}, state)))
 	})
 }
 
@@ -110,9 +145,10 @@ func (o *Observer) panicked(w *statusRecorder, report *proxy.Report, id string, 
 	return false
 }
 
-func (o *Observer) record(ctx context.Context, rt route, id string, status int, elapsed time.Duration, report proxy.Report) {
+func (o *Observer) record(ctx context.Context, rt route, id string, status int, elapsed time.Duration, state *obsState) {
+	report := state.report
 	name := cmp.Or(report.Route, rt.name)
-	o.requests.Add(1, name, report.Account, strconv.Itoa(status), report.Code)
+	o.requests.Add(1, name, report.Account, state.credName, strconv.Itoa(status), report.Code)
 	o.duration.Observe(elapsed.Seconds(), name)
 	if report.Attempts > 0 {
 		o.attempts.Add(float64(report.Attempts), report.Account)
@@ -129,6 +165,7 @@ func (o *Observer) record(ctx context.Context, rt route, id string, status int, 
 		slog.String("request_id", id),
 		slog.String("route", name),
 		slog.String("account", report.Account),
+		slog.String("credential", state.credName),
 		slog.Int("status", status),
 		slog.Int("attempts", report.Attempts),
 		slog.Float64("duration_ms", float64(elapsed.Microseconds())/1000),
@@ -141,10 +178,62 @@ func (o *Observer) record(ctx context.Context, rt route, id string, status int, 
 	o.logger.LogAttrs(context.WithoutCancel(ctx), level, "request", attrs...)
 }
 
-// statusRecorder remembers the status of a response.
+func buildAccessLogEntry(occurredAt time.Time, id string, r *http.Request, status int, responseBytes int64, elapsed time.Duration, state *obsState) AccessLogEntry {
+	var credID *string
+	if state.credID != "" {
+		v := state.credID
+		credID = &v
+	}
+	accountSlug := cmp.Or(state.report.Account, state.report.RequestedAccount)
+	return AccessLogEntry{
+		OccurredAt:     occurredAt.UTC(),
+		RequestID:      id,
+		CredentialID:   credID,
+		CredentialName: state.credName,
+		TokenPrefix:    state.tokenPrefix,
+		ClientIP:       state.clientIP,
+		AccountSlug:    accountSlug,
+		OperationID:    state.report.OperationID,
+		Method:         r.Method,
+		Path:           r.URL.EscapedPath(),
+		QueryString:    sanitizeQueryString(r.URL.RawQuery),
+		FixedFilters:   state.report.FixedFilters,
+		Status:         status,
+		ErrorCode:      state.report.Code,
+		Attempts:       state.report.Attempts,
+		DurationMs:     float64(elapsed.Microseconds()) / 1000,
+		ResponseBytes:  responseBytes,
+	}
+}
+
+// sanitizeQueryString removes any access_token parameter so bearer tokens in
+// query strings never reach access_log (D0046).
+func sanitizeQueryString(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	values, err := url.ParseQuery(raw)
+	if err != nil {
+		return ""
+	}
+	changed := false
+	for k := range values {
+		if strings.EqualFold(k, "access_token") {
+			delete(values, k)
+			changed = true
+		}
+	}
+	if !changed {
+		return raw
+	}
+	return values.Encode()
+}
+
+// statusRecorder remembers the status and byte count of a response.
 type statusRecorder struct {
 	http.ResponseWriter
 	status int // zero until the response starts
+	bytes  int64
 }
 
 func (r *statusRecorder) WriteHeader(status int) {
@@ -159,7 +248,9 @@ func (r *statusRecorder) Write(b []byte) (int, error) {
 	if r.status == 0 {
 		r.status = http.StatusOK
 	}
-	return r.ResponseWriter.Write(b)
+	n, err := r.ResponseWriter.Write(b)
+	r.bytes += int64(n)
+	return n, err
 }
 
 // Unwrap gives http.ResponseController the writer of the server.

@@ -25,7 +25,9 @@ func TestSixAccountsDoNotMixData(t *testing.T) {
 			for _, route := range sharedRoutes {
 				wg.Go(func() {
 					r := g.read(company, route)
-					r.url += "?pesquisa=" + privateQuery
+					if route == "/pedidos" {
+						r.url += "?nomeCliente=" + privateQuery
+					}
 					res := try(r)
 					if res.err != nil {
 						t.Error(res.err)
@@ -45,13 +47,17 @@ func TestSixAccountsDoNotMixData(t *testing.T) {
 			t.Errorf("%s: upstream calls = %d", company, len(calls))
 		}
 		for _, c := range calls {
-			if c.query != "pesquisa="+privateQuery {
-				t.Errorf("%s: upstream query = %q", company, c.query)
+			wantQuery := ""
+			if c.path == "/pedidos" {
+				wantQuery = "nomeCliente=" + privateQuery
+			}
+			if c.query != wantQuery {
+				t.Errorf("%s %s: upstream query = %q, want %q", company, c.path, c.query, wantQuery)
 			}
 		}
 	}
 	g.assertMetrics(
-		`gateway_requests_total{route="/pedidos/{idPedido}",account="empresa_06",status="200",code=""} 5`,
+		`gateway_requests_total{route="/pedidos/{idPedido}",account="empresa_06",credential="partner",status="200",code=""} 5`,
 		`gateway_upstream_attempts_total{account="empresa_01"} 25`,
 		`gateway_account_state{account="empresa_03",state="active"} 1`,
 		`gateway_account_scrape_success 1`,

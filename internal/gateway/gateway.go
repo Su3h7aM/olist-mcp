@@ -45,6 +45,7 @@ type Gateway struct {
 	api, callback *server.Listener
 	logger        *slog.Logger
 	manager       *oauth.Manager
+	accessLog     *server.AccessLogger
 }
 
 // New builds the gateway and opens its listeners. Serve it, or close it.
@@ -52,14 +53,8 @@ func New(c config.Config, d Dependencies) (*Gateway, error) {
 	if d.Pool == nil || d.Store == nil || d.Logger == nil {
 		return nil, errors.New("gateway: Pool, Store and Logger are required")
 	}
-	if c.ServiceToken == "" {
-		return nil, errors.New("GATEWAY_SERVICE_TOKEN or GATEWAY_SERVICE_TOKEN_FILE is required")
-	}
-	service, err := server.NewBearer(c.ServiceToken)
-	if err != nil {
-		return nil, fmt.Errorf("GATEWAY_SERVICE_TOKEN: %w", err)
-	}
 	var scrape *server.Bearer
+	var err error
 	if c.MetricsToken != "" {
 		if scrape, err = server.NewBearer(c.MetricsToken); err != nil {
 			return nil, fmt.Errorf("GATEWAY_METRICS_TOKEN: %w", err)
@@ -84,34 +79,39 @@ func New(c config.Config, d Dependencies) (*Gateway, error) {
 		refreshes.Add(1, account, string(result))
 	})
 	reads, err := proxy.New(proxy.Options{
-		Accounts: accountLookup{d.Store},
-		Tokens:   tokenSource{manager},
-		Client:   client,
-		Budgets:  budgets,
-		Retry:    c.Proxy.Retry,
-		Timeout:  c.Proxy.RequestTimeout,
-		Report:   server.Report,
+		Accounts:         accountLookup{d.Store},
+		Tokens:           tokenSource{manager},
+		Client:           client,
+		Budgets:          budgets,
+		CredentialLimits: ratelimit.NewCredentialLimiter(nil),
+		Retry:            c.Proxy.Retry,
+		Timeout:          c.Proxy.RequestTimeout,
+		Report:           server.Report,
 	})
 	if err != nil {
 		return nil, err
 	}
 
 	observer := server.NewObserver(d.Logger, metrics)
+	accessLog := server.NewAccessLogger(accessLogStore{d.Store}, metrics, d.Logger, server.AccessLogConfig{
+		Retention: c.AccessLogRetention,
+	})
 	metrics.Register(server.AccountMetrics(d.Logger, d.Store.List,
 		func(accountID string) ratelimit.Stats { return budgets.For(accountID).Stats() }))
 	api, err := server.NewAPI(observer, server.API{
-		Proxy:   reads,
-		Service: service,
-		Scrape:  scrape,
-		Metrics: metrics,
-		Ready:   d.Pool.Ping,
+		Proxy:       reads,
+		Credentials: credentialAuth{d.Store},
+		Scrape:      scrape,
+		Metrics:     metrics,
+		Ready:       d.Pool.Ping,
+		AccessLog:   accessLog,
 	})
 	if err != nil {
 		return nil, err
 	}
 	callback := server.NewCallback(observer, callbackURL.EscapedPath(), http.HandlerFunc(manager.Callback))
 
-	g := &Gateway{logger: d.Logger, manager: manager}
+	g := &Gateway{logger: d.Logger, manager: manager, accessLog: accessLog}
 	if g.api, err = server.Listen(d.Logger, "api", c.ListenAddr, api, c.Proxy.RequestTimeout+writeMargin); err != nil {
 		return nil, err
 	}
@@ -133,9 +133,14 @@ func (g *Gateway) Serve(ctx context.Context) error {
 	loopCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() { defer close(done); g.manager.RunRefreshLoop(loopCtx) }()
+	accessCtx, stopAccess := context.WithCancel(context.Background())
+	accessDone := make(chan struct{})
+	go func() { defer close(accessDone); g.accessLog.Run(accessCtx) }()
 	err := server.Serve(ctx, g.logger, g.api, g.callback)
 	cancel()
 	<-done
+	stopAccess()
+	<-accessDone
 	return err
 }
 

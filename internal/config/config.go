@@ -29,11 +29,10 @@ type Config struct {
 	ListenAddr string
 	// CallbackListenAddr is the listen address of the OAuth callback.
 	CallbackListenAddr string
-	// ServiceToken holds the bearer token of the proxy callers. Only the
-	// serve command needs it.
-	ServiceToken string
 	// MetricsToken holds the bearer token for metrics. An empty token disables metrics.
 	MetricsToken string
+	// AccessLogRetention is how long rows stay in access_log before purge (D0046).
+	AccessLogRetention time.Duration
 	// StateTTL is the lifetime of an authorization state.
 	StateTTL time.Duration
 	// PKCE enables the S256 code challenge.
@@ -99,11 +98,12 @@ func Load() (Config, error) {
 			return Config{}, fmt.Errorf("GATEWAY_ENCRYPTION_KEYS: %w", err)
 		}
 	}
-	if c.ServiceToken, err = readSecret("GATEWAY_SERVICE_TOKEN"); err != nil {
-		return Config{}, err
-	}
 	if c.MetricsToken, err = readSecret("GATEWAY_METRICS_TOKEN"); err != nil {
 		return Config{}, err
+	}
+	c.AccessLogRetention, err = parseRetention(value("GATEWAY_ACCESS_LOG_RETENTION", "90d"))
+	if err != nil {
+		return Config{}, errors.New("GATEWAY_ACCESS_LOG_RETENTION must be a positive duration (for example 90d or 24h)")
 	}
 	for _, endpoint := range []struct {
 		name string
@@ -160,4 +160,19 @@ func value(name, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func parseRetention(raw string) (time.Duration, error) {
+	if strings.HasSuffix(raw, "d") {
+		days, err := strconv.ParseInt(strings.TrimSuffix(raw, "d"), 10, 64)
+		if err != nil || days <= 0 || days > 36500 {
+			return 0, errors.New("invalid day count")
+		}
+		return time.Duration(days) * 24 * time.Hour, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d <= 0 {
+		return 0, errors.New("invalid duration")
+	}
+	return d, nil
 }

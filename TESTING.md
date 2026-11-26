@@ -32,7 +32,7 @@ Every script sets a timeout for the Go tools (`go test -timeout`). Run a manual 
 
 Fixtures use fictional data only: slugs such as `empresa_01`, fake IDs, and fake tokens. Real credentials never enter the repository.
 
-`GATEWAY_TEST_DSN` is for tests. The Gateway reads its own connection string from `GATEWAY_DATABASE_URL` or `GATEWAY_DATABASE_URL_FILE`. The test setup also sets `GATEWAY_ENCRYPTION_KEYS` or `GATEWAY_ENCRYPTION_KEYS_FILE` and `GATEWAY_PUBLIC_URL`. The CLI test starts `gateway serve` on an empty schema to verify that startup applies the migrations.
+`GATEWAY_TEST_DSN` is for tests. The Gateway reads its own connection string from `GATEWAY_DATABASE_URL` or `GATEWAY_DATABASE_URL_FILE`. The test setup also sets `GATEWAY_ENCRYPTION_KEYS` or `GATEWAY_ENCRYPTION_KEYS_FILE` and `GATEWAY_PUBLIC_URL`, and creates caller credentials through `internal/admin`. The CLI test starts `gateway serve` on an empty schema to verify that startup applies the migrations.
 
 ## The gate
 

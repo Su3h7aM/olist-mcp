@@ -27,6 +27,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/Su3h7aM/olist-mcp/internal/admin"
+	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/config"
 	"github.com/Su3h7aM/olist-mcp/internal/gateway"
 	"github.com/Su3h7aM/olist-mcp/internal/oauth"
@@ -36,7 +38,6 @@ import (
 )
 
 const (
-	serviceToken = "fake-service-token-0123456789"
 	metricsToken = "fake-metrics-token-0123456789"
 	// privateQuery marks query values. No log of the gateway can hold it.
 	privateQuery = "fake-private-query"
@@ -90,11 +91,14 @@ type env struct {
 	config   config.Config
 	database *pgxpool.Config
 	// pool and store are for the test itself, not for the gateway.
-	pool  *pgxpool.Pool
-	store *storage.Store
-	ids   map[string]string // account ID by company
-	// states are the authorization states, which a log must not hold.
+	pool         *pgxpool.Pool
+	store        *storage.Store
+	creds        *admin.Credentials
+	serviceToken string
+	ids          map[string]string // account ID by company
+	// states and tokens are secrets that no log or access_log row can hold.
 	states []string
+	tokens []string
 }
 
 // newEnv prepares a database with the six accounts, not yet authorized. The
@@ -126,7 +130,6 @@ func newEnv(t *testing.T, settings map[string]string) *env {
 	values := map[string]string{
 		"GATEWAY_DATABASE_URL":          databaseURL,
 		"GATEWAY_ENCRYPTION_KEYS_FILE":  file("keys", "test:"+encodedKey+"\n"),
-		"GATEWAY_SERVICE_TOKEN_FILE":    file("service", serviceToken+"\n"),
 		"GATEWAY_METRICS_TOKEN_FILE":    file("metrics", metricsToken+"\n"),
 		"GATEWAY_LISTEN_ADDR":           "127.0.0.1:0",
 		"GATEWAY_CALLBACK_LISTEN_ADDR":  "127.0.0.1:0",
@@ -173,6 +176,7 @@ func newEnv(t *testing.T, settings map[string]string) *env {
 		t.Fatal(err)
 	}
 	e.store = storage.New(e.pool, e.config.EncryptionKeys)
+	e.creds = admin.NewCredentials(e.store)
 	for _, company := range companies {
 		a, err := e.store.Add(ctx, company, "Fictional "+company, clientID(company), []byte(clientSecret(company)))
 		if err != nil {
@@ -180,6 +184,21 @@ func newEnv(t *testing.T, settings map[string]string) *env {
 		}
 		e.ids[company] = a.ID
 	}
+	created, err := e.creds.Create(ctx, "partner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var allReadOps []storage.OperationGrant
+	for _, op := range catalog.Operations() {
+		if op.Method == http.MethodGet && op.JSON {
+			allReadOps = append(allReadOps, storage.OperationGrant{OperationID: op.ID, Method: op.Method})
+		}
+	}
+	if err := e.creds.SetPermissions(ctx, created.Credential.ID, companies, allReadOps); err != nil {
+		t.Fatal(err)
+	}
+	e.serviceToken = created.Token
+	e.tokens = append(e.tokens, created.Token)
 
 	e.captureDefaultLogs()
 	// Registered last, so it runs first, after the test and its gateways.
@@ -244,11 +263,13 @@ func (e *env) logger() *slog.Logger { return telemetry.NewLogger(e.logs, slog.Le
 // assertNoSecretsIn fails the test when text holds a credential or payload data.
 func (e *env) assertNoSecretsIn(where, text string, more ...string) {
 	e.t.Helper()
-	secrets := append(e.provider.knownSecrets(), serviceToken, metricsToken, privateData, privateQuery)
+	secrets := append(e.provider.knownSecrets(), metricsToken, privateData, privateQuery)
 	for _, company := range companies {
 		secrets = append(secrets, clientSecret(company), identity(company))
 	}
-	secrets = append(append(secrets, e.states...), more...)
+	secrets = append(secrets, e.states...)
+	secrets = append(secrets, e.tokens...)
+	secrets = append(secrets, more...)
 	for _, secret := range secrets {
 		if i := strings.Index(text, secret); i >= 0 {
 			line := text[strings.LastIndexByte(text[:i], '\n')+1:]
@@ -398,17 +419,26 @@ func (i *instance) send(r request) response {
 	return res
 }
 
-// read is the request of the service for a route of an account.
+// read is the request of the default partner credential for a route of an account.
 func (i *instance) read(company, route string) request {
+	return i.readAs(i.env.serviceToken, company, route)
+}
+
+func (i *instance) readAs(token, company, route string) request {
 	return request{
 		url:    i.api + "/v1/accounts/" + company + route,
-		header: map[string]string{"Authorization": "Bearer " + serviceToken},
+		header: map[string]string{"Authorization": "Bearer " + token},
 	}
 }
 
 func (i *instance) get(company, route string) response {
 	i.env.t.Helper()
 	return i.send(i.read(company, route))
+}
+
+func (i *instance) getAs(token, company, route string) response {
+	i.env.t.Helper()
+	return i.send(i.readAs(token, company, route))
 }
 
 // metrics scrapes the metrics and checks that they hold no secret.

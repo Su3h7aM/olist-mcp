@@ -99,7 +99,6 @@ func TestServeMigratesForAccountCommands(t *testing.T) {
 	}
 	t.Setenv("GATEWAY_DATABASE_URL", testURL.String())
 	t.Setenv("GATEWAY_ENCRYPTION_KEYS", "one:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
-	t.Setenv("GATEWAY_SERVICE_TOKEN", "fake-service-token")
 	t.Setenv("GATEWAY_LISTEN_ADDR", "127.0.0.1:0")
 	t.Setenv("GATEWAY_CALLBACK_LISTEN_ADDR", "127.0.0.1:0")
 	t.Setenv("GATEWAY_API_URL", "http://127.0.0.1:1")

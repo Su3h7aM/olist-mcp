@@ -26,8 +26,8 @@ func TestLoad(t *testing.T) {
 	}
 	if c.DatabaseURL != dsn || c.APIURL != "https://api.tiny.com.br/public-api/v3" || !c.PKCE || c.StateTTL != 10*time.Minute ||
 		c.PublicURL != "http://127.0.0.1:8787" || c.RedirectURL() != "http://127.0.0.1:8787/oauth/callback" ||
-		c.ListenAddr != "127.0.0.1:8080" || c.CallbackListenAddr != "127.0.0.1:8787" || c.ServiceToken != "" || c.MetricsToken != "" ||
-		c.EncryptionKeys != nil || c.PoolMaxConns != 16 {
+		c.ListenAddr != "127.0.0.1:8080" || c.CallbackListenAddr != "127.0.0.1:8787" || c.MetricsToken != "" ||
+		c.AccessLogRetention != 90*24*time.Hour || c.EncryptionKeys != nil || c.PoolMaxConns != 16 {
 		t.Fatal("invalid defaults")
 	}
 	for _, test := range []struct {
@@ -42,6 +42,9 @@ func TestLoad(t *testing.T) {
 		{"GATEWAY_PUBLIC_URL", "http://localhost#fragment"},
 		{"GATEWAY_TOKEN_URL", "https://fake-user:fake-password@example.test"},
 		{"GATEWAY_ENCRYPTION_KEYS", "invalid"},
+		{"GATEWAY_ACCESS_LOG_RETENTION", "0d"},
+		{"GATEWAY_ACCESS_LOG_RETENTION", "-5m"},
+		{"GATEWAY_ACCESS_LOG_RETENTION", "bad"},
 	} {
 		t.Run(test.name+"="+test.value, func(t *testing.T) {
 			t.Setenv(test.name, test.value)
@@ -59,9 +62,9 @@ func TestLoad(t *testing.T) {
 		"GATEWAY_STATE_TTL":            "5m",
 		"GATEWAY_LISTEN_ADDR":          "127.0.0.1:9000",
 		"GATEWAY_CALLBACK_LISTEN_ADDR": "127.0.0.1:9001",
-		"GATEWAY_SERVICE_TOKEN":        "fake-service",
 		"GATEWAY_METRICS_TOKEN_FILE":   secretFile(t, "fake-metrics\n"),
 		"GATEWAY_ENCRYPTION_KEYS":      "one:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+		"GATEWAY_ACCESS_LOG_RETENTION": "30d",
 	} {
 		t.Setenv(name, value)
 	}
@@ -70,7 +73,7 @@ func TestLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c.DatabaseURL != dsn || c.PKCE || c.StateTTL != 5*time.Minute || c.PoolMaxConns != 24 || c.ListenAddr != "127.0.0.1:9000" ||
-		c.CallbackListenAddr != "127.0.0.1:9001" || c.ServiceToken != "fake-service" || c.MetricsToken != "fake-metrics" ||
+		c.CallbackListenAddr != "127.0.0.1:9001" || c.MetricsToken != "fake-metrics" || c.AccessLogRetention != 30*24*time.Hour ||
 		c.EncryptionKeys == nil || c.RedirectURL() != "https://web.example.test/prefix/oauth/callback" {
 		t.Fatal("invalid overrides")
 	}

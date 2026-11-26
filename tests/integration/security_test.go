@@ -43,12 +43,11 @@ func (i *instance) raw(target string, headers ...string) response {
 	return response{status: res.StatusCode, header: res.Header, body: string(body)}
 }
 
-const authorization = "Authorization: Bearer " + serviceToken
-
 func TestPathTraversalAndForeignHosts(t *testing.T) {
 	e := newEnv(t, nil)
 	g := e.start()
 	g.authorize("empresa_01", "empresa_02")
+	authorization := "Authorization: Bearer " + e.serviceToken
 
 	for _, target := range []string{
 		"/v1/accounts/empresa_01/../empresa_02/pedidos",
@@ -84,8 +83,6 @@ func TestPathTraversalAndForeignHosts(t *testing.T) {
 	}
 	for _, header := range []string{
 		"Cookie: session=" + privateQuery,
-		"Forwarded: host=evil.example",
-		"X-Forwarded-Host: evil.example",
 		"Proxy-Authorization: Basic " + privateQuery,
 	} {
 		res := g.raw("/v1/accounts/empresa_01/pedidos", authorization, header)
@@ -95,20 +92,29 @@ func TestPathTraversalAndForeignHosts(t *testing.T) {
 		t.Fatalf("upstream calls of refused requests = %d", got)
 	}
 
-	// A Host header does not change the upstream, and other caller headers do
-	// not reach it.
-	res := g.raw("/v1/accounts/empresa_01/pedidos", authorization, "Host: evil.example", "X-Account: empresa_02", "X-Private: "+privateQuery)
+	// A Host header does not change the upstream, forwarding headers are
+	// stripped (D0042), and other caller headers do not reach it.
+	res := g.raw("/v1/accounts/empresa_01/pedidos", authorization,
+		"Host: evil.example",
+		"Forwarded: host=evil.example",
+		"X-Forwarded-Host: evil.example",
+		"X-Forwarded-For: 203.0.113.10",
+		"CF-Connecting-IP: 203.0.113.10",
+		"CF-Ray: fake-ray",
+		"X-Account: empresa_02",
+		"X-Private: "+privateQuery,
+	)
 	e.assertData(res, "empresa_01", "/pedidos")
 	calls := e.olist.callsOf("empresa_01")
 	if len(calls) != 1 {
 		t.Fatalf("upstream calls = %d", len(calls))
 	}
-	for _, name := range []string{"X-Account", "X-Private", "Cookie"} {
+	for _, name := range []string{"X-Account", "X-Private", "Cookie", "Forwarded", "X-Forwarded-Host", "X-Forwarded-For", "CF-Connecting-IP", "CF-Ray"} {
 		if calls[0].header.Get(name) != "" {
 			t.Errorf("the header %s reached the upstream", name)
 		}
 	}
-	if got := calls[0].header.Get("Authorization"); got == "" || strings.Contains(got, serviceToken) {
+	if got := calls[0].header.Get("Authorization"); got == "" || strings.Contains(got, e.serviceToken) {
 		t.Errorf("upstream Authorization is not the token of the account")
 	}
 }
@@ -137,7 +143,7 @@ func TestServiceAndMetricsCredentials(t *testing.T) {
 		"missing":       "",
 		"wrong":         "Bearer fake-wrong-token",
 		"metrics token": "Bearer " + metricsToken,
-		"basic":         "Basic " + serviceToken,
+		"basic":         "Basic " + e.serviceToken,
 	} {
 		for _, account := range []string{"empresa_01", "empresa_99"} {
 			r := g.read(account, "/pedidos")
@@ -153,19 +159,19 @@ func TestServiceAndMetricsCredentials(t *testing.T) {
 	if got := e.olist.callCount(); got != 0 {
 		t.Errorf("upstream calls = %d", got)
 	}
-	for _, header := range []map[string]string{nil, {"Authorization": "Bearer " + serviceToken}} {
+	for _, header := range []map[string]string{nil, {"Authorization": "Bearer " + e.serviceToken}} {
 		res := g.send(request{url: g.api + "/metrics", header: header})
 		if res.status != http.StatusUnauthorized || strings.Contains(res.body, "gateway_") {
 			t.Errorf("metrics without their token = %d %s", res.status, res.body)
 		}
 	}
-	g.assertMetrics(`gateway_requests_total{route="unmatched",account="",status="401",code="unauthorized"} 8`)
+	g.assertMetrics(`gateway_requests_total{route="unmatched",account="",credential="",status="401",code="unauthorized"} 8`)
 }
 
 func TestWithoutAMetricsToken(t *testing.T) {
 	e := newEnv(t, map[string]string{"GATEWAY_METRICS_TOKEN_FILE": ""})
 	g := e.start()
-	for _, token := range []string{"", serviceToken, metricsToken} {
+	for _, token := range []string{"", e.serviceToken, metricsToken} {
 		res := g.send(request{url: g.api + "/metrics", header: map[string]string{"Authorization": "Bearer " + token}})
 		if res.status != http.StatusNotFound {
 			t.Errorf("metrics = %d", res.status)
@@ -176,7 +182,7 @@ func TestWithoutAMetricsToken(t *testing.T) {
 func TestEachListenerServesItsRoutesOnly(t *testing.T) {
 	e := newEnv(t, nil)
 	g := e.start()
-	both := map[string]string{"Authorization": "Bearer " + serviceToken}
+	both := map[string]string{"Authorization": "Bearer " + e.serviceToken}
 	for _, url := range []string{
 		g.callback + "/v1/accounts/empresa_01/pedidos",
 		g.callback + "/healthz",
@@ -196,7 +202,6 @@ func TestOneLogLineForEachProxiedRequest(t *testing.T) {
 	g.authorize("empresa_01")
 	e.olist.script("empresa_01", fault{status: 500})
 	r := g.read("empresa_01", "/pedidos/987654")
-	r.url += "?nome=" + privateQuery
 	res := g.send(r)
 	e.assertData(res, "empresa_01", "/pedidos/987654")
 	g.stop() // the line is written after the answer

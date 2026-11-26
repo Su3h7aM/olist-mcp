@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"errors"
@@ -10,36 +11,60 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/proxy"
 )
 
-// Bearer is the static credential of a caller. It keeps only a digest, so that
-// no log or dump can show the credential.
+// ErrCredentialNotFound is returned by Authenticator when a bearer token is
+// unknown or revoked.
+var ErrCredentialNotFound = errors.New("server: credential not found")
+
+// Authenticator resolves a SHA-256 bearer token digest to an active caller
+// credential. It returns ErrCredentialNotFound for unknown or revoked tokens.
+type Authenticator interface {
+	Authenticate(ctx context.Context, tokenHash [sha256.Size]byte) (*proxy.Credential, error)
+}
+
+// Bearer is the static credential of a caller (used for /metrics). It keeps
+// only a digest, so that no log or dump can show the credential.
 type Bearer struct{ digest [sha256.Size]byte }
 
 // NewBearer returns the credential for a token of visible ASCII characters.
 // The error never holds the token.
 func NewBearer(token string) (*Bearer, error) {
-	if token == "" || strings.ContainsFunc(token, func(r rune) bool { return r <= ' ' || r > '~' }) {
+	if !validToken(token) {
 		return nil, errors.New("server: a bearer token must be visible ASCII characters with no space")
 	}
-	return &Bearer{digest: sha256.Sum256([]byte(token))}, nil
+	return &Bearer{digest: proxy.HashToken(token)}, nil
+}
+
+func validToken(token string) bool {
+	return token != "" && !strings.ContainsFunc(token, func(r rune) bool { return r <= ' ' || r > '~' })
+}
+
+func extractBearer(h http.Header) (string, bool) {
+	values := h.Values("Authorization")
+	if len(values) != 1 {
+		return "", false
+	}
+	scheme, token, found := strings.Cut(values[0], " ")
+	if !found || !strings.EqualFold(scheme, "Bearer") || !validToken(token) {
+		return "", false
+	}
+	return token, true
 }
 
 // accepts reports whether the headers carry this credential, in exactly one
 // Authorization header. The comparison takes the same time for every token.
 func (b *Bearer) accepts(h http.Header) bool {
-	values := h.Values("Authorization")
-	if len(values) != 1 {
+	token, ok := extractBearer(h)
+	if !ok {
 		return false
 	}
-	scheme, token, _ := strings.Cut(values[0], " ")
 	// Digests have one length, so the comparison does not show the length of
 	// the expected token.
-	digest := sha256.Sum256([]byte(token))
-	same := subtle.ConstantTimeCompare(digest[:], b.digest[:]) == 1
-	return same && strings.EqualFold(scheme, "Bearer")
+	digest := proxy.HashToken(token)
+	return subtle.ConstantTimeCompare(digest[:], b.digest[:]) == 1
 }
 
-// requireBearer passes a request with the credential to next, without its
-// Authorization header. It refuses all other requests.
+// requireBearer passes a request with the static credential to next, without
+// its Authorization header. It refuses all other requests.
 func requireBearer(b *Bearer, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !b.accepts(r.Header) {
@@ -47,6 +72,37 @@ func requireBearer(b *Bearer, next http.Handler) http.Handler {
 			return
 		}
 		r = r.Clone(r.Context())
+		r.Header.Del("Authorization")
+		next.ServeHTTP(w, r)
+	})
+}
+
+// requireCredential authenticates a caller credential by its SHA-256 hash,
+// removes the Authorization header, and puts the credential in the request
+// context (D0041). Unknown or revoked tokens receive 401.
+func requireCredential(auth Authenticator, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		token, ok := extractBearer(r.Header)
+		if !ok {
+			Report(r.Context(), proxy.WriteUnauthorized(w))
+			return
+		}
+		prefix := proxy.ExtractTokenPrefix(token)
+		cred, err := auth.Authenticate(r.Context(), proxy.HashToken(token))
+		if errors.Is(err, ErrCredentialNotFound) || (err == nil && cred == nil) {
+			recordFailedAuth(r.Context(), prefix)
+			Report(r.Context(), proxy.WriteUnauthorized(w))
+			return
+		}
+		if err != nil {
+			recordFailedAuth(r.Context(), prefix)
+			failed := proxy.WriteInternalError(w)
+			failed.Cause = err
+			Report(r.Context(), failed)
+			return
+		}
+		recordCredential(r.Context(), cred)
+		r = r.Clone(proxy.WithCredential(r.Context(), cred))
 		r.Header.Del("Authorization")
 		next.ServeHTTP(w, r)
 	})

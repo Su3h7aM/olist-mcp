@@ -2,13 +2,17 @@ package gateway
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 	"github.com/Su3h7aM/olist-mcp/internal/oauth"
 	"github.com/Su3h7aM/olist-mcp/internal/proxy"
+	"github.com/Su3h7aM/olist-mcp/internal/server"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 )
 
@@ -56,4 +60,84 @@ func tokenError(err error) error {
 		return fmt.Errorf("%w: %w", proxy.ErrTemporary, err)
 	}
 	return err
+}
+
+type credentialReader interface {
+	CredentialByTokenHash(ctx context.Context, tokenHash [sha256.Size]byte) (storage.AuthenticatedCredential, error)
+}
+
+type credentialAuth struct{ store credentialReader }
+
+func (a credentialAuth) Authenticate(ctx context.Context, tokenHash [sha256.Size]byte) (*proxy.Credential, error) {
+	stored, err := a.store.CredentialByTokenHash(ctx, tokenHash)
+	if errors.Is(err, storage.ErrNotFound) {
+		return nil, server.ErrCredentialNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if subtle.ConstantTimeCompare(stored.TokenHash[:], tokenHash[:]) != 1 || stored.Status != storage.CredentialStatusActive {
+		return nil, server.ErrCredentialNotFound
+	}
+	accs := make(map[string]struct{}, len(stored.Accounts))
+	for _, slug := range stored.Accounts {
+		accs[slug] = struct{}{}
+	}
+	ops := make(map[string]proxy.OperationGrant, len(stored.Operations))
+	for _, op := range stored.Operations {
+		ops[op.OperationID] = proxy.OperationGrant{
+			OperationID:  op.OperationID,
+			Method:       op.Method,
+			FixedFilters: op.FixedFilters,
+		}
+	}
+	var ratePerMinute int
+	if stored.RatePerMinute != nil {
+		ratePerMinute = *stored.RatePerMinute
+	}
+	return &proxy.Credential{
+		ID:            stored.ID,
+		Name:          stored.Name,
+		TokenPrefix:   stored.TokenPrefix,
+		RatePerMinute: ratePerMinute,
+		Accounts:      accs,
+		Operations:    ops,
+	}, nil
+}
+
+type accessLogWriter interface {
+	InsertAccessLogs(ctx context.Context, entries []storage.AccessLogEntry) error
+	PurgeAccessLogs(ctx context.Context, before time.Time) (int64, error)
+}
+
+type accessLogStore struct{ store accessLogWriter }
+
+func (a accessLogStore) InsertAccessLogs(ctx context.Context, entries []server.AccessLogEntry) error {
+	rows := make([]storage.AccessLogEntry, len(entries))
+	for i, e := range entries {
+		rows[i] = storage.AccessLogEntry{
+			OccurredAt:     e.OccurredAt,
+			RequestID:      e.RequestID,
+			CredentialID:   e.CredentialID,
+			CredentialName: e.CredentialName,
+			TokenPrefix:    e.TokenPrefix,
+			ClientIP:       e.ClientIP,
+			AccountSlug:    e.AccountSlug,
+			OperationID:    e.OperationID,
+			Method:         e.Method,
+			Path:           e.Path,
+			QueryString:    e.QueryString,
+			FixedFilters:   e.FixedFilters,
+			Status:         e.Status,
+			ErrorCode:      e.ErrorCode,
+			Attempts:       e.Attempts,
+			DurationMs:     e.DurationMs,
+			ResponseBytes:  e.ResponseBytes,
+		}
+	}
+	return a.store.InsertAccessLogs(ctx, rows)
+}
+
+func (a accessLogStore) PurgeAccessLogs(ctx context.Context, before time.Time) (int64, error) {
+	return a.store.PurgeAccessLogs(ctx, before)
 }

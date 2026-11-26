@@ -3,6 +3,8 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"io"
@@ -21,10 +23,26 @@ import (
 )
 
 const (
-	serviceToken = "fake-service-token"
+	serviceToken = "olgw_1234567890abcdef1234567890abcdef"
 	scrapeToken  = "fake-metrics-token"
 	privateText  = "fake-private-text"
 )
+
+type fakeAuthenticator struct {
+	hash [sha256.Size]byte
+	cred *proxy.Credential
+	err  error
+}
+
+func (f fakeAuthenticator) Authenticate(_ context.Context, tokenHash [sha256.Size]byte) (*proxy.Credential, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	if subtle.ConstantTimeCompare(tokenHash[:], f.hash[:]) != 1 {
+		return nil, ErrCredentialNotFound
+	}
+	return f.cred, nil
+}
 
 // logBuffer collects the JSON log of a test.
 type logBuffer struct {
@@ -93,7 +111,14 @@ func newFixture(t *testing.T) *fixture {
 				Code: "upstream_unavailable", Attempts: 3, Cause: errors.New(privateText),
 			})
 		}),
-		Service: bearer(t, serviceToken),
+		Credentials: fakeAuthenticator{
+			hash: proxy.HashToken(serviceToken),
+			cred: &proxy.Credential{
+				ID:          "cred-1",
+				Name:        "partner",
+				TokenPrefix: proxy.ExtractTokenPrefix(serviceToken),
+			},
+		},
 		Scrape:  bearer(t, scrapeToken),
 		Metrics: f.metrics,
 		Ready:   func(context.Context) error { return nil },
@@ -193,9 +218,9 @@ func TestRequestLogAndMetrics(t *testing.T) {
 	}
 	line := lines[0]
 	for key, want := range map[string]any{
-		"level": "WARN", "route": "/pedidos/{idPedido}", "account": "empresa_01", "status": float64(502),
-		"attempts": float64(3), "code": "upstream_unavailable", "cause": "type *errors.errorString",
-		"request_id": w.Header().Get("X-Request-Id"),
+		"level": "WARN", "route": "/pedidos/{idPedido}", "account": "empresa_01", "credential": "partner",
+		"status": float64(502), "attempts": float64(3), "code": "upstream_unavailable",
+		"cause": "type *errors.errorString", "request_id": w.Header().Get("X-Request-Id"),
 	} {
 		if line[key] != want {
 			t.Errorf("%s = %v, want %v", key, line[key], want)
@@ -212,7 +237,7 @@ func TestRequestLogAndMetrics(t *testing.T) {
 
 	scrape := send(h, http.MethodGet, "/metrics", "Bearer "+scrapeToken)
 	for _, want := range []string{
-		`gateway_requests_total{route="/pedidos/{idPedido}",account="empresa_01",status="502",code="upstream_unavailable"} 1`,
+		`gateway_requests_total{route="/pedidos/{idPedido}",account="empresa_01",credential="partner",status="502",code="upstream_unavailable"} 1`,
 		`gateway_request_duration_seconds_count{route="/pedidos/{idPedido}"} 1`,
 		`gateway_upstream_attempts_total{account="empresa_01"} 3`,
 	} {
@@ -393,10 +418,10 @@ func TestAbortHandlerPassesThrough(t *testing.T) {
 
 func TestNewAPIRejects(t *testing.T) {
 	for name, change := range map[string]func(*API){
-		"no proxy":   func(a *API) { a.Proxy = nil },
-		"no service": func(a *API) { a.Service = nil },
-		"no check":   func(a *API) { a.Ready = nil },
-		"no metrics": func(a *API) { a.Metrics = nil },
+		"no proxy":       func(a *API) { a.Proxy = nil },
+		"no credentials": func(a *API) { a.Credentials = nil },
+		"no check":       func(a *API) { a.Ready = nil },
+		"no metrics":     func(a *API) { a.Metrics = nil },
 	} {
 		f := newFixture(t)
 		change(&f.api)
