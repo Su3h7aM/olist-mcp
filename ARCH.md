@@ -105,5 +105,9 @@ Decisions that shape this design are in `.agents/DECISIONS.md`:
 - D0004: the prototype branch is not reused without a new decision.
 - D0011: the Gateway performs Olist OAuth; DeepORG uses a fixed service credential.
 - D0021: DeepORG cache behavior verified from source.
+- D0031: Olist OAuth flow as documented, with a daily refresh deadline.
+- D0032: Gateway budget follows the Olist rate-limit headers.
+
+Olist API facts with their sources: `docs/olist-api.md`.
 
 Each issue has its own decision ID range (see `.agents/work/issues/TEMPLATE.md`): issue 0001 uses D0001-D0010, issue 0002 uses D0011-D0020, issue 0003 uses D0021-D0030.

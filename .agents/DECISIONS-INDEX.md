@@ -18,6 +18,11 @@ Rules:
 
 - [D0021](DECISIONS.md#d0021-deeporg-response-cache-behavior-verified-from-source) DeepORG cache keys, remote fragments and global TTL verified in source. accepted.
 
+## Olist API
+
+- [D0031](DECISIONS.md#d0031-olist-oauth-flow-as-documented-with-a-daily-refresh-deadline) Olist OAuth flow as documented, with a daily refresh deadline. accepted.
+- [D0032](DECISIONS.md#d0032-gateway-budget-follows-the-olist-rate-limit-headers) Gateway budget follows the Olist rate-limit headers. accepted.
+
 ## Process
 
 - [D0003](DECISIONS.md#d0003-decisions-and-status-live-in-agents-and-docsstatusmd) Decisions and status live in `.agents/` and `docs/status.md`, not `docs/adr/`. accepted.

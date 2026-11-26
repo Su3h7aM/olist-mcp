@@ -1,0 +1,104 @@
+# Olist ERP API v3: facts for this project
+
+Facts from the official documentation, read on 2026-11-26. Each fact names its page. The documentation index is `https://api-docs.erp.olist.com/llms.txt`; every page has a Markdown version (append `.md` to the URL).
+
+Do not add a fact here without a source. Facts that need a live test are marked "not confirmed live".
+
+## Contract
+
+- Canonical OpenAPI document: `https://erp.tiny.com.br/public-api/v3/swagger/swagger.json`, served by the ERP's own Swagger UI (`https://erp.tiny.com.br/public-api/v3/swagger/`) and linked from the help center. OpenAPI 3.0.0, API version 3.1, 148 paths, 232 operations (89 GET).
+- SHA-256 of the files read on 2026-11-26 (they are not stored in the repository): canonical `swagger.json` `5a2bc5456c4f1965e34c7caf1e5eb16a5ffe7f232fc8a7d3c78f6abd9ebefc66`, Mintlify copy `f2b33d6d6d8273bd6c30eb61865206938872fcc77fa9a06db6e07e8546f5855b`. A different hash means the contract changed: check the changelog.
+- Derived copy: `https://erp.olist.com/public-api/v3/swagger/swagger-mintlify.json`, rendered at `https://api-docs.erp.olist.com/api-reference`. Same paths, operations, servers and security. It moves the inline parameters to `components/parameters` (`$ref`). The canonical file also has a non-standard `parameter` key on parameters and `x-enumDescriptions`; the catalog and label generators (D0044, `internal/labels`) must handle both forms.
+- Base URL: `https://api.tiny.com.br/public-api/v3` (OpenAPI `servers`).
+- Security scheme in the spec: HTTP bearer (`bearerAuth`). The token is the OAuth access token below.
+- Lists return `{"itens": [...], "paginacao": {"limit", "offset", "total"}}`. Query parameters `limit` (default 100) and `offset` (default 0). The maximum `limit` is not documented.
+- The changelog is listed in `llms.txt` (latest entry: 3.1.20).
+
+## Applications
+
+Source: `documentacao/comecando/criando-um-aplicativo`, `documentacao/clientes/orientacoes`, `documentacao/parceiros/homologacao`, and the help center page "Aplicativos API V3 - Configurações e Utilização".
+
+- Create one application in each ERP account. The application screen sets the redirect URL, shows the keys (`client_id`, `client_secret`) and selects the permissions.
+- Use in the own account needs no homologation. The application stays private. Only private applications exist in API v3.
+- Permissions are saved when the user logs in through the application. After a permission change, the user must log in again.
+- Access follows the permissions of the ERP user who logged in.
+- An ERP account can have at most 5 applications (help center).
+
+## OAuth 2.0
+
+Source: `documentacao/comecando/autenticacao`.
+
+- Identity provider: Keycloak realm `tiny` (OpenID Connect).
+- Authorization endpoint: `https://accounts.tiny.com.br/realms/tiny/protocol/openid-connect/auth` with `client_id`, `redirect_uri`, `scope=openid`, `response_type=code`.
+- Token endpoint: `https://accounts.tiny.com.br/realms/tiny/protocol/openid-connect/token`, form-encoded.
+  - Code exchange: `grant_type=authorization_code`, `client_id`, `client_secret`, `redirect_uri`, `code`.
+  - Refresh: `grant_type=refresh_token`, `client_id`, `client_secret`, `refresh_token`.
+- API calls: `Authorization: Bearer {access_token}`.
+- Lifetimes: access token 4 hours, refresh token 1 day.
+- Who can log in: since version 3.1.3 any user of the account can log in to the application, and API access follows that user's ERP permissions. New permissions need a new login (changelog 3.1.3).
+
+### Provider metadata
+
+The guide names a Keycloak realm. Keycloak publishes its own metadata at `https://accounts.tiny.com.br/realms/tiny/.well-known/openid-configuration` (read on 2026-11-26). These values are realm-wide. Whether an Olist application client allows each one is not confirmed live.
+
+- PKCE: `code_challenge_methods_supported` = `plain`, `S256`.
+- Token endpoint client auth: `client_secret_post` (the method in the guide), `client_secret_basic`, and others.
+- Revocation endpoint: `https://accounts.tiny.com.br/realms/tiny/protocol/openid-connect/revoke`. Logout endpoint: `.../openid-connect/logout`.
+- Scopes include `offline_access`. An offline token could outlive the 1-day refresh token; the guide does not mention it.
+- Grant types include `client_credentials` and token exchange; the guide documents only `authorization_code` and `refresh_token`.
+
+### Live test, first authorization (2026-11-26)
+
+One authorized pilot account, through `gateway account authorize` and the callback of issue 0006. No token value was printed or stored outside the sealed database columns.
+
+- The authorization code flow with `scope=openid`, `client_secret_post` and PKCE `S256` succeeded. The application client accepts PKCE.
+- The redirect URL `http://127.0.0.1:8787/oauth/callback` (loopback, plain HTTP) was accepted.
+- The token response holds `refresh_token`, `expires_in` (access token valid about 4 hours) and `refresh_expires_in` (1 day). This confirms the documented lifetimes.
+- `GET /info` with the new access token returned `200` with `razaoSocial` and `cpfCnpj`.
+
+Through the Gateway proxy, same day (only status, headers and response shape were read; no record was stored):
+
+- `GET /info`, `/produtos`, `/pedidos` and `/contatos` returned `200`. Lists have `itens` and `paginacao` (`limit`, `offset`, `total`).
+- Every response carries `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset` (seconds). The pilot account has a read limit of 60 per minute.
+- The maximum `limit` is 100: `limit=101` returns `400` with `detalhes[].mensagem` "Este valor deve ser menor ou igual a 100".
+
+Refresh, same day (forced through the Gateway with a large access margin; a local relay recorded only field names, lifetimes and whether the refresh token changed):
+
+- `grant_type=refresh_token` returned `200` with `access_token`, `refresh_token`, `id_token`, `expires_in` (14400), `refresh_expires_in` (86400), `scope`, `session_state`, `token_type`, `not-before-policy`.
+- The refresh token rotates: every refresh returns a new one. Each refresh also restarts the 1-day refresh lifetime, so a daily refresh keeps an idle account authorized (D0031).
+- The granted `scope` is `openid email offline_access`, although the Gateway requests only `openid`. The refresh token is still limited to 1 day.
+
+Still not confirmed live: token endpoint error bodies (for example `invalid_grant` for a reused refresh token), revocation, and whether an explicit `offline_access` request gives a longer-lived token. The over-limit status is confirmed (see "Request limits").
+
+### Not in the documentation
+
+I read every page listed in `llms.txt` (guides, changelog 3.1 to 3.1.20, API v3 reference, API v2 pages) on 2026-11-26, and searched them with Portuguese terms (renovação, expirar, ultrapassar, exceder, máximo, paginação, permissão, erro). None of them describes:
+
+- whether a refresh returns a new refresh token (rotation),
+- the error body of the token endpoint,
+- the HTTP status code when the v3 request limit is exceeded (only the v2 page states it, see below),
+- the maximum `limit` on list endpoints (confirmed live: 100, see above).
+
+These need the live test (issue 0004).
+
+## Request limits
+
+Source: `documentacao/comecando/limites-de-consulta` and the help center page.
+
+- Limit per minute, per account (not per application). All applications of an account share it.
+- Read (`GET`) and write (`POST`, `PUT`, `DELETE`) have separate limits; read is higher. The value depends on the plan; extensions add +120 read / +80 write or +240 read / +160 write per minute.
+- Response headers: `X-RateLimit-Limit` (limit per minute), `X-RateLimit-Remaining` (left in the current minute), `X-RateLimit-Reset` (seconds until reset).
+- Over the limit, "the call returns an error". The status code is not documented, and the OpenAPI lists no `429`. Not confirmed live.
+- API error body (OpenAPI `ErrorDTO`): `{"mensagem": string, "detalhes": [{"campo", "mensagem"}]}`. The `401`, `403` and `503` responses have no schema in the spec.
+
+### API v2 page (different API, for comparison only)
+
+`api-v2/limites` documents the older API v2 (fixed token, host `api.tiny.com.br/api2`). It says: over the limit the response is HTTP `429`; the plan limit is in the header `x-limit-api`; at most 100 records per query; concurrent requests are limited to 1/4 of the per-minute limit. The v3 pages do not repeat these rules. Treat them as a likely hint for v3, not as a v3 fact, until the live test confirms them.
+
+## Webhooks (not used in v0.1)
+
+Source: `documentacao/webhooks/webhooks`.
+
+- Needs the "Webhooks" app, available on some plans. Configured per account, not per application.
+- Events: sales orders created or changed, orders shipped, stock entries, authorized invoices.
+- Delivery is confirmed by HTTP 200. Up to 10 attempts, delay grows by 5 minutes per attempt.

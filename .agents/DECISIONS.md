@@ -106,3 +106,30 @@ Each issue gets its own ID range from the coordinator, so parallel agents never 
 **Decision.** Use the response cache with named operations only. Accept that TTLs are global. Per-resource TTLs from `PLAN.md` are not configurable in v3.23.1 and are not promised. The final cache setting (global TTL, or cache disabled) is decided after the runtime test in issue 0003 counts upstream calls.
 
 **Consequences.** Cache isolation by account depends on the spec key (scope) being unique per account. The spike must test it with two accounts that share IDs. Agents must send named operations to benefit from the cache.
+
+### D0031: Olist OAuth flow as documented, with a daily refresh deadline
+
+- Date: 2026-11-26
+- Issue: 0004
+- Category: Olist API
+- Status: accepted
+
+**Context.** The Olist guide `documentacao/comecando/autenticacao` documents OAuth 2.0 on Keycloak (`accounts.tiny.com.br`, realm `tiny`): authorization code with `scope=openid`, code exchange and refresh at the token endpoint with `client_id` and `client_secret`. The access token lasts 4 hours and the refresh token 1 day. The guide does not document PKCE, `state` handling, refresh token rotation or token error responses. The Keycloak metadata of the realm (`/.well-known/openid-configuration`) advertises PKCE (`plain`, `S256`), a revocation endpoint and the `offline_access` scope; realm metadata does not prove that an Olist application client allows them.
+
+**Decision.** The Gateway uses these endpoints from configuration, with the documented values as defaults. It sends PKCE `S256` and its own random `state` with every authorization request, and checks both; if the live test shows that the client rejects PKCE, a setting turns PKCE off. It treats every refresh response as possibly rotating: it stores the returned refresh token when present and keeps the old one only when none is returned. Each account is refreshed before its refresh token is 1 day old, even when idle, so an unused account does not need a new consent. Revoking an account calls the revocation endpoint, then deletes the stored tokens. `offline_access` is not requested until the live test shows whether it removes the 1-day deadline.
+
+**Consequences.** A background refresh loop is required in v0.1 (P1-03). If the Gateway is down for more than 1 day, every account needs a new consent; the readiness and status output must show `reauthorization_required`. A live test (issue 0004) must confirm rotation, error behavior, PKCE, revocation and `offline_access`.
+
+### D0032: Gateway budget follows the Olist rate-limit headers
+
+- Date: 2026-11-26
+- Issue: 0004
+- Category: Olist API
+- Status: accepted
+
+**Context.** The Olist guide `documentacao/comecando/limites-de-consulta` says the limit is per account and per minute, with separate read and write limits, shared by all applications of the account. Responses carry `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`. The over-limit status code is not documented, and the OpenAPI lists no `429`.
+
+**Decision.** The per-account budget starts from a configured conservative read rate, below the plan limit. The Gateway reads the three headers on every response and waits for `X-RateLimit-Reset` when `X-RateLimit-Remaining` reaches the reserve that other applications need. It treats `429`, and any error response with `X-RateLimit-Remaining: 0`, as a limit error with a bounded retry after the reset time.
+
+**Consequences.** The budget adapts to the real plan without a per-account setting. The exact over-limit status must be confirmed in the live test. Write limits are irrelevant in v0.1 (read-only).
+
