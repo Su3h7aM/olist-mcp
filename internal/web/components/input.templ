@@ -1,0 +1,41 @@
+package components
+
+templ Input(args InputArgs) {
+	<input
+		data-slot="input"
+		class={ cn(inputBase, args.Class) }
+		id={ args.ID }
+		name={ args.Name }
+		if args.Type != "" {
+			type={ args.Type }
+		}
+		if args.Value != "" {
+			value={ args.Value }
+		}
+		if args.Placeholder != "" {
+			placeholder={ args.Placeholder }
+		}
+		if args.Autocomplete != "" {
+			autocomplete={ args.Autocomplete }
+		}
+		if args.DescribedBy != "" {
+			aria-describedby={ args.DescribedBy }
+		}
+		required?={ args.Required }
+		if args.Invalid {
+			aria-invalid="true"
+		}
+		autofocus?={ args.Focus }
+		if args.Focus {
+			data-init="el.focus()"
+		}
+		{ args.Attributes... }
+	/>
+}
+
+// Label follows DatastarUI components/label.
+templ Label(forID, class string) {
+	<label data-slot="label" for={ forID } class={ cn("flex items-center gap-2 text-sm leading-none font-medium select-none", class) }>
+		{ children... }
+	</label>
+}

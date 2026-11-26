@@ -7,14 +7,17 @@ import (
 	"io"
 	"log"
 	"log/slog"
+	"net/netip"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/Su3h7aM/olist-mcp/internal/admin"
+	"github.com/Su3h7aM/olist-mcp/internal/storage"
 )
 
 func TestRunVersion(t *testing.T) {
@@ -46,7 +49,7 @@ func TestRunUnknownFlagFails(t *testing.T) {
 }
 
 func TestCommandRejectsInvalidInputs(t *testing.T) {
-	for _, args := range [][]string{{"migrate"}, {"serve", "extra"}, {"account", "add", "--secret", "bad"}, {"account", "disable"}, {"other"}} {
+	for _, args := range [][]string{{"migrate"}, {"serve", "extra"}, {"account", "list"}, {"user", "reset-password", "operator", "--password=fixture"}, {"user", "create"}, {"other"}} {
 		var stdout, stderr bytes.Buffer
 		if code := run(args, &stdout, &stderr); code == 0 {
 			t.Fatalf("accepted %v", args)
@@ -54,7 +57,7 @@ func TestCommandRejectsInvalidInputs(t *testing.T) {
 	}
 }
 
-func TestServeMigratesForAccountCommands(t *testing.T) {
+func TestServeMigratesForUserCommands(t *testing.T) {
 	dsn := os.Getenv("GATEWAY_TEST_DSN")
 	if dsn == "" {
 		t.Skip("GATEWAY_TEST_DSN is not set")
@@ -84,10 +87,6 @@ func TestServeMigratesForAccountCommands(t *testing.T) {
 	query := testURL.Query()
 	query.Set("search_path", schema)
 	testURL.RawQuery = query.Encode()
-	secretFile := filepath.Join(t.TempDir(), "secret")
-	if err := os.WriteFile(secretFile, []byte("fake-client-secret"), 0600); err != nil {
-		t.Fatal(err)
-	}
 	for _, entry := range os.Environ() {
 		name, _, _ := strings.Cut(entry, "=")
 		if strings.HasPrefix(name, "GATEWAY_") && name != "GATEWAY_TEST_DSN" {
@@ -118,25 +117,42 @@ func TestServeMigratesForAccountCommands(t *testing.T) {
 	if ctx.Err() != nil || serveCtx.Err() != context.Canceled {
 		t.Fatal("gateway did not start before the deadline")
 	}
-	const slug = "cli_test"
-	runCommand := func(args ...string) string {
+	testPool, err := pgxpool.New(ctx, testURL.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(testPool.Close)
+	users := admin.NewUsers(storage.New(testPool, nil))
+	const first = "first fake passphrase"
+	const next = "second fake passphrase"
+	runCommand := func(action, input string) {
 		t.Helper()
 		var out bytes.Buffer
-		if err := command(ctx, args, strings.NewReader(""), &out, io.Discard); err != nil {
+		if err := command(ctx, []string{"user", action, "operator"}, strings.NewReader(input+"\r\n"), &out, io.Discard); err != nil {
 			t.Fatal(err)
 		}
-		return out.String()
+		if strings.Contains(out.String(), input) {
+			t.Fatal("the command printed the password")
+		}
 	}
-	runCommand("account", "add", "--slug", slug, "--name", "Fictional", "--client-id", "fake", "--secret-file", secretFile)
 	if err := os.Unsetenv("GATEWAY_ENCRYPTION_KEYS"); err != nil {
 		t.Fatal(err)
 	}
-	if out := runCommand("account", "list"); !strings.Contains(out, slug) {
-		t.Fatal("account missing")
+	runCommand("create", first)
+	var ip netip.Addr
+	token, err := users.Login(ctx, "operator", []byte(first), "", ip)
+	if err != nil {
+		t.Fatal(err)
 	}
-	runCommand("account", "disable", slug)
-	if out := runCommand("account", "list"); !strings.Contains(out, "disabled") {
-		t.Fatal("account not disabled")
+	runCommand("reset-password", next)
+	if _, err := users.Authenticate(ctx, token); err != admin.ErrSession {
+		t.Fatalf("old session after reset: %v", err)
+	}
+	if _, err := users.Login(ctx, "operator", []byte(first), "", ip); err != admin.ErrLogin {
+		t.Fatalf("old password after reset: %v", err)
+	}
+	if _, err := users.Login(ctx, "operator", []byte(next), "", ip); err != nil {
+		t.Fatalf("new password after reset: %v", err)
 	}
 }
 

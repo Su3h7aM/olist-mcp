@@ -1,6 +1,7 @@
 package server
 
 import (
+	"net"
 	"net/http"
 	"net/netip"
 	"strings"
@@ -11,8 +12,8 @@ import (
 // reaches the proxy (D0042).
 func stripForwardingHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if ip := parseClientIP(r.Header.Get("CF-Connecting-IP")); ip != "" {
-			recordClientIP(r.Context(), ip)
+		if ip := forwardedClientIP(r); ip.IsValid() {
+			recordClientIP(r.Context(), ip.String())
 		}
 		r = r.Clone(r.Context())
 		for name := range r.Header {
@@ -25,14 +26,23 @@ func stripForwardingHeaders(next http.Handler) http.Handler {
 	})
 }
 
-func parseClientIP(raw string) string {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return ""
+func forwardedClientIP(r *http.Request) netip.Addr {
+	ip, err := netip.ParseAddr(strings.TrimSpace(r.Header.Get("CF-Connecting-IP")))
+	if err != nil || ip.Zone() != "" {
+		return netip.Addr{}
 	}
-	addr, err := netip.ParseAddr(raw)
-	if err != nil {
-		return ""
+	return ip.Unmap()
+}
+
+// WebClientIP reads Cloudflare's client IP when the web request came from loopback.
+func WebClientIP(r *http.Request) netip.Addr {
+	host, _, _ := net.SplitHostPort(r.RemoteAddr)
+	peer, _ := netip.ParseAddr(host)
+	peer = peer.Unmap()
+	if peer.IsLoopback() {
+		if address := forwardedClientIP(r); address.IsValid() {
+			return address
+		}
 	}
-	return addr.Unmap().String()
+	return peer.WithZone("")
 }

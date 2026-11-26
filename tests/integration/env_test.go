@@ -16,6 +16,7 @@ import (
 	"log"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -97,8 +98,10 @@ type env struct {
 	serviceToken string
 	ids          map[string]string // account ID by company
 	// states and tokens are secrets that no log or access_log row can hold.
-	states []string
-	tokens []string
+	states          []string
+	tokens          []string
+	operatorID      string
+	operatorSession string
 }
 
 // newEnv prepares a database with the six accounts, not yet authorized. The
@@ -337,10 +340,33 @@ func await[T any](t *testing.T, c <-chan T) T {
 	}
 }
 
-// consentURL starts the authorization of an account and returns its state.
-func (i *instance) consentURL(company string) (state string) {
+func (e *env) operator() (admin.Actor, string) {
+	e.t.Helper()
+	if e.operatorSession == "" {
+		users := admin.NewUsers(e.store)
+		const pass = "fake integration passphrase"
+		if err := users.Create(context.Background(), "integration_op", []byte(pass)); err != nil {
+			e.t.Fatal(err)
+		}
+		token, err := users.Login(context.Background(), "integration_op", []byte(pass), "", netip.MustParseAddr("127.0.0.1"))
+		if err != nil {
+			e.t.Fatal(err)
+		}
+		id, err := users.Authenticate(context.Background(), token)
+		if err != nil {
+			e.t.Fatal(err)
+		}
+		e.operatorID, e.operatorSession = id, token
+	}
+	return admin.Actor{ID: e.operatorID, ClientIP: netip.MustParseAddr("127.0.0.1")}, e.operatorSession
+}
+
+// consentURL starts the authorization of an account and returns its state and
+// browser nonce cookie header.
+func (i *instance) consentURL(company string) (state, cookie string) {
 	i.env.t.Helper()
-	raw, err := i.manager.Authorize(context.Background(), company)
+	actor, session := i.env.operator()
+	raw, nonce, err := admin.NewAccounts(i.env.store, i.manager).Authorize(context.Background(), actor, session, company)
 	if err != nil {
 		i.env.t.Fatal(err)
 	}
@@ -350,15 +376,16 @@ func (i *instance) consentURL(company string) (state string) {
 	}
 	state = u.Query().Get("state")
 	i.env.states = append(i.env.states, state)
-	return state
+	return state, "gateway_oauth=" + nonce
 }
 
 // authorize does the consent of each company through the callback listener.
 func (i *instance) authorize(companies ...string) {
 	i.env.t.Helper()
 	for _, company := range companies {
-		query := url.Values{"state": {i.consentURL(company)}, "code": {i.env.provider.consent(company)}}
-		if res := i.send(request{url: i.callback + "/oauth/callback?" + query.Encode()}); res.status != http.StatusOK {
+		state, cookie := i.consentURL(company)
+		query := url.Values{"state": {state}, "code": {i.env.provider.consent(company)}}
+		if res := i.send(request{url: i.callback + "/oauth/callback?" + query.Encode(), header: map[string]string{"Cookie": cookie}}); res.status != http.StatusOK {
 			i.env.t.Fatalf("authorize %s: %d %s", company, res.status, res.body)
 		}
 	}

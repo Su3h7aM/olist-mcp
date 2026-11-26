@@ -1,0 +1,273 @@
+package web
+
+import (
+	"bytes"
+	"context"
+	"crypto/subtle"
+	"html"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Su3h7aM/olist-mcp/internal/accounts"
+	"github.com/Su3h7aM/olist-mcp/internal/admin"
+	"github.com/Su3h7aM/olist-mcp/internal/oauth"
+	"github.com/Su3h7aM/olist-mcp/internal/storage"
+)
+
+type securityAccountStore struct {
+	*loginStore
+	list      []storage.AccountSummary
+	mutations int
+}
+
+func (s *securityAccountStore) AccountSummaries(context.Context) ([]storage.AccountSummary, error) {
+	return s.list, nil
+}
+
+func (s *securityAccountStore) AddAccount(_ context.Context, slug, name, _ string, _ []byte, _ storage.AuditEvent) (accounts.Account, error) {
+	s.mutations++
+	return accounts.Account{ID: "acc-new", Slug: slug, Name: name, Status: accounts.StatusPendingAuthorization}, nil
+}
+
+func (s *securityAccountStore) RenameAccount(_ context.Context, _, _ string, _ storage.AuditEvent) error {
+	s.mutations++
+	return nil
+}
+
+func (s *securityAccountStore) DisableAccount(_ context.Context, _ string, _ storage.AuditEvent) error {
+	s.mutations++
+	return nil
+}
+
+func (s *securityAccountStore) EnableAccount(_ context.Context, _ string, _ storage.AuditEvent) error {
+	s.mutations++
+	return nil
+}
+
+func (s *securityAccountStore) UpdateClientCredentials(_ context.Context, _, _ string, _ []byte, _ storage.AuditEvent) error {
+	s.mutations++
+	return nil
+}
+
+func (s *securityAccountStore) DeleteAccount(_ context.Context, slug string, _ storage.AuditEvent) error {
+	if account, ok := findAccount(s.list, slug); ok && account.Authorized {
+		return storage.ErrAccountAuthorized
+	}
+	s.mutations++
+	return nil
+}
+
+type browserBoundAuth struct {
+	nonceHash []byte
+	consumed  bool
+}
+
+func (a *browserBoundAuth) AuthorizeFor(_ context.Context, _ string, actor *storage.AuthorizationActor) (string, error) {
+	a.nonceHash = append([]byte(nil), actor.BrowserNonceHash...)
+	a.consumed = false
+	return "https://consent.example/auth?state=fake-state", nil
+}
+
+func (a *browserBoundAuth) CompleteAuthorization(_ context.Context, q url.Values, browserNonceHash []byte, _ netip.Addr) oauth.AuthorizationResult {
+	if a.consumed || q.Get("state") != "fake-state" || len(a.nonceHash) == 0 || subtle.ConstantTimeCompare(a.nonceHash, browserNonceHash) != 1 {
+		return oauth.AuthorizationResult{Status: http.StatusBadRequest, Message: "Invalid or expired authorization state"}
+	}
+	a.consumed = true
+	return oauth.AuthorizationResult{Status: http.StatusOK, AccountID: "acc-1", ActorID: "user-id", Message: "Account empresa_01 is authorized."}
+}
+
+func signInSession(t *testing.T, handler http.Handler, base string) (*http.Cookie, string) {
+	t.Helper()
+	page := sendForm(handler, http.MethodGet, base+"/login", nil)
+	loginCookie := page.Result().Cookies()[0]
+	res := sendForm(handler, http.MethodPost, base+"/login", url.Values{
+		"csrf":     {loginCookie.Value},
+		"username": {"operator"},
+		"password": {examplePassword},
+	}, loginCookie)
+	if res.Code != http.StatusSeeOther {
+		t.Fatalf("login = %d", res.Code)
+	}
+	for _, c := range res.Result().Cookies() {
+		if strings.HasSuffix(c.Name, "gateway_session") && c.MaxAge > 0 {
+			return c, admin.SessionCSRF(c.Value)
+		}
+	}
+	t.Fatal("missing session cookie")
+	return nil, ""
+}
+
+func assertSecurityHeaders(t *testing.T, path string, h http.Header) {
+	t.Helper()
+	for name, want := range map[string]string{
+		"Cache-Control":          "no-store",
+		"CDN-Cache-Control":      "no-store",
+		"Referrer-Policy":        "no-referrer",
+		"X-Content-Type-Options": "nosniff",
+	} {
+		if got := h.Get(name); got != want {
+			t.Errorf("%s: header %s = %q, want %q", path, name, got, want)
+		}
+	}
+	csp := h.Get("Content-Security-Policy")
+	for _, directive := range []string{"default-src 'self'", "object-src 'none'", "base-uri 'none'", "frame-ancestors 'none'", "form-action 'self'"} {
+		if !strings.Contains(csp, directive) {
+			t.Errorf("%s: CSP %q missing %q", path, csp, directive)
+		}
+	}
+}
+
+func TestSecurityHeadersAndHostileNameEscaping(t *testing.T) {
+	baseStore, users := testUsers(t)
+	const hostileName = `Acme <script>alert("xss")</script> 'quoted' & co`
+	store := &securityAccountStore{
+		loginStore: baseStore,
+		list: []storage.AccountSummary{{
+			Account: accounts.Account{
+				ID:     "acc-1",
+				Slug:   "empresa_01",
+				Name:   hostileName,
+				Status: accounts.StatusPendingAuthorization,
+			},
+		}},
+	}
+	handler := New(Options{
+		Base:          "/operator",
+		ConsentOrigin: "https://consent.example",
+		Secure:        true,
+		StateTTL:      5 * time.Minute,
+		Users:         users,
+		Accounts:      admin.NewAccounts(store, &browserBoundAuth{}),
+	})
+	sessionCookie, _ := signInSession(t, handler, "/operator")
+
+	for _, path := range []string{"/operator/login", "/operator/add", "/operator/accounts/empresa_01", "/operator/oauth/callback", "/operator/missing"} {
+		res := sendForm(handler, http.MethodGet, path, nil, sessionCookie)
+		assertSecurityHeaders(t, path, res.Header())
+	}
+
+	page := sendForm(handler, http.MethodGet, "/operator/accounts/empresa_01", nil, sessionCookie)
+	if page.Code != http.StatusOK {
+		t.Fatalf("account page = %d", page.Code)
+	}
+	body := page.Body.String()
+	if strings.Contains(body, "<script>") || strings.Contains(body, `alert("xss")`) {
+		t.Fatalf("unescaped hostile account name in HTML")
+	}
+	if !strings.Contains(body, html.EscapeString(hostileName)) {
+		t.Fatalf("escaped hostile account name missing from HTML")
+	}
+}
+
+func TestUnauthenticatedRefusalOnAllProtectedRoutes(t *testing.T) {
+	baseStore, users := testUsers(t)
+	store := &securityAccountStore{
+		loginStore: baseStore,
+		list: []storage.AccountSummary{{
+			Account: accounts.Account{ID: "acc-1", Slug: "empresa_01", Name: "Empresa", Status: accounts.StatusActive},
+		}},
+	}
+	handler := New(Options{
+		Base:     "/operator",
+		Secure:   true,
+		Users:    users,
+		Accounts: admin.NewAccounts(store, &browserBoundAuth{}),
+	})
+
+	routes := []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/operator/"},
+		{http.MethodGet, "/operator/add"},
+		{http.MethodGet, "/operator/accounts/empresa_01"},
+		{http.MethodPost, "/operator/logout"},
+		{http.MethodPost, "/operator/accounts"},
+		{http.MethodPost, "/operator/accounts/empresa_01/rename"},
+		{http.MethodPost, "/operator/accounts/empresa_01/disable"},
+		{http.MethodPost, "/operator/accounts/empresa_01/enable"},
+		{http.MethodPost, "/operator/accounts/empresa_01/authorize"},
+		{http.MethodPost, "/operator/accounts/empresa_01/credentials"},
+		{http.MethodPost, "/operator/accounts/empresa_01/delete"},
+	}
+	for _, rt := range routes {
+		res := sendForm(handler, rt.method, rt.path, url.Values{"slug": {"empresa_02"}, "name": {"Other"}})
+		if res.Code != http.StatusSeeOther || res.Header().Get("Location") != "/operator/login" {
+			t.Errorf("%s %s without session = %d location=%q, want 303 /operator/login", rt.method, rt.path, res.Code, res.Header().Get("Location"))
+		}
+	}
+	if store.mutations != 0 {
+		t.Fatalf("unauthenticated requests caused %d mutations", store.mutations)
+	}
+}
+
+func TestOAuthCallbackRequiresBrowserCookie(t *testing.T) {
+	baseStore, users := testUsers(t)
+	store := &securityAccountStore{
+		loginStore: baseStore,
+		list: []storage.AccountSummary{{
+			Account: accounts.Account{ID: "acc-1", Slug: "empresa_01", Name: "Empresa", Status: accounts.StatusPendingAuthorization},
+		}},
+	}
+	auth := &browserBoundAuth{}
+	handler := New(Options{
+		Base:     "/operator",
+		Secure:   true,
+		StateTTL: 5 * time.Minute,
+		Users:    users,
+		Accounts: admin.NewAccounts(store, auth),
+	})
+	sessionCookie, csrf := signInSession(t, handler, "/operator")
+
+	start := sendForm(handler, http.MethodPost, "/operator/accounts/empresa_01/authorize", url.Values{"csrf": {csrf}}, sessionCookie)
+	if start.Code != http.StatusSeeOther {
+		t.Fatalf("authorize = %d", start.Code)
+	}
+	var oauthCookie *http.Cookie
+	for _, c := range start.Result().Cookies() {
+		if c.Name == "__Secure-gateway_oauth" {
+			oauthCookie = c
+		}
+	}
+	if oauthCookie == nil {
+		t.Fatal("missing __Secure-gateway_oauth cookie")
+	}
+	if !oauthCookie.HttpOnly || !oauthCookie.Secure || oauthCookie.SameSite != http.SameSiteLaxMode || oauthCookie.Path != "/operator/oauth/callback" || oauthCookie.MaxAge != 300 {
+		t.Fatalf("unsafe oauth cookie: %+v", oauthCookie)
+	}
+	if bytes.Contains(auth.nonceHash, []byte(oauthCookie.Value)) {
+		t.Fatal("raw browser nonce was stored instead of its hash")
+	}
+
+	// Callback without the browser cookie fails and does not consume state.
+	noCookie := sendForm(handler, http.MethodGet, "/operator/oauth/callback?state=fake-state&code=fake-code", nil)
+	if noCookie.Code != http.StatusBadRequest || auth.consumed {
+		t.Fatalf("callback without cookie = %d consumed=%v", noCookie.Code, auth.consumed)
+	}
+
+	// Callback with a wrong browser cookie fails, clears the cookie, and does not consume state.
+	wrongCookie := &http.Cookie{Name: oauthCookie.Name, Value: "wrong-nonce"}
+	wrong := sendForm(handler, http.MethodGet, "/operator/oauth/callback?state=fake-state&code=fake-code", nil, wrongCookie)
+	if wrong.Code != http.StatusBadRequest || auth.consumed {
+		t.Fatalf("callback with wrong cookie = %d consumed=%v", wrong.Code, auth.consumed)
+	}
+
+	// Callback with the right browser cookie succeeds and clears the cookie.
+	ok := sendForm(handler, http.MethodGet, "/operator/oauth/callback?state=fake-state&code=fake-code", nil, oauthCookie)
+	if ok.Code != http.StatusOK || !auth.consumed {
+		t.Fatalf("callback with right cookie = %d consumed=%v", ok.Code, auth.consumed)
+	}
+	cleared := false
+	for _, c := range ok.Result().Cookies() {
+		if c.Name == "__Secure-gateway_oauth" && c.MaxAge < 0 && c.Path == "/operator/oauth/callback" {
+			cleared = true
+		}
+	}
+	if !cleared {
+		t.Fatal("oauth cookie was not cleared on callback")
+	}
+}

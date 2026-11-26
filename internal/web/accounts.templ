@@ -1,0 +1,437 @@
+package web
+
+import (
+	"strings"
+	"time"
+
+	"github.com/Su3h7aM/olist-mcp/internal/accounts"
+	"github.com/Su3h7aM/olist-mcp/internal/admin"
+	"github.com/Su3h7aM/olist-mcp/internal/storage"
+	"github.com/Su3h7aM/olist-mcp/internal/web/components"
+)
+
+templ toasts(note notice) {
+	<div id="toasts">
+		if !note.empty() {
+			@components.Toast("notice", note.tone) {
+				{ note.before }
+				if note.name != "" {
+					<span class="inline-block max-w-[16ch] truncate align-bottom font-medium" title={ note.name }>{ note.name }</span>
+				}
+				{ note.after }
+			}
+		}
+	</div>
+}
+
+// switcher opens another account. It is a combobox of links, sorted by name,
+// that filters as the operator types; the ID shows next to a name that two
+// accounts share. On a phone it takes the full width and Add account sits on
+// its own row below; from sm up they share one row as wide as the card.
+templ switcher(base string, list []storage.AccountSummary, current storage.AccountSummary) {
+	{{ shared := sharedNames(list) }}
+	<div class="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:gap-6">
+		@components.Combobox(components.ComboboxArgs{ID: "account", Label: "Account", FilterLabel: "Filter accounts", Empty: "No account matches.", Class: "flex-1"}, switcherValue(current)) {
+			for _, account := range sortedAccounts(list) {
+				@components.ComboboxOption("account-"+account.Slug, templ.SafeURL(base+"/accounts/"+account.Slug), strings.ToLower(account.Name+" "+account.Slug), account.Slug == current.Slug) {
+					<span class="min-w-0 truncate">{ account.Name }</span>
+					if shared[strings.ToLower(account.Name)] {
+						<code class="shrink-0 font-mono text-xs text-muted-foreground">{ account.Slug }</code>
+					}
+					@statusBadge(account.Status)
+				}
+			}
+		}
+		@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(base + "/add?from=" + current.Slug), Variant: "outline", Class: components.Action}) {
+			<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg>
+			Add account
+		}
+	</div>
+}
+
+templ switcherValue(current storage.AccountSummary) {
+	<span class="min-w-0 truncate font-medium">{ current.Name }</span>
+	@statusBadge(current.Status)
+}
+
+// primaryAction is the main action of the account, on the right side of the
+// title row. When Olist refused the credentials, editing them comes first;
+// for new credentials not verified yet, the note in the card holds the
+// action.
+templ primaryAction(path, csrf string, account storage.AccountSummary) {
+	switch {
+		case account.Status == accounts.StatusDisabled:
+			<form method="post" action={ templ.SafeURL(path + "/enable") } class="contents">
+				@formToken(csrf)
+				@components.Button(components.ButtonArgs{Type: "submit", Class: components.Action}) { Enable account }
+			</form>
+		case credentialsRejected(account):
+			@editCredentialsButton("default")
+		case account.Status == accounts.StatusPendingAuthorization:
+			@authorizeButton(path, csrf, "default") { Authorize in Olist }
+		case account.Status == accounts.StatusReauthorizationRequired, account.Failure != "":
+			@authorizeButton(path, csrf, "default") { Reauthorize in Olist }
+		case unverified(account):
+		default:
+			@authorizeButton(path, csrf, "outline") { Reauthorize }
+	}
+}
+
+templ editCredentialsButton(variant string) {
+	@components.Button(components.ButtonArgs{Variant: variant, Class: components.Action, Attributes: templ.Attributes{"data-on:click": components.DialogOpen(formCredentials)}}) { Edit credentials }
+}
+
+templ accountPage(base, csrf string, list []storage.AccountSummary, account storage.AccountSummary, forms accountForms, now time.Time, note notice) {
+	{{
+		path := base + "/accounts/" + account.Slug
+		disabled := account.Status == accounts.StatusDisabled
+	}}
+	@layout(page{base: base, title: account.Name, csrf: csrf, interactive: true}) {
+		@toasts(note)
+		@switcher(base, list, account)
+		<section aria-labelledby="account-name" class="rounded-xl border bg-card shadow-sm">
+			<div class={ components.Section }>
+				<div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
+					<div class="min-w-0">
+						<h1 id="account-name" tabindex="-1" data-focus-heading class="text-xl font-semibold tracking-tight break-words outline-none">{ account.Name }</h1>
+						<div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground">
+							@statusBadge(account.Status)
+							<span>ID <code class="font-mono break-all text-foreground">{ account.Slug }</code></span>
+						</div>
+					</div>
+					@primaryAction(path, csrf, account)
+				</div>
+				<p class="mt-4 text-sm text-muted-foreground">{ statusHelp(account) }</p>
+				if account.Failure != "" && !disabled {
+					@failurePanel(account, now)
+				}
+			</div>
+			if unverified(account) {
+				@unverifiedPanel(path, csrf)
+			}
+			if !disabled && account.AccessExpiry != nil {
+				<dl class={ components.Section, components.Separated, "grid grid-cols-2 gap-4 text-sm sm:gap-6" }>
+					<div class="min-w-0"><dt class="text-muted-foreground">Access token</dt><dd class="mt-1 font-medium">@tokenExpiry(account.AccessExpiry, now)</dd></div>
+					<div class="min-w-0"><dt class="text-muted-foreground">Refresh token</dt><dd class="mt-1 font-medium">@tokenExpiry(account.RefreshExpiry, now)</dd></div>
+				</dl>
+			}
+			@renameForm(path, csrf, account.Name, forms.rename)
+			<div class={ components.Section, components.Separated, components.ActionRow }>
+				<p class="min-w-0 text-sm text-muted-foreground">
+					Client ID <code class="font-mono break-all text-foreground">{ account.ClientID }</code>. Change it and the secret when Olist does not accept them.
+				</p>
+				if !credentialsRejected(account) {
+					@editCredentialsButton("outline")
+				}
+			</div>
+			if !disabled {
+				<div class={ components.Section, components.Separated, components.ActionRow }>
+					<p class="text-sm text-muted-foreground">Disabling stops every API call for this account.</p>
+					@components.Button(components.ButtonArgs{Variant: "outline", Class: components.Action + " text-destructive hover:text-destructive", Attributes: templ.Attributes{"data-on:click": components.DialogOpen("disable")}}) { Disable… }
+				</div>
+			}
+			if !account.Authorized {
+				<div class={ components.Section, components.Separated, components.ActionRow }>
+					<p class="text-sm text-muted-foreground">This account was never authorized, so you can delete it.</p>
+					@components.Button(components.ButtonArgs{Variant: "outline", Class: components.Action + " text-destructive hover:text-destructive", Attributes: templ.Attributes{"data-on:click": components.DialogOpen("delete")}}) { Delete… }
+				</div>
+			}
+		</section>
+		@credentialsDialog(path, csrf, account, forms.credentials)
+		if !disabled {
+			@disableDialog(path, csrf, account)
+		}
+		if !account.Authorized {
+			@deleteDialog(path, csrf, account)
+		}
+	}
+}
+
+// failurePanel shows the last failed authorization attempt: an event, so the
+// status badge does not change. Its action is the primary action above.
+templ failurePanel(account storage.AccountSummary, now time.Time) {
+	<div class="mt-4 rounded-lg border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm" role="note">
+		<p class="font-medium text-destructive">
+			Last authorization attempt failed
+			if account.FailedAt != nil {
+				<time class="font-normal text-muted-foreground" datetime={ account.FailedAt.UTC().Format(time.RFC3339) } title={ account.FailedAt.UTC().Format("02 Jan 2006 15:04 UTC") }>· { relativePast(*account.FailedAt, now) }</time>
+			}
+		</p>
+		<p class="mt-1 text-muted-foreground">{ failureHelp(account.Failure) }</p>
+	</div>
+}
+
+// unverifiedPanel stays until an authorization uses the new credentials. It
+// is a card section, so Reauthorize lines up with the other actions.
+templ unverifiedPanel(path, csrf string) {
+	<div class={ components.Section, components.Separated, components.ActionRow, "bg-warning/5" } role="note">
+		<p class="min-w-0 text-sm"><span class="font-medium">New credentials not verified yet.</span> <span class="text-muted-foreground">Reauthorize to check them with Olist.</span></p>
+		@authorizeButton(path, csrf, "default") { Reauthorize }
+	</div>
+}
+
+// renameForm is disabled until the name changes. The field and Rename share
+// one row at every width.
+templ renameForm(path, csrf, name string, form accountForm) {
+	{{
+		changed := "false"
+		if form.rejected() {
+			changed = "true"
+		}
+	}}
+	<form
+		id={ form.id + "-account" }
+		method="post"
+		action={ templ.SafeURL(path + "/rename") }
+		novalidate
+		data-validate
+		class={ components.Section, components.Separated, components.Field }
+		data-signals={ "{renamed: " + changed + "}" }
+		data-on:submit__prevent={ "@post(" + jsString(path+"/rename") + ", {contentType: 'form'})" }
+	>
+		@formToken(csrf)
+		@components.Label(form.fieldID("name"), "") { Account name }
+		<div class="flex gap-3 sm:gap-6">
+			@components.Input(form.input("name", "", components.InputArgs{Required: true, Autocomplete: "off", Attributes: templ.Attributes{
+				"data-missing":  admin.MissingName,
+				"data-on:input": "$renamed = el.value.trim() !== " + jsString(name),
+			}}))
+			@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: "sm:w-44", Attributes: templ.Attributes{"data-attr:disabled": "!$renamed"}}) { Rename }
+		</div>
+		@fieldNote(form, "name", "")
+	</form>
+}
+
+// addAccountPage is the only page without the switcher: the operator is not
+// on an account, and Cancel goes back to the one they came from.
+templ addAccountPage(base, csrf string, list []storage.AccountSummary, back string, form accountForm) {
+	@layout(page{base: base, title: "Add account", csrf: csrf, interactive: true}) {
+		<section aria-labelledby="add-account-title" class="rounded-xl border bg-card shadow-sm">
+			<div class={ components.Section }>
+				if len(list) == 0 {
+					<h1 id="add-account-title" class="text-xl font-semibold tracking-tight">Connect your first Olist company</h1>
+					<p class="mt-2 text-sm text-muted-foreground">Enter the client ID and secret of the app you created in the Olist developer area. You authorize the account in Olist next.</p>
+				} else {
+					<h1 id="add-account-title" class="text-xl font-semibold tracking-tight">Add account</h1>
+					<p class="mt-2 text-sm text-muted-foreground">You authorize the account in Olist next.</p>
+				}
+			</div>
+			@addAccountForm(base, csrf, form, back)
+		</section>
+	}
+}
+
+templ addAccountForm(base, csrf string, form accountForm, back string) {
+	<form
+		id={ form.id + "-account" }
+		method="post"
+		action={ templ.SafeURL(base + "/accounts") }
+		novalidate
+		data-validate
+		data-warn-unsaved
+		class={ components.Section, components.Separated, "grid gap-5" }
+		autocomplete="off"
+		data-on:submit__prevent={ "@post(" + jsString(base+"/accounts") + ", {contentType: 'form'})" }
+	>
+		@formToken(csrf)
+		if back != "" {
+			<input type="hidden" name="from" value={ back }/>
+		}
+		<div class="grid gap-5 sm:grid-cols-2 sm:gap-6">
+			@formField(form, "name", "Account name", "") {
+				@components.Input(form.input("name", "", components.InputArgs{Placeholder: "e.g. Riverside Store", Required: true, Attributes: templ.Attributes{"data-missing": admin.MissingName}}))
+			}
+			@formField(form, "slug", "Account ID (slug)", admin.SlugRule) {
+				@components.Input(form.input("slug", admin.SlugRule, components.InputArgs{Placeholder: "e.g. riverside_store", Required: true, Class: "font-mono", Attributes: templ.Attributes{
+					"maxlength":     "40",
+					"spellcheck":    "false",
+					"pattern":       accounts.SlugPattern,
+					"data-missing":  admin.SlugRule,
+					"data-mismatch": admin.SlugRule,
+				}}))
+			}
+		</div>
+		@credentialFields(form, clientSecretHint, true)
+		<div class="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+			if back != "" {
+				@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(base + "/accounts/" + back), Variant: "outline", Class: components.Action}) { Cancel }
+			}
+			@components.Button(components.ButtonArgs{Type: "submit", Class: components.Action, Attributes: templ.Attributes{"data-indicator:adding": true, "data-attr:disabled": "$adding"}}) { Add account }
+		</div>
+	</form>
+}
+
+const clientIDHint = "From the app you created in the Olist developer area."
+const clientSecretHint = "Shown with the client ID in the Olist developer area. It is stored encrypted."
+const storedSecretHint = "A secret is stored. Type a new one to replace it."
+
+// credentialFields are the client ID and secret, shared by Add account and
+// Edit credentials. The secret is never sent back; required is false when a
+// secret is stored and an empty field keeps it. Show appears once the field
+// has content.
+templ credentialFields(form accountForm, secretHint string, required bool) {
+	{{
+		reveal := "$" + form.id + "_reveal"
+		filled := "$" + form.id + "_filled"
+		secret := templ.Attributes{
+			"spellcheck":     "false",
+			"data-attr:type": reveal + " ? 'text' : 'password'",
+			"data-on:input":  filled + " = el.value !== ''",
+		}
+		if required {
+			secret["data-missing"] = admin.MissingSecret
+		}
+	}}
+	@formField(form, "client_id", "Client ID", clientIDHint) {
+		@components.Input(form.input("client_id", clientIDHint, components.InputArgs{Required: true, Class: "font-mono", Attributes: templ.Attributes{"spellcheck": "false", "data-missing": admin.MissingClientID}}))
+	}
+	@formField(form, "client_secret", "Client secret", secretHint) {
+		<div class="relative" data-signals={ "{" + form.id + "_reveal: false, " + form.id + "_filled: false}" }>
+			@components.Input(form.input("client_secret", secretHint, components.InputArgs{Type: "password", Autocomplete: "new-password", Required: required, Class: "pr-20 font-mono", Attributes: secret}))
+			<button
+				type="button"
+				class="absolute inset-y-0 right-0 hidden min-w-16 items-center justify-center rounded-r-md px-3 text-sm font-medium text-muted-foreground outline-none not-[.hidden]:inline-flex hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+				aria-controls={ form.fieldID("client_secret") }
+				aria-pressed="false"
+				data-class:hidden={ "!" + filled }
+				data-attr:aria-pressed={ reveal }
+				data-attr:aria-label={ reveal + " ? 'Hide client secret' : 'Show client secret'" }
+				data-text={ reveal + " ? 'Hide' : 'Show'" }
+				data-on:click={ reveal + " = !" + reveal }
+			>Show</button>
+		</div>
+	}
+}
+
+templ formField(form accountForm, name, label, hint string) {
+	<div class={ components.Field }>
+		@components.Label(form.fieldID(name), "") { { label } }
+		{ children... }
+		@fieldNote(form, name, hint)
+	</div>
+}
+
+// fieldNote is the line under a field. It is always in the page, hidden when
+// empty, so the browser check in assets/form.js can show an error in it with
+// the same classes.
+templ fieldNote(form accountForm, name, hint string) {
+	{{ text, problem := form.note(name, hint) }}
+	<p
+		id={ form.fieldID(name) + "-note" }
+		class={ templ.KV(components.Problem, problem), templ.KV(components.Hint, !problem) }
+		data-hint-class={ components.Hint }
+		data-problem-class={ components.Problem }
+		data-hint={ hint }
+		hidden?={ text == "" }
+	>{ text }</p>
+}
+
+templ authorizeButton(path, csrf, variant string) {
+	<form method="post" action={ templ.SafeURL(path + "/authorize") } class="contents">
+		@formToken(csrf)
+		@components.Button(components.ButtonArgs{Type: "submit", Variant: variant, Class: components.Action}) { { children... } }
+	</form>
+}
+
+templ credentialsDialog(path, csrf string, account storage.AccountSummary, form accountForm) {
+	@components.Dialog(formCredentials, formCredentials+"-title", formCredentials+"-text", form.rejected()) {
+		@components.DialogTitle(formCredentials + "-title") { Edit credentials of { account.Name } }
+		@components.DialogDescription(formCredentials + "-text") {
+			Enter the client ID and secret of the Olist app. Authorize the account in Olist next to check them.
+		}
+		@credentialsForm(path, csrf, form)
+	}
+}
+
+templ credentialsForm(path, csrf string, form accountForm) {
+	<form
+		id={ form.id + "-account" }
+		method="post"
+		action={ templ.SafeURL(path + "/credentials") }
+		novalidate
+		autocomplete="off"
+		class="mt-5"
+		data-validate
+		data-on:submit__prevent={ "@post(" + jsString(path+"/credentials") + ", {contentType: 'form'})" }
+	>
+		@formToken(csrf)
+		<div class="grid gap-5">
+			@credentialFields(form, storedSecretHint, false)
+		</div>
+		@components.DialogFooter() {
+			@components.Button(components.ButtonArgs{Variant: "outline", Attributes: templ.Attributes{"data-on:click": components.DialogClose(formCredentials)}}) { Cancel }
+			@components.Button(components.ButtonArgs{Type: "submit", Attributes: templ.Attributes{"data-indicator:saving": true, "data-attr:disabled": "$saving"}}) { Save credentials }
+		}
+	</form>
+}
+
+templ disableDialog(path, csrf string, account storage.AccountSummary) {
+	{{ id := "disable" }}
+	@components.Dialog(id, id+"-title", id+"-text", false) {
+		@components.DialogTitle(id + "-title") { Disable { account.Name }? }
+		@components.DialogDescription(id + "-text") {
+			API calls for { account.Name } stop until you enable the account again.
+			if account.HasTokens {
+				The tokens are kept.
+			}
+		}
+		@components.DialogFooter() {
+			@components.Button(components.ButtonArgs{Variant: "outline", Attributes: templ.Attributes{"data-on:click": components.DialogClose(id), "data-autofocus": true}}) { Cancel }
+			<form method="post" action={ templ.SafeURL(path + "/disable") }>
+				@formToken(csrf)
+				@components.Button(components.ButtonArgs{Type: "submit", Variant: "destructive", Class: "w-full"}) { Disable account }
+			</form>
+		}
+	}
+}
+
+templ deleteDialog(path, csrf string, account storage.AccountSummary) {
+	{{ id := "delete" }}
+	@components.Dialog(id, id+"-title", id+"-text", false) {
+		@components.DialogTitle(id + "-title") { Delete { account.Name }? }
+		@components.DialogDescription(id + "-text") {
+			This removes { account.Name } and its client credentials. You can add it again later.
+		}
+		@components.DialogFooter() {
+			@components.Button(components.ButtonArgs{Variant: "outline", Attributes: templ.Attributes{"data-on:click": components.DialogClose(id), "data-autofocus": true}}) { Cancel }
+			<form method="post" action={ templ.SafeURL(path + "/delete") }>
+				@formToken(csrf)
+				@components.Button(components.ButtonArgs{Type: "submit", Variant: "destructive", Class: "w-full"}) { Delete account }
+			</form>
+		}
+	}
+}
+
+templ statusBadge(status accounts.Status) {
+	@components.Badge(statusTone(status)) { { statusLabel(status) } }
+}
+
+templ tokenExpiry(expiry *time.Time, now time.Time) {
+	if expiry == nil {
+		not reported
+	} else {
+		<time datetime={ expiry.UTC().Format(time.RFC3339) } title={ expiry.UTC().Format("02 Jan 2006 15:04 UTC") } class={ templ.KV("text-destructive", !expiry.After(now)) }>{ relativeExpiry(*expiry, now) }</time>
+	}
+}
+
+templ callbackRedirect(base, target string) {
+	@layout(page{base: base, title: "Account authorization", refresh: target}) {
+		<p class="text-sm text-muted-foreground">Returning to <a class="underline underline-offset-4" href={ templ.SafeURL(target) }>the account</a>…</p>
+	}
+}
+
+templ authorizationProblem(base, message string) {
+	@layout(page{base: base, title: "Account authorization"}) {
+		<div class="grid min-h-[60vh] place-items-center">
+			@components.Card("w-full max-w-md", nil) {
+				@components.CardHeader("") {
+					@components.CardTitle("text-xl") { Authorization failed }
+					@components.CardDescription("") { <span role="alert">{ message }</span> }
+				}
+				@components.CardContent("") {
+					@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(base + "/"), Variant: "outline"}) { Back to accounts }
+				}
+			}
+		</div>
+	}
+}

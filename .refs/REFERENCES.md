@@ -12,6 +12,7 @@ Rules:
 | directory | project | url | commit | purpose |
 | --- | --- | --- | --- | --- |
 | `deeporg/` | DeepORG (formerly GraphJin), tag `v3.23.1` | https://github.com/dosco/deeporg.git | `a1d7da65c1410935747ae9fab2bdcd21fda62d45` | Upstream MCP/GraphQL engine. Source of truth for the configuration checks in `docs/spike.md`. Apache-2.0. |
+| `datastarui/` | DatastarUI | https://github.com/CoreyCole/datastarui | `feb9af0c58ade31f8fefc1443b7e7e15ad413242` | Source of the dashboard components, MIT. |
 
 ## Fetching
 

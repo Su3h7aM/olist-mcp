@@ -83,16 +83,18 @@ func TestOnlyAuthorizedAccountsRead(t *testing.T) {
 	ready()
 
 	// The user denies the consent of an account.
-	denied := url.Values{"state": {g.consentURL("empresa_02")}, "error": {"access_denied"}}
-	if res := g.send(request{url: g.callback + "/oauth/callback?" + denied.Encode()}); res.status != http.StatusBadRequest {
+	deniedState, deniedCookie := g.consentURL("empresa_02")
+	denied := url.Values{"state": {deniedState}, "error": {"access_denied"}}
+	if res := g.send(request{url: g.callback + "/oauth/callback?" + denied.Encode(), header: map[string]string{"Cookie": deniedCookie}}); res.status != http.StatusBadRequest {
 		t.Errorf("denied consent = %d", res.status)
 	}
 	e.assertError(g.get("empresa_02", "/pedidos"), http.StatusConflict, "account_not_authorized")
 
 	// A login to another company is refused.
 	g.authorize("empresa_03")
-	wrong := url.Values{"state": {g.consentURL("empresa_03")}, "code": {e.provider.consent("empresa_04")}}
-	if res := g.send(request{url: g.callback + "/oauth/callback?" + wrong.Encode()}); res.status == http.StatusOK {
+	wrongState, wrongCookie := g.consentURL("empresa_03")
+	wrong := url.Values{"state": {wrongState}, "code": {e.provider.consent("empresa_04")}}
+	if res := g.send(request{url: g.callback + "/oauth/callback?" + wrong.Encode(), header: map[string]string{"Cookie": wrongCookie}}); res.status == http.StatusOK {
 		t.Errorf("consent of another company = %d %s", res.status, res.body)
 	}
 

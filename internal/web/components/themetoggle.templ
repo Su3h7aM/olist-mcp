@@ -1,0 +1,73 @@
+package components
+
+// ThemeToggle extends DatastarUI components/themetoggle to three choices:
+// Light, Dark and System. assets/theme.js applies the choice. It does not use
+// Datastar, so the control also works on pages that do not load Datastar.
+// From sm up it is a segmented control; on a phone it is one 44 px button
+// that opens a menu and shows the icon of the current choice, so the header
+// keeps room and every target is 44 px.
+
+templ ThemeToggle() {
+	<div role="group" aria-label="Theme" class="inline-flex h-11 items-center gap-0.5 rounded-md border p-0.5 max-sm:hidden">
+		@themeChoices("inline-flex aspect-square h-full items-center justify-center rounded-[5px]")
+	</div>
+	<details class="relative sm:hidden" data-theme-menu>
+		<summary aria-label="Theme" title="Theme" class="inline-flex size-11 cursor-pointer list-none items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+			@themeIcons()
+		</summary>
+		<div role="group" aria-label="Theme" class="absolute right-0 z-30 mt-1 grid w-40 rounded-md border bg-card p-1 shadow-lg">
+			@themeChoices("flex h-11 w-full items-center gap-3 rounded-[5px] px-3 text-sm")
+		</div>
+	</details>
+}
+
+// themeIcons are the three icons of the phone theme button; CSS shows the
+// one of the current choice.
+templ themeIcons() {
+	<svg aria-hidden="true" data-theme-icon="light" class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+		@lightIcon()
+	</svg>
+	<svg aria-hidden="true" data-theme-icon="dark" class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+		@darkIcon()
+	</svg>
+	<svg aria-hidden="true" data-theme-icon="system" class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+		@systemIcon()
+	</svg>
+}
+
+templ lightIcon() {
+	<circle cx="12" cy="12" r="4"></circle>
+	<path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"></path>
+}
+
+templ darkIcon() {
+	<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+}
+
+templ systemIcon() {
+	<rect x="2" y="3" width="20" height="14" rx="2"></rect>
+	<path d="M8 21h8m-4-4v4"></path>
+}
+
+templ themeChoices(class string) {
+	@themeChoice("light", "Light", class) {
+		@lightIcon()
+	}
+	@themeChoice("dark", "Dark", class) {
+		@darkIcon()
+	}
+	@themeChoice("system", "System", class) {
+		@systemIcon()
+	}
+}
+
+// themeChoice shows the label next to the icon only in the phone menu; the
+// segmented control names it with aria-label and title.
+templ themeChoice(value, label, class string) {
+	<button type="button" data-theme-choice={ value } aria-pressed="false" aria-label={ label + " theme" } title={ label + " theme" } class={ cn(class, "text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-accent aria-pressed:text-foreground") }>
+		<svg aria-hidden="true" class="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+			{ children... }
+		</svg>
+		<span class="sm:hidden" aria-hidden="true">{ label }</span>
+	</button>
+}

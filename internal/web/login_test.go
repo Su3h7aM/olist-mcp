@@ -19,9 +19,14 @@ const examplePassword = "fake test passphrase"
 
 type loginStore struct {
 	admin.UserStore
+	admin.AccountStore
 	sessions map[string]time.Time
 	user     storage.DashboardUser
 	audit    []string
+}
+
+func (*loginStore) AccountSummaries(context.Context) ([]storage.AccountSummary, error) {
+	return nil, nil
 }
 
 func (store *loginStore) CreateUser(_ context.Context, _, hash string, _ storage.AuditEvent) error {
@@ -86,7 +91,7 @@ func sendForm(handler http.Handler, method, path string, form url.Values, cookie
 
 func TestDashboardSessionsAndCSRF(t *testing.T) {
 	store, users := testUsers(t)
-	handler := New("/operator", true, users)
+	handler := New(Options{Base: "/operator", Secure: true, Users: users, Accounts: admin.NewAccounts(store, nil)})
 	page := sendForm(handler, "GET", "/operator/login", nil)
 	loginCookie := page.Result().Cookies()[0]
 	if !loginCookie.Secure || !loginCookie.HttpOnly || loginCookie.SameSite != http.SameSiteStrictMode {
@@ -117,7 +122,7 @@ func TestDashboardSessionsAndCSRF(t *testing.T) {
 	if result := sendForm(handler, "POST", "/operator/logout", nil, current); result.Code != http.StatusForbidden {
 		t.Fatalf("logout without CSRF = %d", result.Code)
 	}
-	page = sendForm(handler, "GET", "/operator/", nil, current)
+	page = sendForm(handler, "GET", "/operator/add", nil, current)
 	csrf = tokenPattern.FindStringSubmatch(page.Body.String())[1]
 	form := url.Values{"csrf": {csrf}}
 	if result := sendForm(handler, "POST", "/operator/logout", form, current); result.Code != http.StatusSeeOther || result.Result().Cookies()[0].MaxAge >= 0 {
@@ -135,7 +140,7 @@ func TestDashboardSessionsAndCSRF(t *testing.T) {
 
 func TestLoginRateLimit(t *testing.T) {
 	_, users := testUsers(t)
-	handler := New("", false, users)
+	handler := New(Options{Users: users})
 	page := sendForm(handler, "GET", "/login", nil)
 	cookie := page.Result().Cookies()[0]
 	if cookie.Secure {
@@ -186,7 +191,7 @@ func TestLoginRateLimit(t *testing.T) {
 
 func TestCSRFNonSafeMethodsAndCrossOrigin(t *testing.T) {
 	_, users := testUsers(t)
-	handler := New("", false, users)
+	handler := New(Options{Users: users})
 
 	// Sign in to get a valid session.
 	page := sendForm(handler, "GET", "/login", nil)
@@ -236,5 +241,25 @@ func TestCSRFNonSafeMethodsAndCrossOrigin(t *testing.T) {
 	handler.ServeHTTP(rec2, req2)
 	if rec2.Code != http.StatusForbidden {
 		t.Fatalf("cross-site POST (Origin mismatch) = %d, want 403", rec2.Code)
+	}
+}
+
+func TestEmptyLoginAsksForFields(t *testing.T) {
+	store, users := testUsers(t)
+	handler := New(Options{Users: users})
+	page := sendForm(handler, "GET", "/login", nil)
+	cookie := page.Result().Cookies()[0]
+	mustContain(t, "login page", page.Body.String(), "novalidate")
+	for _, values := range []url.Values{{}, {"username": {"operator"}}, {"password": {examplePassword}}} {
+		values.Set("csrf", cookie.Value)
+		result := sendForm(handler, "POST", "/login", values, cookie)
+		body := result.Body.String()
+		if result.Code != http.StatusBadRequest || strings.Contains(body, "Incorrect") {
+			t.Fatalf("empty login %v = %d", values, result.Code)
+		}
+		mustContain(t, "empty login", body, "Enter your username and password.", `aria-invalid="true"`)
+	}
+	if len(store.audit) != 0 {
+		t.Fatalf("empty logins were audited: %v", store.audit)
 	}
 }

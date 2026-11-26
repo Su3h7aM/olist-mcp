@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -112,8 +111,19 @@ func New(c config.Config, d Dependencies) (*Gateway, error) {
 	if err != nil {
 		return nil, err
 	}
-	dashboard := web.New(strings.TrimSuffix(callbackURL.Path, "/oauth/callback"), callbackURL.Scheme == "https", admin.NewUsers(d.Store))
-	callback := server.NewWeb(observer, callbackURL.EscapedPath(), http.HandlerFunc(manager.Callback), dashboard)
+	consentURL, err := url.Parse(c.AuthorizationURL)
+	if err != nil {
+		return nil, errors.New("GATEWAY_AUTHORIZATION_URL is invalid")
+	}
+	dashboard := web.New(web.Options{
+		Base:          strings.TrimSuffix(callbackURL.Path, "/oauth/callback"),
+		ConsentOrigin: consentURL.Scheme + "://" + consentURL.Host,
+		Secure:        callbackURL.Scheme == "https",
+		StateTTL:      c.StateTTL,
+		Users:         admin.NewUsers(d.Store),
+		Accounts:      admin.NewAccounts(d.Store, manager),
+	})
+	callback := server.NewWeb(observer, callbackURL.EscapedPath(), dashboard, dashboard)
 
 	g := &Gateway{logger: d.Logger, manager: manager, accessLog: accessLog}
 	if g.api, err = server.Listen(d.Logger, "api", c.ListenAddr, api, c.Proxy.RequestTimeout+writeMargin); err != nil {

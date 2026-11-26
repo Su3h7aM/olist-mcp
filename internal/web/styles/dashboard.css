@@ -1,20 +1,4 @@
 @import "tailwindcss" source(none);
+@import "./theme.css";
 @source "../**/*.templ";
-
-@theme {
-    --color-ink: #142435;
-    --color-muted: #43596c;
-    --color-paper: #f2f5f7;
-    --color-line: #c9d5df;
-    --color-action: #174f83;
-    --color-danger: #992828;
-    --font-display: Georgia, serif;
-}
-
-@layer base {
-    :focus-visible { outline: 3px solid var(--color-action); outline-offset: 3px; }
-    input {
-        @apply min-h-11 w-full rounded border border-line bg-white px-3;
-    }
-    label { @apply block space-y-1; }
-}
+@source "../components/*.go";

@@ -4,17 +4,24 @@ import (
 	"bytes"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/a-h/templ"
 )
 
-const formLimit = 128 << 10
+const (
+	formLimit       = 128 << 10
+	defaultStateTTL = 10 * time.Minute
+)
 
 type dashboard struct {
-	base   string
-	secure bool
-	users  *admin.Users
+	base          string
+	consentOrigin string
+	secure        bool
+	stateTTL      time.Duration
+	users         *admin.Users
+	accounts      *admin.Accounts
 }
 
 type session struct {
@@ -23,20 +30,45 @@ type session struct {
 	csrf  string
 }
 
-func New(base string, secure bool, users *admin.Users) http.Handler {
-	d := dashboard{base: base, secure: secure, users: users}
+type Options struct {
+	Base          string
+	ConsentOrigin string
+	Secure        bool
+	StateTTL      time.Duration
+	Users         *admin.Users
+	Accounts      *admin.Accounts
+}
+
+func New(options Options) http.Handler {
+	stateTTL := options.StateTTL
+	if stateTTL <= 0 {
+		stateTTL = defaultStateTTL
+	}
+	d := dashboard{base: options.Base, consentOrigin: options.ConsentOrigin, secure: options.Secure, stateTTL: stateTTL, users: options.Users, accounts: options.Accounts}
 	mux := http.NewServeMux()
 	mux.Handle("GET /assets/", http.StripPrefix("/assets", assets()))
 	mux.HandleFunc("GET /login", d.loginPage)
 	mux.HandleFunc("POST /login", d.login)
 	mux.HandleFunc("POST /logout", d.authenticated(d.logout))
 	mux.HandleFunc("GET /{$}", d.authenticated(d.home))
+	mux.HandleFunc("GET /add", d.authenticated(d.addPage))
+	mux.HandleFunc("GET /accounts/{slug}", d.authenticated(d.accountPage))
+	mux.HandleFunc("POST /accounts", d.authenticated(d.addAccount))
+	mux.HandleFunc("POST /accounts/{slug}/rename", d.authenticated(d.renameAccount))
+	mux.HandleFunc("POST /accounts/{slug}/disable", d.authenticated(d.disableAccount))
+	mux.HandleFunc("POST /accounts/{slug}/enable", d.authenticated(d.enableAccount))
+	mux.HandleFunc("POST /accounts/{slug}/authorize", d.authenticated(d.authorizeAccount))
+	mux.HandleFunc("POST /accounts/{slug}/credentials", d.authenticated(d.editCredentials))
+	mux.HandleFunc("POST /accounts/{slug}/delete", d.authenticated(d.deleteAccount))
+	mux.HandleFunc("GET /oauth/callback", d.callback)
+	mux.HandleFunc("/", d.notFound)
 	protected := http.NewCrossOriginProtection().Handler(mux)
-	return http.StripPrefix(base, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return http.StripPrefix(d.base, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("CDN-Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+		w.Header().Set("Content-Security-Policy", pagePolicy)
 		protected.ServeHTTP(w, r)
 	}))
 }
@@ -47,8 +79,7 @@ func isSafeMethod(method string) bool {
 
 func (d dashboard) authenticated(next func(http.ResponseWriter, *http.Request, session)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		token := d.readCookie(r, "session")
-		actor, err := d.users.Authenticate(r.Context(), token)
+		current, err := d.authenticate(r)
 		if errors.Is(err, admin.ErrSession) {
 			http.Redirect(w, r, d.base+"/login", http.StatusSeeOther)
 			return
@@ -57,7 +88,6 @@ func (d dashboard) authenticated(next func(http.ResponseWriter, *http.Request, s
 			serverError(w)
 			return
 		}
-		current := session{actor: actor, token: token, csrf: admin.SessionCSRF(token)}
 		if !isSafeMethod(r.Method) && !validForm(w, r, current.csrf) {
 			return
 		}
@@ -65,8 +95,19 @@ func (d dashboard) authenticated(next func(http.ResponseWriter, *http.Request, s
 	}
 }
 
-func (d dashboard) home(w http.ResponseWriter, r *http.Request, current session) {
-	render(w, r, http.StatusOK, accountHome(d.base, current.csrf))
+func (d dashboard) authenticate(r *http.Request) (session, error) {
+	token := d.readCookie(r, "session")
+	actor, err := d.users.Authenticate(r.Context(), token)
+	if err != nil {
+		return session{}, err
+	}
+	return session{actor: actor, token: token, csrf: admin.SessionCSRF(token)}, nil
+}
+
+// session reports the signed-in operator of a page that does not require one.
+func (d dashboard) session(r *http.Request) (session, bool) {
+	current, err := d.authenticate(r)
+	return current, err == nil
 }
 
 func validForm(w http.ResponseWriter, r *http.Request, expected string) bool {
@@ -91,6 +132,15 @@ func render(w http.ResponseWriter, r *http.Request, status int, page templ.Compo
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	_, _ = body.WriteTo(w)
+}
+
+// notFound keeps the signed-in header when the request has a session.
+func (d dashboard) notFound(w http.ResponseWriter, r *http.Request) {
+	csrf := ""
+	if current, ok := d.session(r); ok {
+		csrf = current.csrf
+	}
+	render(w, r, http.StatusNotFound, notFound(d.base, csrf))
 }
 
 func serverError(w http.ResponseWriter) {

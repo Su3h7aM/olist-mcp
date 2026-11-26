@@ -1,0 +1,53 @@
+package components
+
+// Dialog follows DatastarUI components/dialog: a Datastar signal opens and
+// closes it, a click on the backdrop or Escape closes it. It hides with a
+// class, not with an inline style, because the CSP blocks inline styles.
+// assets/dialog.js keeps focus inside an open dialog, locks the page scroll
+// and gives focus back to the control that opened it.
+
+func DialogOpen(id string) string  { return "$" + signal(id) + ".open = true" }
+func DialogClose(id string) string { return "$" + signal(id) + ".open = false" }
+
+templ Dialog(id, labelledBy, describedBy string, open bool) {
+	{{
+		state := "$" + signal(id) + ".open"
+		initial := "false"
+		if open {
+			initial = "true"
+		}
+	}}
+	<div data-signals={ "{" + signal(id) + ": {open: " + initial + "}}" }>
+		<div
+			data-class:hidden={ "!" + state }
+			class={ "fixed inset-0 z-50 place-items-center bg-black/50 p-4 not-[.hidden]:grid", templ.KV("hidden", !open) }
+			data-on:click={ "evt.target === evt.currentTarget && (" + DialogClose(id) + ")" }
+			data-on:keydown__window={ "evt.key === 'Escape' && " + state + " && (" + DialogClose(id) + ")" }
+		>
+			<div
+				id={ id }
+				role="dialog"
+				aria-modal="true"
+				aria-labelledby={ labelledBy }
+				aria-describedby={ describedBy }
+				tabindex="-1"
+				data-dialog
+				class="max-h-full w-full max-w-md overflow-y-auto rounded-lg border bg-card p-6 text-foreground shadow-lg"
+			>
+				{ children... }
+			</div>
+		</div>
+	</div>
+}
+
+templ DialogTitle(id string) {
+	<h2 id={ id } data-slot="dialog-title" class="text-lg leading-none font-semibold">{ children... }</h2>
+}
+
+templ DialogDescription(id string) {
+	<p id={ id } data-slot="dialog-description" class="mt-2 text-sm text-muted-foreground">{ children... }</p>
+}
+
+templ DialogFooter() {
+	<div data-slot="dialog-footer" class="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">{ children... }</div>
+}

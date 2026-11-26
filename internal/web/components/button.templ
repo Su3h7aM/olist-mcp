@@ -1,7 +1,19 @@
 package components
 
-templ Button(buttonType, classes string, attributes templ.Attributes) {
-    <button type={ buttonType } class={ "min-h-11 rounded border px-3 font-medium disabled:opacity-50", classes } { attributes... }>
-        { children... }
-    </button>
+templ Button(args ButtonArgs) {
+	{{
+		kind := args.Type
+		if kind == "" {
+			kind = "button"
+		}
+	}}
+	<button type={ kind } class={ buttonClasses(args.Variant, args.Size, args.Class) } disabled?={ args.Disabled } { args.Attributes... }>
+		{ children... }
+	</button>
+}
+
+templ LinkButton(args LinkButtonArgs) {
+	<a href={ args.Href } class={ buttonClasses(args.Variant, args.Size, args.Class) } { args.Attributes... }>
+		{ children... }
+	</a>
 }

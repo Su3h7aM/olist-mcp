@@ -1,24 +1,87 @@
 package web
 
-templ layout(base, title string) {
-    <!doctype html>
-    <html lang="en">
-        <head>
-            <meta charset="utf-8"/>
-            <meta name="viewport" content="width=device-width, initial-scale=1"/>
-            <title>{ title } · Olist Gateway</title>
-            <link rel="stylesheet" href={ base + "/assets/dashboard.css" }/>
-        </head>
-        <body class="min-h-screen bg-paper text-ink">
-            <header class="bg-ink text-white">
-                <div class="mx-auto flex min-h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-8">
-                    <a class="font-display text-xl focus-visible:outline-white" href={ templ.URL(base + "/") }>Olist Gateway</a>
-                    <div id="navigation"></div>
-                </div>
-            </header>
-            <main class="mx-auto max-w-6xl px-4 py-8 sm:px-8">
-                { children... }
-            </main>
-        </body>
-    </html>
+import "github.com/Su3h7aM/olist-mcp/internal/web/components"
+
+// page holds what every page layout needs. csrf is set only for a signed-in
+// operator, and then the header shows Sign out. refresh, when set, sends the
+// browser to that URL from the same site (see callbackRedirect). interactive
+// loads Datastar and the dialog behavior, and gives the page the goto signal:
+// a Datastar form that succeeded sets it to the next URL, because a redirect
+// from an event stream needs an inline script, which the CSP blocks.
+type page struct {
+	base        string
+	title       string
+	csrf        string
+	refresh     string
+	interactive bool
+}
+
+templ layout(p page) {
+	<!DOCTYPE html>
+	<html lang="en">
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			if p.refresh != "" {
+				<meta http-equiv="refresh" content={ "0; url=" + p.refresh }/>
+			}
+			<title>{ p.title } · Olist Gateway</title>
+			<script src={ p.base + "/assets/theme.js" }></script>
+			<link rel="stylesheet" href={ p.base + "/assets/dashboard.css" }/>
+			<link rel="icon" type="image/svg+xml" href={ p.base + "/assets/favicon.svg" }/>
+			if p.interactive {
+				<script type="module" src={ p.base + "/assets/datastar.js" }></script>
+				<script src={ p.base + "/assets/dialog.js" } defer></script>
+				<script src={ p.base + "/assets/combobox.js" } defer></script>
+				<script src={ p.base + "/assets/form.js" } defer></script>
+			}
+		</head>
+		<body class="min-h-screen bg-background font-sans text-foreground">
+			<header class={ "border-b bg-card", components.Gutter }>
+				<div class={ components.Column, "flex h-16 items-center justify-between gap-3" }>
+					<a class="flex items-center gap-2 rounded-md text-sm font-semibold tracking-tight outline-none focus-visible:ring-2 focus-visible:ring-ring" href={ templ.SafeURL(p.base + "/") }>
+						<img src={ p.base + "/assets/favicon.svg" } alt="" class="size-6"/>
+						Olist Gateway
+					</a>
+					<div class="flex items-center gap-1 sm:gap-2">
+						@components.ThemeToggle()
+						if p.csrf != "" {
+							<form method="post" action={ templ.SafeURL(p.base + "/logout") }>
+								@formToken(p.csrf)
+								@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Size: "sm"}) { Sign out }
+							</form>
+						}
+					</div>
+				</div>
+			</header>
+			<main
+				class={ components.Gutter, "py-8" }
+				if p.interactive {
+					data-signals="{goto: ''}"
+					data-effect="$goto && window.location.assign($goto)"
+				}
+			>
+				<div class={ components.Column }>
+					{ children... }
+				</div>
+			</main>
+		</body>
+	</html>
+}
+
+templ formToken(csrf string) {
+	<input type="hidden" name="csrf" value={ csrf }/>
+}
+
+templ notFound(base, csrf string) {
+	@layout(page{base: base, title: "Page not found", csrf: csrf}) {
+		<div class="grid min-h-[60vh] place-items-center text-center">
+			<div class="space-y-3">
+				<p class="font-mono text-sm text-muted-foreground">404</p>
+				<h1 class="text-2xl font-semibold tracking-tight">Page not found</h1>
+				<p class="text-sm text-muted-foreground">This page does not exist.</p>
+				@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(base + "/"), Variant: "outline", Class: "mt-2"}) { Back to accounts }
+			</div>
+		</div>
+	}
 }
