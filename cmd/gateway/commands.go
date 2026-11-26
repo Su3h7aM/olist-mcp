@@ -32,6 +32,7 @@ type commandFunc func(commandEnv, []string) error
 var commands = map[string]commandFunc{
 	"serve":   serveCommand,
 	"account": accountCommand,
+	"user":    userCommand,
 }
 
 var accountCommands = map[string]commandFunc{
@@ -57,7 +58,7 @@ func command(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 		stdin:  stdin,
 		stdout: stdout,
 		stderr: stderr,
-	}, args, commands, "usage: gateway <account|serve>")
+	}, args, commands, "usage: gateway <serve|user|account>")
 }
 
 func accountCommand(env commandEnv, args []string) error {

@@ -1,0 +1,40 @@
+package web
+
+import "github.com/Su3h7aM/olist-mcp/internal/web/components"
+
+templ signIn(base, csrf, problem string) {
+    @layout(base, "Sign in") {
+        <section class="max-w-md rounded border border-line bg-white p-6">
+            <h1 class="mb-5 font-display text-3xl">Sign in</h1>
+            if problem != "" {
+                <p class="mb-4 text-danger" role="alert">{ problem }</p>
+            }
+            <form method="post" action={ templ.URL(base + "/login") } class="space-y-4">
+                @formToken(csrf)
+                <label>
+                    <span>Username</span>
+                    <input name="username" required maxlength="64" autocomplete="username"/>
+                </label>
+                <label>
+                    <span>Password</span>
+                    <input type="password" name="password" required autocomplete="current-password"/>
+                </label>
+                @components.Button("submit", "border-action bg-action text-white hover:bg-ink", nil) { Sign in }
+            </form>
+        </section>
+    }
+}
+
+templ formToken(csrf string) {
+    <input type="hidden" name="csrf" value={ csrf }/>
+}
+
+templ accountHome(base, csrf string) {
+    @layout(base, "Accounts") {
+        <form method="post" action={ templ.URL(base + "/logout") }>
+            @formToken(csrf)
+            @components.Button("submit", "border-line bg-white hover:bg-paper", nil) { Sign out }
+        </form>
+        <h1 class="mt-5 font-display text-3xl">Accounts</h1>
+    }
+}

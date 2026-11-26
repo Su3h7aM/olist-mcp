@@ -25,6 +25,8 @@ Use the `design` skill direction: clean, dense admin UI, not a template look. Ke
 
 ## Log
 
+- Pinned templ and Tailwind. Added an embedded stylesheet and a generation check that does not write to the workspace.
+
 ## Follow-ups
 
 ## Result

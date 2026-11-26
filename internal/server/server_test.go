@@ -356,6 +356,62 @@ func TestCallbackServesItsPathOnly(t *testing.T) {
 	}
 }
 
+func TestWebDashboardObservedAndPanicRedacted(t *testing.T) {
+	f := newFixture(t)
+	h := NewWeb(f.observer, "/oauth/callback",
+		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }),
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/boom" {
+				panic(errors.New(privateText))
+			}
+			w.WriteHeader(http.StatusOK)
+		}),
+	)
+
+	req := httptest.NewRequest(http.MethodPost, "/login?token="+privateText, strings.NewReader("password="+privateText))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusOK || w.Header().Get("X-Request-Id") == "" {
+		t.Fatalf("dashboard request = %d, reqID = %q", w.Code, w.Header().Get("X-Request-Id"))
+	}
+
+	boom := send(h, http.MethodGet, "/boom?secret="+privateText)
+	if boom.Code != http.StatusInternalServerError {
+		t.Fatalf("panicking dashboard = %d, want 500", boom.Code)
+	}
+	if strings.Contains(boom.Body.String(), privateText) {
+		t.Errorf("panic response leaked private text: %s", boom.Body)
+	}
+
+	requests := f.logs.lines(t, "request")
+	panics := f.logs.lines(t, "panic")
+	if len(requests) != 2 || len(panics) != 1 {
+		t.Fatalf("logs: requests=%d panics=%d", len(requests), len(panics))
+	}
+	if requests[0]["route"] != "dashboard" || requests[1]["route"] != "dashboard" || requests[1]["status"] != float64(500) {
+		t.Errorf("dashboard request logs = %v", requests)
+	}
+	if panics[0]["request_id"] != requests[1]["request_id"] {
+		t.Errorf("panic request_id mismatch: %v vs %v", panics[0], requests[1])
+	}
+	if strings.Contains(f.logs.String(), privateText) {
+		t.Errorf("dashboard logs leaked query, form or panic text: %s", f.logs)
+	}
+
+	scrape := httptest.NewRecorder()
+	f.metrics.ServeHTTP(scrape, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	for _, want := range []string{
+		`gateway_requests_total{route="dashboard",account="",credential="",status="200",code=""} 1`,
+		`gateway_requests_total{route="dashboard",account="",credential="",status="500",code="internal_error"} 1`,
+		`gateway_request_duration_seconds_count{route="dashboard"} 2`,
+	} {
+		if !strings.Contains(scrape.Body.String(), want+"\n") {
+			t.Errorf("metrics miss %s:\n%s", want, scrape.Body)
+		}
+	}
+}
+
 func TestPanicIsRecovered(t *testing.T) {
 	for name, value := range map[string]any{"error": errors.New(privateText), "text": privateText} {
 		t.Run(name, func(t *testing.T) {

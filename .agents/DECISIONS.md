@@ -324,7 +324,7 @@ A retry after an uncertain result is safe because its worst outcome (`invalid_gr
 - One application layer, `internal/admin`, holds the use cases (accounts, OAuth authorization, credentials and permissions, users, audit). The dashboard (`internal/web`) calls it; it holds no business rule of its own.
 - CLI: only `serve`, `user create` (first user), `user reset-password`, `--help` and `--version`. Accounts, OAuth authorization, credentials and permissions are managed in the dashboard only. The `account` and `migrate` commands are removed.
 
-**Consequences.** New dependencies: `datastar-go`, `templ`, `golang.org/x/crypto`, and the Tailwind CLI as a build tool. The web listener must not be published without the dashboard login.
+**Consequences.** New dependencies: `datastar-go`, `templ`, `golang.org/x/crypto`, `golang.org/x/term` (the CLI reads a password from a terminal without echo), and the Tailwind CLI as a build tool. The web listener must not be published without the dashboard login.
 
 ### D0046: Persistent access log per credential, with a dashboard page
 

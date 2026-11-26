@@ -25,6 +25,7 @@ const (
 const (
 	unmatchedRoute = "unmatched"
 	callbackRoute  = "oauth_callback"
+	dashboardRoute = "dashboard"
 )
 
 // API holds the parts of the internal listener.
@@ -93,7 +94,14 @@ func getOnly(next http.Handler) http.Handler {
 // NewCallback returns the handler of the callback listener. It serves the
 // callback path only.
 func NewCallback(observer *Observer, path string, callback http.Handler) http.Handler {
+	return NewWeb(observer, path, callback, nil)
+}
+
+func NewWeb(observer *Observer, path string, callback, dashboard http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle(path, observer.observe(route{name: callbackRoute}, nil, callback))
+	if dashboard != nil {
+		mux.Handle("/", observer.observe(route{name: dashboardRoute}, nil, dashboard))
+	}
 	return mux
 }
