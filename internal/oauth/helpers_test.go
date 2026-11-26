@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/rand"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -40,11 +39,7 @@ func testStore(t *testing.T) (*pgxpool.Pool, *storage.Store) {
 	if err := storage.Migrate(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(t.TempDir(), "keys")
-	if err := os.WriteFile(path, []byte(`{"active":"test","keys":{"test":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}}`), 0600); err != nil {
-		t.Fatal(err)
-	}
-	keys, err := keyring.Load(path)
+	keys, err := keyring.Parse("test:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
 	if err != nil {
 		t.Fatal(err)
 	}

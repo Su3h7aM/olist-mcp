@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -31,11 +30,7 @@ func TestPostgres(t *testing.T) {
 	if err = Migrate(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(t.TempDir(), "keys")
-	if err = os.WriteFile(path, []byte(`{"active":"one","keys":{"one":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}}`), 0600); err != nil {
-		t.Fatal(err)
-	}
-	keys, err := keyring.Load(path)
+	keys, err := keyring.Parse("one:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
 	if err != nil {
 		t.Fatal(err)
 	}

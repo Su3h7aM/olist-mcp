@@ -1,23 +1,26 @@
 package keyring
 
 import (
-	"os"
-	"path/filepath"
+	"strings"
 	"testing"
 )
 
+const (
+	newKey = "new:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+	oldKey = "old:AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+)
+
 func TestSealAndOpen(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "keys.json")
-	if err := os.WriteFile(path, []byte(`{"active":"new","keys":{"new":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=","old":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="}}`), 0600); err != nil {
-		t.Fatal(err)
-	}
-	k, err := Load(path)
+	k, err := Parse(newKey + "," + oldKey)
 	if err != nil {
 		t.Fatal(err)
 	}
 	a, err := k.Seal("account1", "client_secret", []byte("fictional"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if a.KeyID != "new" {
+		t.Fatal("the first key must seal new values")
 	}
 	b, err := k.Seal("account1", "client_secret", []byte("fictional"))
 	if err != nil {
@@ -38,12 +41,7 @@ func TestSealAndOpen(t *testing.T) {
 }
 
 func TestOldAndUnknownKeys(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "keys.json")
-	oldFile := `{"active":"old","keys":{"old":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="}}`
-	if err := os.WriteFile(path, []byte(oldFile), 0600); err != nil {
-		t.Fatal(err)
-	}
-	old, err := Load(path)
+	old, err := Parse(oldKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,11 +49,7 @@ func TestOldAndUnknownKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	newFile := `{"active":"new","keys":{"new":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=","old":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="}}`
-	if err := os.WriteFile(path, []byte(newFile), 0600); err != nil {
-		t.Fatal(err)
-	}
-	keys, err := Load(path)
+	keys, err := Parse(newKey + "," + oldKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,5 +60,50 @@ func TestOldAndUnknownKeys(t *testing.T) {
 	sealed.KeyID = "unknown"
 	if _, err := keys.Open("account", "field", sealed); err == nil {
 		t.Fatal("unknown key accepted")
+	}
+}
+
+func TestParseRejectsInvalidLists(t *testing.T) {
+	const invalidKey = "fake-secret-material!"
+	_, encoded, _ := strings.Cut(newKey, ":")
+	for _, test := range []struct {
+		name string
+		list string
+	}{
+		{"empty", ""},
+		{"missing separator", encoded},
+		{"missing ID", ":" + encoded},
+		{"blank ID", " :" + encoded},
+		{"missing key", "new:"},
+		{"invalid base64", "new:" + invalidKey},
+		{"short key", "new:YQ=="},
+		{"duplicate ID", newKey + "," + newKey},
+		{"empty entry", newKey + ","},
+		{"legacy JSON", `{"active":"new","keys":{"new":"` + encoded + `"}}`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			keys, err := Parse(test.list)
+			if err == nil || keys != nil {
+				t.Fatal("invalid key list accepted")
+			}
+			if strings.Contains(err.Error(), invalidKey) || strings.Contains(err.Error(), encoded) {
+				t.Fatal("error contains key material")
+			}
+		})
+	}
+}
+
+func TestParseTrimsSpaces(t *testing.T) {
+	_, encoded, _ := strings.Cut(newKey, ":")
+	k, err := Parse(" new : " + encoded + " ,\n" + oldKey + "\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := k.Seal("account", "field", []byte("value"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sealed.KeyID != "new" {
+		t.Fatalf("active key = %q", sealed.KeyID)
 	}
 }

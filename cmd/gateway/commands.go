@@ -16,7 +16,6 @@ import (
 
 	"github.com/Su3h7aM/olist-mcp/internal/config"
 	"github.com/Su3h7aM/olist-mcp/internal/gateway"
-	"github.com/Su3h7aM/olist-mcp/internal/keyring"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
@@ -72,10 +71,13 @@ func flags(env commandEnv, name string) *flag.FlagSet {
 	return fs
 }
 
-func withStore(env commandEnv, needsKeys bool, run func(*pgxpool.Pool, *storage.Store) error) error {
+func withStore(env commandEnv, needsKeys bool, run func(config.Config, *pgxpool.Pool, *storage.Store) error) error {
 	cfg, err := config.Load()
 	if err != nil {
 		return err
+	}
+	if needsKeys && cfg.EncryptionKeys == nil {
+		return errors.New("GATEWAY_ENCRYPTION_KEYS or GATEWAY_ENCRYPTION_KEYS_FILE is required")
 	}
 	poolConfig, err := pgxpool.ParseConfig(cfg.DatabaseURL)
 	if err != nil {
@@ -87,17 +89,7 @@ func withStore(env commandEnv, needsKeys bool, run func(*pgxpool.Pool, *storage.
 		return errors.New("invalid database configuration")
 	}
 	defer pool.Close()
-	var keys *keyring.Keyring
-	if needsKeys {
-		if cfg.KeyFile == "" {
-			return errors.New("GATEWAY_KEY_FILE is required")
-		}
-		keys, err = keyring.Load(cfg.KeyFile)
-		if err != nil {
-			return err
-		}
-	}
-	return run(pool, storage.New(pool, keys))
+	return run(cfg, pool, storage.New(pool, cfg.EncryptionKeys))
 }
 
 func migrateCommand(env commandEnv, args []string) error {
@@ -108,7 +100,9 @@ func migrateCommand(env commandEnv, args []string) error {
 	if fs.NArg() != 0 {
 		return errors.New("migrate takes no arguments")
 	}
-	return withStore(env, false, func(pool *pgxpool.Pool, _ *storage.Store) error { return storage.Migrate(env.ctx, pool) })
+	return withStore(env, false, func(_ config.Config, pool *pgxpool.Pool, _ *storage.Store) error {
+		return storage.Migrate(env.ctx, pool)
+	})
 }
 
 func addCommand(env commandEnv, args []string) error {
@@ -143,7 +137,7 @@ func addCommand(env commandEnv, args []string) error {
 	if len(secret) == 0 {
 		return errors.New("client secret is empty")
 	}
-	return withStore(env, true, func(_ *pgxpool.Pool, store *storage.Store) error {
+	return withStore(env, true, func(_ config.Config, _ *pgxpool.Pool, store *storage.Store) error {
 		a, err := store.Add(env.ctx, *slug, *name, *clientID, secret)
 		if err != nil {
 			return err
@@ -161,7 +155,7 @@ func listCommand(env commandEnv, args []string) error {
 	if fs.NArg() != 0 {
 		return errors.New("account list takes no arguments")
 	}
-	return withStore(env, false, func(_ *pgxpool.Pool, store *storage.Store) error {
+	return withStore(env, false, func(_ config.Config, _ *pgxpool.Pool, store *storage.Store) error {
 		list, err := store.List(env.ctx)
 		if err != nil {
 			return err
@@ -183,7 +177,9 @@ func disableCommand(env commandEnv, args []string) error {
 	if fs.NArg() != 1 {
 		return errors.New("account disable requires a slug")
 	}
-	return withStore(env, false, func(_ *pgxpool.Pool, store *storage.Store) error { return store.Disable(env.ctx, fs.Arg(0)) })
+	return withStore(env, false, func(_ config.Config, _ *pgxpool.Pool, store *storage.Store) error {
+		return store.Disable(env.ctx, fs.Arg(0))
+	})
 }
 
 func authorizeCommand(env commandEnv, args []string) error {
@@ -194,11 +190,7 @@ func authorizeCommand(env commandEnv, args []string) error {
 	if fs.NArg() != 1 {
 		return errors.New("account authorize requires a slug")
 	}
-	c, err := config.Load()
-	if err != nil {
-		return err
-	}
-	return withStore(env, true, func(_ *pgxpool.Pool, store *storage.Store) error {
+	return withStore(env, true, func(c config.Config, _ *pgxpool.Pool, store *storage.Store) error {
 		u, err := gateway.NewManager(store, c, nil, nil).Authorize(env.ctx, fs.Arg(0))
 		if err != nil {
 			return err
@@ -216,13 +208,9 @@ func serveCommand(env commandEnv, args []string) error {
 	if fs.NArg() != 0 {
 		return errors.New("serve takes no arguments")
 	}
-	c, err := config.Load()
-	if err != nil {
-		return err
-	}
 	logger := telemetry.NewLogger(env.stderr, slog.LevelInfo)
 	slog.SetDefault(logger)
-	return withStore(env, true, func(pool *pgxpool.Pool, store *storage.Store) error {
+	return withStore(env, true, func(c config.Config, pool *pgxpool.Pool, store *storage.Store) error {
 		g, err := gateway.New(c, gateway.Dependencies{Pool: pool, Store: store, Logger: logger})
 		if err != nil {
 			return err

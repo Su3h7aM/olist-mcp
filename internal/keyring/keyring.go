@@ -1,8 +1,9 @@
 // Package keyring encrypts secrets with AES-256-GCM.
 //
-// The JSON key file has an "active" key ID and a "keys" object mapping IDs
-// to base64-encoded 32-byte keys. To rotate, add a new key, set it active,
-// restart all instances, and re-encrypt stored values before removing old keys.
+// GATEWAY_ENCRYPTION_KEYS contains a comma-separated list of id:base64key
+// pairs. Each key has 32 bytes before encoding. The first key seals new
+// values. All keys can open values. To rotate, put the new key first and
+// restart all instances. Re-encrypt stored values before removing old keys.
 package keyring
 
 import (
@@ -10,11 +11,10 @@ import (
 	"crypto/cipher"
 	"crypto/rand"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"os"
+	"strings"
 )
 
 // Keyring holds active and old encryption keys.
@@ -33,40 +33,35 @@ type Sealed struct {
 	Ciphertext []byte
 }
 
-// Load reads a keyring from a JSON file.
-func Load(path string) (*Keyring, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("read key file: %w", err)
-	}
-	var file struct {
-		Active string            `json:"active"`
-		Keys   map[string]string `json:"keys"`
-	}
-	if json.Unmarshal(data, &file) != nil {
-		return nil, errors.New("invalid key file JSON")
-	}
-	k := &Keyring{
-		active: file.Active,
-		keys:   make(map[string]cipher.AEAD),
-	}
-	for id, encoded := range file.Keys {
+// Parse reads an ordered list of id:base64key pairs. Errors omit the input.
+func Parse(list string) (*Keyring, error) {
+	k := &Keyring{keys: make(map[string]cipher.AEAD)}
+	for entry := range strings.SplitSeq(list, ",") {
+		// Trim so that "k2:...,\nk1:..." and a key file with a final newline work.
+		id, encoded, found := strings.Cut(strings.TrimSpace(entry), ":")
+		id, encoded = strings.TrimSpace(id), strings.TrimSpace(encoded)
+		if !found || id == "" {
+			return nil, errors.New("each encryption key requires an ID and a base64 value")
+		}
+		if _, exists := k.keys[id]; exists {
+			return nil, errors.New("duplicate encryption key ID")
+		}
 		raw, err := base64.StdEncoding.DecodeString(encoded)
-		if err != nil || len(raw) != 32 || id == "" {
-			return nil, errors.New("invalid key in key file")
+		if err != nil || len(raw) != 32 {
+			return nil, errors.New("each encryption key must encode 32 bytes in base64")
 		}
 		block, err := aes.NewCipher(raw)
 		if err != nil {
-			return nil, errors.New("invalid key in key file")
+			return nil, errors.New("cannot create AES cipher")
 		}
 		aead, err := cipher.NewGCM(block)
 		if err != nil {
 			return nil, errors.New("cannot create cipher")
 		}
 		k.keys[id] = aead
-	}
-	if _, ok := k.keys[k.active]; !ok || k.active == "" {
-		return nil, errors.New("active key is missing")
+		if k.active == "" {
+			k.active = id
+		}
 	}
 	return k, nil
 }

@@ -59,13 +59,13 @@ func TestAccountCommandsPostgres(t *testing.T) {
 	dsnFile := filepath.Join(dir, "dsn")
 	keysFile := filepath.Join(dir, "keys")
 	secretFile := filepath.Join(dir, "secret")
-	for path, data := range map[string]string{dsnFile: dsn, keysFile: `{"active":"one","keys":{"one":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}}`, secretFile: "fictional secret"} {
+	for path, data := range map[string]string{dsnFile: dsn, keysFile: "one:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", secretFile: "fictional secret"} {
 		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	t.Setenv("GATEWAY_DATABASE_URL_FILE", dsnFile)
-	t.Setenv("GATEWAY_KEY_FILE", keysFile)
+	t.Setenv("GATEWAY_ENCRYPTION_KEYS_FILE", keysFile)
 	runCommand := func(args ...string) string {
 		t.Helper()
 		var out, errout bytes.Buffer
@@ -86,7 +86,9 @@ func TestAccountCommandsPostgres(t *testing.T) {
 		_, _ = pool.Exec(context.Background(), "DELETE FROM accounts WHERE slug=$1", slug)
 	})
 	runCommand("account", "add", "--slug", slug, "--name", "Fictional", "--client-id", "fake", "--secret-file", secretFile)
-	t.Setenv("GATEWAY_KEY_FILE", "")
+	if err := os.Unsetenv("GATEWAY_ENCRYPTION_KEYS_FILE"); err != nil {
+		t.Fatal(err)
+	}
 	if out := runCommand("account", "list"); !strings.Contains(out, slug) {
 		t.Fatal("account missing")
 	}

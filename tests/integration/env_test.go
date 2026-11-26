@@ -12,7 +12,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"io"
 	"log"
 	"log/slog"
@@ -20,6 +19,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -29,8 +29,8 @@ import (
 
 	"github.com/Su3h7aM/olist-mcp/internal/config"
 	"github.com/Su3h7aM/olist-mcp/internal/gateway"
-	"github.com/Su3h7aM/olist-mcp/internal/keyring"
 	"github.com/Su3h7aM/olist-mcp/internal/oauth"
+	"github.com/Su3h7aM/olist-mcp/internal/ratelimit"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
@@ -92,7 +92,6 @@ type env struct {
 	// pool and store are for the test itself, not for the gateway.
 	pool  *pgxpool.Pool
 	store *storage.Store
-	keys  *keyring.Keyring
 	ids   map[string]string // account ID by company
 	// states are the authorization states, which a log must not hold.
 	states []string
@@ -109,11 +108,7 @@ func newEnv(t *testing.T, settings map[string]string) *env {
 	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
 	e := &env{t: t, logs: &logBuffer{}, ids: map[string]string{}}
-	e.database = createDatabase(t, ctx, dsn)
-	e.pool = e.openPool()
-	if err := storage.Migrate(ctx, e.pool); err != nil {
-		t.Fatal(err)
-	}
+	databaseURL := createDatabase(t, ctx, dsn)
 	e.provider = newFakeProvider(t)
 	e.olist = newFakeOlist(t, e.provider)
 
@@ -129,19 +124,19 @@ func newEnv(t *testing.T, settings map[string]string) *env {
 	rand.Read(key)
 	encodedKey := base64.StdEncoding.EncodeToString(key)
 	values := map[string]string{
-		"GATEWAY_DATABASE_URL_FILE":     file("database", dsn),
-		"GATEWAY_KEY_FILE":              file("keys", fmt.Sprintf(`{"active":"test","keys":{"test":%q}}`, encodedKey)),
+		"GATEWAY_DATABASE_URL":          databaseURL,
+		"GATEWAY_ENCRYPTION_KEYS_FILE":  file("keys", "test:"+encodedKey+"\n"),
 		"GATEWAY_SERVICE_TOKEN_FILE":    file("service", serviceToken+"\n"),
 		"GATEWAY_METRICS_TOKEN_FILE":    file("metrics", metricsToken+"\n"),
 		"GATEWAY_LISTEN_ADDR":           "127.0.0.1:0",
 		"GATEWAY_CALLBACK_LISTEN_ADDR":  "127.0.0.1:0",
-		"GATEWAY_REDIRECT_URL":          "http://127.0.0.1/oauth/callback",
+		"GATEWAY_PUBLIC_URL":            "http://127.0.0.1",
 		"GATEWAY_API_URL":               e.olist.url,
 		"GATEWAY_AUTHORIZATION_URL":     e.provider.url + "/auth",
 		"GATEWAY_TOKEN_URL":             e.provider.url + "/token",
 		"GATEWAY_BUDGET_PER_MINUTE":     "60000",
-		"GATEWAY_BUDGET_BURST":          "1000",
-		"GATEWAY_BUDGET_MAX_CONCURRENT": "8",
+		"GATEWAY_BUDGET_BURST":          strconv.Itoa(ratelimit.OlistShortLimit),
+		"GATEWAY_BUDGET_MAX_CONCURRENT": strconv.Itoa(ratelimit.OlistShortLimit),
 		"GATEWAY_BUDGET_RESERVE":        "0",
 		"GATEWAY_RETRY_ATTEMPTS":        "3",
 		"GATEWAY_RETRY_BASE_DELAY":      "1ms",
@@ -156,19 +151,28 @@ func newEnv(t *testing.T, settings map[string]string) *env {
 	for _, entry := range os.Environ() {
 		if name, _, _ := strings.Cut(entry, "="); strings.HasPrefix(name, "GATEWAY_") && name != "GATEWAY_TEST_DSN" {
 			t.Setenv(name, "")
+			if err := os.Unsetenv(name); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	for name, value := range values {
-		t.Setenv(name, value)
+		if value != "" {
+			t.Setenv(name, value)
+		}
 	}
 	var err error
 	if e.config, err = config.Load(); err != nil {
 		t.Fatal(err)
 	}
-	if e.keys, err = keyring.Load(e.config.KeyFile); err != nil {
+	if e.database, err = pgxpool.ParseConfig(e.config.DatabaseURL); err != nil {
+		t.Fatal("invalid test database URL")
+	}
+	e.pool = e.openPool()
+	if err := storage.Migrate(ctx, e.pool); err != nil {
 		t.Fatal(err)
 	}
-	e.store = storage.New(e.pool, e.keys)
+	e.store = storage.New(e.pool, e.config.EncryptionKeys)
 	for _, company := range companies {
 		a, err := e.store.Add(ctx, company, "Fictional "+company, clientID(company), []byte(clientSecret(company)))
 		if err != nil {
@@ -184,8 +188,8 @@ func newEnv(t *testing.T, settings map[string]string) *env {
 }
 
 // createDatabase creates an empty database for one test and returns the
-// settings to connect to it.
-func createDatabase(t *testing.T, ctx context.Context, dsn string) *pgxpool.Config {
+// URL to connect to it.
+func createDatabase(t *testing.T, ctx context.Context, dsn string) string {
 	t.Helper()
 	admin, err := pgxpool.New(ctx, dsn)
 	if err != nil {
@@ -203,12 +207,12 @@ func createDatabase(t *testing.T, ctx context.Context, dsn string) *pgxpool.Conf
 			t.Error(err)
 		}
 	})
-	cfg, err := pgxpool.ParseConfig(dsn)
+	databaseURL, err := url.Parse(dsn)
 	if err != nil {
 		t.Fatal("GATEWAY_TEST_DSN is not valid")
 	}
-	cfg.ConnConfig.Database = name
-	return cfg
+	databaseURL.Path = "/" + name
+	return databaseURL.String()
 }
 
 func (e *env) openPool() *pgxpool.Pool {
@@ -271,7 +275,7 @@ type instance struct {
 func (e *env) start() *instance {
 	e.t.Helper()
 	pool := e.openPool()
-	store := storage.New(pool, e.keys)
+	store := storage.New(pool, e.config.EncryptionKeys)
 	g, err := gateway.New(e.config, gateway.Dependencies{Pool: pool, Store: store, Logger: e.logger()})
 	if err != nil {
 		e.t.Fatal(err)

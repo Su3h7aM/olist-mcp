@@ -1,6 +1,6 @@
 # 0016: Configuration only from environment variables
 
-- status: open
+- status: in-progress
 - agent: sol
 - branch: issue/0016-env-config
 - depends-on: -
@@ -23,6 +23,8 @@ Apply D0043. Remove every configuration file. The Gateway reads only `GATEWAY_*`
 The `account` CLI commands stay until the dashboard replaces them (issue 0019). Keep `internal/config` as the only place that reads the environment.
 
 ## Log
+
+- Replaced the legacy settings and updated all keyring callers. PostgreSQL integration tests on `dev` stopped during setup because their budget settings exceeded the short limit from D0040. The new setup uses the shared limit.
 
 ## Follow-ups
 

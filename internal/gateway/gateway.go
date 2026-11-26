@@ -52,22 +52,22 @@ func New(c config.Config, d Dependencies) (*Gateway, error) {
 	if d.Pool == nil || d.Store == nil || d.Logger == nil {
 		return nil, errors.New("gateway: Pool, Store and Logger are required")
 	}
-	if c.ServiceTokenFile == "" {
-		return nil, errors.New("GATEWAY_SERVICE_TOKEN_FILE is required")
+	if c.ServiceToken == "" {
+		return nil, errors.New("GATEWAY_SERVICE_TOKEN or GATEWAY_SERVICE_TOKEN_FILE is required")
 	}
-	service, err := bearer("GATEWAY_SERVICE_TOKEN_FILE", c.ServiceTokenFile)
+	service, err := server.NewBearer(c.ServiceToken)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("GATEWAY_SERVICE_TOKEN: %w", err)
 	}
 	var scrape *server.Bearer
-	if c.MetricsTokenFile != "" {
-		if scrape, err = bearer("GATEWAY_METRICS_TOKEN_FILE", c.MetricsTokenFile); err != nil {
-			return nil, err
+	if c.MetricsToken != "" {
+		if scrape, err = server.NewBearer(c.MetricsToken); err != nil {
+			return nil, fmt.Errorf("GATEWAY_METRICS_TOKEN: %w", err)
 		}
 	}
-	callbackURL, err := url.Parse(c.RedirectURL)
+	callbackURL, err := url.Parse(c.RedirectURL())
 	if err != nil {
-		return nil, errors.New("GATEWAY_REDIRECT_URL is not a URL")
+		return nil, errors.New("GATEWAY_PUBLIC_URL cannot form a callback URL")
 	}
 
 	client, err := olist.New(olist.Config{BaseURL: c.APIURL, Timeout: c.Proxy.UpstreamTimeout, MaxResponseBytes: c.Proxy.MaxResponseBytes})
@@ -109,7 +109,7 @@ func New(c config.Config, d Dependencies) (*Gateway, error) {
 	if err != nil {
 		return nil, err
 	}
-	callback := server.NewCallback(observer, callbackURL.Path, http.HandlerFunc(manager.Callback))
+	callback := server.NewCallback(observer, callbackURL.EscapedPath(), http.HandlerFunc(manager.Callback))
 
 	g := &Gateway{logger: d.Logger, manager: manager}
 	if g.api, err = server.Listen(d.Logger, "api", c.ListenAddr, api, c.Proxy.RequestTimeout+writeMargin); err != nil {
@@ -119,19 +119,6 @@ func New(c config.Config, d Dependencies) (*Gateway, error) {
 		return nil, errors.Join(err, g.api.Close())
 	}
 	return g, nil
-}
-
-// bearer reads the credential of callers from the file of a variable.
-func bearer(variable, path string) (*server.Bearer, error) {
-	token, err := config.ReadSecretFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", variable, err)
-	}
-	b, err := server.NewBearer(token)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", variable, err)
-	}
-	return b, nil
 }
 
 // APIAddr returns the address of the internal listener.
@@ -164,7 +151,7 @@ func NewManager(store *storage.Store, c config.Config, logger *slog.Logger, hook
 		AuthorizationURL: c.AuthorizationURL,
 		TokenURL:         c.TokenURL,
 		APIURL:           c.APIURL,
-		RedirectURL:      c.RedirectURL,
+		RedirectURL:      c.RedirectURL(),
 		StateTTL:         c.StateTTL,
 		PKCE:             c.PKCE,
 		Refresh:          c.Refresh,
