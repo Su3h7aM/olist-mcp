@@ -1,0 +1,144 @@
+// Package catalog describes the operations in the Olist API contract.
+package catalog
+
+import (
+	"strconv"
+	"strings"
+)
+
+//go:generate go run ./cataloggen -spec $OLIST_SPEC -out catalog_gen.go
+
+// Parameter describes one query or path parameter. Type is the item type for an array.
+type Parameter struct {
+	Name, Type, Description string
+	Enum                    []string
+	Array                   bool
+}
+
+// Operation describes one API operation.
+type Operation struct {
+	ID, Method, Path, Tag, Summary string
+	JSON                           bool
+	Query, PathParams              []Parameter
+}
+
+// Operations returns an independent copy of the catalog.
+func Operations() []Operation {
+	result := make([]Operation, len(operations))
+	for i, op := range operations {
+		result[i] = clone(op)
+	}
+	return result
+}
+
+func clone(op Operation) Operation {
+	copyParams := func(in []Parameter) []Parameter {
+		out := make([]Parameter, len(in))
+		copy(out, in)
+		for i := range out {
+			out[i].Enum = append([]string(nil), out[i].Enum...)
+		}
+		return out
+	}
+	op.Query = copyParams(op.Query)
+	op.PathParams = copyParams(op.PathParams)
+	return op
+}
+
+// QueryParameter finds a query parameter by name.
+func (o Operation) QueryParameter(name string) (Parameter, bool) {
+	for _, p := range o.Query {
+		if p.Name == name {
+			p.Enum = append([]string(nil), p.Enum...)
+			return p, true
+		}
+	}
+	return Parameter{}, false
+}
+
+// Valid reports whether one value has the parameter type and enum. For arrays,
+// call Valid once for each item.
+func (p Parameter) Valid(value string) bool {
+	switch p.Type {
+	case "string":
+	case "integer":
+		if _, err := strconv.ParseInt(value, 10, 64); err != nil {
+			return false
+		}
+	case "number":
+		if _, err := strconv.ParseFloat(value, 64); err != nil || value == "NaN" || strings.Contains(value, "Inf") {
+			return false
+		}
+	case "boolean":
+		if value != "true" && value != "false" {
+			return false
+		}
+	default:
+		return false
+	}
+	if len(p.Enum) == 0 {
+		return true
+	}
+	for _, v := range p.Enum {
+		if value == v {
+			return true
+		}
+	}
+	return false
+}
+
+// Find matches a method and escaped path against the catalog. Path parameters
+// accept only 1 to 20 digits, including when the contract omits their type.
+func Find(method, path string) (Operation, bool) {
+	if !strings.HasPrefix(path, "/") {
+		return Operation{}, false
+	}
+	parts := strings.Split(path, "/")
+	for i, tmpl := range templates {
+		if operations[i].Method == method && tmpl.match(parts) {
+			return clone(operations[i]), true
+		}
+	}
+	return Operation{}, false
+}
+
+// template is a path template split once at start. The segment "{}" marks a
+// path parameter; literal segments never contain braces.
+type template []string
+
+const paramSegment = "{}"
+
+// templates holds the split path of operations[i] at index i.
+var templates = func() []template {
+	result := make([]template, len(operations))
+	for i, op := range operations {
+		segments := strings.Split(op.Path, "/")
+		for j, s := range segments {
+			if strings.HasPrefix(s, "{") && strings.HasSuffix(s, "}") {
+				segments[j] = paramSegment
+			}
+		}
+		result[i] = segments
+	}
+	return result
+}()
+
+func (t template) match(parts []string) bool {
+	if len(t) != len(parts) {
+		return false
+	}
+	for i, segment := range t {
+		if segment == paramSegment {
+			if !digits(parts[i]) {
+				return false
+			}
+		} else if segment != parts[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func digits(s string) bool {
+	return len(s) > 0 && len(s) <= 20 && !strings.ContainsFunc(s, func(r rune) bool { return r < '0' || r > '9' })
+}

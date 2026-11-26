@@ -1,6 +1,6 @@
 # 0017: Operation catalog generated from the OpenAPI document
 
-- status: open
+- status: in-progress
 - agent: terra
 - branch: issue/0017-catalog
 - depends-on: -
@@ -22,6 +22,8 @@ Apply D0044. Replace `routes.txt` and `routegen` with a catalog of all operation
 The local copy of the spec is `.agents/scratch/0004/tiny-swagger.json` (check its SHA-256 against `docs/olist-api.md`). Write operations (POST, PUT, DELETE) are in the catalog too, marked by method; they are never forwarded (G4). No new modules.
 
 ## Log
+
+- Verified the canonical spec SHA-256 and the proxy test baseline.
 
 ## Follow-ups
 
