@@ -1,7 +1,7 @@
 # 0018: Credentials, permissions, fixed filters and access log
 
-- status: open
-- agent: -
+- status: in-progress
+- agent: neon
 - branch: issue/0018-credentials
 - depends-on: 0016, 0017
 - touches: internal/admin (new: credentials use cases), internal/storage (migration and repositories), internal/server (auth middleware, forwarding headers), internal/proxy (authorization hook), internal/ratelimit (per-credential rate), internal/telemetry, internal/gateway, tests/integration
@@ -24,6 +24,9 @@ Apply D0041, D0042 and D0046 on the api listener. Replace the single service tok
 Until the dashboard pages exist (0020), tests create credentials through `internal/admin` directly. A temporary CLI for credentials is not wanted (D0045).
 
 ## Log
+
+- 2026-11-26: Started issue 0018 in workspace `neon`. Planned four changes: (1) storage migration `003_credentials_access_log.sql` and repositories, (2) `internal/admin` credential use cases with catalog validation, (3) `internal/ratelimit` per-credential rate and `internal/proxy` authorization and fixed filters, (4) `internal/config`, `internal/server` auth/forwarding/access-log, `internal/gateway` wiring, and integration tests. Note: `internal/config` is also touched minimally to remove `GATEWAY_SERVICE_TOKEN` and add `GATEWAY_ACCESS_LOG_RETENTION`.
+- Note on ungranted accounts: `internal/proxy/errors.go` defines `errNoAccount` as `404 account_not_found`. Returning `errNoAccount` for an ungranted account gives the exact same status, headers, and body as an unknown account (acceptance criterion 4 and D0041 goal).
 
 ## Follow-ups
 
