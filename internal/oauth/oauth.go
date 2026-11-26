@@ -1,4 +1,5 @@
-// Package oauth implements account authorization and access token retrieval.
+// Package oauth implements account authorization, access token retrieval and
+// token refresh.
 package oauth
 
 import (
@@ -10,15 +11,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
 	"golang.org/x/oauth2"
 
-	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 )
 
@@ -27,9 +27,12 @@ type Store interface {
 	CredentialsBySlug(ctx context.Context, slug string) (credentials storage.Credentials, err error)
 	CredentialsByID(ctx context.Context, accountID string) (credentials storage.Credentials, err error)
 	SaveState(ctx context.Context, stateHash []byte, accountID, verifier string, expiry time.Time) (err error)
-	ConsumeState(ctx context.Context, stateHash []byte) (accountID, verifier string, err error)
+	ConsumeState(ctx context.Context, stateHash []byte, now time.Time) (accountID, verifier string, err error)
 	SaveTokens(ctx context.Context, accountID string, identity []byte, tokens storage.Tokens) (err error)
-	AccessToken(ctx context.Context, accountID string) (token string, expiry time.Time, status accounts.Status, err error)
+	TokenState(ctx context.Context, accountID string) (state storage.TokenState, err error)
+	UpdateTokens(ctx context.Context, accountID string, update func(current storage.TokenState) (change storage.TokenChange, err error)) (err error)
+	RequireReauthorization(ctx context.Context, ref storage.TokenRef) (marked bool, err error)
+	RefreshCandidates(ctx context.Context, expiringBy, obtainedBy time.Time) (refs []storage.TokenRef, err error)
 }
 
 // AuthorizationError describes an account authorization failure.
@@ -41,8 +44,12 @@ func (e AuthorizationError) Error() string { return string(e) }
 const (
 	// ErrNotAuthorized means that an account has no usable authorization.
 	ErrNotAuthorized AuthorizationError = "not authorized"
-	// ErrReauthorizationRequired means that the access token has expired.
+	// ErrReauthorizationRequired means that only a new consent can give the
+	// account a token.
 	ErrReauthorizationRequired AuthorizationError = "reauthorization required"
+	// ErrRefreshUnavailable means that the access token cannot be renewed now.
+	// The stored tokens stay, and a later attempt can succeed.
+	ErrRefreshUnavailable AuthorizationError = "token refresh unavailable"
 )
 
 // Config holds the trusted upstream URLs and authorization settings.
@@ -59,17 +66,33 @@ type Config struct {
 	StateTTL time.Duration
 	// PKCE enables the PKCE challenge.
 	PKCE bool
+	// Refresh controls the token refresh.
+	Refresh RefreshConfig
+	// Clock tells the time. Nil selects the system clock.
+	Clock Clock
+	// Jitter returns a random duration from zero up to, but not including, its
+	// argument, which is positive. Nil selects a uniform random value.
+	Jitter func(time.Duration) time.Duration
+	// Logger records refresh failures. Nil selects the default logger.
+	Logger *slog.Logger
 }
 
-// Manager handles authorization and access to stored tokens.
+// Manager handles authorization, access to stored tokens and their refresh.
 type Manager struct {
-	store  Store
-	config Config
-	client *http.Client
+	store   Store
+	config  Config
+	client  *http.Client
+	flights flightGroup
 }
 
 // New creates an authorization manager.
 func New(store Store, cfg Config) *Manager {
+	if cfg.Clock == nil {
+		cfg.Clock = systemClock{}
+	}
+	if cfg.Logger == nil {
+		cfg.Logger = slog.Default()
+	}
 	return &Manager{
 		store:  store,
 		config: cfg,
@@ -112,29 +135,11 @@ func (m *Manager) Authorize(ctx context.Context, slug string) (string, error) {
 		verifier = oauth2.GenerateVerifier()
 		opts = append(opts, oauth2.S256ChallengeOption(verifier))
 	}
-	if err = m.store.SaveState(ctx, hash[:], c.Account.ID, verifier, time.Now().Add(m.config.StateTTL)); err != nil {
+	if err = m.store.SaveState(ctx, hash[:], c.Account.ID, verifier, m.config.Clock.Now().Add(m.config.StateTTL)); err != nil {
 		return "", err
 	}
 	cfg := m.oauthConfig(c)
 	return cfg.AuthCodeURL(state, opts...), nil
-}
-
-// Token returns a valid stored access token without performing a refresh.
-func (m *Manager) Token(ctx context.Context, accountID string) (string, error) {
-	token, expiry, status, err := m.store.AccessToken(ctx, accountID)
-	if errors.Is(err, storage.ErrNotFound) {
-		return "", ErrNotAuthorized
-	}
-	if err != nil {
-		return "", err
-	}
-	if status == accounts.StatusReauthorizationRequired || (status == accounts.StatusActive && !expiry.After(time.Now())) {
-		return "", ErrReauthorizationRequired
-	}
-	if status != accounts.StatusActive || token == "" {
-		return "", ErrNotAuthorized
-	}
-	return token, nil
 }
 
 // Callback handles a provider response without exposing provider errors or credentials.
@@ -153,7 +158,7 @@ func (m *Manager) Callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	hash := sha256.Sum256([]byte(q.Get("state")))
-	id, verifier, err := m.store.ConsumeState(r.Context(), hash[:])
+	id, verifier, err := m.store.ConsumeState(r.Context(), hash[:], m.config.Clock.Now())
 	if err != nil {
 		fail(http.StatusBadRequest, "Invalid or expired authorization state")
 		return
@@ -177,31 +182,21 @@ func (m *Manager) Callback(w http.ResponseWriter, r *http.Request) {
 		opts = append(opts, oauth2.VerifierOption(verifier))
 	}
 	ctx := context.WithValue(r.Context(), oauth2.HTTPClient, m.client)
+	obtained := m.config.Clock.Now()
 	token, err := cfg.Exchange(ctx, q.Get("code"), opts...)
-	if err != nil || token.AccessToken == "" || token.RefreshToken == "" || token.Expiry.IsZero() {
+	if err != nil {
 		fail(http.StatusBadGateway, "Token exchange failed")
 		return
 	}
-	identity, name, err := m.info(ctx, token.AccessToken)
+	stored, err := storedTokens(token, obtained)
+	if err != nil {
+		fail(http.StatusBadGateway, "Invalid token response")
+		return
+	}
+	identity, name, err := m.info(ctx, stored.Access)
 	if err != nil {
 		fail(http.StatusBadGateway, "Account identity check failed")
 		return
-	}
-	obtained := time.Now()
-	stored := storage.Tokens{
-		Access:       token.AccessToken,
-		Refresh:      token.RefreshToken,
-		AccessExpiry: token.Expiry,
-		ObtainedAt:   obtained,
-	}
-	if extra := token.Extra("refresh_expires_in"); extra != nil {
-		seconds, err := strconv.ParseInt(fmt.Sprint(extra), 10, 64)
-		if err != nil || seconds < 0 || seconds > int64((time.Duration(1<<63-1))/time.Second) {
-			fail(http.StatusBadGateway, "Invalid token expiry")
-			return
-		}
-		expiry := obtained.Add(time.Duration(seconds) * time.Second)
-		stored.RefreshExpiry = &expiry
 	}
 	if err := m.store.SaveTokens(ctx, id, identity, stored); err != nil {
 		if errors.Is(err, storage.ErrIdentityMismatch) {

@@ -1,6 +1,6 @@
 # 0007: P1-03 Token refresh and concurrency
 
-- status: open
+- status: in-progress
 - agent: terra
 - branch: issue/0007-refresh
 - depends-on: 0006
@@ -28,7 +28,12 @@ Inherited from 0006 (coordinator review):
 - Implement the `Rejected` side of the D0037 token interface with the signature `Rejected(ctx context.Context, accountID, rejectedToken string) error` (issue 0008 runs in parallel and the wiring in 0009 adapts to this signature): after a `401`, refresh at most once, guarded by the token version, so many concurrent `401` responses cause one refresh.
 
 ## Log
-- Not started.
+- Read the OAuth flow, storage schema, and decisions D0031, D0035, D0036 and D0037.
+- P0007-1 asks how to handle timeouts and HTTP 5xx responses when token rotation is uncertain. The retry and reauthorization requirements overlap. Refresh implementation awaits the decision.
+
+- D0039 accepts bounded retries for uncertain results. Implementation resumed.
+- The OAuth, storage and gateway race tests pass without `GATEWAY_TEST_DSN`; database tests were skipped. No refresh code has been added yet.
+- A failed database commit can coincide with a database outage. In that case, a second write cannot immediately record `reauthorization_required`. The recovery behavior for this case is not confirmed; it must not allow reuse of a token that the provider may have rotated.
 
 ## Follow-ups
 - none

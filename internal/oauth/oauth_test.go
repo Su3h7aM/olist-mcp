@@ -10,16 +10,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/Su3h7aM/olist-mcp/internal/keyring"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type failingStore struct {
@@ -31,42 +27,10 @@ func (s failingStore) SaveTokens(context.Context, string, []byte, storage.Tokens
 }
 
 func TestAuthorizationPostgres(t *testing.T) {
-	dsn := os.Getenv("GATEWAY_TEST_DSN")
-	if dsn == "" {
-		t.Skip("GATEWAY_TEST_DSN is not set")
-	}
-	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
-	if err := storage.Migrate(ctx, pool); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), "keys")
-	if err := os.WriteFile(path, []byte(`{"active":"test","keys":{"test":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}}`), 0600); err != nil {
-		t.Fatal(err)
-	}
-	keys, err := keyring.Load(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	store := storage.New(pool, keys)
-	slug := fmt.Sprintf("oauth_%d", time.Now().UnixNano())
-	a, err := store.Add(ctx, slug, "Fictional", "fake-client", []byte("fake-secret"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		for _, table := range []string{"oauth_authorization_states", "oauth_tokens", "client_credentials", "accounts"} {
-			col := "account_id"
-			if table == "accounts" {
-				col = "id"
-			}
-			_, _ = pool.Exec(context.Background(), "DELETE FROM "+table+" WHERE "+col+"=$1", a.ID)
-		}
-	})
+	pool, store := testStore(t)
+	ctx := testContext(t)
+	a, clientID := addAccount(t, pool, store)
+	slug := a.Slug
 	identity := "11111111111111"
 	tokenFail := false
 	var verifier string
@@ -78,7 +42,7 @@ func TestAuthorizationPostgres(t *testing.T) {
 				return
 			}
 			verifier = r.Form.Get("code_verifier")
-			if r.Form.Get("client_secret") != "fake-secret" || r.Form.Get("client_id") != "fake-client" {
+			if r.Form.Get("client_secret") != fakeClientSecret || r.Form.Get("client_id") != clientID {
 				t.Error("client credentials missing")
 			}
 			if tokenFail {
@@ -141,7 +105,7 @@ func TestAuthorizationPostgres(t *testing.T) {
 		t.Fatal("PKCE was not disabled")
 	}
 	noPKCEHash := sha256.Sum256([]byte(parsed.Query().Get("state")))
-	if _, verifier, err := store.ConsumeState(ctx, noPKCEHash[:]); err != nil || verifier != "" {
+	if _, verifier, err := store.ConsumeState(ctx, noPKCEHash[:], time.Now()); err != nil || verifier != "" {
 		t.Fatal("unexpected verifier", err)
 	}
 	concurrentState, _ := makeState()
@@ -157,7 +121,11 @@ func TestAuthorizationPostgres(t *testing.T) {
 	results := make(chan error, 12)
 	for i := 0; i < cap(results); i++ {
 		wg.Add(1)
-		go func() { defer wg.Done(); _, _, err := store.ConsumeState(ctx, concurrentHash[:]); results <- err }()
+		go func() {
+			defer wg.Done()
+			_, _, err := store.ConsumeState(ctx, concurrentHash[:], time.Now())
+			results <- err
+		}()
 	}
 	wg.Wait()
 	close(results)
@@ -192,11 +160,13 @@ func TestAuthorizationPostgres(t *testing.T) {
 		t.Fatal("unknown state accepted")
 	}
 	state, _ = makeState()
-	hash := sha256.Sum256([]byte(state))
-	if _, err := pool.Exec(ctx, "UPDATE oauth_authorization_states SET expires_at=now()-interval '1 second' WHERE state_hash=$1", hash[:]); err != nil {
-		t.Fatal(err)
-	}
-	if w := callback(state, "&code=fake-code"); w.Code != 400 {
+	clock := newFakeClock()
+	clock.Advance(2 * m.config.StateTTL)
+	lateConfig := m.config
+	lateConfig.Clock = clock
+	w = httptest.NewRecorder()
+	New(store, lateConfig).Callback(w, httptest.NewRequest("GET", "/callback?state="+url.QueryEscape(state)+"&code=fake-code", nil))
+	if w.Code != 400 {
 		t.Fatal("expired state accepted")
 	}
 	state, _ = makeState()
@@ -252,47 +222,18 @@ func TestAuthorizationPostgres(t *testing.T) {
 	if _, err := pool.Exec(ctx, "UPDATE oauth_tokens SET access_expires_at=now()-interval '1 second' WHERE account_id=$1", a.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.Token(ctx, a.ID); err != ErrReauthorizationRequired {
-		t.Fatalf("expired token: %v", err)
+	if got, err := m.Token(ctx, a.ID); err != nil || got != "fake-access" {
+		t.Fatalf("expired token was not refreshed: %v", err)
+	}
+	if err := pool.QueryRow(ctx, "SELECT version FROM oauth_tokens WHERE account_id=$1", a.ID).Scan(&version); err != nil || version != 3 {
+		t.Fatal("refresh did not store the pair", version, err)
 	}
 }
 
 func TestConcurrentIdentityBindingPostgres(t *testing.T) {
-	dsn := os.Getenv("GATEWAY_TEST_DSN")
-	if dsn == "" {
-		t.Skip("GATEWAY_TEST_DSN is not set")
-	}
-	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
-	if err := storage.Migrate(ctx, pool); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), "keys")
-	if err := os.WriteFile(path, []byte(`{"active":"test","keys":{"test":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}}`), 0600); err != nil {
-		t.Fatal(err)
-	}
-	keys, err := keyring.Load(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	store := storage.New(pool, keys)
-	a, err := store.Add(ctx, fmt.Sprintf("race_%d", time.Now().UnixNano()), "Fictional", "client", []byte("secret"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		for _, table := range []string{"oauth_tokens", "client_credentials", "accounts"} {
-			col := "account_id"
-			if table == "accounts" {
-				col = "id"
-			}
-			_, _ = pool.Exec(context.Background(), "DELETE FROM "+table+" WHERE "+col+"=$1", a.ID)
-		}
-	})
+	pool, store := testStore(t)
+	ctx := testContext(t)
+	a, _ := addAccount(t, pool, store)
 	start := make(chan struct{})
 	results := make(chan error, 2)
 	for _, identity := range []string{"11111111111", "22222222222"} {
@@ -320,8 +261,8 @@ func TestConcurrentIdentityBindingPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	token, _, _, err := store.AccessToken(ctx, a.ID)
-	if err != nil || token != string(identity) || version != 1 {
+	state, err := store.TokenState(ctx, a.ID)
+	if err != nil || state.Access != string(identity) || version != 1 {
 		t.Fatalf("identity and token do not match: version %d, %v", version, err)
 	}
 }

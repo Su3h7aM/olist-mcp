@@ -13,6 +13,8 @@ Rules:
 
 ## Accepted
 
+- [P0007-1](PROPOSALS.md#p0007-1-retry-policy-for-uncertain-refresh-results) Retry policy for uncertain refresh results. Issue 0007. accepted (D0039).
+
 ## Refused
 
 ## Withdrawn
