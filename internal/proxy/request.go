@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
+	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
 )
 
@@ -34,7 +35,7 @@ type target struct {
 // parseRequest checks a caller request. It uses no state of any account. The
 // route of the result is set as soon as a route matched, also when a later
 // check fails.
-func parseRequest(routes routeList, r *http.Request) (t target, f *failure) {
+func parseRequest(r *http.Request) (t target, f *failure) {
 	refuse := func(f failure) (target, *failure) { return target{route: t.route}, &f }
 
 	if r.Method != http.MethodGet {
@@ -56,9 +57,11 @@ func parseRequest(routes routeList, r *http.Request) (t target, f *failure) {
 	}
 	slug, path, _ := strings.Cut(rest, "/")
 	path = "/" + path
-	if t.route, ok = routes.match(path); !ok {
+	op, ok := catalog.Find(r.Method, path)
+	if !ok || !op.JSON {
 		return refuse(errRouteNotAllowed)
 	}
+	t.route = op.Path
 	if accounts.ValidateSlug(slug) != nil {
 		return refuse(errNoAccount)
 	}

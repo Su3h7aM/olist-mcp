@@ -69,7 +69,6 @@ type Options struct {
 }
 
 type handler struct {
-	routes   routeList
 	accounts Accounts
 	tokens   TokenSource
 	client   *olist.Client
@@ -93,10 +92,6 @@ func New(o Options) (http.Handler, error) {
 	if err := o.Retry.Validate(); err != nil {
 		return nil, fmt.Errorf("proxy: Retry: %w", err)
 	}
-	routes, err := parseRoutes(routeData)
-	if err != nil {
-		return nil, err
-	}
 	if o.Now == nil {
 		o.Now = time.Now
 	}
@@ -104,7 +99,6 @@ func New(o Options) (http.Handler, error) {
 		o.Report = func(context.Context, Report) {}
 	}
 	return &handler{
-		routes:   routes,
 		accounts: o.Accounts,
 		tokens:   o.Tokens,
 		client:   o.Client,
@@ -132,7 +126,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // read checks a caller request and reads its response from Olist. It records in
 // report what it learns about the request.
 func (h *handler) read(r *http.Request, report *Report) (*olist.Response, *failure) {
-	target, f := parseRequest(h.routes, r)
+	target, f := parseRequest(r)
 	report.Route = target.route
 	if f != nil {
 		return nil, f
