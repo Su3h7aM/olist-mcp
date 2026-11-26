@@ -1,6 +1,7 @@
 package ratelimit
 
 import (
+	"math"
 	"net/http"
 	"testing"
 	"testing/synctest"
@@ -127,4 +128,26 @@ func TestLowerRateMakesCallersWaitLonger(t *testing.T) {
 		clock.advance(time.Second)
 		mustGrant(t, done)
 	})
+}
+
+func TestRetryAfter(t *testing.T) {
+	now := time.Date(2026, time.January, 1, 12, 0, 0, 0, time.UTC)
+	for name, tc := range map[string]struct {
+		value string
+		wait  time.Duration
+		ok    bool
+	}{
+		"missing":      {"", 0, false},
+		"malformed":    {"soon", 0, false},
+		"negative":     {"-5", 0, false},
+		"seconds":      {"90", 90 * time.Second, true},
+		"huge seconds": {"99999999999999999999", math.MaxInt64, true},
+		"date":         {"Thu, 01 Jan 2026 12:00:30 GMT", 30 * time.Second, true},
+		"past date":    {"Thu, 01 Jan 2026 11:00:00 GMT", 0, true},
+	} {
+		wait, ok := RetryAfter(headers(headerRetryAfter, tc.value), now)
+		if wait != tc.wait || ok != tc.ok {
+			t.Errorf("%s: RetryAfter(%q) = %s, %t, want %s, %t", name, tc.value, wait, ok, tc.wait, tc.ok)
+		}
+	}
 }

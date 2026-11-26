@@ -2,6 +2,7 @@ package ratelimit
 
 import (
 	"errors"
+	"math"
 	"net/http"
 	"strconv"
 	"time"
@@ -18,6 +19,24 @@ const (
 // window is the period of the Olist limit. A limit response that gives no
 // usable time blocks the account for one window.
 const window = time.Minute
+
+// LimitHeaders returns the names of the response headers of the Olist limit.
+// They hold counters only, so a caller can forward them.
+func LimitHeaders() []string { return []string{headerLimit, headerRemaining, headerReset} }
+
+// RetryAfter reads the Retry-After header in its two forms, seconds and HTTP
+// date, and returns the time to wait from now. The wait is never negative. It
+// reports false when the header is missing or malformed.
+func RetryAfter(h http.Header, now time.Time) (time.Duration, bool) {
+	if seconds, ok := headerCount(h, headerRetryAfter); ok {
+		return secondsUpTo(seconds, math.MaxInt64), true
+	}
+	at, err := http.ParseTime(h.Get(headerRetryAfter))
+	if err != nil {
+		return 0, false
+	}
+	return max(at.Sub(now), 0), true
+}
 
 // Observe adapts the budget to one Olist response. Call it for every response.
 // It ignores headers that are missing or malformed.
@@ -45,8 +64,8 @@ func (b *Budget) Observe(status int, h http.Header) (limited bool) {
 	switch {
 	case limited:
 		b.stats.LimitHits++
-		if after, ok := b.cfg.retryAfter(h, now); ok {
-			block = after
+		if after, ok := RetryAfter(h, now); ok {
+			block = min(after, b.cfg.MaxBlock)
 		} else if hasReset {
 			block = reset
 		} else {
@@ -77,23 +96,16 @@ func (c Config) reset(h http.Header) (time.Duration, bool) {
 	return c.blockOf(seconds), ok
 }
 
-// retryAfter reads the two forms of Retry-After: seconds and HTTP date.
-func (c Config) retryAfter(h http.Header, now time.Time) (time.Duration, bool) {
-	if seconds, ok := headerCount(h, headerRetryAfter); ok {
-		return c.blockOf(seconds), true
-	}
-	at, err := http.ParseTime(h.Get(headerRetryAfter))
-	if err != nil {
-		return 0, false
-	}
-	return min(max(at.Sub(now), 0), c.MaxBlock), true
-}
-
 // blockOf converts seconds from a header to a duration, not above MaxBlock.
 func (c Config) blockOf(seconds uint64) time.Duration {
+	return secondsUpTo(seconds, c.MaxBlock)
+}
+
+// secondsUpTo converts a count of seconds to a duration, not above limit.
+func secondsUpTo(seconds uint64, limit time.Duration) time.Duration {
 	// Compare in seconds: the conversion of a huge value would overflow.
-	if seconds > uint64(c.MaxBlock/time.Second) {
-		return c.MaxBlock
+	if seconds > uint64(limit/time.Second) {
+		return limit
 	}
 	return time.Duration(seconds) * time.Second
 }
