@@ -1,0 +1,136 @@
+//go:build integration
+
+package integration
+
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+)
+
+const olistPrefix = "/public-api/v3"
+
+// privateData marks the content of every response body of the fake Olist. No
+// log of the gateway can hold it.
+const privateData = "fake-private-data"
+
+// fault replaces one data response of the fake Olist.
+type fault struct {
+	status  int
+	headers map[string]string
+	// hang holds the response until the caller gives up or release is closed.
+	hang    bool
+	release <-chan struct{}
+}
+
+// call is a data request that reached the fake Olist.
+type call struct {
+	company, path, query string
+	header               http.Header
+}
+
+// fakeOlist serves the same IDs for every company, with different data. The
+// access token alone selects the company, so a mix of tokens shows in the data.
+type fakeOlist struct {
+	url      string
+	provider *fakeProvider
+
+	mu     sync.Mutex
+	faults map[string][]fault
+	calls  []call
+	// arrived gets one value for each data request, when it has room.
+	arrived chan call
+	// ended gets one value when the caller leaves a hanging request.
+	ended chan struct{}
+}
+
+func newFakeOlist(t *testing.T, provider *fakeProvider) *fakeOlist {
+	o := &fakeOlist{
+		provider: provider,
+		faults:   map[string][]fault{},
+		arrived:  make(chan call, 1000),
+		ended:    make(chan struct{}, 1000),
+	}
+	stop := make(chan struct{})
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { o.serve(w, r, stop) }))
+	t.Cleanup(s.Close)
+	t.Cleanup(func() { close(stop) }) // runs first: Close waits for the handlers
+	o.url = s.URL + olistPrefix
+	return o
+}
+
+// script makes the next data requests of a company get the faults in order.
+func (o *fakeOlist) script(company string, faults ...fault) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.faults[company] = append(o.faults[company], faults...)
+}
+
+func (o *fakeOlist) callsOf(company string) []call {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return slices.DeleteFunc(slices.Clone(o.calls), func(c call) bool { return c.company != company })
+}
+
+func (o *fakeOlist) callCount() int {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return len(o.calls)
+}
+
+// identity is the company document that /info returns.
+func identity(company string) string {
+	return fmt.Sprintf("%014d", 11000000000000+int64(company[len(company)-1]-'0'))
+}
+
+func (o *fakeOlist) serve(w http.ResponseWriter, r *http.Request, stop <-chan struct{}) {
+	company, ok := o.provider.companyOf(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"mensagem": privateData})
+		return
+	}
+	path, ok := strings.CutPrefix(r.URL.Path, olistPrefix)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	if path == "/info" {
+		writeJSON(w, http.StatusOK, map[string]string{"cpfCnpj": identity(company), "razaoSocial": "Fictional " + company})
+		return
+	}
+
+	o.mu.Lock()
+	c := call{company: company, path: path, query: r.URL.RawQuery, header: r.Header.Clone()}
+	o.calls = append(o.calls, c)
+	var next *fault
+	if queue := o.faults[company]; len(queue) > 0 {
+		next, o.faults[company] = &queue[0], queue[1:]
+	}
+	o.mu.Unlock()
+	o.arrived <- c
+
+	if next != nil {
+		if next.hang {
+			select {
+			case <-next.release:
+			case <-r.Context().Done():
+				o.ended <- struct{}{}
+				return
+			case <-stop:
+				return
+			}
+		}
+		for name, value := range next.headers {
+			w.Header().Set(name, value)
+		}
+		if next.status != 0 {
+			writeJSON(w, next.status, map[string]string{"mensagem": privateData})
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"conta": company, "caminho": path, "dados": privateData})
+}

@@ -1,0 +1,17 @@
+#!/bin/sh
+#MISE description="Run the integration tests (build tag integration). PostgreSQL comes from GATEWAY_TEST_DSN"
+set -eu
+
+cd -- "$(dirname -- "$0")/.."
+# The gate does not see files behind the build tag, so check them here.
+unformatted=$(timeout 120 gofmt -l tests/integration)
+if [ -n "$unformatted" ]; then
+    echo "integration: not gofmt-formatted:" >&2
+    echo "$unformatted" >&2
+    exit 1
+fi
+timeout 300 go vet -tags integration ./tests/integration
+if [ -z "${GATEWAY_TEST_DSN:-}" ]; then
+    echo "integration: GATEWAY_TEST_DSN is not set: the tests need PostgreSQL and skip" >&2
+fi
+go test -tags integration -race -count=1 -timeout 300s ./tests/integration

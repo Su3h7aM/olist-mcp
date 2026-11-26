@@ -1,0 +1,464 @@
+//go:build integration
+
+// Package integration tests the gateway as one process against a fake Olist, a
+// fake identity provider and PostgreSQL. GATEWAY_TEST_DSN names the database
+// server. Each test creates its own database there and drops it.
+package integration
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/Su3h7aM/olist-mcp/internal/config"
+	"github.com/Su3h7aM/olist-mcp/internal/gateway"
+	"github.com/Su3h7aM/olist-mcp/internal/keyring"
+	"github.com/Su3h7aM/olist-mcp/internal/oauth"
+	"github.com/Su3h7aM/olist-mcp/internal/storage"
+	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
+)
+
+const (
+	serviceToken = "fake-service-token-0123456789"
+	metricsToken = "fake-metrics-token-0123456789"
+	// privateQuery marks query values. No log of the gateway can hold it.
+	privateQuery = "fake-private-query"
+	// wait bounds every wait of a test.
+	wait = 20 * time.Second
+)
+
+// companies are the six accounts.
+var companies = []string{"empresa_01", "empresa_02", "empresa_03", "empresa_04", "empresa_05", "empresa_06"}
+
+// logBuffer collects all log output of a test.
+type logBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *logBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *logBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+// entries returns the JSON log lines with the message.
+func (l *logBuffer) entries(t *testing.T, message string) []map[string]any {
+	t.Helper()
+	var found []map[string]any
+	for line := range strings.Lines(l.String()) {
+		var entry map[string]any
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			t.Fatalf("log line is not JSON: %q", line)
+		}
+		if entry["msg"] == message {
+			found = append(found, entry)
+		}
+	}
+	return found
+}
+
+// env is the surroundings of a gateway: they stay when the gateway restarts.
+type env struct {
+	t        *testing.T
+	provider *fakeProvider
+	olist    *fakeOlist
+	logs     *logBuffer
+	config   config.Config
+	database *pgxpool.Config
+	// pool and store are for the test itself, not for the gateway.
+	pool  *pgxpool.Pool
+	store *storage.Store
+	keys  *keyring.Keyring
+	ids   map[string]string // account ID by company
+	// states are the authorization states, which a log must not hold.
+	states []string
+}
+
+// newEnv prepares a database with the six accounts, not yet authorized. The
+// settings replace the defaults of the test.
+func newEnv(t *testing.T, settings map[string]string) *env {
+	t.Helper()
+	dsn := os.Getenv("GATEWAY_TEST_DSN")
+	if dsn == "" {
+		t.Skip("GATEWAY_TEST_DSN is not set: the integration tests need PostgreSQL")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	defer cancel()
+	e := &env{t: t, logs: &logBuffer{}, ids: map[string]string{}}
+	e.database = createDatabase(t, ctx, dsn)
+	e.pool = e.openPool()
+	if err := storage.Migrate(ctx, e.pool); err != nil {
+		t.Fatal(err)
+	}
+	e.provider = newFakeProvider(t)
+	e.olist = newFakeOlist(t, e.provider)
+
+	dir := t.TempDir()
+	file := func(name, content string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	key := make([]byte, 32)
+	rand.Read(key)
+	encodedKey := base64.StdEncoding.EncodeToString(key)
+	values := map[string]string{
+		"GATEWAY_DATABASE_URL_FILE":     file("database", dsn),
+		"GATEWAY_KEY_FILE":              file("keys", fmt.Sprintf(`{"active":"test","keys":{"test":%q}}`, encodedKey)),
+		"GATEWAY_SERVICE_TOKEN_FILE":    file("service", serviceToken+"\n"),
+		"GATEWAY_METRICS_TOKEN_FILE":    file("metrics", metricsToken+"\n"),
+		"GATEWAY_LISTEN_ADDR":           "127.0.0.1:0",
+		"GATEWAY_CALLBACK_LISTEN_ADDR":  "127.0.0.1:0",
+		"GATEWAY_REDIRECT_URL":          "http://127.0.0.1/oauth/callback",
+		"GATEWAY_API_URL":               e.olist.url,
+		"GATEWAY_AUTHORIZATION_URL":     e.provider.url + "/auth",
+		"GATEWAY_TOKEN_URL":             e.provider.url + "/token",
+		"GATEWAY_BUDGET_PER_MINUTE":     "60000",
+		"GATEWAY_BUDGET_BURST":          "1000",
+		"GATEWAY_BUDGET_MAX_CONCURRENT": "8",
+		"GATEWAY_BUDGET_RESERVE":        "0",
+		"GATEWAY_RETRY_ATTEMPTS":        "3",
+		"GATEWAY_RETRY_BASE_DELAY":      "1ms",
+		"GATEWAY_RETRY_MAX_DELAY":       "5ms",
+		"GATEWAY_REQUEST_TIMEOUT":       "10s",
+		"GATEWAY_UPSTREAM_TIMEOUT":      "5s",
+	}
+	for name, value := range settings {
+		values[name] = value
+	}
+	// No setting of the machine that runs the test can change the gateway.
+	for _, entry := range os.Environ() {
+		if name, _, _ := strings.Cut(entry, "="); strings.HasPrefix(name, "GATEWAY_") && name != "GATEWAY_TEST_DSN" {
+			t.Setenv(name, "")
+		}
+	}
+	for name, value := range values {
+		t.Setenv(name, value)
+	}
+	var err error
+	if e.config, err = config.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if e.keys, err = keyring.Load(e.config.KeyFile); err != nil {
+		t.Fatal(err)
+	}
+	e.store = storage.New(e.pool, e.keys)
+	for _, company := range companies {
+		a, err := e.store.Add(ctx, company, "Fictional "+company, clientID(company), []byte(clientSecret(company)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.ids[company] = a.ID
+	}
+
+	e.captureDefaultLogs()
+	// Registered last, so it runs first, after the test and its gateways.
+	t.Cleanup(func() { e.assertNoSecretsIn("the log", e.logs.String(), encodedKey) })
+	return e
+}
+
+// createDatabase creates an empty database for one test and returns the
+// settings to connect to it.
+func createDatabase(t *testing.T, ctx context.Context, dsn string) *pgxpool.Config {
+	t.Helper()
+	admin, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal("GATEWAY_TEST_DSN is not valid")
+	}
+	t.Cleanup(admin.Close)
+	name := "gateway_it_" + strings.ToLower(rand.Text()[:12])
+	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), wait)
+		defer cancel()
+		if _, err := admin.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)"); err != nil {
+			t.Error(err)
+		}
+	})
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal("GATEWAY_TEST_DSN is not valid")
+	}
+	cfg.ConnConfig.Database = name
+	return cfg
+}
+
+func (e *env) openPool() *pgxpool.Pool {
+	e.t.Helper()
+	pool, err := pgxpool.NewWithConfig(context.Background(), e.database.Copy())
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	e.t.Cleanup(pool.Close)
+	return pool
+}
+
+// captureDefaultLogs sends the output of the default loggers to the log of the
+// test, so that the search for secrets also covers it.
+func (e *env) captureDefaultLogs() {
+	logger, output, flags := slog.Default(), log.Writer(), log.Flags()
+	slog.SetDefault(e.logger())
+	e.t.Cleanup(func() {
+		slog.SetDefault(logger)
+		log.SetOutput(output)
+		log.SetFlags(flags)
+	})
+}
+
+// logger is the logger of the gateway at every level, so that no line escapes
+// the search for secrets.
+func (e *env) logger() *slog.Logger { return telemetry.NewLogger(e.logs, slog.LevelDebug) }
+
+// assertNoSecretsIn fails the test when text holds a credential or payload data.
+func (e *env) assertNoSecretsIn(where, text string, more ...string) {
+	e.t.Helper()
+	secrets := append(e.provider.knownSecrets(), serviceToken, metricsToken, privateData, privateQuery)
+	for _, company := range companies {
+		secrets = append(secrets, clientSecret(company), identity(company))
+	}
+	secrets = append(append(secrets, e.states...), more...)
+	for _, secret := range secrets {
+		if i := strings.Index(text, secret); i >= 0 {
+			line := text[strings.LastIndexByte(text[:i], '\n')+1:]
+			line, _, _ = strings.Cut(line, "\n")
+			e.t.Errorf("%s holds the secret %q: %s", where, secret, line)
+		}
+	}
+}
+
+// instance is one running gateway.
+type instance struct {
+	env           *env
+	api, callback string // base URLs
+	manager       *oauth.Manager
+	pool          *pgxpool.Pool
+	cancel        context.CancelFunc
+	// stopped is closed when Serve returned; err is its result.
+	stopped chan struct{}
+	err     error
+}
+
+// start runs a new gateway with its own database pool. The test stops it at its
+// end, if the test did not.
+func (e *env) start() *instance {
+	e.t.Helper()
+	pool := e.openPool()
+	store := storage.New(pool, e.keys)
+	g, err := gateway.New(e.config, gateway.Dependencies{Pool: pool, Store: store, Logger: e.logger()})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	i := &instance{
+		env: e, pool: pool, manager: g.Manager(), cancel: cancel, stopped: make(chan struct{}),
+		api:      "http://" + g.APIAddr().String(),
+		callback: "http://" + g.CallbackAddr().String(),
+	}
+	go func() {
+		defer close(i.stopped)
+		i.err = g.Serve(ctx)
+	}()
+	e.t.Cleanup(i.stop)
+	return i
+}
+
+// stop stops the gateway and waits for the end, as a signal does.
+func (i *instance) stop() {
+	i.env.t.Helper()
+	i.cancel()
+	await(i.env.t, i.stopped)
+	if i.err != nil {
+		i.env.t.Errorf("the gateway stopped with an error: %v", i.err)
+	}
+	i.pool.Close()
+}
+
+func await[T any](t *testing.T, c <-chan T) T {
+	t.Helper()
+	select {
+	case v := <-c:
+		return v
+	case <-time.After(wait):
+		t.Fatal("timed out")
+		panic("unreachable")
+	}
+}
+
+// consentURL starts the authorization of an account and returns its state.
+func (i *instance) consentURL(company string) (state string) {
+	i.env.t.Helper()
+	raw, err := i.manager.Authorize(context.Background(), company)
+	if err != nil {
+		i.env.t.Fatal(err)
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		i.env.t.Fatal(err)
+	}
+	state = u.Query().Get("state")
+	i.env.states = append(i.env.states, state)
+	return state
+}
+
+// authorize does the consent of each company through the callback listener.
+func (i *instance) authorize(companies ...string) {
+	i.env.t.Helper()
+	for _, company := range companies {
+		query := url.Values{"state": {i.consentURL(company)}, "code": {i.env.provider.consent(company)}}
+		if res := i.send(request{url: i.callback + "/oauth/callback?" + query.Encode()}); res.status != http.StatusOK {
+			i.env.t.Fatalf("authorize %s: %d %s", company, res.status, res.body)
+		}
+	}
+}
+
+// request is one HTTP request of a test.
+type request struct {
+	ctx    context.Context
+	method string
+	url    string
+	header map[string]string
+}
+
+type response struct {
+	status int
+	header http.Header
+	body   string
+	err    error
+}
+
+// client follows no redirect and keeps no connection.
+var client = &http.Client{
+	Timeout:       wait,
+	Transport:     &http.Transport{DisableKeepAlives: true},
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
+// try sends a request. It can run in any goroutine.
+func try(r request) response {
+	if r.ctx == nil {
+		r.ctx = context.Background()
+	}
+	if r.method == "" {
+		r.method = http.MethodGet
+	}
+	req, err := http.NewRequestWithContext(r.ctx, r.method, r.url, nil)
+	if err != nil {
+		return response{err: err}
+	}
+	for name, value := range r.header {
+		req.Header.Set(name, value)
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		return response{err: err}
+	}
+	defer res.Body.Close()
+	body, err := io.ReadAll(res.Body)
+	return response{status: res.StatusCode, header: res.Header, body: string(body), err: err}
+}
+
+func (i *instance) send(r request) response {
+	i.env.t.Helper()
+	res := try(r)
+	if res.err != nil {
+		i.env.t.Fatal(res.err)
+	}
+	return res
+}
+
+// read is the request of the service for a route of an account.
+func (i *instance) read(company, route string) request {
+	return request{
+		url:    i.api + "/v1/accounts/" + company + route,
+		header: map[string]string{"Authorization": "Bearer " + serviceToken},
+	}
+}
+
+func (i *instance) get(company, route string) response {
+	i.env.t.Helper()
+	return i.send(i.read(company, route))
+}
+
+// metrics scrapes the metrics and checks that they hold no secret.
+func (i *instance) metrics() string {
+	i.env.t.Helper()
+	res := i.send(request{url: i.api + "/metrics", header: map[string]string{"Authorization": "Bearer " + metricsToken}})
+	if res.status != http.StatusOK {
+		i.env.t.Fatalf("metrics: %d", res.status)
+	}
+	i.env.assertNoSecretsIn("the metrics", res.body)
+	return res.body
+}
+
+// assertMetrics checks that the scrape has each line.
+func (i *instance) assertMetrics(lines ...string) {
+	i.env.t.Helper()
+	text := "\n" + i.metrics()
+	for _, line := range lines {
+		if !strings.Contains(text, "\n"+line+"\n") {
+			i.env.t.Errorf("the metrics miss %s:%s", line, text)
+		}
+	}
+}
+
+// assertData checks a successful read of the data of one company.
+func (e *env) assertData(res response, company, route string) {
+	e.t.Helper()
+	var body struct{ Conta, Caminho string }
+	if res.status != http.StatusOK || json.Unmarshal([]byte(res.body), &body) != nil || body.Conta != company || body.Caminho != route {
+		e.t.Errorf("%s %s: response = %d %s", company, route, res.status, res.body)
+	}
+}
+
+// assertError checks a typed error of the gateway.
+func (e *env) assertError(res response, status int, code string) {
+	e.t.Helper()
+	var body struct{ Error struct{ Code string } }
+	if res.status != status || json.Unmarshal([]byte(res.body), &body) != nil || body.Error.Code != code {
+		e.t.Errorf("response = %d %s, want %d %s", res.status, res.body, status, code)
+	}
+}
+
+// status returns the stored status of an account.
+func (e *env) status(company string) string {
+	e.t.Helper()
+	var status string
+	if err := e.pool.QueryRow(context.Background(), "SELECT status FROM accounts WHERE slug=$1", company).Scan(&status); err != nil {
+		e.t.Fatal(err)
+	}
+	return status
+}
+
+// contains reports whether a database dump holds a value, as text or as the hex
+// form of a bytea.
+func contains(dump, value string) bool {
+	return strings.Contains(dump, value) || strings.Contains(dump, hex.EncodeToString([]byte(value)))
+}

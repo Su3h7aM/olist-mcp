@@ -11,7 +11,7 @@ Each task is a POSIX script in `scripts/` with `#MISE` annotations. Run it direc
 | format (writes files) | `mise run fmt` |
 | lint (`go vet`, warnings are errors) | `mise run lint` |
 | unit tests (`-race`) | `mise run test` |
-| behavior / integration tests | `mise run integration` (added with P1-05) |
+| behavior / integration tests (needs `GATEWAY_TEST_DSN`) | `mise run integration` |
 | build | `mise run build` |
 | gate | `mise run gate` |
 | board of issues | `mise run board` |
@@ -21,7 +21,13 @@ Every script sets a timeout for the Go tools (`go test -timeout`). Run a manual 
 ## Layers
 
 1. **Unit tests**: `*_test.go` next to the code. Use fakes for Olist and the clock. No network, no database.
-2. **Behavior and integration tests**: `tests/integration`, behind the build tag `integration`. They run the Gateway against a fake Olist server (`httptest`) and, when `GATEWAY_TEST_DSN` is set, against PostgreSQL. Without the variable, they skip and say so.
+2. **Behavior and integration tests**: `tests/integration`, behind the build tag `integration`. They run the whole Gateway in one process against a fake Olist server and a fake identity provider (`httptest`), and against PostgreSQL. `GATEWAY_TEST_DSN` is a `postgres://` URL of a user that can create databases: each test creates its own database and drops it. Without the variable, the tests skip and the script says so. Every test also searches the whole log for the fake credentials, query values and response data. `scripts/integration` also checks the format and runs `go vet` on these files. The gate also runs `go vet` with the integration tag. For a throwaway server:
+
+    ```sh
+    docker run -d --rm --name gateway-test-pg -e POSTGRES_HOST_AUTH_METHOD=trust -p 127.0.0.1:55432:5432 docker.io/library/postgres:18-alpine
+    GATEWAY_TEST_DSN='postgres://postgres@127.0.0.1:55432/postgres?sslmode=disable' scripts/integration
+    docker stop gateway-test-pg
+    ```
 3. **Stack checks**: `deeporg/` specs and configs are validated by the gate when they exist. The DeepORG behavior spike (`docs/spike.md`) is reproducible by its commands and is not part of the gate until a container runtime is available in CI.
 
 Fixtures use fictional data only: slugs such as `empresa_01`, fake IDs, and fake tokens. Real credentials never enter the repository.
@@ -33,7 +39,7 @@ The gate is the one command that decides if a change may enter `dev`. It runs at
 `scripts/gate` runs, in this order, and stops at the first failure:
 
 1. `gofmt` reports no unformatted Go file in the module packages.
-2. `go vet ./...`.
+2. `go vet ./...` and `go vet -tags integration ./...`.
 3. `go test -race -timeout 300s ./...`.
 4. `go build` of every command under `cmd/`.
 
