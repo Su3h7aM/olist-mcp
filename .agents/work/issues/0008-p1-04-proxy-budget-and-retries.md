@@ -6,7 +6,6 @@
 - depends-on: 0007
 - touches: internal/proxy, internal/ratelimit, internal/olist
 - docs: ARCH.md
-- decision-ids: D0071-D0080
 
 ## Goal
 Forward allowlisted GET requests for one account with a per-account budget and bounded retries. See `PLAN.md` section 6.3.

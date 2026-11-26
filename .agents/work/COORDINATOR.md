@@ -4,13 +4,13 @@ Notes for the coordinator (the main agent).
 
 ## Branches
 - `main` belongs to the developer. The coordinator never moves it.
-- `dev` belongs to the coordinator. Move it only by fast-forward to a gated issue line. Never move `dev` into a workspace other than the default one.
+- `dev` belongs to the coordinator. Bring issue lines in by fast-forward after the gate passes. Commits on `dev` (after `main`) may be rewritten to keep the history clean: squash fixes into the commit they fix, reorder, abandon. Never rewrite `main` or what is behind it. Never move `dev` into a workspace other than the default one.
 - Make edits to `dev` **inside** the merge lock, not before taking it. Editing first and then waiting for the lock leaves the primary checkout dirty while an agent's merge holds the lock, and its fast-forward fails after a full gate.
-- Commit coordination files (issues, docs) right away, so `dev` is never left dirty.
+- Never leave `dev` dirty, but do not make a commit for each coordination edit. Issue notes, decisions and doc updates go into the feature commit they belong to: write them on the issue line before the merge, or squash them into the merged feature commit on `dev` (`jj squash --into`). A separate `docs` commit is only for work that is documentation and nothing else. Check `jj log -r 'main..dev'` after each merge: code commits must clearly outnumber `docs` and `chore` commits.
 
 ## Assigning an issue
-1. Every issue gets a `docs:` line (pages it may affect, or `-`) and **a decision ID range for the agent** (so two agents never use the same decision ID).
-2. Write the issue file and commit under the merge lock.
+1. Every issue gets a `docs:` line (pages it may affect, or `-`). Pages that the coordinator owns (see below) are updated by the coordinator, not by the agent.
+2. Write the issue file under the merge lock. Commit it together with other pending coordination edits, and squash that commit into the issue's feature commit when the issue merges.
 3. Switch the agent's permanent workspace to the new line. Check that the workspace is clean first, and that the old line is merged. Do this **in its own tool call** and wait for it to finish.
 4. Configure the sub-agent with the **absolute** path of its workspace. Never in the same parallel batch as step 3: the configure call races the workspace switch.
 5. Only then send the assignment, **in a separate tool call**: the agent reacts immediately and could create the branch itself.
@@ -32,6 +32,12 @@ Notes for the coordinator (the main agent).
 
 ## Pushing
 - Nobody pushes from this workflow without the developer's explicit request. The coordinator never moves `main`. Sub-agents never push.
+
+## Decisions and architecture
+- Only the coordinator writes `ARCH.md`, `.agents/DECISIONS.md`, `.agents/DECISIONS-INDEX.md`, `AGENTS.md`, `PLAN.md`, `.agents/work/README.md` and `.agents/work/COORDINATOR.md`. Sub-agents never edit them.
+- Decision makers: the coordinator, alone or in agreement with the developer, depending on the task. Sub-agents never decide.
+- Sub-agents propose decisions and architecture changes in `.agents/PROPOSALS.md`, with a line under `## Open` in `.agents/PROPOSALS-INDEX.md`. Check that index when an agent reports. Read the proposals, check them against `PLAN.md`, `ARCH.md` and existing decisions, then accept or refuse. Record an accepted decision in `.agents/DECISIONS.md` and its index, with the next free ID, and update `ARCH.md` if the design changes. Write the `Answer` and status in the proposal, move its index line to `Accepted`, `Refused` or `Withdrawn`, and tell the agent the result before it continues.
+- Record decisions on `dev` (inside the merge lock), so every agent sees them after its next rebase.
 
 ## Docs
 - After a merge, check that the pages named in the issue's `docs:` field still read true. Turn larger documentation updates into issues of their own.

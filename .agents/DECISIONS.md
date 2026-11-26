@@ -4,7 +4,7 @@ Decisions made during implementation. Append only: never rewrite or reorder an e
 
 Every entry also gets a line in `DECISIONS-INDEX.md`, grouped by category, so readers can find a decision without reading this whole file. The index has the rules.
 
-Each issue gets its own ID range from the coordinator, so parallel agents never collide.
+Only the coordinator writes entries. Sub-agents propose decisions in `PROPOSALS.md` (see `AGENTS.md`). IDs are sequential; entries before D0034 used per-issue ranges, so those numbers have gaps.
 
 ## Format
 
@@ -132,4 +132,17 @@ Each issue gets its own ID range from the coordinator, so parallel agents never 
 **Decision.** The per-account budget starts from a configured conservative read rate, below the plan limit. The Gateway reads the three headers on every response and waits for `X-RateLimit-Reset` when `X-RateLimit-Remaining` reaches the reserve that other applications need. It treats `429`, and any error response with `X-RateLimit-Remaining: 0`, as a limit error with a bounded retry after the reset time.
 
 **Consequences.** The budget adapts to the real plan without a per-account setting. The exact over-limit status must be confirmed in the live test. Write limits are irrelevant in v0.1 (read-only).
+
+### D0034: Only the coordinator decides and edits the governing files
+
+- Date: 2026-11-26
+- Issue: -
+- Category: Process
+- Status: accepted
+
+**Context.** The first workflow let each sub-agent append its own decisions to `.agents/DECISIONS.md` and propose edits to `ARCH.md`, with a decision ID range per issue. The developer set a different rule: sub-agents implement their task; decisions and architecture belong to the coordinator and the developer. Proposals need one place with a short index, like the decision log, so they are easy to review without reading every issue.
+
+**Decision.** Only the coordinator writes `ARCH.md`, `.agents/DECISIONS.md`, `.agents/DECISIONS-INDEX.md`, `AGENTS.md`, `PLAN.md`, `.agents/work/README.md` and `.agents/work/COORDINATOR.md`. The decision makers are the coordinator and the developer: they agree in conversation, or the coordinator decides alone when the task allows. A sub-agent that needs a decision writes a proposal in `.agents/PROPOSALS.md` (append only, ID `P<issue>-<n>`), adds one line under `## Open` in `.agents/PROPOSALS-INDEX.md`, and tells the coordinator. The coordinator answers in the proposal, moves its index line, records accepted proposals as decisions on `dev`, and updates `ARCH.md` when the design changes. Decision IDs are now sequential; the `decision-ids` field is removed from issues.
+
+**Consequences.** One owner keeps the decision log and the architecture coherent, and issue lines do not conflict on these files. Parallel agents append proposals without ID collisions; conflicts in the two proposal files are resolved by keeping both sides. A sub-agent may wait for an answer before it continues work that depends on a decision.
 

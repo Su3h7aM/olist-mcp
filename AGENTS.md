@@ -7,11 +7,12 @@ Instructions for every agent working in this repository: the coordinator and the
 Read these before you start any work:
 
 1. `PLAN.md`: the guiding plan.
-2. `ARCH.md`: the architecture. It is the design reference. Do not silently deviate from it. If the design needs to change, say so in your issue log and propose an edit.
-2. `TESTING.md`: how we test, and the gate every change must pass.
-3. `.agents/DECISIONS-INDEX.md`: the index of all decisions, grouped by category. Read it first, then open `.agents/DECISIONS.md` only for the entries your work touches. Append to `DECISIONS.md`, never rewrite it.
-4. `.agents/work/README.md`: the work tracking process (issues, workspaces, merging).
-5. Your issue file in `.agents/work/issues/`.
+2. `ARCH.md`: the architecture. It is the design reference. Do not silently deviate from it. If the design needs to change, write a proposal in `.agents/PROPOSALS.md` and tell the coordinator. Only the coordinator edits `ARCH.md`.
+3. `TESTING.md`: how we test, and the gate every change must pass.
+4. `.agents/DECISIONS-INDEX.md`: the index of all decisions, grouped by category. Read it first, then open `.agents/DECISIONS.md` only for the entries your work touches. Only the coordinator writes to these two files.
+5. `.agents/PROPOSALS-INDEX.md`: open and decided proposals, one line each. Read it before you propose something, so you do not propose a settled question again.
+6. `.agents/work/README.md`: the work tracking process (issues, workspaces, merging).
+7. Your issue file in `.agents/work/issues/`.
 
 ## Communication
 
@@ -40,11 +41,11 @@ Do not duplicate definitions or logic. When the same constant, type, validation,
 ## Code conventions
 
 - Tools and tasks: we use [mise](https://mise.jdx.dev/) as tool manager and task runner. Pin tool versions there. Every task is a POSIX `sh` script in `scripts/` (shebang `#!/bin/sh`, `set -eu`, no bashisms) with mise annotations in `#MISE` comments. A script must also work when you run it directly.
-- Go: the module is `github.com/Su3h7aM/olist-mcp`. Use `gofmt` and `go vet` (warnings are errors) and `go test -race`. Use the standard library first; `golang.org/x/...` packages named in `PLAN.md` are allowed when recorded in `.agents/DECISIONS.md`.
+- Go: the module is `github.com/Su3h7aM/olist-mcp`. Use `gofmt` and `go vet` (warnings are errors) and `go test -race`. Use the standard library first; `golang.org/x/...` packages named in `PLAN.md` are allowed when the coordinator has recorded them in `.agents/DECISIONS.md`.
 - Follow the formatter, linter and style rules of the project's language. `TESTING.md` lists the tasks (`mise run <task>`). Formatter and linter must be clean, with warnings treated as errors.
 - Never commit or log credentials, Olist tokens, client secrets, encryption keys or personal data. Tests use fictional accounts and fake servers only. Secrets come from files or environment variables outside the repository.
 - Do not call the real Olist API from tests or from the gate. Any live check needs an authorized account and is a manual step, recorded in `docs/status.md`.
-- Add a dependency only when it saves real work, and keep the set minimal. Record each new dependency in `.agents/DECISIONS.md` (and in its index).
+- Add a dependency only when it saves real work, and keep the set minimal. Propose each new dependency to the coordinator; the coordinator records it in `.agents/DECISIONS.md` before you add it.
 - Prefer plain, direct code. Comments explain *why*, not what.
 - Keep packages focused, no speculative abstraction.
 - Markdown: break a line only where the text needs it: between paragraphs, list items, headings, tables and code blocks. Never wrap lines at a fixed width (80, 100, 160 columns) and never reflow a paragraph by hand.
@@ -60,14 +61,15 @@ Do not duplicate definitions or logic. When the same constant, type, validation,
 
 You work on exactly one issue at a time, in your own workspace under `.workspaces/`, on the bookmark/branch `issue/NNNN-slug`. The coordinator creates the workspace for you.
 
-1. Read the issue. Set `status: in-progress` in its header and commit that.
-2. Work in small steps and **commit often** on your bookmark/branch. The message format is Conventional Commits.
+1. Read the issue. In your workspace, describe the working-copy change with what you plan to do, as a work-in-progress message (`jj describe -m "wip(scope): plan ..."`). Set `status: in-progress` in the issue header inside that same change. Do not make a commit only for the status.
+2. Work on that change. Jujutsu records your edits in it as you go; there is nothing to commit by hand. When one coherent step is done (it builds and its tests pass), review what the change really contains (`jj diff`), rewrite its description to say what you did, in Conventional Commits form (`jj describe`), then start the next change (`jj new`) with a new work-in-progress description. Move your bookmark to the last finished change (`jj bookmark set issue/NNNN-slug -r @-`). Documentation, the issue log and the issue status are part of the code change they describe. A change that only edits Markdown exists only when the issue is documentation and nothing else.
+   Size each change by its code, not by its documentation. A change is one reviewable step: one package, one feature slice, one refactor, with its tests and docs. Markdown lines do not count against the size. When a change has more than a few hundred lines of Go (tests included), check whether it is really one step; a large feature or refactor can be one change, but most work splits into two or three (for example: shared package, then the feature that uses it, then the wiring). Too many tiny changes and one huge change are both wrong.
 3. Keep the issue file's `## Log` section current: what you did, what you found, open questions. This file is how context survives between agents and sessions.
-4. If you make a design decision that others must know about, append it to `.agents/DECISIONS.md` on your bookmark/branch (format given in that file) and add its line to `.agents/DECISIONS-INDEX.md` under its category, in the same commit.
+4. If your work needs a design decision or an architecture change, append a proposal to `.agents/PROPOSALS.md` and its line to `.agents/PROPOSALS-INDEX.md` (format and ID rules in that file) in your current change, and tell the coordinator. Note the proposal ID in your issue log. Do not decide it yourself and do not edit the decision or architecture files. The coordinator decides, records the decision, and tells you the result. Your job is to implement the task you were given.
 5. If you discover follow-up work, list it under `## Follow-ups` in your issue. Do not create new issue files; the coordinator does that.
 6. When the acceptance criteria are met:
     - set `status: done` in the issue header and fill in `## Result` (what landed, how to use it, known gaps),
-    - commit,
+    - make these edits in your last code change (or `jj squash` them into it), not in a new change, and check that every change on your line has a final description (no `wip` left),
     - check that your line is up to date with `dev`. If `dev` moved, rebase your line onto `dev`, run the gate (see `TESTING.md`) and fix any failure; never weaken the gate to get green. Leave the line ready on your own bookmark.
     - Do not move `dev` or `main`. The coordinator brings your line into `dev` (fast-forward).
 7. Report back to the coordinator with a short summary: what landed, the commit range, follow-ups, anything surprising.
@@ -79,7 +81,10 @@ Rules:
     - `dev`: the integration bookmark, usually ahead of `main`. Only the coordinator (the orchestrator) moves `dev`. Sub-agents never move `dev`. `dev` is never checked out in a workspace other than the default one.
     - Issue or feature bookmarks: each agent works only on the bookmark of its own issue, in its own workspace. Rebase it onto `dev` before you report done.
 - Never commit directly on `main` or `dev`, and never push anywhere. `dev` must always pass the gate.
+- History: `main` and every commit behind it are immutable. Never rewrite them (no squash, absorb, rebase or describe that touches them). The jj config of the repository marks them immutable (`immutable_heads()` includes `main`). Everything after `main` (on `dev` and on issue lines) is local and mutable: squash, reorder, rename, abandon and cherry-pick freely to keep the history clean.
+- A change that fixes, completes or undoes a commit after `main` goes into that commit (`jj squash --into <commit>`, or `jj absorb --into 'main..@'`), not into a new commit. `jj absorb` writes into any mutable ancestor (`--into` defaults to `mutable()`), so always limit it with `--into` (for an issue line: `--into 'dev..@'`) and review the result with `jj op show -p`. Never leave a pair like "add feature A" then "remove feature A". The same holds for decisions: write the final decision once, not a decision and a second one that replaces it in the same unmerged work.
 - Never use state that every workspace shares (for example `git stash`): agents working in parallel mix it up. Set work aside as a WIP commit on your bookmark/branch, or as a patch file in `.agents/scratch/<issue-id>/`.
+- Files owned by the coordinator: `ARCH.md`, `.agents/DECISIONS.md`, `.agents/DECISIONS-INDEX.md`, `AGENTS.md`, `PLAN.md`, `.agents/work/README.md` and `.agents/work/COORDINATOR.md`. Sub-agents never edit them; they propose changes in `.agents/PROPOSALS.md`. Decisions are made by the coordinator or by the developer.
 - Do not edit other agents' issue files. The board is not a file: `mise run board` builds it from the issue headers, so keep your own `status:` header current.
 - Put scratch files, logs and large outputs in `.agents/scratch/<issue-id>/`, which the VCS ignores. Put external checkouts in a directory of the primary checkout that is ignored too, so that all workspaces share one copy.
 - Run anything that can hang (test suites, servers, external engines) with a timeout. A hung command blocks you silently.

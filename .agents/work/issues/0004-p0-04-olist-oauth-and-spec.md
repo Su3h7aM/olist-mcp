@@ -6,7 +6,6 @@
 - depends-on: -
 - touches: docs/olist-api.md, docs/status.md, .agents/DECISIONS.md
 - docs: docs/olist-api.md, docs/status.md
-- decision-ids: D0031-D0040
 
 ## Goal
 Confirm the Olist OAuth endpoints, token lifetime, refresh behavior and redirect rules, and find or write the OpenAPI contract. See `PLAN.md` P0-04.

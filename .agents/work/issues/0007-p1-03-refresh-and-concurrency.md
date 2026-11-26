@@ -6,7 +6,6 @@
 - depends-on: 0006
 - touches: internal/oauth, internal/storage
 - docs: ARCH.md
-- decision-ids: D0061-D0070
 
 ## Goal
 Refresh before expiry, once per account at a time, with the new pair stored before use. See `PLAN.md` section 6.2.

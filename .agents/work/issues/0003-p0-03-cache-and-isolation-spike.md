@@ -6,7 +6,6 @@
 - depends-on: 0002
 - touches: deeporg/, tests/mockolist/, docs/spike.md
 - docs: docs/spike.md, ARCH.md
-- decision-ids: D0021-D0030
 
 ## Goal
 Measure the DeepORG response cache with the fake Olist server. Confirm account isolation, role isolation and upstream call counts. Decide the final cache setting. See `PLAN.md` section 5 and P0-03.

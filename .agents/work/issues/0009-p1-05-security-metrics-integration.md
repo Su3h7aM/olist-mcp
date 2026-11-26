@@ -6,7 +6,6 @@
 - depends-on: 0008
 - touches: internal/telemetry, tests/integration, internal/proxy, cmd/gateway, scripts/
 - docs: TESTING.md, ARCH.md
-- decision-ids: D0081-D0090
 
 ## Goal
 Metrics, health and readiness, graceful shutdown, and the integration suite. See `PLAN.md` sections 6.3 and 6.2 (tests list).

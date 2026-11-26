@@ -6,7 +6,6 @@
 - depends-on: 0009, 0011, 0004
 - touches: docs/status.md, deeporg/config
 - docs: docs/status.md, README.md
-- decision-ids: D0111-D0120
 - note: blocked until a developer provides authorized accounts.
 
 ## Goal

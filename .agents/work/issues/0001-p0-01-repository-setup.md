@@ -6,7 +6,6 @@
 - depends-on: -
 - touches: AGENTS.md, ARCH.md, TESTING.md, README.md, PLAN.md, go.mod, cmd/, scripts/, .mise/, .refs/REFERENCES.md, .gitignore, .agents/, docs/status.md
 - docs: AGENTS.md, ARCH.md, TESTING.md, README.md
-- decision-ids: D0001-D0010
 
 ## Goal
 Close the repository setup for the Olist MCP project. Pin the toolchain, make the gate run, and adapt the guidance files. See `PLAN.md` section 14, P0-01.

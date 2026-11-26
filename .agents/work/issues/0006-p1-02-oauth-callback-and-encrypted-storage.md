@@ -6,7 +6,6 @@
 - depends-on: 0005, 0004
 - touches: internal/oauth, internal/olist, internal/storage, cmd/gateway
 - docs: ARCH.md, docs/status.md
-- decision-ids: D0051-D0060
 
 ## Goal
 Authorization code flow with `state`, callback, token exchange and atomic storage. See `PLAN.md` section 6.2.

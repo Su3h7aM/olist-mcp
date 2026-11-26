@@ -18,6 +18,7 @@ Pending items and blocked steps. Phase progress is in the checkboxes of `PLAN.md
 | Cache setting (global TTL or disabled) | depends on the runtime test | 0003 |
 | Reuse of the `prototype` bookmark | the developer decides keep, archive or delete (D0004) | 0001 |
 | Module path `github.com/Su3h7aM/olist-mcp` | assumed from LICENSE and Git user (D0001) | 0001 |
+| Is `TESTING.md` coordinator-only? | today sub-agents may add test layers and gate steps to it (issues 0009, 0013); the other governing files are coordinator-only (D0034) | - |
 | Olist app budget values | limits are per account and per minute, read and write separately; the plan value of each account is not known, but `X-RateLimit-*` headers report it at run time | 0008 |
 
 ## Facts to keep in mind

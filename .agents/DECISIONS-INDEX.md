@@ -4,6 +4,7 @@ Read this file first. It lists every decision in `.agents/DECISIONS.md` by categ
 
 Rules:
 
+- Only the coordinator edits this file and `DECISIONS.md`.
 - Every new decision gets an entry here in the same commit that adds it to `DECISIONS.md`.
 - Put the entry under its category. Reuse an existing category when one fits; add a new `##` heading only when none does. Keep categories in alphabetical order.
 - One line per decision: `- [D0001](DECISIONS.md#d0001-short-title) Short title. Status.` The link is the anchor of the entry's heading in `DECISIONS.md`.
@@ -27,6 +28,7 @@ Rules:
 
 - [D0003](DECISIONS.md#d0003-decisions-and-status-live-in-agents-and-docsstatusmd) Decisions and status live in `.agents/` and `docs/status.md`, not `docs/adr/`. accepted.
 - [D0004](DECISIONS.md#d0004-prototype-branch-is-not-reused) The `prototype` branch is not reused without a new decision. accepted.
+- [D0034](DECISIONS.md#d0034-only-the-coordinator-decides-and-edits-the-governing-files) Only the coordinator decides and edits the governing files. accepted.
 
 ## Security
 

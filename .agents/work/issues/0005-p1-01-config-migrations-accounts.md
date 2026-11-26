@@ -6,7 +6,6 @@
 - depends-on: 0001
 - touches: internal/config, internal/accounts, internal/storage, migrations/, cmd/gateway
 - docs: ARCH.md, README.md
-- decision-ids: D0041-D0050
 
 ## Goal
 Configuration loading, PostgreSQL migrations for accounts, OAuth state and encrypted credentials, and account registration. See `PLAN.md` section 6.1.

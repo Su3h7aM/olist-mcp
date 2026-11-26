@@ -6,7 +6,6 @@
 - depends-on: 0012
 - touches: README.md, docs/, TESTING.md, scripts/gate
 - docs: README.md, TESTING.md
-- decision-ids: D0121-D0130
 
 ## Goal
 Document v0.1 use and close the acceptance list. See `PLAN.md` section 7 (acceptance) and P2-04.

@@ -6,7 +6,6 @@
 - depends-on: 0002, 0008
 - touches: deeporg/, cmd/ or scripts/ (spec generator)
 - docs: ARCH.md, docs/spike.md
-- decision-ids: D0091-D0100
 
 ## Goal
 Generate one spec per account from one canonical spec, with a fixed internal route and a stable namespace. See `PLAN.md` section 7.

@@ -6,7 +6,6 @@
 - depends-on: 0003, 0010
 - touches: deeporg/, tests/integration
 - docs: docs/spike.md, ARCH.md
-- decision-ids: D0101-D0110
 
 ## Goal
 Enable the cache for the reads that qualify, enforce RBAC per account, and expose MCP with authentication. See `PLAN.md` section 7.

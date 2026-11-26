@@ -1,0 +1,18 @@
+# Proposals index
+
+Read this file first. It lists every proposal in `PROPOSALS.md`, one line each, grouped by status, so you can see what is open or decided without reading the whole file.
+
+Rules:
+
+- A sub-agent adds one line under `## Open` in the same commit that adds its proposal to `PROPOSALS.md`.
+- Only the coordinator moves a line to another section and edits its status.
+- One line per proposal: `- [P0005-1](PROPOSALS.md#p0005-1-short-title) Short title. Issue 0005. Status.` For an accepted proposal, name the decision: `accepted (D0040)`.
+- Lines are never deleted.
+
+## Open
+
+## Accepted
+
+## Refused
+
+## Withdrawn

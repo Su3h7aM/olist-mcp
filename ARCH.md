@@ -1,6 +1,6 @@
 # Architecture
 
-The design reference. Do not silently deviate from it. If the design must change, say so in the issue log and propose an edit here.
+The design reference. Do not silently deviate from it. Only the coordinator edits this file. If the design must change, a sub-agent proposes it in `.agents/PROPOSALS.md`.
 
 Source of truth for the scope and phases: `PLAN.md`. This file describes the design of v0.1 and the boundaries that keep the v1.0 replica possible.
 
@@ -110,4 +110,4 @@ Decisions that shape this design are in `.agents/DECISIONS.md`:
 
 Olist API facts with their sources: `docs/olist-api.md`.
 
-Each issue has its own decision ID range (see `.agents/work/issues/TEMPLATE.md`): issue 0001 uses D0001-D0010, issue 0002 uses D0011-D0020, issue 0003 uses D0021-D0030.
+- D0034: only the coordinator or the developer decides; sub-agents write proposals in `.agents/PROPOSALS.md`.
