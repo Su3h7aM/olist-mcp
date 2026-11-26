@@ -19,18 +19,22 @@ func TestAllowlist(t *testing.T) {
 	parameter := regexp.MustCompile(`\{[^}]+\}`)
 	for line := range strings.Lines(routeData) {
 		if line = strings.TrimSpace(line); strings.HasPrefix(line, "/") {
-			if path := parameter.ReplaceAllString(line, "123"); !routes.allows(path) {
-				t.Errorf("template %s does not allow %s", line, path)
+			path := parameter.ReplaceAllString(line, "123")
+			if template, ok := routes.match(path); !ok || parameter.ReplaceAllString(template, "123") != path {
+				t.Errorf("path %s of template %s matches %q", path, line, template)
 			}
 		}
 	}
 	for _, path := range []string{"/pedidos", "/categorias/todas", "/contatos/tipos", "/contatos/1/pessoas/2"} {
-		if !routes.allows(path) {
+		if _, ok := routes.match(path); !ok {
 			t.Errorf("%s is not allowed", path)
 		}
 	}
+	if template, _ := routes.match("/contatos/1/pessoas/2"); template != "/contatos/{idContato}/pessoas/{idPessoa}" {
+		t.Errorf("template = %q", template)
+	}
 	for _, path := range []string{"", "pedidos", "/", "/notas/1/comprovante", "/pedidos/{idPedido}"} {
-		if routes.allows(path) {
+		if _, ok := routes.match(path); ok {
 			t.Errorf("%q is allowed", path)
 		}
 	}

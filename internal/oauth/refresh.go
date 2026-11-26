@@ -59,6 +59,7 @@ func (m *Manager) refreshLocked(ctx context.Context, ref storage.TokenRef) error
 	credentials, err := m.store.CredentialsByID(ctx, ref.AccountID)
 	var change storage.TokenChange
 	var reason string
+	var attempted bool
 	if err == nil {
 		log = log.With("account", credentials.Account.Slug)
 		err = m.store.UpdateTokens(ctx, ref.AccountID, func(current storage.TokenState) (storage.TokenChange, error) {
@@ -66,9 +67,20 @@ func (m *Manager) refreshLocked(ctx context.Context, ref storage.TokenRef) error
 				return storage.TokenChange{}, nil
 			}
 			var err error
+			attempted = true
 			change, reason, err = m.decide(ctx, credentials, current.Tokens)
 			return change, err
 		})
+	}
+	if attempted && m.config.OnRefresh != nil {
+		result := RefreshSucceeded
+		switch {
+		case change.RequireReauthorization || err != nil && change.Tokens != nil:
+			result = RefreshReauthorizationRequired
+		case err != nil:
+			result = RefreshUnavailable
+		}
+		m.config.OnRefresh(credentials.Account.Slug, result)
 	}
 	switch {
 	case err == nil:

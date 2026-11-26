@@ -52,6 +52,20 @@ const (
 	ErrRefreshUnavailable AuthorizationError = "token refresh unavailable"
 )
 
+// RefreshResult is the outcome of one token refresh.
+type RefreshResult string
+
+const (
+	// RefreshSucceeded means that a new token pair was stored.
+	RefreshSucceeded RefreshResult = "refreshed"
+	// RefreshReauthorizationRequired means that a new consent is needed.
+	RefreshReauthorizationRequired RefreshResult = "reauthorization_required"
+	// RefreshUnavailable means that the provider could not renew the pair.
+	RefreshUnavailable RefreshResult = "unavailable"
+	// ClientTimeout bounds one provider request.
+	ClientTimeout = 15 * time.Second
+)
+
 // Config holds the trusted upstream URLs and authorization settings.
 type Config struct {
 	// AuthorizationURL is the provider authorization endpoint.
@@ -73,6 +87,8 @@ type Config struct {
 	// Jitter returns a random duration from zero up to, but not including, its
 	// argument, which is positive. Nil selects a uniform random value.
 	Jitter func(time.Duration) time.Duration
+	// OnRefresh reports a completed refresh without credentials. Nil reports nothing.
+	OnRefresh func(accountSlug string, result RefreshResult)
 	// Logger records refresh failures. Nil selects the default logger.
 	Logger *slog.Logger
 }
@@ -97,7 +113,7 @@ func New(store Store, cfg Config) *Manager {
 		store:  store,
 		config: cfg,
 		client: &http.Client{
-			Timeout:       15 * time.Second,
+			Timeout:       ClientTimeout,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 	}

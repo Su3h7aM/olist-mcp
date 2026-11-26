@@ -22,10 +22,20 @@ var refusedHeaders = []string{"Authorization", "Proxy-Authorization", "Cookie", 
 
 const forwardedPrefix = "X-Forwarded-"
 
-// parseRequest checks a caller request and returns the account slug and the
-// upstream request without its token. It uses no state of any account.
-func parseRequest(routes routeList, r *http.Request) (slug string, read olist.Request, f *failure) {
-	refuse := func(f failure) (string, olist.Request, *failure) { return "", olist.Request{}, &f }
+// target is a caller request that passed the checks.
+type target struct {
+	slug string
+	// route is the matched template of the allowlist.
+	route string
+	// read is the upstream request without its token.
+	read olist.Request
+}
+
+// parseRequest checks a caller request. It uses no state of any account. The
+// route of the result is set as soon as a route matched, also when a later
+// check fails.
+func parseRequest(routes routeList, r *http.Request) (t target, f *failure) {
+	refuse := func(f failure) (target, *failure) { return target{route: t.route}, &f }
 
 	if r.Method != http.MethodGet {
 		return refuse(errMethodNotAllowed)
@@ -44,9 +54,9 @@ func parseRequest(routes routeList, r *http.Request) (slug string, read olist.Re
 	if !ok {
 		return refuse(errRouteNotAllowed)
 	}
-	slug, route, _ := strings.Cut(rest, "/")
-	route = "/" + route
-	if !routes.allows(route) {
+	slug, path, _ := strings.Cut(rest, "/")
+	path = "/" + path
+	if t.route, ok = routes.match(path); !ok {
 		return refuse(errRouteNotAllowed)
 	}
 	if accounts.ValidateSlug(slug) != nil {
@@ -62,7 +72,9 @@ func parseRequest(routes routeList, r *http.Request) (slug string, read olist.Re
 			header[name] = values
 		}
 	}
-	return slug, olist.Request{Path: route, RawQuery: r.URL.RawQuery, Header: header}, nil
+	t.slug = slug
+	t.read = olist.Request{Path: path, RawQuery: r.URL.RawQuery, Header: header}
+	return t, nil
 }
 
 // validQuery accepts a well-formed query string with no access token in it

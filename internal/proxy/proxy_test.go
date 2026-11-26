@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"log/slog"
@@ -177,6 +178,8 @@ func TestTokenFailures(t *testing.T) {
 		"unavailable":                   {tokenErr: other, want: errTokenUnavailable},
 		"rejection fails":               {rejectedErr: other, want: errTokenUnavailable, calls: 1},
 		"rejection needs authorization": {rejectedErr: ErrNotAuthorized, want: errAccountInactive, calls: 1},
+		"provider fails for the moment": {tokenErr: fmt.Errorf("refresh: %w", ErrTemporary), want: errUnavailable},
+		"rejection cannot refresh now":  {rejectedErr: ErrTemporary, want: errUnavailable, calls: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(reply{status: 401})

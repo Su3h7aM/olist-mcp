@@ -846,3 +846,13 @@ func TestRefreshLoopPostgres(t *testing.T) {
 	}
 	f.assertNoSecrets(t)
 }
+
+func TestUnexpiredTokenSurvivesUnavailableRefreshPostgres(t *testing.T) {
+	f := newFixture(t)
+	f.save(t, f.account.ID, f.pair("access-valid", "refresh-valid", time.Minute))
+	f.provider.answers(serverError)
+	got, err := f.manager().Token(testContext(t), f.account.ID)
+	if err != nil || got != "access-valid" {
+		t.Fatalf("Token = %q, %v", got, err)
+	}
+}

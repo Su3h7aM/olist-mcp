@@ -24,6 +24,9 @@ var (
 	// ErrNotAuthorized is the error of TokenSource for an account that needs a
 	// new authorization.
 	ErrNotAuthorized = errors.New("proxy: account is not authorized")
+	// ErrTemporary is the error of TokenSource when the provider cannot give a
+	// token now and a later request can work (D0039).
+	ErrTemporary = errors.New("proxy: no token can be obtained now")
 )
 
 // Accounts finds the registered accounts.
@@ -36,7 +39,8 @@ type Accounts interface {
 // TokenSource gives the access tokens of the accounts (D0037).
 type TokenSource interface {
 	// Token returns a valid access token. The error matches ErrNotAuthorized
-	// when only a new authorization of the account can give one.
+	// when only a new authorization of the account can give one, and
+	// ErrTemporary when the provider fails for the moment.
 	Token(ctx context.Context, accountID string) (string, error)
 	// Rejected reports that Olist answered 401 to the token. The next call to
 	// Token must not return it again if a different token can be obtained.
@@ -44,7 +48,7 @@ type TokenSource interface {
 }
 
 // Options are the dependencies and settings of the handler. All fields are
-// required, except Jitter.
+// required, except Jitter, Now and Report.
 type Options struct {
 	Accounts Accounts
 	Tokens   TokenSource
@@ -56,6 +60,12 @@ type Options struct {
 	// Jitter returns a random duration from zero up to, but not including, its
 	// argument, which is positive. Nil selects a uniform random value.
 	Jitter func(time.Duration) time.Duration
+	// Now returns the current time, to read a Retry-After date. Nil selects
+	// the system clock.
+	Now func() time.Time
+	// Report receives the result of each request, after the answer. The context
+	// is the one of the caller request. Nil reports nothing.
+	Report func(context.Context, Report)
 }
 
 type handler struct {
@@ -67,6 +77,8 @@ type handler struct {
 	retry    RetryPolicy
 	timeout  time.Duration
 	jitter   func(time.Duration) time.Duration
+	now      func() time.Time
+	report   func(context.Context, Report)
 }
 
 // New returns the handler of GET PathPrefix{slug}/{route}, or an error if the
@@ -85,6 +97,12 @@ func New(o Options) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	if o.Report == nil {
+		o.Report = func(context.Context, Report) {}
+	}
 	return &handler{
 		routes:   routes,
 		accounts: o.Accounts,
@@ -94,46 +112,57 @@ func New(o Options) (http.Handler, error) {
 		retry:    o.Retry,
 		timeout:  o.Timeout,
 		jitter:   o.Jitter,
+		now:      o.Now,
+		report:   o.Report,
 	}, nil
 }
 
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	slug, request, f := parseRequest(h.routes, r)
+	var report Report
+	if res, f := h.read(r, &report); f != nil {
+		answer := f.answer(w)
+		report.Status, report.Code, report.Cause = answer.Status, answer.Code, answer.Cause
+	} else {
+		report.Status = res.Status
+		forward(w, res)
+	}
+	h.report(r.Context(), report)
+}
+
+// read checks a caller request and reads its response from Olist. It records in
+// report what it learns about the request.
+func (h *handler) read(r *http.Request, report *Report) (*olist.Response, *failure) {
+	target, f := parseRequest(h.routes, r)
+	report.Route = target.route
 	if f != nil {
-		f.write(w)
-		return
+		return nil, f
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), h.timeout)
 	defer cancel()
 
-	account, f := h.activeAccount(ctx, slug)
+	account, f := h.activeAccount(ctx, target.slug)
+	report.Account = account.Slug
 	if f != nil {
-		f.write(w)
-		return
+		return nil, f
 	}
-	res, f := h.fetch(ctx, account.ID, request)
-	if f != nil {
-		f.write(w)
-		return
-	}
-	forward(w, res)
+	return h.fetch(ctx, account.ID, target.read, report)
 }
 
-// activeAccount resolves a slug to an account that can read from Olist.
+// activeAccount resolves a slug to an account that can read from Olist. It also
+// returns an account that exists but cannot read.
 func (h *handler) activeAccount(ctx context.Context, slug string) (accounts.Account, *failure) {
 	account, err := h.accounts.BySlug(ctx, slug)
-	f := errAccountLookup
 	switch {
 	case err == nil && account.Status == accounts.StatusActive:
 		return account, nil
 	case err == nil:
-		f = errAccountInactive
+		return account, errAccountInactive.because(nil)
 	case errors.Is(err, ErrAccountNotFound):
-		f = errNoAccount
+		return accounts.Account{}, errNoAccount.because(nil)
 	case ctx.Err() != nil:
-		f = contextFailure(ctx)
+		return accounts.Account{}, contextFailure(ctx).because(err)
 	}
-	return accounts.Account{}, &f
+	return accounts.Account{}, errAccountLookup.because(err)
 }
 
 // forward writes an upstream response with its status and body unchanged.

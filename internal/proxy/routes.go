@@ -24,8 +24,14 @@ const maxIDLength = 20
 
 var literalSegment = regexp.MustCompile(`^[a-z0-9-]+$`)
 
-// routeList is the allowlist: each route is the segments of a path template.
-type routeList [][]string
+// routeList is the allowlist.
+type routeList []route
+
+// route is one path template and its segments.
+type route struct {
+	template string
+	segments []string
+}
 
 // parseRoutes reads one path template for each line, such as
 // "/pedidos/{idPedido}". It skips empty lines and lines that start with "#".
@@ -46,7 +52,7 @@ func parseRoutes(data string) (routeList, error) {
 				return nil, fmt.Errorf("proxy: invalid route template %q", line)
 			}
 		}
-		routes = append(routes, segments)
+		routes = append(routes, route{template: line, segments: segments})
 	}
 	if len(routes) == 0 {
 		return nil, errors.New("proxy: the route allowlist is empty")
@@ -54,23 +60,28 @@ func parseRoutes(data string) (routeList, error) {
 	return routes, nil
 }
 
-// allows reports whether an escaped path, with its first slash, matches a
-// route segment by segment. A literal must be equal and a parameter must be
-// digits, so no encoded character, dot segment or empty segment can match.
-func (l routeList) allows(path string) bool {
+// match returns the template of the route that an escaped path, with its first
+// slash, matches segment by segment. A literal must be equal and a parameter
+// must be digits, so no encoded character, dot segment or empty segment can
+// match.
+func (l routeList) match(path string) (template string, ok bool) {
 	path, rooted := strings.CutPrefix(path, "/")
 	if !rooted {
-		return false
+		return "", false
 	}
 	segments := strings.Split(path, "/")
-	return slices.ContainsFunc(l, func(route []string) bool {
-		return slices.EqualFunc(route, segments, func(want, got string) bool {
+	i := slices.IndexFunc(l, func(r route) bool {
+		return slices.EqualFunc(r.segments, segments, func(want, got string) bool {
 			if want == idSegment {
 				return isID(got)
 			}
 			return want == got
 		})
 	})
+	if i < 0 {
+		return "", false
+	}
+	return l[i].template, true
 }
 
 func isID(s string) bool {

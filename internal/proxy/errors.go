@@ -19,10 +19,14 @@ type failure struct {
 	// retryAfter is the wait that the caller must respect. Zero means that no
 	// wait is known.
 	retryAfter time.Duration
+	// cause is the internal error behind the failure. It goes to the Report
+	// only, never to the caller.
+	cause error
 }
 
 // The codes are a contract with the callers of the proxy. Do not change them.
 var (
+	errUnauthorized     = failure{status: http.StatusUnauthorized, code: "unauthorized", message: "a valid service credential is required"}
 	errMethodNotAllowed = failure{status: http.StatusMethodNotAllowed, code: "method_not_allowed", message: "only GET is allowed"}
 	errAbsoluteURL      = failure{status: http.StatusBadRequest, code: "invalid_request", message: "absolute URLs are not allowed"}
 	errCallerHeader     = failure{status: http.StatusBadRequest, code: "invalid_request", message: "credential and forwarding headers are not allowed"}
@@ -49,6 +53,12 @@ func contextFailure(ctx context.Context) failure {
 		return errTimeout
 	}
 	return errCanceled
+}
+
+// because returns a copy of the failure with its internal cause.
+func (f failure) because(err error) *failure {
+	f.cause = err
+	return &f
 }
 
 func (f failure) write(w http.ResponseWriter) {

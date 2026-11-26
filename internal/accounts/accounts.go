@@ -30,6 +30,11 @@ const (
 	StatusDisabled Status = "disabled"
 )
 
+// Statuses returns all authorization states.
+func Statuses() []Status {
+	return []Status{StatusPendingAuthorization, StatusActive, StatusReauthorizationRequired, StatusDisabled}
+}
+
 // Account identifies an Olist account.
 type Account struct {
 	// ID is the generated account UUID.

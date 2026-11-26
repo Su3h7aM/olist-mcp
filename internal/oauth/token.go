@@ -23,6 +23,16 @@ func (m *Manager) Token(ctx context.Context, accountID string) (string, error) {
 		return state.Access, nil
 	}
 	if err := m.refresh(ctx, tokenRef(accountID, state)); err != nil {
+		if !errors.Is(err, ErrRefreshUnavailable) {
+			return "", err
+		}
+		state, stateErr := m.activeState(ctx, accountID)
+		if stateErr != nil {
+			return "", stateErr
+		}
+		if state.AccessExpiry.After(m.config.Clock.Now()) {
+			return state.Access, nil
+		}
 		return "", err
 	}
 	// A new pair is usable even when its lifetime is shorter than the margin.
