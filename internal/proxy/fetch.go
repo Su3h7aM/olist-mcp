@@ -11,6 +11,7 @@ import (
 
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
 	"github.com/Su3h7aM/olist-mcp/internal/ratelimit"
+	"github.com/Su3h7aM/olist-mcp/internal/retry"
 )
 
 // forwardedResponseHeaders are the only upstream headers that the caller gets.
@@ -41,7 +42,7 @@ func (h *handler) fetch(ctx context.Context, accountID string, request olist.Req
 			continue
 		}
 
-		f, retry := classify(ctx, res, limited, err)
+		f, transient := classify(ctx, res, limited, err)
 		if f == nil {
 			if echoes(res, token) {
 				return nil, &errBadResponse
@@ -49,10 +50,10 @@ func (h *handler) fetch(ctx context.Context, accountID string, request olist.Req
 			return res, nil
 		}
 		failures++
-		if !retry || failures >= h.retry.Attempts {
+		if !transient || failures >= h.retry.Attempts {
 			return nil, f
 		}
-		if !pause(ctx, max(h.retry.backoff(failures, h.jitter), f.retryAfter)) {
+		if !retry.Pause(ctx, max(h.retry.Backoff(failures, h.jitter), f.retryAfter)) {
 			if ctx.Err() != nil {
 				ended := contextFailure(ctx)
 				return nil, &ended

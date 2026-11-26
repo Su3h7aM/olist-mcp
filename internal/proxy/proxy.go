@@ -9,7 +9,7 @@ package proxy
 import (
 	"context"
 	"errors"
-	"math/rand/v2"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -78,15 +78,12 @@ func New(o Options) (http.Handler, error) {
 	if o.Timeout <= 0 {
 		return nil, errors.New("proxy: Timeout must be positive")
 	}
-	if err := o.Retry.validate(); err != nil {
-		return nil, err
+	if err := o.Retry.Validate(); err != nil {
+		return nil, fmt.Errorf("proxy: Retry: %w", err)
 	}
 	routes, err := parseRoutes(routeData)
 	if err != nil {
 		return nil, err
-	}
-	if o.Jitter == nil {
-		o.Jitter = rand.N[time.Duration]
 	}
 	return &handler{
 		routes:   routes,

@@ -337,32 +337,6 @@ func TestOverHTTP(t *testing.T) {
 	}
 }
 
-func TestBackoff(t *testing.T) {
-	policy := RetryPolicy{Attempts: 10, BaseDelay: time.Second, MaxDelay: 5 * time.Second}
-	lowest := func(time.Duration) time.Duration { return 0 }
-	highest := func(d time.Duration) time.Duration { return d - 1 }
-	for failures, delay := range []time.Duration{1: 1, 2: 2, 3: 4, 4: 5, 9: 5} {
-		if delay == 0 {
-			continue
-		}
-		delay *= time.Second
-		if got := policy.backoff(failures, lowest); got != delay/2 {
-			t.Errorf("lowest backoff(%d) = %s, want %s", failures, got, delay/2)
-		}
-		if got := policy.backoff(failures, highest); got != delay-1 {
-			t.Errorf("highest backoff(%d) = %s, want %s", failures, got, delay-1)
-		}
-	}
-	huge := RetryPolicy{Attempts: 100, BaseDelay: time.Hour, MaxDelay: 1<<63 - 1}
-	if got := huge.backoff(90, lowest); got <= 0 {
-		t.Errorf("backoff overflows: %s", got)
-	}
-	tiny := RetryPolicy{Attempts: 2, BaseDelay: 1, MaxDelay: 1}
-	if got := tiny.backoff(1, nil); got != 1 {
-		t.Errorf("tiny backoff = %s", got)
-	}
-}
-
 func TestDefaultJitter(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newHarness(reply{status: 500}, reply{status: 200})
