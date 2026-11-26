@@ -30,7 +30,6 @@ type commandEnv struct {
 type commandFunc func(commandEnv, []string) error
 
 var commands = map[string]commandFunc{
-	"migrate": migrateCommand,
 	"serve":   serveCommand,
 	"account": accountCommand,
 }
@@ -58,7 +57,7 @@ func command(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 		stdin:  stdin,
 		stdout: stdout,
 		stderr: stderr,
-	}, args, commands, "usage: gateway <migrate|account|serve>")
+	}, args, commands, "usage: gateway <account|serve>")
 }
 
 func accountCommand(env commandEnv, args []string) error {
@@ -90,19 +89,6 @@ func withStore(env commandEnv, needsKeys bool, run func(config.Config, *pgxpool.
 	}
 	defer pool.Close()
 	return run(cfg, pool, storage.New(pool, cfg.EncryptionKeys))
-}
-
-func migrateCommand(env commandEnv, args []string) error {
-	fs := flags(env, "migrate")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if fs.NArg() != 0 {
-		return errors.New("migrate takes no arguments")
-	}
-	return withStore(env, false, func(_ config.Config, pool *pgxpool.Pool, _ *storage.Store) error {
-		return storage.Migrate(env.ctx, pool)
-	})
 }
 
 func addCommand(env commandEnv, args []string) error {
@@ -208,16 +194,20 @@ func serveCommand(env commandEnv, args []string) error {
 	if fs.NArg() != 0 {
 		return errors.New("serve takes no arguments")
 	}
+	ctx, stop := signal.NotifyContext(env.ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	go func() { <-ctx.Done(); stop() }()
+	env.ctx = ctx
 	logger := telemetry.NewLogger(env.stderr, slog.LevelInfo)
 	slog.SetDefault(logger)
 	return withStore(env, true, func(c config.Config, pool *pgxpool.Pool, store *storage.Store) error {
+		if err := storage.Migrate(ctx, pool); err != nil {
+			return err
+		}
 		g, err := gateway.New(c, gateway.Dependencies{Pool: pool, Store: store, Logger: logger})
 		if err != nil {
 			return err
 		}
-		ctx, stop := signal.NotifyContext(env.ctx, os.Interrupt, syscall.SIGTERM)
-		defer stop()
-		go func() { <-ctx.Done(); stop() }()
 		return g.Serve(ctx)
 	})
 }
