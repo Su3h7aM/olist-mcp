@@ -30,10 +30,12 @@ Rules:
 - [D0003](DECISIONS.md#d0003-decisions-and-status-live-in-agents-and-docsstatusmd) Decisions and status live in `.agents/` and `docs/status.md`, not `docs/adr/`. accepted.
 - [D0004](DECISIONS.md#d0004-prototype-branch-is-not-reused) The `prototype` branch is not reused without a new decision. accepted.
 - [D0034](DECISIONS.md#d0034-only-the-coordinator-decides-and-edits-the-governing-files) Only the coordinator decides and edits the governing files. accepted.
+- [D0037](DECISIONS.md#d0037-the-proxy-depends-on-a-token-interface-the-serve-command-is-wired-in-0009) The proxy depends on a token interface; the serve command is wired in 0009. accepted.
 
 ## Security
 
 - [D0011](DECISIONS.md#d0011-the-gateway-performs-olist-oauth-deeporg-uses-a-fixed-service-credential) The Gateway performs Olist OAuth; DeepORG uses a fixed service credential. accepted.
+- [D0036](DECISIONS.md#d0036-gateway-schema-and-key-file-of-v01) Gateway schema and key file of v0.1. accepted.
 
 ## Upstream DeepORG
 

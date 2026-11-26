@@ -165,3 +165,29 @@ Only the coordinator writes entries. Sub-agents propose decisions in `PROPOSALS.
 Migrations do not use Goose. They are plain SQL files embedded with `embed`, applied in order by a small runner in `internal/storage`, in one transaction per file, recorded in a `schema_migrations` table, under a PostgreSQL advisory lock. Migrations only go forward; a fix is a new migration.
 
 **Consequences.** Three modules (plus their own dependencies) instead of four. The migration runner is our code and needs its own tests. Any other module needs a new decision.
+
+### D0036: Gateway schema and key file of v0.1
+
+- Date: 2026-11-26
+- Issue: 0005
+- Category: Security
+- Status: accepted
+
+**Context.** Issue 0005 created the first migration and the keyring. The table names and the key file format are now a contract for 0006, 0007 and operators.
+
+**Decision.** Tables: `accounts` (UUID `id`, unique `slug`, `name`, `status`), `client_credentials` (client ID and sealed client secret), `oauth_tokens` (sealed access and refresh tokens, `access_expires_at`, nullable `refresh_expires_at`, `obtained_at`, `version` for optimistic checks), `oauth_authorization_states` (hash of `state`, sealed PKCE verifier, expiry; the row is deleted on use), and `schema_migrations`. Every sealed value is three columns (key ID, nonce, ciphertext) and its associated data is `account_id` plus a typed field name (`storage.Field`). The key file is JSON with an `active` key ID and a `keys` map of base64 32-byte AES keys; rotation adds a key, makes it active, and keeps old keys for opening until the rows are sealed again.
+
+**Consequences.** Changes to these tables need a new forward migration. Re-sealing rows after a rotation needs an operator command (follow-up of 0005, not in v0.1 scope unless needed). The replica read-only role gets no grant on these tables (ARCH.md, Security).
+
+### D0037: The proxy depends on a token interface; the serve command is wired in 0009
+
+- Date: 2026-11-26
+- Issue: 0008
+- Category: Process
+- Status: accepted
+
+**Context.** The backlog chain 0006 → 0007 → 0008 is serial. The proxy (route allowlist, request validation, budget, retries) needs a valid access token for one account, but not the details of OAuth or refresh.
+
+**Decision.** `internal/proxy` declares the small interface it consumes (for example `Token(ctx, accountID) (string, error)` and a way to report a rejected token after a `401`). `internal/oauth` implements it in 0006 and 0007. The proxy is developed against a fake of that interface. `internal/proxy` exposes an `http.Handler`; it does not edit `cmd/gateway`. Issue 0006 adds the `serve` command with the OAuth callback; issue 0009 mounts the proxy handler and health routes in it. Both 0006 and 0008 may add fields to `internal/config`; the changes are additive and are merged by keeping both sides.
+
+**Consequences.** 0006 and 0008 run in parallel. The interface is owned by the consumer, so `internal/oauth` does not import `internal/proxy`; the wiring in `cmd/gateway` connects them.

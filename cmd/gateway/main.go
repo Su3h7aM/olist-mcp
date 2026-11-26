@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"io"
@@ -29,6 +30,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, version)
 		return 0
 	}
-	fmt.Fprintln(stderr, "gateway: no command given (v0.1 is in progress, see PLAN.md)")
-	return 2
+	if err := command(context.Background(), fs.Args(), os.Stdin, stdout, stderr); err != nil {
+		fmt.Fprintln(stderr, "gateway:", err)
+		return 2
+	}
+	return 0
 }

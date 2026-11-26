@@ -108,6 +108,8 @@ Decisions that shape this design are in `.agents/DECISIONS.md`:
 - D0031: Olist OAuth flow as documented, with a daily refresh deadline.
 - D0032: Gateway budget follows the Olist rate-limit headers.
 - D0035: Gateway dependencies (pgx v5, x/oauth2, x/time/rate) and embedded SQL migrations.
+- D0036: Gateway schema and key file.
+- D0037: the proxy consumes a token interface; `cmd/gateway` wires OAuth and proxy.
 
 Olist API facts with their sources: `docs/olist-api.md`.
 
