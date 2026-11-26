@@ -1,6 +1,6 @@
 # 0008: P1-04 GET proxy, route allowlist, budget and retries
 
-- status: open
+- status: in-progress
 - agent: sonnet
 - branch: issue/0008-proxy
 - depends-on: 0014 (merged); 0007 only for the real token source (D0037)
@@ -38,7 +38,7 @@ Budget from 0014 (merged): read the `## Result` of `.agents/work/issues/0014-p1-
 - `internal/ratelimit` has no defaults. The gateway configuration must supply `PerMinute`, `Burst`, `MaxConcurrent`, `Reserve` and `MaxBlock`, with conservative defaults in `internal/config`.
 
 ## Log
-- Not started.
+- Started. Read the docs. Spec copy `.agents/scratch/0004/tiny-swagger.json` matches the SHA-256 in `docs/olist-api.md`, so no download is necessary.
 
 ## Follow-ups
 - none
