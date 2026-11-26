@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Su3h7aM/olist-mcp/internal/oauth"
 )
 
 const (
@@ -39,6 +41,8 @@ type Config struct {
 	TokenURL string
 	// Proxy holds the settings of the read proxy.
 	Proxy Proxy
+	// Refresh holds the settings of the token refresh.
+	Refresh oauth.RefreshConfig
 }
 
 // Load reads and validates gateway settings.
@@ -87,6 +91,9 @@ func Load() (Config, error) {
 		return Config{}, errors.New("GATEWAY_REDIRECT_URL must have a callback path and no query or fragment")
 	}
 	if c.Proxy, err = loadProxy(); err != nil {
+		return Config{}, err
+	}
+	if c.Refresh, err = loadRefresh(); err != nil {
 		return Config{}, err
 	}
 	return c, nil

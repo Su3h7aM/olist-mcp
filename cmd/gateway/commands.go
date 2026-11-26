@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -190,6 +191,7 @@ func oauthManager(store *storage.Store, c config.Config) *gatewayoauth.Manager {
 		RedirectURL:      c.RedirectURL,
 		StateTTL:         c.StateTTL,
 		PKCE:             c.PKCE,
+		Refresh:          c.Refresh,
 	})
 }
 
@@ -245,7 +247,11 @@ func serveCommand(env commandEnv, args []string) error {
 			IdleTimeout:       60 * time.Second,
 		}
 		ctx, stop := signal.NotifyContext(env.ctx, os.Interrupt, syscall.SIGTERM)
+		var refreshLoop sync.WaitGroup
+		defer refreshLoop.Wait()
+		// Deferred calls run in reverse order: stop ends the loop before Wait.
 		defer stop()
+		refreshLoop.Go(func() { manager.RunRefreshLoop(ctx) })
 		done := make(chan error, 1)
 		go func() { done <- server.ListenAndServe() }()
 		select {
