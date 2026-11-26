@@ -13,9 +13,33 @@ import (
 	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
+	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
 	"github.com/Su3h7aM/olist-mcp/internal/ratelimit"
 )
+
+// defaultTestCredential grants all catalog GET JSON operations on the test
+// accounts, so existing proxy tests exercise routing, retries and budgets.
+var defaultTestCredential = func() *Credential {
+	ops := make(map[string]OperationGrant)
+	for _, op := range catalog.Operations() {
+		if op.Method == http.MethodGet && op.JSON {
+			ops[op.ID] = OperationGrant{OperationID: op.ID, Method: op.Method}
+		}
+	}
+	return &Credential{
+		ID:          "test-cred",
+		Name:        "test",
+		TokenPrefix: "olgw_test1234",
+		Accounts: map[string]struct{}{
+			"empresa_01": {},
+			"empresa_02": {},
+			"empresa_03": {},
+			"empresa_04": {},
+		},
+		Operations: ops,
+	}
+}()
 
 // tokenPrefix is the start of every fake token. No response and no log of the
 // gateway can contain it.
@@ -181,6 +205,9 @@ func (h *harness) handler(t *testing.T) http.Handler {
 // serve calls the handler and checks that the response holds no token.
 func serve(t *testing.T, h http.Handler, r *http.Request) *httptest.ResponseRecorder {
 	t.Helper()
+	if _, ok := CredentialFromContext(r.Context()); !ok {
+		r = r.WithContext(WithCredential(r.Context(), defaultTestCredential))
+	}
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	if dump := fmt.Sprint(w.Header()) + w.Body.String(); strings.Contains(dump, tokenPrefix) {

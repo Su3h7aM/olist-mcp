@@ -17,17 +17,20 @@ const PathPrefix = "/v1/accounts/"
 // forwardedRequestHeaders are the only caller headers that go to Olist.
 var forwardedRequestHeaders = []string{"Accept"}
 
-// refusedHeaders carry credentials or change the target of a request. Headers
-// that start with forwardedPrefix are also refused.
-var refusedHeaders = []string{"Authorization", "Proxy-Authorization", "Cookie", "Forwarded"}
-
-const forwardedPrefix = "X-Forwarded-"
+// refusedHeaders carry credentials that must not reach the proxy. Forwarding
+// headers (Forwarded, X-Forwarded-*, CF-*) are removed by the server layer
+// (D0042) and are never forwarded to Olist.
+var refusedHeaders = []string{"Authorization", "Proxy-Authorization", "Cookie"}
 
 // target is a caller request that passed the checks.
 type target struct {
 	slug string
 	// route is the matched template of the allowlist.
 	route string
+	// operationID is the catalog operation ID of the matched route.
+	operationID string
+	// method is the HTTP method of the matched catalog operation.
+	method string
 	// read is the upstream request without its token.
 	read olist.Request
 }
@@ -36,7 +39,9 @@ type target struct {
 // route of the result is set as soon as a route matched, also when a later
 // check fails.
 func parseRequest(r *http.Request) (t target, f *failure) {
-	refuse := func(f failure) (target, *failure) { return target{route: t.route}, &f }
+	refuse := func(f failure) (target, *failure) {
+		return target{route: t.route, operationID: t.operationID, method: t.method, slug: t.slug}, &f
+	}
 
 	if r.Method != http.MethodGet {
 		return refuse(errMethodNotAllowed)
@@ -45,7 +50,7 @@ func parseRequest(r *http.Request) (t target, f *failure) {
 		return refuse(errAbsoluteURL)
 	}
 	for name := range r.Header {
-		if slices.Contains(refusedHeaders, name) || strings.HasPrefix(name, forwardedPrefix) {
+		if slices.Contains(refusedHeaders, name) {
 			return refuse(errCallerHeader)
 		}
 	}
@@ -62,10 +67,13 @@ func parseRequest(r *http.Request) (t target, f *failure) {
 		return refuse(errRouteNotAllowed)
 	}
 	t.route = op.Path
+	t.operationID = op.ID
+	t.method = op.Method
 	if accounts.ValidateSlug(slug) != nil {
 		return refuse(errNoAccount)
 	}
-	if !validQuery(r.URL.RawQuery) {
+	t.slug = slug
+	if !validQuery(op, r.URL.RawQuery) {
 		return refuse(errQuery)
 	}
 
@@ -75,14 +83,34 @@ func parseRequest(r *http.Request) (t target, f *failure) {
 			header[name] = values
 		}
 	}
-	t.slug = slug
 	t.read = olist.Request{Path: path, RawQuery: r.URL.RawQuery, Header: header}
 	return t, nil
 }
 
-// validQuery accepts a well-formed query string with no access token in it
-// (RFC 6750 allows a token there). The string goes to Olist unchanged.
-func validQuery(raw string) bool {
+// validQuery accepts a well-formed query string whose parameters all belong to
+// op, respect array vs scalar multiplicity, and pass Parameter.Valid. It also
+// rejects fragments and access_token (RFC 6750).
+func validQuery(op catalog.Operation, raw string) bool {
+	if strings.Contains(raw, "#") {
+		return false
+	}
 	values, err := url.ParseQuery(raw)
-	return err == nil && !values.Has("access_token") && !strings.Contains(raw, "#")
+	if err != nil || values.Has("access_token") {
+		return false
+	}
+	for name, vals := range values {
+		param, ok := op.QueryParameter(name)
+		if !ok {
+			return false
+		}
+		if !param.Array && len(vals) > 1 {
+			return false
+		}
+		for _, v := range vals {
+			if !param.Valid(v) {
+				return false
+			}
+		}
+	}
+	return true
 }

@@ -19,7 +19,7 @@ var forwardedResponseHeaders = append([]string{"Content-Type"}, ratelimit.LimitH
 // fetch reads from Olist for one account until it has a response to forward or
 // a final failure. Each attempt uses the budget of the account. A 401 gets one
 // retry with a new token; that retry does not count against the retry policy.
-func (h *handler) fetch(ctx context.Context, accountID string, request olist.Request, report *Report) (*olist.Response, *failure) {
+func (h *handler) fetch(ctx context.Context, cred *Credential, accountID string, request olist.Request, report *Report) (*olist.Response, *failure) {
 	budget := h.budgets.For(accountID)
 	token, f := h.token(ctx, accountID)
 	if f != nil {
@@ -28,7 +28,7 @@ func (h *handler) fetch(ctx context.Context, accountID string, request olist.Req
 	renewed := false
 	for failures := 0; ; {
 		request.Token = token
-		res, limited, err := h.attempt(ctx, budget, request, report)
+		res, limited, err := h.attempt(ctx, cred, accountID, budget, request, report)
 
 		if res != nil && res.Status == http.StatusUnauthorized && !limited {
 			if renewed {
@@ -61,9 +61,13 @@ func (h *handler) fetch(ctx context.Context, accountID string, request olist.Req
 	}
 }
 
-// attempt sends one request within the budget. It frees the concurrency slot
-// before it returns, so that no slot stays in use during a backoff pause.
-func (h *handler) attempt(ctx context.Context, budget *ratelimit.Budget, request olist.Request, report *Report) (res *olist.Response, limited bool, err error) {
+// attempt sends one request within the per-credential rate and the account
+// budget. It frees the concurrency slot before it returns, so that no slot
+// stays in use during a backoff pause.
+func (h *handler) attempt(ctx context.Context, cred *Credential, accountID string, budget *ratelimit.Budget, request olist.Request, report *Report) (res *olist.Response, limited bool, err error) {
+	if err := h.credLimits.Wait(ctx, cred.ID, accountID, cred.RatePerMinute); err != nil {
+		return nil, false, err
+	}
 	release, err := budget.Acquire(ctx)
 	if err != nil {
 		return nil, false, err

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -34,7 +35,7 @@ func TestReport(t *testing.T) {
 	}{
 		"success": {
 			target: "/v1/accounts/empresa_01/pedidos/7",
-			want:   Report{Account: "empresa_01", Route: "/pedidos/{idPedido}", Status: 200, Attempts: 1},
+			want:   Report{Account: "empresa_01", RequestedAccount: "empresa_01", Route: "/pedidos/{idPedido}", OperationID: "ObterPedidoAction", Status: 200, Attempts: 1},
 		},
 		"method": {
 			method: http.MethodPost, target: ordersURL,
@@ -46,39 +47,39 @@ func TestReport(t *testing.T) {
 		},
 		"query": {
 			target: ordersURL + "?access_token=x",
-			want:   Report{Route: "/pedidos", Status: 400, Code: "invalid_request"},
+			want:   Report{RequestedAccount: "empresa_01", Route: "/pedidos", OperationID: "ListarPedidosAction", Status: 400, Code: "invalid_request"},
 		},
 		"unknown account": {
 			target: "/v1/accounts/empresa_99/pedidos",
-			want:   Report{Route: "/pedidos", Status: 404, Code: "account_not_found"},
+			want:   Report{RequestedAccount: "empresa_99", Route: "/pedidos", OperationID: "ListarPedidosAction", Status: 404, Code: "account_not_found"},
 		},
 		"inactive account": {
 			target: "/v1/accounts/empresa_02/pedidos",
-			want:   Report{Account: "empresa_02", Route: "/pedidos", Status: 409, Code: "account_not_authorized"},
+			want:   Report{Account: "empresa_02", RequestedAccount: "empresa_02", Route: "/pedidos", OperationID: "ListarPedidosAction", Status: 409, Code: "account_not_authorized"},
 		},
 		"lookup failure": {
 			target: ordersURL,
 			change: func(h *harness) { h.accounts.err = cause },
-			want:   Report{Route: "/pedidos", Status: 500, Code: "internal_error", Cause: cause},
+			want:   Report{RequestedAccount: "empresa_01", Route: "/pedidos", OperationID: "ListarPedidosAction", Status: 500, Code: "internal_error", Cause: cause},
 		},
 		"token failure": {
 			target: ordersURL,
 			change: func(h *harness) { h.tokens.tokenErr = cause },
-			want:   Report{Account: "empresa_01", Route: "/pedidos", Status: 503, Code: "token_unavailable", Cause: cause},
+			want:   Report{Account: "empresa_01", RequestedAccount: "empresa_01", Route: "/pedidos", OperationID: "ListarPedidosAction", Status: 503, Code: "token_unavailable", Cause: cause},
 		},
 		"retries after a 401": {
 			target: ordersURL,
 			change: func(h *harness) {
 				h.upstream.replies = []reply{{status: 401}, {status: 500}, {err: cause}}
 			},
-			want: Report{Account: "empresa_01", Route: "/pedidos", Status: 502, Code: "upstream_unavailable", Attempts: 4, Cause: cause},
+			want: Report{Account: "empresa_01", RequestedAccount: "empresa_01", Route: "/pedidos", OperationID: "ListarPedidosAction", Status: 502, Code: "upstream_unavailable", Attempts: 4, Cause: cause},
 		},
 		"no budget, so no attempt": {
 			target: ordersURL,
 			change: func(h *harness) {
 				h.upstream.replies = []reply{{status: 429, headers: []string{"Retry-After", "3600"}}}
 			},
-			want: Report{Account: "empresa_01", Route: "/pedidos", Status: 429, Code: "rate_limited", Attempts: 1},
+			want: Report{Account: "empresa_01", RequestedAccount: "empresa_01", Route: "/pedidos", OperationID: "ListarPedidosAction", Status: 429, Code: "rate_limited", Attempts: 1},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -96,7 +97,7 @@ func TestReport(t *testing.T) {
 					t.Errorf("cause = %v, want %v", got.Cause, tc.want.Cause)
 				}
 				got.Cause, tc.want.Cause = nil, nil
-				if got != tc.want {
+				if !reflect.DeepEqual(got, tc.want) {
 					t.Errorf("report = %+v, want %+v", got, tc.want)
 				}
 			})

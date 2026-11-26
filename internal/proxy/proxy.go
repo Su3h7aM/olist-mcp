@@ -48,13 +48,14 @@ type TokenSource interface {
 }
 
 // Options are the dependencies and settings of the handler. All fields are
-// required, except Jitter, Now and Report.
+// required, except CredentialLimits, Jitter, Now and Report.
 type Options struct {
-	Accounts Accounts
-	Tokens   TokenSource
-	Client   *olist.Client
-	Budgets  *ratelimit.Registry
-	Retry    RetryPolicy
+	Accounts         Accounts
+	Tokens           TokenSource
+	Client           *olist.Client
+	Budgets          *ratelimit.Registry
+	CredentialLimits *ratelimit.CredentialLimiter
+	Retry            RetryPolicy
 	// Timeout limits one caller request, with all its waits and attempts.
 	Timeout time.Duration
 	// Jitter returns a random duration from zero up to, but not including, its
@@ -69,15 +70,16 @@ type Options struct {
 }
 
 type handler struct {
-	accounts Accounts
-	tokens   TokenSource
-	client   *olist.Client
-	budgets  *ratelimit.Registry
-	retry    RetryPolicy
-	timeout  time.Duration
-	jitter   func(time.Duration) time.Duration
-	now      func() time.Time
-	report   func(context.Context, Report)
+	accounts   Accounts
+	tokens     TokenSource
+	client     *olist.Client
+	budgets    *ratelimit.Registry
+	credLimits *ratelimit.CredentialLimiter
+	retry      RetryPolicy
+	timeout    time.Duration
+	jitter     func(time.Duration) time.Duration
+	now        func() time.Time
+	report     func(context.Context, Report)
 }
 
 // New returns the handler of GET PathPrefix{slug}/{route}, or an error if the
@@ -92,6 +94,9 @@ func New(o Options) (http.Handler, error) {
 	if err := o.Retry.Validate(); err != nil {
 		return nil, fmt.Errorf("proxy: Retry: %w", err)
 	}
+	if o.CredentialLimits == nil {
+		o.CredentialLimits = ratelimit.NewCredentialLimiter(nil)
+	}
 	if o.Now == nil {
 		o.Now = time.Now
 	}
@@ -99,15 +104,16 @@ func New(o Options) (http.Handler, error) {
 		o.Report = func(context.Context, Report) {}
 	}
 	return &handler{
-		accounts: o.Accounts,
-		tokens:   o.Tokens,
-		client:   o.Client,
-		budgets:  o.Budgets,
-		retry:    o.Retry,
-		timeout:  o.Timeout,
-		jitter:   o.Jitter,
-		now:      o.Now,
-		report:   o.Report,
+		accounts:   o.Accounts,
+		tokens:     o.Tokens,
+		client:     o.Client,
+		budgets:    o.Budgets,
+		credLimits: o.CredentialLimits,
+		retry:      o.Retry,
+		timeout:    o.Timeout,
+		jitter:     o.Jitter,
+		now:        o.Now,
+		report:     o.Report,
 	}, nil
 }
 
@@ -126,10 +132,19 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // read checks a caller request and reads its response from Olist. It records in
 // report what it learns about the request.
 func (h *handler) read(r *http.Request, report *Report) (*olist.Response, *failure) {
+	cred, ok := CredentialFromContext(r.Context())
+	if !ok {
+		return nil, errUnauthorized.because(nil)
+	}
 	target, f := parseRequest(r)
 	report.Route = target.route
+	report.OperationID = target.operationID
+	report.RequestedAccount = target.slug
 	if f != nil {
 		return nil, f
+	}
+	if !cred.AllowsAccount(target.slug) {
+		return nil, errNoAccount.because(nil)
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), h.timeout)
 	defer cancel()
@@ -139,7 +154,18 @@ func (h *handler) read(r *http.Request, report *Report) (*olist.Response, *failu
 	if f != nil {
 		return nil, f
 	}
-	return h.fetch(ctx, account.ID, target.read, report)
+	grant, ok := cred.Operation(target.operationID)
+	if !ok || grant.Method != http.MethodGet || target.method != http.MethodGet {
+		return nil, errOperationDenied.because(nil)
+	}
+	mergedQuery, f := applyFixedFilters(target.read.RawQuery, grant.FixedFilters)
+	if f != nil {
+		return nil, f
+	}
+	target.read.RawQuery = mergedQuery
+	report.FixedFilters = cloneFilters(grant.FixedFilters)
+
+	return h.fetch(ctx, cred, account.ID, target.read, report)
 }
 
 // activeAccount resolves a slug to an account that can read from Olist. It also

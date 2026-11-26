@@ -29,10 +29,12 @@ var (
 	errUnauthorized     = failure{status: http.StatusUnauthorized, code: "unauthorized", message: "a valid service credential is required"}
 	errMethodNotAllowed = failure{status: http.StatusMethodNotAllowed, code: "method_not_allowed", message: "only GET is allowed"}
 	errAbsoluteURL      = failure{status: http.StatusBadRequest, code: "invalid_request", message: "absolute URLs are not allowed"}
-	errCallerHeader     = failure{status: http.StatusBadRequest, code: "invalid_request", message: "credential and forwarding headers are not allowed"}
+	errCallerHeader     = failure{status: http.StatusBadRequest, code: "invalid_request", message: "credential headers are not allowed"}
 	errQuery            = failure{status: http.StatusBadRequest, code: "invalid_request", message: "the query string is not valid"}
 	errRouteNotAllowed  = failure{status: http.StatusNotFound, code: "route_not_allowed", message: "the route is not allowed"}
 	errNoAccount        = failure{status: http.StatusNotFound, code: "account_not_found", message: "the account does not exist"}
+	errOperationDenied  = failure{status: http.StatusForbidden, code: "operation_not_allowed", message: "the credential is not allowed to call this operation"}
+	errFilterOverride   = failure{status: http.StatusForbidden, code: "filter_not_allowed", message: "a fixed filter parameter cannot be sent by the caller"}
 	errAccountInactive  = failure{status: http.StatusConflict, code: "account_not_authorized", message: "the account is not authorized"}
 	errAccountLookup    = failure{status: http.StatusInternalServerError, code: "internal_error", message: "the account lookup failed"}
 	errTokenUnavailable = failure{status: http.StatusServiceUnavailable, code: "token_unavailable", message: "no access token is available"}

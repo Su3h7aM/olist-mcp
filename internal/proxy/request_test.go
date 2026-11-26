@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 )
 
 func TestRefusedRequests(t *testing.T) {
@@ -58,20 +60,24 @@ func TestRefusedRequests(t *testing.T) {
 		"slug traversal":   {target: "/v1/accounts/../pedidos", want: errNoAccount},
 		"encoded slug":     {target: "/v1/accounts/%2e%2e/pedidos", want: errNoAccount},
 
-		"bad query escape": {target: ordersURL + "?nome=%zz", want: errQuery},
-		"semicolon query":  {target: ordersURL + "?a=1;b=2", want: errQuery},
-		"query fragment":   {target: ordersURL + "?a=1#b", want: errQuery},
-		"query token":      {target: ordersURL + "?access_token=x", want: errQuery},
-		"encoded token":    {target: ordersURL + "?access%5Ftoken=x", want: errQuery},
+		"bad query escape":  {target: ordersURL + "?nome=%zz", want: errQuery},
+		"semicolon query":   {target: ordersURL + "?a=1;b=2", want: errQuery},
+		"query fragment":    {target: ordersURL + "?a=1#b", want: errQuery},
+		"query token":       {target: ordersURL + "?access_token=x", want: errQuery},
+		"encoded token":     {target: ordersURL + "?access%5Ftoken=x", want: errQuery},
+		"unknown param":     {target: ordersURL + "?desconhecido=1", want: errQuery},
+		"wrong case param":  {target: base + "/contas-receber?Situacao=aberto", want: errQuery},
+		"bracketed alias":   {target: base + "/contas-receber?situacao[]=aberto", want: errQuery},
+		"param on no-query": {target: base + "/pedidos/7?limit=1", want: errQuery},
+		"duplicate scalar":  {target: ordersURL + "?limit=10&limit=20", want: errQuery},
+		"invalid integer":   {target: ordersURL + "?limit=abc", want: errQuery},
+		"invalid enum":      {target: base + "/contas-receber?situacao=invalida", want: errQuery},
+		"empty enum value":  {target: base + "/contas-receber?situacao=", want: errQuery},
 
 		"Authorization":       {target: ordersURL, header: "Authorization", want: errCallerHeader},
 		"lower authorization": {target: ordersURL, header: "authorization", want: errCallerHeader},
 		"Proxy-Authorization": {target: ordersURL, header: "Proxy-Authorization", want: errCallerHeader},
 		"Cookie":              {target: ordersURL, header: "Cookie", want: errCallerHeader},
-		"Forwarded":           {target: ordersURL, header: "Forwarded", want: errCallerHeader},
-		"X-Forwarded-Host":    {target: ordersURL, header: "X-Forwarded-Host", want: errCallerHeader},
-		"X-Forwarded-Proto":   {target: ordersURL, header: "x-forwarded-proto", want: errCallerHeader},
-		"X-Forwarded-For":     {target: ordersURL, header: "X-Forwarded-For", want: errCallerHeader},
 	}
 	h := newHarness()
 	handler := h.handler(t)
@@ -97,16 +103,54 @@ func TestRefusedRequests(t *testing.T) {
 	}
 }
 
+func TestValidQueryArrayItems(t *testing.T) {
+	op := catalog.Operation{
+		ID: "TestOp",
+		Query: []catalog.Parameter{
+			{Name: "ids", Type: "integer", Array: true},
+			{Name: "status", Type: "string", Array: true, Enum: []string{"ok", "pending"}},
+			{Name: "limit", Type: "integer", Array: false},
+		},
+	}
+	for _, raw := range []string{
+		"",
+		"ids=1&ids=2",
+		"status=ok&status=pending&limit=10",
+	} {
+		if !validQuery(op, raw) {
+			t.Errorf("validQuery(%q) = false, want true", raw)
+		}
+	}
+	for _, raw := range []string{
+		"ids=1&ids=abc",
+		"ids[]=1",
+		"status=ok&status=bad",
+		"limit=1&limit=2",
+		"Limit=1",
+		"unknown=1",
+	} {
+		if validQuery(op, raw) {
+			t.Errorf("validQuery(%q) = true, want false", raw)
+		}
+	}
+}
+
 func TestForwardsOnlyAllowedParts(t *testing.T) {
 	h := newHarness()
-	r := httptest.NewRequest(http.MethodGet, "/v1/accounts/empresa_01/pedidos/7?nome=a%20b&marcadores=x&marcadores=y", nil)
+	r := httptest.NewRequest(http.MethodGet, "/v1/accounts/empresa_01/pedidos?nomeCliente=a%20b&marcadores=x&marcadores=y", nil)
 	r.Host = "other.test"
 	for name, value := range map[string]string{
-		"Accept":          "application/json",
-		"Accept-Encoding": "br",
-		"User-Agent":      "caller",
-		"X-Api-Key":       "caller-key",
-		"X-Original-Host": "other.test",
+		"Accept":            "application/json",
+		"Accept-Encoding":   "br",
+		"User-Agent":        "caller",
+		"X-Api-Key":         "caller-key",
+		"X-Original-Host":   "other.test",
+		"Forwarded":         "for=203.0.113.10;proto=https",
+		"X-Forwarded-For":   "203.0.113.10",
+		"X-Forwarded-Host":  "other.test",
+		"X-Forwarded-Proto": "https",
+		"CF-Connecting-IP":  "203.0.113.10",
+		"CF-Ray":            "fake-ray",
 	} {
 		r.Header.Set(name, value)
 	}
@@ -115,7 +159,7 @@ func TestForwardsOnlyAllowedParts(t *testing.T) {
 	}
 
 	sent := h.upstream.requests[0]
-	if got, want := sent.URL.String(), "https://olist.test/public-api/v3/pedidos/7?nome=a%20b&marcadores=x&marcadores=y"; got != want {
+	if got, want := sent.URL.String(), "https://olist.test/public-api/v3/pedidos?nomeCliente=a%20b&marcadores=x&marcadores=y"; got != want {
 		t.Errorf("URL = %s, want %s", got, want)
 	}
 	if sent.Host != "olist.test" || sent.Method != http.MethodGet {

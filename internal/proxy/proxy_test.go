@@ -315,7 +315,10 @@ func TestOverHTTP(t *testing.T) {
 
 	h := newHarness()
 	h.client.BaseURL, h.client.Transport = olistServer.URL, nil
-	gateway := httptest.NewServer(h.handler(t))
+	next := h.handler(t)
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(WithCredential(r.Context(), defaultTestCredential)))
+	}))
 	defer gateway.Close()
 
 	for path, want := range map[string]int{"estoque/5": http.StatusOK, "info": http.StatusBadGateway} {
