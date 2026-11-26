@@ -1,0 +1,128 @@
+package proxy
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+func TestRefusedRequests(t *testing.T) {
+	const base = "/v1/accounts/empresa_01"
+	tests := map[string]struct {
+		method string
+		target string
+		header string
+		want   failure
+	}{
+		"POST":    {method: "POST", target: ordersURL, want: errMethodNotAllowed},
+		"PUT":     {method: "PUT", target: ordersURL, want: errMethodNotAllowed},
+		"PATCH":   {method: "PATCH", target: ordersURL, want: errMethodNotAllowed},
+		"DELETE":  {method: "DELETE", target: ordersURL, want: errMethodNotAllowed},
+		"HEAD":    {method: "HEAD", target: ordersURL, want: errMethodNotAllowed},
+		"OPTIONS": {method: "OPTIONS", target: ordersURL, want: errMethodNotAllowed},
+
+		"absolute URL":     {target: "http://other.test" + ordersURL, want: errAbsoluteURL},
+		"absolute HTTPS":   {target: "https://api.tiny.com.br" + ordersURL, want: errAbsoluteURL},
+		"scheme relative":  {target: "//other.test" + ordersURL, want: errRouteNotAllowed},
+		"URL as route":     {target: base + "/http://other.test/pedidos", want: errRouteNotAllowed},
+		"encoded URL":      {target: base + "/http%3A%2F%2Fother.test", want: errRouteNotAllowed},
+		"user in route":    {target: base + "/@other.test", want: errRouteNotAllowed},
+		"traversal":        {target: base + "/../empresa_02/pedidos", want: errRouteNotAllowed},
+		"inner traversal":  {target: base + "/pedidos/../contatos", want: errRouteNotAllowed},
+		"final traversal":  {target: base + "/pedidos/..", want: errRouteNotAllowed},
+		"dot segment":      {target: base + "/./pedidos", want: errRouteNotAllowed},
+		"encoded dots":     {target: base + "/%2e%2e/pedidos", want: errRouteNotAllowed},
+		"encoded dots up":  {target: base + "/pedidos/%2E%2E", want: errRouteNotAllowed},
+		"double encoding":  {target: base + "/pedidos/%252e%252e", want: errRouteNotAllowed},
+		"encoded slash":    {target: base + "/pedidos%2f1", want: errRouteNotAllowed},
+		"encoded slash up": {target: base + "/pedidos/1%2F..%2F..", want: errRouteNotAllowed},
+		"encoded digit":    {target: base + "/pedidos/%31", want: errRouteNotAllowed},
+		"encoded letter":   {target: base + "/%70edidos", want: errRouteNotAllowed},
+		"backslash":        {target: base + `/pedidos\..`, want: errRouteNotAllowed},
+		"encoded NUL":      {target: base + "/pedidos/1%00", want: errRouteNotAllowed},
+		"matrix parameter": {target: base + "/pedidos;x", want: errRouteNotAllowed},
+		"double slash":     {target: base + "//pedidos", want: errRouteNotAllowed},
+		"trailing slash":   {target: base + "/pedidos/", want: errRouteNotAllowed},
+		"text ID":          {target: base + "/pedidos/abc", want: errRouteNotAllowed},
+		"negative ID":      {target: base + "/pedidos/-1", want: errRouteNotAllowed},
+		"huge ID":          {target: base + "/pedidos/123456789012345678901", want: errRouteNotAllowed},
+		"unknown route":    {target: base + "/segredos", want: errRouteNotAllowed},
+		"longer route":     {target: base + "/pedidos/1/marcadores/2", want: errRouteNotAllowed},
+		"binary route":     {target: base + "/notas/1/comprovante", want: errRouteNotAllowed},
+		"letter case":      {target: base + "/Pedidos", want: errRouteNotAllowed},
+		"no route":         {target: base, want: errRouteNotAllowed},
+		"empty route":      {target: base + "/", want: errRouteNotAllowed},
+		"other prefix":     {target: "/v2/accounts/empresa_01/pedidos", want: errRouteNotAllowed},
+		"no slug":          {target: "/v1/accounts//pedidos", want: errNoAccount},
+		"slug letter case": {target: "/v1/accounts/Empresa_01/pedidos", want: errNoAccount},
+		"slug traversal":   {target: "/v1/accounts/../pedidos", want: errNoAccount},
+		"encoded slug":     {target: "/v1/accounts/%2e%2e/pedidos", want: errNoAccount},
+
+		"bad query escape": {target: ordersURL + "?nome=%zz", want: errQuery},
+		"semicolon query":  {target: ordersURL + "?a=1;b=2", want: errQuery},
+		"query fragment":   {target: ordersURL + "?a=1#b", want: errQuery},
+		"query token":      {target: ordersURL + "?access_token=x", want: errQuery},
+		"encoded token":    {target: ordersURL + "?access%5Ftoken=x", want: errQuery},
+
+		"Authorization":       {target: ordersURL, header: "Authorization", want: errCallerHeader},
+		"lower authorization": {target: ordersURL, header: "authorization", want: errCallerHeader},
+		"Proxy-Authorization": {target: ordersURL, header: "Proxy-Authorization", want: errCallerHeader},
+		"Cookie":              {target: ordersURL, header: "Cookie", want: errCallerHeader},
+		"Forwarded":           {target: ordersURL, header: "Forwarded", want: errCallerHeader},
+		"X-Forwarded-Host":    {target: ordersURL, header: "X-Forwarded-Host", want: errCallerHeader},
+		"X-Forwarded-Proto":   {target: ordersURL, header: "x-forwarded-proto", want: errCallerHeader},
+		"X-Forwarded-For":     {target: ordersURL, header: "X-Forwarded-For", want: errCallerHeader},
+	}
+	h := newHarness()
+	handler := h.handler(t)
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			method := tc.method
+			if method == "" {
+				method = http.MethodGet
+			}
+			r := httptest.NewRequest(method, tc.target, nil)
+			if tc.header != "" {
+				r.Header.Set(tc.header, "caller-value")
+			}
+			w := serve(t, handler, r)
+			assertError(t, w, tc.want)
+			if allow := w.Header().Get("Allow"); (allow == "GET") != (tc.want == errMethodNotAllowed) {
+				t.Errorf("Allow = %q", allow)
+			}
+		})
+	}
+	if h.upstream.calls() != 0 || h.tokens.calls != 0 {
+		t.Errorf("a refused request reached the upstream (%d) or the tokens (%d)", h.upstream.calls(), h.tokens.calls)
+	}
+}
+
+func TestForwardsOnlyAllowedParts(t *testing.T) {
+	h := newHarness()
+	r := httptest.NewRequest(http.MethodGet, "/v1/accounts/empresa_01/pedidos/7?nome=a%20b&marcadores=x&marcadores=y", nil)
+	r.Host = "other.test"
+	for name, value := range map[string]string{
+		"Accept":          "application/json",
+		"Accept-Encoding": "br",
+		"User-Agent":      "caller",
+		"X-Api-Key":       "caller-key",
+		"X-Original-Host": "other.test",
+	} {
+		r.Header.Set(name, value)
+	}
+	if w := serve(t, h.handler(t), r); w.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", w.Code, w.Body)
+	}
+
+	sent := h.upstream.requests[0]
+	if got, want := sent.URL.String(), "https://olist.test/public-api/v3/pedidos/7?nome=a%20b&marcadores=x&marcadores=y"; got != want {
+		t.Errorf("URL = %s, want %s", got, want)
+	}
+	if sent.Host != "olist.test" || sent.Method != http.MethodGet {
+		t.Errorf("request = %s, host %s", sent.Method, sent.Host)
+	}
+	want := http.Header{"Accept": {"application/json"}, "Authorization": {"Bearer " + tokenPrefix + "1"}}
+	if got := sent.Header; len(got) != len(want) || got.Get("Accept") != want.Get("Accept") || got.Get("Authorization") != want.Get("Authorization") {
+		t.Errorf("headers = %v, want %v", got, want)
+	}
+}

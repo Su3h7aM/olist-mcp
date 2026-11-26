@@ -1,0 +1,61 @@
+package config
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Su3h7aM/olist-mcp/internal/ratelimit"
+)
+
+func TestProxyDefaultsAreValid(t *testing.T) {
+	p, err := loadProxy()
+	if err != nil || p != defaultProxy() {
+		t.Fatalf("loadProxy = %+v, %v", p, err)
+	}
+	if _, err := ratelimit.NewRegistry(p.Budget); err != nil {
+		t.Error(err)
+	}
+	if p.UpstreamTimeout >= p.RequestTimeout {
+		t.Errorf("one attempt can use the whole request time: %+v", p)
+	}
+}
+
+func TestProxyOverrides(t *testing.T) {
+	for name, value := range map[string]string{
+		"GATEWAY_BUDGET_PER_MINUTE":           "50",
+		"GATEWAY_BUDGET_BURST":                "4",
+		"GATEWAY_BUDGET_MAX_CONCURRENT":       "5",
+		"GATEWAY_BUDGET_RESERVE":              "0",
+		"GATEWAY_BUDGET_MAX_BLOCK":            "3m",
+		"GATEWAY_RETRY_ATTEMPTS":              "6",
+		"GATEWAY_RETRY_BASE_DELAY":            "1s",
+		"GATEWAY_RETRY_MAX_DELAY":             "7s",
+		"GATEWAY_REQUEST_TIMEOUT":             "90s",
+		"GATEWAY_UPSTREAM_TIMEOUT":            "8s",
+		"GATEWAY_UPSTREAM_MAX_RESPONSE_BYTES": "1024",
+	} {
+		t.Setenv(name, value)
+	}
+	var want Proxy
+	want.Budget = ratelimit.Config{PerMinute: 50, Burst: 4, MaxConcurrent: 5, MaxBlock: 3 * time.Minute}
+	want.Retry.Attempts, want.Retry.BaseDelay, want.Retry.MaxDelay = 6, time.Second, 7*time.Second
+	want.RequestTimeout, want.UpstreamTimeout, want.MaxResponseBytes = 90*time.Second, 8*time.Second, 1024
+	if p, err := loadProxy(); err != nil || p != want {
+		t.Errorf("loadProxy = %+v, %v, want %+v", p, err, want)
+	}
+}
+
+func TestProxyRejectsMalformedValues(t *testing.T) {
+	t.Setenv("GATEWAY_BUDGET_BURST", "many")
+	t.Setenv("GATEWAY_REQUEST_TIMEOUT", "60")
+	_, err := loadProxy()
+	if err == nil {
+		t.Fatal("loadProxy accepted malformed values")
+	}
+	for _, name := range []string{"GATEWAY_BUDGET_BURST", "GATEWAY_REQUEST_TIMEOUT"} {
+		if !strings.Contains(err.Error(), name) {
+			t.Errorf("error %q does not name %s", err, name)
+		}
+	}
+}

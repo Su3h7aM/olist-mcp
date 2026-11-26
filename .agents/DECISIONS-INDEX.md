@@ -36,6 +36,7 @@ Rules:
 
 - [D0011](DECISIONS.md#d0011-the-gateway-performs-olist-oauth-deeporg-uses-a-fixed-service-credential) The Gateway performs Olist OAuth; DeepORG uses a fixed service credential. accepted.
 - [D0036](DECISIONS.md#d0036-gateway-schema-and-key-file-of-v01) Gateway schema and key file of v0.1. accepted.
+- [D0038](DECISIONS.md#d0038-gateway-listeners-service-authentication-and-metrics) Gateway listeners, service authentication and metrics. accepted.
 
 ## Upstream DeepORG
 

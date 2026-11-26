@@ -191,3 +191,22 @@ Migrations do not use Goose. They are plain SQL files embedded with `embed`, app
 **Decision.** `internal/proxy` declares the small interface it consumes (for example `Token(ctx, accountID) (string, error)` and a way to report a rejected token after a `401`). `internal/oauth` implements it in 0006 and 0007. The proxy is developed against a fake of that interface. `internal/proxy` exposes an `http.Handler`; it does not edit `cmd/gateway`. Issue 0006 adds the `serve` command with the OAuth callback; issue 0009 mounts the proxy handler and health routes in it. Both 0006 and 0008 may add fields to `internal/config`; the changes are additive and are merged by keeping both sides.
 
 **Consequences.** 0006 and 0008 run in parallel. The interface is owned by the consumer, so `internal/oauth` does not import `internal/proxy`; the wiring in `cmd/gateway` connects them.
+
+### D0038: Gateway listeners, service authentication and metrics
+
+- Date: 2026-11-26
+- Issue: 0009
+- Category: Security
+- Status: accepted
+
+**Context.** Issue 0008 delivered the proxy handler without caller authentication; it refuses an `Authorization` header. Issue 0006 serves the OAuth callback on `GATEWAY_LISTEN_ADDR`. The callback must be reachable by the operator's browser (through an ingress in production), while the proxy, health and metrics must stay on the private network (ARCH.md, gateway component). `PLAN.md` asks for Prometheus metrics; the Prometheus client library brings many modules for a few counters.
+
+**Decision.**
+
+- Two listeners in `gateway serve`. The internal API (`GATEWAY_LISTEN_ADDR`, default `127.0.0.1:8080`) serves the proxy, `/healthz`, `/readyz` and `/metrics`. The callback listener (`GATEWAY_CALLBACK_LISTEN_ADDR`, default `127.0.0.1:8787`) serves only the OAuth callback path. The variable of issue 0006 is renamed accordingly.
+- Service authentication on the proxy: one static bearer token read from `GATEWAY_SERVICE_TOKEN_FILE` (D0011), compared in constant time. The middleware removes the `Authorization` header before the proxy handler runs. A missing or wrong token gives `401` with the typed JSON error of the proxy. `/healthz` and `/readyz` need no token and return no account data. `/metrics` needs the bearer from `GATEWAY_METRICS_TOKEN_FILE`; without that file `/metrics` is not served.
+- Readiness checks the database only. It does not depend on any account being authorized.
+- Metrics: a small own implementation in `internal/telemetry` (counters, gauges and fixed-bucket histograms with labels, Prometheus text exposition format 0.0.4). No new module. Labels never carry tokens, query strings or personal data; the account label is the slug.
+- Logs: `log/slog` JSON to stderr, one line per proxied request with request ID, slug, route template (not the raw path), status, attempts, duration and error code. Never tokens, query strings, bodies or headers.
+
+**Consequences.** Operators expose only the callback listener through the ingress. A later need for histograms with many series or exemplars may justify the Prometheus client, with a new decision.

@@ -1,0 +1,399 @@
+package proxy
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"log"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+)
+
+func TestAccountResolution(t *testing.T) {
+	secret := errors.New("database says " + tokenPrefix)
+	for name, tc := range map[string]struct {
+		slug   string
+		lookup error
+		want   failure
+	}{
+		"unknown":                  {"empresa_99", nil, errNoAccount},
+		"pending":                  {"empresa_02", nil, errAccountInactive},
+		"reauthorization required": {"empresa_03", nil, errAccountInactive},
+		"disabled":                 {"empresa_04", nil, errAccountInactive},
+		"lookup failure":           {"empresa_01", secret, errAccountLookup},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness()
+			h.accounts.err = tc.lookup
+			assertError(t, get(t, h.handler(t), "/v1/accounts/"+tc.slug+"/pedidos"), tc.want)
+			if h.upstream.calls() != 0 || h.tokens.calls != 0 {
+				t.Error("the request reached the tokens or the upstream")
+			}
+		})
+	}
+}
+
+func TestPassThrough(t *testing.T) {
+	for _, status := range []int{http.StatusOK, http.StatusBadRequest, http.StatusNotFound} {
+		const body = "{\"itens\": [ ]}\n"
+		h := newHarness(reply{status: status, body: body, headers: []string{
+			"Content-Type", "application/json;charset=utf-8",
+			"X-RateLimit-Limit", "120",
+			"X-RateLimit-Remaining", "119",
+			"X-RateLimit-Reset", "30",
+			"Set-Cookie", "session=1",
+			"Authorization", "Bearer x",
+			"Location", "https://other.test",
+			"Server", "upstream",
+		}})
+		w := get(t, h.handler(t), ordersURL)
+		if w.Code != status || w.Body.String() != body {
+			t.Errorf("response = %d %q, want %d %q", w.Code, w.Body, status, body)
+		}
+		want := http.Header{
+			"Content-Type":           {"application/json;charset=utf-8"},
+			"X-Ratelimit-Limit":      {"120"},
+			"X-Ratelimit-Remaining":  {"119"},
+			"X-Ratelimit-Reset":      {"30"},
+			"X-Content-Type-Options": {"nosniff"},
+		}
+		got := w.Result().Header
+		if len(got) != len(want) {
+			t.Errorf("headers = %v, want %v", got, want)
+		}
+		for name := range want {
+			if got.Get(name) != want.Get(name) {
+				t.Errorf("%s = %q, want %q", name, got.Get(name), want.Get(name))
+			}
+		}
+		if h.upstream.calls() != 1 {
+			t.Errorf("status %d: calls = %d, want 1", status, h.upstream.calls())
+		}
+	}
+}
+
+func TestNoGuessedContentType(t *testing.T) {
+	h := newHarness(reply{status: http.StatusOK, body: "<html>"})
+	if got := get(t, h.handler(t), ordersURL).Result().Header.Get("Content-Type"); got != "" {
+		t.Errorf("Content-Type = %q, want none", got)
+	}
+}
+
+func TestUpstreamOutcomes(t *testing.T) {
+	ok := reply{status: http.StatusOK, body: "{}"}
+	status := func(code int, headers ...string) reply { return reply{status: code, headers: headers} }
+	unauthorized := status(http.StatusUnauthorized)
+	reset := errors.New("connection reset by " + tokenPrefix)
+
+	tests := map[string]struct {
+		replies    []reply
+		want       *failure // nil for success
+		calls      int
+		rejected   int
+		elapsed    time.Duration // with no jitter, the backoffs are 0.5 s and 1 s
+		retryAfter string
+	}{
+		"success":                  {replies: []reply{ok}, calls: 1},
+		"401 then success":         {replies: []reply{unauthorized, ok}, calls: 2, rejected: 1},
+		"401 twice":                {replies: []reply{unauthorized}, want: &errCredential, calls: 2, rejected: 1},
+		"401 is no failed attempt": {replies: []reply{status(500), unauthorized, status(500), ok}, calls: 4, rejected: 1, elapsed: 1500 * time.Millisecond},
+		"403":                      {replies: []reply{status(403)}, want: &errPermission, calls: 1},
+		"403 at the limit":         {replies: []reply{status(403, "X-RateLimit-Remaining", "0", "X-RateLimit-Reset", "7"), ok}, calls: 2, elapsed: 7 * time.Second},
+		"429 with Retry-After":     {replies: []reply{status(429, "Retry-After", "5"), ok}, calls: 2, elapsed: 5 * time.Second},
+		"429 with reset":           {replies: []reply{status(429, "X-RateLimit-Reset", "9"), ok}, calls: 2, elapsed: 9 * time.Second},
+		"429 always":               {replies: []reply{status(429, "Retry-After", "2")}, want: &errRateLimited, calls: 3, elapsed: 4 * time.Second, retryAfter: "2"},
+		"429 past the deadline":    {replies: []reply{status(429, "Retry-After", "3600")}, want: &errRateLimited, calls: 1, retryAfter: "3600"},
+		"500 then success":         {replies: []reply{status(500), status(502), ok}, calls: 3, elapsed: 1500 * time.Millisecond},
+		"503 always":               {replies: []reply{status(503)}, want: &errUnavailable, calls: 3, elapsed: 1500 * time.Millisecond},
+		"503 with Retry-After":     {replies: []reply{status(503, "Retry-After", "30"), ok}, calls: 2, elapsed: 30 * time.Second},
+		"503 past the deadline":    {replies: []reply{status(503, "Retry-After", "60")}, want: &errUnavailable, calls: 1, retryAfter: "60"},
+		"transport then success":   {replies: []reply{{err: reset}, ok}, calls: 2, elapsed: 500 * time.Millisecond},
+		"transport always":         {replies: []reply{{err: reset}}, want: &errUnavailable, calls: 3, elapsed: 1500 * time.Millisecond},
+		"timeout then success":     {replies: []reply{{hang: true}, ok}, calls: 2, elapsed: 5500 * time.Millisecond},
+		"timeout always":           {replies: []reply{{hang: true}}, want: &errTimeout, calls: 3, elapsed: 16500 * time.Millisecond},
+		"redirect":                 {replies: []reply{status(302, "Location", "https://other.test/")}, want: &errBadResponse, calls: 1},
+		"redirect with no target":  {replies: []reply{status(304)}, want: &errBadResponse, calls: 1},
+		"too large":                {replies: []reply{{status: 200, body: strings.Repeat("a", 1<<10+1)}}, want: &errTooLarge, calls: 1},
+		"token in body":            {replies: []reply{{status: 200, body: `{"x":"` + tokenPrefix + `1"}`}}, want: &errBadResponse, calls: 1},
+		"token in header":          {replies: []reply{status(200, "Content-Type", tokenPrefix+"1")}, want: &errBadResponse, calls: 1},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h := newHarness(tc.replies...)
+				handler := h.handler(t)
+				start := time.Now()
+				w := get(t, handler, ordersURL)
+
+				if tc.want != nil {
+					assertError(t, w, *tc.want)
+				} else if w.Code != http.StatusOK || w.Body.String() != "{}" {
+					t.Errorf("response = %d %q, want success", w.Code, w.Body)
+				}
+				if got := h.upstream.calls(); got != tc.calls {
+					t.Errorf("calls = %d, want %d", got, tc.calls)
+				}
+				if got := len(h.tokens.rejected); got != tc.rejected {
+					t.Errorf("rejected tokens = %d, want %d", got, tc.rejected)
+				}
+				if got := time.Since(start); got != tc.elapsed {
+					t.Errorf("elapsed = %s, want %s", got, tc.elapsed)
+				}
+				if got := w.Header().Get("Retry-After"); got != tc.retryAfter {
+					t.Errorf("Retry-After = %q, want %q", got, tc.retryAfter)
+				}
+			})
+		})
+	}
+}
+
+func TestRetryUsesTheNewToken(t *testing.T) {
+	h := newHarness(reply{status: 401}, reply{status: 200})
+	get(t, h.handler(t), ordersURL)
+	first, second := tokenPrefix+"1", tokenPrefix+"2"
+	if got := h.upstream.sentTokens(); !slices.Equal(got, []string{first, second}) {
+		t.Errorf("sent tokens = %v", got)
+	}
+	if !slices.Equal(h.tokens.rejected, []string{first}) {
+		t.Errorf("rejected tokens = %v", h.tokens.rejected)
+	}
+}
+
+func TestTokenFailures(t *testing.T) {
+	other := errors.New("refresh failed for " + tokenPrefix)
+	for name, tc := range map[string]struct {
+		tokenErr, rejectedErr error
+		want                  failure
+		calls                 int
+	}{
+		"not authorized":                {tokenErr: ErrNotAuthorized, want: errAccountInactive},
+		"unavailable":                   {tokenErr: other, want: errTokenUnavailable},
+		"rejection fails":               {rejectedErr: other, want: errTokenUnavailable, calls: 1},
+		"rejection needs authorization": {rejectedErr: ErrNotAuthorized, want: errAccountInactive, calls: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(reply{status: 401})
+			h.tokens.tokenErr, h.tokens.rejectedErr = tc.tokenErr, tc.rejectedErr
+			assertError(t, get(t, h.handler(t), ordersURL), tc.want)
+			if got := h.upstream.calls(); got != tc.calls {
+				t.Errorf("calls = %d, want %d", got, tc.calls)
+			}
+		})
+	}
+}
+
+func TestEveryAttemptUsesBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(reply{status: 503})
+		h.budget.PerMinute, h.budget.Burst = 1, 2
+		h.options.Timeout = 30 * time.Second
+		start := time.Now()
+		w := get(t, h.handler(t), ordersURL)
+
+		// The third attempt needs a token that comes after the deadline.
+		assertError(t, w, errRateLimited)
+		if got := h.upstream.calls(); got != 2 {
+			t.Errorf("calls = %d, want 2", got)
+		}
+		if got := w.Header().Get("Retry-After"); got != "59" {
+			t.Errorf("Retry-After = %q, want 59", got)
+		}
+		if got := time.Since(start); got != 1500*time.Millisecond {
+			t.Errorf("elapsed = %s", got)
+		}
+	})
+}
+
+func TestBlockedAccountDoesNotBlockOthers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(reply{status: 429, headers: []string{"Retry-After", "90"}}, reply{status: 200})
+		handler := h.handler(t)
+		assertError(t, get(t, handler, ordersURL), errRateLimited)
+
+		// The next request fails at once, with no upstream call.
+		assertError(t, get(t, handler, ordersURL), errRateLimited)
+		if got := h.upstream.calls(); got != 1 {
+			t.Errorf("calls = %d, want 1", got)
+		}
+	})
+}
+
+func TestNoSlotInUseDuringBackoff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(reply{status: 503, headers: []string{"Retry-After", "10"}}, reply{status: 200})
+		h.budget.MaxConcurrent = 1
+		handler := h.handler(t)
+		start := time.Now()
+		first := make(chan int)
+		go func() { first <- get(t, handler, ordersURL).Code }()
+		synctest.Wait()
+
+		if w := get(t, handler, ordersURL); w.Code != http.StatusOK || time.Since(start) != 0 {
+			t.Errorf("second request = %d after %s", w.Code, time.Since(start))
+		}
+		if code := <-first; code != http.StatusOK {
+			t.Errorf("first request = %d", code)
+		}
+	})
+}
+
+func TestEndOfCallerRequest(t *testing.T) {
+	for name, tc := range map[string]struct {
+		reply       reply
+		cancelAfter time.Duration // zero keeps the caller
+		timeout     time.Duration
+		want        failure
+		elapsed     time.Duration
+	}{
+		"canceled during a call":    {reply{hang: true}, time.Second, time.Minute, errCanceled, time.Second},
+		"canceled during a backoff": {reply{status: 503, headers: []string{"Retry-After", "30"}}, time.Second, time.Minute, errCanceled, time.Second},
+		"gateway deadline":          {reply{hang: true}, 0, 2 * time.Second, errTimeout, 2 * time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h := newHarness(tc.reply)
+				h.options.Timeout = tc.timeout
+				handler := h.handler(t)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				if tc.cancelAfter > 0 {
+					time.AfterFunc(tc.cancelAfter, cancel)
+				}
+				start := time.Now()
+				w := serve(t, handler, httptest.NewRequestWithContext(ctx, http.MethodGet, ordersURL, nil))
+				assertError(t, w, tc.want)
+				if got := time.Since(start); got != tc.elapsed || h.upstream.calls() != 1 {
+					t.Errorf("elapsed = %s, calls = %d", got, h.upstream.calls())
+				}
+			})
+		})
+	}
+}
+
+func TestLogsNothingSecret(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	log.SetOutput(&logs)
+	t.Cleanup(func() {
+		slog.SetDefault(previous)
+		log.SetOutput(io.Discard)
+	})
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(reply{status: 401}, reply{err: errors.New(tokenPrefix)}, reply{status: 500, body: tokenPrefix}, reply{status: 200})
+		get(t, h.handler(t), ordersURL)
+	})
+	if strings.Contains(logs.String(), tokenPrefix) {
+		t.Errorf("a log holds a token: %s", &logs)
+	}
+}
+
+// TestOverHTTP runs the handler between two real servers.
+func TestOverHTTP(t *testing.T) {
+	var followed bool
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { followed = true }))
+	defer other.Close()
+	olistServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/info" {
+			http.Redirect(w, r, other.URL, http.StatusFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"path":"`+r.URL.Path+`"}`)
+	}))
+	defer olistServer.Close()
+
+	h := newHarness()
+	h.client.BaseURL, h.client.Transport = olistServer.URL, nil
+	gateway := httptest.NewServer(h.handler(t))
+	defer gateway.Close()
+
+	for path, want := range map[string]int{"estoque/5": http.StatusOK, "info": http.StatusBadGateway} {
+		res, err := gateway.Client().Get(gateway.URL + PathPrefix + "empresa_01/" + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		if err != nil || res.StatusCode != want {
+			t.Errorf("%s: response = %d %q, %v, want %d", path, res.StatusCode, body, err, want)
+		}
+		if want == http.StatusOK && string(body) != `{"path":"/estoque/5"}` {
+			t.Errorf("%s: body = %q", path, body)
+		}
+		if res.Header.Get("Location") != "" {
+			t.Errorf("%s: Location reached the caller", path)
+		}
+	}
+	if followed {
+		t.Error("the gateway followed a redirect")
+	}
+}
+
+func TestBackoff(t *testing.T) {
+	policy := RetryPolicy{Attempts: 10, BaseDelay: time.Second, MaxDelay: 5 * time.Second}
+	lowest := func(time.Duration) time.Duration { return 0 }
+	highest := func(d time.Duration) time.Duration { return d - 1 }
+	for failures, delay := range []time.Duration{1: 1, 2: 2, 3: 4, 4: 5, 9: 5} {
+		if delay == 0 {
+			continue
+		}
+		delay *= time.Second
+		if got := policy.backoff(failures, lowest); got != delay/2 {
+			t.Errorf("lowest backoff(%d) = %s, want %s", failures, got, delay/2)
+		}
+		if got := policy.backoff(failures, highest); got != delay-1 {
+			t.Errorf("highest backoff(%d) = %s, want %s", failures, got, delay-1)
+		}
+	}
+	huge := RetryPolicy{Attempts: 100, BaseDelay: time.Hour, MaxDelay: 1<<63 - 1}
+	if got := huge.backoff(90, lowest); got <= 0 {
+		t.Errorf("backoff overflows: %s", got)
+	}
+	tiny := RetryPolicy{Attempts: 2, BaseDelay: 1, MaxDelay: 1}
+	if got := tiny.backoff(1, nil); got != 1 {
+		t.Errorf("tiny backoff = %s", got)
+	}
+}
+
+func TestDefaultJitter(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(reply{status: 500}, reply{status: 200})
+		h.options.Jitter = nil
+		start := time.Now()
+		get(t, h.handler(t), ordersURL)
+		if got := time.Since(start); got < 500*time.Millisecond || got >= time.Second {
+			t.Errorf("backoff = %s", got)
+		}
+	})
+}
+
+func TestNewRejectsBadOptions(t *testing.T) {
+	valid := newHarness().complete(t)
+	if _, err := New(valid); err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	for name, change := range map[string]func(*Options){
+		"no accounts":        func(o *Options) { o.Accounts = nil },
+		"no tokens":          func(o *Options) { o.Tokens = nil },
+		"no client":          func(o *Options) { o.Client = nil },
+		"no budgets":         func(o *Options) { o.Budgets = nil },
+		"no timeout":         func(o *Options) { o.Timeout = 0 },
+		"no attempts":        func(o *Options) { o.Retry.Attempts = 0 },
+		"no delay":           func(o *Options) { o.Retry.BaseDelay = 0 },
+		"maximum below base": func(o *Options) { o.Retry.MaxDelay = time.Millisecond },
+	} {
+		options := valid
+		change(&options)
+		if _, err := New(options); err == nil {
+			t.Errorf("%s: New accepted the options", name)
+		}
+	}
+}

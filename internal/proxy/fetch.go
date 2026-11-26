@@ -1,0 +1,158 @@
+package proxy
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/Su3h7aM/olist-mcp/internal/olist"
+	"github.com/Su3h7aM/olist-mcp/internal/ratelimit"
+)
+
+// forwardedResponseHeaders are the only upstream headers that the caller gets.
+var forwardedResponseHeaders = append([]string{"Content-Type"}, ratelimit.LimitHeaders()...)
+
+// fetch reads from Olist for one account until it has a response to forward or
+// a final failure. Each attempt uses the budget of the account. A 401 gets one
+// retry with a new token; that retry does not count against the retry policy.
+func (h *handler) fetch(ctx context.Context, accountID string, request olist.Request) (*olist.Response, *failure) {
+	budget := h.budgets.For(accountID)
+	token, f := h.token(ctx, accountID)
+	if f != nil {
+		return nil, f
+	}
+	renewed := false
+	for failures := 0; ; {
+		request.Token = token
+		res, limited, err := h.attempt(ctx, budget, request)
+
+		if res != nil && res.Status == http.StatusUnauthorized && !limited {
+			if renewed {
+				return nil, &errCredential
+			}
+			renewed = true
+			if token, f = h.renew(ctx, accountID, token); f != nil {
+				return nil, f
+			}
+			continue
+		}
+
+		f, retry := classify(ctx, res, limited, err)
+		if f == nil {
+			if echoes(res, token) {
+				return nil, &errBadResponse
+			}
+			return res, nil
+		}
+		failures++
+		if !retry || failures >= h.retry.Attempts {
+			return nil, f
+		}
+		if !pause(ctx, max(h.retry.backoff(failures, h.jitter), f.retryAfter)) {
+			if ctx.Err() != nil {
+				ended := contextFailure(ctx)
+				return nil, &ended
+			}
+			return nil, f
+		}
+	}
+}
+
+// attempt sends one request within the budget. It frees the concurrency slot
+// before it returns, so that no slot stays in use during a backoff pause.
+func (h *handler) attempt(ctx context.Context, budget *ratelimit.Budget, request olist.Request) (res *olist.Response, limited bool, err error) {
+	release, err := budget.Acquire(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	defer release()
+	res, err = h.client.Get(ctx, request)
+	if res != nil {
+		limited = budget.Observe(res.Status, res.Header)
+	}
+	return res, limited, err
+}
+
+// classify returns nil for a response that goes to the caller. For all other
+// results it returns the failure, and whether a new attempt can help.
+func classify(ctx context.Context, res *olist.Response, limited bool, err error) (f *failure, retry bool) {
+	final := func(f failure) (*failure, bool) { return &f, false }
+	transient := func(f failure) (*failure, bool) {
+		if res != nil {
+			f.retryAfter, _ = ratelimit.RetryAfter(res.Header, time.Now())
+		}
+		return &f, true
+	}
+
+	var wait *ratelimit.WaitError
+	switch {
+	case errors.As(err, &wait):
+		if errors.Is(wait, context.Canceled) {
+			return final(errCanceled)
+		}
+		f := errRateLimited
+		f.retryAfter = wait.Delay
+		return final(f)
+	// The status decides before a failure of the body.
+	case limited:
+		return transient(errRateLimited)
+	case res != nil && res.Status == http.StatusForbidden:
+		return final(errPermission)
+	case res != nil && res.Status >= http.StatusInternalServerError:
+		return transient(errUnavailable)
+	case err != nil && ctx.Err() != nil:
+		return final(contextFailure(ctx))
+	case errors.Is(err, olist.ErrTooLarge):
+		return final(errTooLarge)
+	case errors.Is(err, olist.ErrTimeout):
+		return transient(errTimeout)
+	case errors.Is(err, olist.ErrTransport):
+		return transient(errUnavailable)
+	case err != nil:
+		return final(errInternal)
+	// A redirect is not followed, and its target stays inside the gateway.
+	case res.Status < http.StatusOK || res.Status >= http.StatusMultipleChoices && res.Status < http.StatusBadRequest:
+		return final(errBadResponse)
+	}
+	return nil, false
+}
+
+func (h *handler) token(ctx context.Context, accountID string) (string, *failure) {
+	token, err := h.tokens.Token(ctx, accountID)
+	if err != nil {
+		return "", tokenFailure(ctx, err)
+	}
+	return token, nil
+}
+
+// renew reports a token that Olist rejected and gets the next one.
+func (h *handler) renew(ctx context.Context, accountID, rejected string) (string, *failure) {
+	if err := h.tokens.Rejected(ctx, accountID, rejected); err != nil {
+		return "", tokenFailure(ctx, err)
+	}
+	return h.token(ctx, accountID)
+}
+
+func tokenFailure(ctx context.Context, err error) *failure {
+	f := errTokenUnavailable
+	switch {
+	case ctx.Err() != nil:
+		f = contextFailure(ctx)
+	case errors.Is(err, ErrNotAuthorized):
+		f = errAccountInactive
+	}
+	return &f
+}
+
+// echoes reports whether a part of the response that the proxy forwards holds
+// the access token. Such a response must not leave the gateway.
+func echoes(res *olist.Response, token string) bool {
+	return bytes.Contains(res.Body, []byte(token)) ||
+		slices.ContainsFunc(forwardedResponseHeaders, func(name string) bool {
+			return strings.Contains(strings.Join(res.Header.Values(name), "\n"), token)
+		})
+}

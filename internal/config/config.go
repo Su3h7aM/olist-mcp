@@ -37,6 +37,8 @@ type Config struct {
 	AuthorizationURL string
 	// TokenURL is the OAuth token endpoint.
 	TokenURL string
+	// Proxy holds the settings of the read proxy.
+	Proxy Proxy
 }
 
 // Load reads and validates gateway settings.
@@ -83,6 +85,9 @@ func Load() (Config, error) {
 	u, _ := url.Parse(c.RedirectURL)
 	if u.Path == "" || u.Path == "/" || u.RawQuery != "" || u.Fragment != "" {
 		return Config{}, errors.New("GATEWAY_REDIRECT_URL must have a callback path and no query or fragment")
+	}
+	if c.Proxy, err = loadProxy(); err != nil {
+		return Config{}, err
 	}
 	return c, nil
 }

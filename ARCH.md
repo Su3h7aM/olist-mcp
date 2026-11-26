@@ -58,7 +58,8 @@ Public interface (internal network only):
 
 - `GET /v1/accounts/{slug}/{route}`: allowlisted read routes, one per Olist resource, forwarded to the account's Olist host. The `{slug}` is a stable account slug (for example `empresa_01`), not a CNPJ and not a token.
 - `GET /healthz` and `GET /readyz`: liveness and readiness. Readiness does not require all six accounts to be authorized.
-- OAuth callback route for account consent, protected as described in `docs/status.md` until the callback URL is confirmed.
+- OAuth callback route for account consent, on its own listener (D0038). Only this listener is exposed through the ingress.
+- Every proxy request needs the service bearer (D0038).
 
 Invariants:
 
@@ -110,6 +111,7 @@ Decisions that shape this design are in `.agents/DECISIONS.md`:
 - D0035: Gateway dependencies (pgx v5, x/oauth2, x/time/rate) and embedded SQL migrations.
 - D0036: Gateway schema and key file.
 - D0037: the proxy consumes a token interface; `cmd/gateway` wires OAuth and proxy.
+- D0038: two listeners (internal API, OAuth callback), service bearer on the proxy, own Prometheus-format metrics.
 
 Olist API facts with their sources: `docs/olist-api.md`.
 
