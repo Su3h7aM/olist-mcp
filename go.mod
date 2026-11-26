@@ -2,9 +2,11 @@ module github.com/Su3h7aM/olist-mcp
 
 go 1.27
 
-require golang.org/x/time v0.16.0
-
-require github.com/jackc/pgx/v5 v5.13.0
+require (
+	github.com/jackc/pgx/v5 v5.13.0
+	golang.org/x/oauth2 v0.38.0
+	golang.org/x/time v0.16.0
+)
 
 require (
 	github.com/jackc/pgpassfile v1.0.0 // indirect

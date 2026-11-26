@@ -6,13 +6,19 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
+	"net/url"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Su3h7aM/olist-mcp/internal/config"
 	"github.com/Su3h7aM/olist-mcp/internal/keyring"
+	gatewayoauth "github.com/Su3h7aM/olist-mcp/internal/oauth"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 )
 
@@ -27,13 +33,15 @@ type commandFunc func(commandEnv, []string) error
 
 var commands = map[string]commandFunc{
 	"migrate": migrateCommand,
+	"serve":   serveCommand,
 	"account": accountCommand,
 }
 
 var accountCommands = map[string]commandFunc{
-	"add":     addCommand,
-	"list":    listCommand,
-	"disable": disableCommand,
+	"add":       addCommand,
+	"authorize": authorizeCommand,
+	"list":      listCommand,
+	"disable":   disableCommand,
 }
 
 func dispatch(env commandEnv, args []string, table map[string]commandFunc, usage string) error {
@@ -52,11 +60,11 @@ func command(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 		stdin:  stdin,
 		stdout: stdout,
 		stderr: stderr,
-	}, args, commands, "usage: gateway <migrate|account>")
+	}, args, commands, "usage: gateway <migrate|account|serve>")
 }
 
 func accountCommand(env commandEnv, args []string) error {
-	return dispatch(env, args, accountCommands, "usage: gateway account <add|list|disable>")
+	return dispatch(env, args, accountCommands, "usage: gateway account <add|list|disable|authorize>")
 }
 
 func flags(env commandEnv, name string) *flag.FlagSet {
@@ -172,4 +180,91 @@ func disableCommand(env commandEnv, args []string) error {
 		return errors.New("account disable requires a slug")
 	}
 	return withStore(env, false, func(_ *pgxpool.Pool, store *storage.Store) error { return store.Disable(env.ctx, fs.Arg(0)) })
+}
+
+func oauthManager(store *storage.Store, c config.Config) *gatewayoauth.Manager {
+	return gatewayoauth.New(store, gatewayoauth.Config{
+		AuthorizationURL: c.AuthorizationURL,
+		TokenURL:         c.TokenURL,
+		APIURL:           c.APIURL,
+		RedirectURL:      c.RedirectURL,
+		StateTTL:         c.StateTTL,
+		PKCE:             c.PKCE,
+	})
+}
+
+func authorizeCommand(env commandEnv, args []string) error {
+	fs := flags(env, "account authorize")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		return errors.New("account authorize requires a slug")
+	}
+	c, err := config.Load()
+	if err != nil {
+		return err
+	}
+	return withStore(env, true, func(_ *pgxpool.Pool, store *storage.Store) error {
+		u, err := oauthManager(store, c).Authorize(env.ctx, fs.Arg(0))
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(env.stdout, u)
+		return err
+	})
+}
+
+func callbackMux(callbackURL string, handler http.HandlerFunc) *http.ServeMux {
+	u, _ := url.Parse(callbackURL)
+	mux := http.NewServeMux()
+	mux.HandleFunc(u.Path, handler)
+	return mux
+}
+
+func serveCommand(env commandEnv, args []string) error {
+	fs := flags(env, "serve")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return errors.New("serve takes no arguments")
+	}
+	c, err := config.Load()
+	if err != nil {
+		return err
+	}
+	return withStore(env, true, func(_ *pgxpool.Pool, store *storage.Store) error {
+		manager := oauthManager(store, c)
+		server := &http.Server{
+			Addr:              c.ListenAddr,
+			Handler:           callbackMux(c.RedirectURL, manager.Callback),
+			ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout:       15 * time.Second,
+			WriteTimeout:      30 * time.Second,
+			IdleTimeout:       60 * time.Second,
+		}
+		ctx, stop := signal.NotifyContext(env.ctx, os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		done := make(chan error, 1)
+		go func() { done <- server.ListenAndServe() }()
+		select {
+		case err := <-done:
+			if errors.Is(err, http.ErrServerClosed) {
+				return nil
+			}
+			return err
+		case <-ctx.Done():
+			shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if err := server.Shutdown(shutdown); err != nil {
+				return err
+			}
+			err := <-done
+			if errors.Is(err, http.ErrServerClosed) {
+				return nil
+			}
+			return err
+		}
+	})
 }

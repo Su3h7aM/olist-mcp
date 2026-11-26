@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -17,6 +19,14 @@ const (
 
 // Config holds gateway settings.
 type Config struct {
+	// RedirectURL is the public OAuth callback URL.
+	RedirectURL string
+	// ListenAddr is the HTTP server listen address.
+	ListenAddr string
+	// StateTTL is the lifetime of an authorization state.
+	StateTTL time.Duration
+	// PKCE enables the S256 code challenge.
+	PKCE bool
 	// DatabaseURL is the PostgreSQL connection string.
 	DatabaseURL string
 	// KeyFile is the path to the keyring file.
@@ -32,6 +42,17 @@ type Config struct {
 // Load reads and validates gateway settings.
 func Load() (Config, error) {
 	var c Config
+	c.RedirectURL = value("GATEWAY_REDIRECT_URL", "http://127.0.0.1:8787/oauth/callback")
+	c.ListenAddr = value("GATEWAY_LISTEN_ADDR", "127.0.0.1:8787")
+	var err error
+	c.StateTTL, err = time.ParseDuration(value("GATEWAY_STATE_TTL", "10m"))
+	if err != nil || c.StateTTL <= 0 {
+		return Config{}, errors.New("GATEWAY_STATE_TTL must be a positive duration")
+	}
+	c.PKCE, err = strconv.ParseBool(value("GATEWAY_PKCE", "true"))
+	if err != nil {
+		return Config{}, errors.New("GATEWAY_PKCE must be a boolean")
+	}
 	c.KeyFile = os.Getenv("GATEWAY_KEY_FILE")
 	c.APIURL = value("GATEWAY_API_URL", defaultAPIURL)
 	c.AuthorizationURL = value("GATEWAY_AUTHORIZATION_URL", defaultAuthorizationURL)
@@ -49,6 +70,7 @@ func Load() (Config, error) {
 		return Config{}, errors.New("database URL file is empty")
 	}
 	for name, raw := range map[string]string{
+		"GATEWAY_REDIRECT_URL":      c.RedirectURL,
 		"GATEWAY_API_URL":           c.APIURL,
 		"GATEWAY_AUTHORIZATION_URL": c.AuthorizationURL,
 		"GATEWAY_TOKEN_URL":         c.TokenURL,
@@ -57,6 +79,10 @@ func Load() (Config, error) {
 		if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil {
 			return Config{}, fmt.Errorf("%s must be an HTTP URL without credentials", name)
 		}
+	}
+	u, _ := url.Parse(c.RedirectURL)
+	if u.Path == "" || u.Path == "/" || u.RawQuery != "" || u.Fragment != "" {
+		return Config{}, errors.New("GATEWAY_REDIRECT_URL must have a callback path and no query or fragment")
 	}
 	return c, nil
 }

@@ -31,6 +31,8 @@ const (
 	FieldAccessToken Field = "access_token"
 	// FieldRefreshToken identifies a refresh token.
 	FieldRefreshToken Field = "refresh_token"
+	// FieldIdentity identifies an Olist company identity.
+	FieldIdentity Field = "identity"
 	// FieldPKCEVerifier identifies a PKCE verifier.
 	FieldPKCEVerifier Field = "pkce_verifier"
 )
