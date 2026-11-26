@@ -108,7 +108,12 @@ Source: `documentacao/comecando/limites-de-consulta` and the help center page.
 - Limit per minute, per account (not per application). All applications of an account share it.
 - Read (`GET`) and write (`POST`, `PUT`, `DELETE`) have separate limits; read is higher. The value depends on the plan; extensions add +120 read / +80 write or +240 read / +160 write per minute.
 - Response headers: `X-RateLimit-Limit` (limit per minute), `X-RateLimit-Remaining` (left in the current minute), `X-RateLimit-Reset` (seconds until reset).
-- Over the limit, "the call returns an error". The status code is not documented, and the OpenAPI lists no `429`. Not confirmed live.
+- Over the limit, "the call returns an error". The documentation gives no status code, and the OpenAPI lists no `429`.
+- Confirmed live (2026-11-26, pilot account, burst of 96 direct requests from 8 parallel clients):
+  - Over the limit, the response is `429` with an empty body and no `Retry-After`. It has `X-RateLimit-Remaining: 0` and `X-RateLimit-Reset` (seconds).
+  - A second, short limit exists that the documentation does not name: `429` with `X-RateLimit-Limit: 4`, `X-RateLimit-Remaining: 0` and `X-RateLimit-Reset: 1`. About 4 requests per second (or 4 in flight). Successful responses always report the per-minute limit (`60` for the pilot account).
+  - Requests refused with `429` also use the per-minute quota: 12 successes and the refused requests brought `Remaining` from 59 to 0.
+  - Through the Gateway with its default budget (30 per minute, burst 3, 2 in flight), 40 requests from 8 parallel clients took 75 s, and Olist returned no `429`.
 - API error body (OpenAPI `ErrorDTO`): `{"mensagem": string, "detalhes": [{"campo", "mensagem"}]}`. The `401`, `403` and `503` responses have no schema in the spec.
 
 ### API v2 page (different API, for comparison only)

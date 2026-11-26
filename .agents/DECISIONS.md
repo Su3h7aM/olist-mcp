@@ -210,3 +210,36 @@ Migrations do not use Goose. They are plain SQL files embedded with `embed`, app
 - Logs: `log/slog` JSON to stderr, one line per proxied request with request ID, slug, route template (not the raw path), status, attempts, duration and error code. Never tokens, query strings, bodies or headers.
 
 **Consequences.** Operators expose only the callback listener through the ingress. A later need for histograms with many series or exemplars may justify the Prometheus client, with a new decision.
+
+### D0039: Refresh retry policy after an uncertain result
+
+- Date: 2026-11-26
+- Issue: 0007
+- Category: Olist API
+- Status: accepted
+
+**Context.** Proposal P0007-1. A timeout or a `5xx` from the token endpoint can happen after the provider rotated the refresh token. The Olist guide does not say whether refresh tokens rotate (D0031). The provider is Keycloak, where a rotated (revoked) refresh token that is used again gives `invalid_grant`.
+
+**Decision.** Retry with the same refresh token, with a small bound (for example 3 attempts in total) and backoff with jitter, for transport errors, timeouts and `5xx`. The outcome of each attempt decides:
+
+- Success: store the new pair (D0031 rotation rule) in the same locked transaction.
+- `invalid_grant` (or `invalid_client`, `unauthorized_client`): definite. Set `reauthorization_required`. Never try that refresh token again.
+- Still uncertain after the last attempt: do not change the account status and do not delete the tokens. Return a temporary error to the caller (the proxy maps it to `upstream_unavailable`), record the failure, and let the next request or the background loop try again later. The account goes to `reauthorization_required` only on a definite answer or when the refresh token is past its known expiry.
+- A successful provider refresh followed by a failed local commit: set `reauthorization_required` (the new pair is lost, and the old one may be revoked), as the issue says.
+
+A retry after an uncertain result is safe because its worst outcome (`invalid_grant`, then reauthorization) is the same as the outcome of not retrying, and its best outcome keeps the account working without a new consent.
+
+**Consequences.** A short outage of the token endpoint does not force operators to re-consent all accounts. The live test (issue 0004) must confirm the `invalid_grant` answer for a reused refresh token and whether Olist rotates at all.
+
+### D0040: The budget adapts only to the per-minute limit
+
+- Date: 2026-11-26
+- Issue: 0015
+- Category: Olist API
+- Status: accepted
+
+**Context.** The live burst test (`docs/olist-api.md`, request limits) found a second, undocumented Olist limit: a `429` with `X-RateLimit-Limit: 4` and `X-RateLimit-Reset: 1`. D0032 reads `X-RateLimit-Limit` on every response as the per-minute limit, so one such `429` would set the account rate to the minimum (1 per minute) until a later success restores it. Refused requests also use the per-minute quota, so a client that bursts and retries makes the block longer.
+
+**Decision.** The budget sets the account rate from `X-RateLimit-Limit` only on successful (`2xx`) responses, where Olist reports the per-minute limit. A limit response (`429`) still blocks the account until its reset (1 s for the short limit) and never changes the rate. The burst stays at or below 3 and the default concurrency at 2, below the short limit; configuration validation refuses a burst or a concurrency above 4. Retries after a `429` wait for the reset first (already the case: the next `Acquire` waits for the block).
+
+**Consequences.** One short-limit `429` costs at most one second for that account. The value 4 is from one account; if another account reports a different short limit, the validation bound becomes a setting.

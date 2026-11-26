@@ -114,6 +114,31 @@ func TestObserveAdaptsRate(t *testing.T) {
 	})
 }
 
+func TestObserveKeepsRateOnLimitResponse(t *testing.T) {
+	for _, status := range []int{http.StatusTooManyRequests, http.StatusForbidden} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				budget, clock := newBudget(t, testConfig())
+				budget.Observe(http.StatusOK, headers(headerLimit, "40"))
+				if !budget.Observe(status, headers(headerLimit, "4", headerRemaining, "0", headerReset, "1")) {
+					t.Fatal("Observe did not report a limit response")
+				}
+				if got := budget.blockedFor(); got != time.Second {
+					t.Errorf("block = %s, want 1s", got)
+				}
+				if got, want := budget.limiter.Limit(), perMinute(30); got != want {
+					t.Errorf("rate after limit response = %v, want %v", got, want)
+				}
+				clock.advance(time.Second)
+				budget.Observe(http.StatusOK, headers(headerLimit, "60"))
+				if got, want := budget.limiter.Limit(), perMinute(50); got != want {
+					t.Errorf("rate after success = %v, want %v", got, want)
+				}
+			})
+		})
+	}
+}
+
 func TestLowerRateMakesCallersWaitLonger(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cfg := testConfig()

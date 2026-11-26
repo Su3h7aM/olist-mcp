@@ -52,8 +52,8 @@ func loadProxy() (Proxy, error) {
 	p := defaultProxy()
 	err := errors.Join(
 		override("GATEWAY_BUDGET_PER_MINUTE", &p.Budget.PerMinute, strconv.Atoi),
-		override("GATEWAY_BUDGET_BURST", &p.Budget.Burst, strconv.Atoi),
-		override("GATEWAY_BUDGET_MAX_CONCURRENT", &p.Budget.MaxConcurrent, strconv.Atoi),
+		override("GATEWAY_BUDGET_BURST", &p.Budget.Burst, parseShortLimit),
+		override("GATEWAY_BUDGET_MAX_CONCURRENT", &p.Budget.MaxConcurrent, parseShortLimit),
 		override("GATEWAY_BUDGET_RESERVE", &p.Budget.Reserve, strconv.Atoi),
 		override("GATEWAY_BUDGET_MAX_BLOCK", &p.Budget.MaxBlock, time.ParseDuration),
 		override("GATEWAY_RETRY_ATTEMPTS", &p.Retry.Attempts, strconv.Atoi),
@@ -64,6 +64,17 @@ func loadProxy() (Proxy, error) {
 		override("GATEWAY_UPSTREAM_MAX_RESPONSE_BYTES", &p.MaxResponseBytes, parseInt64),
 	)
 	return p, err
+}
+
+func parseShortLimit(raw string) (int, error) {
+	value, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0, err
+	}
+	if value > ratelimit.OlistShortLimit {
+		return 0, fmt.Errorf("must be at most %d (Olist short limit, D0040)", ratelimit.OlistShortLimit)
+	}
+	return value, nil
 }
 
 func parseInt64(s string) (int64, error) { return strconv.ParseInt(s, 10, 64) }

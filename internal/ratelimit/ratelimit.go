@@ -11,6 +11,9 @@ import (
 	"golang.org/x/time/rate"
 )
 
+// OlistShortLimit caps the configured burst and concurrency (D0040).
+const OlistShortLimit = 4
+
 // Clock is the time source of the budgets. It must use the same time base as
 // the context deadlines that callers give to Acquire.
 type Clock interface {

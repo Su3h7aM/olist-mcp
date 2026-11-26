@@ -10,9 +10,9 @@ import (
 
 // Response headers of the Olist limit (docs/olist-api.md "Request limits").
 const (
-	headerLimit      = "X-RateLimit-Limit"     // requests per minute
-	headerRemaining  = "X-RateLimit-Remaining" // requests left in this minute
-	headerReset      = "X-RateLimit-Reset"     // seconds until the reset
+	headerLimit      = "X-RateLimit-Limit"
+	headerRemaining  = "X-RateLimit-Remaining"
+	headerReset      = "X-RateLimit-Reset" // seconds until the reset
 	headerRetryAfter = "Retry-After"
 )
 
@@ -39,13 +39,14 @@ func RetryAfter(h http.Header, now time.Time) (time.Duration, bool) {
 }
 
 // Observe adapts the budget to one Olist response. Call it for every response.
-// It ignores headers that are missing or malformed.
+// It takes the per-minute limit from X-RateLimit-Limit on 2xx responses only
+// (D0040). It ignores headers that are missing or malformed.
 //
 // It reports true for a limit response: status 429, or an error status with
 // X-RateLimit-Remaining 0. Such a response blocks the account for Retry-After,
-// or until the reset time. Any other response with Remaining at or below the
-// reserve blocks the account until the reset time. A new response never makes
-// an active block shorter.
+// or until the reset time, and leaves the rate unchanged. Any other response
+// with Remaining at or below the reserve blocks the account until the reset
+// time. A new response never makes an active block shorter.
 func (b *Budget) Observe(status int, h http.Header) (limited bool) {
 	limit, hasLimit := headerCount(h, headerLimit)
 	remaining, hasRemaining := headerCount(h, headerRemaining)
@@ -55,7 +56,7 @@ func (b *Budget) Observe(status int, h http.Header) (limited bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := b.cfg.Clock.Now()
-	if hasLimit && limit > 0 {
+	if status >= http.StatusOK && status < http.StatusMultipleChoices && hasLimit && limit > 0 {
 		b.limiter.SetLimitAt(now, perMinute(b.cfg.rateFor(limit)))
 	}
 
