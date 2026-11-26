@@ -14,6 +14,26 @@ Do not add a fact here without a source. Facts that need a live test are marked 
 - Lists return `{"itens": [...], "paginacao": {"limit", "offset", "total"}}`. Query parameters `limit` (default 100) and `offset` (default 0). The maximum `limit` is not documented.
 - The changelog is listed in `llms.txt` (latest entry: 3.1.20).
 
+## Route allowlist of the gateway
+
+The gateway forwards only the routes in `internal/proxy/routes.txt`. `internal/proxy/routegen` writes that file from the canonical document above: each `GET` operation whose `200` response is `application/json` only. That is 88 of the 89 `GET` operations.
+
+| excluded operation | reason |
+| --- | --- |
+| `/notas/{idNota}/comprovante` | The response is binary or HTML (`application/pdf`, `image/png`, `text/html`). |
+
+- A path parameter must be 1 to 20 digits. All declared path parameters are integers. The document does not declare `idItem` in `/notas/{idNota}/itens/{idItem}`, or `idProduto` in `/produtos/{idProduto}/fabricado` and `/produtos/{idProduto}/kit`.
+- The gateway does not check query parameter names against the document.
+- Some JSON responses hold links or file content, for example `/notas/{idNota}/link` and `/notas/{idNota}/xml`. `/usuarios` lists the users of the account.
+
+To regenerate the file, download the canonical document into an ignored directory and run:
+
+```sh
+OLIST_SPEC=/absolute/path/swagger.json go generate ./internal/proxy
+```
+
+`routegen` stops when the SHA-256 of the document differs from the value above. After a review of the contract change, update the hash in this page and in `internal/proxy/routegen/main.go`, then the route count in `internal/proxy/routes_test.go`.
+
 ## Applications
 
 Source: `documentacao/comecando/criando-um-aplicativo`, `documentacao/clientes/orientacoes`, `documentacao/parceiros/homologacao`, and the help center page "Aplicativos API V3 - Configurações e Utilização".
