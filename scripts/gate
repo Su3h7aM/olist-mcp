@@ -6,6 +6,9 @@ set -eu
 # to get green. Steps run in order and stop at the first failure.
 cd -- "$(dirname -- "$0")/.."
 
+echo "gate: dashboard assets" >&2
+scripts/generate --check
+
 echo "gate: lint" >&2
 scripts/lint
 

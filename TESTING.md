@@ -8,6 +8,7 @@ Each task is a POSIX script in `scripts/` with `#MISE` annotations. Run it direc
 
 | purpose | command |
 | --- | --- |
+| generate dashboard templates and CSS | `mise run generate` |
 | format (writes files) | `mise run fmt` |
 | lint (`go vet`, warnings are errors) | `mise run lint` |
 | unit tests (`-race`) | `mise run test` |
@@ -40,10 +41,11 @@ The gate is the one command that decides if a change may enter `dev`. It runs at
 
 `scripts/gate` runs, in this order, and stops at the first failure:
 
-1. `gofmt` reports no unformatted Go file in the module packages.
-2. `go vet ./...` and `go vet -tags integration ./...`.
-3. `go test -race -timeout 300s ./...`.
-4. `go build` of every command under `cmd/`.
+1. `scripts/generate --check` checks the committed dashboard templates and CSS without writing to the workspace.
+2. `gofmt` reports no unformatted Go file in the module packages.
+3. `go vet ./...` and `go vet -tags integration ./...`.
+4. `go test -race -timeout 300s ./...`.
+5. `go build` of every command under `cmd/`.
 
 Steps added later: `compose config` validation (P2 or P1-05) and secret scanning (P2-04). Add each step to `scripts/gate` and to this list in the same change.
 

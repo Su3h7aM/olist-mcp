@@ -1,0 +1,1 @@
+The button adapts the [DatastarUI Button](https://github.com/coreycole/datastarui/blob/feb9af0c58ade31f8fefc1443b7e7e15ad413242/components/button/button.templ). See [LICENSE](LICENSE) for the MIT notice.

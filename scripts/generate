@@ -1,0 +1,26 @@
+#!/bin/sh
+#MISE description="Build the dashboard templates and CSS"
+set -eu
+
+cd -- "$(dirname -- "$0")/.."
+
+case "${1-}" in
+    '')
+        timeout 60 templ generate -path internal/web
+        timeout 60 tailwindcss -i internal/web/styles/dashboard.css -o internal/web/assets/dashboard.css --minify
+        ;;
+    --check)
+        timeout 60 templ generate -path internal/web -check
+        generated=$(mktemp)
+        trap 'rm -f "$generated"' EXIT HUP INT TERM
+        timeout 60 tailwindcss -i internal/web/styles/dashboard.css -o "$generated" --minify
+        if ! cmp -s "$generated" internal/web/assets/dashboard.css; then
+            echo 'Dashboard CSS is out of date. Run scripts/generate.' >&2
+            exit 1
+        fi
+        ;;
+    *)
+        echo 'usage: scripts/generate [--check]' >&2
+        exit 2
+        ;;
+esac

@@ -1,7 +1,7 @@
 # 0019: Dashboard foundation, login and account management
 
-- status: open
-- agent: -
+- status: in-progress
+- agent: terra
 - branch: issue/0019-dashboard
 - depends-on: 0016
 - touches: internal/web (new), internal/admin (accounts, users, audit), internal/storage (users, sessions, audit), internal/server (web listener), internal/gateway, cmd/gateway, scripts (generate, gate check), .mise/config.toml (Tailwind CLI, templ), go.mod
