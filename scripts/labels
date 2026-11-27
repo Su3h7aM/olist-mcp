@@ -1,0 +1,12 @@
+#!/bin/sh
+#MISE description="Generate or check the Olist label catalog and unlabeled enums report"
+set -eu
+
+cd -- "$(dirname -- "$0")/.."
+exec timeout 120 go run ./internal/catalog/cataloggen \
+    -mode labels \
+    -overrides internal/labels/overrides.json \
+    -out internal/labels/labels_gen.go \
+    -report internal/labels/unlabeled.md \
+    -docs docs/olist-api.md \
+    "$@"

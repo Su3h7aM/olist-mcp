@@ -2,8 +2,12 @@ package main
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Su3h7aM/olist-mcp/internal/labels"
 )
 
 func TestGenerateReferencesAndDeterminism(t *testing.T) {
@@ -30,5 +34,158 @@ func TestGenerateRejectsUnknownReference(t *testing.T) {
 	_, err := generate([]byte(`{"paths":{"/x":{"get":{"operationId":"x","parameters":[{"$ref":"#/components/parameters/missing"}]}}}}`))
 	if err == nil {
 		t.Fatal("accepted unknown reference")
+	}
+}
+
+func TestGenerateLabelsDeterminismAndSources(t *testing.T) {
+	spec := []byte(`{
+		"paths": {
+			"/orders": {
+				"get": {
+					"operationId": "listOrders",
+					"parameters": [
+						{
+							"name": "status",
+							"in": "query",
+							"schema": {"type": "integer", "enum": [0, 1]},
+							"x-enumDescriptions": ["0 - WrongParamLabel", "1 - WrongParamLabel2"]
+						},
+						{
+							"name": "origin",
+							"in": "query",
+							"description": "Filter by origin (0 = Web, 1 = POS)",
+							"schema": {"type": "integer", "enum": [0, 1]}
+						},
+						{
+							"name": "format",
+							"in": "query",
+							"description": "Output format.",
+							"schema": {"type": "string", "enum": ["pdf", "png"]}
+						}
+					],
+					"responses": {
+						"200": {
+							"content": {
+								"application/json": {
+									"schema": {"$ref": "#/components/schemas/OrderList"}
+								}
+							}
+						}
+					}
+				}
+			}
+		},
+		"components": {
+			"schemas": {
+				"BaseOrder": {
+					"type": "object",
+					"properties": {
+						"status": {
+							"type": "integer",
+							"enum": [0, 1],
+							"x-enumDescriptions": ["0 - BaseOpen", "1 - BaseClosed"]
+						}
+					}
+				},
+				"Order": {
+					"allOf": [
+						{"$ref": "#/components/schemas/BaseOrder"},
+						{
+							"properties": {
+								"status": {
+									"type": "integer",
+									"enum": [0, 1],
+									"x-enumDescriptions": ["0 - Open", "1 - Closed"]
+								},
+								"kind": {
+									"type": "string",
+									"description": "Kind: E (entry), S (exit)",
+									"enum": ["E", "S"]
+								},
+								"role": {
+									"type": "string",
+									"description": "User role\n- \"admin\" - Admin\n- \"\" (vazio) - Default",
+									"enum": ["admin", ""]
+								}
+							}
+						}
+					]
+				},
+				"OrderList": {
+					"type": "object",
+					"properties": {
+						"itens": {
+							"type": "array",
+							"items": {"$ref": "#/components/schemas/Order"}
+						},
+						"paginacao": {"type": "object"}
+					}
+				}
+			}
+		}
+	}`)
+
+	a, auditA, hashA, err := generateLabels(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, auditB, hashB, err := generateLabels(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(a, b) || hashA != hashB || len(auditA) != len(auditB) {
+		t.Fatal("label generation is not deterministic")
+	}
+
+	src := string(a)
+	// Response schema wins over query parameter; later allOf overrides BaseOrder.
+	for _, want := range []string{
+		`{Code: "0", Label: "Open", Source: "x-enumDescriptions"}`,
+		`{Code: "0", Label: "Web", Source: "description"}`,
+		`{Code: "E", Label: "entry", Source: "description"}`,
+		`{Code: "", Label: "Default", Source: "description"}`,
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("generated source missing %s", want)
+		}
+	}
+	if strings.Contains(src, "WrongParamLabel") {
+		t.Error("query parameter overwrote response schema label")
+	}
+
+	report, err := labels.RenderUnlabeledReport(hashA, auditA, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(report, `"pdf", "png"`) {
+		t.Errorf("report missing unlabeled format enum:\n%s", report)
+	}
+}
+
+func TestRunLabelsCheckDetectsDrift(t *testing.T) {
+	dir := t.TempDir()
+	specPath := filepath.Join(dir, "spec.json")
+	ovPath := filepath.Join(dir, "overrides.json")
+	outPath := filepath.Join(dir, "labels_gen.go")
+	repPath := filepath.Join(dir, "unlabeled.md")
+
+	spec := []byte(`{"paths":{"/x":{"get":{"operationId":"x","parameters":[{"name":"s","in":"query","schema":{"type":"string","enum":["a"]}}],"responses":{"200":{"content":{"application/json":{}}}}}}}}`)
+	if err := os.WriteFile(specPath, spec, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ovPath, []byte("{\n  \"entries\": []\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := runLabels(specPath, ovPath, outPath, repPath, "", false); err != nil {
+		t.Fatalf("runLabels write: %v", err)
+	}
+	if err := runLabels(specPath, ovPath, outPath, repPath, "", true); err != nil {
+		t.Fatalf("runLabels check clean: %v", err)
+	}
+	if err := os.WriteFile(repPath, []byte("stale\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := runLabels(specPath, ovPath, outPath, repPath, "", true); err == nil {
+		t.Fatal("runLabels check did not detect drifted report")
 	}
 }
