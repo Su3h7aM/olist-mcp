@@ -13,6 +13,7 @@ Rules:
 
 ## Build and tooling
 
+- [D0048](DECISIONS.md#d0048-always-use-the-latest-stable-release-of-every-dependency) Always use the latest stable release of Go, modules, tools and references. accepted.
 - [D0001](DECISIONS.md#d0001-go-toolchain-module-and-checks) Go 1.27.4 pinned, module path, gofmt and go vet as checks. accepted.
 - [D0043](DECISIONS.md#d0043-configuration-only-from-environment-variables) Configuration only from environment variables. accepted.
 - [D0045](DECISIONS.md#d0045-dashboard-stack-and-management-through-the-dashboard) Dashboard stack (Datastar, templ, DatastarUI, Tailwind) and management through the dashboard. accepted.
@@ -49,4 +50,3 @@ Rules:
 
 ## Upstream DeepORG
 
-- [D0002](DECISIONS.md#d0002-deeporg-pinned-to-v3231) DeepORG pinned to tag v3.23.1, commit `a1d7da65`. accepted.

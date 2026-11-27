@@ -46,6 +46,7 @@ Do not duplicate definitions or logic. When the same constant, type, validation,
 - Follow the formatter, linter and style rules of the project's language. `TESTING.md` lists the tasks (`mise run <task>`). Formatter and linter must be clean, with warnings treated as errors.
 - Never commit or log credentials, Olist tokens, client secrets, encryption keys or personal data. Tests use fictional accounts and fake servers only. Secrets come from files or environment variables outside the repository.
 - Do not call the real Olist API from tests or from the gate. Any live check needs an authorized account and is a manual step, recorded in `docs/status.md`.
+- Stay current: Go, every module, every tool in `.mise/config.toml` and every pinned reference use the latest stable release. Pins stay exact (version and checksum or commit) so builds are reproducible, but a pin is never left behind on purpose. When a new release appears, upgrade, run the gate and fix what breaks (D0048).
 - Add a dependency only when it saves real work, and keep the set minimal. Propose each new dependency to the coordinator; the coordinator records it in `.agents/DECISIONS.md` before you add it.
 - Prefer plain, direct code. Comments explain *why*, not what.
 - Keep packages focused, no speculative abstraction.
