@@ -3,7 +3,7 @@
 - status: open
 - agent: -
 - branch: issue/0026-orders-slice
-- depends-on: 0024, 0025
+- depends-on: 0024, 0025, 0032, 0033
 - touches: internal/replica (order tables), internal/sync (orders), internal/query (new), internal/proxy or internal/mirror, internal/web (sync status), tests/mockolist, tests/integration
 - docs: ARCH.md, docs/olist-api.md
 
