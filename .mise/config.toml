@@ -2,8 +2,8 @@
 # Paths are relative to the project root.
 [tools]
 go = "1.27.4"
-"aqua:a-h/templ" = "0.3.1100"
-"github:tailwindlabs/tailwindcss" = "4.3.3"
+"aqua:a-h/templ" = "0.3.1118"
+"github:tailwindlabs/tailwindcss" = "4.3.5"
 
 [task_config]
 includes = ["scripts"]
