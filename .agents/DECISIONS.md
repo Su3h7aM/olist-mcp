@@ -14,7 +14,7 @@ Only the coordinator writes entries. Sub-agents propose decisions in `PROPOSALS.
 - Date: YYYY-MM-DD
 - Issue: NNNN
 - Category: the heading used in `DECISIONS-INDEX.md`
-- Status: accepted | superseded by D0002
+- Status: accepted | superseded by D0003
 
 **Context.** The problem and the constraints.
 
@@ -67,7 +67,7 @@ Only the coordinator writes entries. Sub-agents propose decisions in `PROPOSALS.
 ### D0011: The Gateway performs and owns the Olist OAuth flow
 
 - Date: 2026-11-26
-- Issue: 0002
+- Issue: -
 - Category: Security
 - Status: accepted
 

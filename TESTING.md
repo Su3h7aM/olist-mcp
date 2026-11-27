@@ -30,7 +30,6 @@ Every script sets a timeout for the Go tools (`go test -timeout`). Run a manual 
     GATEWAY_TEST_DSN='postgres://postgres@127.0.0.1:55432/postgres?sslmode=disable' scripts/integration
     docker stop gateway-test-pg
     ```
-3. **Stack checks**: `deeporg/` specs and configs are validated by the gate when they exist. The DeepORG behavior spike (`docs/spike.md`) is reproducible by its commands and is not part of the gate until a container runtime is available in CI.
 
 Fixtures use fictional data only: slugs such as `empresa_01`, fake IDs, and fake tokens. Real credentials never enter the repository.
 

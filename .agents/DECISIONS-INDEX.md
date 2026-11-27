@@ -8,7 +8,7 @@ Rules:
 - Every new decision gets an entry here in the same commit that adds it to `DECISIONS.md`.
 - Put the entry under its category. Reuse an existing category when one fits; add a new `##` heading only when none does. Keep categories in alphabetical order.
 - One line per decision: `- [D0001](DECISIONS.md#d0001-short-title) Short title. Status.` The link is the anchor of the entry's heading in `DECISIONS.md`.
-- When a decision is superseded, keep its line, mark it `superseded by D0002` and add the new decision to the same category.
+- When a decision is superseded, keep its line, mark it `superseded by D0003` and add the new decision to the same category.
 - The index only grows by lines. Do not rewrite or reorder entries, except to mark a status.
 
 ## Architecture
