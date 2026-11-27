@@ -3,15 +3,8 @@
 set -eu
 
 cd -- "$(dirname -- "$0")/.."
-
-if command -v podman >/dev/null 2>&1 && timeout 10 podman info >/dev/null 2>&1; then
-    runtime=podman
-elif command -v docker >/dev/null 2>&1 && timeout 10 docker info >/dev/null 2>&1; then
-    runtime=docker
-else
-    echo 'Start Podman or Docker to run the dashboard demo.' >&2
-    exit 1
-fi
+. scripts/lib/postgres.sh
+find_runtime
 
 temp=$(mktemp -d)
 container=
@@ -21,9 +14,7 @@ clean_up() {
         kill "$demo_pid" 2>/dev/null || :
         wait "$demo_pid" 2>/dev/null || :
     fi
-    if [ -n "$container" ]; then
-        timeout 15 "$runtime" stop -t 2 "$container" >/dev/null 2>&1 || :
-    fi
+    stop_postgres
     rm -rf -- "$temp"
 }
 trap clean_up EXIT
@@ -31,22 +22,10 @@ trap 'exit 130' INT
 trap 'exit 143' HUP TERM
 
 timeout 120 go build -o "$temp/dashboard-demo" ./tests/dashboarddemo
-container=$(timeout 180 "$runtime" run --detach --rm -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=olist_dashboard_demo \
-    -p 127.0.0.1::5432 docker.io/library/postgres:18-alpine)
-database=$(timeout 10 "$runtime" port "$container" 5432/tcp)
-
-attempt=0
-until timeout 5 "$runtime" exec "$container" pg_isready -q -h 127.0.0.1 -U postgres; do
-    attempt=$((attempt + 1))
-    if [ "$attempt" -ge 30 ]; then
-        echo 'The demo database did not start.' >&2
-        exit 1
-    fi
-    sleep 1
-done
+start_postgres olist_dashboard_demo
 
 env -i PATH="$PATH" \
-    GATEWAY_DEMO_DB_PORT="${database##*:}" \
+    GATEWAY_DEMO_DB_PORT="$database_port" \
     GATEWAY_DEMO_PORT="${GATEWAY_DEMO_PORT:-8787}" \
     "$temp/dashboard-demo" &
 demo_pid=$!
