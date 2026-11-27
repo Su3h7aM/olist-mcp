@@ -197,7 +197,7 @@ func TestDashboardAccountWorkflow(t *testing.T) {
 	notice(enabled, ">Fictional Outlet</span>", "enabled.", "Active")
 
 	// Listener isolation: web does not serve API routes; API does not serve dashboard routes.
-	for _, apiPath := range []string{"/v1/accounts/" + company + "/pedidos", "/healthz", "/readyz", "/metrics"} {
+	for _, apiPath := range []string{"/v1/pedidos?contas=" + company, "/healthz", "/readyz", "/metrics"} {
 		check(send(http.MethodGet, apiPath, nil, session), http.StatusNotFound)
 	}
 	for _, webPath := range []string{"/", "/login", "/add", path, "/oauth/callback"} {

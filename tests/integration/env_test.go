@@ -452,8 +452,16 @@ func (i *instance) read(company, route string) request {
 }
 
 func (i *instance) readAs(token, company, route string) request {
+	path := i.api + "/v1" + route
+	if company != "" {
+		separator := "?"
+		if strings.Contains(route, "?") {
+			separator = "&"
+		}
+		path += separator + "contas=" + company
+	}
 	return request{
-		url:    i.api + "/v1/accounts/" + company + route,
+		url:    path,
 		header: map[string]string{"Authorization": "Bearer " + token},
 	}
 }
@@ -493,8 +501,15 @@ func (i *instance) assertMetrics(lines ...string) {
 // assertData checks a successful read of the data of one company.
 func (e *env) assertData(res response, company, route string) {
 	e.t.Helper()
-	var body struct{ Conta, Caminho string }
-	if res.status != http.StatusOK || json.Unmarshal([]byte(res.body), &body) != nil || body.Conta != company || body.Caminho != route {
+	var body struct {
+		Conta, Caminho string
+		Itens          []struct{ Conta, Caminho string }
+	}
+	err := json.Unmarshal([]byte(res.body), &body)
+	if len(body.Itens) > 0 {
+		body.Conta, body.Caminho = body.Itens[0].Conta, body.Itens[0].Caminho
+	}
+	if res.status != http.StatusOK || err != nil || body.Conta != company || body.Caminho != route {
 		e.t.Errorf("%s %s: response = %d %s", company, route, res.status, res.body)
 	}
 }

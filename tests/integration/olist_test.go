@@ -7,9 +7,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 )
 
 const olistPrefix = "/public-api/v3"
@@ -20,8 +23,9 @@ const privateData = "fake-private-data"
 
 // fault replaces one data response of the fake Olist.
 type fault struct {
-	status  int
-	headers map[string]string
+	status    int
+	headers   map[string]string
+	shortPage bool
 	// hang holds the response until the caller gives up or release is closed.
 	hang    bool
 	release <-chan struct{}
@@ -132,5 +136,30 @@ func (o *fakeOlist) serve(w http.ResponseWriter, r *http.Request, stop <-chan st
 			return
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"conta": company, "caminho": path, "dados": privateData})
+	op, _ := catalog.Find(http.MethodGet, path)
+	if !op.List {
+		writeJSON(w, http.StatusOK, map[string]string{"conta": company, "caminho": path, "dados": privateData})
+		return
+	}
+	query := r.URL.Query()
+	limit, offset := 100, 0
+	if query.Has("limit") {
+		limit, _ = strconv.Atoi(query.Get("limit"))
+	}
+	if query.Has("offset") {
+		offset, _ = strconv.Atoi(query.Get("offset"))
+	}
+	if limit < 1 || limit > 100 || offset < 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"mensagem": "invalid page"})
+		return
+	}
+	const total = 2
+	items := []map[string]any{}
+	for index := offset; index < total && len(items) < limit; index++ {
+		items = append(items, map[string]any{"id": index + 1, "caminho": path, "dados": privateData})
+	}
+	if next != nil && next.shortPage && len(items) > 0 {
+		items = items[:len(items)-1]
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"itens": items, "paginacao": map[string]int{"limit": limit, "offset": offset, "total": total}})
 }

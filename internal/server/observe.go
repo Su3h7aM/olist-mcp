@@ -148,10 +148,18 @@ func (o *Observer) panicked(w *statusRecorder, report *proxy.Report, id string, 
 func (o *Observer) record(ctx context.Context, rt route, id string, status int, elapsed time.Duration, state *obsState) {
 	report := state.report
 	name := cmp.Or(report.Route, rt.name)
-	o.requests.Add(1, name, report.Account, state.credName, strconv.Itoa(status), report.Code)
+	account := report.Account
+	if strings.Contains(account, ",") {
+		account = ""
+	}
+	o.requests.Add(1, name, account, state.credName, strconv.Itoa(status), report.Code)
 	o.duration.Observe(elapsed.Seconds(), name)
-	if report.Attempts > 0 {
-		o.attempts.Add(float64(report.Attempts), report.Account)
+	if report.AccountAttempts != nil {
+		for slug, attempts := range report.AccountAttempts {
+			o.attempts.Add(float64(attempts), slug)
+		}
+	} else if report.Attempts > 0 {
+		o.attempts.Add(float64(report.Attempts), account)
 	}
 
 	level := slog.LevelInfo
@@ -206,8 +214,8 @@ func buildAccessLogEntry(occurredAt time.Time, id string, r *http.Request, statu
 	}
 }
 
-// sanitizeQueryString removes any access_token parameter so bearer tokens in
-// query strings never reach access_log (D0046).
+// sanitizeQueryString keeps account selection in the account column and drops
+// any access_token parameter (D0046).
 func sanitizeQueryString(raw string) string {
 	if raw == "" {
 		return ""
@@ -218,7 +226,7 @@ func sanitizeQueryString(raw string) string {
 	}
 	changed := false
 	for k := range values {
-		if strings.EqualFold(k, "access_token") {
+		if strings.EqualFold(k, "access_token") || strings.EqualFold(k, "contas") {
 			delete(values, k)
 			changed = true
 		}

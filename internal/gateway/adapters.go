@@ -11,6 +11,7 @@ import (
 
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 	"github.com/Su3h7aM/olist-mcp/internal/oauth"
+	"github.com/Su3h7aM/olist-mcp/internal/policy"
 	"github.com/Su3h7aM/olist-mcp/internal/proxy"
 	"github.com/Su3h7aM/olist-mcp/internal/server"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
@@ -79,17 +80,16 @@ func (a credentialAuth) Authenticate(ctx context.Context, tokenHash [sha256.Size
 	if subtle.ConstantTimeCompare(stored.TokenHash[:], tokenHash[:]) != 1 || stored.Status != storage.CredentialStatusActive {
 		return nil, server.ErrCredentialNotFound
 	}
-	accs := make(map[string]struct{}, len(stored.Accounts))
-	for _, slug := range stored.Accounts {
-		accs[slug] = struct{}{}
-	}
-	ops := make(map[string]proxy.OperationGrant, len(stored.Operations))
+	ops := make(map[string]policy.Grant, len(stored.Operations))
 	for _, op := range stored.Operations {
-		ops[op.OperationID] = proxy.OperationGrant{
-			OperationID:  op.OperationID,
+		ops[op.OperationID] = policy.Grant{
 			Method:       op.Method,
 			FixedFilters: op.FixedFilters,
 		}
+	}
+	accs := make(map[string]map[string]policy.Grant, len(stored.Accounts))
+	for _, slug := range stored.Accounts {
+		accs[slug] = ops
 	}
 	var ratePerMinute int
 	if stored.RatePerMinute != nil {
@@ -101,7 +101,6 @@ func (a credentialAuth) Authenticate(ctx context.Context, tokenHash [sha256.Size
 		TokenPrefix:   stored.TokenPrefix,
 		RatePerMinute: ratePerMinute,
 		Accounts:      accs,
-		Operations:    ops,
 	}, nil
 }
 

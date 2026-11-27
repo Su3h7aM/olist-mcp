@@ -33,7 +33,7 @@ func TestAccountResolution(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness()
 			h.accounts.err = tc.lookup
-			assertError(t, get(t, h.handler(t), "/v1/accounts/"+tc.slug+"/pedidos"), tc.want)
+			assertError(t, get(t, h.handler(t), "/v1/pedidos?contas="+tc.slug), tc.want)
 			if h.upstream.calls() != 0 || h.tokens.calls != 0 {
 				t.Error("the request reached the tokens or the upstream")
 			}
@@ -54,7 +54,7 @@ func TestPassThrough(t *testing.T) {
 			"Location", "https://other.test",
 			"Server", "upstream",
 		}})
-		w := get(t, h.handler(t), ordersURL)
+		w := get(t, h.handler(t), orderURL)
 		if w.Code != status || w.Body.String() != body {
 			t.Errorf("response = %d %q, want %d %q", w.Code, w.Body, status, body)
 		}
@@ -82,7 +82,7 @@ func TestPassThrough(t *testing.T) {
 
 func TestNoGuessedContentType(t *testing.T) {
 	h := newHarness(reply{status: http.StatusOK, body: "<html>"})
-	if got := get(t, h.handler(t), ordersURL).Result().Header.Get("Content-Type"); got != "" {
+	if got := get(t, h.handler(t), orderURL).Result().Header.Get("Content-Type"); got != "" {
 		t.Errorf("Content-Type = %q, want none", got)
 	}
 }
@@ -131,7 +131,7 @@ func TestUpstreamOutcomes(t *testing.T) {
 				h := newHarness(tc.replies...)
 				handler := h.handler(t)
 				start := time.Now()
-				w := get(t, handler, ordersURL)
+				w := get(t, handler, orderURL)
 
 				if tc.want != nil {
 					assertError(t, w, *tc.want)
@@ -235,10 +235,10 @@ func TestNoSlotInUseDuringBackoff(t *testing.T) {
 		handler := h.handler(t)
 		start := time.Now()
 		first := make(chan int)
-		go func() { first <- get(t, handler, ordersURL).Code }()
+		go func() { first <- get(t, handler, orderURL).Code }()
 		synctest.Wait()
 
-		if w := get(t, handler, ordersURL); w.Code != http.StatusOK || time.Since(start) != 0 {
+		if w := get(t, handler, orderURL); w.Code != http.StatusOK || time.Since(start) != 0 {
 			t.Errorf("second request = %d after %s", w.Code, time.Since(start))
 		}
 		if code := <-first; code != http.StatusOK {
@@ -322,7 +322,7 @@ func TestOverHTTP(t *testing.T) {
 	defer gateway.Close()
 
 	for path, want := range map[string]int{"estoque/5": http.StatusOK, "info": http.StatusBadGateway} {
-		res, err := gateway.Client().Get(gateway.URL + PathPrefix + "empresa_01/" + path)
+		res, err := gateway.Client().Get(gateway.URL + PathPrefix + path + "?contas=empresa_01")
 		if err != nil {
 			t.Fatal(err)
 		}

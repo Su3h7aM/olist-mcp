@@ -11,10 +11,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
+	"github.com/Su3h7aM/olist-mcp/internal/policy"
 	"github.com/Su3h7aM/olist-mcp/internal/ratelimit"
 )
 
@@ -82,7 +85,7 @@ type handler struct {
 	report     func(context.Context, Report)
 }
 
-// New returns the handler of GET PathPrefix{slug}/{route}, or an error if the
+// New returns the handler of GET PathPrefix{route}, or an error if the
 // options are not valid.
 func New(o Options) (http.Handler, error) {
 	if o.Accounts == nil || o.Tokens == nil || o.Client == nil || o.Budgets == nil {
@@ -137,35 +140,75 @@ func (h *handler) read(r *http.Request, report *Report) (*olist.Response, *failu
 		return nil, errUnauthorized.because(nil)
 	}
 	target, f := parseRequest(r)
-	report.Route = target.route
-	report.OperationID = target.operationID
-	report.RequestedAccount = target.slug
+	report.Route = target.op.Path
+	report.OperationID = target.op.ID
+	var requested []string
+	for _, slug := range target.accounts {
+		if accounts.ValidateSlug(slug) == nil {
+			requested = append(requested, slug)
+		}
+	}
+	report.RequestedAccount = strings.Join(requested, ",")
 	if f != nil {
 		return nil, f
 	}
-	if !cred.AllowsAccount(target.slug) {
-		return nil, errNoAccount.because(nil)
+	selections, err := policy.Authorize(cred, policy.Request{
+		OperationID: target.op.ID, Accounts: target.accounts, Parameters: target.parameters,
+	})
+	if target.op.Method != http.MethodGet && (err == nil || errors.Is(err, policy.DeniedOperation)) {
+		return nil, errMethodNotAllowed.because(nil)
+	}
+	if err != nil {
+		return nil, policyFailure(err)
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), h.timeout)
 	defer cancel()
 
-	account, f := h.activeAccount(ctx, target.slug)
-	report.Account = account.Slug
-	if f != nil {
-		return nil, f
+	accountIDs := make([]string, 0, len(selections))
+	resolved := make([]string, 0, len(selections))
+	for _, selection := range selections {
+		account, failure := h.activeAccount(ctx, selection.Account)
+		if account.Slug != "" {
+			resolved = append(resolved, account.Slug)
+		}
+		if failure != nil {
+			report.Account = strings.Join(resolved, ",")
+			return nil, failure
+		}
+		accountIDs = append(accountIDs, account.ID)
 	}
-	grant, ok := cred.Operation(target.operationID)
-	if !ok || grant.Method != http.MethodGet || target.method != http.MethodGet {
-		return nil, errOperationDenied.because(nil)
+	report.Account = strings.Join(resolved, ",")
+	if len(selections) > 1 {
+		return h.merge(ctx, cred, target, accountIDs, selections, report)
 	}
-	mergedQuery, f := applyFixedFilters(target.read.RawQuery, grant.FixedFilters)
-	if f != nil {
-		return nil, f
+	selection := selections[0]
+	if len(selection.FixedFilters) != 0 {
+		report.FixedFilters = selection.FixedFilters
 	}
-	target.read.RawQuery = mergedQuery
-	report.FixedFilters = cloneFilters(grant.FixedFilters)
+	target.read.RawQuery = url.Values(selection.Parameters).Encode()
+	res, f := h.fetch(ctx, cred, accountIDs[0], target.read, report)
+	if f != nil || !target.op.List || res.Status != http.StatusOK {
+		return res, f
+	}
+	return tagList(res, selection.Account)
+}
 
-	return h.fetch(ctx, cred, account.ID, target.read, report)
+func policyFailure(err error) *failure {
+	switch err {
+	case policy.Unauthenticated:
+		return errUnauthorized.because(nil)
+	case policy.UnknownAccount:
+		return errNoAccount.because(nil)
+	case policy.AccountCount:
+		return errAccountCount.because(nil)
+	case policy.DeniedOperation:
+		return errOperationDenied.because(nil)
+	case policy.InvalidParams:
+		return errQuery.because(nil)
+	case policy.FixedOverride:
+		return errFilterOverride.because(nil)
+	}
+	return errInternal.because(err)
 }
 
 // activeAccount resolves a slug to an account that can read from Olist. It also

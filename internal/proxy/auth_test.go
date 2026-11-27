@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/Su3h7aM/olist-mcp/internal/policy"
 )
 
 func TestMissingCredentialFailsClosed(t *testing.T) {
@@ -25,18 +27,14 @@ func TestCredentialAuthorizationAndFixedFilters(t *testing.T) {
 		ID:          "cred-partner",
 		Name:        "partner",
 		TokenPrefix: "olgw_12345678",
-		Accounts: map[string]struct{}{
-			"empresa_01": {},
-		},
-		Operations: map[string]OperationGrant{
+		Accounts: map[string]map[string]policy.Grant{"empresa_01": {
 			"ListarContasReceberAction": {
-				OperationID: "ListarContasReceberAction",
-				Method:      http.MethodGet,
+				Method: http.MethodGet,
 				FixedFilters: map[string][]string{
 					"situacao": {"atrasadas"},
 				},
 			},
-		},
+		}},
 	}
 
 	reqWithCred := func(target string) *http.Request {
@@ -48,7 +46,7 @@ func TestCredentialAuthorizationAndFixedFilters(t *testing.T) {
 		h := newHarness()
 		var gotReport Report
 		h.options.Report = func(_ context.Context, r Report) { gotReport = r }
-		w := serve(t, h.handler(t), reqWithCred("/v1/accounts/empresa_01/contas-receber?limit=25"))
+		w := serve(t, h.handler(t), reqWithCred("/v1/contas-receber?limit=25"))
 		if w.Code != http.StatusOK {
 			t.Fatalf("status = %d: %s", w.Code, w.Body)
 		}
@@ -67,7 +65,7 @@ func TestCredentialAuthorizationAndFixedFilters(t *testing.T) {
 	t.Run("caller sending fixed filter parameter gets 403", func(t *testing.T) {
 		h := newHarness()
 		for _, q := range []string{"?situacao=pago", "?situacao=atrasadas"} {
-			w := serve(t, h.handler(t), reqWithCred("/v1/accounts/empresa_01/contas-receber"+q))
+			w := serve(t, h.handler(t), reqWithCred("/v1/contas-receber"+q))
 			assertError(t, w, errFilterOverride)
 		}
 		if h.upstream.calls() != 0 {
@@ -78,7 +76,7 @@ func TestCredentialAuthorizationAndFixedFilters(t *testing.T) {
 	t.Run("caller sending alias or wrong-case fixed filter gets 400", func(t *testing.T) {
 		h := newHarness()
 		for _, q := range []string{"?Situacao=aberto", "?situacao[]=aberto", "?situacao="} {
-			w := serve(t, h.handler(t), reqWithCred("/v1/accounts/empresa_01/contas-receber"+q))
+			w := serve(t, h.handler(t), reqWithCred("/v1/contas-receber"+q))
 			assertError(t, w, errQuery)
 		}
 		if h.upstream.calls() != 0 {
@@ -88,7 +86,7 @@ func TestCredentialAuthorizationAndFixedFilters(t *testing.T) {
 
 	t.Run("ungranted operation gets 403", func(t *testing.T) {
 		h := newHarness()
-		w := serve(t, h.handler(t), reqWithCred("/v1/accounts/empresa_01/pedidos"))
+		w := serve(t, h.handler(t), reqWithCred(ordersURL))
 		assertError(t, w, errOperationDenied)
 		if h.upstream.calls() != 0 {
 			t.Fatalf("upstream calls = %d", h.upstream.calls())
@@ -98,8 +96,8 @@ func TestCredentialAuthorizationAndFixedFilters(t *testing.T) {
 	t.Run("ungranted account matches unknown account exactly", func(t *testing.T) {
 		h := newHarness()
 		handler := h.handler(t)
-		denied := serve(t, handler, reqWithCred("/v1/accounts/empresa_02/contas-receber"))
-		unknown := serve(t, handler, reqWithCred("/v1/accounts/empresa_99/contas-receber"))
+		denied := serve(t, handler, reqWithCred("/v1/contas-receber?contas=empresa_02"))
+		unknown := serve(t, handler, reqWithCred("/v1/contas-receber?contas=empresa_99"))
 		if denied.Code != unknown.Code || denied.Body.String() != unknown.Body.String() || !reflect.DeepEqual(denied.Header(), unknown.Header()) {
 			t.Fatalf("denied = (%d, %v, %q) != unknown = (%d, %v, %q)",
 				denied.Code, denied.Header(), denied.Body.String(),
@@ -119,19 +117,15 @@ func TestPerCredentialRateLimit(t *testing.T) {
 		Name:          "slow",
 		TokenPrefix:   "olgw_slow1234",
 		RatePerMinute: 1, // 1 request per minute -> 60s wait on 2nd request
-		Accounts:      map[string]struct{}{"empresa_01": {}},
-		Operations: map[string]OperationGrant{
-			"ListarPedidosAction": {OperationID: "ListarPedidosAction", Method: http.MethodGet},
-		},
+		Accounts: map[string]map[string]policy.Grant{"empresa_01": {
+			"ListarPedidosAction": {Method: http.MethodGet},
+		}},
 	}
 	other := &Credential{
 		ID:          "cred-fast",
 		Name:        "fast",
 		TokenPrefix: "olgw_fast1234",
-		Accounts:    map[string]struct{}{"empresa_01": {}},
-		Operations: map[string]OperationGrant{
-			"ListarPedidosAction": {OperationID: "ListarPedidosAction", Method: http.MethodGet},
-		},
+		Accounts:    limited.Accounts,
 	}
 
 	r1 := httptest.NewRequest(http.MethodGet, ordersURL, nil)

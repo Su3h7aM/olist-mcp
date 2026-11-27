@@ -50,31 +50,33 @@ func TestPathTraversalAndForeignHosts(t *testing.T) {
 	authorization := "Authorization: Bearer " + e.serviceToken
 
 	for _, target := range []string{
-		"/v1/accounts/empresa_01/../empresa_02/pedidos",
-		"/v1/accounts/empresa_01/pedidos/../../empresa_02/pedidos",
-		"/v1/accounts/empresa_01/%2e%2e/empresa_02/pedidos",
-		"/v1/accounts/empresa_01/%2E%2E%2Fempresa_02%2Fpedidos",
-		"/v1/accounts/empresa_01/pedidos%2f..%2f..%2fempresa_02%2fpedidos",
-		"/v1/accounts/empresa_01/pedidos/%2e%2e",
-		"/v1/accounts/empresa_01/..;/empresa_02/pedidos",
-		"/v1/accounts/empresa_01\\..\\empresa_02/pedidos",
-		"/v1/accounts/empresa_01//pedidos",
-		"/v1/accounts/empresa_01/./pedidos",
-		"/v1/accounts/empresa_01//evil.example/pedidos",
-		"/v1/accounts/empresa_01/http://evil.example/pedidos",
-		"/v1/accounts/empresa_01/https:%2F%2Fevil.example",
-		"/v1/accounts/empresa_01/@evil.example",
-		"/v1/accounts/empresa_01/pedidos/1%3Fx=1",
-		"/v1/accounts/empresa_01/pedidos/abc",
-		"/v1/accounts/%2e%2e/pedidos",
-		"/v1/accounts/empresa_01%2Fpedidos",
-		"//evil.example/v1/accounts/empresa_01/pedidos",
-		"/x/../v1/accounts/empresa_01/pedidos",
-		"http://evil.example/v1/accounts/empresa_01/pedidos",
-		"/v1/accounts/empresa_01/pedidos?access_token=" + privateQuery,
-		"/v1/accounts/empresa_01/segredo",
-		"/v1/accounts/empresa_01/info/../pedidos",
-		"/v1/accounts/empresa_01/notas/1/comprovante",
+		"/v1/produtos/../pedidos",
+		"/v1/pedidos/../../v1/pedidos",
+		"/v1/produtos/%2e%2e/pedidos",
+		"/v1/produtos/%2E%2E%2Fpedidos",
+		"/v1/produtos%2f..%2fpedidos",
+		"/v1/pedidos/%2e%2e",
+		"/v1/produtos/..;/pedidos",
+		"/v1/produtos\\..\\pedidos",
+		"/v1//pedidos",
+		"/v1/./pedidos",
+		"/v1//evil.example/pedidos",
+		"/v1/http://evil.example/pedidos",
+		"/v1/https:%2F%2Fevil.example",
+		"/v1/@evil.example",
+		"/v1/pedidos/1%3Fx=1",
+		"/v1/pedidos/abc",
+		"/v1/%2e%2e/pedidos",
+		"/v1/produtos%2Fpedidos",
+		"//evil.example/v1/pedidos",
+		"/x/../v1/pedidos",
+		"http://evil.example/v1/pedidos",
+		"/v1/pedidos?access_token=" + privateQuery,
+		"/v1/pedidos?contas=%2e%2e%2fempresa_01",
+		"/v1/segredo",
+		"/v1/info/../pedidos",
+		"/v1/notas/1/comprovante",
+		"/v1/accounts/empresa_01/pedidos",
 	} {
 		res := g.raw(target, authorization)
 		if res.status < 400 || res.status >= 500 || res.header.Get("Location") != "" {
@@ -85,7 +87,7 @@ func TestPathTraversalAndForeignHosts(t *testing.T) {
 		"Cookie: session=" + privateQuery,
 		"Proxy-Authorization: Basic " + privateQuery,
 	} {
-		res := g.raw("/v1/accounts/empresa_01/pedidos", authorization, header)
+		res := g.raw("/v1/pedidos?contas=empresa_01", authorization, header)
 		e.assertError(res, http.StatusBadRequest, "invalid_request")
 	}
 	if got := e.olist.callCount(); got != 0 {
@@ -94,7 +96,7 @@ func TestPathTraversalAndForeignHosts(t *testing.T) {
 
 	// A Host header does not change the upstream, forwarding headers are
 	// stripped (D0042), and other caller headers do not reach it.
-	res := g.raw("/v1/accounts/empresa_01/pedidos", authorization,
+	res := g.raw("/v1/pedidos?contas=empresa_01", authorization,
 		"Host: evil.example",
 		"Forwarded: host=evil.example",
 		"X-Forwarded-Host: evil.example",
@@ -184,7 +186,7 @@ func TestEachListenerServesItsRoutesOnly(t *testing.T) {
 	g := e.start()
 	both := map[string]string{"Authorization": "Bearer " + e.serviceToken}
 	for _, url := range []string{
-		g.callback + "/v1/accounts/empresa_01/pedidos",
+		g.callback + "/v1/pedidos?contas=empresa_01",
 		g.callback + "/healthz",
 		g.callback + "/readyz",
 		g.callback + "/metrics",

@@ -34,27 +34,27 @@ func TestReport(t *testing.T) {
 		want           Report
 	}{
 		"success": {
-			target: "/v1/accounts/empresa_01/pedidos/7",
+			target: orderURL,
 			want:   Report{Account: "empresa_01", RequestedAccount: "empresa_01", Route: "/pedidos/{idPedido}", OperationID: "ObterPedidoAction", Status: 200, Attempts: 1},
 		},
 		"method": {
 			method: http.MethodPost, target: ordersURL,
-			want: Report{Status: 405, Code: "method_not_allowed"},
+			want: Report{RequestedAccount: "empresa_01", Route: "/pedidos", OperationID: "CriarPedidoAction", Status: 405, Code: "method_not_allowed"},
 		},
 		"route": {
-			target: "/v1/accounts/empresa_01/segredo",
+			target: "/v1/segredo?contas=empresa_01",
 			want:   Report{Status: 404, Code: "route_not_allowed"},
 		},
 		"query": {
-			target: ordersURL + "?access_token=x",
+			target: ordersURL + "&access_token=x",
 			want:   Report{RequestedAccount: "empresa_01", Route: "/pedidos", OperationID: "ListarPedidosAction", Status: 400, Code: "invalid_request"},
 		},
 		"unknown account": {
-			target: "/v1/accounts/empresa_99/pedidos",
+			target: "/v1/pedidos?contas=empresa_99",
 			want:   Report{RequestedAccount: "empresa_99", Route: "/pedidos", OperationID: "ListarPedidosAction", Status: 404, Code: "account_not_found"},
 		},
 		"inactive account": {
-			target: "/v1/accounts/empresa_02/pedidos",
+			target: "/v1/pedidos?contas=empresa_02",
 			want:   Report{Account: "empresa_02", RequestedAccount: "empresa_02", Route: "/pedidos", OperationID: "ListarPedidosAction", Status: 409, Code: "account_not_authorized"},
 		},
 		"lookup failure": {

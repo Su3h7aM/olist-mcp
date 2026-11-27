@@ -23,6 +23,7 @@ Live calls only in this issue (no replica yet). Multi-account lists spend one Ol
 ## Log
 
 - The current permissions combine two independent sets. The migration will keep each effective account and operation pair and its fixed filters. The live mirror uses the read connector. The durable write path is a later phase.
+- The mirror combines accounts in slug order and validates page totals and item counts. The race-enabled integration suite passed with the issue PostgreSQL container.
 
 ## Follow-ups
 

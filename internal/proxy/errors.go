@@ -33,6 +33,7 @@ var (
 	errQuery            = failure{status: http.StatusBadRequest, code: "invalid_request", message: "the query string is not valid"}
 	errRouteNotAllowed  = failure{status: http.StatusNotFound, code: "route_not_allowed", message: "the route is not allowed"}
 	errNoAccount        = failure{status: http.StatusNotFound, code: "account_not_found", message: "the account does not exist"}
+	errAccountCount     = failure{status: http.StatusBadRequest, code: "invalid_request", message: "exactly one account is required"}
 	errOperationDenied  = failure{status: http.StatusForbidden, code: "operation_not_allowed", message: "the credential is not allowed to call this operation"}
 	errFilterOverride   = failure{status: http.StatusForbidden, code: "filter_not_allowed", message: "a fixed filter parameter cannot be sent by the caller"}
 	errAccountInactive  = failure{status: http.StatusConflict, code: "account_not_authorized", message: "the account is not authorized"}

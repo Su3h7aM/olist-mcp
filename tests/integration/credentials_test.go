@@ -204,7 +204,7 @@ func TestAccessLogWrittenPurgedAndSecretFree(t *testing.T) {
 		okRow.CredentialName != "partner-log" || okRow.TokenPrefix != partner.Credential.TokenPrefix ||
 		okRow.ClientIP != "203.0.113.55" || okRow.AccountSlug != "empresa_01" ||
 		okRow.OperationID != "ListarContasReceberAction" || okRow.Method != "GET" ||
-		okRow.Path != "/v1/accounts/empresa_01/contas-receber" || okRow.QueryString != "limit=5" ||
+		okRow.Path != "/v1/contas-receber" || okRow.QueryString != "limit=5" ||
 		!reflect.DeepEqual(okRow.FixedFilters, map[string][]string{"situacao": {"atrasadas"}}) ||
 		okRow.Status != 200 || okRow.ErrorCode != "" || okRow.Attempts != 1 || okRow.ResponseBytes == 0 {
 		t.Errorf("unexpected okRow: %+v", okRow)

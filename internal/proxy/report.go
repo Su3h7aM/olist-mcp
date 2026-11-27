@@ -5,10 +5,9 @@ import "net/http"
 // Report describes the end of one caller request, for logs and metrics. It
 // holds no token, query string, header or body, except possibly inside Cause.
 type Report struct {
-	// Account is the slug of a registered, granted account. It is empty when
-	// the request did not reach one, so it never holds free text of a caller.
+	// Account contains the resolved account slugs, separated by commas.
 	Account string
-	// RequestedAccount is the validated account slug from the request path,
+	// RequestedAccount contains the valid account slugs from the contas parameter,
 	// recorded for the access log even when the account is unknown or denied.
 	RequestedAccount string
 	// Route is the path template of the allowlist that the request matched,
@@ -16,7 +15,7 @@ type Report struct {
 	Route string
 	// OperationID is the catalog operation ID of the matched route.
 	OperationID string
-	// FixedFilters holds the fixed filters applied to the upstream request.
+	// FixedFilters holds the fixed filters, qualified by slug for a merged read.
 	FixedFilters map[string][]string
 	// Status is the HTTP status of the answer.
 	Status int
@@ -24,7 +23,8 @@ type Report struct {
 	// came from Olist.
 	Code string
 	// Attempts is the number of requests sent to Olist.
-	Attempts int
+	Attempts        int
+	AccountAttempts map[string]int
 	// Cause is the error behind a failure, if there is one. Its text can hold
 	// data of a request or of a response: never write that text to a log.
 	Cause error

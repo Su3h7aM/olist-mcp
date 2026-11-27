@@ -3,13 +3,15 @@ package proxy
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 
 	"github.com/Su3h7aM/olist-mcp/internal/catalog"
+	"github.com/Su3h7aM/olist-mcp/internal/policy"
 )
 
 func TestRefusedRequests(t *testing.T) {
-	const base = "/v1/accounts/empresa_01"
+	const base = "/v1"
 	tests := map[string]struct {
 		method string
 		target string
@@ -55,22 +57,27 @@ func TestRefusedRequests(t *testing.T) {
 		"no route":         {target: base, want: errRouteNotAllowed},
 		"empty route":      {target: base + "/", want: errRouteNotAllowed},
 		"other prefix":     {target: "/v2/accounts/empresa_01/pedidos", want: errRouteNotAllowed},
-		"no slug":          {target: "/v1/accounts//pedidos", want: errNoAccount},
-		"slug letter case": {target: "/v1/accounts/Empresa_01/pedidos", want: errNoAccount},
-		"slug traversal":   {target: "/v1/accounts/../pedidos", want: errNoAccount},
-		"encoded slug":     {target: "/v1/accounts/%2e%2e/pedidos", want: errNoAccount},
+		"old route":        {target: "/v1/accounts/empresa_01/pedidos", want: errRouteNotAllowed},
+		"empty slug":       {target: "/v1/pedidos?contas=", want: errNoAccount},
+		"slug letter case": {target: "/v1/pedidos?contas=Empresa_01", want: errNoAccount},
+		"slug traversal":   {target: "/v1/pedidos?contas=../", want: errNoAccount},
+		"encoded slug":     {target: "/v1/pedidos?contas=%2e%2e", want: errNoAccount},
+		"repeated contas":  {target: ordersURL + "&contas=empresa_02", want: errQuery},
+		"detail all":       {target: "/v1/pedidos/7", want: errAccountCount},
+		"write all":        {method: "POST", target: "/v1/pedidos", want: errAccountCount},
+		"write unknown":    {method: "POST", target: "/v1/pedidos?contas=unknown", want: errNoAccount},
 
-		"bad query escape":  {target: ordersURL + "?nome=%zz", want: errQuery},
-		"semicolon query":   {target: ordersURL + "?a=1;b=2", want: errQuery},
-		"query fragment":    {target: ordersURL + "?a=1#b", want: errQuery},
-		"query token":       {target: ordersURL + "?access_token=x", want: errQuery},
-		"encoded token":     {target: ordersURL + "?access%5Ftoken=x", want: errQuery},
-		"unknown param":     {target: ordersURL + "?desconhecido=1", want: errQuery},
+		"bad query escape":  {target: ordersURL + "&nome=%zz", want: errQuery},
+		"semicolon query":   {target: ordersURL + "&a=1;b=2", want: errQuery},
+		"query fragment":    {target: ordersURL + "&a=1#b", want: errQuery},
+		"query token":       {target: ordersURL + "&access_token=x", want: errQuery},
+		"encoded token":     {target: ordersURL + "&access%5Ftoken=x", want: errQuery},
+		"unknown param":     {target: ordersURL + "&desconhecido=1", want: errQuery},
 		"wrong case param":  {target: base + "/contas-receber?Situacao=aberto", want: errQuery},
 		"bracketed alias":   {target: base + "/contas-receber?situacao[]=aberto", want: errQuery},
 		"param on no-query": {target: base + "/pedidos/7?limit=1", want: errQuery},
-		"duplicate scalar":  {target: ordersURL + "?limit=10&limit=20", want: errQuery},
-		"invalid integer":   {target: ordersURL + "?limit=abc", want: errQuery},
+		"duplicate scalar":  {target: ordersURL + "&limit=10&limit=20", want: errQuery},
+		"invalid integer":   {target: ordersURL + "&limit=abc", want: errQuery},
 		"invalid enum":      {target: base + "/contas-receber?situacao=invalida", want: errQuery},
 		"empty enum value":  {target: base + "/contas-receber?situacao=", want: errQuery},
 
@@ -117,7 +124,8 @@ func TestValidQueryArrayItems(t *testing.T) {
 		"ids=1&ids=2",
 		"status=ok&status=pending&limit=10",
 	} {
-		if !validQuery(op, raw) {
+		values, _ := url.ParseQuery(raw)
+		if policy.ValidateParameters(op, values) != nil {
 			t.Errorf("validQuery(%q) = false, want true", raw)
 		}
 	}
@@ -129,7 +137,8 @@ func TestValidQueryArrayItems(t *testing.T) {
 		"Limit=1",
 		"unknown=1",
 	} {
-		if validQuery(op, raw) {
+		values, _ := url.ParseQuery(raw)
+		if policy.ValidateParameters(op, values) == nil {
 			t.Errorf("validQuery(%q) = true, want false", raw)
 		}
 	}
@@ -137,7 +146,7 @@ func TestValidQueryArrayItems(t *testing.T) {
 
 func TestForwardsOnlyAllowedParts(t *testing.T) {
 	h := newHarness()
-	r := httptest.NewRequest(http.MethodGet, "/v1/accounts/empresa_01/pedidos?nomeCliente=a%20b&marcadores=x&marcadores=y", nil)
+	r := httptest.NewRequest(http.MethodGet, ordersURL+"&nomeCliente=a%20b&marcadores=x&marcadores=y", nil)
 	r.Host = "other.test"
 	for name, value := range map[string]string{
 		"Accept":            "application/json",
@@ -159,7 +168,7 @@ func TestForwardsOnlyAllowedParts(t *testing.T) {
 	}
 
 	sent := h.upstream.requests[0]
-	if got, want := sent.URL.String(), "https://olist.test/public-api/v3/pedidos?nomeCliente=a%20b&marcadores=x&marcadores=y"; got != want {
+	if got, want := sent.URL.String(), "https://olist.test/public-api/v3/pedidos?marcadores=x&marcadores=y&nomeCliente=a+b"; got != want {
 		t.Errorf("URL = %s, want %s", got, want)
 	}
 	if sent.Host != "olist.test" || sent.Method != http.MethodGet {

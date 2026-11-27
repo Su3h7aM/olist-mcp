@@ -26,7 +26,7 @@ func TestSixAccountsDoNotMixData(t *testing.T) {
 				wg.Go(func() {
 					r := g.read(company, route)
 					if route == "/pedidos" {
-						r.url += "?nomeCliente=" + privateQuery
+						r.url += "&nomeCliente=" + privateQuery
 					}
 					res := try(r)
 					if res.err != nil {

@@ -154,7 +154,7 @@ func errorCode(t *testing.T, w *httptest.ResponseRecorder) string {
 	return body.Error.Code
 }
 
-const ordersURL = "/v1/accounts/empresa_01/pedidos/7?cliente=" + privateText
+const ordersURL = "/v1/pedidos/7?cliente=" + privateText
 
 func TestServiceAuthentication(t *testing.T) {
 	for name, authorization := range map[string][]string{
@@ -297,7 +297,7 @@ func TestHealthAndReadiness(t *testing.T) {
 
 func TestOtherRoutes(t *testing.T) {
 	h := newFixture(t).handler(t)
-	for _, target := range []string{"/", "/oauth/callback", "/v1/accounts", "/v2/accounts/x", "//healthz", "/healthz/", "/x/../healthz"} {
+	for _, target := range []string{"/", "/oauth/callback", "/v1", "/v2/pedidos", "//healthz", "/healthz/", "/x/../healthz"} {
 		if w := send(h, http.MethodGet, target); w.Code != http.StatusNotFound {
 			t.Errorf("GET %s = %d, want 404", target, w.Code)
 		}
@@ -320,10 +320,10 @@ func TestOtherRoutes(t *testing.T) {
 // could lead a client from one account to another.
 func TestNoRedirectOfUncleanPaths(t *testing.T) {
 	for _, target := range []string{
-		"/v1/accounts/empresa_01/../empresa_02/pedidos",
-		"/v1/accounts/empresa_01/pedidos/../../empresa_02/pedidos",
-		"/v1/accounts/empresa_01//pedidos",
-		"/v1/accounts/empresa_01/./pedidos",
+		"/v1/produtos/../pedidos",
+		"/v1/pedidos/../../pedidos",
+		"/v1//pedidos",
+		"/v1/./pedidos",
 	} {
 		f := newFixture(t)
 		var paths []string

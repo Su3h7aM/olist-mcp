@@ -15,29 +15,29 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
+	"github.com/Su3h7aM/olist-mcp/internal/policy"
 	"github.com/Su3h7aM/olist-mcp/internal/ratelimit"
 )
 
 // defaultTestCredential grants all catalog GET JSON operations on the test
 // accounts, so existing proxy tests exercise routing, retries and budgets.
 var defaultTestCredential = func() *Credential {
-	ops := make(map[string]OperationGrant)
+	ops := make(map[string]policy.Grant)
 	for _, op := range catalog.Operations() {
 		if op.Method == http.MethodGet && op.JSON {
-			ops[op.ID] = OperationGrant{OperationID: op.ID, Method: op.Method}
+			ops[op.ID] = policy.Grant{Method: op.Method}
 		}
 	}
 	return &Credential{
 		ID:          "test-cred",
 		Name:        "test",
 		TokenPrefix: "olgw_test1234",
-		Accounts: map[string]struct{}{
-			"empresa_01": {},
-			"empresa_02": {},
-			"empresa_03": {},
-			"empresa_04": {},
+		Accounts: map[string]map[string]policy.Grant{
+			"empresa_01": ops,
+			"empresa_02": ops,
+			"empresa_03": ops,
+			"empresa_04": ops,
 		},
-		Operations: ops,
 	}
 }()
 
@@ -45,7 +45,8 @@ var defaultTestCredential = func() *Credential {
 // gateway can contain it.
 const tokenPrefix = "fake-access-token-"
 
-const ordersURL = "/v1/accounts/empresa_01/pedidos"
+const ordersURL = "/v1/pedidos?contas=empresa_01"
+const orderURL = "/v1/pedidos/7?contas=empresa_01"
 
 type fakeAccounts struct{ err error }
 
