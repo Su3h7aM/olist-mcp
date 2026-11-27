@@ -19,8 +19,25 @@ type Parameter struct {
 type Operation struct {
 	ID, Method, Path, Tag, Summary string
 	JSON                           bool
+	List                           bool
 	Query, PathParams              []Parameter
 }
+
+func ByID(id string) (Operation, bool) {
+	index, ok := byID[id]
+	if !ok {
+		return Operation{}, false
+	}
+	return clone(operations[index]), true
+}
+
+var byID = func() map[string]int {
+	result := make(map[string]int, len(operations))
+	for index, op := range operations {
+		result[op.ID] = index
+	}
+	return result
+}()
 
 // Operations returns an independent copy of the catalog.
 func Operations() []Operation {

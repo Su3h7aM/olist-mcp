@@ -1,0 +1,125 @@
+package policy
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/Su3h7aM/olist-mcp/internal/accounts"
+	"github.com/Su3h7aM/olist-mcp/internal/catalog"
+)
+
+type Credential struct {
+	ID, Name, TokenPrefix string
+	RatePerMinute         int
+	Accounts              map[string]map[string]Grant
+}
+
+type Grant struct {
+	Method       string
+	FixedFilters map[string][]string
+}
+
+type Request struct {
+	OperationID string
+	Accounts    []string
+	Parameters  map[string][]string
+}
+
+type Selection struct {
+	Account      string
+	Parameters   map[string][]string
+	FixedFilters map[string][]string
+}
+
+type Refusal string
+
+const (
+	Unauthenticated Refusal = "credential required"
+	UnknownAccount  Refusal = "account not found"
+	AccountCount    Refusal = "exactly one account is required"
+	DeniedOperation Refusal = "operation not granted"
+	InvalidParams   Refusal = "invalid parameters"
+	FixedOverride   Refusal = "fixed parameter supplied by caller"
+	InvalidGrant    Refusal = "invalid operation grant"
+)
+
+func (r Refusal) Error() string { return string(r) }
+
+func Authorize(credential *Credential, request Request) ([]Selection, error) {
+	if credential == nil || credential.ID == "" {
+		return nil, Unauthenticated
+	}
+	op, ok := catalog.ByID(request.OperationID)
+	if !ok {
+		return nil, DeniedOperation
+	}
+	if err := ValidateParameters(op, request.Parameters); err != nil {
+		return nil, InvalidParams
+	}
+
+	slugs := request.Accounts
+	if slugs == nil {
+		slugs = slices.Sorted(maps.Keys(credential.Accounts))
+	}
+	selected := make([]Selection, 0, len(slugs))
+	seen := make(map[string]struct{}, len(slugs))
+	for _, slug := range slugs {
+		if _, ok := credential.Accounts[slug]; !ok || accounts.ValidateSlug(slug) != nil {
+			return nil, UnknownAccount
+		}
+		if _, duplicate := seen[slug]; !duplicate {
+			selected = append(selected, Selection{Account: slug})
+			seen[slug] = struct{}{}
+		}
+	}
+	if len(selected) == 0 {
+		return nil, UnknownAccount
+	}
+	if (op.Method != "GET" || !op.List || len(op.PathParams) != 0) && len(selected) != 1 {
+		return nil, AccountCount
+	}
+	slices.SortFunc(selected, func(left, right Selection) int { return strings.Compare(left.Account, right.Account) })
+	for index := range selected {
+		selection := &selected[index]
+		grant, ok := credential.Accounts[selection.Account][op.ID]
+		if !ok {
+			return nil, DeniedOperation
+		}
+		if grant.Method != op.Method || ValidateParameters(op, grant.FixedFilters) != nil {
+			return nil, InvalidGrant
+		}
+		selection.Parameters = make(map[string][]string, len(request.Parameters)+len(grant.FixedFilters))
+		for name, values := range request.Parameters {
+			selection.Parameters[name] = slices.Clone(values)
+		}
+		selection.FixedFilters = make(map[string][]string, len(grant.FixedFilters))
+		for name, values := range grant.FixedFilters {
+			if _, exists := request.Parameters[name]; exists {
+				return nil, FixedOverride
+			}
+			selection.Parameters[name] = slices.Clone(values)
+			selection.FixedFilters[name] = slices.Clone(values)
+		}
+	}
+	return selected, nil
+}
+
+func ValidateParameters(op catalog.Operation, parameters map[string][]string) error {
+	for name, values := range parameters {
+		parameter, ok := op.QueryParameter(name)
+		if !ok || name == "contas" || name == "access_token" {
+			return fmt.Errorf("operation %q has no query parameter %q", op.ID, name)
+		}
+		if len(values) == 0 || !parameter.Array && len(values) != 1 {
+			return fmt.Errorf("operation %q has invalid value count for %q", op.ID, name)
+		}
+		for _, value := range values {
+			if !parameter.Valid(value) {
+				return fmt.Errorf("operation %q has invalid value for %q", op.ID, name)
+			}
+		}
+	}
+	return nil
+}

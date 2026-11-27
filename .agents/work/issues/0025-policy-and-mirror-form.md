@@ -1,7 +1,7 @@
 # 0025: Policy layer and the mirror form with `contas`
 
-- status: open
-- agent: -
+- status: in-progress
+- agent: sol
 - branch: issue/0025-policy-mirror
 - depends-on: -
 - touches: internal/policy/ (new), internal/proxy (becomes the mirror), internal/admin (grants), internal/storage (grants), tests/integration
@@ -21,6 +21,8 @@ One authorization layer for the API and the MCP, and the final route form of the
 Live calls only in this issue (no replica yet). Multi-account lists spend one Olist call per account and page: document the cost.
 
 ## Log
+
+- The current permissions combine two independent sets. The migration will keep each effective account and operation pair and its fixed filters. The live mirror uses the read connector. The durable write path is a later phase.
 
 ## Follow-ups
 

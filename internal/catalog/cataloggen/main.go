@@ -128,6 +128,22 @@ func generate(data []byte) ([]byte, error) {
 					params[key] = parameter{Name: name, In: "path", Schema: schema{Type: "integer"}}
 				}
 			}
+			if method == "get" && isJSON {
+				var body mediaType
+				if err := json.Unmarshal(op.Responses["200"].Content["application/json"], &body); err != nil {
+					return nil, err
+				}
+				_, limit := params["query\x00limit"]
+				_, offset := params["query\x00offset"]
+				isList := limit && offset
+				if body.Schema != nil {
+					_, hasItems := body.Schema.Properties["itens"]
+					isList = isList || hasItems || body.Schema.Type == "array"
+				}
+				if isList {
+					fmt.Fprint(&b, "List:true,")
+				}
+			}
 			for _, kind := range []struct{ in, field string }{{"query", "Query"}, {"path", "PathParams"}} {
 				fmt.Fprintf(&b, "%s: []Parameter{", kind.field)
 				for _, key := range slices.Sorted(maps.Keys(params)) {
