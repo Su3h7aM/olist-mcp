@@ -343,3 +343,158 @@ A retry after an uncertain result is safe because its worst outcome (`invalid_gr
 - The dashboard has a log page: filter by credential, account, operation, status and period; detail of one request; a live view of new requests (Datastar server-sent events). The administrative audit trail of D0045 is a separate page.
 
 **Consequences.** Each request costs one batched insert. The table grows with traffic; an index on (credential, time) and on time supports the page and the purge.
+**Consequences.** Operators expose only the callback listener through the ingress. A later need for histograms with many series or exemplars may justify the Prometheus client, with a new decision.
+**Consequences.** Operators expose only the callback listener through the ingress. A later need for histograms with many series or exemplars may justify the Prometheus client, with a new decision.
+
+### D0039: Refresh retry policy after an uncertain result
+
+- Date: 2026-11-26
+- Issue: 0007
+- Category: Olist API
+- Status: accepted
+
+**Context.** Proposal P0007-1. A timeout or a `5xx` from the token endpoint can happen after the provider rotated the refresh token. The Olist guide does not say whether refresh tokens rotate (D0031). The provider is Keycloak, where a rotated (revoked) refresh token that is used again gives `invalid_grant`.
+
+**Decision.** Retry with the same refresh token, with a small bound (for example 3 attempts in total) and backoff with jitter, for transport errors, timeouts and `5xx`. The outcome of each attempt decides:
+
+- Success: store the new pair (D0031 rotation rule) in the same locked transaction.
+- `invalid_grant` (or `invalid_client`, `unauthorized_client`): definite. Set `reauthorization_required`. Never try that refresh token again.
+- Still uncertain after the last attempt: do not change the account status and do not delete the tokens. Return a temporary error to the caller (the proxy maps it to `upstream_unavailable`), record the failure, and let the next request or the background loop try again later. The account goes to `reauthorization_required` only on a definite answer or when the refresh token is past its known expiry.
+- A successful provider refresh followed by a failed local commit: set `reauthorization_required` (the new pair is lost, and the old one may be revoked), as the issue says.
+
+A retry after an uncertain result is safe because its worst outcome (`invalid_grant`, then reauthorization) is the same as the outcome of not retrying, and its best outcome keeps the account working without a new consent.
+
+**Consequences.** A short outage of the token endpoint does not force operators to re-consent all accounts. The live test (issue 0004) must confirm the `invalid_grant` answer for a reused refresh token and whether Olist rotates at all.
+
+### D0040: The budget adapts only to the per-minute limit
+
+- Date: 2026-11-26
+- Issue: 0015
+- Category: Olist API
+- Status: accepted
+
+**Context.** The live burst test (`docs/olist-api.md`, request limits) found a second, undocumented Olist limit: a `429` with `X-RateLimit-Limit: 4` and `X-RateLimit-Reset: 1`. D0032 reads `X-RateLimit-Limit` on every response as the per-minute limit, so one such `429` would set the account rate to the minimum (1 per minute) until a later success restores it. Refused requests also use the per-minute quota, so a client that bursts and retries makes the block longer.
+
+**Decision.** The budget sets the account rate from `X-RateLimit-Limit` only on successful (`2xx`) responses, where Olist reports the per-minute limit. A limit response (`429`) still blocks the account until its reset (1 s for the short limit) and never changes the rate. The burst stays at or below 3 and the default concurrency at 2, below the short limit; configuration validation refuses a burst or a concurrency above 4. Retries after a `429` wait for the reset first (already the case: the next `Acquire` waits for the block).
+
+**Consequences.** One short-limit `429` costs at most one second for that account. The value 4 is from one account; if another account reports a different short limit, the validation bound becomes a setting.
+
+### D0041: The Gateway is a hub for several clients, with permissions per credential
+
+- Date: 2026-11-26
+- Issue: 0018
+- Category: Security
+- Status: accepted
+
+**Context.** The developer wants the Gateway to serve more than DeepORG. Example: a debt-collection partner must read only the overdue receivables of the six accounts, through one API, instead of handling six Olist OAuth logins. D0038 has one static service bearer for one caller. Supersedes the service-authentication part of D0038.
+
+**Decision.**
+
+- Callers are **credentials** stored in PostgreSQL: name, status (active, revoked), SHA-256 hash of a random bearer token (shown once at creation, never stored in clear), a short prefix for display, timestamps. DeepORG is one credential among others.
+- A credential has **permissions**: a set of accounts (by slug) and a set of operations from the operation catalog (D0044). An operation that is not granted gives `403`; an account that is not granted gives the same response as an unknown account (`404 account_not_found`: same status, headers and body), so a credential cannot discover other accounts.
+- An operation grant can carry **fixed filters**: query parameters with a fixed value, taken from the parameters that the catalog lists for that operation and validated against their type and enum. The Gateway always applies them. A caller that sends a fixed parameter gets `403`. Filters apply to the request only; a detail route (`/x/{id}`) cannot be filtered, and the dashboard warns when such a route is granted next to a filtered list.
+- The permission knows the HTTP method of each operation, so read and write are distinct. The Gateway forwards only `GET` until a later decision enables writes (G4); write operations are shown but cannot be granted.
+- An optional per-credential request rate per account, inside the account budget, so one credential cannot use all of an account's budget.
+- Logs, metrics and the audit trail name the credential.
+
+**Consequences.** One Gateway serves DeepORG and partners. Permissions do not depend on hard-coded Olist routes: a new spec gives a new catalog. Filtering by response content (for example on detail routes) is not supported.
+
+### D0042: TLS ends at Cloudflare; the Gateway runs behind Cloudflare Tunnel
+
+- Date: 2026-11-26
+- Issue: 0018
+- Category: Security
+- Status: accepted
+
+**Context.** The Gateway runs on the developer's VPS and is reached through Cloudflare Tunnel. HTTPS, DDoS protection and IP rules are the responsibility of that layer. The proxy of issue 0008 refused `X-Forwarded-*` and `Forwarded` with `400`, but Cloudflare always adds them. Supersedes the exposure part of D0038.
+
+**Decision.**
+
+- The Gateway serves plain HTTP and listens on loopback by default. It has no TLS code.
+- Two listeners: **api** (credential clients: `/v1/accounts/{slug}/...`, `/healthz`, `/readyz`, `/metrics`) and **web** (the dashboard and the OAuth callback). Each gets its own Cloudflare hostname.
+- `CF-Connecting-IP` gives the client IP for logs and the audit trail. `X-Forwarded-*`, `Forwarded` and `CF-*` headers are removed before the proxy runs; they never reach Olist and never cause a refusal.
+- Dashboard session cookies are `Secure`, because the browser always sees HTTPS.
+
+**Consequences.** Less code. A deployment without Cloudflare must add its own TLS proxy. A direct connection that bypasses the tunnel is prevented by the loopback bind, not by the Gateway.
+
+### D0043: Configuration only from environment variables
+
+- Date: 2026-11-26
+- Issue: 0016
+- Category: Build and tooling
+- Status: accepted
+
+**Context.** The developer wants no configuration file in the Gateway: it runs in a container configured by Compose. The key file of D0036 is JSON. Supersedes the key file format of D0036.
+
+**Decision.** Every setting is an environment variable `GATEWAY_*`. Each secret (`GATEWAY_DATABASE_URL`, `GATEWAY_ENCRYPTION_KEYS`, `GATEWAY_METRICS_TOKEN`) can also come from a file named by the same variable with `_FILE`, like the official PostgreSQL image; setting both is an error. One shared helper reads that pair. `GATEWAY_ENCRYPTION_KEYS` is a comma-separated list `id:base64key`; the first key is active (seals), all keys open. `GATEWAY_PUBLIC_URL` is the public base URL of the web listener; the OAuth redirect URL is derived from it. `gateway serve` applies pending migrations at start, under the existing advisory lock.
+
+**Consequences.** No config files to mount. Key rotation: put the new key first, keep the old one after it, restart.
+
+### D0044: Operation catalog generated from the OpenAPI document
+
+- Date: 2026-11-26
+- Issue: 0017
+- Category: Olist API
+- Status: accepted
+
+**Context.** Permissions, filters and the dashboard need the list of Olist operations and their query parameters. The developer requires no hard-coded routes, so that a spec change or a v4 needs only a regeneration.
+
+**Decision.** A generator reads the canonical OpenAPI document and writes a Go source file in `internal/catalog`: for each operation its ID, method, path template, tag, summary, response type, and query parameters (name, type, enum, description). The proxy matches requests against the catalog, replacing `routes.txt`. Operations with non-JSON responses are marked and never forwarded. The generator is reproducible and checked by a test that the committed file matches the spec hash in `docs/olist-api.md`.
+
+**Consequences.** One source of truth for routes, permissions and the dashboard. A new spec is one command plus review of the diff.
+
+### D0045: Dashboard stack and management through the dashboard
+
+- Date: 2026-11-26
+- Issue: 0019
+- Category: Build and tooling
+- Status: accepted
+
+**Context.** The developer wants the operation of the Gateway in a web dashboard, with its own login, and only a minimal CLI. The developer chose Datastar.
+
+**Decision.**
+
+- UI: server-rendered HTML with **Datastar** (official Go SDK `github.com/starfederation/datastar-go`), templates in **templ** (`github.com/a-h/templ`), components copied from **DatastarUI** (MIT; copied code, not a dependency), styles with **Tailwind CSS** through its standalone CLI pinned in mise (no Node). Generated templ code and the built CSS are committed and embedded in the binary; the gate checks that they are up to date.
+- Login: Gateway users with passwords hashed with Argon2id (`golang.org/x/crypto/argon2`), server-side sessions in PostgreSQL (only a hash of the session ID stored), `HttpOnly`, `Secure`, `SameSite=Strict` cookies, CSRF protection on every state change, a login rate limit. An audit trail records every administrative action, without secrets.
+- One application layer, `internal/admin`, holds the use cases (accounts, OAuth authorization, credentials and permissions, users, audit). The dashboard (`internal/web`) calls it; it holds no business rule of its own.
+- CLI: only `serve`, `user create` (first user), `user reset-password`, `--help` and `--version`. Accounts, OAuth authorization, credentials and permissions are managed in the dashboard only. The `account` and `migrate` commands are removed.
+
+**Consequences.** New dependencies: `datastar-go`, `templ`, `golang.org/x/crypto`, `golang.org/x/term` (the CLI reads a password from a terminal without echo), and the Tailwind CLI as a build tool. The web listener must not be published without the dashboard login.
+
+### D0046: Persistent access log per credential, with a dashboard page
+
+- Date: 2026-11-26
+- Issue: 0018
+- Category: Security
+- Status: accepted
+
+**Context.** Credentials go to third parties (for example the debt-collection partner). When something goes wrong, the operator must see what a credential read, how and when. The JSON request lines of D0038 go to stderr and are not searchable from the dashboard.
+
+**Decision.**
+
+- Every request on the api listener writes one row to an `access_log` table: time, request ID, credential (or the failed-authentication case with the token prefix only), client IP (`CF-Connecting-IP`, D0042), account slug, operation ID, method, path with its IDs, query string, fixed filters applied, status, error code, attempts, duration, response size. Never tokens, `Authorization` headers or response bodies.
+- Writes are asynchronous and batched, so the log never slows or blocks a request; if the buffer is full, rows are dropped and a metric counts them.
+- Retention is configurable (`GATEWAY_ACCESS_LOG_RETENTION`, default 90 days); a background job deletes older rows. The query string can hold personal data (for example a CPF filter), so the retention limit is the LGPD control, together with the dashboard login.
+- The dashboard has a log page: filter by credential, account, operation, status and period; detail of one request; a live view of new requests (Datastar server-sent events). The administrative audit trail of D0045 is a separate page.
+
+**Consequences.** Each request costs one batched insert. The table grows with traffic; an index on (credential, time) and on time supports the page and the purge.
+
+### D0047: The MCP covers the whole Olist API; access is limited by configuration
+
+- Date: 2026-11-27
+- Issue: 0002, 0010, 0011
+- Category: Security
+- Status: accepted (developer)
+
+**Context.** G4 and `PLAN.md` sections 1, 7 and 13 made the product read-only, with writes as an optional extension after v1.0. The developer needs a complete MCP: an agent reads products and also, for example, creates an orçamento (`POST /orcamentos`) in Olist.
+
+**Decision.**
+
+- The target is the whole Olist API: every operation the API offers (GET, POST, PUT, PATCH, DELETE) is reachable through the Gateway and through the MCP. Nothing is excluded by design. Only operations that the transport cannot carry (for example binary responses) are documented as gaps.
+- Access is limited by configuration, not by the product: each Gateway credential is granted accounts and operations (D0041), . A write or delete is never granted by default. The operator grants it per credential, account and operation in the dashboard.
+- Order of work: reads first (the current v0.1 path), then writes. The design of each step must not block writes later.
+- Confirmation before a write is the job of the MCP host (the client where the developer configures the MCP). The MCP must let the host tell reads from writes and deletes (tool annotations `readOnlyHint`, `destructiveHint`, or separate tools). The Gateway does not ask for a confirmation.
+- Writes are never retried automatically by the Gateway after an uncertain result (a request that may have reached Olist). Every write leaves an access-log row with its result.
+- Tests use the fake Olist only. No Olist test account exists; a live write check is a manual step on production with a test record that is deleted afterwards, recorded in `docs/status.md`.
+
+**Consequences.** Supersedes G4 and the read-only parts of `PLAN.md` (sections 1, 7 and 13). The Gateway must forward non-GET methods with a request body, a body size limit and content-type checks. Write operations are part of the catalog from the start. The cache must not serve stale data after a write. Open: the MCP shape of each write (issue 0029).

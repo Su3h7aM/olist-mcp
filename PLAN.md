@@ -16,7 +16,7 @@ Construir uma plataforma própria de acesso às seis contas do Olist ERP, usando
 - Respeitar limites de requisições por conta, compartilhados com outros aplicativos do ERP.
 - Cache do DeepORG na primeira versão, desde que comprovadamente aplicável às operações remotas e isolado por conta e autorização.
 - Docker Compose, serviços isolados, rede privada, volumes persistentes e versões fixadas.
-- Leitura exclusivamente nas versões iniciais; escrita é extensão futura opcional, não requisito para concluir a réplica.
+- O MCP cobre toda a API do Olist: leitura, escrita e exclusão. A leitura é construída primeiro. O acesso de cada cliente é limitado por configuração; escrita e exclusão nunca são liberadas por padrão (D0047).
 - A versão final deve consultar dados locais sem acessar o Olist para registros já replicados, suportar análises entre empresas e preservar histórico e backups independentes.
 - A réplica cobre apenas dados acessíveis pela API/exportações autorizadas. Não equivale a uma cópia integral ou restaurável do ERP original.
 
@@ -153,7 +153,7 @@ Contrato interno proposto: `GET /v1/accounts/{slug}/<rota-oficial-olist>`. Prefi
 - [ ] Gerar seis specs a partir do contrato canônico, substituindo base URL por rota interna fixa da conta e aplicando namespace estável (ex.: `empresa_01`, `empresa_02`). Automação determinística, sem copiar manualmente centenas de operações.
 - [ ] Remover/ajustar esquemas OAuth upstream na spec adaptada para refletir autenticação interna do Gateway. Não encaminhar tokens do Olist ao DeepORG nem ao agente. Configurar credencial serviço-a-serviço fixa, conforme suporte da versão.
 - [ ] Expor inicialmente pedidos, contatos, produtos e estoque, incluindo listagem e detalhe quando suportados. Expandir para demais GETs aprovados após validar importação, paginação e permissões; endpoints binários ou não importáveis ficam documentados para futura integração específica.
-- [ ] Configurar regras por papel e conta; começar com papel leitor autorizado às seis empresas e papel de teste restrito a uma. Testar descoberta de catálogo, consultas salvas e GraphQL dinâmico validado, se habilitado; impor limites de consulta, paginação e tamanho de resposta. Desativar alterações de configuração e ferramentas de escrita.
+- [ ] Configurar regras por papel e conta; começar com papel leitor autorizado às seis empresas e papel de teste restrito a uma. Testar descoberta de catálogo, consultas salvas e GraphQL dinâmico validado, se habilitado; impor limites de consulta, paginação e tamanho de resposta. Desativar alterações de configuração do DeepORG. Ferramentas de escrita só na etapa de escrita, liberadas por papel (D0047).
 - [ ] Configurar cache nativo para os reads elegíveis. Não usar `token_from_request` para os tokens Olist: a documentação do GraphJin indica que fontes com credenciais pessoais encaminhadas não são cacheadas. O Gateway resolve OAuth internamente.
 - [ ] Propor TTLs iniciais configuráveis: estoque 15–30 s, pedidos 30–60 s, produtos e contatos 2–5 min, apenas se a granularidade disponível permitir. Caso contrário, adotar TTL global conservador de 30 s e medir. São parâmetros de partida, não SLA. Desabilitar stale-while-revalidate quando a atualidade for crítica; não servir erro de autorização ou resposta parcial como sucesso cacheado.
 - [ ] Verificar que a chave efetiva de cache separa conta/fonte, operação, parâmetros, seleção de campos e contexto de permissão quando relevante; testar alteração de papel e revogação de acesso. Não compartilhar cache entre escopos incompatíveis. Redis é opcional e não é backup.
@@ -173,12 +173,12 @@ codex mcp add olist --url http://localhost:8080/api/v1/mcp
 - As seis contas estão identificadas e consultáveis pelo mesmo MCP; IDs externos coincidentes não misturam dados.
 - Tokens sobrevivem a restart; renovação ocorre sem intervenção normal e sem corrida por conta. Falha de uma conta não bloqueia as demais.
 - Agente autorizado consulta pedido, cliente e produto da empresa escolhida; usuário restrito não consegue consultar outra conta, nem por catálogo, cache ou GraphQL.
-- Nenhuma operação de escrita no ERP está habilitada.
+- Nenhuma operação de escrita no ERP está liberada por padrão; quando liberada, só por credencial, conta e operação (D0047).
 - Repetir uma consulta cacheável dentro do TTL reduz comprovadamente chamadas upstream; se não comprovado, release com cache desabilitado e limitação explícita, não considerar o requisito de cache concluído.
 - Respostas 429, paginação, indisponibilidade e credenciais expiradas são tratadas e não produzem resultados falsamente completos.
 - README inclui cadastro das seis contas, comandos de autorização, conexão MCP, diagnóstico e revogação. Testes automatizados passam; teste manual real documentado sem dados pessoais ou segredos.
 
-**Fora do escopo v0.1:** carga histórica, tabelas comerciais locais, webhooks, jobs de replicação, backup comercial, consultas offline garantidas e mutações. O Olist permanece fonte de verdade; cache é temporário e pode desaparecer em restart.
+**Fora do escopo v0.1:** carga histórica, tabelas comerciais locais, webhooks, jobs de replicação, backup comercial, consultas offline garantidas. Escritas vêm logo depois da leitura (D0047). O Olist permanece fonte de verdade; cache é temporário e pode desaparecer em restart.
 
 ## 8. Infraestrutura e implantação
 
@@ -253,9 +253,9 @@ codex mcp add olist --url http://localhost:8080/api/v1/mcp
 
 **Aceite final:** restauração comprovada em infraestrutura independente; consultas MCP sobre dados recuperados sem Olist; histórico anterior a alterações/exclusões preservado dentro da política definida; relatório de cobertura por conta/recurso e métricas operacionais disponíveis.
 
-## 13. Futuro opcional — escrita controlada
+## 13. Escrita controlada
 
-Somente após v1.0 e autorização explícita: endpoints de comando específicos, autorização granular, confirmação humana para ações sensíveis, auditoria, idempotência, tratamento de efeitos externos e atualização da réplica após sucesso. O Olist continua sistema transacional primário. Nunca permitir escrita direta na réplica para simular alteração no ERP.
+Decidido em D0047: o MCP cobre toda a API, e a escrita vem depois da leitura, não depois da v1.0. Requisitos: permissão por credencial, conta e operação, distinção entre leitura e escrita para o host do MCP pedir confirmação, sem repetição automática de escrita incerta, confirmação humana para ações sensíveis, auditoria, idempotência, tratamento de efeitos externos e atualização da réplica após sucesso. O Olist continua sistema transacional primário. Nunca permitir escrita direta na réplica para simular alteração no ERP.
 
 ## 14. Backlog inicial em ordem de execução
 

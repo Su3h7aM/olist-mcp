@@ -6,7 +6,7 @@ Source of truth for the scope and phases: `PLAN.md`. This file describes the des
 
 ## Purpose
 
-A hub for the six independent accounts of the Olist ERP API V3. The Gateway holds the Olist OAuth logins and exposes one API to several clients, each limited by its own credential to granted accounts, operations and filters. One client is DeepORG, which gives MCP access to authorized agents; others are partners (for example a debt-collection company that reads overdue receivables). An operator manages accounts, credentials and permissions, and reads the access log, in the Gateway's dashboard. v0.1 is read-only and has no local copy of commercial data.
+A hub for the six independent accounts of the Olist ERP API V3. The Gateway holds the Olist OAuth logins and exposes one API to several clients, each limited by its own credential to granted accounts, operations and filters. One client is DeepORG, which gives MCP access to authorized agents; others are partners (for example a debt-collection company that reads overdue receivables). An operator manages accounts, credentials and permissions, and reads the access log, in the Gateway's dashboard. The target is the whole Olist API, reads and writes, limited per credential (D0047). Reads come first. There is no local copy of commercial data.
 
 ## Goals
 
@@ -15,7 +15,7 @@ In priority order. Each design decision below should trace to one of these.
 - **G1.** Keep Olist credentials and tokens inside the Gateway. Never send them to DeepORG or to an agent.
 - **G2.** Keep the six accounts isolated. The same external ID in two accounts must never mix data.
 - **G3.** Respect the request budget of each account. The budget is shared with other Olist apps of that account.
-- **G4.** Forward only read operations in v0.1. The permission model knows read and write, but no write is forwarded.
+- **G4.** Cover the whole Olist API, reads and writes, and limit each client by configuration. No write or delete is granted by default. Reads are built first (D0047).
 - **G5.** Use one Go implementation for all accounts. Do not copy the API client per company.
 - **G6.** Keep the boundaries needed for a later replica (read path, sync path, database roles) without building them now.
 - **G7.** Give each client only what its credential grants (accounts, operations, fixed filters), and record what each credential did.
@@ -24,7 +24,6 @@ In priority order. Each design decision below should trace to one of these.
 ## Non-goals
 
 - Replication, historical load, local commercial tables, webhooks, and jobs (v0.2 and later).
-- Writes to the ERP (future, optional, see `PLAN.md` section 13).
 - An own MCP server. The MCP surface is DeepORG.
 - A fork of DeepORG. We use the upstream image at a pinned version.
 - Guaranteed offline queries, and backups of commercial data.
@@ -78,7 +77,7 @@ Invariants:
 - Client secrets, tokens and the company identity are sealed (AEAD, per-record nonce, key ID). Keys come from `GATEWAY_ENCRYPTION_KEYS` (D0043). Credential tokens and session IDs are stored only as hashes; passwords as Argon2id hashes.
 - Refresh runs at most once at a time per account. The new token pair is saved before any consumer uses it.
 - Upstream hosts come from trusted configuration only. The caller never supplies a host, a URL or a credential header. Forwarding headers from Cloudflare are removed, never forwarded.
-- A credential reaches only its granted accounts and operations, with its fixed filters always applied. Only `GET` is forwarded in v0.1.
+- A credential reaches only its granted accounts and operations, with its fixed filters always applied. Until writes are built, only `GET` is forwarded; a write is forwarded only when the credential is granted that operation (D0047).
 - Every api request leaves one access-log row; every administrative action leaves one audit row. Neither holds tokens or response bodies.
 - Errors keep their meaning: 429, 5xx, timeout, expired credential, and missing permission are different results. A partial page is never reported as complete.
 

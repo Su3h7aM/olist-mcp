@@ -39,6 +39,7 @@ Rules:
 
 ## Security
 
+- [D0047](DECISIONS.md#d0047-the-mcp-covers-the-whole-olist-api-access-is-limited-by-configuration) The MCP covers the whole Olist API (reads, writes, deletes); access is limited by configuration. accepted.
 - [D0011](DECISIONS.md#d0011-the-gateway-performs-olist-oauth-deeporg-uses-a-fixed-service-credential) The Gateway performs Olist OAuth; DeepORG uses a fixed service credential. accepted.
 - [D0036](DECISIONS.md#d0036-gateway-schema-and-key-file-of-v01) Gateway schema and key file of v0.1. accepted; key file superseded by D0043.
 - [D0038](DECISIONS.md#d0038-gateway-listeners-service-authentication-and-metrics) Gateway listeners, service authentication and metrics. superseded by D0041, D0042 (metrics part stays).
