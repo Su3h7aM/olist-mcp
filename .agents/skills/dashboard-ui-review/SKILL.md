@@ -1,0 +1,57 @@
+---
+name: dashboard-ui-review
+description: How to verify and review a dashboard UI change (internal/web) before you report done or approve it - run the demo, check the rendered result with measurements, keyboard and themes, and run a blind review when the coordinator asks. Use after dashboard-ui rules are applied.
+---
+
+# Dashboard UI review
+
+Unit tests and the gate do not show how a page looks. Check the rendered result yourself before you report done. Measure; do not trust your eye or a single screenshot. Fix everything one look shows, then look again.
+
+## Run the demo
+
+```sh
+GATEWAY_DEMO_PORT=8811 scripts/dashboard-demo   # prints URL, test user and password; Ctrl+C stops it and removes its PostgreSQL
+```
+
+- It seeds an account in every state. When you add a state or a page, add seed data for it in `tests/dashboarddemo` so that reviewers can reach it.
+- Use your own port per agent. Stop the demo and check that no process, port or container of yours is left.
+- To keep a demo running for the developer after your turn ends, run it as its own user unit; a background process in the agent's shell is killed with the agent session:
+  `systemd-run --user --unit=olist-dashboard-demo --working-directory="$PWD" --setenv=GATEWAY_DEMO_PORT=8787 --setenv=PATH="$PATH" --setenv=HOME="$HOME" sh -c 'exec scripts/dashboard-demo > .agents/scratch/<issue>/demo.log 2>&1'`
+  Stop it with `systemctl --user stop olist-dashboard-demo`.
+
+## Check
+
+Use headless Chromium (`/usr/bin/chromium`) with Playwright. Save screenshots and a `report.json` with the numbers in `.agents/scratch/<issue>/`.
+
+1. **Widths:** 390, 639, 640, 1024, 1440 px. Compare 639 and 640: no element may move or resize across the `sm` breakpoint unless the arrangement is meant to change (rule: sizes are fixed, breakpoints change arrangement).
+2. **Themes:** Light, Dark and System (emulate `prefers-color-scheme` both ways and switch it live). Reload: the choice persists and no flash.
+3. **Edges** (`getBoundingClientRect`): header brand left = card left; last header control right = card right; top bar right = card right; stacked action buttons share width and right edge; control heights are 44 px; card position is the same at every width.
+4. **States:** every status, empty, error, failed attempt, disabled, long name (40+ characters), duplicate names, signed out, 404 signed in and out.
+5. **Flows:** add, edit, rename (unchanged name keeps the button disabled), disable/enable, delete, authorize accept/deny, sign in (wrong, empty), sign out.
+6. **Keyboard only:** Tab order follows the visual order; every tabbable element shows focus; the switcher moves with arrows and opens with Enter; each dialog traps focus, starts on the right element, returns focus to its trigger; no focus ring on programmatic targets.
+7. **Contrast:** compute ratios for body text, muted text, badges and borders in both themes (text ≥ 4.5:1, borders ≥ 3:1).
+8. **Console:** no errors and no CSP violations, except the expected ones you name.
+9. **Text:** read every string on screen. Delete what repeats; replace jargon, slugs and codes.
+
+Minimal measuring snippet:
+
+```js
+import { chromium } from 'playwright';
+const b = await chromium.launch({ executablePath: '/usr/bin/chromium' });
+for (const w of [390, 639, 640, 1024, 1440]) {
+  const p = await b.newPage({ viewport: { width: w, height: 900 }, colorScheme: 'dark' });
+  await p.goto(url);
+  console.log(w, await p.evaluate(() => [...document.querySelectorAll('header, main [class*=rounded-xl], button, input')]
+    .map(e => { const r = e.getBoundingClientRect(); return [e.tagName, Math.round(r.left), Math.round(r.right), Math.round(r.top), Math.round(r.height)]; })));
+  await p.screenshot({ path: `${w}.png`, fullPage: true });
+}
+await b.close();
+```
+
+## Report
+
+What you checked, the numbers that prove the alignment rules, screenshot paths, and every deviation from `dashboard-ui` with its reason. Say what you could not verify.
+
+## Blind review (only when the coordinator asks)
+
+For a new surface or a large redesign the coordinator can ask independent reviewers (different models and harnesses) for a blind score. Give each reviewer only: one sentence about the product, the demo command with its own port, the widths and themes above, a screenshot folder, and the bar from `dashboard-ui`. Never give earlier scores, earlier feedback or who built it. Ask for: score 1–10, APPROVE only at 8+ with nothing blocking real use, ranked issues (screen, problem, concrete fix, max 15), what works, screenshot paths. Every round is new and blind. Points that two or more reviewers report independently go first; the developer's own review always goes first of all. Final approval is the developer's visual inspection on a running demo.

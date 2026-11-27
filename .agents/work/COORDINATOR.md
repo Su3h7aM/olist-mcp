@@ -21,12 +21,11 @@ Notes for the coordinator (the main agent).
 - Check the history of `dev`, remove the workspace, and commit. Check `mise run board` for what is ready next.
 - Relay follow-ups that belong to other agents' areas.
 
-## Dashboard UI council
-Before the coordinator approves any dashboard interface, a council reviews it:
-- At least three different models, each in a different harness, score the UI from 1 to 10 and give feedback.
-- Every round is blind and new: reviewers get only the way to run the dashboard and the bar below. Never give them earlier scores, earlier feedback or who built it.
-- The coordinator passes the feedback to the implementer, the implementer refines, and a new blind round starts. Repeat until the council approves.
-- Bar: good user experience, visually pleasant, direct, simple, clean. No redundant elements, little text. Functional and complete for its scope, but not saturated or heavy.
+## Dashboard UI approval
+- Every dashboard brief names `.agents/skills/dashboard-ui` and `.agents/skills/dashboard-ui-review`. The implementer reports the review evidence (measurements, screenshots, deviations).
+- The coordinator checks the evidence, then runs the demo as a user unit (see the review skill) and gives the developer the URL and test login. The developer's visual inspection approves the UI.
+- A blind review by several models (the review skill describes it) runs only for a new surface or a large redesign, or when the developer asks.
+- When a review finds a new class of problem, add the rule to `dashboard-ui` in the same change as the fix.
 
 ## Health checks (when an agent has been quiet for a while)
 - Check each agent's status. An agent that is idle but has not reported may have lost its final message: read its last answer.

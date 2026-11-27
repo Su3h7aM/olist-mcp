@@ -13,6 +13,7 @@ Read these before you start any work:
 5. `.agents/PROPOSALS-INDEX.md`: open and decided proposals, one line each. Read it before you propose something, so you do not propose a settled question again.
 6. `.agents/work/README.md`: the work tracking process (issues, workspaces, merging).
 7. Your issue file in `.agents/work/issues/`.
+8. For any change to the dashboard (`internal/web`): `.agents/skills/dashboard-ui/SKILL.md` before you start, and `.agents/skills/dashboard-ui-review/SKILL.md` before you report done.
 
 ## Communication
 

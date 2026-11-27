@@ -1,0 +1,86 @@
+---
+name: dashboard-ui
+description: Rules for any change to the Gateway dashboard (internal/web, templ, Tailwind, DatastarUI components, assets). Read before you add or change a page, component, style, copy or client script. Pair with dashboard-ui-review before you report done.
+---
+
+# Dashboard UI rules
+
+The dashboard is an **Operate** surface: an operator comes to finish a task. Familiar, precise and quiet beats expressive. The tool disappears into the task. Lessons from issue 0019 (three review rounds and the developer's own inspection) are written here so that new work starts at the finished bar.
+
+The bar: good UX, visually pleasant, direct, simple, clean, aligned, consistent spacing, no redundant elements, little text, complete for its scope, not saturated or heavy.
+
+## Stack (D0045)
+
+- templ + Tailwind v4 + Datastar. Components come from DatastarUI (`.refs/datastarui`, pinned in `.refs/REFERENCES.md`), adapted in `internal/web/components` (see its README). Before you write a component, look for it there and copy it. Never hand-roll a look the library already has.
+- Colors come only from the theme tokens in `internal/web/styles/theme.css` (`background`, `card`, `foreground`, `muted-foreground`, `primary`, `destructive`, `success`, `border`, `input`, `ring`, …). No new hex values, no invented palette.
+- Type: one sans (the system UI stack). Monospace only for IDs, slugs and code. No serif or display font. A new font file is a decision for the coordinator.
+- CSP is `'self'`: no inline `<script>`, no `style=""`, no inline event handlers. Behavior goes in `internal/web/assets/*.js`.
+- Run `scripts/generate` after templ or CSS changes; the gate checks that generated files are current.
+
+## Layout and spacing
+
+- One spacing scale, defined in `internal/web/components/layout.go` (`Gutter`, `Column`, `Section`, `Field`, `Action`, `ActionRow`, `Hint`, `Problem`). Use these constants; do not add one-off padding, gaps or widths. Add a constant when a role is new.
+- One grid: header and content share `Column` and `Gutter`. Brand left edge = content left edge; last header control right edge = content right edge.
+- A bar above a card spans exactly the card width: the main control grows (`flex-1`), the button ends flush with the card.
+- Stacked action buttons use `Action`: same width, one shared right edge, a clean column.
+- Breakpoints change arrangement only (stack vs. row, columns). Sizes stay fixed across breakpoints: control height, header height, page padding, card position. A value like `py-6 sm:py-8` or `h-11 sm:h-10` makes things jump when the window crosses 640 px; do not write it.
+- Use horizontal space. Two short blocks that fit on one line sit side by side, also at 390 px (for example two token dates, a field and its button). Stack only when the content does not fit.
+- One card per screen section, divided by `Separated` rules. No nested cards, no grid of identical cards as the page structure.
+- No horizontal scroll at 390 px. Long names wrap; nothing truncates text the operator needs.
+
+## Controls
+
+- Height 44 px (`h-11`) for every input, button, select trigger and theme control, at every width. Controls in one row have the same height.
+- One primary action per screen section, always in the same place (title row, right side; full-width row under the title on a phone). Never show the same action twice in one state.
+- Disabled looks quieter than enabled, in both themes. A button that would do nothing (Rename with an unchanged name) stays disabled.
+- Lists that can grow (accounts, credentials) do not render as a long page on a phone. Use the switcher pattern (`components.Combobox`): type-to-filter, status as a small badge, stable order by name, current item marked, ID shown when two names match, arrow keys move the highlight without navigating, Enter or click opens.
+- Programmatic focus targets (a heading with `tabindex="-1"` that receives focus after navigation) get `outline-none` and no ring. Rings are for elements the user tabs to.
+
+## State and status
+
+- One status model per object, shown the same way everywhere (switcher, badge, page). Status badges use semantic tones and keep their text (color is never the only signal).
+- An event is not a state. A failed attempt shows inside the card as "Last … attempt failed · <time>" with the reason and the next step; it never replaces or contradicts the badge.
+- No dead ends. Every error state offers its recovery on the same screen (edit credentials, retry, delete a never-used item). A reversible action has its reverse (Disable ↔ Enable).
+- Destructive actions confirm in a dialog that uses the display name (never the slug), says the consequence, and says what is kept only when it exists.
+- Empty states say what is missing and give the one next action.
+- 404 and error pages use the layout, keep the signed-in header, and link back.
+
+## Forms
+
+- Persistent labels. Placeholders start with "e.g." so they never look like values.
+- Validate in the browser with the same texts the server uses (`assets/form.js`); no native validation bubbles (`novalidate`). Errors go under the field, with `aria-invalid`, and focus moves to the first invalid field.
+- After a rejected submit keep every value except secrets. Clear secrets and say so under the field ("Enter the client secret again." only when a typed value was cleared).
+- A stored secret is optional on edit: "A secret is stored. Type a new one to replace it."
+- Cancel returns to where the operator came from. Warn before leaving a changed form. Hide navigation that points to the current page.
+- An empty sign-in submit says "Enter your username and password." and makes no login attempt.
+
+## Feedback
+
+- Success: a one-time toast with the object's display name. Never a query parameter that comes back on reload.
+- Errors stay inline, next to what failed. No toast that repeats an inline error.
+- Toasts sit bottom-right on desktop and in the page flow on a phone. They never cover the header or a control and sit below dialogs.
+
+## Dialogs
+
+Use `components.Dialog` (`assets/dialog.js`) only to protect a decision (destructive action) or a short focused edit. It must: make the rest of the page `inert`, put initial focus on the first field (on Cancel for destructive dialogs), keep Tab and Shift+Tab inside, lock page scroll, close on Escape, and return focus to the trigger.
+
+## Themes
+
+Light, Dark and System (default). System follows `prefers-color-scheme` live. The choice persists, applies on every page including sign-in, and never flashes the wrong theme on load (`assets/theme.js` in `<head>`). Every new element is checked in both palettes.
+
+## Copy
+
+- Short, plain, sentence case. Say each idea once; if the heading says it, delete the intro.
+- Controls name their action ("Reauthorize in Olist", "Edit credentials"). Errors name the problem and the recovery.
+- Operator words, not implementation words: "characters", not "bytes"; display names, not slugs; no internal codes as the message.
+- Relative times first ("expires in 3 h"), exact UTC in `title`.
+
+## Accessibility
+
+- Contrast: text and badge text ≥ 4.5:1, large text and control borders ≥ 3:1, in both themes.
+- Visible focus on every tabbable element. Logical tab order that matches the visual order.
+- Accessible names on icon-only controls. Live regions (`role="status"`, `aria-live`) for toasts.
+
+## Security (do not trade for looks)
+
+CSRF on every non-GET form, `http.CrossOriginProtection` on the web mux, escaped output only (no `templ.Raw` with data), secrets never rendered back, no secrets or form values in logs. See D0042, D0045.
