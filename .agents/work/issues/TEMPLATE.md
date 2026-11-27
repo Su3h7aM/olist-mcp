@@ -1,6 +1,6 @@
 # NNNN: Title
 
-- status: open | in-progress | blocked | done
+- status: open | in-progress | blocked | done | dropped
 - agent: <sub-agent name or ->
 - branch: issue/NNNN-slug
 - depends-on: NNNN, NNNN

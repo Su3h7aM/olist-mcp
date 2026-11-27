@@ -2,7 +2,7 @@
 
 All work is tracked in files in this directory, committed to the repository.
 
-- The board is not a file. `mise run board` (`scripts/board`) reads the issue headers and prints the issues grouped by status (in progress, ready, blocked, done), with agent, dependencies and `touches`. It writes nothing, so it never goes stale. Add `--all` to list done issues.
+- The board is not a file. `mise run board` (`scripts/board`) reads the issue headers and prints the issues grouped by status (in progress, ready, blocked, done, dropped), with agent, dependencies and `touches`. It writes nothing, so it never goes stale. Add `--all` to list done and dropped issues.
 - `issues/NNNN-slug.md`: one file per issue. The assigned agent updates its status, log and result. Copy `issues/TEMPLATE.md` to start one.
 - `../scratch/` (`.agents/scratch/`): ignored by the VCS, one subdirectory per issue (`.agents/scratch/0002/`). Holds logs, large outputs and the lock files (`merge.lock` while dev moves, `gate.lock` while a gate runs).
 - `research/`: notes and measurements that back an issue, one subdirectory per issue.
@@ -29,7 +29,7 @@ Use the column of the VCS the repository uses. A colocated Jujutsu repository su
 
 See `issues/TEMPLATE.md`. The header fields are:
 
-- `status`: `open`, `in-progress`, `blocked` or `done`.
+- `status`: `open`, `in-progress`, `blocked`, `done` or `dropped` (no longer needed; the `## Result` says why).
 - `agent`: sub-agent name, or `-`.
 - `branch`: `issue/NNNN-slug`.
 - `depends-on`: issue numbers that must merge first.

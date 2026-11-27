@@ -43,6 +43,7 @@ END {
         }
         if (s == "in-progress") group = "In progress"
         else if (s == "done") group = "Done"
+        else if (s == "dropped") group = "Dropped"
         else if (s == "blocked" || waiting != "") group = "Blocked"
         else group = "Ready"
         count[group]++
@@ -54,11 +55,11 @@ END {
             line = line sprintf("  touches: %s", touches[i])
         out[group] = out[group] line "\n"
     }
-    split("In progress,Ready,Blocked,Done", order, ",")
-    for (g = 1; g <= 4; g++) {
+    split("In progress,Ready,Blocked,Done,Dropped", order, ",")
+    for (g = 1; g <= 5; g++) {
         name = order[g]
-        if (name == "Done" && !all) {
-            if (count[name]) printf "Done: %d (use --all to list)\n", count[name]
+        if ((name == "Done" || name == "Dropped") && !all) {
+            if (count[name]) printf "%s: %d (use --all to list)\n", name, count[name]
             continue
         }
         if (count[name]) printf "%s (%d)\n%s\n", name, count[name], out[name]

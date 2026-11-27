@@ -17,6 +17,7 @@ Document v0.1 use and close the acceptance list. See `PLAN.md` section 7 (accept
 - [ ] Every v0.1 acceptance criterion in `PLAN.md` marked with evidence or marked not met.
 
 ## Notes
+- 2026-11-27: rescoped by D0050 and D0051: the pilot covers sync, mirror, MCP and writes on one real account, then the six.
 none
 
 ## Log

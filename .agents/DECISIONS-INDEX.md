@@ -11,6 +11,11 @@ Rules:
 - When a decision is superseded, keep its line, mark it `superseded by D0002` and add the new decision to the same category.
 - The index only grows by lines. Do not rewrite or reorder entries, except to mark a status.
 
+## Architecture
+
+- [D0051](DECISIONS.md#d0051-api-mirror-agent-mcp-read-through-replica-policy-layer-and-durable-writes) API mirror of Olist with `contas`, agent MCP, read-through replica, one policy layer, durable writes, RLS and surrogate keys. accepted.
+- [D0050](DECISIONS.md#d0050-the-gateway-is-the-core-replica-own-api-and-mcp) The Gateway is the core: replica in PostgreSQL, own API and MCP with own SQL, one copy per account (no multiempresa merge). accepted.
+
 ## Build and tooling
 
 - [D0048](DECISIONS.md#d0048-always-use-the-latest-stable-release-of-every-dependency) Always use the latest stable release of Go, modules, tools and references. accepted.
@@ -18,10 +23,6 @@ Rules:
 - [D0043](DECISIONS.md#d0043-configuration-only-from-environment-variables) Configuration only from environment variables. accepted.
 - [D0045](DECISIONS.md#d0045-dashboard-stack-and-management-through-the-dashboard) Dashboard stack (Datastar, templ, DatastarUI, Tailwind) and management through the dashboard. accepted.
 - [D0035](DECISIONS.md#d0035-gateway-dependencies-for-storage-oauth-and-budget) Gateway dependencies: pgx v5, x/oauth2, x/time/rate; own embedded SQL migrations. accepted.
-
-## Caching
-
-- [D0021](DECISIONS.md#d0021-deeporg-response-cache-behavior-verified-from-source) DeepORG cache keys, remote fragments and global TTL verified in source. accepted.
 
 ## Olist API
 
@@ -41,12 +42,9 @@ Rules:
 ## Security
 
 - [D0047](DECISIONS.md#d0047-the-mcp-covers-the-whole-olist-api-access-is-limited-by-configuration) The MCP covers the whole Olist API (reads, writes, deletes); access is limited by configuration. accepted.
-- [D0011](DECISIONS.md#d0011-the-gateway-performs-olist-oauth-deeporg-uses-a-fixed-service-credential) The Gateway performs Olist OAuth; DeepORG uses a fixed service credential. accepted.
+- [D0011](DECISIONS.md#d0011-the-gateway-performs-and-owns-the-olist-oauth-flow) The Gateway performs and owns the Olist OAuth flow. accepted.
 - [D0036](DECISIONS.md#d0036-gateway-schema-and-key-file-of-v01) Gateway schema and key file of v0.1. accepted; key file superseded by D0043.
 - [D0038](DECISIONS.md#d0038-gateway-listeners-service-authentication-and-metrics) Gateway listeners, service authentication and metrics. superseded by D0041, D0042 (metrics part stays).
 - [D0041](DECISIONS.md#d0041-the-gateway-is-a-hub-for-several-clients-with-permissions-per-credential) The Gateway is a hub for several clients, with permissions per credential. accepted.
 - [D0042](DECISIONS.md#d0042-tls-ends-at-cloudflare-the-gateway-runs-behind-cloudflare-tunnel) TLS ends at Cloudflare; the Gateway runs behind Cloudflare Tunnel. accepted.
 - [D0046](DECISIONS.md#d0046-persistent-access-log-per-credential-with-a-dashboard-page) Persistent access log per credential, with a dashboard page. accepted.
-
-## Upstream DeepORG
-

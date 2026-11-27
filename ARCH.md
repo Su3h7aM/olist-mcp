@@ -2,134 +2,161 @@
 
 The design reference. Do not silently deviate from it. Only the coordinator edits this file. If the design must change, a sub-agent proposes it in `.agents/PROPOSALS.md`.
 
-Source of truth for the scope and phases: `PLAN.md`. This file describes the design of v0.1 and the boundaries that keep the v1.0 replica possible.
+Scope and phases: `PLAN.md`. Direction: D0050. Shape of the API, MCP, replica, permissions and writes: D0051 (council review of 2026-11-27).
 
 ## Purpose
 
-A hub for the six independent accounts of the Olist ERP API V3. The Gateway holds the Olist OAuth logins and exposes one API to several clients, each limited by its own credential to granted accounts, operations and filters. One client is DeepORG, which gives MCP access to authorized agents; others are partners (for example a debt-collection company that reads overdue receivables). An operator manages accounts, credentials and permissions, and reads the access log, in the Gateway's dashboard. The target is the whole Olist API, reads and writes, limited per credential (D0047). Reads come first. There is no local copy of commercial data.
+One Go service, the Gateway, and one PostgreSQL. The Gateway connects several Olist ERP API v3 accounts (six today), keeps a relational replica of their data, and serves it to clients in two ways:
+
+- an **HTTP API that mirrors the official Olist API v3** (same paths, parameters, filters, JSON shapes and codes), with a Gateway credential instead of Olist OAuth and a way to choose one or several accounts;
+- an **own MCP server designed for AI agents** (tools for agent tasks, structured filters and aggregates, labels instead of codes, read/write/destructive annotations), not a copy of the API.
+
+Why a replica: a backup under our control (data survives an upstream loss), reads without the Olist rate limit (60 requests per minute per account, shared with other apps), and relational queries across tables and accounts.
+
+Olist is the focus. The connector boundary stays clean so that other sources can come later; nothing is built for them now.
 
 ## Goals
 
-In priority order. Each design decision below should trace to one of these.
+In priority order. Each design decision traces to one of these.
 
-- **G1.** Keep Olist credentials and tokens inside the Gateway. Never send them to DeepORG or to an agent.
-- **G2.** Keep the six accounts isolated. The same external ID in two accounts must never mix data.
-- **G3.** Respect the request budget of each account. The budget is shared with other Olist apps of that account.
-- **G4.** Cover the whole Olist API, reads and writes, and limit each client by configuration. No write or delete is granted by default. Reads are built first (D0047).
-- **G5.** Use one Go implementation for all accounts. Do not copy the API client per company.
-- **G6.** Keep the boundaries needed for a later replica (read path, sync path, database roles) without building them now.
-- **G7.** Give each client only what its credential grants (accounts, operations, fixed filters), and record what each credential did.
-- **G8.** Derive routes, permissions and filters from the Olist OpenAPI document, not from hard-coded routes.
+- **G1.** Keep Olist credentials and tokens inside the Gateway. Never send them to a client or an agent.
+- **G2.** Keep accounts isolated. The same Olist ID in two accounts never mixes data, in a row, a join, an aggregate or an error.
+- **G3.** Always answer. A read is served from the replica; when the record is not replicated yet, the Gateway reads it from Olist, stores it and answers (read-through). The API and the MCP work with or without a complete replica.
+- **G4.** Respect the request budget of each account. It is shared with other Olist apps of that account. Background sync never starves live requests or writes.
+- **G5.** Give each client only what its credential grants (accounts, operations, fixed filters), through the API and the MCP alike, and record what each credential did.
+- **G6.** Cover the whole Olist API, reads and writes (D0047). Nothing is granted by default.
+- **G7.** Writes go to Olist first. The replica changes only after Olist accepts. No write goes into the replica alone.
+- **G8.** Derive routes, parameters, permissions and labels from the Olist OpenAPI document, not from hand-written lists.
+- **G9.** Keep our data recoverable: the replica is backed up off-host and restore is tested.
 
 ## Non-goals
 
-- Replication, historical load, local commercial tables, webhooks, and jobs (v0.2 and later).
-- An own MCP server. The MCP surface is DeepORG.
-- A fork of DeepORG. We use the upstream image at a pinned version.
-- Guaranteed offline queries, and backups of commercial data.
+- A new API or new filters. The HTTP API is a mirror of the official one; the only additions are the account choice and the account field on each item.
+- Merging records across accounts, also under Olist multiempresa (D0050).
+- Webhooks in the first version (the sync polls; webhooks can shorten the delay later).
 
 ## Overview
 
 ```mermaid
 flowchart TD
-    A[Authorized agents] -->|MCP| D[DeepORG]
-    D -->|credential: deeporg| CF[Cloudflare Tunnel, TLS]
-    X[Partners, for example collection company] -->|credential: partner| CF
+    A[AI agents] -->|MCP, credential| CF[Cloudflare Tunnel, TLS]
+    X[Partners, for example collection company] -->|HTTP API mirror, credential| CF
     U[Operator browser] -->|dashboard login| CF
-    CF -->|api listener| G[Gateway in Go]
-    CF -->|web listener: dashboard, OAuth callback| G
-    G -->|OAuth 2.0 tokens, per account| O[Olist API V3, six accounts]
-    G --> P[(PostgreSQL: accounts, sealed secrets, credentials, permissions, users, access log, audit)]
+    CF --> G[Gateway in Go]
+    G -->|reads| R[(PostgreSQL: replica schema)]
+    G -->|control data| C[(PostgreSQL: control schema: accounts, sealed tokens, credentials, users, logs, jobs)]
+    G -->|sync, read-through, writes; OAuth per account| O[Olist API v3, six accounts]
 ```
 
-Flow of one read:
+### Read
 
-1. A client (DeepORG or a partner) calls `GET /v1/accounts/{slug}/{route}` with its credential bearer.
-2. The Gateway authenticates the credential (D0041), matches the route against the operation catalog (D0044), and checks the grant: account, operation, fixed filters (applied, never overridable).
-3. It takes the account's budget (and the credential's rate, when set), gets a valid access token (refreshing if needed), and calls Olist.
-4. It returns the Olist response unchanged, or a typed error. It never returns a token.
-5. It writes one access-log row for the request (D0046).
+1. A client calls the mirror (`GET /v1/{olist path}`, optional `contas`, see "HTTP API") or an MCP tool, with its credential.
+2. The policy layer authenticates the credential and checks the grant: accounts, operation, fixed filters (always applied, never overridable).
+3. The read is answered from the replica through the query layer, inside a read-only transaction scoped to the granted accounts.
+4. If the replica cannot answer yet (record or resource not replicated for that account), the Gateway calls Olist with the account's budget, stores the result in the replica and answers. The next read comes from the replica.
+5. One access-log row per request.
 
-Replica boundary (v0.2 and later, not built now): a Sync Engine uses the same Go client, OAuth manager and budget as the Gateway. DeepORG will get a read-only database role for the replica. Live queries stay explicit. There is no silent fallback to Olist.
+### Write
+
+1. A client calls a write route of the mirror (`POST`, `PUT`, `DELETE`, same paths as Olist) or a write tool of the MCP.
+2. The policy layer checks the grant. Writes are never granted by default.
+3. The Gateway records the intent in the write log (durable), sends the request to Olist, and records the Olist result (for audit and for uncertain results).
+4. On success it fetches the record from Olist (a create answers only with the ID and number, for example `POST /orcamentos` returns `id`, `numeroProposta`; an update answers `204` with no body), writes it into the replica in one transaction, and answers with the Olist result.
+5. What counts is the Olist result. If Olist accepted but the fetch or the replica write fails, the answer is still the Olist success (with the ID). Nothing extra completes it: the record reaches the replica through the normal sync or the next read of that ID (read-through).
+6. If the result is uncertain (timeout after the request was sent), the Gateway never resends it. It answers "uncertain" and checks Olist by a lookup when the operation allows it; otherwise the operator resolves it.
 
 ## Components
 
-### gateway (`cmd/gateway`, `internal/...`)
+All in one module, `github.com/Su3h7aM/olist-mcp`, one binary (`cmd/gateway`).
 
-Responsibility: the only process that talks to Olist. It owns accounts, OAuth, token storage, refresh, the operation catalog, the per-account budget, credentials and permissions, the dashboard, the access log and the audit trail.
+| Package | Responsibility |
+|---|---|
+| `internal/olist`, `internal/oauth`, `internal/ratelimit`, `internal/retry` | The connector: the only code that talks to Olist. OAuth per account, token refresh (single flight), budget, retries for reads only. |
+| `internal/catalog` | Operation catalog generated from the OpenAPI document: paths, methods, parameters, enums. Base for the mirror routes, permissions, MCP tools and labels. |
+| `internal/policy` (new) | One authorization layer for API and MCP: credential, accounts, operations, fixed filters, translated to replica predicates. Fails closed. |
+| `internal/replica` (new) | Replica schema (migrations), the mapping between Olist resources and tables, upserts, tombstones. |
+| `internal/sync` (new) | Initial load, incremental sync, reconciliation, read-through fetches. Durable jobs with leases and checkpoints in PostgreSQL. |
+| `internal/query` (new) | The query layer over the replica: own SQL with `pgx` behind a narrow interface. Runs Gateway-built queries only. Nobody sends SQL. |
+| `internal/mirror` (new; today `internal/proxy`) | The HTTP API mirror: routes from the catalog, official parameters and shapes, served from the replica or read-through, writes through the write path. |
+| `internal/mcp` (new) | Own MCP server (Streamable HTTP on the api listener, Gateway credential). Agent tools, labels, annotations, size limits. |
+| `internal/writes` (new) | Write path and durable write log (intent and Olist result). |
+| `internal/labels` (new) | Label catalog for codes: generated from the OpenAPI (`x-enumDescriptions`, descriptions) plus a reviewed override file. |
+| `internal/admin`, `internal/web` | Use cases and dashboard: accounts, OAuth, credentials and grants, sync status, write log, access log, audit (D0045). |
+| `internal/storage`, `internal/config` | PostgreSQL access for control data; configuration from environment variables only (D0043). |
 
-Layers:
+## HTTP API (mirror)
 
-- `internal/admin`: the use cases (accounts and OAuth authorization, credentials and permissions, users, audit). The dashboard and the CLI call it; they hold no business rules (D0045).
-- `internal/web`: the dashboard (Datastar, templ, DatastarUI components, Tailwind; D0045).
-- `internal/proxy`, `internal/olist`, `internal/ratelimit`, `internal/oauth`, `internal/catalog`: the read path.
-- `internal/storage`: PostgreSQL. `internal/config`: environment variables only (D0043).
+- Paths, query parameters, filters, request bodies, JSON shapes, status codes and codes inside the data are those of the official Olist API v3, for every operation in the catalog. No new filter, no new field in the data.
+- Authentication: `Authorization: Bearer olgw_...` (D0041), not Olist OAuth.
+- Account choice (the only additions, decided by the developer): one form, `/v1/{olist path}`, with the parameter `contas`. Without `contas`, the request covers every account the credential is granted. With `contas=a` or `contas=a,b`, only those accounts (an ungranted or unknown account is the same 404). Each item carries the field `conta` with the account slug. Paging (`limit`, `offset`, `paginacao.total`) works over the combined result. Detail and write routes (`/pedidos/{idPedido}`) need exactly one account, because Olist IDs are per account. The current path form `/v1/accounts/{slug}/...` is replaced.
+- Fixed filters of a credential are official parameters (for example `situacao=atrasadas` on `/contas-receber`). Served from the replica, a filter must return what Olist would return. Where Olist computes a value (for example "atrasadas" from the due date), the replica predicate reproduces it. A filter with no defined replica predicate is served read-through, or refused; never silently widened.
+- Parity tests: for every mirror route, the same request against the fake Olist and against the replica gives the same answer.
 
-Interfaces (both listeners bind to loopback and are published only through Cloudflare Tunnel, D0042; no TLS in the Gateway):
+## MCP (for agents)
 
-- api listener: `GET /v1/accounts/{slug}/{route}` for credentials; `/healthz`, `/readyz`; `/metrics` with its own bearer.
-- web listener: the dashboard (own login) and the OAuth callback.
-- CLI: `serve` (applies migrations at start), `user create`, `user reset-password`. Everything else is in the dashboard.
+- Designed for agent tasks, not one tool per API route by default. Tools cover search, detail, relations and aggregates across granted accounts (for example orders of a customer in a period, overdue receivables per customer), plus write tools for granted write operations.
+- Search, analysis and aggregate tools take structured filters (period, customer, situation, grouping, aggregates) over tables and granted accounts; the Gateway builds the query. The result comes from the replica and states its completeness (coverage per account and resource); such a query has no read-through, because Olist cannot answer it.
+- Codes become labels (the code may be added). An unknown code returns an explicit "unknown" with the code; a label is never guessed.
+- Every result states the accounts, the filters applied, and whether it is complete (paging, replica freshness).
+- Annotations: reads `readOnlyHint`, deletes `destructiveHint`, so the MCP host can ask for confirmation only on writes.
+- The tool list shows only what the credential grants.
+- Same policy layer, same access log and write log as the API.
 
-Invariants:
+## Replica
 
-- Account identity is the internal `account_id` (UUID) and the unique `slug`. External IDs are never keys across accounts.
-- Client secrets, tokens and the company identity are sealed (AEAD, per-record nonce, key ID). Keys come from `GATEWAY_ENCRYPTION_KEYS` (D0043). Credential tokens and session IDs are stored only as hashes; passwords as Argon2id hashes.
-- Refresh runs at most once at a time per account. The new token pair is saved before any consumer uses it.
-- Upstream hosts come from trusted configuration only. The caller never supplies a host, a URL or a credential header. Forwarding headers from Cloudflare are removed, never forwarded.
-- A credential reaches only its granted accounts and operations, with its fixed filters always applied. Until writes are built, only `GET` is forwarded; a write is forwarded only when the credential is granted that operation (D0047).
-- Every api request leaves one access-log row; every administrative action leaves one audit row. Neither holds tokens or response bodies.
-- Errors keep their meaning: 429, 5xx, timeout, expired credential, and missing permission are different results. A partial page is never reported as complete.
+- Schema `replica`, separate from the control schema. Relational, with foreign keys, so the query layer can join: for example `pedido` to `contato`, `vendedor`, `transportador`, `deposito`, `forma_pagamento`; `pedido_item` to `pedido` and `produto`; `conta_receber` to `contato`; `estoque` to `produto` and `deposito`.
+- Keys: each table has an internal surrogate key (`id bigint`), a unique `(account_id, olist_id)`, and single-column foreign keys between internal keys. Same-account references are enforced by the triggers below, not by composite foreign keys. Child rows without an Olist ID (for example order items) get a key derived from their parent and are replaced with the parent.
+- One copy per account (D0050). Comparing accounts by SKU or CPF/CNPJ is a normal query.
+- Typed columns for the fields used in filters, joins and aggregates; money as `numeric`. The full last Olist response in `raw jsonb`, hidden from the query layer and from clients.
+- Codes stored exactly as Olist returns them. Labels live in `internal/labels`.
+- Each row: `synced_at`, `olist_updated_at` (when Olist gives it), `deleted_at` (tombstone; nothing is hard-deleted because of an upstream loss), a revision for conditional upserts.
+- Coverage per account and resource: whether the initial load finished, last sync, lag, last error. The mirror and the MCP use it to decide replica or read-through and to report completeness.
+- Schema changes are reviewed migrations. A generator compares the OpenAPI with the mapping and reports drift; it does not create tables by itself.
 
-### deeporg (upstream image, pinned)
+## Sync
 
-Responsibility: MCP endpoint, GraphQL over the OpenAPI sources, RBAC, response cache.
+- Durable jobs in PostgreSQL, with leases, idempotency keys and checkpoints committed in the same transaction as the data. A restart resumes; it never loses or repeats work.
+- Initial load in two phases: list pages first (100 items per call), then details by priority (recent and open records first). Read-through fills gaps on demand.
+- Incremental sync with the update filters (`dataAlteracao` / `dataAtualizacao` on pedidos, produtos, contatos, estoque, contas a receber) and overlapping time windows; periodic full scans for the other resources.
+- Deletion: a record is tombstoned only after two complete successful scans without it. Errors, permission changes and partial pages never count as deletion.
+- Dependency order (contatos and produtos before pedidos); a missing referenced record is fetched by the sync, not by a read.
+- An older observation never overwrites a newer write (revision or update-time check). A sync observation that started before a confirmed write is discarded for that row.
+- An account that needs reauthorization pauses its jobs without spending retries.
 
-Verified behavior of v3.23.1 (see `.agents/DECISIONS.md` D0002 and D0021, source in `.refs/deeporg`):
+## Budget
 
-- Configuration is the `sources:` form. An API source declares `specs_dir` and one entry per spec.
-- OpenAPI `GET` operations become query fields. Mutations are opt-in per operation. Binary, async, and non-JSON responses are skipped at boot.
-- Supported auth for API specs: static bearer, basic, API key, OAuth2 `client_credentials`, and `token_exchange`. The OAuth2 `authorization_code` flow that Olist uses is not supported. The Gateway does that flow. DeepORG uses only a fixed service credential to reach the Gateway.
-- The response cache is in memory by default. Its TTL is global (`caching.ttl`, `caching.fresh_ttl`). It is not per source or per root. Anonymous queries (no operation name, no APQ key) are not cached.
-- Remote fragments are cached with a key that includes the role and the spec scope. A remote fragment is not stored when the caller forwards its own credentials.
-- The built-in `rate_limiter` is per client IP. It is not the Olist budget. The Gateway owns the Olist budget.
+- Per account: separate read and write limits (Olist has separate per-minute limits), the short limit (about 4 per second), and priority lanes: live requests and writes first, read-through next, background sync last, with a cap on the share that sync may use.
+- One Gateway process owns the budget. A second process needs a shared budget first.
 
-Open items for the DeepORG spike are listed in `docs/status.md`.
+## Security
 
-### postgres
+- The query layer runs as a PostgreSQL role that can only read the `replica` schema: no access to the control schema (tokens, credentials, users), no `BYPASSRLS`.
+- Row-level security on every replica table, by account, set per transaction (`SET LOCAL`) from the policy layer: the transaction carries the granted account set, and every statement runs inside it. A set that is empty or unset reads nothing.
+- The query layer builds every statement itself from the catalog and the grant: tables, columns, join predicates and the fixed filters. A table whose granted fixed filter has no replica predicate is refused. Nobody sends SQL.
+- The read-only role holds no privilege outside the `replica` schema, so the control schema is never reachable from a read query. Same-account reference triggers on every table that has a foreign key (`BEFORE INSERT OR UPDATE`, SQLSTATE `23514`) refuse a cross-account reference that single-column keys would allow.
+- Statement timeout, row and depth limits, pool limits. No result cache until isolation is proven.
+- Errors are sanitized: no table names, no SQL, no hint of an account the credential does not see (an ungranted account is the same 404 as an unknown one, D0041).
+- Write log and audit are durable. The access log may drop rows under overload (D0046); writes never depend on it.
+- Isolation tests: two accounts with the same Olist IDs; joins, aggregates, details, errors, revocation.
 
-Responsibility: durable state of the Gateway (accounts, sealed secrets, OAuth state, credentials and permissions, dashboard users and sessions, access log, audit trail). Possible metadata database of DeepORG, in a separate database and role if the upstream needs one (to be verified in the spike).
+## Invariants
 
-Invariant: DeepORG never gets a role that can read the credential tables.
+- Account identity is the internal `account_id` and the unique `slug`. Olist IDs are never keys across accounts.
+- Secrets sealed with the keyring (D0043); credential tokens and session IDs stored as hashes; passwords as Argon2id.
+- Refresh runs at most once at a time per account; the new token pair is saved before use.
+- Upstream hosts come from configuration only; the caller never supplies a host, URL or credential header. Forwarding headers are removed.
+- A partial page is never reported as complete. 429, 5xx, timeout, expired credential, missing permission and "not replicated and Olist unreachable" are different results.
+- Every request leaves an access-log row; every write a write-log row; every administrative action an audit row. None holds tokens.
 
-### Future components (not in v0.1)
+## Operations
 
-- `sync` package in the same Go module, run by a worker process. It reuses the Gateway's client and budget. Not built before v0.2.
-- Redis: optional cache profile. Not a backup.
+- Interfaces: api listener (mirror, MCP, `/healthz`, `/readyz`, `/metrics` with its own bearer) and web listener (dashboard, OAuth callback), both on loopback behind Cloudflare Tunnel (D0042).
+- CLI: `serve` (applies migrations), `user create`, `user reset-password`.
+- Backup: encrypted, off-host, point-in-time recovery, restore drills before the real pilot.
+- Dependencies at the latest stable release, exact pins (D0048).
 
 ## Decisions
 
-Decisions that shape this design are in `.agents/DECISIONS.md`:
-
-- D0001: Go module and toolchain.
-- D0002: DeepORG pinned to v3.23.1.
-- D0003: decisions and status live in `.agents/` and `docs/status.md`, not `docs/adr/`.
-- D0004: the prototype branch is not reused without a new decision.
-- D0011: the Gateway performs Olist OAuth; DeepORG uses a fixed service credential.
-- D0021: DeepORG cache behavior verified from source.
-- D0031: Olist OAuth flow as documented, with a daily refresh deadline.
-- D0032: Gateway budget follows the Olist rate-limit headers.
-- D0035: Gateway dependencies (pgx v5, x/oauth2, x/time/rate) and embedded SQL migrations.
-- D0036: Gateway schema and key file.
-- D0037: the proxy consumes a token interface; `cmd/gateway` wires OAuth and proxy.
-- D0038: own Prometheus-format metrics (its listener and auth parts are superseded).
-- D0041: hub for several clients, permissions per credential.
-- D0042: TLS at Cloudflare, Gateway behind Cloudflare Tunnel, api and web listeners.
-- D0043: configuration only from environment variables.
-- D0044: operation catalog generated from the OpenAPI document.
-- D0045: dashboard stack and management through the dashboard.
-- D0046: persistent access log per credential.
+In `.agents/DECISIONS.md`. Current shape: D0050 (direction), D0051 (API mirror, agent MCP, replica, policy, writes). Still valid: D0001, D0003, D0011 (Gateway does Olist OAuth), D0031, D0032, D0035, D0036, D0037, D0038 (metrics part), D0039, D0040, D0041, D0042, D0043, D0044, D0045, D0046, D0047, D0048.
 
 Olist API facts with their sources: `docs/olist-api.md`.
-
-- D0034: only the coordinator or the developer decides; sub-agents write proposals in `.agents/PROPOSALS.md`.
