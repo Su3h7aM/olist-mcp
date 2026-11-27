@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
+	"github.com/Su3h7aM/olist-mcp/internal/policy"
 	"github.com/Su3h7aM/olist-mcp/internal/proxy"
 	"github.com/Su3h7aM/olist-mcp/internal/ratelimit"
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
@@ -30,11 +31,11 @@ const (
 
 type fakeAuthenticator struct {
 	hash [sha256.Size]byte
-	cred *proxy.Credential
+	cred *policy.Credential
 	err  error
 }
 
-func (f fakeAuthenticator) Authenticate(_ context.Context, tokenHash [sha256.Size]byte) (*proxy.Credential, error) {
+func (f fakeAuthenticator) Authenticate(_ context.Context, tokenHash [sha256.Size]byte) (*policy.Credential, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -112,11 +113,11 @@ func newFixture(t *testing.T) *fixture {
 			})
 		}),
 		Credentials: fakeAuthenticator{
-			hash: proxy.HashToken(serviceToken),
-			cred: &proxy.Credential{
+			hash: policy.HashToken(serviceToken),
+			cred: &policy.Credential{
 				ID:          "cred-1",
 				Name:        "partner",
-				TokenPrefix: proxy.ExtractTokenPrefix(serviceToken),
+				TokenPrefix: policy.ExtractTokenPrefix(serviceToken),
 			},
 		},
 		Scrape:  bearer(t, scrapeToken),

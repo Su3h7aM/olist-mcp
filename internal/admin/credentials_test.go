@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/Su3h7aM/olist-mcp/internal/catalog"
+	"github.com/Su3h7aM/olist-mcp/internal/policy"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 )
 
@@ -71,18 +72,18 @@ func TestCreateCredential(t *testing.T) {
 	if store.createdName != "partner-collection" {
 		t.Fatalf("name = %q, want partner-collection", store.createdName)
 	}
-	if !strings.HasPrefix(created.Token, TokenPrefix) {
+	if !strings.HasPrefix(created.Token, policy.TokenPrefix) {
 		t.Fatalf("token missing prefix: %q", created.Token)
 	}
-	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(created.Token, TokenPrefix))
-	if err != nil || len(raw) < TokenRandomBytes {
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(created.Token, policy.TokenPrefix))
+	if err != nil || len(raw) < policy.TokenRandomBytes {
 		t.Fatalf("decoded token bytes = %d, err = %v", len(raw), err)
 	}
-	if store.createdHash != HashToken(created.Token) {
+	if store.createdHash != policy.HashToken(created.Token) {
 		t.Fatal("stored hash does not match token")
 	}
-	if store.createdPrefix != ExtractTokenPrefix(created.Token) {
-		t.Fatalf("prefix = %q, want %q", store.createdPrefix, ExtractTokenPrefix(created.Token))
+	if store.createdPrefix != policy.ExtractTokenPrefix(created.Token) {
+		t.Fatalf("prefix = %q, want %q", store.createdPrefix, policy.ExtractTokenPrefix(created.Token))
 	}
 	if _, err := svc.Create(context.Background(), "   "); err == nil {
 		t.Fatal("blank name accepted")
@@ -90,17 +91,17 @@ func TestCreateCredential(t *testing.T) {
 }
 
 func TestExtractTokenPrefix(t *testing.T) {
-	if got := ExtractTokenPrefix("short"); got != "" {
+	if got := policy.ExtractTokenPrefix("short"); got != "" {
 		t.Fatalf("short token prefix = %q, want empty", got)
 	}
-	if got := ExtractTokenPrefix("olgw_short"); got != "" {
+	if got := policy.ExtractTokenPrefix("olgw_short"); got != "" {
 		t.Fatalf("short gateway prefix = %q, want empty", got)
 	}
-	if got := ExtractTokenPrefix("other_12345678901234567890"); got != "" {
+	if got := policy.ExtractTokenPrefix("other_12345678901234567890"); got != "" {
 		t.Fatalf("non-gateway prefix = %q, want empty", got)
 	}
 	token := "olgw_1234567890abcdef1234567890abcdef"
-	if got := ExtractTokenPrefix(token); got != "olgw_12345678" {
+	if got := policy.ExtractTokenPrefix(token); got != "olgw_12345678" {
 		t.Fatalf("gateway prefix = %q, want olgw_12345678", got)
 	}
 }
@@ -140,7 +141,8 @@ func TestSetPermissionsValidatesCatalog(t *testing.T) {
 	if !reflect.DeepEqual(store.permAccounts, []string{"empresa_01", "empresa_02"}) {
 		t.Fatalf("accounts = %v", store.permAccounts)
 	}
-	if len(store.permOps) != 1 || store.permOps[0].Method != http.MethodGet {
+	if len(store.permOps) != 2 || store.permOps[0].Method != http.MethodGet ||
+		store.permOps[0].AccountSlug != "empresa_01" || store.permOps[1].AccountSlug != "empresa_02" {
 		t.Fatalf("ops = %+v", store.permOps)
 	}
 

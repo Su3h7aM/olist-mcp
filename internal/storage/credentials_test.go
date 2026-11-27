@@ -47,6 +47,7 @@ func TestCredentialsAndAccessLogPostgres(t *testing.T) {
 	}
 
 	grants := []OperationGrant{{
+		AccountSlug:  slug,
 		OperationID:  "ListarContasReceberAction",
 		Method:       "GET",
 		FixedFilters: map[string][]string{"situacao": {"atrasadas"}},

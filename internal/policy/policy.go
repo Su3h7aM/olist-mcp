@@ -2,7 +2,6 @@ package policy
 
 import (
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 
@@ -61,7 +60,16 @@ func Authorize(credential *Credential, request Request) ([]Selection, error) {
 
 	slugs := request.Accounts
 	if slugs == nil {
-		slugs = slices.Sorted(maps.Keys(credential.Accounts))
+		// Without contas the request covers every account where this
+		// operation is granted, not every account of the credential.
+		for slug, grants := range credential.Accounts {
+			if _, ok := grants[op.ID]; ok {
+				slugs = append(slugs, slug)
+			}
+		}
+		if len(slugs) == 0 {
+			return nil, DeniedOperation
+		}
 	}
 	selected := make([]Selection, 0, len(slugs))
 	seen := make(map[string]struct{}, len(slugs))

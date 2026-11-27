@@ -69,7 +69,7 @@ type credentialReader interface {
 
 type credentialAuth struct{ store credentialReader }
 
-func (a credentialAuth) Authenticate(ctx context.Context, tokenHash [sha256.Size]byte) (*proxy.Credential, error) {
+func (a credentialAuth) Authenticate(ctx context.Context, tokenHash [sha256.Size]byte) (*policy.Credential, error) {
 	stored, err := a.store.CredentialByTokenHash(ctx, tokenHash)
 	if errors.Is(err, storage.ErrNotFound) {
 		return nil, server.ErrCredentialNotFound
@@ -80,22 +80,20 @@ func (a credentialAuth) Authenticate(ctx context.Context, tokenHash [sha256.Size
 	if subtle.ConstantTimeCompare(stored.TokenHash[:], tokenHash[:]) != 1 || stored.Status != storage.CredentialStatusActive {
 		return nil, server.ErrCredentialNotFound
 	}
-	ops := make(map[string]policy.Grant, len(stored.Operations))
-	for _, op := range stored.Operations {
-		ops[op.OperationID] = policy.Grant{
-			Method:       op.Method,
-			FixedFilters: op.FixedFilters,
-		}
-	}
 	accs := make(map[string]map[string]policy.Grant, len(stored.Accounts))
 	for _, slug := range stored.Accounts {
-		accs[slug] = ops
+		accs[slug] = make(map[string]policy.Grant)
+	}
+	for _, op := range stored.Operations {
+		if grants := accs[op.AccountSlug]; grants != nil {
+			grants[op.OperationID] = policy.Grant{Method: op.Method, FixedFilters: op.FixedFilters}
+		}
 	}
 	var ratePerMinute int
 	if stored.RatePerMinute != nil {
 		ratePerMinute = *stored.RatePerMinute
 	}
-	return &proxy.Credential{
+	return &policy.Credential{
 		ID:            stored.ID,
 		Name:          stored.Name,
 		TokenPrefix:   stored.TokenPrefix,

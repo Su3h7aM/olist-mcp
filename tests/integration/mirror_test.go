@@ -5,6 +5,7 @@ package integration
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"reflect"
 	"testing"
 
@@ -73,4 +74,60 @@ func TestMirrorPages(t *testing.T) {
 	}
 	e.olist.script(second, fault{shortPage: true})
 	e.assertError(g.getAs(credential.Token, "", "/pedidos"), http.StatusBadGateway, "upstream_invalid_response")
+	e.olist.script(second, fault{status: http.StatusNotFound})
+	if res := g.getAs(credential.Token, "", "/pedidos?limit=1"); res.status != http.StatusNotFound {
+		t.Fatalf("account failure returned %d: %s", res.status, res.body)
+	}
+}
+
+func TestMirrorAppliesEachAccountGrant(t *testing.T) {
+	e := newEnv(t, nil)
+	first, second := companies[0], companies[1]
+	credential, err := e.creds.Create(t.Context(), "scoped-reader")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.tokens = append(e.tokens, credential.Token)
+	if err := e.creds.SetPermissions(t.Context(), credential.Credential.ID, []string{first, second}, []storage.OperationGrant{
+		{AccountSlug: first, OperationID: "ListarContasReceberAction", FixedFilters: map[string][]string{"situacao": {"atrasadas"}, "limit": {"1"}}},
+		{AccountSlug: second, OperationID: "ListarContasReceberAction", FixedFilters: map[string][]string{"situacao": {"pago"}}},
+		{AccountSlug: first, OperationID: "ListarPedidosAction"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	g := e.start()
+	g.authorize(first, second)
+
+	res := g.getAs(credential.Token, "", "/contas-receber?offset=1")
+	var body struct {
+		Itens     []struct{ Conta string }
+		Paginacao struct{ Total int }
+	}
+	if res.status != http.StatusOK || json.Unmarshal([]byte(res.body), &body) != nil ||
+		body.Paginacao.Total != 3 || len(body.Itens) != 2 || body.Itens[0].Conta != second || body.Itens[1].Conta != second {
+		t.Fatalf("status = %d, body = %s", res.status, res.body)
+	}
+	for slug, expected := range map[string]string{first: "atrasadas", second: "pago"} {
+		calls := e.olist.callsOf(slug)
+		if len(calls) != 1 {
+			t.Fatalf("%s: calls = %d", slug, len(calls))
+		}
+		query, err := url.ParseQuery(calls[0].query)
+		if err != nil || query.Get("situacao") != expected || query.Has("contas") ||
+			slug == first && (query.Get("limit") != "1" || query.Get("offset") != "0") {
+			t.Fatalf("%s: query = %v, error = %v", slug, query, err)
+		}
+	}
+
+	e.assertError(g.getAs(credential.Token, second, "/pedidos"), http.StatusForbidden, "operation_not_allowed")
+	e.assertError(g.getAs(credential.Token, "", "/contas-receber?situacao=pago"), http.StatusForbidden, "filter_not_allowed")
+	if e.olist.callCount() != 2 {
+		t.Fatal("refused requests reached Olist")
+	}
+	// Without contas, only the accounts where the operation is granted are read.
+	e.assertData(g.getAs(credential.Token, "", "/pedidos"), first, "/pedidos")
+	if len(e.olist.callsOf(second)) != 1 {
+		t.Fatal("a list without contas read an account without the grant")
+	}
+	e.assertData(g.getAs(credential.Token, first, "/pedidos"), first, "/pedidos")
 }

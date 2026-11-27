@@ -64,7 +64,7 @@ func TestRefusedRequests(t *testing.T) {
 		"encoded slug":     {target: "/v1/pedidos?contas=%2e%2e", want: errNoAccount},
 		"repeated contas":  {target: ordersURL + "&contas=empresa_02", want: errQuery},
 		"detail all":       {target: "/v1/pedidos/7", want: errAccountCount},
-		"write all":        {method: "POST", target: "/v1/pedidos", want: errAccountCount},
+		"write all":        {method: "POST", target: "/v1/pedidos", want: errMethodNotAllowed},
 		"write unknown":    {method: "POST", target: "/v1/pedidos?contas=unknown", want: errNoAccount},
 
 		"bad query escape":  {target: ordersURL + "&nome=%zz", want: errQuery},

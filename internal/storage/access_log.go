@@ -125,7 +125,7 @@ func (s *Store) ListAccessLogs(ctx context.Context, filter AccessLogFilter) ([]A
 		add("credential_id = $%d", filter.CredentialID)
 	}
 	if filter.AccountSlug != "" {
-		add("account_slug = $%d", filter.AccountSlug)
+		add("$%d = ANY(string_to_array(account_slug, ','))", filter.AccountSlug)
 	}
 	if filter.OperationID != "" {
 		add("operation_id = $%d", filter.OperationID)

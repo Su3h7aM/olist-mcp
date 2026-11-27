@@ -14,27 +14,9 @@ import (
 
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 	"github.com/Su3h7aM/olist-mcp/internal/catalog"
-	"github.com/Su3h7aM/olist-mcp/internal/proxy"
+	"github.com/Su3h7aM/olist-mcp/internal/policy"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 )
-
-const (
-	// TokenPrefix is the readable prefix of every gateway credential bearer token.
-	TokenPrefix = proxy.TokenPrefix
-	// TokenRandomBytes is the number of random bytes in each generated token.
-	TokenRandomBytes = proxy.TokenRandomBytes
-)
-
-// HashToken returns the SHA-256 digest of a bearer token.
-func HashToken(token string) [sha256.Size]byte {
-	return proxy.HashToken(token)
-}
-
-// ExtractTokenPrefix returns the safe display prefix of a gateway token, or
-// empty when the token does not match the gateway token format.
-func ExtractTokenPrefix(token string) string {
-	return proxy.ExtractTokenPrefix(token)
-}
 
 // CredentialStore is the persistence contract used by Credentials.
 type CredentialStore interface {
@@ -54,21 +36,12 @@ type CreatedCredential struct {
 
 // Credentials implements credential management use cases (D0041, D0045).
 type Credentials struct {
-	store   CredentialStore
-	catalog map[string]catalog.Operation
+	store CredentialStore
 }
 
 // NewCredentials creates a credential service backed by store.
 func NewCredentials(store CredentialStore) *Credentials {
-	ops := catalog.Operations()
-	byID := make(map[string]catalog.Operation, len(ops))
-	for _, op := range ops {
-		byID[op.ID] = op
-	}
-	return &Credentials{
-		store:   store,
-		catalog: byID,
-	}
+	return &Credentials{store: store}
 }
 
 // Create generates a new random credential token, persists its hash and prefix,
@@ -106,7 +79,8 @@ func (c *Credentials) Revoke(ctx context.Context, id string) error {
 }
 
 // SetPermissions validates accounts, catalog operations, and fixed filters,
-// then replaces the credential's grants.
+// then replaces the credential's grants. An operation without AccountSlug
+// applies to all supplied accounts. Without accounts it is stored unassigned.
 func (c *Credentials) SetPermissions(ctx context.Context, id string, accountSlugs []string, operations []storage.OperationGrant) error {
 	if strings.TrimSpace(id) == "" {
 		return errors.New("admin: credential ID is required")
@@ -115,7 +89,7 @@ func (c *Credentials) SetPermissions(ctx context.Context, id string, accountSlug
 	if err != nil {
 		return err
 	}
-	grants, err := c.validateOperations(operations)
+	grants, err := validateOperations(slugs, operations)
 	if err != nil {
 		return err
 	}
@@ -135,14 +109,14 @@ func (c *Credentials) SetRate(ctx context.Context, id string, ratePerMinute *int
 }
 
 func generateToken() (token, prefix string, hash [sha256.Size]byte, err error) {
-	raw := make([]byte, TokenRandomBytes)
+	raw := make([]byte, policy.TokenRandomBytes)
 	if _, err := rand.Read(raw); err != nil {
 		return "", "", [sha256.Size]byte{}, fmt.Errorf("admin: generate token: %w", err)
 	}
 	encoded := base64.RawURLEncoding.EncodeToString(raw)
-	token = TokenPrefix + encoded
-	prefix = ExtractTokenPrefix(token)
-	hash = HashToken(token)
+	token = policy.TokenPrefix + encoded
+	prefix = policy.ExtractTokenPrefix(token)
+	hash = policy.HashToken(token)
 	return token, prefix, hash, nil
 }
 
@@ -166,14 +140,12 @@ func normalizeSlugs(slugs []string) ([]string, error) {
 	return out, nil
 }
 
-func (c *Credentials) validateOperations(operations []storage.OperationGrant) ([]storage.OperationGrant, error) {
-	if len(operations) == 0 {
-		return nil, nil
-	}
-	seen := make(map[string]struct{}, len(operations))
-	out := make([]storage.OperationGrant, 0, len(operations))
+func validateOperations(accounts []string, operations []storage.OperationGrant) ([]storage.OperationGrant, error) {
+	type scope struct{ account, operation string }
+	seen := make(map[scope]struct{}, len(operations))
+	var out []storage.OperationGrant
 	for _, grant := range operations {
-		op, ok := c.catalog[grant.OperationID]
+		op, ok := catalog.ByID(grant.OperationID)
 		if !ok {
 			return nil, fmt.Errorf("admin: unknown catalog operation %q", grant.OperationID)
 		}
@@ -183,51 +155,28 @@ func (c *Credentials) validateOperations(operations []storage.OperationGrant) ([
 		if !op.JSON {
 			return nil, fmt.Errorf("admin: operation %q returns non-JSON and cannot be granted", op.ID)
 		}
-		if _, dup := seen[op.ID]; dup {
-			return nil, fmt.Errorf("admin: duplicate operation grant %q", op.ID)
+		if err := policy.ValidateParameters(op, grant.FixedFilters); err != nil {
+			return nil, fmt.Errorf("admin: invalid fixed filters: %w", err)
 		}
-		seen[op.ID] = struct{}{}
-
-		filters, err := validateFixedFilters(op, grant.FixedFilters)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, storage.OperationGrant{
-			OperationID:  op.ID,
-			Method:       op.Method,
-			FixedFilters: filters,
-		})
-	}
-	slices.SortFunc(out, func(a, b storage.OperationGrant) int {
-		return strings.Compare(a.OperationID, b.OperationID)
-	})
-	return out, nil
-}
-
-func validateFixedFilters(op catalog.Operation, filters map[string][]string) (map[string][]string, error) {
-	if len(filters) == 0 {
-		return nil, nil
-	}
-	out := make(map[string][]string, len(filters))
-	for name, values := range filters {
-		param, ok := op.QueryParameter(name)
-		if !ok {
-			return nil, fmt.Errorf("admin: operation %q has no query parameter %q", op.ID, name)
-		}
-		if len(values) == 0 {
-			return nil, fmt.Errorf("admin: fixed filter %q on %q requires at least one value", name, op.ID)
-		}
-		if !param.Array && len(values) > 1 {
-			return nil, fmt.Errorf("admin: query parameter %q on %q does not accept multiple values", name, op.ID)
-		}
-		cloned := make([]string, len(values))
-		for i, v := range values {
-			if !param.Valid(v) {
-				return nil, fmt.Errorf("admin: invalid value %q for parameter %q on %q", v, name, op.ID)
+		slugs := accounts
+		if grant.AccountSlug != "" {
+			if _, ok := slices.BinarySearch(accounts, grant.AccountSlug); !ok {
+				return nil, fmt.Errorf("admin: operation grant account %q is not selected", grant.AccountSlug)
 			}
-			cloned[i] = v
+			slugs = []string{grant.AccountSlug}
+		} else if len(slugs) == 0 {
+			slugs = []string{""}
 		}
-		out[name] = cloned
+		for _, slug := range slugs {
+			key := scope{account: slug, operation: op.ID}
+			if _, duplicate := seen[key]; duplicate {
+				return nil, fmt.Errorf("admin: duplicate grant for operation %q and account %q", op.ID, slug)
+			}
+			seen[key] = struct{}{}
+			out = append(out, storage.OperationGrant{
+				AccountSlug: slug, OperationID: op.ID, Method: op.Method, FixedFilters: grant.FixedFilters,
+			})
+		}
 	}
 	return out, nil
 }

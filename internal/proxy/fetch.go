@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
+	"github.com/Su3h7aM/olist-mcp/internal/policy"
 	"github.com/Su3h7aM/olist-mcp/internal/ratelimit"
 	"github.com/Su3h7aM/olist-mcp/internal/retry"
 )
@@ -19,7 +20,7 @@ var forwardedResponseHeaders = append([]string{"Content-Type"}, ratelimit.LimitH
 // fetch reads from Olist for one account until it has a response to forward or
 // a final failure. Each attempt uses the budget of the account. A 401 gets one
 // retry with a new token; that retry does not count against the retry policy.
-func (h *handler) fetch(ctx context.Context, cred *Credential, accountID string, request olist.Request, report *Report) (*olist.Response, *failure) {
+func (h *handler) fetch(ctx context.Context, cred *policy.Credential, accountID string, request olist.Request, report *Report) (*olist.Response, *failure) {
 	budget := h.budgets.For(accountID)
 	token, f := h.token(ctx, accountID)
 	if f != nil {
@@ -64,7 +65,7 @@ func (h *handler) fetch(ctx context.Context, cred *Credential, accountID string,
 // attempt sends one request within the per-credential rate and the account
 // budget. It frees the concurrency slot before it returns, so that no slot
 // stays in use during a backoff pause.
-func (h *handler) attempt(ctx context.Context, cred *Credential, accountID string, budget *ratelimit.Budget, request olist.Request, report *Report) (res *olist.Response, limited bool, err error) {
+func (h *handler) attempt(ctx context.Context, cred *policy.Credential, accountID string, budget *ratelimit.Budget, request olist.Request, report *Report) (res *olist.Response, limited bool, err error) {
 	if err := h.credLimits.Wait(ctx, cred.ID, accountID, cred.RatePerMinute); err != nil {
 		return nil, false, err
 	}

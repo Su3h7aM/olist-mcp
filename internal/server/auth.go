@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/Su3h7aM/olist-mcp/internal/policy"
 	"github.com/Su3h7aM/olist-mcp/internal/proxy"
 )
 
@@ -18,7 +19,7 @@ var ErrCredentialNotFound = errors.New("server: credential not found")
 // Authenticator resolves a SHA-256 bearer token digest to an active caller
 // credential. It returns ErrCredentialNotFound for unknown or revoked tokens.
 type Authenticator interface {
-	Authenticate(ctx context.Context, tokenHash [sha256.Size]byte) (*proxy.Credential, error)
+	Authenticate(ctx context.Context, tokenHash [sha256.Size]byte) (*policy.Credential, error)
 }
 
 // Bearer is the static credential of a caller (used for /metrics). It keeps
@@ -31,7 +32,7 @@ func NewBearer(token string) (*Bearer, error) {
 	if !validToken(token) {
 		return nil, errors.New("server: a bearer token must be visible ASCII characters with no space")
 	}
-	return &Bearer{digest: proxy.HashToken(token)}, nil
+	return &Bearer{digest: policy.HashToken(token)}, nil
 }
 
 func validToken(token string) bool {
@@ -59,7 +60,7 @@ func (b *Bearer) accepts(h http.Header) bool {
 	}
 	// Digests have one length, so the comparison does not show the length of
 	// the expected token.
-	digest := proxy.HashToken(token)
+	digest := policy.HashToken(token)
 	return subtle.ConstantTimeCompare(digest[:], b.digest[:]) == 1
 }
 
@@ -87,8 +88,8 @@ func requireCredential(auth Authenticator, next http.Handler) http.Handler {
 			Report(r.Context(), proxy.WriteUnauthorized(w))
 			return
 		}
-		prefix := proxy.ExtractTokenPrefix(token)
-		cred, err := auth.Authenticate(r.Context(), proxy.HashToken(token))
+		prefix := policy.ExtractTokenPrefix(token)
+		cred, err := auth.Authenticate(r.Context(), policy.HashToken(token))
 		if errors.Is(err, ErrCredentialNotFound) || (err == nil && cred == nil) {
 			recordFailedAuth(r.Context(), prefix)
 			Report(r.Context(), proxy.WriteUnauthorized(w))

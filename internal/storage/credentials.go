@@ -21,6 +21,7 @@ const (
 // OperationGrant is one catalog operation granted to a credential, with its
 // optional fixed query filters.
 type OperationGrant struct {
+	AccountSlug  string
 	OperationID  string
 	Method       string
 	FixedFilters map[string][]string
@@ -73,12 +74,11 @@ func (s *Store) CreateCredential(ctx context.Context, name, tokenPrefix string, 
 func (s *Store) CredentialByTokenHash(ctx context.Context, tokenHash [sha256.Size]byte) (AuthenticatedCredential, error) {
 	var out AuthenticatedCredential
 	var rawHash []byte
-	err := s.pool.QueryRow(ctx,
-		`SELECT id::text, name, token_prefix, token_hash, status, rate_per_minute, created_at, updated_at, revoked_at
-		 FROM credentials
-		 WHERE token_hash = $1`,
+	row := s.pool.QueryRow(ctx,
+		"SELECT "+credentialColumns+", token_hash FROM credentials c WHERE token_hash = $1",
 		tokenHash[:],
-	).Scan(&out.ID, &out.Name, &out.TokenPrefix, &rawHash, &out.Status, &out.RatePerMinute, &out.CreatedAt, &out.UpdatedAt, &out.RevokedAt)
+	)
+	err := scanCredential(row, &out.Credential, &rawHash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return AuthenticatedCredential{}, ErrNotFound
 	}
@@ -89,29 +89,22 @@ func (s *Store) CredentialByTokenHash(ctx context.Context, tokenHash [sha256.Siz
 		return AuthenticatedCredential{}, errors.New("storage: invalid stored token hash length")
 	}
 	copy(out.TokenHash[:], rawHash)
-	if err := s.loadCredentialGrants(ctx, &out.Credential); err != nil {
-		return AuthenticatedCredential{}, err
-	}
 	return out, nil
 }
 
 // GetCredential returns one credential with its grants, without its token hash.
 func (s *Store) GetCredential(ctx context.Context, id string) (Credential, error) {
 	var c Credential
-	err := s.pool.QueryRow(ctx,
-		`SELECT id::text, name, token_prefix, status, rate_per_minute, created_at, updated_at, revoked_at
-		 FROM credentials
-		 WHERE id = $1`,
+	row := s.pool.QueryRow(ctx,
+		"SELECT "+credentialColumns+" FROM credentials c WHERE id = $1",
 		id,
-	).Scan(&c.ID, &c.Name, &c.TokenPrefix, &c.Status, &c.RatePerMinute, &c.CreatedAt, &c.UpdatedAt, &c.RevokedAt)
+	)
+	err := scanCredential(row, &c)
 	if errors.Is(err, pgx.ErrNoRows) || isInvalidUUID(err) {
 		return Credential{}, ErrNotFound
 	}
 	if err != nil {
 		return Credential{}, fmt.Errorf("read credential: %w", err)
-	}
-	if err := s.loadCredentialGrants(ctx, &c); err != nil {
-		return Credential{}, err
 	}
 	return c, nil
 }
@@ -120,9 +113,7 @@ func (s *Store) GetCredential(ctx context.Context, id string) (Credential, error
 // with their granted accounts and operations.
 func (s *Store) ListCredentials(ctx context.Context) ([]Credential, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT id::text, name, token_prefix, status, rate_per_minute, created_at, updated_at, revoked_at
-		 FROM credentials
-		 ORDER BY created_at, name, id`,
+		"SELECT "+credentialColumns+" FROM credentials c ORDER BY created_at, name, id",
 	)
 	if err != nil {
 		return nil, fmt.Errorf("list credentials: %w", err)
@@ -130,72 +121,37 @@ func (s *Store) ListCredentials(ctx context.Context) ([]Credential, error) {
 	defer rows.Close()
 
 	var result []Credential
-	index := make(map[string]int)
 	for rows.Next() {
 		var c Credential
-		if err := rows.Scan(&c.ID, &c.Name, &c.TokenPrefix, &c.Status, &c.RatePerMinute, &c.CreatedAt, &c.UpdatedAt, &c.RevokedAt); err != nil {
+		if err := scanCredential(rows, &c); err != nil {
 			return nil, fmt.Errorf("scan credential: %w", err)
 		}
-		index[c.ID] = len(result)
 		result = append(result, c)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate credentials: %w", err)
 	}
-	if len(result) == 0 {
-		return result, nil
-	}
-
-	accRows, err := s.pool.Query(ctx,
-		`SELECT ca.credential_id::text, a.slug
-		 FROM credential_accounts ca
-		 JOIN accounts a ON a.id = ca.account_id
-		 ORDER BY ca.credential_id, a.slug`,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("list credential accounts: %w", err)
-	}
-	defer accRows.Close()
-	for accRows.Next() {
-		var credID, slug string
-		if err := accRows.Scan(&credID, &slug); err != nil {
-			return nil, fmt.Errorf("scan credential account: %w", err)
-		}
-		if i, ok := index[credID]; ok {
-			result[i].Accounts = append(result[i].Accounts, slug)
-		}
-	}
-	if err := accRows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate credential accounts: %w", err)
-	}
-
-	opRows, err := s.pool.Query(ctx,
-		`SELECT credential_id::text, operation_id, method, fixed_filters
-		 FROM credential_operations
-		 ORDER BY credential_id, operation_id`,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("list credential operations: %w", err)
-	}
-	defer opRows.Close()
-	for opRows.Next() {
-		var credID string
-		var op OperationGrant
-		var rawFilters []byte
-		if err := opRows.Scan(&credID, &op.OperationID, &op.Method, &rawFilters); err != nil {
-			return nil, fmt.Errorf("scan credential operation: %w", err)
-		}
-		if err := unmarshalFilters(rawFilters, &op.FixedFilters); err != nil {
-			return nil, err
-		}
-		if i, ok := index[credID]; ok {
-			result[i].Operations = append(result[i].Operations, op)
-		}
-	}
-	if err := opRows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate credential operations: %w", err)
-	}
 	return result, nil
+}
+
+const credentialColumns = `c.id::text, c.name, c.token_prefix, c.status, c.rate_per_minute, c.created_at, c.updated_at, c.revoked_at,
+ (SELECT array_agg(a.slug ORDER BY a.slug)
+  FROM credential_accounts ca JOIN accounts a ON a.id = ca.account_id
+  WHERE ca.credential_id = c.id),
+ (SELECT jsonb_agg(jsonb_build_object(
+   'AccountSlug', COALESCE(a.slug, ''), 'OperationID', op.operation_id,
+   'Method', op.method, 'FixedFilters', NULLIF(op.fixed_filters, '{}'::jsonb)
+  ) ORDER BY a.slug, op.operation_id)
+  FROM credential_operations op LEFT JOIN accounts a ON a.id = op.account_id
+  WHERE op.credential_id = c.id)`
+
+func scanCredential(row pgx.Row, credential *Credential, extra ...any) error {
+	columns := []any{
+		&credential.ID, &credential.Name, &credential.TokenPrefix, &credential.Status,
+		&credential.RatePerMinute, &credential.CreatedAt, &credential.UpdatedAt, &credential.RevokedAt,
+		&credential.Accounts, &credential.Operations,
+	}
+	return row.Scan(append(columns, extra...)...)
 }
 
 // RevokeCredential marks a credential as revoked.
@@ -239,7 +195,7 @@ func (s *Store) SetCredentialPermissions(ctx context.Context, id string, account
 		return ErrNotFound
 	}
 
-	accountIDs := make([]string, 0, len(accountSlugs))
+	accountIDs := make(map[string]string, len(accountSlugs))
 	for _, slug := range accountSlugs {
 		var accountID string
 		err := tx.QueryRow(ctx, "SELECT id::text FROM accounts WHERE slug = $1", slug).Scan(&accountID)
@@ -249,9 +205,12 @@ func (s *Store) SetCredentialPermissions(ctx context.Context, id string, account
 		if err != nil {
 			return fmt.Errorf("resolve account %q: %w", slug, err)
 		}
-		accountIDs = append(accountIDs, accountID)
+		accountIDs[slug] = accountID
 	}
 
+	if _, err := tx.Exec(ctx, "DELETE FROM credential_operations WHERE credential_id = $1", id); err != nil {
+		return fmt.Errorf("clear credential operations: %w", err)
+	}
 	if _, err := tx.Exec(ctx, "DELETE FROM credential_accounts WHERE credential_id = $1", id); err != nil {
 		return fmt.Errorf("clear credential accounts: %w", err)
 	}
@@ -261,17 +220,22 @@ func (s *Store) SetCredentialPermissions(ctx context.Context, id string, account
 		}
 	}
 
-	if _, err := tx.Exec(ctx, "DELETE FROM credential_operations WHERE credential_id = $1", id); err != nil {
-		return fmt.Errorf("clear credential operations: %w", err)
-	}
 	for _, op := range operations {
+		var accountID *string
+		if op.AccountSlug != "" || len(accountIDs) > 0 {
+			value, ok := accountIDs[op.AccountSlug]
+			if !ok {
+				return fmt.Errorf("operation grant account %q: %w", op.AccountSlug, ErrNotFound)
+			}
+			accountID = &value
+		}
 		rawFilters, err := marshalFilters(op.FixedFilters)
 		if err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx,
-			"INSERT INTO credential_operations (credential_id, operation_id, method, fixed_filters) VALUES ($1, $2, $3, $4)",
-			id, op.OperationID, op.Method, rawFilters,
+			"INSERT INTO credential_operations (credential_id, account_id, operation_id, method, fixed_filters) VALUES ($1, $2, $3, $4, $5)",
+			id, accountID, op.OperationID, op.Method, rawFilters,
 		); err != nil {
 			return fmt.Errorf("insert credential operation: %w", err)
 		}
@@ -304,58 +268,6 @@ func (s *Store) SetCredentialRate(ctx context.Context, id string, ratePerMinute 
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
-	}
-	return nil
-}
-
-func (s *Store) loadCredentialGrants(ctx context.Context, c *Credential) error {
-	accRows, err := s.pool.Query(ctx,
-		`SELECT a.slug
-		 FROM credential_accounts ca
-		 JOIN accounts a ON a.id = ca.account_id
-		 WHERE ca.credential_id = $1
-		 ORDER BY a.slug`,
-		c.ID,
-	)
-	if err != nil {
-		return fmt.Errorf("read credential accounts: %w", err)
-	}
-	defer accRows.Close()
-	for accRows.Next() {
-		var slug string
-		if err := accRows.Scan(&slug); err != nil {
-			return fmt.Errorf("scan credential account: %w", err)
-		}
-		c.Accounts = append(c.Accounts, slug)
-	}
-	if err := accRows.Err(); err != nil {
-		return fmt.Errorf("iterate credential accounts: %w", err)
-	}
-
-	opRows, err := s.pool.Query(ctx,
-		`SELECT operation_id, method, fixed_filters
-		 FROM credential_operations
-		 WHERE credential_id = $1
-		 ORDER BY operation_id`,
-		c.ID,
-	)
-	if err != nil {
-		return fmt.Errorf("read credential operations: %w", err)
-	}
-	defer opRows.Close()
-	for opRows.Next() {
-		var op OperationGrant
-		var rawFilters []byte
-		if err := opRows.Scan(&op.OperationID, &op.Method, &rawFilters); err != nil {
-			return fmt.Errorf("scan credential operation: %w", err)
-		}
-		if err := unmarshalFilters(rawFilters, &op.FixedFilters); err != nil {
-			return err
-		}
-		c.Operations = append(c.Operations, op)
-	}
-	if err := opRows.Err(); err != nil {
-		return fmt.Errorf("iterate credential operations: %w", err)
 	}
 	return nil
 }

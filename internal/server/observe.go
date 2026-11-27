@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Su3h7aM/olist-mcp/internal/policy"
 	"github.com/Su3h7aM/olist-mcp/internal/proxy"
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
@@ -83,7 +84,7 @@ func recordClientIP(ctx context.Context, ip string) {
 	}
 }
 
-func recordCredential(ctx context.Context, cred *proxy.Credential) {
+func recordCredential(ctx context.Context, cred *policy.Credential) {
 	if slot, ok := ctx.Value(obsStateKey{}).(*obsState); ok && cred != nil {
 		slot.credID = cred.ID
 		slot.credName = cred.Name

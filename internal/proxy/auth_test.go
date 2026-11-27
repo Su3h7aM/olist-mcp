@@ -23,7 +23,7 @@ func TestMissingCredentialFailsClosed(t *testing.T) {
 }
 
 func TestCredentialAuthorizationAndFixedFilters(t *testing.T) {
-	partner := &Credential{
+	partner := &policy.Credential{
 		ID:          "cred-partner",
 		Name:        "partner",
 		TokenPrefix: "olgw_12345678",
@@ -112,7 +112,7 @@ func TestPerCredentialRateLimit(t *testing.T) {
 	h.options.Timeout = 100 * time.Millisecond
 	handler := h.handler(t)
 
-	limited := &Credential{
+	limited := &policy.Credential{
 		ID:            "cred-slow",
 		Name:          "slow",
 		TokenPrefix:   "olgw_slow1234",
@@ -121,7 +121,7 @@ func TestPerCredentialRateLimit(t *testing.T) {
 			"ListarPedidosAction": {Method: http.MethodGet},
 		}},
 	}
-	other := &Credential{
+	other := &policy.Credential{
 		ID:          "cred-fast",
 		Name:        "fast",
 		TokenPrefix: "olgw_fast1234",
