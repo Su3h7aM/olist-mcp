@@ -14,6 +14,7 @@ Rules:
 | Bundle only | Datastar, tag `v1.0.5` | https://github.com/starfederation/datastar | `fb03989a5fbb5584d15198e1a4bac151a848ef08` | Browser bundle in `internal/web/assets/`. SHA-256 in the asset README. MIT. |
 | `datastarui/` | DatastarUI | https://github.com/CoreyCole/datastarui | `feb9af0c58ade31f8fefc1443b7e7e15ad413242` | Source of the dashboard components. No releases or tags. MIT. |
 | `impeccable/` | Impeccable, tag `skill-v4.11.1` | https://github.com/pbakaus/impeccable | `2fc5e1459efbbf06d92c7306517c286bf12490cf` | Source of the Operate-mode, layout, polish and copy guidance condensed into `.agents/skills/dashboard-ui*`. Apache-2.0. |
+| `olist-api-v3/` | Olist ERP API v3 OpenAPI (`swagger.json`, OpenAPI 3.0.0, API 3.1) | https://erp.tiny.com.br/public-api/v3/swagger/swagger.json | sha256 `5a2bc5456c4f1965e34c7caf1e5eb16a5ffe7f232fc8a7d3c78f6abd9ebefc66` (fetched 2026-11-28, same as `docs/olist-api.md`) | The API contract; source of `internal/catalog`. Not a git project, so the pin is the SHA-256. `operations/` and `schemas/` are a split copy for the XERJ index (`python3 -I ~/.config/xerj/tools/split-openapi.py swagger.json .`). No licence file: contract only, never commit it. |
 
 ## Fetching
 
@@ -25,3 +26,17 @@ git -C .refs/<directory> checkout <commit>
 ```
 
 With Jujutsu: `jj git clone <url> .refs/<directory>`, then `jj -R .refs/<directory> new <commit>`.
+
+## XERJ corpora
+
+Reference corpora that agents search with `xerj code <corpus>` (skill: `.agents/skills/xerj-code/SKILL.md`). The clones live outside the repository, in `~/.xerj-code/corpora/<corpus>/`, read-only; `corpus.json` there records the same commits. Add or move a row in the same change that adds or refreshes a corpus (`xerjctl ref add|update`).
+
+| corpus | domain | project | url | commit | licence | reuse | indexed |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `olist-api` | Olist API contract | Olist ERP API v3 OpenAPI, split per operation and schema | `.refs/olist-api-v3/` (see above) | sha256 `5a2bc545…` | none stated | contract only | 2026-11-28 |
+| `olist-erp` | Olist / Tiny ERP integrations | mcp-dir/olist-mcp: MCP server listing for the Olist Tiny API v3 (README, manifests, skill) | https://github.com/mcp-dir/olist-mcp | `be6723cdbf65047cbf2ff21d83108a10855aa8fd` | MIT | copy with attribution | 2026-11-28 |
+| `olist-erp` | Olist / Tiny ERP integrations | ErickSantos2002/DataCore: Tiny ERP data system (FastAPI back end, React front end, dbt) | https://github.com/ErickSantos2002/DataCore | `5aecf770dcf5e018d14c2d0ef24785524c36536d` | none found | approach only, never copy code | 2026-11-28 |
+| `mcp-go` | MCP protocol | Official Go SDK for the Model Context Protocol | https://github.com/modelcontextprotocol/go-sdk | `13d3c71f7f58d668d74ed67df680e686e9e09709` | Apache-2.0 | adapt the approach (own MCP server, `ARCH.md`) | 2026-11-28 |
+| `dashboard-ui` | dashboard | DatastarUI, Impeccable (local clones of `datastarui/` and `impeccable/` above) | see rows above | same commits as above | MIT, Apache-2.0 | as above | 2026-11-28 |
+| `dashboard-ui` | dashboard | datastar-go: Go SDK of Datastar (module `github.com/starfederation/datastar-go`) | https://github.com/starfederation/datastar-go | `60dc10ebdaad3207d71e4bd8c1f158e65bb4acb0` | MIT | copy with attribution | 2026-11-28 |
+| `go-vulndb` | security of Go modules | Corpus Hub pack of the Go vulnerability database (signed pack, verified at pull) | https://hub.xerj.org/ (upstream https://github.com/golang/vulndb) | pin `5cd8418cf9c867d344fda07a73ea844b0f34bca2` (2026-10-05) | BSD-3-Clause | facts with attribution | 2026-11-28 |

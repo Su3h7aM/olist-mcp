@@ -23,6 +23,7 @@ Rules:
 - [D0043](DECISIONS.md#d0043-configuration-only-from-environment-variables) Configuration only from environment variables. accepted.
 - [D0045](DECISIONS.md#d0045-dashboard-stack-and-management-through-the-dashboard) Dashboard stack (Datastar, templ, DatastarUI, Tailwind) and management through the dashboard. accepted.
 - [D0035](DECISIONS.md#d0035-gateway-dependencies-for-storage-oauth-and-budget) Gateway dependencies: pgx v5, x/oauth2, x/time/rate; own embedded SQL migrations. accepted.
+- [D0052](DECISIONS.md#d0052-xerj-is-the-local-knowledge-tool-for-agents) XERJ is the local knowledge tool for agents: node, prefixes, corpora, MCP for every agent. accepted.
 
 ## Olist API
 

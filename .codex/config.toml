@@ -1,0 +1,9 @@
+# Project MCP servers for Codex (read only in trusted projects).
+# The XERJ node is local; `xerj mcp` reads its API key from the node's data dir.
+[mcp_servers.xerj]
+command = "xerj"
+args = ["mcp", "--disable-feedback"]
+
+[mcp_servers.xerj.env]
+XERJ_URL = "http://127.0.0.1:9200"
+XERJ_DISABLE_FEEDBACK = "true"

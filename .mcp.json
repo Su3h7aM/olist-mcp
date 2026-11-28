@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "xerj": {
+      "command": "xerj",
+      "args": ["mcp", "--disable-feedback"],
+      "env": {
+        "XERJ_URL": "http://127.0.0.1:9200",
+        "XERJ_DISABLE_FEEDBACK": "true"
+      }
+    }
+  }
+}

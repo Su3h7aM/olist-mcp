@@ -333,3 +333,22 @@ A retry after an uncertain result is safe because its worst outcome (`invalid_gr
 - Tests use the fake Olist only. No Olist test account exists; a live write check is a manual step on production with a test record that is deleted afterwards, recorded in `docs/status.md`.
 
 **Consequences.** Supersedes G4 and the read-only parts of `PLAN.md` (sections 1, 7 and 13). The Gateway must forward non-GET methods with a request body, a body size limit and content-type checks. Write operations are part of the catalog from the start. The cache must not serve stale data after a write. Open: the MCP shape of each write (issue 0029).
+
+### D0052: XERJ is the local knowledge tool for agents
+
+- Date: 2026-11-28
+- Issue: -
+- Category: Build and tooling
+- Status: accepted (developer)
+
+**Context.** Agents explore a growing repository, the Olist API contract (232 operations) and outside projects. They guessed APIs and read whole files. The developer asked for a local search, reference-coding and memory tool that every agent (Claude Code, Codex, pi, opencode) uses through MCP and the shell, with no paid API and no data sent out.
+
+**Decision.**
+
+- One XERJ node per machine (official release, checksum verified, systemd user service, loopback only, API key on, feedback and telemetry off, Hub "hosted" mode off). It is machine setup, not a project dependency: nothing in `go.mod`, the gate or CI uses it. Operations: `xerjctl` (outside the repository).
+- This repository has two prefixes, `olistmcp-src` (the root, minus `.xerjignore`) and `olistmcp-agents` (`.agents/` minus `scratch/`). Watchers keep them current.
+- Reference corpora live outside the repository (`~/.xerj-code`), pinned in the "XERJ corpora" table of `.refs/REFERENCES.md`: `olist-api`, `olist-erp`, `mcp-go`, `dashboard-ui`, `go-vulndb`. Before a new local corpus, agents check the Corpus Hub.
+- Project files: `.mcp.json`, `.codex/config.toml`, `opencode.json`, `.xerjignore` and the skill `.agents/skills/xerj-code`. `.pi/mcp.json` stays local (the developer's global git ignore covers `.pi/`).
+- Memory namespaces `olist-mcp` and `shared` hold short, verified facts with evidence. They add to this log, issue logs and code, and never replace them.
+
+**Consequences.** Agents retrieve contracts and peer code before they write, and cite `path:line`. A search hit is a pointer: agents read the file before they rely on it. A new session is necessary to load the MCP tools. XERJ is a release candidate (`1.0.0-rc.105`): an upgrade can change flags; `xerjctl upgrade` then `xerjctl health` and `xerjctl mcp-check`. Without the node, nothing in the build changes; agents fall back to grep, LSP and file reads.

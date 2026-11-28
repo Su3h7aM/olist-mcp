@@ -1,0 +1,21 @@
+# XERJ autoindex exclusions for this repository.
+# `.gitignore`, hidden paths (.env, .git, .jj, .refs) and the built-in list
+# (node_modules/, vendor/, dist/, build/, binaries, images) already apply.
+
+# Generated code: the source of truth is the .templ file next to it.
+*_templ.go
+# Pinned third-party browser bundle (see .refs/REFERENCES.md).
+internal/web/assets/datastar.js
+
+# Secrets and key material, as a second guard after .gitignore.
+*.env
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.kdbx
+id_rsa*
+id_ed25519*
+secrets/
+data/
