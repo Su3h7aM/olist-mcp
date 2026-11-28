@@ -11,6 +11,7 @@ Rules:
 
 ## Open
 
+- [P0029-1](PROPOSALS.md#p0029-1-require-a-client-key-for-mirror-writes) Require a client key for mirror writes. Issue 0029. open.
 
 ## Accepted
 

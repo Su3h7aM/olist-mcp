@@ -148,3 +148,16 @@ Source references from the spike include `mcp-go go-sdk/mcp/streamable.go:288`, 
 | Who can recover the backup passphrase and who is the alternate? | Developer as primary and one named recovery operator as alternate. Store the generated repository passphrase in an off-host vault with an independent emergency copy. Give the PostgreSQL backup process access through a mounted secret. | Two custodians must maintain access and verify it in drills. The live pgBackRest process needs the passphrase to write the repository, so host compromise can expose it. WAL-G with public-key upload is an option if the developer requires the backup decryption key to stay off the VPS. |
 
 **Answer.** Accepted as D0054 with the developer's answers: pgBackRest with the passphrase on the host, an S3-compatible provider other than AWS (to be named before the pilot), 90-day PITR, RPO 15 minutes, RTO 4 hours.
+
+### P0029-1: Require a client key for mirror writes
+
+- Date: 2026-11-28
+- Issue: 0029
+- Author: agent-2
+- Status: open
+
+**Context.** The Gateway needs a stable identifier before it sends an Olist write. Its generated access-log request ID is different on each attempt. The pinned Olist contract has no client idempotency key for these routes.
+
+**Options.** A header preserves the Olist request and response shapes. An optional header or a Gateway-generated ID lets a retry after a lost response reach Olist again.
+
+**Recommendation.** Require one `Idempotency-Key` header with 1 to 128 ASCII letters, digits, hyphens, periods, or underscores. The client generates a unique value for each intended write. Scope it to the authenticated credential and selected account. Reuse it with the same method, target, parameters, content headers and body bytes to replay a completed result. Return 409 for a different request on the same key. Return 409 with `write_uncertain` when an intent has no safe result to replay. Keep the header inside the Gateway.

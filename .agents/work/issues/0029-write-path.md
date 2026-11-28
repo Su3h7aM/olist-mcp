@@ -1,6 +1,6 @@
 # 0029: Write path: Olist first, then the replica
 
-- status: open
+- status: in-progress
 - agent: -
 - branch: issue/0029-writes
 - depends-on: 0026
@@ -20,6 +20,8 @@ Phase F of `PLAN.md`: writes through the mirror (and later the MCP) as in `ARCH.
 - [ ] Gate green.
 
 ## Log
+
+- P0029-1 proposes `Idempotency-Key`. The provisional key is unique per credential and account. The log stores a key digest and a request fingerprint. A committed intent whose result is missing stays uncertain.
 
 ## Follow-ups
 

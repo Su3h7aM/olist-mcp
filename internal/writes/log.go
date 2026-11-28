@@ -1,0 +1,109 @@
+// Package writes records write intents and outcomes in the Gateway control database.
+package writes
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"net/http"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/Su3h7aM/olist-mcp/internal/olist"
+)
+
+// Key scopes a client request ID to the credential and the selected account.
+// RequestID holds its digest because the raw value is supplied by the caller.
+type Key struct {
+	CredentialID, AccountID string
+	RequestID               [sha256.Size]byte
+}
+
+// Intent identifies the request without storing its query or body.
+type Intent struct {
+	Key
+	Fingerprint       [sha256.Size]byte
+	OperationID, Path string
+}
+
+// Entry describes an intent that already occupies a key. A nil Response means
+// the outcome is uncertain, which includes requests still in flight.
+type Entry struct {
+	Fingerprint [sha256.Size]byte
+	Response    *olist.Response
+}
+
+type Log struct{ pool *pgxpool.Pool }
+
+func NewLog(pool *pgxpool.Pool) *Log { return &Log{pool: pool} }
+
+// Claim persists the intent before the caller may send to Olist. Only the
+// caller that inserted the row can send. Losing a claim never frees the key.
+func (l *Log) Claim(ctx context.Context, i Intent) (bool, error) {
+	tag, err := l.pool.Exec(ctx, `INSERT INTO write_log (credential_id, account_id, request_key, fingerprint, operation_id, path)
+ VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (credential_id, account_id, request_key) DO NOTHING`,
+		i.CredentialID, i.AccountID, i.RequestID[:], i.Fingerprint[:], i.OperationID, i.Path)
+	return tag.RowsAffected() == 1, err
+}
+
+func (l *Log) Find(ctx context.Context, k Key) (*Entry, error) {
+	var entry Entry
+	var fingerprint, headers, body []byte
+	var status *int
+	err := l.pool.QueryRow(ctx, `SELECT fingerprint, upstream_status, response_headers, response_body FROM write_log
+ WHERE credential_id=$1 AND account_id=$2 AND request_key=$3`,
+		k.CredentialID, k.AccountID, k.RequestID[:]).Scan(&fingerprint, &status, &headers, &body)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	copy(entry.Fingerprint[:], fingerprint)
+	if headers != nil {
+		var header http.Header
+		if err := json.Unmarshal(headers, &header); err != nil {
+			return nil, err
+		}
+		entry.Response = &olist.Response{Status: *status, Header: header, Body: body}
+	}
+	return &entry, nil
+}
+
+// Finish records the result once. Pass a nil response for an uncertain write,
+// and retain the status for audit if Olist sent one.
+func (l *Log) Finish(ctx context.Context, k Key, status int, response *olist.Response) error {
+	var upstreamStatus *int
+	if status >= 200 && status <= 599 {
+		upstreamStatus = &status
+	}
+	var header, body []byte
+	if response != nil {
+		var err error
+		if header, err = json.Marshal(response.Header); err != nil {
+			return err
+		}
+		body = response.Body
+		if body == nil {
+			body = []byte{}
+		}
+	}
+	tag, err := l.pool.Exec(ctx, `UPDATE write_log SET finished_at=clock_timestamp(), upstream_status=$4, response_headers=$5, response_body=$6
+ WHERE credential_id=$1 AND account_id=$2 AND request_key=$3 AND finished_at IS NULL`,
+		k.CredentialID, k.AccountID, k.RequestID[:], upstreamStatus, header, body)
+	if err == nil && tag.RowsAffected() != 1 {
+		return errors.New("writes: intent is missing or already finished")
+	}
+	return err
+}
+
+// RecordLookup stores only the status from an uncertain write's read-back.
+// Reading the target can help an operator but does not prove the write ran.
+func (l *Log) RecordLookup(ctx context.Context, k Key, status int) error {
+	_, err := l.pool.Exec(ctx, `UPDATE write_log SET lookup_status=$4
+ WHERE credential_id=$1 AND account_id=$2 AND request_key=$3 AND finished_at IS NOT NULL AND response_body IS NULL`,
+		k.CredentialID, k.AccountID, k.RequestID[:], status)
+	return err
+}
