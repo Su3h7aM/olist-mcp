@@ -34,6 +34,7 @@ The dashboard should stay usable on old browsers (for example an old iPad), with
 - Stacked action buttons use `Action`: same width, one shared right edge, a clean column.
 - Breakpoints change arrangement only (stack vs. row, columns). Sizes stay fixed across breakpoints: control height, header height, page padding. A value like `py-6 sm:py-8` or `h-11 sm:h-10` makes things jump when the window crosses 640 px; do not write it. The maximum widths above are the exception by page type, never by breakpoint.
 - Use horizontal space. Two short blocks that fit on one line sit side by side, also at 390 px (for example two token dates, a field and its button). Stack only when the content does not fit.
+- A line that marks the current entry (the main tabs) is straight from end to end: the element that draws it with a border has square corners on that side (`rounded-t-sm`, never `rounded-sm`). A corner radius bends the ends of a border. Check it in both themes at a large zoom.
 - One card per screen section, divided by `Separated` rules. No nested cards, no grid of identical cards as the page structure.
 - No horizontal scroll at 390 px. Long names wrap; nothing truncates text the operator needs.
 

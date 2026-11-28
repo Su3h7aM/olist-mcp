@@ -94,7 +94,8 @@ templ layout(p page) {
 }
 
 // mainNav is a row under the brand at every width, aligned with the page
-// column.
+// column. The bottom corners of a tab are square, so that the line under the
+// current one is straight.
 templ mainNav(p page) {
 	<nav aria-label="Main" class={ components.Column, "flex flex-wrap gap-x-3" }>
 		for _, entry := range sections {
@@ -103,7 +104,7 @@ templ mainNav(p page) {
 				if entry == p.section {
 					aria-current="page"
 				}
-				class="-mb-px inline-flex h-11 items-center rounded-sm border-b-2 border-transparent text-sm font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-[current=page]:border-primary aria-[current=page]:text-foreground"
+				class="-mb-px inline-flex h-11 items-center rounded-t-sm border-b-2 border-transparent text-sm font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-[current=page]:border-primary aria-[current=page]:text-foreground"
 			>{ entry.label }</a>
 		}
 	</nav>
