@@ -55,11 +55,7 @@ func (q *Orders) read(ctx context.Context, account, statement string, args ...an
 	if err != nil {
 		return nil, err
 	}
-	defer func() {
-		cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
-		defer stop()
-		_ = tx.Rollback(cleanup)
-	}()
+	defer rollbackRead(ctx, tx)
 	var body []byte
 	err = tx.QueryRow(ctx, statement, args...).Scan(&body)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -69,6 +65,12 @@ func (q *Orders) read(ctx context.Context, account, statement string, args ...an
 		return nil, err
 	}
 	return body, tx.Commit(ctx)
+}
+
+func rollbackRead(ctx context.Context, tx pgx.Tx) {
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+	defer cancel()
+	_ = tx.Rollback(cleanup)
 }
 
 // orderList uses the order observed in a complete upstream sweep. The
@@ -89,30 +91,24 @@ func orderList(account string, params url.Values) (string, []any, bool) {
 		if !ok || len(values) != 1 || !parameter.Valid(values[0]) {
 			return "", nil, false
 		}
-		value, err := strconv.ParseInt(values[0], 10, 64)
-		if err != nil {
-			return "", nil, false
-		}
 		switch name {
-		case "limit":
-			limit = value
-		case "offset":
-			offset = value
+		case "limit", "offset":
+			value, err := strconv.ParseInt(values[0], 10, 64)
+			if err != nil {
+				return "", nil, false
+			}
+			if name == "limit" {
+				limit = value
+			} else {
+				offset = value
+			}
 		default:
-			if (name == "numero" || name == "idVendedor") && value <= 0 {
+			predicate, value, valid := orderPredicate(name, values[0])
+			if !valid {
 				return "", nil, false
 			}
 			args = append(args, value)
-			switch name {
-			case "numero":
-				fmt.Fprintf(&filters, " AND p.numero=$%d", len(args))
-			case "situacao":
-				fmt.Fprintf(&filters, " AND p.situacao=$%d", len(args))
-			case "origemPedido":
-				fmt.Fprintf(&filters, " AND p.origem=$%d", len(args))
-			case "idVendedor":
-				fmt.Fprintf(&filters, " AND p.list_item->'vendedor'->'id'=to_jsonb($%d::bigint)", len(args))
-			}
+			fmt.Fprintf(&filters, predicate, len(args))
 		}
 	}
 	// Any unknown parameter forces read-through, including if it is fixed by policy.
@@ -131,4 +127,23 @@ func orderList(account string, params url.Values) (string, []any, bool) {
  ),'[]'::jsonb),'paginacao',jsonb_build_object('limit',$2,'offset',$3,'total',(SELECT count(*) FROM matching)))
  FROM replica.pedido_scan WHERE account_id=$1 AND ready`
 	return statement, args, true
+}
+
+func orderPredicate(name, value string) (string, int64, bool) {
+	number, err := strconv.ParseInt(value, 10, 64)
+	if err != nil {
+		return "", 0, false
+	}
+	switch name {
+	case "numero":
+		return " AND p.numero=$%d::bigint", number, number > 0
+	case "situacao":
+		return " AND p.situacao=$%d::bigint", number, true
+	case "origemPedido":
+		return " AND p.origem=$%d::bigint", number, true
+	case "idVendedor":
+		return " AND p.list_item->'vendedor'->'id'=to_jsonb($%d::bigint)", number, number > 0
+	default:
+		return "", 0, false
+	}
 }

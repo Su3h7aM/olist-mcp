@@ -14,7 +14,16 @@ import (
 // The caller must commit or roll back the returned transaction and use only
 // SQL built by the Gateway.
 func BeginRead(ctx context.Context, pool *pgxpool.Pool, accountIDs []string) (pgx.Tx, error) {
-	tx, err := pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	return beginRead(ctx, pool, accountIDs, "")
+}
+
+// BeginSnapshotRead keeps replica rows and coverage in the same snapshot.
+func BeginSnapshotRead(ctx context.Context, pool *pgxpool.Pool, accountIDs []string) (pgx.Tx, error) {
+	return beginRead(ctx, pool, accountIDs, pgx.RepeatableRead)
+}
+
+func beginRead(ctx context.Context, pool *pgxpool.Pool, accountIDs []string, isolation pgx.TxIsoLevel) (pgx.Tx, error) {
+	tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: isolation, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return nil, fmt.Errorf("begin replica read: %w", err)
 	}
