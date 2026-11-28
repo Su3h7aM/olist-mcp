@@ -62,6 +62,7 @@ func NewObserver(logger *slog.Logger, metrics *telemetry.Registry) *Observer {
 type obsStateKey struct{}
 
 type obsState struct {
+	requestID   string
 	report      proxy.Report
 	clientIP    string
 	credID      string
@@ -75,6 +76,13 @@ type obsState struct {
 func Report(ctx context.Context, report proxy.Report) {
 	if slot, ok := ctx.Value(obsStateKey{}).(*obsState); ok {
 		slot.report = report
+	}
+}
+
+// ReplicaReadFailed records a failed replica read without its error or request data.
+func (o *Observer) ReplicaReadFailed(ctx context.Context) {
+	if slot, ok := ctx.Value(obsStateKey{}).(*obsState); ok {
+		o.logger.WarnContext(context.WithoutCancel(ctx), "replica read failed", "request_id", slot.requestID)
 	}
 }
 
@@ -105,7 +113,7 @@ func (o *Observer) observe(rt route, accessLog *AccessLogger, next http.Handler)
 		start := time.Now()
 		id := rand.Text()
 		w.Header().Set(requestIDHeader, id)
-		state := new(obsState)
+		state := &obsState{requestID: id}
 		recorder := &statusRecorder{ResponseWriter: w}
 		defer func() {
 			value := recover()

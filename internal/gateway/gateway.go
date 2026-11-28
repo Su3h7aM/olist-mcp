@@ -85,24 +85,25 @@ func New(c config.Config, d Dependencies) (*Gateway, error) {
 	manager := NewManager(d.Store, c, d.Logger, func(account string, result oauth.RefreshResult) {
 		refreshes.Add(1, account, string(result))
 	})
+	observer := server.NewObserver(d.Logger, metrics)
 	reads, err := proxy.New(proxy.Options{
-		Accounts:         accountLookup{d.Store},
-		Tokens:           tokenSource{manager},
-		Client:           client,
-		Budgets:          budgets,
-		CredentialLimits: ratelimit.NewCredentialLimiter(nil),
-		ReplicaReader:    query.NewMirror(d.Pool),
-		ReplicaRecorder:  replicasync.NewReadThrough(d.Pool),
-		WriteLog:         writes.NewLog(d.Pool),
-		Retry:            c.Proxy.Retry,
-		Timeout:          c.Proxy.RequestTimeout,
-		Report:           server.Report,
+		Accounts:          accountLookup{d.Store},
+		Tokens:            tokenSource{manager},
+		Client:            client,
+		Budgets:           budgets,
+		CredentialLimits:  ratelimit.NewCredentialLimiter(nil),
+		ReplicaReader:     query.NewMirror(d.Pool),
+		ReplicaRecorder:   replicasync.NewReadThrough(d.Pool),
+		ReplicaReadFailed: observer.ReplicaReadFailed,
+		WriteLog:          writes.NewLog(d.Pool),
+		Retry:             c.Proxy.Retry,
+		Timeout:           c.Proxy.RequestTimeout,
+		Report:            server.Report,
 	})
 	if err != nil {
 		return nil, err
 	}
 
-	observer := server.NewObserver(d.Logger, metrics)
 	accessLog := server.NewAccessLogger(accessLogStore{d.Store}, metrics, d.Logger, server.AccessLogConfig{
 		Retention: c.AccessLogRetention,
 	})

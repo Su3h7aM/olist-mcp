@@ -100,10 +100,16 @@ func (q *Agent) ReadAgent(ctx context.Context, accountID string, request AgentRe
 		return AgentPage{}, err
 	}
 	var ready, detailsReady = true, true
-	if request.Resource == AgentOrders && request.ID == 0 {
-		err = tx.QueryRow(ctx, `SELECT COALESCE((SELECT ready FROM replica.pedido_scan WHERE account_id=$1), false),
- CASE WHEN $2::boolean THEN NOT EXISTS (SELECT FROM replica.pedido WHERE account_id=$1 AND deleted_at IS NULL
- AND (detail IS NULL OR detail_pending)) ELSE true END`, accountID, request.ProductID != 0).Scan(&ready, &detailsReady)
+	if request.ID == 0 {
+		resource := replica.SyncedResource(string(request.Resource))
+		ready, err = resource.SweepReady(ctx, tx, accountID)
+		if err != nil {
+			return AgentPage{}, err
+		}
+	}
+	if request.ProductID != 0 {
+		err = tx.QueryRow(ctx, `SELECT NOT EXISTS (SELECT FROM replica.pedido WHERE account_id=$1 AND deleted_at IS NULL
+ AND (detail IS NULL OR detail_pending))`, accountID).Scan(&detailsReady)
 		if err != nil {
 			return AgentPage{}, err
 		}
@@ -196,25 +202,18 @@ func agentQuery(accountID string, request AgentRequest) (string, []any, error) {
 		return "", nil, errors.New("unknown replica resource")
 	}
 	var predicates strings.Builder
-	predicates.WriteString(" WHERE p.account_id=$1 AND p.deleted_at IS NULL")
+	predicates.WriteString(" WHERE p.account_id=$1 AND p.deleted_at IS NULL AND p.missed_scans=0")
 	args := []any{accountID}
 	add := func(predicate string, value any) {
 		args = append(args, value)
 		fmt.Fprintf(&predicates, predicate, len(args))
 	}
-	if request.Resource == AgentOrders {
-		predicates.WriteString(" AND p.missed_scans=0")
-		if request.ID == 0 {
-			predicates.WriteString(" AND p.list_item IS NOT NULL")
-		}
+	if request.Resource == AgentOrders && request.ID == 0 {
+		predicates.WriteString(" AND p.list_item IS NOT NULL")
 	}
 	if request.ID != 0 {
 		add(" AND p.olist_id=$%d::bigint", request.ID)
-		if request.Resource == AgentOrders {
-			predicates.WriteString(" AND p.detail IS NOT NULL AND NOT p.detail_pending")
-		} else {
-			predicates.WriteString(" AND p.detail_loaded")
-		}
+		predicates.WriteString(" AND p.detail IS NOT NULL AND NOT p.detail_pending")
 	}
 	if request.CustomerID != 0 {
 		add(" AND p.list_item->'cliente'->'id'=to_jsonb($%d::bigint)", request.CustomerID)

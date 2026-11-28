@@ -51,9 +51,12 @@ type object = map[string]any
 type resource func(client string, id, seed int) object
 
 func handleReads(mux *http.ServeMux) {
-	for path, make := range map[string]resource{"contatos": contact, "produtos": product} {
-		mux.HandleFunc("GET /"+path, authorized(list(make)))
-		mux.HandleFunc("GET /"+path+"/{id}", authorized(detail(make)))
+	references := authorized(func(w http.ResponseWriter, r *http.Request, client string, _ int) {
+		ServeContactsProducts(w, r, client)
+	})
+	for _, path := range []string{"/contatos", "/produtos"} {
+		mux.HandleFunc("GET "+path, references)
+		mux.HandleFunc("GET "+path+"/{id}", references)
 	}
 	orders := authorized(func(w http.ResponseWriter, r *http.Request, client string, _ int) { ServeOrders(w, r, client) })
 	mux.HandleFunc("GET /pedidos", orders)
@@ -79,18 +82,6 @@ func authorized(next func(w http.ResponseWriter, r *http.Request, client string,
 
 func accountSeed(client string) int { return int(crc32.ChecksumIEEE([]byte(client))%900) + 100 }
 
-// list answers one page in the envelope of the Olist lists (docs/olist-api.md).
-func list(make resource) func(http.ResponseWriter, *http.Request, string, int) {
-	return func(w http.ResponseWriter, r *http.Request, client string, seed int) {
-		limit, offset := page(r, "limit", 100), page(r, "offset", 0)
-		items := []object{}
-		for id := offset + 1; id <= recordCount && len(items) < limit; id++ {
-			items = append(items, make(client, id, seed))
-		}
-		writeJSON(w, object{"itens": items, "paginacao": object{"limit": limit, "offset": offset, "total": recordCount}})
-	}
-}
-
 func detail(make resource) func(http.ResponseWriter, *http.Request, string, int) {
 	return func(w http.ResponseWriter, r *http.Request, client string, seed int) {
 		id, err := strconv.Atoi(r.PathValue("id"))
@@ -100,13 +91,6 @@ func detail(make resource) func(http.ResponseWriter, *http.Request, string, int)
 		}
 		writeJSON(w, make(client, id, seed))
 	}
-}
-
-func page(r *http.Request, name string, fallback int) int {
-	if value, err := strconv.Atoi(r.URL.Query().Get(name)); err == nil && value >= 0 {
-		return value
-	}
-	return fallback
 }
 
 func label(kind, client string, id int) string {
@@ -138,12 +122,21 @@ func ServeOrderDependencies(w http.ResponseWriter, r *http.Request, client strin
 }
 
 func contact(client string, id, _ int) object {
-	return object{"id": id, "nome": label("Contact", client, id), "codigo": code("c", client, id), "situacao": "B"}
+	status := "B"
+	if id == 2 {
+		status = "I"
+	}
+	return object{"id": id, "nome": label("Contact", client, id), "codigo": code("c", client, id), "situacao": status,
+		"vendedor": object{"id": id, "nome": label("Seller", client, id)}}
 }
 
 func product(client string, id, seed int) object {
+	status := "A"
+	if id == 2 {
+		status = "I"
+	}
 	return object{
-		"id": id, "sku": code("sku", client, id), "descricao": label("Product", client, id), "tipo": "S", "situacao": "A",
+		"id": id, "sku": code("sku", client, id), "descricao": label("Product", client, id), "tipo": "S", "situacao": status,
 		"precos": object{"preco": seed + id},
 	}
 }

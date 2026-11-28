@@ -35,7 +35,9 @@ func (h *Handler) readAccount(ctx context.Context, cred *policy.Credential, acco
 	useJSON := len(accepts) == 0 || len(accepts) == 1 && (accepts[0] == "application/json" || accepts[0] == "*/*")
 	if useJSON && h.replicaReader != nil {
 		body, err := h.replicaReader.Read(ctx, accountID, target.op.ID, id, params)
-		if err == nil && body != nil {
+		if err != nil {
+			h.replicaReadFailed(ctx)
+		} else if body != nil {
 			return &olist.Response{Status: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: body}, nil
 		}
 	}
@@ -55,9 +57,9 @@ func (h *Handler) readAccount(ctx context.Context, cred *policy.Credential, acco
 
 func replicaID(operation, path string) (int64, bool) {
 	switch operation {
-	case replica.ListOrders, replica.ListReceivables:
+	case replica.ListOrders, replica.ListReceivables, replica.ListContacts, replica.ListProducts:
 		return 0, true
-	case replica.GetOrder, replica.GetOrderMarkers, replica.GetReceivable, replica.GetReceivableMarkers:
+	case replica.GetOrder, replica.GetOrderMarkers, replica.GetReceivable, replica.GetReceivableMarkers, replica.GetContact, replica.GetProduct:
 		_, id := olist.ResourceID(path)
 		return id, true
 	default:

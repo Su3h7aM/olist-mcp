@@ -59,8 +59,10 @@ type Options struct {
 	CredentialLimits *ratelimit.CredentialLimiter
 	ReplicaReader    ReplicaReader
 	ReplicaRecorder  ReplicaRecorder
-	WriteLog         *writes.Log
-	Retry            RetryPolicy
+	// ReplicaReadFailed reports a replica read error before the live fallback.
+	ReplicaReadFailed func(context.Context)
+	WriteLog          *writes.Log
+	Retry             RetryPolicy
 	// Timeout limits one caller request, with all its waits and attempts.
 	Timeout time.Duration
 	// Jitter returns a random duration from zero up to, but not including, its
@@ -76,19 +78,20 @@ type Options struct {
 
 // Handler serves the mirror and shares its upstream reads with background sync.
 type Handler struct {
-	accounts        Accounts
-	tokens          TokenSource
-	client          *olist.Client
-	budgets         *ratelimit.Registry
-	credLimits      *ratelimit.CredentialLimiter
-	replicaReader   ReplicaReader
-	replicaRecorder ReplicaRecorder
-	writer          *writes.Service
-	retry           RetryPolicy
-	timeout         time.Duration
-	jitter          func(time.Duration) time.Duration
-	now             func() time.Time
-	report          func(context.Context, Report)
+	accounts          Accounts
+	tokens            TokenSource
+	client            *olist.Client
+	budgets           *ratelimit.Registry
+	credLimits        *ratelimit.CredentialLimiter
+	replicaReader     ReplicaReader
+	replicaRecorder   ReplicaRecorder
+	replicaReadFailed func(context.Context)
+	writer            *writes.Service
+	retry             RetryPolicy
+	timeout           time.Duration
+	jitter            func(time.Duration) time.Duration
+	now               func() time.Time
+	report            func(context.Context, Report)
 }
 
 // New returns the handler of PathPrefix{route}, or an error if the
@@ -109,22 +112,26 @@ func New(o Options) (*Handler, error) {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
+	if o.ReplicaReadFailed == nil {
+		o.ReplicaReadFailed = func(context.Context) {}
+	}
 	if o.Report == nil {
 		o.Report = func(context.Context, Report) {}
 	}
 	h := &Handler{
-		accounts:        o.Accounts,
-		tokens:          o.Tokens,
-		client:          o.Client,
-		budgets:         o.Budgets,
-		credLimits:      o.CredentialLimits,
-		replicaReader:   o.ReplicaReader,
-		replicaRecorder: o.ReplicaRecorder,
-		retry:           o.Retry,
-		timeout:         o.Timeout,
-		jitter:          o.Jitter,
-		now:             o.Now,
-		report:          o.Report,
+		accounts:          o.Accounts,
+		tokens:            o.Tokens,
+		client:            o.Client,
+		budgets:           o.Budgets,
+		credLimits:        o.CredentialLimits,
+		replicaReader:     o.ReplicaReader,
+		replicaRecorder:   o.ReplicaRecorder,
+		replicaReadFailed: o.ReplicaReadFailed,
+		retry:             o.Retry,
+		timeout:           o.Timeout,
+		jitter:            o.Jitter,
+		now:               o.Now,
+		report:            o.Report,
 	}
 	if o.WriteLog != nil {
 		h.writer = writes.NewService(o.WriteLog, o.Tokens.Token, o.Client, o.Budgets, o.CredentialLimits, h.fetchForWrite, o.ReplicaRecorder)
