@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
+	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
 	"github.com/Su3h7aM/olist-mcp/internal/policy"
 	"github.com/Su3h7aM/olist-mcp/internal/ratelimit"
@@ -18,6 +19,53 @@ const (
 	idempotencyHeader = "Idempotency-Key"
 	maxWriteBody      = 2 << 20
 )
+
+type ToolWrite struct {
+	OperationID, Path, Account, Key string
+	Body                            []byte
+}
+
+func (h *Handler) WriteTool(ctx context.Context, cred *policy.Credential, input ToolWrite) (*olist.Response, Report, string) {
+	op, known := catalog.ByID(input.OperationID)
+	report := Report{OperationID: input.OperationID}
+	if accounts.ValidateSlug(input.Account) == nil {
+		report.RequestedAccount = input.Account
+	}
+	refuse := func(f *failure) (*olist.Response, Report, string) {
+		report.Status, report.Code, report.Cause = f.status, f.code, f.cause
+		return nil, report, f.message
+	}
+	matched, ok := catalog.Find(op.Method, input.Path)
+	if h.writer == nil || !known || !op.MirrorWrite() || !ok || matched.ID != op.ID {
+		return refuse(errMethodNotAllowed.because(nil))
+	}
+	selections, err := policy.Authorize(cred, policy.Request{OperationID: op.ID, Accounts: []string{input.Account}})
+	if err != nil {
+		return refuse(policyFailure(err))
+	}
+	ctx, cancel := context.WithTimeout(ctx, h.timeout)
+	defer cancel()
+	selection := selections[0]
+	account, failure := h.writeAccount(ctx, selection, &report)
+	if failure != nil {
+		return refuse(failure)
+	}
+	if !writes.ValidKey(input.Key) {
+		return refuse(errWriteKey.because(nil))
+	}
+	header := make(http.Header)
+	if len(input.Body) > 0 {
+		header.Set("Content-Type", "application/json")
+	}
+	response, failure := h.executeWrite(ctx, cred, account, selection, writes.Request{
+		Operation: op, Target: olist.Request{Path: input.Path, Header: header}, Key: input.Key, Body: input.Body,
+	}, &report)
+	if failure != nil {
+		return refuse(failure)
+	}
+	report.Status = response.Status
+	return response, report, ""
+}
 
 func (h *Handler) write(ctx context.Context, r *http.Request, cred *policy.Credential, target target, selection policy.Selection, report *Report) (*olist.Response, *failure) {
 	account, failure := h.writeAccount(ctx, selection, report)

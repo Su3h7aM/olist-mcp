@@ -178,3 +178,18 @@ Source references from the spike include `mcp-go go-sdk/mcp/streamable.go:288`, 
 **Recommendation.** Keep `situacao=atrasadas` on read-through. Verify which states qualify, what happens on the due date, and which clock Olist uses before adding a replica predicate. Test those boundaries against the confirmed rule.
 
 **Answer.** Accepted as recommended (coordinator; follows ARCH.md: a fixed filter with no defined replica predicate is served read-through, never widened). `situacao=atrasadas` stays read-through until one live check on the pilot account confirms which states qualify, the behavior on the due date and the clock Olist uses; the check is recorded in `docs/status.md`. Consequence: the collection partner's main query spends the account's read-through budget until then.
+
+### P0039-1: Require a stable key for MCP writes
+
+- Date: 2026-11-28
+- Issue: 0039
+- Author: agent-3
+- Status: accepted (D0055)
+
+**Context.** MCP retries can arrive with a different JSON-RPC ID or on a new connection. D0055 calls for a key per tool call. The Gateway needs to identify a retry even if the caller lost the first response.
+
+**Options.** A fresh Gateway key allows duplicate writes after a lost response. A hash of the arguments would also merge separate writes with identical data.
+
+**Recommendation.** Require an `idempotency_key` tool argument with the same format and scope as the mirror header. The host or agent generates one key for each intended write and sends the same key and arguments on retries. Use this as the implementation default.
+
+**Answer.** Accepted. D0055 is corrected in place (it said the MCP tools make the key; that cannot protect a retry after a lost response). The tool description must tell the agent to reuse the key on a retry.

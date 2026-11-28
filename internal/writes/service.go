@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
-	"strings"
+	"regexp"
 	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
@@ -56,11 +56,11 @@ const (
 	Budget    Problem = "budget"
 )
 
-func ValidKey(key string) bool {
-	return len(key) > 0 && len(key) <= 128 && !strings.ContainsFunc(key, func(char rune) bool {
-		return !('a' <= char && char <= 'z' || 'A' <= char && char <= 'Z' || '0' <= char && char <= '9' || char == '-' || char == '.' || char == '_')
-	})
-}
+const KeyPattern = `^[A-Za-z0-9._-]{1,128}$`
+
+var keyPattern = regexp.MustCompile(KeyPattern)
+
+func ValidKey(key string) bool { return keyPattern.MatchString(key) }
 
 func (s *Service) Execute(ctx context.Context, cred *policy.Credential, account accounts.Account, selection policy.Selection, input Request) Result {
 	request := input.Target

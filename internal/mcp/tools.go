@@ -30,6 +30,7 @@ type Accounts interface {
 type tools struct {
 	reader   Reader
 	accounts Accounts
+	writer   Writer
 	byName   map[string]tool
 }
 
@@ -37,14 +38,18 @@ type tool struct {
 	name, description, operation string
 	resource                     query.AgentResource
 	detail, summary, orderDetail bool
+	write                        bool
 }
 
-func New(reader Reader, accounts Accounts, origin string) (http.Handler, error) {
+func New(reader Reader, accounts Accounts, writer Writer, origin string) (http.Handler, error) {
 	service := sdk.NewServer(&sdk.Implementation{Name: "olist-gateway", Version: "0.1.0"}, &sdk.ServerOptions{
 		GetSessionID: func() string { return "" },
 	})
-	tools := &tools{reader: reader, accounts: accounts, byName: make(map[string]tool)}
+	tools := &tools{reader: reader, accounts: accounts, writer: writer, byName: make(map[string]tool)}
 	registerTools(tools, service)
+	if writer != nil {
+		registerWriteTools(tools, service)
+	}
 	service.AddReceivingMiddleware(tools.filterTools)
 	return transport(service, origin)
 }
@@ -117,6 +122,17 @@ func addTool[Input any](tools *tools, service *sdk.Server, spec tool, parse func
 	if err != nil {
 		panic(err)
 	}
+	annotations := &sdk.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false), OpenWorldHint: new(false)}
+	registerTool(tools, service, spec, schema, annotations, func(ctx context.Context, raw json.RawMessage) *sdk.CallToolResult {
+		var input Input
+		if json.Unmarshal(raw, &input) != nil {
+			return toolError("invalid arguments")
+		}
+		return tools.run(ctx, spec, parse(input))
+	})
+}
+
+func registerTool(tools *tools, service *sdk.Server, spec tool, schema *jsonschema.Schema, annotations *sdk.ToolAnnotations, call func(context.Context, json.RawMessage) *sdk.CallToolResult) {
 	resolved, err := schema.Resolve(nil)
 	if err != nil {
 		panic(err)
@@ -124,18 +140,17 @@ func addTool[Input any](tools *tools, service *sdk.Server, spec tool, parse func
 	tools.byName[spec.name] = spec
 	service.AddTool(&sdk.Tool{
 		Name: spec.name, Description: spec.description, InputSchema: schema,
-		Annotations: &sdk.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false), OpenWorldHint: new(false)},
+		Annotations: annotations,
 	}, func(ctx context.Context, request *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
 		raw := request.Params.Arguments
 		if len(raw) == 0 {
 			raw = json.RawMessage(`{}`)
 		}
 		var data map[string]any
-		var input Input
-		if err := json.Unmarshal(raw, &data); err != nil || data == nil || resolved.Validate(data) != nil || json.Unmarshal(raw, &input) != nil {
+		if err := json.Unmarshal(raw, &data); err != nil || data == nil || resolved.Validate(data) != nil {
 			return toolError("invalid arguments"), nil
 		}
-		return tools.run(ctx, spec, parse(input)), nil
+		return call(ctx, raw), nil
 	})
 }
 
@@ -147,14 +162,15 @@ func (t *tools) filterTools(next sdk.MethodHandler) sdk.MethodHandler {
 			if request.Params != nil && request.Params.Cursor != "" {
 				return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "tool list has one page"}
 			}
-			list := &sdk.ListToolsResult{Tools: []*sdk.Tool{}}
 			result, err := next(ctx, method, request)
 			if err != nil {
 				return nil, err
 			}
+			list := &toolList{Tools: []any{}}
 			for _, item := range result.(*sdk.ListToolsResult).Tools {
-				if t.byName[item.Name].available(credential) {
-					list.Tools = append(list.Tools, item)
+				spec := t.byName[item.Name]
+				if spec.available(credential) {
+					list.Tools = append(list.Tools, spec.listing(item))
 				}
 			}
 			return list, nil
@@ -173,6 +189,29 @@ func (t *tools) filterTools(next sdk.MethodHandler) sdk.MethodHandler {
 	}
 }
 
+type toolList struct {
+	sdk.ListToolsResult
+	Tools []any `json:"tools"`
+}
+
+type writeListing struct {
+	*sdk.Tool
+	Annotations struct {
+		DestructiveHint *bool `json:"destructiveHint"`
+		IdempotentHint  bool  `json:"idempotentHint"`
+	} `json:"annotations"`
+}
+
+func (spec tool) listing(item *sdk.Tool) any {
+	if !spec.write {
+		return item
+	}
+	listing := writeListing{Tool: item}
+	listing.Annotations.DestructiveHint = item.Annotations.DestructiveHint
+	listing.Annotations.IdempotentHint = item.Annotations.IdempotentHint
+	return listing
+}
+
 func (spec tool) available(credential *policy.Credential) bool {
 	if credential != nil {
 		for slug := range credential.Accounts {
@@ -186,7 +225,7 @@ func (spec tool) available(credential *policy.Credential) bool {
 
 func (spec tool) allowed(credential *policy.Credential, slug string) bool {
 	selection, err := policy.Authorize(credential, policy.Request{OperationID: spec.operation, Accounts: []string{slug}})
-	return err == nil && validFilters(spec.resource, selection[0].Parameters) && spec.allowsOrderDetail(credential, slug)
+	return err == nil && (spec.write || validFilters(spec.resource, selection[0].Parameters) && spec.allowsOrderDetail(credential, slug))
 }
 
 func (spec tool) allowsOrderDetail(credential *policy.Credential, slug string) bool {

@@ -14,6 +14,7 @@ Rules:
 
 ## Accepted
 
+- [P0039-1](PROPOSALS.md#p0039-1-require-a-stable-key-for-mcp-writes) Require a stable key for MCP writes. Issue 0039. accepted (D0055).
 - [P0037-1](PROPOSALS.md#p0037-1-keep-overdue-receivable-filters-on-read-through) Keep overdue receivable filters on read-through. Issue 0037. accepted (coordinator answer).
 - [P0029-1](PROPOSALS.md#p0029-1-require-a-client-key-for-mirror-writes) Require a client key for mirror writes. Issue 0029. accepted (D0055).
 - [P0030-1](PROPOSALS.md#p0030-1-use-pgbackrest-for-postgresql-recovery) Use pgBackRest for PostgreSQL recovery. Issue 0030. accepted (D0054).

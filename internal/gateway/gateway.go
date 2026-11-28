@@ -108,7 +108,7 @@ func New(c config.Config, d Dependencies) (*Gateway, error) {
 	})
 	metrics.Register(server.AccountMetrics(d.Logger, d.Store.List,
 		func(accountID string) ratelimit.Stats { return budgets.For(accountID).Stats() }))
-	agent, err := mcp.New(query.NewAgent(d.Pool), accountLookup{d.Store}, c.MCPOrigin)
+	agent, err := mcp.New(query.NewAgent(d.Pool), accountLookup{d.Store}, reads, c.MCPOrigin)
 	if err != nil {
 		return nil, err
 	}

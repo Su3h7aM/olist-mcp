@@ -54,7 +54,7 @@ func boundedResult(result toolResult) *sdk.CallToolResult {
 	return response
 }
 
-func encodeResult(result toolResult, isError bool) (*sdk.CallToolResult, int, error) {
+func encodeResult(result any, isError bool) (*sdk.CallToolResult, int, error) {
 	data, err := json.Marshal(result)
 	if err != nil {
 		return nil, 0, err

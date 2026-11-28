@@ -58,7 +58,7 @@ flowchart TD
 
 ### Write
 
-1. A client calls a write route of the mirror (`POST`, `PUT`, `DELETE`, same paths as Olist) with an `Idempotency-Key` header (D0055), or a write tool of the MCP.
+1. A client calls a write route of the mirror (`POST`, `PUT`, `DELETE`, same paths as Olist) with an `Idempotency-Key` header, or a write tool of the MCP with an `idempotency_key` argument (D0055). Both use one shared write path (`internal/writes`).
 2. The policy layer checks the grant. Writes are never granted by default.
 3. The Gateway records the intent in the write log (durable), sends the request to Olist, and records the Olist result (for audit and for uncertain results).
 4. On success it fetches the record from Olist (a create answers only with the ID and number, for example `POST /orcamentos` returns `id`, `numeroProposta`; an update answers `204` with no body), writes it into the replica in one transaction, and answers with the Olist result.
