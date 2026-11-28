@@ -28,6 +28,7 @@ import (
 	ordersync "github.com/Su3h7aM/olist-mcp/internal/sync"
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 	"github.com/Su3h7aM/olist-mcp/internal/web"
+	"github.com/Su3h7aM/olist-mcp/internal/writes"
 )
 
 const (
@@ -91,6 +92,7 @@ func New(c config.Config, d Dependencies) (*Gateway, error) {
 		CredentialLimits: ratelimit.NewCredentialLimiter(nil),
 		OrderReader:      query.NewOrders(d.Pool),
 		OrderRecorder:    ordersync.NewOrderReadThrough(d.Pool),
+		WriteLog:         writes.NewLog(d.Pool),
 		Retry:            c.Proxy.Retry,
 		Timeout:          c.Proxy.RequestTimeout,
 		Report:           server.Report,

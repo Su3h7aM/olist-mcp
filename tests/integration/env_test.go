@@ -381,6 +381,7 @@ type request struct {
 	method string
 	url    string
 	header map[string]string
+	body   string
 }
 
 type response struct {
@@ -405,7 +406,11 @@ func try(r request) response {
 	if r.method == "" {
 		r.method = http.MethodGet
 	}
-	req, err := http.NewRequestWithContext(r.ctx, r.method, r.url, nil)
+	var payload io.Reader
+	if r.body != "" {
+		payload = strings.NewReader(r.body)
+	}
+	req, err := http.NewRequestWithContext(r.ctx, r.method, r.url, payload)
 	if err != nil {
 		return response{err: err}
 	}

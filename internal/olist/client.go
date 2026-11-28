@@ -1,9 +1,10 @@
 // Package olist is the client of the Olist API V3. It sends one authenticated
-// GET request to the configured host. Budget, retries and token renewal belong
+// request to the configured host. Budget, retries and token renewal belong
 // to the caller.
 package olist
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -69,7 +70,7 @@ func New(cfg Config) (*Client, error) {
 	}, nil
 }
 
-// Request is one GET request.
+// Request is one request to the configured host.
 type Request struct {
 	// Path is the escaped path below the base URL. It starts with a slash.
 	Path string
@@ -85,7 +86,7 @@ type Request struct {
 type Response struct {
 	Status int
 	Header http.Header
-	// Body is the complete body. It is nil when Get also returns an error.
+	// Body is the complete body. It is nil when the client also returns an error.
 	Body []byte
 }
 
@@ -97,6 +98,24 @@ type Response struct {
 // ctx ends, the error matches ctx.Err instead. Errors never contain the URL or
 // the token, so the caller can log them.
 func (c *Client) Get(ctx context.Context, r Request) (*Response, error) {
+	return c.send(ctx, http.MethodGet, r, nil)
+}
+
+// Write sends a mutation once. A client idempotency key belongs to the Gateway
+// log and must not give the HTTP transport or Olist permission to retry.
+func (c *Client) Write(ctx context.Context, method string, r Request, body []byte) (*Response, error) {
+	switch method {
+	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+	default:
+		return nil, errors.New("olist: invalid write method")
+	}
+	r.Header = r.Header.Clone()
+	r.Header.Del("Idempotency-Key")
+	r.Header.Del("X-Idempotency-Key")
+	return c.send(ctx, method, r, body)
+}
+
+func (c *Client) send(ctx context.Context, method string, r Request, payload []byte) (*Response, error) {
 	if !strings.HasPrefix(r.Path, "/") {
 		return nil, errors.New("olist: path must start with a slash")
 	}
@@ -110,13 +129,18 @@ func (c *Client) Get(ctx context.Context, r Request) (*Response, error) {
 
 	attempt, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(attempt, http.MethodGet, target, nil)
+	var bodyReader io.Reader
+	if len(payload) != 0 {
+		bodyReader = bytes.NewReader(payload)
+	}
+	req, err := http.NewRequestWithContext(attempt, method, target, bodyReader)
 	if err != nil {
 		return nil, errors.New("olist: invalid request")
 	}
 	if r.Header != nil {
 		req.Header = r.Header.Clone()
 	}
+	req.GetBody = nil
 	req.Header.Set("Authorization", "Bearer "+r.Token)
 
 	res, err := c.http.Do(req)

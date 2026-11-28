@@ -27,9 +27,15 @@ type failure struct {
 // The codes are a contract with the callers of the proxy. Do not change them.
 var (
 	errUnauthorized     = failure{status: http.StatusUnauthorized, code: "unauthorized", message: "a valid service credential is required"}
-	errMethodNotAllowed = failure{status: http.StatusMethodNotAllowed, code: "method_not_allowed", message: "only GET is allowed"}
+	errMethodNotAllowed = failure{status: http.StatusMethodNotAllowed, code: "method_not_allowed", message: "the route does not support this method"}
 	errAbsoluteURL      = failure{status: http.StatusBadRequest, code: "invalid_request", message: "absolute URLs are not allowed"}
 	errCallerHeader     = failure{status: http.StatusBadRequest, code: "invalid_request", message: "credential headers are not allowed"}
+	errWriteKey         = failure{status: http.StatusBadRequest, code: "invalid_request", message: "a valid Idempotency-Key header is required"}
+	errWriteConflict    = failure{status: http.StatusConflict, code: "idempotency_conflict", message: "this Idempotency-Key identifies a different write"}
+	errWriteUncertain   = failure{status: http.StatusConflict, code: "write_uncertain", message: "the Olist write outcome is uncertain. Check Olist before starting a new write"}
+	errWriteBody        = failure{status: http.StatusBadRequest, code: "invalid_request", message: "the request body must be valid JSON"}
+	errWriteBodySize    = failure{status: http.StatusRequestEntityTooLarge, code: "request_too_large", message: "the write body exceeds the size limit"}
+	errWriteMedia       = failure{status: http.StatusUnsupportedMediaType, code: "unsupported_media_type", message: "use application/json without content encoding for the write body"}
 	errQuery            = failure{status: http.StatusBadRequest, code: "invalid_request", message: "the query string is not valid"}
 	errRouteNotAllowed  = failure{status: http.StatusNotFound, code: "route_not_allowed", message: "the route is not allowed"}
 	errNoAccount        = failure{status: http.StatusNotFound, code: "account_not_found", message: "the account does not exist"}

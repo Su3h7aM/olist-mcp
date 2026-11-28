@@ -139,11 +139,11 @@ func TestSetPermissionsValidatesCatalog(t *testing.T) {
 	store := &fakeCredentialStore{}
 	svc := NewCredentials(store)
 
-	// Find one write operation and one non-JSON GET operation from the catalog
+	// Find an unsupported write and a non-JSON GET operation from the catalog
 	// without hard-coding names that might change if the spec updates.
 	var writeOpID, nonJSONGetID string
 	for _, op := range catalog.Operations() {
-		if op.Method != http.MethodGet && writeOpID == "" {
+		if op.Method != http.MethodGet && !op.MirrorWrite() && writeOpID == "" {
 			writeOpID = op.ID
 		}
 		if op.Method == http.MethodGet && !op.JSON && nonJSONGetID == "" {
@@ -189,7 +189,7 @@ func TestSetPermissionsValidatesCatalog(t *testing.T) {
 			ops:  []storage.OperationGrant{{OperationID: "NoSuchOperation"}},
 		},
 		{
-			name: "write operation refused",
+			name: "unsupported write operation refused",
 			ops:  []storage.OperationGrant{{OperationID: writeOpID}},
 		},
 		{

@@ -16,13 +16,11 @@ func ServeOrders(w http.ResponseWriter, r *http.Request, client string) bool {
 		writeOrderPage(w, r.URL.Query(), client, seed)
 		return true
 	}
-	path, ok := strings.CutPrefix(r.URL.Path, "/pedidos/")
-	if !ok {
+	id, suffix, ok := fixtureID(r.URL.Path, "/pedidos/")
+	if !strings.HasPrefix(r.URL.Path, "/pedidos/") {
 		return false
 	}
-	idText, suffix, _ := strings.Cut(path, "/")
-	id, err := strconv.Atoi(idText)
-	if err != nil || id < 1 || id > recordCount {
+	if !ok || id > recordCount {
 		http.NotFound(w, r)
 		return true
 	}
@@ -35,6 +33,16 @@ func ServeOrders(w http.ResponseWriter, r *http.Request, client string) bool {
 		return false
 	}
 	return true
+}
+
+func fixtureID(path, prefix string) (int, string, bool) {
+	tail, ok := strings.CutPrefix(path, prefix)
+	if !ok {
+		return 0, "", false
+	}
+	text, suffix, _ := strings.Cut(tail, "/")
+	id, err := strconv.Atoi(text)
+	return id, suffix, err == nil && id > 0
 }
 
 func writeOrderPage(w http.ResponseWriter, params url.Values, client string, seed int) {

@@ -3,7 +3,9 @@
 package integration
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -34,8 +36,8 @@ type fault struct {
 
 // call is a data request that reached the fake Olist.
 type call struct {
-	company, path, query string
-	header               http.Header
+	company, method, path, query string
+	header                       http.Header
 }
 
 // fakeOlist serves the same IDs for every company, with different data. The
@@ -48,6 +50,7 @@ type fakeOlist struct {
 	faults         map[string][]fault
 	calls          []call
 	contractOrders bool
+	writes         mockolist.Writes
 	// arrived gets one value for each data request, when it has room.
 	arrived chan call
 	// ended gets one value when the caller leaves a hanging request.
@@ -88,6 +91,18 @@ func (o *fakeOlist) callCount() int {
 	return len(o.calls)
 }
 
+func (o *fakeOlist) serveWrites(w http.ResponseWriter, r *http.Request, company, path string) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if r.Method == http.MethodGet {
+		return o.writes.OrderDetail(w, company, path)
+	}
+	if !o.writes.Serve(w, r, company, path) {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	}
+	return true
+}
+
 // identity is the company document that /info returns.
 func identity(company string) string {
 	return fmt.Sprintf("%014d", 11000000000000+int64(company[len(company)-1]-'0'))
@@ -110,7 +125,7 @@ func (o *fakeOlist) serve(w http.ResponseWriter, r *http.Request, stop <-chan st
 	}
 
 	o.mu.Lock()
-	c := call{company: company, path: path, query: r.URL.RawQuery, header: r.Header.Clone()}
+	c := call{company: company, method: r.Method, path: path, query: r.URL.RawQuery, header: r.Header.Clone()}
 	o.calls = append(o.calls, c)
 	contractOrders := o.contractOrders
 	var next *fault
@@ -122,6 +137,14 @@ func (o *fakeOlist) serve(w http.ResponseWriter, r *http.Request, stop <-chan st
 
 	if next != nil {
 		if next.hang {
+			// Consume the write body so net/http can detect the caller disconnect.
+			if r.Method != http.MethodGet {
+				body, err := io.ReadAll(r.Body)
+				if err != nil {
+					return
+				}
+				r.Body = io.NopCloser(bytes.NewReader(body))
+			}
 			select {
 			case <-next.release:
 			case <-r.Context().Done():
@@ -138,6 +161,9 @@ func (o *fakeOlist) serve(w http.ResponseWriter, r *http.Request, stop <-chan st
 			writeJSON(w, next.status, map[string]string{"mensagem": privateData})
 			return
 		}
+	}
+	if o.serveWrites(w, r, company, path) {
+		return
 	}
 	if contractOrders {
 		fixture := r.Clone(r.Context())

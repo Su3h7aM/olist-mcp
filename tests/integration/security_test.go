@@ -121,15 +121,18 @@ func TestPathTraversalAndForeignHosts(t *testing.T) {
 	}
 }
 
-func TestOnlyReads(t *testing.T) {
+func TestUngrantedWritesAreRefused(t *testing.T) {
 	e := newEnv(t, nil)
 	g := e.start()
 	g.authorize("empresa_01")
 	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodHead, http.MethodOptions} {
 		r := g.read("empresa_01", "/pedidos")
 		r.method = method
-		if res := g.send(r); res.status != http.StatusMethodNotAllowed {
-			t.Errorf("%s = %d", method, res.status)
+		res := g.send(r)
+		if method == http.MethodPost {
+			e.assertError(res, http.StatusForbidden, "operation_not_allowed")
+		} else if res.status != http.StatusMethodNotAllowed {
+			t.Errorf("%s = %d, want 405", method, res.status)
 		}
 	}
 	if got := e.olist.callCount(); got != 0 {

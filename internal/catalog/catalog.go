@@ -62,6 +62,17 @@ func clone(op Operation) Operation {
 	return op
 }
 
+// MirrorWrite reports whether the Gateway serves this catalog mutation.
+func (o Operation) MirrorWrite() bool {
+	switch o.Method {
+	case "POST", "PUT", "PATCH", "DELETE":
+		resource, _, _ := strings.Cut(strings.TrimPrefix(o.Path, "/"), "/")
+		return resource == "pedidos" || resource == "orcamentos"
+	default:
+		return false
+	}
+}
+
 // QueryParameter finds a query parameter by name.
 func (o Operation) QueryParameter(name string) (Parameter, bool) {
 	for _, p := range o.Query {

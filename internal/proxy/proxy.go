@@ -1,6 +1,5 @@
-// Package proxy forwards allowlisted GET requests to Olist for one account. It
-// checks each request, applies the budget of the account, retries failures that
-// can pass and never gives a token to the caller.
+// Package proxy serves the Olist mirror. It checks each request, applies the
+// account budget and keeps Olist tokens inside the Gateway.
 //
 // The handler refuses an Authorization header. The code that authenticates the
 // caller must check the header and remove it before it calls the handler.
@@ -19,6 +18,7 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
 	"github.com/Su3h7aM/olist-mcp/internal/policy"
 	"github.com/Su3h7aM/olist-mcp/internal/ratelimit"
+	"github.com/Su3h7aM/olist-mcp/internal/writes"
 )
 
 var (
@@ -59,6 +59,7 @@ type Options struct {
 	CredentialLimits *ratelimit.CredentialLimiter
 	OrderReader      OrderReader
 	OrderRecorder    OrderRecorder
+	WriteLog         *writes.Log
 	Retry            RetryPolicy
 	// Timeout limits one caller request, with all its waits and attempts.
 	Timeout time.Duration
@@ -82,6 +83,7 @@ type Handler struct {
 	credLimits    *ratelimit.CredentialLimiter
 	orderReader   OrderReader
 	orderRecorder OrderRecorder
+	writeLog      *writes.Log
 	retry         RetryPolicy
 	timeout       time.Duration
 	jitter        func(time.Duration) time.Duration
@@ -89,7 +91,7 @@ type Handler struct {
 	report        func(context.Context, Report)
 }
 
-// New returns the handler of GET PathPrefix{route}, or an error if the
+// New returns the handler of PathPrefix{route}, or an error if the
 // options are not valid.
 func New(o Options) (*Handler, error) {
 	if o.Accounts == nil || o.Tokens == nil || o.Client == nil || o.Budgets == nil {
@@ -118,6 +120,7 @@ func New(o Options) (*Handler, error) {
 		credLimits:    o.CredentialLimits,
 		orderReader:   o.OrderReader,
 		orderRecorder: o.OrderRecorder,
+		writeLog:      o.WriteLog,
 		retry:         o.Retry,
 		timeout:       o.Timeout,
 		jitter:        o.Jitter,
@@ -128,7 +131,7 @@ func New(o Options) (*Handler, error) {
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var report Report
-	if res, f := h.read(r, &report); f != nil {
+	if res, f := h.serve(r, &report); f != nil {
 		answer := f.answer(w)
 		report.Status, report.Code, report.Cause = answer.Status, answer.Code, answer.Cause
 	} else {
@@ -138,9 +141,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.report(r.Context(), report)
 }
 
-// read checks a caller request and reads its response from Olist. It records in
-// report what it learns about the request.
-func (h *Handler) read(r *http.Request, report *Report) (*olist.Response, *failure) {
+func (h *Handler) serve(r *http.Request, report *Report) (*olist.Response, *failure) {
 	cred, ok := CredentialFromContext(r.Context())
 	if !ok {
 		return nil, errUnauthorized.because(nil)
@@ -158,10 +159,11 @@ func (h *Handler) read(r *http.Request, report *Report) (*olist.Response, *failu
 	if f != nil {
 		return nil, f
 	}
+	isWrite := target.op.Method != http.MethodGet
 	selections, err := policy.Authorize(cred, policy.Request{
 		OperationID: target.op.ID, Accounts: target.accounts, Parameters: target.parameters,
 	})
-	if target.op.Method != http.MethodGet && (err == nil || errors.Is(err, policy.DeniedOperation)) {
+	if isWrite && (h.writeLog == nil || !target.op.MirrorWrite()) && (err == nil || errors.Is(err, policy.DeniedOperation)) {
 		return nil, errMethodNotAllowed.because(nil)
 	}
 	if err != nil {
@@ -170,6 +172,9 @@ func (h *Handler) read(r *http.Request, report *Report) (*olist.Response, *failu
 	ctx, cancel := context.WithTimeout(r.Context(), h.timeout)
 	defer cancel()
 
+	if isWrite {
+		return h.write(ctx, r, cred, target, selections[0], report)
+	}
 	accountIDs := make([]string, 0, len(selections))
 	resolved := make([]string, 0, len(selections))
 	for _, selection := range selections {
