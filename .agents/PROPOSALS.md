@@ -154,10 +154,12 @@ Source references from the spike include `mcp-go go-sdk/mcp/streamable.go:288`, 
 - Date: 2026-11-28
 - Issue: 0029
 - Author: agent-2
-- Status: open
+- Status: accepted (D0055)
 
 **Context.** The Gateway needs a stable identifier before it sends an Olist write. Its generated access-log request ID is different on each attempt. The pinned Olist contract has no client idempotency key for these routes.
 
 **Options.** A header preserves the Olist request and response shapes. An optional header or a Gateway-generated ID lets a retry after a lost response reach Olist again.
 
 **Recommendation.** Require one `Idempotency-Key` header with 1 to 128 ASCII letters, digits, hyphens, periods, or underscores. The client generates a unique value for each intended write. Scope it to the authenticated credential and selected account. Reuse it with the same method, target, parameters, content headers and body bytes to replay a completed result. Return 409 for a different request on the same key. Return 409 with `write_uncertain` when an intent has no safe result to replay. Keep the header inside the Gateway.
+
+**Answer.** Accepted as D0055. The `409` body must say `write_uncertain` clearly, so a client does not treat it as a normal conflict.

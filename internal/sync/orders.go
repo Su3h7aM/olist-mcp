@@ -191,7 +191,7 @@ func (s *Orders) detail(ctx context.Context, work *jobs.Work, state checkpoint, 
 		// sweeps count toward a tombstone.
 		return save(work, state, now, func(ctx context.Context, tx jobs.Tx) error {
 			_, err := tx.Exec(ctx, `UPDATE replica.pedido SET detail=NULL,markers=NULL,detail_pending=false,revision=$4
-   WHERE account_id=$1 AND olist_id=$2 AND list_revision IS NOT DISTINCT FROM $3 AND revision < $4`, work.AccountID, id, listRevision, revision)
+   WHERE account_id=$1 AND olist_id=$2 AND list_revision IS NOT DISTINCT FROM $3 AND revision < $4 AND write_revision <= $4`, work.AccountID, id, listRevision, revision)
 			return err
 		})
 	}

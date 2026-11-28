@@ -58,7 +58,7 @@ flowchart TD
 
 ### Write
 
-1. A client calls a write route of the mirror (`POST`, `PUT`, `DELETE`, same paths as Olist) or a write tool of the MCP.
+1. A client calls a write route of the mirror (`POST`, `PUT`, `DELETE`, same paths as Olist) with an `Idempotency-Key` header (D0055), or a write tool of the MCP.
 2. The policy layer checks the grant. Writes are never granted by default.
 3. The Gateway records the intent in the write log (durable), sends the request to Olist, and records the Olist result (for audit and for uncertain results).
 4. On success it fetches the record from Olist (a create answers only with the ID and number, for example `POST /orcamentos` returns `id`, `numeroProposta`; an update answers `204` with no body), writes it into the replica in one transaction, and answers with the Olist result.
@@ -157,6 +157,6 @@ All in one module, `github.com/Su3h7aM/olist-mcp`, one binary (`cmd/gateway`).
 
 ## Decisions
 
-In `.agents/DECISIONS.md`. Current shape: D0050 (direction), D0051 (API mirror, agent MCP, replica, policy, writes). Still valid: D0001, D0003, D0011 (Gateway does Olist OAuth), D0031, D0032, D0035, D0036, D0037, D0038 (metrics part), D0039, D0040, D0041, D0042, D0043, D0044, D0045, D0046, D0047, D0048, D0052, D0053 (MCP SDK), D0054 (backup).
+In `.agents/DECISIONS.md`. Current shape: D0050 (direction), D0051 (API mirror, agent MCP, replica, policy, writes). Still valid: D0001, D0003, D0011 (Gateway does Olist OAuth), D0031, D0032, D0035, D0036, D0037, D0038 (metrics part), D0039, D0040, D0041, D0042, D0043, D0044, D0045, D0046, D0047, D0048, D0052, D0053 (MCP SDK), D0054 (backup), D0055 (write idempotency key).
 
 Olist API facts with their sources: `docs/olist-api.md`.

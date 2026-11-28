@@ -435,3 +435,16 @@ A retry after an uncertain result is safe because its worst outcome (`invalid_gr
 
 **Consequences.** Issue 0030 implements this. The LGPD deletion deadline is not set; 90 days plus one chain is the current retention. The storage provider is a pilot blocker in `docs/status.md`.
 
+### D0055: Mirror writes require an Idempotency-Key header
+
+- Date: 2026-11-28
+- Issue: 0029
+- Category: Security
+- Status: accepted (coordinator, from P0029-1)
+
+**Context.** A write sent twice creates two records in the ERP. The Olist contract has no client idempotency key, and the Gateway request ID changes on each attempt, so the Gateway cannot tell a retry from a new write without help from the client (D0047, D0051).
+
+**Decision.** Every mirror write (`POST`, `PUT`, `PATCH`, `DELETE`) needs exactly one `Idempotency-Key` header: 1 to 128 ASCII letters, digits, `-`, `.` or `_`, unique per intended write. The key is scoped to the credential and the account, and stored only as a hash. The same key with the same method, target, effective parameters, content headers and body replays the recorded Olist result without a new Olist call. The same key with a different request returns `409`. A key whose write has no safe result (uncertain) returns `409` with the code `write_uncertain`, never a resend. The header is never forwarded to Olist. This is the only addition to the Olist request shape besides `contas`. MCP write tools (later) generate the key per tool call.
+
+**Consequences.** Clients must send the header; a write without it is refused with a clear error. The write log keeps the Olist result (status, a few headers, body) for replay; it never holds tokens.
+

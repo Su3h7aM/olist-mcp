@@ -47,6 +47,7 @@ Rules:
 
 ## Security
 
+- [D0055](DECISIONS.md#d0055-mirror-writes-require-an-idempotency-key-header) Mirror writes require an `Idempotency-Key` header; replay, `409` on conflict or uncertain result. accepted.
 - [D0047](DECISIONS.md#d0047-the-mcp-covers-the-whole-olist-api-access-is-limited-by-configuration) The MCP covers the whole Olist API (reads, writes, deletes); access is limited by configuration. accepted.
 - [D0011](DECISIONS.md#d0011-the-gateway-performs-and-owns-the-olist-oauth-flow) The Gateway performs and owns the Olist OAuth flow. accepted.
 - [D0036](DECISIONS.md#d0036-gateway-schema-and-key-file-of-v01) Gateway schema and key file of v0.1. accepted; key file superseded by D0043.

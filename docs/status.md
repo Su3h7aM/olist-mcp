@@ -8,9 +8,19 @@ Pending items and blocked steps. Phase progress is in the checkboxes of `PLAN.md
 | --- | --- | --- | --- |
 | Olist refresh rotation, token error responses, over-limit status code | documented flow is known (`docs/olist-api.md`); these details are not documented and need one live test with an authorized account | developer | 0004 |
 | Pilot with one real account | needs authorized accounts and real data | developer | 0012 |
+| Mirror live write check | needs an authorized account and a disposable orçamento | developer | 0029 |
 | Backup storage provider, region and account | developer chose an S3-compatible store other than AWS (D0054) but has not named it; 0030 tests against a local S3-compatible server until then | developer | 0030 |
 | Order list filters with unspecified rules (text, dates, markers, `orderBy`) and accepted date formats for the update window | contract does not define them; they stay read-through until one live check on the pilot account (P0026-1) | developer | 0026 |
 | Redirect URL for the OAuth callback | needs the public HTTPS host (not defined) | developer | 0006 |
+
+## Manual mirror write check
+
+Run this on one authorized Olist account with a disposable orçamento. Use a temporary Gateway credential with explicit grants for `CriarOrcamentoAction`, `ObterOrcamentoAction` and `ExcluirOrcamentoAction` on that account.
+
+1. Send `POST /v1/orcamentos?contas=<slug>` with `Content-Type: application/json` and a new `Idempotency-Key`. Use test data that the account accepts. Save the `200` response with `id` and `numeroProposta`.
+2. Repeat the same request and key. Verify the same status, ID and number. In Olist, verify there is one test orçamento. Use `GET /v1/orcamentos/<id>?contas=<slug>` to verify the mirror can read it.
+3. Send `DELETE /v1/orcamentos/<id>?contas=<slug>` with a different new key. Verify `204` with an empty body. Repeat the delete with the same key and verify the same response. Confirm in Olist that the record is gone. Revoke the temporary credential.
+4. If any write returns `write_uncertain`, check Olist before choosing another key. If creation ran, identify and remove the test record in Olist as part of cleanup. Record the check results without credentials or payload data.
 
 ## Open decisions
 

@@ -108,6 +108,25 @@ func ReserveOrderRevision(ctx context.Context, db interface {
 	return revision, err
 }
 
+// ConfirmOrderWrite fences observations that started before this Olist success.
+// If read-back fails, the next detail read or sync still sees a pending record.
+func ConfirmOrderWrite(ctx context.Context, tx OrderTx, account string, id, revision int64) error {
+	if err := lockOrders(ctx, tx, account); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO replica.pedido AS p (account_id, olist_id, raw, revision, write_revision, detail_pending)
+ VALUES ($1,$2,'{}'::jsonb,$3,$3,true)
+ ON CONFLICT (account_id,olist_id) DO UPDATE SET write_revision=excluded.write_revision,
+ detail_pending=p.detail_pending OR p.revision < excluded.write_revision,
+ markers=CASE WHEN p.markers_revision >= excluded.write_revision THEN p.markers END
+ WHERE p.write_revision < excluded.write_revision`, account, id, revision); err != nil {
+		return err
+	}
+	// A sweep started before confirmation cannot publish the current order list.
+	_, err := tx.Exec(ctx, "DELETE FROM replica.pedido_scan WHERE account_id=$1 AND revision < $2", account, revision)
+	return err
+}
+
 // StoreOrderPage saves list observations. scan is nonzero for an unfiltered
 // sweep. updated is true for the incremental updates selected by Olist.
 func StoreOrderPage(ctx context.Context, tx OrderTx, account string, page OrderPage, revision, scan int64, updated bool) error {
@@ -152,14 +171,14 @@ ON CONFLICT (account_id, olist_id) DO UPDATE SET
  raw = CASE WHEN p.detail IS NULL THEN excluded.raw ELSE p.raw END,
  revision = CASE WHEN p.detail IS NULL THEN excluded.revision ELSE p.revision END,
  synced_at = excluded.synced_at, deleted_at = NULL, missed_scans=0
-WHERE (p.deleted_at IS NULL OR p.revision < excluded.revision)
+WHERE p.write_revision <= excluded.revision AND (p.deleted_at IS NULL OR p.revision < excluded.revision)
  AND replica.observation_is_current(COALESCE(p.list_revision, 0), excluded.list_revision, NULL, NULL)`,
 			account, id, body, revision, refs["contato"], refs["transportador"], refs["vendedor"], refs["ecommerce"], updated); err != nil {
 			return err
 		}
 		if scan != 0 {
 			tag, err := tx.Exec(ctx, `UPDATE replica.pedido SET scan_revision=$3, list_position=$4, missed_scans=0
-    WHERE account_id=$1 AND olist_id=$2 AND scan_revision IS DISTINCT FROM $3 AND list_item=$5 AND deleted_at IS NULL`, account, id, scan, page.Page.Offset+int64(i), body)
+    WHERE account_id=$1 AND olist_id=$2 AND scan_revision IS DISTINCT FROM $3 AND list_item=$5 AND deleted_at IS NULL AND write_revision <= $3`, account, id, scan, page.Page.Offset+int64(i), body)
 			if err != nil {
 				return err
 			}
@@ -210,8 +229,9 @@ ON CONFLICT (account_id,olist_id) DO UPDATE SET detail=excluded.detail, raw=excl
  markers=CASE WHEN p.markers_revision > excluded.revision THEN p.markers ELSE excluded.markers END,
  markers_revision=GREATEST(p.markers_revision,excluded.markers_revision),
  `+strings.Join(assignments, ",")+`
-WHERE replica.observation_is_current(p.revision, excluded.revision, p.olist_updated_at, excluded.olist_updated_at)
- OR (p.detail IS NULL AND p.deleted_at IS NULL AND excluded.revision = p.revision)
+WHERE p.write_revision <= excluded.revision
+ AND (replica.observation_is_current(p.revision, excluded.revision, p.olist_updated_at, excluded.olist_updated_at)
+ OR (p.detail IS NULL AND p.deleted_at IS NULL AND excluded.revision = p.revision))
 RETURNING id`, args...).Scan(&localID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
@@ -258,6 +278,7 @@ func StoreMarkers(ctx context.Context, tx OrderTx, account string, id, revision 
 	_, err := tx.Exec(ctx, `INSERT INTO replica.pedido AS p (account_id,olist_id,raw,revision,markers,markers_revision)
  VALUES ($1,$2,$3,$4,$3,$4)
  ON CONFLICT (account_id,olist_id) DO UPDATE SET markers=excluded.markers, markers_revision=excluded.markers_revision
- WHERE p.deleted_at IS NULL AND replica.observation_is_current(COALESCE(p.markers_revision,0), excluded.markers_revision, NULL, NULL)`, account, id, body, revision)
+ WHERE p.deleted_at IS NULL AND p.write_revision <= excluded.markers_revision
+ AND replica.observation_is_current(COALESCE(p.markers_revision,0), excluded.markers_revision, NULL, NULL)`, account, id, body, revision)
 	return err
 }

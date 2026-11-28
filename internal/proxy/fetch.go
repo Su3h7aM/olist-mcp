@@ -16,7 +16,7 @@ import (
 )
 
 // forwardedResponseHeaders are the only upstream headers that the caller gets.
-var forwardedResponseHeaders = append([]string{"Content-Type"}, ratelimit.LimitHeaders()...)
+var forwardedResponseHeaders = append([]string{"Content-Type", "Retry-After"}, ratelimit.LimitHeaders()...)
 
 // FetchForSync applies the same token renewal and retry rules on the sync lane.
 func (h *Handler) FetchForSync(ctx context.Context, accountID string, request olist.Request) (*olist.Response, error) {

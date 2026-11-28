@@ -9,9 +9,11 @@ import (
 	"net/http"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
+	"github.com/Su3h7aM/olist-mcp/internal/replica"
 )
 
 // Key scopes a client request ID to the credential and the selected account.
@@ -75,6 +77,32 @@ func (l *Log) Find(ctx context.Context, k Key) (*Entry, error) {
 // Finish records the result once. Pass a nil response for an uncertain write,
 // and retain the status for audit if Olist sent one.
 func (l *Log) Finish(ctx context.Context, k Key, status int, response *olist.Response) error {
+	return finish(ctx, l.pool, k, status, response)
+}
+
+// CompleteOrder commits the result and the order's observation fence together.
+// Replays of a committed result can then rely on the replica's freshness checks.
+func (l *Log) CompleteOrder(ctx context.Context, k Key, response *olist.Response, orderID int64) (int64, error) {
+	var revision int64
+	err := pgx.BeginFunc(ctx, l.pool, func(tx pgx.Tx) error {
+		var err error
+		revision, err = replica.ReserveOrderRevision(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if err := finish(ctx, tx, k, response.Status, response); err != nil {
+			return err
+		}
+		return replica.ConfirmOrderWrite(ctx, tx, k.AccountID, orderID, revision)
+	})
+	return revision, err
+}
+
+type executor interface {
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}
+
+func finish(ctx context.Context, db executor, k Key, status int, response *olist.Response) error {
 	var upstreamStatus *int
 	if status >= 200 && status <= 599 {
 		upstreamStatus = &status
@@ -90,7 +118,7 @@ func (l *Log) Finish(ctx context.Context, k Key, status int, response *olist.Res
 			body = []byte{}
 		}
 	}
-	tag, err := l.pool.Exec(ctx, `UPDATE write_log SET finished_at=clock_timestamp(), upstream_status=$4, response_headers=$5, response_body=$6
+	tag, err := db.Exec(ctx, `UPDATE write_log SET finished_at=clock_timestamp(), upstream_status=$4, response_headers=$5, response_body=$6
  WHERE credential_id=$1 AND account_id=$2 AND request_key=$3 AND finished_at IS NULL`,
 		k.CredentialID, k.AccountID, k.RequestID[:], upstreamStatus, header, body)
 	if err == nil && tag.RowsAffected() != 1 {

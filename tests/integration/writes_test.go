@@ -10,8 +10,11 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/catalog"
+	"github.com/Su3h7aM/olist-mcp/internal/replica"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 )
 
@@ -90,6 +93,15 @@ func TestMirrorWriteReplayAndAccountScope(t *testing.T) {
 		if len(calls) != 1 || calls[0].query != "" || calls[0].header.Get("Idempotency-Key") != "" {
 			t.Fatalf("%s: got %d writes or request metadata escaped", account, len(calls))
 		}
+		all := e.olist.callsOf(account)
+		if len(all) != 2 || all[1].method != http.MethodGet || all[1].path != fmt.Sprintf("/pedidos/%d", order.ID) {
+			t.Fatalf("%s: expected one write and its read-back", account)
+		}
+		var items int
+		if err := e.pool.QueryRow(context.Background(), `SELECT count(*) FROM replica.pedido_item i JOIN replica.pedido p ON i.pedido_id=p.id
+   WHERE p.account_id=$1 AND p.olist_id=$2 AND p.detail IS NOT NULL AND p.revision=p.write_revision`, e.ids[account], order.ID).Scan(&items); err != nil || items != 1 {
+			t.Fatalf("%s: committed order items = %d, %v", account, items, err)
+		}
 	}
 	e.assertNoSecretsIn("the log", e.logs.String(), key, "fake-private-write-body")
 }
@@ -162,5 +174,97 @@ func TestMirrorQuoteCreateAndDelete(t *testing.T) {
 	}
 	if got := e.olist.callCount(); got != 2 {
 		t.Fatalf("upstream calls = %d, want create and delete", got)
+	}
+}
+
+func TestMirrorWriteReadBackFailureKeepsSuccess(t *testing.T) {
+	e := newEnv(t, nil)
+	e.olist.contractOrders = true
+	account := companies[0]
+	token := e.writer([]string{account}, writeGrant(http.MethodPut, "/pedidos/1/situacao", account))
+	g := e.start()
+	g.authorize(account)
+	const detail = "/pedidos/1"
+	if res := g.get(account, detail); res.status != http.StatusOK {
+		t.Fatalf("initial order detail: %d %s", res.status, res.body)
+	}
+	for _, tc := range []struct{ status, situacao int }{{http.StatusNotFound, 4}, {http.StatusOK, 7}} {
+		earlier, err := replica.ReserveOrderRevision(t.Context(), e.pool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// 404 simulates a read-back failure. 200 with an error payload simulates a
+		// response that the replica cannot store. Both leave a previously cached order.
+		e.olist.script(account, fault{}, fault{status: tc.status})
+		write := g.writeRequest(token, account, http.MethodPut, detail+"/situacao", fmt.Sprintf("read-back-%d", tc.status), fmt.Sprintf(`{"situacao":%d}`, tc.situacao))
+		before := e.olist.callCount()
+		for range 2 {
+			if res := g.send(write); res.status != http.StatusNoContent || res.body != "" {
+				t.Fatalf("write response: %d %s", res.status, res.body)
+			}
+		}
+		if n := e.olist.callCount() - before; n != 2 {
+			t.Fatalf("upstream calls before next read = %d, want one write and one read-back", n)
+		}
+		if err := pgx.BeginFunc(t.Context(), e.pool, func(tx pgx.Tx) error {
+			const old = `{"id":1,"numeroPedido":11,"situacao":3}`
+			return replica.StoreOrderDetail(t.Context(), tx, e.ids[account], 1, earlier, []byte(old))
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			res := g.get(account, detail)
+			var order struct{ Situacao int }
+			if res.status != http.StatusOK || json.Unmarshal([]byte(res.body), &order) != nil || order.Situacao != tc.situacao {
+				t.Fatalf("order after write: %d %s", res.status, res.body)
+			}
+		}
+		if n := e.olist.callCount() - before; n != 3 {
+			t.Fatalf("upstream calls = %d, want only the first subsequent GET to read through", n)
+		}
+	}
+}
+
+func TestMirrorWriteLooksUpKnownUncertainTarget(t *testing.T) {
+	e := newEnv(t, map[string]string{"GATEWAY_UPSTREAM_TIMEOUT": "500ms"})
+	e.olist.contractOrders = true
+	account := companies[0]
+	token := e.writer([]string{account}, writeGrant(http.MethodPut, "/pedidos/1/situacao", account))
+	g := e.start()
+	g.authorize(account)
+	e.olist.script(account, fault{hang: true})
+	r := g.writeRequest(token, account, http.MethodPut, "/pedidos/1/situacao", "uncertain-update", `{"situacao":4}`)
+	for range 2 {
+		e.assertError(g.send(r), http.StatusConflict, "write_uncertain")
+	}
+	calls := e.olist.callsOf(account)
+	if len(calls) != 2 || calls[0].method != http.MethodPut || calls[1].method != http.MethodGet || calls[1].path != "/pedidos/1" {
+		t.Fatal("expected one Olist write and one lookup of its known target")
+	}
+	var status int
+	if err := e.pool.QueryRow(context.Background(), `SELECT lookup_status FROM write_log WHERE account_id=$1 AND finished_at IS NOT NULL`, e.ids[account]).Scan(&status); err != nil || status != http.StatusOK {
+		t.Fatalf("lookup status = %d, %v", status, err)
+	}
+}
+
+func TestMirrorWriteQuotaDoesNotBlockReadsOrReplay(t *testing.T) {
+	e := newEnv(t, map[string]string{"GATEWAY_REQUEST_TIMEOUT": "2s"})
+	account := companies[0]
+	token := e.writer([]string{account}, writeGrant(http.MethodPost, "/orcamentos", account))
+	g := e.start()
+	g.authorize(account)
+	e.olist.script(account, fault{headers: map[string]string{"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "60"}})
+	first := g.writeRequest(token, account, http.MethodPost, "/orcamentos", "write-quota-first", `{"observacao":"fictional"}`)
+	if res := g.send(first); res.status != http.StatusOK {
+		t.Fatalf("first write: %d %s", res.status, res.body)
+	}
+	second := g.writeRequest(token, account, http.MethodPost, "/orcamentos", "write-quota-second", first.body)
+	e.assertError(g.send(second), http.StatusTooManyRequests, "rate_limited")
+	if res := g.send(first); res.status != http.StatusOK {
+		t.Fatalf("replay: %d %s", res.status, res.body)
+	}
+	e.assertData(g.get(account, "/produtos/1"), account, "/produtos/1")
+	if n := len(e.olist.writesOf(account)); n != 1 {
+		t.Fatalf("upstream writes = %d, want one", n)
 	}
 }

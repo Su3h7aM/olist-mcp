@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
 	"github.com/Su3h7aM/olist-mcp/internal/policy"
 	"github.com/Su3h7aM/olist-mcp/internal/ratelimit"
@@ -23,11 +24,11 @@ const (
 )
 
 func (h *Handler) write(ctx context.Context, r *http.Request, cred *policy.Credential, target target, selection policy.Selection, report *Report) (*olist.Response, *failure) {
-	account, f := h.activeAccount(ctx, selection.Account)
+	account, accountFailure := h.activeAccount(ctx, selection.Account)
 	report.Account = account.Slug
 	report.FixedFilters = selection.FixedFilters
-	if f != nil {
-		return nil, f
+	if accountFailure != nil && account.Status != accounts.StatusReauthorizationRequired {
+		return nil, accountFailure
 	}
 
 	keys := r.Header.Values(idempotencyHeader)
@@ -60,6 +61,9 @@ func (h *Handler) write(ctx context.Context, r *http.Request, cred *policy.Crede
 	}
 	if entry != nil {
 		return replayWrite(entry, intent)
+	}
+	if accountFailure != nil {
+		return nil, accountFailure
 	}
 
 	request.Token, f = h.token(ctx, account.ID)
@@ -103,11 +107,13 @@ func (h *Handler) write(ctx context.Context, r *http.Request, cred *policy.Crede
 func (h *Handler) finishWrite(ctx context.Context, intent writes.Intent, token string, status int, res *olist.Response, sendErr error, report *Report) (*olist.Response, *failure) {
 	// A timeout or disconnect must not cancel the result update. The durable
 	// intent also protects the key if the process stops or the database fails.
-	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	dbCtx := context.WithoutCancel(ctx)
+	persistCtx, cancel := context.WithTimeout(dbCtx, 2*time.Second)
 	defer cancel()
 	if sendErr != nil || status >= http.StatusInternalServerError || status < http.StatusOK || status >= http.StatusMultipleChoices && status < http.StatusBadRequest || echoes(res, token) {
 		err := h.writeLog.Finish(persistCtx, intent.Key, status, nil)
 		if err == nil {
+			h.lookupUncertainWrite(ctx, intent, report)
 			err = sendErr
 		}
 		return nil, errWriteUncertain.because(err)
@@ -119,8 +125,28 @@ func (h *Handler) finishWrite(ctx context.Context, intent writes.Intent, token s
 		}
 	}
 	res.Header = header
+	var orderID, revision int64
+	if status < http.StatusMultipleChoices && h.orderRecorder != nil {
+		orderID = writtenOrderID(intent.Path, intent.OperationID, res.Body)
+	}
+	if orderID > 0 {
+		var err error
+		revision, err = h.writeLog.CompleteOrder(persistCtx, intent.Key, res, orderID)
+		if err == nil {
+			h.refreshWrittenOrder(ctx, intent.AccountID, orderID, revision, report)
+			return res, nil
+		}
+		reportWriteReplicaFailure(report, err)
+		fallbackCtx, stop := context.WithTimeout(dbCtx, 2*time.Second)
+		defer stop()
+		persistCtx = fallbackCtx
+	}
+	// Keep the Olist result if the replica fence could not be committed.
 	if err := h.writeLog.Finish(persistCtx, intent.Key, status, res); err != nil {
 		report.Code, report.Cause = "write_log_failed", err
+	}
+	if orderID > 0 {
+		h.refreshWrittenOrder(ctx, intent.AccountID, orderID, revision, report)
 	}
 	return res, nil
 }
