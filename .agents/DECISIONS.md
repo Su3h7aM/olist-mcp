@@ -460,3 +460,21 @@ A retry after an uncertain result is safe because its worst outcome (`invalid_gr
 **Decision.** Gitleaks v8.30.1 (MIT), pinned in mise with the release checksums in `.mise/mise.lock`. `scripts/secret-scan` copies the files of the current working tree that the VCS tracks and runs `gitleaks dir --redact=100` on that copy, with the built-in rules and no network. A finding or a scanner error fails the gate. An exception in `.gitleaks.toml` names an exact path, rule and value, with a comment that gives the reason; no global allowlist and no path glob. Prefer to change a fixture over adding an exception. A found secret is never printed.
 
 **Consequences.** Local secret files and ignored files stay outside the scan, so the scan does not replace the rule to keep secrets out of the repository. A new fictional fixture that looks like a credential needs a reviewed exception or a different value. The tool follows D0048 (latest stable release).
+
+### D0057: The Gateway share of the Olist limit is set per account; sync uses what clients leave
+
+- Date: 2026-11-28
+- Issue: 0045
+- Category: Olist API
+- Status: accepted (developer and coordinator, first live pilot)
+
+**Context.** Each Olist account has its own per-minute limit, and other automations of that account can use the same limit. Some accounts have automations, some have only the Gateway. The budget had one global configuration for all accounts and a fixed sync cap (25% of the read rate). In the first pilot (about 23,700 records) the initial load would take about one day at 15 requests per minute, while 75% of the limit stayed unused.
+
+**Decision.**
+
+- Per account, the operator sets in the dashboard the share of the Olist per-minute limit that the Gateway may use (a percentage, separately for reads and writes; default 50%, so a new account leaves room for unknown automations). The operator raises it for an account that only the Gateway uses. The limit itself still comes from `X-RateLimit-Limit` (D0032, D0040); the environment values stay as the global ceiling and the default for new accounts.
+- The header reserve stays: when `X-RateLimit-Remaining` falls to the reserve because other applications use the limit, the Gateway waits for the reset, whatever its share.
+- Inside the Gateway share, the lanes keep their order (live and writes, read-through, sync). Sync has no fixed cap: it may use the part of the share that clients do not use, but a small part of the share always stays free for clients, so a live request never waits behind sync for more than one short-limit interval.
+- A change takes effect without a restart, is audited, and the Usage page shows the share and the use per account.
+
+**Consequences.** D0051's "cap on sync" becomes "sync uses what clients leave, with a client reserve". D0032's "without a per-account setting" is replaced by the per-account share. One Gateway process still owns the budget.

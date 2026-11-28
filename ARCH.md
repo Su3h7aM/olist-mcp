@@ -125,7 +125,7 @@ All in one module, `github.com/Su3h7aM/olist-mcp`, one binary (`cmd/gateway`).
 
 ## Budget
 
-- Per account: separate read and write limits (Olist has separate per-minute limits), the short limit (about 4 per second), and priority lanes: live requests and writes first, read-through next, background sync last, with a cap on the share that sync may use.
+- Per account: separate read and write limits (Olist has separate per-minute limits), the short limit (about 4 per second), and priority lanes: live requests and writes first, read-through next, background sync last. The operator sets per account the share of the Olist limit that the Gateway may use (reads and writes); sync uses the part of that share that clients leave, with a small reserve kept for clients (D0057).
 - One Gateway process owns the budget. A second process needs a shared budget first.
 
 ## Security
@@ -159,6 +159,6 @@ All in one module, `github.com/Su3h7aM/olist-mcp`, one binary (`cmd/gateway`).
 
 ## Decisions
 
-In `.agents/DECISIONS.md`. Current shape: D0050 (direction), D0051 (API mirror, agent MCP, replica, policy, writes). Still valid: D0001, D0003, D0011 (Gateway does Olist OAuth), D0031, D0032, D0035, D0036, D0037, D0038 (metrics part), D0039, D0040, D0041, D0042, D0043, D0044, D0045, D0046, D0047, D0048, D0052, D0053 (MCP SDK), D0054 (backup), D0055 (write idempotency key), D0056 (secret scan).
+In `.agents/DECISIONS.md`. Current shape: D0050 (direction), D0051 (API mirror, agent MCP, replica, policy, writes). Still valid: D0001, D0003, D0011 (Gateway does Olist OAuth), D0031, D0032, D0035, D0036, D0037, D0038 (metrics part), D0039, D0040, D0041, D0042, D0043, D0044, D0045, D0046, D0047, D0048, D0052, D0053 (MCP SDK), D0054 (backup), D0055 (write idempotency key), D0056 (secret scan), D0057 (budget share per account).
 
 Olist API facts with their sources: `docs/olist-api.md`.
