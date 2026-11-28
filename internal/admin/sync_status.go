@@ -2,12 +2,14 @@ package admin
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
+	replicasync "github.com/Su3h7aM/olist-mcp/internal/sync"
 )
 
 // SyncStore reads the accounts and what the sync recorded about them.
@@ -15,7 +17,17 @@ type SyncStore interface {
 	AccountSummaries(context.Context) ([]storage.AccountSummary, error)
 	ReplicaCoverage(context.Context) ([]storage.Coverage, error)
 	PausedAccounts(context.Context) ([]string, error)
+	SyncCheckpoints(context.Context) ([]storage.SyncCheckpoint, error)
+	ReplicaCounts(context.Context) ([]storage.ReplicaCount, error)
+	ReplicaLoadedSince(ctx context.Context, accountID string, resource replica.Resource, detailed bool, since time.Time) (int64, error)
 }
+
+// The rate of a load is what it saved in the last rateWindow, or since its
+// cycle started. A shorter time than minRateWindow says too little.
+const (
+	rateWindow    = 10 * time.Minute
+	minRateWindow = time.Minute
+)
 
 // Sync tells how complete and current the replica is (ARCH.md, Replica:
 // coverage). It changes nothing.
@@ -60,6 +72,33 @@ type ResourceSync struct {
 	// time can be missing. It is zero when LastSync is nil.
 	Lag     time.Duration
 	Failure SyncFailure
+	// Records is the number of records in the replica.
+	Records int64
+	// OlistTotal is the number of records that Olist reported for the last full
+	// list; nil when unknown.
+	OlistTotal *int64
+	// Load is how far the initial load is; nil when it is done or when no
+	// stage of it is known.
+	Load *Load
+}
+
+// LoadStage is a stage of the initial load: first the list, then the details.
+type LoadStage string
+
+const (
+	LoadList    LoadStage = replicasync.StageList
+	LoadDetails LoadStage = replicasync.StageDetail
+)
+
+// Load is the progress of one stage of an initial load.
+type Load struct {
+	Stage LoadStage
+	// Done records of Of are loaded in this stage. Of is zero when the number
+	// is not known yet.
+	Done, Of int64
+	// Left is a rough time to the end of the stage, from the recent rate; zero
+	// when there is no estimate.
+	Left time.Duration
 }
 
 // AccountSync is the replica of one account.
@@ -154,24 +193,103 @@ func (s *Sync) Status(ctx context.Context, now time.Time) ([]AccountSync, error)
 	if err != nil {
 		return nil, err
 	}
-	type key struct{ account, resource string }
-	rows := make(map[key]storage.Coverage, len(coverage))
+	checkpoints, err := s.checkpoints(ctx)
+	if err != nil {
+		return nil, err
+	}
+	counts, err := s.store.ReplicaCounts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows := make(map[syncKey]storage.Coverage, len(coverage))
 	for _, row := range coverage {
-		rows[key{row.AccountID, row.Resource}] = row
+		rows[syncKey{row.AccountID, row.Resource}] = row
+	}
+	records := make(map[syncKey]storage.ReplicaCount, len(counts))
+	for _, count := range counts {
+		records[syncKey{count.AccountID, count.Resource}] = count
 	}
 	result := make([]AccountSync, len(list))
 	for i, account := range list {
 		result[i] = AccountSync{Account: account, Paused: slices.Contains(paused, account.ID)}
+		running := account.Status == accounts.StatusActive && !result[i].Paused
 		for _, resource := range replica.SyncedResources() {
-			row, started := rows[key{account.ID, resource.Name}]
+			at := syncKey{account.ID, resource.Name}
+			row, started := rows[at]
 			status := ResourceSync{Resource: resource.Name, State: SyncNotStarted}
 			if started {
 				status = resourceSync(resource, row, now)
+			}
+			status.Records = records[at].Records
+			if checkpoint, ok := checkpoints[at]; ok {
+				if total, known := checkpoint.ReportedTotal(); known {
+					status.OlistTotal = &total
+				}
+				if status.State == SyncIncomplete {
+					status.Load = loadProgress(checkpoint, records[at])
+				}
+			}
+			if running && status.Load != nil {
+				if err := s.estimate(ctx, status.Load, account.ID, resource, checkpoints[at].Started, now); err != nil {
+					return nil, err
+				}
 			}
 			result[i].Resources = append(result[i].Resources, status)
 		}
 	}
 	return result, nil
+}
+
+type syncKey struct{ account, resource string }
+
+// checkpoints reads the saved sync checkpoint of each account and resource. A
+// checkpoint that cannot be read gives no progress.
+func (s *Sync) checkpoints(ctx context.Context) (map[syncKey]replicasync.Checkpoint, error) {
+	saved, err := s.store.SyncCheckpoints(ctx)
+	if err != nil {
+		return nil, err
+	}
+	resources := map[string]string{}
+	for _, resource := range replica.SyncedResources() {
+		resources[replicasync.JobKind(resource)] = resource.Name
+	}
+	result := map[syncKey]replicasync.Checkpoint{}
+	for _, job := range saved {
+		var checkpoint replicasync.Checkpoint
+		if resource, ok := resources[job.Kind]; ok && json.Unmarshal(job.Checkpoint, &checkpoint) == nil {
+			result[syncKey{job.AccountID, resource}] = checkpoint
+		}
+	}
+	return result, nil
+}
+
+func loadProgress(checkpoint replicasync.Checkpoint, count storage.ReplicaCount) *Load {
+	switch LoadStage(checkpoint.Stage) {
+	case LoadList:
+		load := &Load{Stage: LoadList, Done: checkpoint.Offset}
+		if checkpoint.Offset > 0 {
+			load.Of = max(checkpoint.Total, checkpoint.Offset)
+		}
+		return load
+	case LoadDetails:
+		return &Load{Stage: LoadDetails, Done: count.Listed - count.Pending, Of: count.Listed}
+	}
+	return nil
+}
+
+// estimate sets the time left of a load from the records that it saved
+// recently. It sets none when the load saved nothing in that time.
+func (s *Sync) estimate(ctx context.Context, load *Load, accountID string, resource replica.Resource, started, now time.Time) error {
+	window := min(rateWindow, now.Sub(started))
+	if load.Of <= load.Done || window < minRateWindow {
+		return nil
+	}
+	saved, err := s.store.ReplicaLoadedSince(ctx, accountID, resource, load.Stage == LoadDetails, now.Add(-window))
+	if err != nil || saved <= 0 {
+		return err
+	}
+	load.Left = time.Duration(float64(window) * float64(load.Of-load.Done) / float64(saved))
+	return nil
 }
 
 func resourceSync(resource replica.Resource, row storage.Coverage, now time.Time) ResourceSync {

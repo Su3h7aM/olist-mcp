@@ -51,7 +51,16 @@ templ syncRow(base string, account admin.AccountSync, shared map[string]bool) {
 			<span class="justify-self-end lg:justify-self-start">
 				@syncBadge(account)
 			</span>
-			<span class="col-start-1 min-w-0 text-sm break-words text-muted-foreground empty:hidden lg:col-start-3 lg:empty:block">{ headline }</span>
+			<span class="col-start-1 grid min-w-0 gap-1.5 text-sm break-words text-muted-foreground empty:hidden lg:col-start-3 lg:empty:block">
+				if headline != "" {
+					<span>{ headline }</span>
+				}
+				if row, ok := rowLoad(account); ok {
+					<span class="block max-w-md">
+						@components.Progress(row.load.Done, row.load.Of, row.resource+" initial load")
+					</span>
+				}
+			</span>
 			<span class="col-start-2 self-end justify-self-end text-xs whitespace-nowrap text-muted-foreground tabular-nums lg:col-start-4 lg:self-center">
 				if age, ok := account.DataAge(); ok {
 					{ span(age) } old
@@ -122,7 +131,8 @@ templ syncDetail(base, csrf string, account admin.AccountSync, now time.Time) {
 	</div>
 }
 
-// syncResource is one resource of an account.
+// syncResource is one resource of an account: what the replica holds, and
+// how far its initial load is.
 templ syncResource(resource admin.ResourceSync, now time.Time) {
 	<li id={ "sync-resource-" + resource.Resource } class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 px-4 py-3 sm:grid-cols-[7rem_7rem_minmax(0,1fr)] sm:px-6">
 		<h3 class="text-sm font-medium">{ resourceLabel(resource.Resource) }</h3>
@@ -131,14 +141,26 @@ templ syncResource(resource admin.ResourceSync, now time.Time) {
 				{ syncStateLabel(resource.State) }
 			}
 		</span>
-		<p class="col-span-2 flex min-w-0 flex-wrap gap-x-3 text-sm text-muted-foreground empty:hidden sm:col-span-1">
-			if resource.State == admin.SyncIncomplete {
+		<div class="col-span-2 grid min-w-0 gap-1.5 text-sm text-muted-foreground tabular-nums empty:hidden sm:col-span-1">
+			if load := resource.Load; load != nil {
+				<span class="text-foreground">{ loadText(*load) }{ timeLeft(load.Left) }</span>
+				if load.Of > 0 {
+					@components.Progress(load.Done, load.Of, resourceLabel(resource.Resource)+" initial load")
+				}
+			} else if resource.State == admin.SyncIncomplete {
 				<span>Initial load not done</span>
 			}
-			if resource.LastSync != nil {
-				<span>Synced @pastTime(*resource.LastSync, now)</span>
-				<span>Data age { span(resource.Lag) }</span>
+			if records := recordsText(resource); records != "" || resource.LastSync != nil {
+				<span class="flex flex-wrap gap-x-3">
+					if records != "" {
+						<span>{ records }</span>
+					}
+					if resource.LastSync != nil {
+						<span>Synced @pastTime(*resource.LastSync, now)</span>
+						<span>Data age { span(resource.Lag) }</span>
+					}
+				</span>
 			}
-		</p>
+		</div>
 	</li>
 }

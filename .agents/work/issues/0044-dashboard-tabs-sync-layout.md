@@ -16,6 +16,8 @@ Developer review of 0036 (screenshots: `.agents/scratch/briefs/0044-tabs.png`, `
 4. The dashboard demo starts an unnamed PostgreSQL container. The coordinator removed it by mistake as a leftover. Give the demo's containers a name that shows they belong to the demo.
 5. Filters apply at once (developer, added during the work). In the access log, the operator must not press "Apply": each change of a filter updates the list immediately. Remove the Apply button. Add one "Clear filters" (reset) button that sets all filters back to their defaults in one action; show it only when a filter is not at its default, or disable it then. The developer wants the interface fluid and dynamic, with a good experience.
 
+6. The Sync page must show progress, not only a state (developer and first live pilot, added during the work). During the pilot's initial load the operator could not see how far it was. The data exists: each sync job checkpoint holds the stage (`list` or `detail`), `Offset` and `Total` (the `paginacao.total` that Olist returned), and the replica tables hold the record counts.
+
 Keep the simplicity rule of 0036: Datastar and Go, no new scripts unless there is no simpler way.
 
 ## Acceptance criteria
@@ -32,6 +34,8 @@ Keep the simplicity rule of 0036: Datastar and Go, no new scripts unless there i
 - [ ] `dashboard-ui` gets the rule "filters apply on change; one reset control; no Apply button" in the same change.
 - [ ] Filters: Datastar attributes and server rendering, no new script file.
 - [ ] Gate green.
+- [ ] Progress (item 6): for each account and resource, the records in the replica, the total that Olist reports (when known), the stage of the initial load (list or details), progress as a number and a bar, and a rough time left only when the observed rate gives it.
+- [ ] Progress: read through the admin layer with sanitized errors; no raw checkpoint JSON on the page. It fits the wide layout and a phone. The demo seeds a load in progress.
 
 ## Log
 
@@ -44,6 +48,10 @@ Keep the simplicity rule of 0036: Datastar and Go, no new scripts unless there i
 - Sync layout, now: one row for each account (name, one status, one fact, data age) with the name filter. A click opens the account sync detail in a dialog at `/sync/{slug}` (the row detail rule of 0036): reason and next action, each resource, failed attempts, and "Open account". No `<details>`: the dialog is the pattern of every other list. "Initial load: Done" is gone, because Current and Behind say it.
 - The one status of an account is `admin.AccountSync.Health` (outside `touches:`, with `DataAge`). `NeedsAttention` uses it and keeps its meaning.
 - MCP: its tool descriptions say "orders", "customers" and "products". "Customers" reads the `contato` resource, which also holds suppliers, so the page says "Contacts". No MCP change here (see the report).
+- 2026-11-28 (agent-4): goal item 6 (load progress), added by the coordinator during the work. The data: the checkpoint of each scheduled job (`jobs.idempotency_key = kind`) and counts of the replica tables. The checkpoint type is now `sync.Checkpoint` with `ReportedTotal` and `JobKind` (`internal/sync/checkpoint.go`); `storage` reads the checkpoints and counts; `admin.Sync` computes `Records`, `OlistTotal` and `Load`. All outside `touches:`.
+- Stage numbers: list = `Offset` of `Total` (unknown before the first page: no bar); details = listed records without a pending detail, of the listed records.
+- Time left: the listed records that the stage saved in the last 10 minutes (or since the cycle started, at least 1 minute) give the rate. No saved record, a paused or stopped account, or a young cycle: no estimate. Limit: `synced_at` also changes when another sync saves the same contact or product, so the estimate of those two can be too short.
+- The bar is a native `<progress>` (`components.Progress`): the DatastarUI bar needs an inline style. No live update: the dialog says to reload.
 
 ## Follow-ups
 

@@ -13,7 +13,7 @@ const (
 	payableDetailSweepInterval = time.Hour
 )
 
-func (s *FinancialAccounts) refreshPayableDetails(ctx context.Context, work *jobs.Work, state checkpoint, now time.Time) error {
+func (s *FinancialAccounts) refreshPayableDetails(ctx context.Context, work *jobs.Work, state Checkpoint, now time.Time) error {
 	if state.RefreshBefore.IsZero() {
 		if now.Sub(state.LastRefresh) < payableDetailSweepInterval {
 			return s.finish(ctx, work, state, now)
@@ -31,7 +31,7 @@ func (s *FinancialAccounts) refreshPayableDetails(ctx context.Context, work *job
 	}
 	source := s.detailSource()
 	source.rolling = true
-	source.done = func(ctx context.Context, work *jobs.Work, state checkpoint, now time.Time) error {
+	source.done = func(ctx context.Context, work *jobs.Work, state Checkpoint, now time.Time) error {
 		state.LastRefresh, state.RefreshBefore = state.RefreshBefore, time.Time{}
 		return s.finish(ctx, work, state, now)
 	}

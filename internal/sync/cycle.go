@@ -42,19 +42,11 @@ type cycle struct {
 	storePage       func(context.Context, replica.Tx, string, replica.ListPage, int64, int64, bool) error
 }
 
-type runStage func(context.Context, *jobs.Work, checkpoint, time.Time) error
-
-type checkpoint struct {
-	Stage                        string
-	Offset, Total, Sweep         int64
-	Started, Watermark, LastFull time.Time
-	RefreshBefore, LastRefresh   time.Time
-	Refreshed                    int
-}
+type runStage func(context.Context, *jobs.Work, Checkpoint, time.Time) error
 
 // run commits one page or detail per lease so another account can make progress.
 func (s *cycle) run(ctx context.Context, work *jobs.Work, detail runStage) error {
-	var state checkpoint
+	var state Checkpoint
 	if work.Checkpoint != nil {
 		if err := json.Unmarshal(work.Checkpoint, &state); err != nil {
 			return err
@@ -65,9 +57,9 @@ func (s *cycle) run(ctx context.Context, work *jobs.Work, detail runStage) error
 	switch state.Stage {
 	case "":
 		err = s.start(ctx, work, state, now)
-	case "list":
+	case StageList:
 		err = s.list(ctx, work, state, now)
-	case "detail":
+	case StageDetail:
 		err = detail(ctx, work, state, now)
 	case "reference":
 		// Older order checkpoints refreshed contacts and products in this stage.
@@ -96,7 +88,7 @@ func (s *cycle) run(ctx context.Context, work *jobs.Work, detail runStage) error
 	return err
 }
 
-func save(work *jobs.Work, state checkpoint, next time.Time, write func(context.Context, jobs.Tx) error) error {
+func save(work *jobs.Work, state Checkpoint, next time.Time, write func(context.Context, jobs.Tx) error) error {
 	body, err := json.Marshal(state)
 	if err != nil {
 		return err
@@ -104,9 +96,9 @@ func save(work *jobs.Work, state checkpoint, next time.Time, write func(context.
 	return work.Save(jobs.Progress{Checkpoint: body, NextRun: next}, write)
 }
 
-func (s *cycle) start(ctx context.Context, work *jobs.Work, previous checkpoint, now time.Time) error {
+func (s *cycle) start(ctx context.Context, work *jobs.Work, previous Checkpoint, now time.Time) error {
 	state := previous
-	state.Stage, state.Started = "list", now
+	state.Stage, state.Started = StageList, now
 	state.Offset, state.Total, state.Sweep, state.Refreshed = 0, 0, 0, 0
 	if s.updateFilter == "" || now.Sub(state.LastFull) >= fullInterval {
 		revision, err := replica.ReserveRevision(ctx, s.pool)
@@ -130,7 +122,7 @@ func (s *cycle) start(ctx context.Context, work *jobs.Work, previous checkpoint,
 	})
 }
 
-func (s *cycle) list(ctx context.Context, work *jobs.Work, state checkpoint, now time.Time) error {
+func (s *cycle) list(ctx context.Context, work *jobs.Work, state Checkpoint, now time.Time) error {
 	params := url.Values{"limit": {strconv.Itoa(PageSize)}, "offset": {strconv.FormatInt(state.Offset, 10)}}
 	incremental := state.Sweep == 0
 	if incremental {
@@ -158,7 +150,7 @@ func (s *cycle) list(ctx context.Context, work *jobs.Work, state checkpoint, now
 	state.Offset += int64(len(page.Items))
 	done := state.Offset >= state.Total
 	if done {
-		state.Stage = "detail"
+		state.Stage = StageDetail
 	}
 	return save(work, state, now, func(ctx context.Context, tx jobs.Tx) error {
 		if err := s.storePage(ctx, tx, work.AccountID, page, revision, state.Sweep, incremental); err != nil {
@@ -171,7 +163,7 @@ func (s *cycle) list(ctx context.Context, work *jobs.Work, state checkpoint, now
 	})
 }
 
-func (s *cycle) finish(ctx context.Context, work *jobs.Work, state checkpoint, now time.Time) error {
+func (s *cycle) finish(ctx context.Context, work *jobs.Work, state Checkpoint, now time.Time) error {
 	state.Stage, state.Watermark = "", state.Started
 	if state.Sweep != 0 {
 		state.LastFull = state.Started

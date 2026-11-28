@@ -40,7 +40,7 @@ func (s *FinancialAccounts) Run(ctx context.Context, work *jobs.Work) error {
 	return s.run(ctx, work, s.detail)
 }
 
-func (s *FinancialAccounts) detail(ctx context.Context, work *jobs.Work, state checkpoint, now time.Time) error {
+func (s *FinancialAccounts) detail(ctx context.Context, work *jobs.Work, state Checkpoint, now time.Time) error {
 	source := s.detailSource()
 	if s.account.Resource == replica.Payables {
 		source.done = s.refreshPayableDetails

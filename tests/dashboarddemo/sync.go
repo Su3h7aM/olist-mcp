@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -11,96 +13,146 @@ import (
 	ordersync "github.com/Su3h7aM/olist-mcp/internal/sync"
 )
 
-// currentAccount is the account whose demo sync stays healthy.
-const currentAccount = "central"
+// currentAccount is the account whose demo sync stays healthy, and
+// loadingAccount the one whose initial load runs.
+const (
+	currentAccount = "central"
+	loadingAccount = "valley"
+)
 
-// demoCoverage is the sync state of one resource of one account.
-type demoCoverage struct {
+// demoSync is the sync state of one resource of one account.
+type demoSync struct {
 	// age is the time since the last complete sync; zero when the initial load
 	// did not finish.
 	age    time.Duration
 	failed bool
 	// reauthorize records that Olist asked for a new authorization.
 	reauthorize bool
+	// records is the number of listed records in the replica.
+	records int
+	// stage is the stage of an initial load that runs; empty for none. total is
+	// what Olist reports, loaded the records with a detail, and recent those
+	// that the load saved in the last minutes.
+	stage                 string
+	total, loaded, recent int
 }
 
-// everyResource is the same state for each synced resource.
-func everyResource(state demoCoverage) map[replica.Resource]demoCoverage {
-	states := map[replica.Resource]demoCoverage{}
-	for _, resource := range replica.SyncedResources() {
-		states[resource] = state
+// everyResource is the same state for each synced resource, with its own number
+// of records.
+func everyResource(state demoSync) map[replica.Resource]demoSync {
+	states := map[replica.Resource]demoSync{}
+	for i, resource := range replica.SyncedResources() {
+		one := state
+		one.records = []int{12480, 3215, 2104, 860, 1377}[i%5]
+		states[resource] = one
 	}
 	return states
 }
 
 // seedSync records each state of the sync page. north, north_annex and west
-// keep no coverage, and neither do some resources of valley: their sync never
+// keep no coverage, and neither does a resource of valley: their sync never
 // started.
 func seedSync(ctx context.Context, pool *pgxpool.Pool, ids map[string]string) error {
 	queue := jobs.NewQueue(pool)
 	// The demo Gateway runs the real sync worker. A job that is not due for a
 	// year keeps it from replacing the states below.
-	kinds := []string{ordersync.OrdersJob, ordersync.ReceivablesJob, ordersync.PayablesJob, ordersync.ContactsJob, ordersync.ProductsJob}
 	for _, id := range ids {
-		for _, kind := range kinds {
+		for _, resource := range replica.SyncedResources() {
+			kind := ordersync.JobKind(resource)
 			if _, err := queue.Enqueue(ctx, jobs.Request{Kind: kind, AccountID: id, IdempotencyKey: kind, NextRun: time.Now().AddDate(1, 0, 0)}); err != nil {
 				return err
 			}
 		}
 	}
-	for slug, states := range map[string]map[replica.Resource]demoCoverage{
-		currentAccount: everyResource(demoCoverage{age: 3 * time.Minute}),
+	for slug, states := range map[string]map[replica.Resource]demoSync{
+		currentAccount: everyResource(demoSync{age: 3 * time.Minute}),
 		"east": {
-			replica.Orders:      {age: 5 * time.Hour, failed: true},
-			replica.Receivables: {age: 7 * time.Minute},
-			replica.Contacts:    {age: 3 * time.Hour, failed: true},
-			replica.Products:    {age: 9 * time.Minute},
-			replica.Payables:    {},
+			replica.Orders:      {age: 5 * time.Hour, failed: true, records: 4210},
+			replica.Receivables: {age: 7 * time.Minute, records: 980},
+			replica.Contacts:    {age: 3 * time.Hour, failed: true, records: 655},
+			replica.Products:    {age: 9 * time.Minute, records: 312},
+			replica.Payables:    {failed: true, stage: ordersync.StageDetail, records: 90, total: 90, loaded: 40},
 		},
-		"valley": {
-			replica.Orders:      {},
-			replica.Receivables: {failed: true},
-			replica.Contacts:    {age: 12 * time.Minute},
+		loadingAccount: {
+			replica.Orders:      {stage: ordersync.StageList, records: 1200, total: 3400, recent: 400},
+			replica.Receivables: {stage: ordersync.StageDetail, records: 860, total: 860, loaded: 540, recent: 120},
+			replica.Contacts:    {age: 12 * time.Minute, records: 320},
+			replica.Products:    {stage: ordersync.StageList},
 		},
-		"riverside": everyResource(demoCoverage{age: 26 * time.Hour, reauthorize: true}),
-		"south":     everyResource(demoCoverage{age: 9 * 24 * time.Hour}),
+		"riverside": everyResource(demoSync{age: 26 * time.Hour, reauthorize: true}),
+		"south":     everyResource(demoSync{age: 9 * 24 * time.Hour}),
 	} {
 		for resource, state := range states {
-			var lastSync *time.Time
-			var lag *time.Duration
-			if state.age > 0 {
-				at, took := time.Now().Add(-state.age), 40*time.Second
-				lastSync, lag = &at, &took
-			}
-			lastError := ""
-			switch {
-			case state.reauthorize:
-				lastError = replica.CoverageAuthorizationRequired
-			case state.failed:
-				lastError = resource.SyncFailure()
-			}
-			if _, err := pool.Exec(ctx, `INSERT INTO replica_coverage (account_id,resource,initial_load_done,last_sync,lag,last_error)
- VALUES ($1,$2,$3,$4,$5,NULLIF($6,''))`, ids[slug], resource.Name, lastSync != nil, lastSync, lag, lastError); err != nil {
-				return err
+			if err := seedResource(ctx, pool, ids[slug], resource, state); err != nil {
+				return fmt.Errorf("seed %s of %s: %w", resource.Name, slug, err)
 			}
 		}
 	}
 	return queue.SetPaused(ctx, ids["riverside"], true)
 }
 
-// keepCurrent completes the demo syncs of one account from time to time until
-// ctx ends, so that it stays current while the demo runs.
+// seedResource writes the coverage, the records and the checkpoint of one
+// resource of one account.
+func seedResource(ctx context.Context, pool *pgxpool.Pool, account string, resource replica.Resource, state demoSync) error {
+	var lastSync *time.Time
+	var lag *time.Duration
+	if state.age > 0 {
+		at, took := time.Now().Add(-state.age), 40*time.Second
+		lastSync, lag = &at, &took
+	}
+	lastError := ""
+	switch {
+	case state.reauthorize:
+		lastError = replica.CoverageAuthorizationRequired
+	case state.failed:
+		lastError = resource.SyncFailure()
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO replica_coverage (account_id,resource,initial_load_done,last_sync,lag,last_error)
+ VALUES ($1,$2,$3,$4,$5,NULLIF($6,''))`, account, resource.Name, lastSync != nil, lastSync, lag, lastError); err != nil {
+		return err
+	}
+	// A list leaves every detail pending; the detail stage loads them.
+	loaded := state.records
+	if state.stage != "" {
+		loaded = state.loaded
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO `+resource.Table()+` (account_id,olist_id,raw,revision,list_item,detail_pending,synced_at)
+ SELECT $1,n,'{}',1,'{}',n>$2,statement_timestamp()-CASE WHEN n<=$3 THEN (n%9)*interval '1 minute' ELSE interval '1 day' END
+ FROM generate_series(1,$4::int) n`, account, loaded, state.recent, state.records); err != nil {
+		return err
+	}
+	// A finished load has a checkpoint between two full cycles.
+	started := time.Now().Add(-time.Hour)
+	checkpoint := ordersync.Checkpoint{Sweep: 1, Offset: int64(state.records), Total: int64(state.records), Started: started, LastFull: started}
+	if state.stage != "" {
+		checkpoint.Stage, checkpoint.Total, checkpoint.LastFull = state.stage, int64(state.total), time.Time{}
+	}
+	body, err := json.Marshal(checkpoint)
+	if err != nil {
+		return err
+	}
+	_, err = pool.Exec(ctx, `UPDATE jobs SET checkpoint=$3 WHERE account_id=$1 AND kind=$2`, account, ordersync.JobKind(resource), body)
+	return err
+}
+
+// keepCurrent keeps the demo states as time passes, until ctx ends: one account
+// stays current, and one load keeps its recent records, so that it keeps its
+// estimate.
 func keepCurrent(ctx context.Context, pool *pgxpool.Pool) {
-	ticker := time.NewTicker(replica.Orders.Interval)
+	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			// A failure only lets the account fall behind.
+			// A failure only lets the demo states age.
 			_, _ = pool.Exec(ctx, `UPDATE replica_coverage c SET last_sync=statement_timestamp() FROM accounts a
- WHERE a.id=c.account_id AND a.slug=$1`, currentAccount)
+ WHERE a.id=c.account_id AND a.slug=$1 AND c.last_sync<statement_timestamp()-interval '10 minutes'`, currentAccount)
+			for _, resource := range replica.SyncedResources() {
+				_, _ = pool.Exec(ctx, `UPDATE `+resource.Table()+` r SET synced_at=synced_at+interval '1 minute' FROM accounts a
+ WHERE a.id=r.account_id AND a.slug=$1 AND synced_at>statement_timestamp()-interval '12 minutes'`, loadingAccount)
+			}
 		}
 	}
 }

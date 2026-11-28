@@ -123,6 +123,9 @@ func syncHeadline(account admin.AccountSync) string {
 		}
 		return "Last attempt failed: " + resourceList(account, admin.ResourceSync.Failing)
 	case admin.HealthLoading:
+		if load, ok := rowLoad(account); ok {
+			return load.text()
+		}
 		loaded := 0
 		for _, resource := range account.Resources {
 			if resource.State == admin.SyncCurrent {
@@ -132,6 +135,106 @@ func syncHeadline(account admin.AccountSync) string {
 		return strconv.Itoa(loaded) + " of " + strconv.Itoa(len(account.Resources)) + " resources loaded"
 	}
 	return ""
+}
+
+// accountLoad is the load that the row of an account shows, of all its loads
+// with a known size.
+type accountLoad struct {
+	resource string
+	load     admin.Load
+	others   int
+}
+
+// rowLoad picks the load that ends last by its estimate, so that the row
+// answers when the account is ready; without estimates, the first one. ok is
+// false when the account does not load, or no load has a known size.
+func rowLoad(account admin.AccountSync) (row accountLoad, ok bool) {
+	if account.Health() != admin.HealthLoading {
+		return row, false
+	}
+	for _, resource := range account.Resources {
+		if resource.Load == nil || resource.Load.Of == 0 {
+			continue
+		}
+		if ok {
+			row.others++
+		}
+		if !ok || resource.Load.Left > row.load.Left {
+			row.resource, row.load, ok = resourceLabel(resource.Resource), *resource.Load, true
+		}
+	}
+	return row, ok
+}
+
+func (a accountLoad) text() string {
+	text := a.resource + ": " + percent(a.load) + " of " + loadStage(a.load.Stage, false) + timeLeft(a.load.Left)
+	if a.others > 0 {
+		text += " · " + strconv.Itoa(a.others) + " more loading"
+	}
+	return text
+}
+
+// loadStage names a stage of the initial load, at the start of a line or inside it.
+func loadStage(stage admin.LoadStage, start bool) string {
+	name := "details"
+	if stage == admin.LoadList {
+		name = "list"
+	}
+	if start {
+		return strings.ToUpper(name[:1]) + name[1:]
+	}
+	return name
+}
+
+// loadText is the stage of a load with its numbers.
+func loadText(load admin.Load) string {
+	if load.Of == 0 {
+		return loadStage(load.Stage, true) + ": starting"
+	}
+	return loadStage(load.Stage, true) + ": " + grouped(load.Done) + " of " + grouped(load.Of) + " (" + percent(load) + ")"
+}
+
+func percent(load admin.Load) string { return strconv.FormatInt(load.Done*100/load.Of, 10) + "%" }
+
+// timeLeft is empty without an estimate: the page never guesses one.
+func timeLeft(left time.Duration) string {
+	if left <= 0 {
+		return ""
+	}
+	if left < time.Minute {
+		return " · under 1 min left"
+	}
+	return " · about " + span(left) + " left"
+}
+
+// recordsText counts the records of a resource, with the number that Olist
+// reports when that says something more: during the detail stage, or when it
+// differs from the replica. The list stage already shows it as its size. It is
+// empty for a resource that has no data yet.
+func recordsText(resource admin.ResourceSync) string {
+	settled := resource.State == admin.SyncCurrent || resource.State == admin.SyncBehind
+	if resource.Records == 0 && !settled {
+		return ""
+	}
+	text := grouped(resource.Records) + " records"
+	if resource.Records == 1 {
+		text = "1 record"
+	}
+	listing := resource.Load != nil && resource.Load.Stage == admin.LoadList
+	loading := resource.Load != nil && !listing
+	if total := resource.OlistTotal; total != nil && !listing && (loading || *total != resource.Records) {
+		text += " · Olist reports " + grouped(*total)
+	}
+	return text
+}
+
+// grouped writes a count with a comma between groups of three digits.
+func grouped(n int64) string {
+	text := strconv.FormatInt(n, 10)
+	for at := len(text) - 3; at > 0 && text[at-1] != '-'; at -= 3 {
+		text = text[:at] + "," + text[at:]
+	}
+	return text
 }
 
 // syncHealth is the label and the tone of the badge of an account that can

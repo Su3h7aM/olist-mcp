@@ -21,7 +21,7 @@ type detailSource struct {
 	rolling                                          bool
 }
 
-func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state checkpoint, now time.Time, source detailSource) error {
+func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoint, now time.Time, source detailSource) error {
 	var id int64
 	var listRevision *int64
 	table := s.resource.Table()

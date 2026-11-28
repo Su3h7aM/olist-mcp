@@ -2,13 +2,16 @@ package admin
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
+	replicasync "github.com/Su3h7aM/olist-mcp/internal/sync"
 )
 
 type syncStore struct {
@@ -16,6 +19,13 @@ type syncStore struct {
 	coverage []storage.Coverage
 	paused   []string
 	err      error
+
+	checkpoints []storage.SyncCheckpoint
+	counts      []storage.ReplicaCount
+	// loaded is what each load saved recently; since records the start of each
+	// window that was asked for.
+	loaded int64
+	since  *[]time.Time
 }
 
 func (s syncStore) AccountSummaries(context.Context) ([]storage.AccountSummary, error) {
@@ -27,6 +37,21 @@ func (s syncStore) ReplicaCoverage(context.Context) ([]storage.Coverage, error) 
 }
 
 func (s syncStore) PausedAccounts(context.Context) ([]string, error) { return s.paused, s.err }
+
+func (s syncStore) SyncCheckpoints(context.Context) ([]storage.SyncCheckpoint, error) {
+	return s.checkpoints, nil
+}
+
+func (s syncStore) ReplicaCounts(context.Context) ([]storage.ReplicaCount, error) {
+	return s.counts, nil
+}
+
+func (s syncStore) ReplicaLoadedSince(_ context.Context, _ string, _ replica.Resource, _ bool, since time.Time) (int64, error) {
+	if s.since != nil {
+		*s.since = append(*s.since, since)
+	}
+	return s.loaded, nil
+}
 
 func TestSyncStatusStates(t *testing.T) {
 	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
@@ -110,5 +135,89 @@ func TestSyncNeedsAttention(t *testing.T) {
 		if got := account.NeedsAttention(); got != test.want {
 			t.Errorf("%s: needs attention = %v", name, got)
 		}
+	}
+}
+
+func TestSyncStatusLoadProgress(t *testing.T) {
+	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	listing := replicasync.Checkpoint{Stage: replicasync.StageList, Sweep: 1, Offset: 200, Total: 500, Started: now.Add(-time.Hour)}
+	details := replicasync.Checkpoint{Stage: replicasync.StageDetail, Sweep: 1, Offset: 500, Total: 500, Started: now.Add(-time.Hour)}
+	young := details
+	young.Started = now.Add(-30 * time.Second)
+	recent := listing
+	recent.Started = now.Add(-2 * time.Minute)
+	total := int64(500)
+	counted := storage.ReplicaCount{Records: 520, Listed: 500, Pending: 300}
+
+	for name, test := range map[string]struct {
+		checkpoint replicasync.Checkpoint
+		loaded     int64
+		status     accounts.Status
+		paused     bool
+		done       bool
+		load       *Load
+		window     time.Duration
+	}{
+		// 300 left at 100 in 10 minutes.
+		"listing": {checkpoint: listing, loaded: 100, load: &Load{Stage: LoadList, Done: 200, Of: 500, Left: 30 * time.Minute}, window: rateWindow},
+		"details": {checkpoint: details, loaded: 50, load: &Load{Stage: LoadDetails, Done: 200, Of: 500, Left: time.Hour}, window: rateWindow},
+		// A young cycle is measured from its start: 300 left at 100 in 2 minutes.
+		"young cycle":     {checkpoint: recent, loaded: 100, load: &Load{Stage: LoadList, Done: 200, Of: 500, Left: 6 * time.Minute}, window: 2 * time.Minute},
+		"too short":       {checkpoint: young, loaded: 100, load: &Load{Stage: LoadDetails, Done: 200, Of: 500}},
+		"stalled":         {checkpoint: details, load: &Load{Stage: LoadDetails, Done: 200, Of: 500}, window: rateWindow},
+		"paused":          {checkpoint: details, loaded: 50, paused: true, load: &Load{Stage: LoadDetails, Done: 200, Of: 500}},
+		"disabled":        {checkpoint: details, loaded: 50, status: accounts.StatusDisabled, load: &Load{Stage: LoadDetails, Done: 200, Of: 500}},
+		"before one page": {checkpoint: replicasync.Checkpoint{Stage: replicasync.StageList, Sweep: 1, Started: now.Add(-time.Hour)}, loaded: 50, load: &Load{Stage: LoadList}},
+		"between stages":  {checkpoint: replicasync.Checkpoint{Sweep: 1}, loaded: 50},
+		"load done":       {checkpoint: details, loaded: 50, done: true},
+	} {
+		saved, err := json.Marshal(test.checkpoint)
+		if err != nil {
+			t.Fatal(err)
+		}
+		status := test.status
+		if status == "" {
+			status = accounts.StatusActive
+		}
+		var since []time.Time
+		row := storage.Coverage{AccountID: "one", Resource: replica.Orders.Name, InitialLoadDone: test.done}
+		count := counted
+		count.AccountID, count.Resource = "one", replica.Orders.Name
+		store := syncStore{
+			accounts:    []storage.AccountSummary{{ID: "one", Status: status}},
+			coverage:    []storage.Coverage{row},
+			checkpoints: []storage.SyncCheckpoint{{AccountID: "one", Kind: replicasync.OrdersJob, Checkpoint: saved}},
+			counts:      []storage.ReplicaCount{count},
+			loaded:      test.loaded, since: &since,
+		}
+		if test.paused {
+			store.paused = []string{"one"}
+		}
+		list, err := NewSync(store).Status(t.Context(), now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := list[0].Resources[0]
+		if !reflect.DeepEqual(got.Load, test.load) || got.Records != 520 {
+			t.Errorf("%s: load %+v, records %d", name, got.Load, got.Records)
+		}
+		if known := test.checkpoint.Offset > 0 || test.checkpoint.Stage == replicasync.StageDetail; known != (got.OlistTotal != nil) || known && *got.OlistTotal != total {
+			t.Errorf("%s: Olist total %v", name, got.OlistTotal)
+		}
+		if test.window == 0 && len(since) != 0 || test.window != 0 && (len(since) != 1 || !since[0].Equal(now.Add(-test.window))) {
+			t.Errorf("%s: windows asked since %v", name, since)
+		}
+	}
+}
+
+func TestSyncStatusIgnoresACheckpointItCannotRead(t *testing.T) {
+	store := syncStore{
+		accounts:    []storage.AccountSummary{{ID: "one", Status: accounts.StatusActive}},
+		coverage:    []storage.Coverage{{AccountID: "one", Resource: replica.Orders.Name}},
+		checkpoints: []storage.SyncCheckpoint{{AccountID: "one", Kind: replicasync.OrdersJob, Checkpoint: []byte(`[1]`)}},
+	}
+	list, err := NewSync(store).Status(t.Context(), time.Now())
+	if err != nil || list[0].Resources[0].Load != nil || list[0].Resources[0].OlistTotal != nil {
+		t.Fatalf("status %+v, %v", list, err)
 	}
 }

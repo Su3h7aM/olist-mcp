@@ -43,7 +43,7 @@ func newReferences(pool *pgxpool.Pool, fetch Fetch, resource replica.Resource, l
 }
 
 func (s *References) Run(ctx context.Context, work *jobs.Work) error {
-	return s.run(ctx, work, func(ctx context.Context, work *jobs.Work, state checkpoint, now time.Time) error {
+	return s.run(ctx, work, func(ctx context.Context, work *jobs.Work, state Checkpoint, now time.Time) error {
 		return s.loadDetail(ctx, work, state, now, s.source)
 	})
 }

@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
+	replicasync "github.com/Su3h7aM/olist-mcp/internal/sync"
 )
 
 // syncStore is a fake of the queries of the sync page.
@@ -21,6 +23,11 @@ type syncStore struct {
 	coverage []storage.Coverage
 	paused   []string
 	err      error
+
+	checkpoints []storage.SyncCheckpoint
+	counts      []storage.ReplicaCount
+	// loaded is what each load saved recently.
+	loaded int64
 }
 
 func (s *syncStore) AccountSummaries(context.Context) ([]storage.AccountSummary, error) {
@@ -32,6 +39,18 @@ func (s *syncStore) ReplicaCoverage(context.Context) ([]storage.Coverage, error)
 }
 
 func (s *syncStore) PausedAccounts(context.Context) ([]string, error) { return s.paused, nil }
+
+func (s *syncStore) SyncCheckpoints(context.Context) ([]storage.SyncCheckpoint, error) {
+	return s.checkpoints, nil
+}
+
+func (s *syncStore) ReplicaCounts(context.Context) ([]storage.ReplicaCount, error) {
+	return s.counts, nil
+}
+
+func (s *syncStore) ReplicaLoadedSince(context.Context, string, replica.Resource, bool, time.Time) (int64, error) {
+	return s.loaded, nil
+}
 
 // add registers an account with the same coverage for every resource; a nil row
 // means that no sync ran.
@@ -241,4 +260,56 @@ func TestSyncPageAccess(t *testing.T) {
 	store.err = errors.New("database down")
 	body := f.get("/sync", http.StatusInternalServerError)
 	mustNotContain(t, "unavailable", body, "database down")
+}
+
+func TestSyncPageShowsLoadProgress(t *testing.T) {
+	f, store := newSyncFixture(t)
+	account := summary("north", "North Store", accounts.StatusActive)
+	store.add(account, &storage.Coverage{})
+	job := func(resource replica.Resource, checkpoint replicasync.Checkpoint) {
+		saved, err := json.Marshal(checkpoint)
+		if err != nil {
+			t.Fatal(err)
+		}
+		store.checkpoints = append(store.checkpoints, storage.SyncCheckpoint{AccountID: account.ID, Kind: replicasync.JobKind(resource), Checkpoint: saved})
+	}
+	hour := time.Now().Add(-time.Hour)
+	job(replica.Orders, replicasync.Checkpoint{Stage: replicasync.StageList, Sweep: 1, Offset: 1200, Total: 3400, Started: hour})
+	job(replica.Receivables, replicasync.Checkpoint{Stage: replicasync.StageDetail, Sweep: 1, Offset: 860, Total: 860, Started: hour})
+	job(replica.Contacts, replicasync.Checkpoint{Stage: replicasync.StageList, Sweep: 1, Started: hour})
+	store.counts = []storage.ReplicaCount{
+		{AccountID: account.ID, Resource: replica.Orders.Name, Records: 1200, Listed: 1200, Pending: 1200},
+		{AccountID: account.ID, Resource: replica.Receivables.Name, Records: 860, Listed: 860, Pending: 320},
+		{AccountID: account.ID, Resource: replica.Contacts.Name, Records: 1},
+	}
+	// 100 records in 10 minutes: 2,200 left in the order list, 320 receivables.
+	store.loaded = 100
+
+	row := listRow(t, f.get("/sync", http.StatusOK), "north")
+	mustContain(t, "row", row, ">Loading<", "Orders: 35% of list · about 3 h left · 1 more loading", `max="3400"`, `value="1200"`, `aria-label="Orders initial load"`)
+	if got := strings.Count(row, "<progress"); got != 1 {
+		t.Errorf("%d bars in the row", got)
+	}
+	detail := f.detail("north")
+	mustContain(t, "detail", detail,
+		"List: 1,200 of 3,400 (35%) · about 3 h left", "1,200 records<",
+		"Details: 540 of 860 (62%) · about 32 min left", `max="860"`, `value="540"`,
+		"List: starting", "1 record<", "860 records · Olist reports 860")
+	// Products and payables have no coverage of their own here: no number, no bar.
+	if got := strings.Count(detail, "<progress"); got != 2 {
+		t.Errorf("%d bars in the detail", got)
+	}
+	mustNotContain(t, "no raw checkpoint", detail, "Sweep", "LastFull", "Watermark")
+
+	// Without a recent load there is no estimate.
+	store.loaded = 0
+	mustNotContain(t, "stalled", f.detail("north"), " left")
+}
+
+func TestGroupedCounts(t *testing.T) {
+	for n, want := range map[int64]string{0: "0", 999: "999", 1000: "1,000", 12480: "12,480", 1234567: "1,234,567", -1000: "-1,000"} {
+		if got := grouped(n); got != want {
+			t.Errorf("grouped(%d) = %q, want %q", n, got, want)
+		}
+	}
 }
