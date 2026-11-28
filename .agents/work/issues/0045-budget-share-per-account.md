@@ -1,7 +1,7 @@
 # 0045: Budget share per account and sync without a fixed cap
 
-- status: ready
-- agent: -
+- status: in-progress
+- agent: agent-1
 - branch: issue/0045-budget-share
 - depends-on: 0042
 - touches: internal/ratelimit, internal/storage (migration 017), internal/admin, internal/gateway (wiring), internal/web (account settings and Usage page only), tests/integration
@@ -25,6 +25,10 @@ Give the operator a setting per account for the share of the Olist limit that th
 agent-4 works on `internal/web` in 0044 (tabs, Sync page, log filters). Your web change is limited to the account detail and the Usage page; keep it small and additive, and rebase onto `dev` when 0044 merges.
 
 ## Log
+
+- P0045-1 asks how to reserve client capacity when the burst or concurrency setting is one.
+- The coordinator accepted P0045-1. Burst and concurrency must each be 2 to 4. Sync reserves one slot and one read token. Before Olist reports a valid limit, apply the share to the environment ceiling. After that, use the lowest of the ceiling, the share of the reported limit, and the limit less the header reserve. Keep the one-request floor.
+- Migration 017 adds both shares. The audited update returns the account ID after commit. PostgreSQL tests passed for defaults, constraints, audit rollback, and isolation. The `internal/accounts` change defines the shared account setting and its validation.
 
 ## Follow-ups
 

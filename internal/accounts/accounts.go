@@ -51,6 +51,15 @@ type Account struct {
 	Status Status
 }
 
+type BudgetShare struct {
+	ReadPercent  int
+	WritePercent int
+}
+
+const DefaultBudgetPercent = 50
+
+func ValidBudgetPercent(percent int) bool { return percent >= 1 && percent <= 100 }
+
 // Failure is the reason category of the last failed authorization of an
 // account. It names what the operator can do next, never provider details.
 type Failure string

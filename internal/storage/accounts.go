@@ -27,6 +27,7 @@ const enableAccount = `UPDATE accounts a SET status=CASE
 
 type AccountSummary struct {
 	accounts.Account
+	BudgetShare   accounts.BudgetShare
 	AccessExpiry  *time.Time
 	RefreshExpiry *time.Time
 	// ClientID is the OAuth client ID; it is not a secret.
@@ -46,7 +47,8 @@ type AccountSummary struct {
 
 func (s *Store) AccountSummaries(ctx context.Context) ([]AccountSummary, error) {
 	rows, err := s.pool.Query(ctx, `SELECT a.id::text,a.slug,a.name,a.status,t.access_expires_at,t.refresh_expires_at,
- t.account_id IS NOT NULL,a.identity_key_id IS NOT NULL OR t.account_id IS NOT NULL,coalesce(a.authorization_failure,''),a.authorization_failed_at,coalesce(c.client_id,''),a.credentials_unverified
+ t.account_id IS NOT NULL,a.identity_key_id IS NOT NULL OR t.account_id IS NOT NULL,coalesce(a.authorization_failure,''),a.authorization_failed_at,coalesce(c.client_id,''),a.credentials_unverified,
+ a.budget_read_percent,a.budget_write_percent
  FROM accounts a LEFT JOIN oauth_tokens t ON t.account_id=a.id LEFT JOIN client_credentials c ON c.account_id=a.id ORDER BY a.slug`)
 	if err != nil {
 		return nil, err
@@ -54,17 +56,25 @@ func (s *Store) AccountSummaries(ctx context.Context) ([]AccountSummary, error) 
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (AccountSummary, error) {
 		var summary AccountSummary
 		err := row.Scan(&summary.ID, &summary.Slug, &summary.Name, &summary.Status, &summary.AccessExpiry, &summary.RefreshExpiry,
-			&summary.HasTokens, &summary.Authorized, &summary.Failure, &summary.FailedAt, &summary.ClientID, &summary.CredentialsUnverified)
+			&summary.HasTokens, &summary.Authorized, &summary.Failure, &summary.FailedAt, &summary.ClientID, &summary.CredentialsUnverified,
+			&summary.BudgetShare.ReadPercent, &summary.BudgetShare.WritePercent)
 		return summary, err
 	})
 }
 
 func (s *Store) RenameAccount(ctx context.Context, slug, name string, event AuditEvent) error {
-	return s.updateAccount(ctx, event, `UPDATE accounts SET name=$2,updated_at=now() WHERE slug=$1 RETURNING id::text`, slug, name)
+	_, err := s.updateAccount(ctx, event, `UPDATE accounts SET name=$2,updated_at=now() WHERE slug=$1 RETURNING id::text`, slug, name)
+	return err
+}
+
+func (s *Store) UpdateBudgetShare(ctx context.Context, slug string, share accounts.BudgetShare, event AuditEvent) (string, error) {
+	return s.updateAccount(ctx, event, `UPDATE accounts SET budget_read_percent=$2,budget_write_percent=$3,updated_at=now()
+ WHERE slug=$1 RETURNING id::text`, slug, share.ReadPercent, share.WritePercent)
 }
 
 func (s *Store) DisableAccount(ctx context.Context, slug string, event AuditEvent) error {
-	return s.updateAccount(ctx, event, disableAccount, slug)
+	_, err := s.updateAccount(ctx, event, disableAccount, slug)
+	return err
 }
 
 // EnableAccount takes a disabled account back into use. The account is active
@@ -72,7 +82,8 @@ func (s *Store) DisableAccount(ctx context.Context, slug string, event AuditEven
 // a new authorization. The error is ErrNotFound when no disabled account has
 // the slug.
 func (s *Store) EnableAccount(ctx context.Context, slug string, event AuditEvent) error {
-	return s.updateAccount(ctx, event, enableAccount, slug)
+	_, err := s.updateAccount(ctx, event, enableAccount, slug)
+	return err
 }
 
 // UpdateClientCredentials replaces the client ID and, when secret is not
@@ -150,10 +161,19 @@ func (s *Store) RecordAuthorizationFailure(ctx context.Context, accountID string
 	})
 }
 
-func (s *Store) updateAccount(ctx context.Context, event AuditEvent, query string, args ...any) error {
-	return s.audited(ctx, event, func(tx pgx.Tx, audit *AuditEvent) error {
-		return noRows(tx.QueryRow(ctx, query, args...).Scan(&audit.Target))
+func (s *Store) updateAccount(ctx context.Context, event AuditEvent, query string, args ...any) (string, error) {
+	var accountID string
+	err := s.audited(ctx, event, func(tx pgx.Tx, audit *AuditEvent) error {
+		if err := noRows(tx.QueryRow(ctx, query, args...).Scan(&accountID)); err != nil {
+			return err
+		}
+		audit.Target = accountID
+		return nil
 	})
+	if err != nil {
+		return "", err
+	}
+	return accountID, nil
 }
 
 // AccountBySlug returns the account with the slug, in any status. It reads the

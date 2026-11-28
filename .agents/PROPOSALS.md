@@ -238,3 +238,16 @@ Source references from the spike include `mcp-go go-sdk/mcp/streamable.go:288`, 
 **Recommendation.** (2) before the first release, while no client depends on the names; else (1).
 
 **Answer.** Accepted: option 2. Rename the three tools to `search_contacts`, `count_contacts` and `get_contact`, with words from `replica.Resource.Label`, before the first release. No client depends on the names yet. Issue 0046 does it.
+
+### P0045-1: Reserve client capacity when sync runs
+
+- Date: 2026-11-28
+- Issue: 0045
+- Author: agent-1
+- Status: open
+
+**Context.** D0057 limits the delay that sync can cause to one second. The current settings accept a burst of one and a concurrency of one. With one minute token, sync can use the only token for several seconds. With one slot, a sync request can hold it until the upstream timeout.
+
+**Options.** Require at least two burst tokens and two slots when sync is active. Keep single-slot mode for client requests and disable sync in that mode. Or keep single-slot mode with a one-second timeout on sync requests and increase the shared read bucket by one token, which also changes the client burst.
+
+**Recommendation.** Keep the configured limits. Require two burst tokens and two slots for background sync, with one of each reserved for clients. Show a clear configuration error when sync is active with either value set to one. Use the configured minute ceilings as the rates until Olist reports a limit. After that, take the minimum of the ceiling, the selected share of the reported limit, and the limit less the header reserve, with the current one-request probe floor.

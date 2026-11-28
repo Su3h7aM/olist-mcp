@@ -62,6 +62,35 @@ func TestAccountCredentialsFailureAndDeletePostgres(t *testing.T) {
 	}
 
 	a := add("creds_")
+	other := add("budget_")
+	defaultShare := accounts.BudgetShare{ReadPercent: accounts.DefaultBudgetPercent, WritePercent: accounts.DefaultBudgetPercent}
+	if got, _ := summary(a.Slug); got.BudgetShare != defaultShare {
+		t.Fatalf("default budget share = %+v", got.BudgetShare)
+	}
+	share := accounts.BudgetShare{ReadPercent: 80, WritePercent: 25}
+	budgetEvent := AuditEvent{Action: "account.budget"}
+	if id, err := s.UpdateBudgetShare(ctx, a.Slug, share, budgetEvent); err != nil || id != a.ID {
+		t.Fatalf("budget update = %q, %v", id, err)
+	}
+	badAudit := AuditEvent{Action: budgetEvent.Action, ActorID: "invalid-uuid"}
+	if id, err := s.UpdateBudgetShare(ctx, a.Slug, defaultShare, badAudit); err == nil || id != "" {
+		t.Fatalf("budget update with failed audit = %q, %v", id, err)
+	}
+	for _, invalid := range []accounts.BudgetShare{{ReadPercent: 0, WritePercent: 25}, {ReadPercent: 80, WritePercent: 101}} {
+		if _, err := s.UpdateBudgetShare(ctx, a.Slug, invalid, budgetEvent); err == nil {
+			t.Fatalf("invalid budget share saved: %+v", invalid)
+		}
+	}
+	if got, _ := summary(a.Slug); got.BudgetShare != share {
+		t.Fatalf("updated budget share = %+v", got.BudgetShare)
+	}
+	if got, _ := summary(other.Slug); got.BudgetShare != defaultShare {
+		t.Fatalf("other account budget share = %+v", got.BudgetShare)
+	}
+	var budgetAudits int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM admin_audit WHERE target=$1 AND action=$2", a.ID, budgetEvent.Action).Scan(&budgetAudits); err != nil || budgetAudits != 1 {
+		t.Fatalf("budget audit rows = %d, %v", budgetAudits, err)
+	}
 	if err := s.RecordAuthorizationFailure(ctx, a.ID, accounts.FailureClient, AuditEvent{Action: "account.authorize_failed"}); err != nil {
 		t.Fatal(err)
 	}

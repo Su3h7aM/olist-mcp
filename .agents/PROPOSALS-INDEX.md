@@ -11,6 +11,7 @@ Rules:
 
 ## Open
 
+- [P0045-1](PROPOSALS.md#p0045-1-reserve-client-capacity-when-sync-runs) Reserve client capacity when sync runs. Issue 0045. open.
 
 
 ## Accepted
