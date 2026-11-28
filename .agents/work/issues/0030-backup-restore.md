@@ -1,7 +1,7 @@
 # 0030: Backup and restore of the PostgreSQL data
 
-- status: open
-- agent: -
+- status: in-progress
+- agent: agent-1
 - branch: issue/0030-backup
 - depends-on: 0024
 - touches: scripts/, compose files, docs/runbooks
@@ -19,6 +19,8 @@ The replica is our backup of the ERP data only if it can be restored. Phase G of
 Retention, RPO/RTO and storage target need the developer (PLAN.md section 7).
 
 ## Log
+
+- 2026-11-27: Compared pgBackRest, WAL-G, Barman and native PostgreSQL archiving. Submitted [P0030-1](../../PROPOSALS.md#p0030-1-use-pgbackrest-for-postgresql-recovery). See the [research notes](../research/0030/backup-options.md). Implementation and the restore drill depend on the tool and operating decisions.
 
 ## Follow-ups
 
