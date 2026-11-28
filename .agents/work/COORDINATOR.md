@@ -9,6 +9,7 @@ Notes for the coordinator (the main agent).
 - Never leave `dev` dirty, but do not make a commit for each coordination edit. Issue notes, decisions and doc updates go into the feature commit they belong to: write them on the issue line before the merge, or squash them into the merged feature commit on `dev` (`jj squash --into`). A separate `docs` commit is only for work that is documentation and nothing else. Check `jj log -r 'main..dev'` after each merge: code commits must clearly outnumber `docs` and `chore` commits.
 
 ## Assigning an issue
+0. Every sub-agent works in its own Jujutsu workspace, `.workspaces/agent-N` (`jj workspace add .workspaces/agent-N --name agent-N -r dev`), created by the coordinator. Never start a sub-agent in a host-made checkout (for example a T3 worktree) or in the default workspace. Two agents never share a workspace (developer rule, 2026-11-28).
 1. Every issue gets a `docs:` line (pages it may affect, or `-`). Pages that the coordinator owns (see below) are updated by the coordinator, not by the agent.
 2. Write the issue file under the merge lock. Commit it together with other pending coordination edits, and squash that commit into the issue's feature commit when the issue merges.
 3. Switch the agent's permanent workspace to the new line. Check that the workspace is clean first, and that the old line is merged. Do this **in its own tool call** and wait for it to finish.
