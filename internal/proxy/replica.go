@@ -10,6 +10,7 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/policy"
 	"github.com/Su3h7aM/olist-mcp/internal/ratelimit"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
+	"github.com/Su3h7aM/olist-mcp/internal/writes"
 )
 
 // ReplicaReader answers a fully authorized request when the replica has data.
@@ -19,8 +20,8 @@ type ReplicaReader interface {
 
 // ReplicaRecorder records an upstream response before the mirror tags it.
 type ReplicaRecorder interface {
+	writes.OrderRecorder
 	Reserve(context.Context) (int64, error)
-	Record(ctx context.Context, accountID, operation string, id, revision int64, params url.Values, body []byte) error
 }
 
 func (h *Handler) readAccount(ctx context.Context, cred *policy.Credential, accountID string, target target, params url.Values, report *Report) (*olist.Response, *failure) {
@@ -57,7 +58,7 @@ func replicaID(operation, path string) (int64, bool) {
 	case replica.ListOrders, replica.ListReceivables:
 		return 0, true
 	case replica.GetOrder, replica.GetOrderMarkers, replica.GetReceivable, replica.GetReceivableMarkers:
-		_, id := writePathID(path)
+		_, id := olist.ResourceID(path)
 		return id, true
 	default:
 		return 0, false

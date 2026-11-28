@@ -1,12 +1,9 @@
 package proxy
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"net/http"
-	"slices"
-	"strings"
 
 	"github.com/Su3h7aM/olist-mcp/internal/jobs"
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
@@ -14,9 +11,6 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/ratelimit"
 	"github.com/Su3h7aM/olist-mcp/internal/retry"
 )
-
-// forwardedResponseHeaders are the only upstream headers that the caller gets.
-var forwardedResponseHeaders = append([]string{"Content-Type", "Retry-After"}, ratelimit.LimitHeaders()...)
 
 // FetchForSync applies the same token renewal and retry rules on the sync lane.
 func (h *Handler) FetchForSync(ctx context.Context, accountID string, request olist.Request) (*olist.Response, error) {
@@ -61,7 +55,7 @@ func (h *Handler) fetch(ctx context.Context, cred *policy.Credential, accountID 
 
 		f, transient := h.classify(ctx, res, limited, err)
 		if f == nil {
-			if echoes(res, token) {
+			if res.EchoesToken(token) {
 				return nil, errBadResponse.because(nil)
 			}
 			return res, nil
@@ -171,13 +165,4 @@ func tokenFailure(ctx context.Context, err error) *failure {
 		return errUnavailable.because(err)
 	}
 	return errTokenUnavailable.because(err)
-}
-
-// echoes reports whether a part of the response that the proxy forwards holds
-// the access token. Such a response must not leave the gateway.
-func echoes(res *olist.Response, token string) bool {
-	return bytes.Contains(res.Body, []byte(token)) ||
-		slices.ContainsFunc(forwardedResponseHeaders, func(name string) bool {
-			return strings.Contains(strings.Join(res.Header.Values(name), "\n"), token)
-		})
 }

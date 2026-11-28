@@ -83,7 +83,7 @@ type Handler struct {
 	credLimits      *ratelimit.CredentialLimiter
 	replicaReader   ReplicaReader
 	replicaRecorder ReplicaRecorder
-	writeLog        *writes.Log
+	writer          *writes.Service
 	retry           RetryPolicy
 	timeout         time.Duration
 	jitter          func(time.Duration) time.Duration
@@ -112,7 +112,7 @@ func New(o Options) (*Handler, error) {
 	if o.Report == nil {
 		o.Report = func(context.Context, Report) {}
 	}
-	return &Handler{
+	h := &Handler{
 		accounts:        o.Accounts,
 		tokens:          o.Tokens,
 		client:          o.Client,
@@ -120,13 +120,16 @@ func New(o Options) (*Handler, error) {
 		credLimits:      o.CredentialLimits,
 		replicaReader:   o.ReplicaReader,
 		replicaRecorder: o.ReplicaRecorder,
-		writeLog:        o.WriteLog,
 		retry:           o.Retry,
 		timeout:         o.Timeout,
 		jitter:          o.Jitter,
 		now:             o.Now,
 		report:          o.Report,
-	}, nil
+	}
+	if o.WriteLog != nil {
+		h.writer = writes.NewService(o.WriteLog, o.Tokens.Token, o.Client, o.Budgets, o.CredentialLimits, h.fetchForWrite, o.ReplicaRecorder)
+	}
+	return h, nil
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -163,7 +166,7 @@ func (h *Handler) serve(r *http.Request, report *Report) (*olist.Response, *fail
 	selections, err := policy.Authorize(cred, policy.Request{
 		OperationID: target.op.ID, Accounts: target.accounts, Parameters: target.parameters,
 	})
-	if isWrite && (h.writeLog == nil || !target.op.MirrorWrite()) && (err == nil || errors.Is(err, policy.DeniedOperation)) {
+	if isWrite && (h.writer == nil || !target.op.MirrorWrite()) && (err == nil || errors.Is(err, policy.DeniedOperation)) {
 		return nil, errMethodNotAllowed.because(nil)
 	}
 	if err != nil {
@@ -243,11 +246,7 @@ func forward(w http.ResponseWriter, res *olist.Response) {
 	header := w.Header()
 	// A nil value stops net/http from the guess of a type.
 	header["Content-Type"] = nil
-	for _, name := range forwardedResponseHeaders {
-		if values := res.Header.Values(name); len(values) > 0 {
-			header[http.CanonicalHeaderKey(name)] = values
-		}
-	}
+	res.CopyPublicHeaders(header)
 	header.Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(res.Status)
 	// A write error means that the caller is gone. There is no one to tell.

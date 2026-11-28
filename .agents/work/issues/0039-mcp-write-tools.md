@@ -1,7 +1,7 @@
 # 0039: MCP write tools for orders and orçamentos
 
-- status: open
-- agent: -
+- status: in-progress
+- agent: agent-3
 - branch: issue/0039-mcp-writes
 - depends-on: 0028, 0029
 - touches: internal/mcp, internal/writes, internal/proxy (write path only), tests/integration
@@ -20,6 +20,9 @@ D0047: agents read and also write (for example create an orçamento). The mirror
 - [ ] Gate green.
 
 ## Log
+
+- XERJ found the mirror orchestration in `internal/proxy/writes.go` and the durable claim in `internal/writes/log.go:46`. The extraction keeps the mirror fingerprint, rate limits, result recording and order read-back.
+- The PostgreSQL tests `TestMirrorWrite|TestWriteLog` passed after the extraction.
 
 ## Follow-ups
 
