@@ -11,6 +11,9 @@ Rules:
 
 ## Open
 
+- [P0026-1](PROPOSALS.md#p0026-1-verify-order-list-predicates-that-the-contract-does-not-specify) Verify unspecified order list predicates. Issue 0026. open.
+- [P0026-2](PROPOSALS.md#p0026-2-define-coverage-for-embedded-order-references) Define coverage for embedded order references. Issue 0026. open.
+
 
 ## Accepted
 

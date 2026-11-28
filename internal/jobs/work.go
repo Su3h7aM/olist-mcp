@@ -3,7 +3,9 @@ package jobs
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -29,11 +31,16 @@ type Work struct {
 type Progress struct {
 	Checkpoint json.RawMessage
 	Done       bool
+	// NextRun returns the job to the queue with the committed checkpoint.
+	NextRun time.Time
 }
 
 // Save commits data and progress together. The write callback can be nil. Use
 // it for short database operations and make external calls before Save.
 func (w *Work) Save(progress Progress, write func(context.Context, Tx) error) error {
+	if progress.Done && !progress.NextRun.IsZero() {
+		return errors.New("job cannot complete and reschedule together")
+	}
 	l := w.lease
 	if err := l.lock(w.ctx); err != nil {
 		return err
@@ -54,24 +61,30 @@ func (w *Work) Save(progress Progress, write func(context.Context, Tx) error) er
 			return err
 		}
 	}
-	if err := l.record(ctx, tx, progress.Checkpoint, progress.Done); err != nil {
+	if err := l.record(ctx, tx, progress); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit job checkpoint: %w", err)
 	}
-	l.done = progress.Done
+	l.done = progress.Done || !progress.NextRun.IsZero()
 	return nil
 }
 
-func (l *lease) record(ctx context.Context, db executor, checkpoint json.RawMessage, done bool) error {
+func (l *lease) record(ctx context.Context, db executor, progress Progress) error {
+	var next *time.Time
+	if !progress.NextRun.IsZero() {
+		next = &progress.NextRun
+	}
 	tag, err := db.Exec(ctx, `UPDATE jobs SET
-	    checkpoint=COALESCE($3::jsonb, checkpoint),
-	    state=CASE WHEN $4 THEN 'done' ELSE state END,
-	    lease_owner=CASE WHEN $4 THEN NULL ELSE lease_owner END,
-	    lease_expires_at=CASE WHEN $4 THEN NULL ELSE clock_timestamp() + ($5::bigint * interval '1 microsecond') END,
-	    last_error=CASE WHEN $4 THEN '' ELSE last_error END
-	WHERE id=$1 AND lease_owner=$2 AND lease_expires_at > clock_timestamp()`,
-		l.job.ID, l.owner, checkpoint, done, l.duration.Microseconds())
+    checkpoint=COALESCE($3::jsonb, checkpoint),
+    state=CASE WHEN $4 THEN 'done' WHEN $6::timestamptz IS NOT NULL THEN 'pending' ELSE state END,
+    next_run_at=COALESCE($6, next_run_at),
+    attempts=CASE WHEN $6 IS NOT NULL THEN 0 ELSE attempts END,
+    lease_owner=CASE WHEN $4 OR $6 IS NOT NULL THEN NULL ELSE lease_owner END,
+    lease_expires_at=CASE WHEN $4 OR $6 IS NOT NULL THEN NULL ELSE clock_timestamp() + ($5::bigint * interval '1 microsecond') END,
+    last_error=CASE WHEN $4 OR $6 IS NOT NULL THEN '' ELSE last_error END
+ WHERE id=$1 AND lease_owner=$2 AND lease_expires_at > clock_timestamp()`,
+		l.job.ID, l.owner, progress.Checkpoint, progress.Done, l.duration.Microseconds(), next)
 	return checkLease(tag, err)
 }

@@ -74,6 +74,13 @@ func (q *Queue) Enqueue(ctx context.Context, request Request) (int64, error) {
 	return id, err
 }
 
+// RestartFailed returns a dead job to the queue and preserves its checkpoint.
+func (q *Queue) RestartFailed(ctx context.Context, id int64, next time.Time) error {
+	_, err := q.pool.Exec(ctx, `UPDATE jobs SET state='pending',attempts=0,next_run_at=$2
+ WHERE id=$1 AND state='dead' AND next_run_at<=statement_timestamp()`, id, next)
+	return err
+}
+
 // SetPaused blocks new leases for an account until it is resumed. A worker
 // that already has a lease may finish or return ErrPauseAccount.
 func (q *Queue) SetPaused(ctx context.Context, accountID string, paused bool) error {
@@ -260,7 +267,7 @@ func (l *lease) finish(ctx context.Context, result error, config Config) error {
 		return nil
 	}
 	if result == nil {
-		if err := l.record(ctx, l.conn, nil, true); err != nil {
+		if err := l.record(ctx, l.conn, Progress{Done: true}); err != nil {
 			return err
 		}
 		l.done = true

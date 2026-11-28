@@ -25,6 +25,9 @@ Order items have no Olist ID: key from the order, replace with the order. Do not
 
 - The first change adds account-scoped order, item and reference tables in the storage migration directory. The order response contract is in `olist-api olist-api-v3/operations/get_pedidos.md:1` and `olist-api olist-api-v3/operations/get_pedidos-idPedido.md:1` (swagger SHA-256 `5a2bc5456c4f1965e34c7caf1e5eb16a5ffe7f232fc8a7d3c78f6abd9ebefc66`). The full schemas show that updates are a list filter and have no returned timestamp.
 
+- The sync uses the queue and rate lane contracts at `olistmcp-src internal/jobs/queue.go:45` and `olistmcp-src internal/ratelimit/budget.go:83` (`4c07ef1b`). It adds atomic rescheduling to the queue. It reads standalone dependencies before it commits an order detail and checks contact and product update filters for known references. The product filter is in `olist-api olist-api-v3/operations/get_produtos.md:67` (same swagger SHA-256 as above).
+- P0026-1 records the filter and sort rules that need verification. P0026-2 records the embedded reference limits and the payment mapping.
+
 ## Follow-ups
 
 ## Result

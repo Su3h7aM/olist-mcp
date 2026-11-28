@@ -67,3 +67,29 @@ Rules:
 
 **Answer.** Accepted (option B): the 0009 line adds an optional refresh hook in internal/oauth after 0007 merged.
 
+### P0026-1: Verify order list predicates that the contract does not specify
+
+- Date: 2026-11-28
+- Issue: 0026
+- Author: agent-2
+- Status: open
+
+**Context.** `orderBy` has no documented sort field or tie rule. Text matching, date boundaries and marker matching are unspecified. The list gives no timestamp for the `dataAtualizacao` filter. These rules affect fixed-filter grants.
+
+**Options.** Infer the rules from field names, or keep these filters on read-through until the upstream rules are known. A full unfiltered scan gives the upstream order directly.
+
+**Recommendation.** Page in observed upstream order. Apply exact numeric identifiers and enums in SQL. Keep the other filters on read-through until the rules are confirmed. Verify Olist's accepted date formats for overlapping incremental windows.
+
+### P0026-2: Define coverage for embedded order references
+
+- Date: 2026-11-28
+- Issue: 0026
+- Author: agent-2
+- Status: open
+
+**Context.** The detail has `pagamento.formaRecebimento` and a documented detail route for that resource. Seller, carrier, freight mode, operation nature, e-commerce, payment medium and income and expense category lack standalone detail routes for the identities shown in the order. The carrier schema does not establish a link to contacts.
+
+**Options.** Retain the embedded identities and fetch documented standalone details, or infer equivalents across resource schemas.
+
+**Recommendation.** Retain embedded identities in separate account-scoped tables. Fetch documented details and refresh referenced contacts and products with their update filters. Keep the other resource routes on the live lane until their identity and list mappings are confirmed. Claim initial coverage for orders.
+
