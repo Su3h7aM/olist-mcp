@@ -1,6 +1,6 @@
 # 0040: Contatos and produtos with full coverage
 
-- status: open
+- status: in-progress
 - agent: -
 - branch: issue/0040-contacts-products
 - depends-on: 0037
@@ -20,6 +20,10 @@ Contatos and produtos are in the replica today only as references of orders (fil
 - [ ] Gate green.
 
 ## Log
+
+- The contact and product jobs share the list, detail and two-scan reconciliation path. The order job still reads missing standalone details and keeps its existing checkpoint format compatible when an old job is in the reference stage. Resource jobs now own the incremental update lists.
+- XERJ and the pinned OpenAPI contract confirm the list and detail routes. `olist-api olist-api-v3/operations/get_contatos.md:1`, `get_contatos-idContato.md:1`, `get_produtos.md:1`, `get_produtos-idProduto.md:1`, and `get_produtos.md:67` (SHA-256 `5a2bc5456c4f1965e34c7caf1e5eb16a5ffe7f232fc8a7d3c78f6abd9ebefc66`). The peer hits did not define API behavior and were not used.
+- The worker registration in `internal/gateway/replica_sync.go` connects the new jobs to the normal Gateway schedule. Focused race tests and PostgreSQL tests for contact, product, order and receivable sync passed.
 
 ## Follow-ups
 

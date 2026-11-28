@@ -52,9 +52,12 @@ func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state checkpoin
 	if res.Status != http.StatusOK {
 		return fmt.Errorf("%s detail status %d", s.resource.Name, res.Status)
 	}
-	deps, err := source.load(ctx, work.AccountID, res.Body)
-	if err != nil {
-		return err
+	var deps []observation
+	if source.load != nil {
+		deps, err = source.load(ctx, work.AccountID, res.Body)
+		if err != nil {
+			return err
+		}
 	}
 	return save(work, state, now, func(ctx context.Context, tx jobs.Tx) error {
 		for _, dep := range deps {

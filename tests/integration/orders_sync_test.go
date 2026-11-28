@@ -48,23 +48,7 @@ func TestOrderSync(t *testing.T) {
 			return &olist.Response{Status: http.StatusOK, Body: []byte(`{"itens":[{"id":42,"numeroPedido":11,"situacao":3,"cliente":{"id":7,"nome":"Listed"}}],"paginacao":{"limit":100,"offset":0,"total":1}}`)}, nil
 		case "/pedidos/42":
 			return &olist.Response{Status: http.StatusOK, Body: []byte(`{"id":42,"numeroPedido":11,"cliente":{"id":7,"nome":"Embedded"},"itens":[{"produto":{"id":3,"sku":"sku"},"quantidade":2}]}`)}, nil
-		case "/contatos", "/produtos":
-			query, _ := url.ParseQuery(req.RawQuery)
-			name := "dataAtualizacao"
-			if req.Path == "/produtos" {
-				name = "dataAlteracao"
-			}
-			if query.Get(name) != window {
-				return nil, errors.New("wrong dependency window")
-			}
-			if req.Path == "/contatos" {
-				return &olist.Response{Status: http.StatusOK, Body: []byte(`{"itens":[{"id":7},{"id":99}],"paginacao":{"limit":100,"offset":0,"total":2}}`)}, nil
-			}
-			return &olist.Response{Status: http.StatusOK, Body: []byte(`{"itens":[],"paginacao":{"limit":100,"offset":0,"total":0}}`)}, nil
 		case "/contatos/7":
-			if window != "" {
-				return &olist.Response{Status: http.StatusOK, Body: []byte(`{"id":7,"nome":"Updated"}`)}, nil
-			}
 			return &olist.Response{Status: http.StatusOK, Body: []byte(`{"id":7,"nome":"Standalone"}`)}, nil
 		case "/produtos/3":
 			return &olist.Response{Status: http.StatusOK, Body: []byte(`{"id":3,"sku":"full-sku"}`)}, nil
@@ -115,12 +99,7 @@ func TestOrderSync(t *testing.T) {
 		t.Fatal(err)
 	}
 	wait(initial)
-	if err := pool.QueryRow(ctx, `SELECT nome FROM replica.contato WHERE olist_id=7 AND account_id=$1`, firstReplicaAccount).Scan(&name); err != nil || name != "Updated" {
-		t.Fatalf("incremental contact = %q: %v", name, err)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if len(calls) != 8 || calls[6] != "/contatos/7" || calls[0] != "/pedidos" || calls[1] != "/pedidos/42" || calls[4] != "/pedidos" {
+	if len(calls) != 5 || calls[0] != "/pedidos" || calls[1] != "/pedidos/42" || calls[4] != "/pedidos" {
 		t.Fatalf("sync calls %v", calls)
 	}
 	day, err := time.Parse(time.DateOnly, window)

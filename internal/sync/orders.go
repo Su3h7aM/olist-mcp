@@ -17,12 +17,12 @@ type Orders struct{ cycle }
 
 func NewOrders(pool *pgxpool.Pool, fetch Fetch) *Orders {
 	return &Orders{cycle: cycle{pool: pool, fetch: fetch, resource: replica.Orders, listOperation: replica.ListOrders,
-		updateParameter: func(t time.Time) string { return t.Format(time.DateOnly) },
-		decodePage:      replica.DecodeOrderPage, storePage: replica.StoreOrderPage}}
+		updateFilter: "dataAtualizacao", updateParameter: func(t time.Time) string { return t.Format(time.DateOnly) },
+		decodePage: replica.DecodeOrderPage, storePage: replica.StoreOrderPage}}
 }
 
 func (s *Orders) Run(ctx context.Context, work *jobs.Work) error {
-	return s.run(ctx, work, s.detail, s.refreshReferences)
+	return s.run(ctx, work, s.detail)
 }
 
 func (s *Orders) detail(ctx context.Context, work *jobs.Work, state checkpoint, now time.Time) error {
@@ -39,12 +39,6 @@ func (s *Orders) detail(ctx context.Context, work *jobs.Work, state checkpoint, 
 			return s.loadDependencies(ctx, account, deps)
 		},
 		store: replica.StoreOrderDetail,
-		done: func(ctx context.Context, work *jobs.Work, state checkpoint, now time.Time) error {
-			if state.Watermark.IsZero() {
-				return s.finish(ctx, work, state, now)
-			}
-			state.Stage, state.Offset = "reference", 0
-			return save(work, state, now, nil)
-		},
+		done:  s.finish,
 	})
 }

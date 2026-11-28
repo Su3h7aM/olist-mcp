@@ -4,93 +4,19 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"net/url"
-	"strconv"
-	"time"
-
-	"github.com/Su3h7aM/olist-mcp/internal/jobs"
 
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
 )
 
 var dependencyDetails = map[string]string{
-	"contato":           "ObterContatoAction",
-	"produto":           "ObterProdutoAction",
-	"deposito":          "ObterDepositoAction",
-	"forma_envio":       "ObterFormaEnvioAction",
-	"forma_recebimento": "ObterFormaRecebimentoAction",
-	"intermediador":     "ObterIntermediadorAction",
-	"lista_preco":       "ObterListaDePrecosAction",
-	"nota_fiscal":       "ObterNotaFiscalAction",
-}
-
-var referenceUpdates = []struct{ resource, operation, filter string }{
-	{"contato", "ListarContatosAction", "dataAtualizacao"},
-	{"produto", "ListarProdutosAction", "dataAlteracao"},
-}
-
-func (s *Orders) refreshReferences(ctx context.Context, work *jobs.Work, state checkpoint, now time.Time) error {
-	if state.Reference >= len(referenceUpdates) {
-		return s.finish(ctx, work, state, now)
-	}
-	source := referenceUpdates[state.Reference]
-	if len(state.ReferenceIDs) > 0 {
-		id := state.ReferenceIDs[0]
-		state.ReferenceIDs = state.ReferenceIDs[1:]
-		dep := replica.Dependency{Resource: source.resource, ID: id}
-		record, err := s.reference(ctx, work.AccountID, dep, dependencyDetails[dep.Resource])
-		if err != nil {
-			return err
-		}
-		return save(work, state, now, func(ctx context.Context, tx jobs.Tx) error {
-			if record == nil {
-				return nil
-			}
-			_, err := replica.StoreReference(ctx, tx, work.AccountID, record.resource, record.revision, record.body, true)
-			return err
-		})
-	}
-	if state.ReferenceEnd {
-		state.Reference++
-		state.Offset, state.ReferenceEnd = 0, false
-		return save(work, state, now, nil)
-	}
-	params := url.Values{"limit": {strconv.Itoa(PageSize)}, "offset": {strconv.FormatInt(state.Offset, 10)}, source.filter: {state.Watermark.Add(-updateOverlap).Format(time.DateOnly)}}
-	res, err := s.read(ctx, work.AccountID, source.operation, 0, params)
-	if err != nil {
-		return err
-	}
-	if res.Status == http.StatusForbidden || res.Status == http.StatusNotFound {
-		state.ReferenceEnd = true
-		return save(work, state, now, nil)
-	}
-	if res.Status != http.StatusOK {
-		return fmt.Errorf("%s list status %d", source.resource, res.Status)
-	}
-	page, err := replica.DecodeListPage(res.Body, PageSize, state.Offset)
-	if err != nil {
-		return err
-	}
-	if state.Offset != 0 && state.Total != page.Page.Total {
-		return replica.ErrOrderSweepChanged
-	}
-	for _, body := range page.Items {
-		dep := replica.Dependency{Resource: source.resource, ID: replica.ReferenceID(body)}
-		if dep.ID <= 0 {
-			return fmt.Errorf("invalid %s identity", source.resource)
-		}
-		known, err := replica.ReferenceExists(ctx, s.pool, work.AccountID, dep)
-		if err != nil {
-			return err
-		}
-		if known {
-			state.ReferenceIDs = append(state.ReferenceIDs, dep.ID)
-		}
-	}
-	state.Offset += int64(len(page.Items))
-	state.Total = page.Page.Total
-	state.ReferenceEnd = state.Offset >= state.Total
-	return save(work, state, now, nil)
+	replica.Contacts.Name: replica.GetContact,
+	replica.Products.Name: replica.GetProduct,
+	"deposito":            "ObterDepositoAction",
+	"forma_envio":         "ObterFormaEnvioAction",
+	"forma_recebimento":   "ObterFormaRecebimentoAction",
+	"intermediador":       "ObterIntermediadorAction",
+	"lista_preco":         "ObterListaDePrecosAction",
+	"nota_fiscal":         "ObterNotaFiscalAction",
 }
 
 type observation struct {

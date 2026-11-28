@@ -16,12 +16,12 @@ type Receivables struct{ cycle }
 
 func NewReceivables(pool *pgxpool.Pool, fetch Fetch) *Receivables {
 	return &Receivables{cycle: cycle{pool: pool, fetch: fetch, resource: replica.Receivables,
-		listOperation: replica.ListReceivables, updateParameter: replica.FormatReceivableUpdate,
+		listOperation: replica.ListReceivables, updateFilter: "dataAtualizacao", updateParameter: replica.FormatReceivableUpdate,
 		decodePage: replica.DecodeReceivablePage, storePage: replica.StoreReceivablePage}}
 }
 
 func (s *Receivables) Run(ctx context.Context, work *jobs.Work) error {
-	return s.run(ctx, work, s.detail, nil)
+	return s.run(ctx, work, s.detail)
 }
 
 func (s *Receivables) detail(ctx context.Context, work *jobs.Work, state checkpoint, now time.Time) error {

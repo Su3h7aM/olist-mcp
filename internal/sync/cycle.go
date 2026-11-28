@@ -35,6 +35,7 @@ type cycle struct {
 	fetch           Fetch
 	resource        replica.Resource
 	listOperation   string
+	updateFilter    string
 	updateParameter func(time.Time) string
 	decodePage      func([]byte, int64, int64) (replica.ListPage, error)
 	storePage       func(context.Context, replica.Tx, string, replica.ListPage, int64, int64, bool) error
@@ -45,14 +46,11 @@ type runStage func(context.Context, *jobs.Work, checkpoint, time.Time) error
 type checkpoint struct {
 	Stage                        string
 	Offset, Total, Sweep         int64
-	Reference                    int
-	ReferenceIDs                 []int64
-	ReferenceEnd                 bool
 	Started, Watermark, LastFull time.Time
 }
 
 // run commits one page or detail per lease so another account can make progress.
-func (s *cycle) run(ctx context.Context, work *jobs.Work, detail, references runStage) error {
+func (s *cycle) run(ctx context.Context, work *jobs.Work, detail runStage) error {
 	var state checkpoint
 	if work.Checkpoint != nil {
 		if err := json.Unmarshal(work.Checkpoint, &state); err != nil {
@@ -69,10 +67,11 @@ func (s *cycle) run(ctx context.Context, work *jobs.Work, detail, references run
 	case "detail":
 		err = detail(ctx, work, state, now)
 	case "reference":
-		if references == nil {
+		// Older order checkpoints refreshed contacts and products in this stage.
+		if s.resource != replica.Orders {
 			return errors.New("unexpected sync reference stage")
 		}
-		err = references(ctx, work, state, now)
+		err = s.finish(ctx, work, state, now)
 	default:
 		err = errors.New("unknown sync checkpoint")
 	}
@@ -130,7 +129,7 @@ func (s *cycle) list(ctx context.Context, work *jobs.Work, state checkpoint, now
 	params := url.Values{"limit": {strconv.Itoa(PageSize)}, "offset": {strconv.FormatInt(state.Offset, 10)}}
 	incremental := state.Sweep == 0
 	if incremental {
-		params.Set("dataAtualizacao", s.updateParameter(state.Watermark.Add(-updateOverlap)))
+		params.Set(s.updateFilter, s.updateParameter(state.Watermark.Add(-updateOverlap)))
 	}
 	revision, err := replica.ReserveRevision(ctx, s.pool)
 	if err != nil {

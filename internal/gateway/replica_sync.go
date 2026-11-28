@@ -3,6 +3,8 @@ package gateway
 import (
 	"context"
 	"log/slog"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -33,16 +35,17 @@ func newReplicaWorker(pool *pgxpool.Pool, store *storage.Store, logger *slog.Log
 		return nil, nil
 	}
 	queue := jobs.NewQueue(pool)
-	syncOrders := replicasync.NewOrders(pool, fetch)
-	syncReceivables := replicasync.NewReceivables(pool, fetch)
-	runner, err := jobs.NewRunner(queue, jobs.DefaultConfig(), map[string]jobs.Handler{
-		replicasync.OrdersJob:      syncOrders.Run,
-		replicasync.ReceivablesJob: syncReceivables.Run,
-	})
+	handlers := map[string]jobs.Handler{
+		replicasync.OrdersJob:      replicasync.NewOrders(pool, fetch).Run,
+		replicasync.ReceivablesJob: replicasync.NewReceivables(pool, fetch).Run,
+		replicasync.ContactsJob:    replicasync.NewContacts(pool, fetch).Run,
+		replicasync.ProductsJob:    replicasync.NewProducts(pool, fetch).Run,
+	}
+	runner, err := jobs.NewRunner(queue, jobs.DefaultConfig(), handlers)
 	if err != nil {
 		return nil, err
 	}
-	return &replicaWorker{queue: queue, runner: runner, store: store, logger: logger, kinds: []string{replicasync.OrdersJob, replicasync.ReceivablesJob}}, nil
+	return &replicaWorker{queue: queue, runner: runner, store: store, logger: logger, kinds: slices.Sorted(maps.Keys(handlers))}, nil
 }
 
 func (w *replicaWorker) run(ctx context.Context) {

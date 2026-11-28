@@ -114,18 +114,12 @@ func ReferenceLoaded(ctx context.Context, db OrderTx, account string, dep Depend
 		return false, errors.New("unknown order reference resource")
 	}
 	var loaded bool
-	err := db.QueryRow(ctx, "SELECT EXISTS (SELECT FROM replica."+dep.Resource+" WHERE account_id=$1 AND olist_id=$2 AND detail_loaded AND deleted_at IS NULL)", account, dep.ID).Scan(&loaded)
-	return loaded, err
-}
-
-// ReferenceExists limits incremental updates to rows used by the order slice.
-func ReferenceExists(ctx context.Context, db OrderTx, account string, dep Dependency) (bool, error) {
-	if !referenceTables[dep.Resource] {
-		return false, errors.New("unknown order reference resource")
+	guard := ""
+	if dep.Resource == Contacts.Name || dep.Resource == Products.Name {
+		guard = " AND NOT detail_pending AND missed_scans=0"
 	}
-	var exists bool
-	err := db.QueryRow(ctx, "SELECT EXISTS (SELECT FROM replica."+dep.Resource+" WHERE account_id=$1 AND olist_id=$2 AND deleted_at IS NULL)", account, dep.ID).Scan(&exists)
-	return exists, err
+	err := db.QueryRow(ctx, "SELECT EXISTS (SELECT FROM replica."+dep.Resource+" WHERE account_id=$1 AND olist_id=$2 AND detail_loaded AND deleted_at IS NULL"+guard+")", account, dep.ID).Scan(&loaded)
+	return loaded, err
 }
 
 // StoreReference can fill an identity from an order or store a standalone
@@ -147,18 +141,19 @@ func StoreReference(ctx context.Context, tx OrderTx, account, resource string, r
 		}
 	}
 	var updated *time.Time
-	columns, values, assignments := "", "", ""
+	columns, values, assignments, guard := "", "", "", ""
 	switch resource {
-	case "contato":
-		var timestamp string
-		if json.Unmarshal(f["dataAtualizacao"], &timestamp) == nil {
-			if parsed, err := time.Parse(time.RFC3339, timestamp); err == nil {
-				updated = &parsed
-			}
-		}
+	case Contacts.Name:
+		updated = referenceUpdatedAt(f, "dataAtualizacao")
 		columns, values, assignments = ",codigo,cpf_cnpj", ",r->>'codigo',r->>'cpfCnpj'", ",codigo=excluded.codigo,cpf_cnpj=excluded.cpf_cnpj"
-	case "produto":
+	case Products.Name:
 		columns, values, assignments = ",sku", ",r->>'sku'", ",sku=excluded.sku"
+	}
+	if resource == Contacts.Name || resource == Products.Name {
+		columns += ",detail"
+		values += ",CASE WHEN $5 THEN r ELSE NULL END"
+		assignments += ",detail=excluded.detail,detail_pending=CASE WHEN $5 THEN false ELSE r0.detail_pending END,missed_scans=CASE WHEN $5 THEN 0 ELSE r0.missed_scans END"
+		guard = " AND ($5 OR r0.deleted_at IS NULL AND r0.list_revision IS NULL)"
 	}
 	table := "replica." + resource
 	var id int64
@@ -168,8 +163,8 @@ func StoreReference(ctx context.Context, tx OrderTx, account, resource string, r
  detail_loaded=excluded.detail_loaded,nome=excluded.nome,synced_at=excluded.synced_at,deleted_at=NULL,
  olist_updated_at=COALESCE(excluded.olist_updated_at,r0.olist_updated_at)%s
  WHERE (NOT r0.detail_loaded OR excluded.detail_loaded)
- AND replica.observation_is_current(r0.revision, excluded.revision, r0.olist_updated_at, excluded.olist_updated_at)
- RETURNING id`, table, columns, values, assignments), account, f.id("id"), body, revision, detail, updated).Scan(&id)
+ AND replica.observation_is_current(r0.revision, excluded.revision, r0.olist_updated_at, excluded.olist_updated_at)%s
+ RETURNING id`, table, columns, values, assignments, guard), account, f.id("id"), body, revision, detail, updated).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = tx.QueryRow(ctx, "SELECT id FROM "+table+" WHERE account_id=$1 AND olist_id=$2", account, f.id("id")).Scan(&id)
 	}
