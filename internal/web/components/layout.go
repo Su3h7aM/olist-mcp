@@ -14,6 +14,8 @@ const (
 	// add Separated.
 	Section   = "px-4 py-5 sm:px-6"
 	Separated = "border-t"
+	// Row is a list row that is one link.
+	Row = "px-4 py-3 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset sm:px-6"
 	// Field stacks a label, its control and the hint or error line.
 	Field = "grid content-start gap-2"
 	// Action is the width of every action button: full width on a phone,

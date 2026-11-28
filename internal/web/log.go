@@ -10,6 +10,7 @@ import (
 
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
+	"github.com/a-h/templ"
 	"github.com/starfederation/datastar-go/datastar"
 )
 
@@ -130,6 +131,18 @@ func (q logQuery) address(path string, extra ...string) string {
 	return path + "?" + values.Encode()
 }
 
+// here is the address of path that shows the list as it is now: with the
+// filter, the page and the live view.
+func (q logQuery) here(path string) string {
+	switch {
+	case q.live:
+		return q.address(path, "live", "1")
+	case q.older != 0:
+		return q.address(path, "before", strconv.FormatInt(q.older, 10))
+	}
+	return q.address(path)
+}
+
 // filter is the storage filter of the query at now. The error is a FormError
 // of the custom period.
 func (q logQuery) filter(now time.Time) (storage.AccessLogFilter, error) {
@@ -181,6 +194,13 @@ type logView struct {
 }
 
 func (d dashboard) logPage(w http.ResponseWriter, r *http.Request, current session) {
+	d.datastarPolicy(w)
+	d.renderLog(w, r, current, "Access log", nil)
+}
+
+// renderLog writes the list of the log page, as the address asks for it, with
+// the dialog of one request when dialog is set.
+func (d dashboard) renderLog(w http.ResponseWriter, r *http.Request, current session, title string, dialog templ.Component) {
 	now := time.Now()
 	view := logView{query: parseLogQuery(r.URL.Query())}
 	status := http.StatusOK
@@ -200,8 +220,7 @@ func (d dashboard) logPage(w http.ResponseWriter, r *http.Request, current sessi
 		serverError(w)
 		return
 	}
-	d.datastarPolicy(w)
-	render(w, r, status, accessLogView(d.base, current.csrf, view, now))
+	render(w, r, status, accessLogView(d.base, current.csrf, title, view, now, dialog))
 }
 
 func (d dashboard) logEntryPage(w http.ResponseWriter, r *http.Request, current session) {
@@ -224,9 +243,16 @@ func (d dashboard) logEntryPage(w http.ResponseWriter, r *http.Request, current 
 		serverError(w)
 		return
 	}
-	d.datastarPolicy(w)
-	back := parseLogQuery(r.URL.Query()).address(d.base + "/log")
-	render(w, r, http.StatusOK, requestView(d.base, current.csrf, back, entry, accountNames(list)))
+	query := parseLogQuery(r.URL.Query())
+	view := rowDetail{
+		title: operationTitle(entry),
+		url:   query.here(d.base + "/log/" + strconv.FormatInt(id, 10)),
+		back:  query.here(d.base + "/log"),
+		body:  requestDetail(d.base, entry, accountNames(list)),
+	}
+	d.showDetail(w, r, view, func(dialog templ.Component) {
+		d.renderLog(w, r, current, view.title, dialog)
+	})
 }
 
 const (

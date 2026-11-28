@@ -29,10 +29,11 @@ Use headless Chromium (`/usr/bin/chromium`) with Playwright. Save screenshots an
 4. **Edges** (`getBoundingClientRect`): header brand left = card left; last header control right = card right; top bar right = card right; stacked action buttons share width and right edge; control heights are 44 px; card position is the same at every width.
 5. **States:** every status, empty, error, failed attempt, disabled, long name (40+ characters), duplicate names, signed out, 404 signed in and out.
 6. **Flows:** add, edit, rename (unchanged name keeps the button disabled), disable/enable, delete, authorize accept/deny, sign in (wrong, empty), sign out.
-7. **Keyboard only:** Tab order follows the visual order; every tabbable element shows focus; the switcher moves with arrows and opens with Enter; each dialog traps focus, starts on the right element, returns focus to its trigger; no focus ring on programmatic targets.
-8. **Contrast:** compute ratios for body text, muted text, badges and borders in both themes (text ≥ 4.5:1, borders ≥ 3:1).
-9. **Console:** no errors and no CSP violations, except the expected ones you name.
-10. **Text:** read every string on screen. Delete what repeats; replace jargon, slugs and codes.
+7. **Row detail:** for every list, open a row by click, Enter and Ctrl+click; the list, its filters and a running live view stay; the address changes and returns on close; a reload of the detail address shows the dialog over the list; Escape, Close and a backdrop click close it. Repeat the load with JavaScript off.
+8. **Keyboard only:** Tab order follows the visual order; every tabbable element shows focus; a list filter narrows the rows; each dialog traps focus (Tab never reaches the page behind it), starts on the right element, closes on Escape and returns focus to its trigger.
+9. **Contrast:** compute ratios for body text, muted text, badges and borders in both themes (text ≥ 4.5:1, borders ≥ 3:1).
+10. **Console:** no errors and no CSP violations, except the expected ones you name.
+11. **Text:** read every string on screen. Delete what repeats; replace jargon, slugs and codes.
 
 Minimal measuring snippet:
 

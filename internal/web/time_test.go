@@ -21,7 +21,7 @@ func TestRelativeExpiry(t *testing.T) {
 	}
 }
 
-func TestSwitcherOrderAndDefault(t *testing.T) {
+func TestListOrderAndSharedNames(t *testing.T) {
 	account := func(slug, name string, status accounts.Status) storage.AccountSummary {
 		return storage.AccountSummary{Account: accounts.Account{Slug: slug, Name: name, Status: status}}
 	}
@@ -35,15 +35,9 @@ func TestSwitcherOrderAndDefault(t *testing.T) {
 		order = append(order, a.Slug)
 	}
 	if strings.Join(order, ",") != "a,b,z" {
-		t.Fatalf("switcher order = %v", order)
+		t.Fatalf("list order = %v", order)
 	}
 	if shared := sharedNames(list, accountName); !shared["alpha"] || shared["beta"] {
 		t.Fatalf("shared names = %v", shared)
-	}
-	if defaultAccount(list).Slug != "a" {
-		t.Fatal("the account that needs action is not the default")
-	}
-	if defaultAccount(list[:2]).Slug != "z" {
-		t.Fatal("the first active account is not the default without accounts that need action")
 	}
 }

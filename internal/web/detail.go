@@ -1,0 +1,34 @@
+package web
+
+import (
+	"net/http"
+
+	"github.com/a-h/templ"
+	"github.com/starfederation/datastar-go/datastar"
+)
+
+// rowDetail is one row of a list, shown in a dialog over it. url is the address of
+// the detail and back is the address of its list.
+type rowDetail struct {
+	title, url, back string
+	body             templ.Component
+}
+
+// openDetail makes a link fetch its detail into the page, so the list, its
+// filters and a live view stay as they are.
+func openDetail(href string) templ.Attributes {
+	return templ.Attributes{
+		"data-on:click": "evt.button === 0 && !evt.ctrlKey && !evt.metaKey && !evt.shiftKey && !evt.altKey && (evt.preventDefault(), @get(" + jsString(href) + "))",
+	}
+}
+
+// showDetail answers the address of a detail: a click in a list gets the dialog
+// alone, a page load gets the list that holds the dialog, which page writes.
+func (d dashboard) showDetail(w http.ResponseWriter, r *http.Request, view rowDetail, page func(dialog templ.Component)) {
+	d.datastarPolicy(w)
+	if datastarRequest(r) && r.Method == http.MethodGet {
+		_ = datastar.NewSSE(w, r).PatchElementTempl(detailOutlet(detailDialog(view, false)))
+		return
+	}
+	page(detailDialog(view, true))
+}

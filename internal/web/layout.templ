@@ -16,6 +16,8 @@ type page struct {
 	section     section
 	refresh     string
 	interactive bool
+	// detail is the dialog that the page arrives with, over its list.
+	detail templ.Component
 }
 
 // section is an entry of the main navigation.
@@ -48,8 +50,6 @@ templ layout(p page) {
 			<script src={ assetURL(p.base, "theme.js") } defer></script>
 			if p.interactive {
 				<script type="module" src={ assetURL(p.base, "datastar.js") }></script>
-				<script src={ assetURL(p.base, "dialog.js") } defer></script>
-				<script src={ assetURL(p.base, "combobox.js") } defer></script>
 				<script src={ assetURL(p.base, "form.js") } defer></script>
 				<script src={ assetURL(p.base, "copy.js") } defer></script>
 			}
@@ -83,6 +83,9 @@ templ layout(p page) {
 				}
 			>
 				<div class={ components.Column }>
+					if p.interactive {
+						@detailOutlet(p.detail)
+					}
 					{ children... }
 				</div>
 			</main>

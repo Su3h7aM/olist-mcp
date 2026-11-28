@@ -167,8 +167,13 @@ func render(w http.ResponseWriter, r *http.Request, status int, page templ.Compo
 	_, _ = body.WriteTo(w)
 }
 
-// notFound keeps the signed-in header when the request has a session.
+// notFound keeps the signed-in header when the request has a session. A row
+// that opens a detail that is gone goes to this page.
 func (d dashboard) notFound(w http.ResponseWriter, r *http.Request) {
+	if datastarRequest(r) && r.Method == http.MethodGet {
+		goTo(w, r, d.base+r.URL.EscapedPath())
+		return
+	}
 	csrf := ""
 	if current, ok := d.session(r); ok {
 		csrf = current.csrf

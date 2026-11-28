@@ -22,19 +22,20 @@ type accountForms struct {
 	rename, credentials formState
 }
 
-// home opens the account that needs action first, or the first account. With
-// no account, it opens the form to add one.
-func (d dashboard) home(w http.ResponseWriter, r *http.Request, _ session) {
+// home lists the accounts. With no account, it opens the form to add one.
+func (d dashboard) home(w http.ResponseWriter, r *http.Request, current session) {
 	list, err := d.accounts.List(r.Context())
 	if err != nil {
 		serverError(w)
 		return
 	}
-	target := d.base + "/add"
-	if len(list) > 0 {
-		target = d.base + "/accounts/" + defaultAccount(list).Slug
+	if len(list) == 0 {
+		http.Redirect(w, r, d.base+"/add", http.StatusSeeOther)
+		return
 	}
-	http.Redirect(w, r, target, http.StatusSeeOther)
+	d.datastarPolicy(w)
+	note := d.takeNotice(w, r, accountNames(list))
+	render(w, r, http.StatusOK, accountsView(d.base, current.csrf, "Accounts", list, time.Now(), note, nil))
 }
 
 func (d dashboard) accountPage(w http.ResponseWriter, r *http.Request, current session) {
@@ -63,9 +64,17 @@ func (d dashboard) showAccount(w http.ResponseWriter, r *http.Request, current s
 	if status == http.StatusOK {
 		note = d.takeNotice(w, r, accountNames(list))
 	}
-	d.datastarPolicy(w)
-	render(w, r, status, accountPage(d.base, current.csrf, list, account, forms, time.Now(), note))
+	now := time.Now()
+	view := rowDetail{
+		title: account.Name, url: d.accountPath(account.Slug), back: d.base + "/",
+		body: accountDetail(d.base, current.csrf, account, forms, now, note),
+	}
+	d.showDetail(w, r, view, func(dialog templ.Component) {
+		render(w, r, status, accountsView(d.base, current.csrf, account.Name, list, now, notice{}, dialog))
+	})
 }
+
+func (d dashboard) accountPath(slug string) string { return d.base + "/accounts/" + slug }
 
 func findAccount(list []storage.AccountSummary, slug string) (storage.AccountSummary, bool) {
 	for _, account := range list {
@@ -76,8 +85,7 @@ func findAccount(list []storage.AccountSummary, slug string) (storage.AccountSum
 	return storage.AccountSummary{}, false
 }
 
-// addPage serves the Add account form. from names the account to go back to
-// on Cancel.
+// addPage serves the Add account form.
 func (d dashboard) addPage(w http.ResponseWriter, r *http.Request, current session) {
 	d.showAddPage(w, r, current, http.StatusOK, formState{id: formAdd})
 }
@@ -89,20 +97,7 @@ func (d dashboard) showAddPage(w http.ResponseWriter, r *http.Request, current s
 		return
 	}
 	d.datastarPolicy(w)
-	render(w, r, status, addAccountPage(d.base, current.csrf, list, backAccount(r, list), form))
-}
-
-// backAccount is the account that Cancel on Add account goes back to: the
-// one the operator came from (the from query or form field), else the
-// default account; empty when there is no account.
-func backAccount(r *http.Request, list []storage.AccountSummary) string {
-	if from, ok := findAccount(list, r.FormValue("from")); ok {
-		return from.Slug
-	}
-	if len(list) > 0 {
-		return defaultAccount(list).Slug
-	}
-	return ""
+	render(w, r, status, addAccountPage(d.base, current.csrf, len(list) == 0, form))
 }
 
 // datastarPolicy lets a page run Datastar, which evaluates expressions, and
@@ -121,11 +116,9 @@ func (d dashboard) addAccount(w http.ResponseWriter, r *http.Request, current se
 	defer clear(secret)
 	err := d.accounts.Add(r.Context(), current.operator(r), slug, r.PostForm.Get("name"), r.PostForm.Get("client_id"), secret)
 	d.finishForm(w, r, err, d.accountEnd(noticeAdded, slug), addSpec, func(form formState) (templ.Component, func()) {
-		back := ""
-		if list, err := d.accounts.List(r.Context()); err == nil {
-			back = backAccount(r, list)
-		}
-		return addAccountForm(d.base, current.csrf, form, back), func() { d.showAddPage(w, r, current, http.StatusBadRequest, form) }
+		list, err := d.accounts.List(r.Context())
+		first := err == nil && len(list) == 0
+		return addAccountForm(d.base, current.csrf, form, first), func() { d.showAddPage(w, r, current, http.StatusBadRequest, form) }
 	})
 }
 
@@ -143,7 +136,7 @@ func (d dashboard) editCredentials(w http.ResponseWriter, r *http.Request, curre
 	defer clear(secret)
 	err := d.accounts.EditCredentials(r.Context(), current.operator(r), slug, r.PostForm.Get("client_id"), secret)
 	d.finishForm(w, r, err, d.accountEnd(noticeCredentials, slug), credentialsSpec, func(form formState) (templ.Component, func()) {
-		return credentialsForm(d.base+"/accounts/"+slug, current.csrf, form), func() { d.showAccount(w, r, current, http.StatusBadRequest, accountForms{credentials: form}) }
+		return credentialsForm(d.accountPath(slug), current.csrf, form), func() { d.showAccount(w, r, current, http.StatusBadRequest, accountForms{credentials: form}) }
 	})
 }
 
@@ -155,7 +148,7 @@ func (d dashboard) renameFragment(r *http.Request, current session, slug string,
 			name = account.Name
 		}
 	}
-	return renameForm(d.base+"/accounts/"+slug, current.csrf, name, form)
+	return renameForm(d.accountPath(slug), current.csrf, name, form)
 }
 
 func (d dashboard) deleteAccount(w http.ResponseWriter, r *http.Request, current session) {
@@ -197,7 +190,7 @@ func (d dashboard) authorizeAccount(w http.ResponseWriter, r *http.Request, curr
 // accountEnd is the end of a change of one account: its page, with a notice
 // that names it.
 func (d dashboard) accountEnd(done noticeKind, slug string) changeEnd {
-	return changeEnd{done: done, subject: slug, page: d.base + "/accounts/" + slug, gone: noticeUnavailable, home: d.base + "/"}
+	return changeEnd{done: done, subject: slug, page: d.accountPath(slug), gone: noticeUnavailable, home: d.base + "/"}
 }
 
 // accountChange ends a change of one account that has no form to show again.
@@ -264,8 +257,8 @@ func sortedAccounts(list []storage.AccountSummary) []storage.AccountSummary {
 	return sorted
 }
 
-// sharedNames are the names that more than one item of a switcher uses; the
-// switcher shows the ID next to them.
+// sharedNames are the names that more than one item of a list uses; the list
+// shows the ID next to them.
 func sharedNames[T any](list []T, name func(T) string) map[string]bool {
 	count := map[string]int{}
 	for _, item := range list {
@@ -292,30 +285,8 @@ func accountNames(list []storage.AccountSummary) func(string) string {
 	}
 }
 
-// defaultAccount is the account home opens: the first one, by name, that
-// needs action, else the first active one, else the first one.
-func defaultAccount(list []storage.AccountSummary) storage.AccountSummary {
-	sorted := sortedAccounts(list)
-	rank := func(account storage.AccountSummary) int {
-		switch account.Status {
-		case accounts.StatusActive:
-			return 1
-		case accounts.StatusDisabled:
-			return 2
-		}
-		return 0
-	}
-	best := sorted[0]
-	for _, account := range sorted[1:] {
-		if rank(account) < rank(best) {
-			best = account
-		}
-	}
-	return best
-}
-
-// statusLabel names a status, in the badge and in the switcher. A failed
-// authorization is an event, not a status: it shows only in the card.
+// statusLabel names a status in its badge. A failed authorization is an event,
+// not a status: it shows apart from the badge.
 func statusLabel(status accounts.Status) string {
 	switch status {
 	case accounts.StatusActive:

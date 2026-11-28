@@ -6,7 +6,6 @@ Changes from the source:
 - `ThemeToggle` has three choices (Light, Dark, System) and uses `assets/theme.js`, not Datastar, so it also works on the sign-in page.
 - `Toast` starts open, because the server renders it only for a one-time notice.
 - `Badge` is not in DatastarUI; it uses the shadcn/ui badge classes with semantic tones.
-- `Combobox` takes the trigger, listbox and option markup of the DatastarUI select and adds a filter field. Its options are links inside `<details>`, so it works without JavaScript; `assets/combobox.js` adds filtering and the keyboard model, because the select's inline `style` attribute and expressions are blocked by the CSP.
-- `Dialog` makes the rest of the page `inert` while it is open (`assets/dialog.js`).
+- `Dialog` and `Modal` use the native `<dialog>` element instead of the library's overlay: `showModal` makes the page inert, traps focus, closes on Escape and returns focus, so no script file is needed. A dialog that the server sends open stays in the page when scripts or `showModal` are not available.
 - `Checkbox` and `Select` are native controls with the DatastarUI classes: the source components need scripts and inline styles that the CSP blocks.
 - The border of a field uses `--input` at 3:1 or more against the page and the card. The dark field fill is `bg-input/10` (source: `/30`) and the dark hover of the outline button is `input/20` (source: `/50`), so the fills stay as quiet as before with the stronger token.

@@ -215,7 +215,7 @@ templ removeAccessDialog(path, csrf string, form permissionForm) {
 			{ form.credential.Name } can no longer read { form.edit.name }. The operations and fixed filters of this account are deleted.
 		}
 		@components.DialogFooter() {
-			@components.Button(components.ButtonArgs{Variant: "outline", Attributes: templ.Attributes{"data-on:click": components.DialogClose(id), "data-autofocus": true}}) { Cancel }
+			@components.Button(components.ButtonArgs{Variant: "outline", Attributes: templ.Attributes{"data-on:click": components.DialogClose, "autofocus": true}}) { Cancel }
 			<form method="post" action={ templ.SafeURL(path + "/accounts/" + form.edit.slug + "/remove") }>
 				@formToken(csrf)
 				@components.Button(components.ButtonArgs{Type: "submit", Variant: "destructive", Class: "w-full"}) { Remove access }

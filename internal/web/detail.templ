@@ -1,0 +1,102 @@
+package web
+
+import (
+	"strings"
+
+	"github.com/Su3h7aM/olist-mcp/internal/web/components"
+)
+
+// listHeader is the title of a list, with its main action as the children.
+templ listHeader(titleID, title, text string) {
+	<div class={ components.Section }>
+		<div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
+			<div class="min-w-0">
+				<h1 id={ titleID } class="text-xl font-semibold tracking-tight">{ title }</h1>
+				if text != "" {
+					<p class="mt-2 text-sm text-muted-foreground">{ text }</p>
+				}
+			</div>
+			{ children... }
+		</div>
+	</div>
+}
+
+// rowLink is a whole list row that opens its detail over the list. Without
+// scripts, or with a modifier key, it is a plain link to the same address.
+templ rowLink(href, class string) {
+	<a href={ templ.SafeURL(href) } { openDetail(href)... } class={ components.Row, class }>
+		{ children... }
+	</a>
+}
+
+// detailLink is a link inside a row that opens a detail over the list.
+templ detailLink(href, class string) {
+	<a href={ templ.SafeURL(href) } { openDetail(href)... } class={ class }>
+		{ children... }
+	</a>
+}
+
+// detailOutlet is where the dialog of a row goes. It is always in the page, so
+// a Datastar patch finds it.
+templ detailOutlet(content templ.Component) {
+	<div id="detail">
+		if content != nil {
+			@content
+		}
+	</div>
+}
+
+// detailDialog shows one row over its list. While it is open the address of the
+// page is the address of the detail, so a reload or a copied link shows it
+// again; closing gives the list its address back. loaded is true when the page
+// arrived with the dialog, so the browser has no earlier address to return to.
+templ detailDialog(view rowDetail, loaded bool) {
+	{{
+		attributes := templ.Attributes{"data-on:close": "history.replaceState(null, '', el.dataset.back); el.remove()"}
+		if loaded {
+			attributes["data-back"] = view.back
+		}
+	}}
+	@components.Modal(components.ModalArgs{
+		ID:         "detail-dialog",
+		LabelledBy: "detail-title",
+		Class:      "max-w-2xl",
+		Open:       true,
+		OnShow:     "el.dataset.back = el.dataset.back || location.pathname + location.search; history.replaceState(null, '', " + jsString(view.url) + ")",
+		Attributes: attributes,
+	}) {
+		<div>
+			<div class="sticky top-0 z-10 flex items-start gap-3 border-b bg-card py-2 pr-2 pl-4 sm:pl-6">
+				<h2 id="detail-title" class="min-w-0 flex-1 py-2 text-xl font-semibold tracking-tight break-words">{ view.title }</h2>
+				<a
+					href={ templ.SafeURL(view.back) }
+					aria-label="Close"
+					title="Close"
+					data-on:click__prevent={ components.DialogClose }
+					class="inline-flex size-11 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+				>
+					<svg aria-hidden="true" class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
+				</a>
+			</div>
+			@view.body
+		</div>
+	}
+}
+
+// listFilter narrows the rows of a list as the operator types. It needs
+// scripts, so it shows only when they run.
+templ listFilter(label, empty string) {
+	<div class={ components.Section, components.Separated, "hidden" } data-class:hidden="false" data-signals="{filter: ''}">
+		@components.Input(components.InputArgs{ID: "filter", Type: "search", Placeholder: label, Autocomplete: "off", Class: "lg:max-w-sm", Attributes: templ.Attributes{"data-bind:filter": true, "aria-label": label}})
+		<p role="status" class="mt-2 text-sm text-muted-foreground empty:hidden" data-text={ "[...document.querySelectorAll('[data-filter]')].some(row => row.dataset.filter.includes($filter.trim().toLowerCase())) ? '' : " + jsString(empty) }></p>
+	</div>
+}
+
+// filterRow is the attributes of a row that listFilter narrows: it shows while
+// its text holds what the operator typed.
+func filterRow(text ...string) templ.Attributes {
+	return templ.Attributes{
+		"data-filter": strings.ToLower(strings.Join(text, " ")),
+		"data-show":   "el.dataset.filter.includes($filter.trim().toLowerCase())",
+	}
+}

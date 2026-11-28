@@ -25,19 +25,21 @@ func (d dashboard) credentialEnd(done noticeKind, id string) changeEnd {
 
 func (d dashboard) credentialPath(id string) string { return d.base + "/credentials/" + id }
 
-// credentialsHome opens the first active credential by name. With no
-// credential, it opens the form to add one.
-func (d dashboard) credentialsHome(w http.ResponseWriter, r *http.Request, _ session) {
+// credentialsHome lists the credentials. With no credential, it opens the form
+// to add one.
+func (d dashboard) credentialsHome(w http.ResponseWriter, r *http.Request, current session) {
 	list, err := d.credentials.List(r.Context())
 	if err != nil {
 		serverError(w)
 		return
 	}
-	target := d.base + "/credentials/add"
-	if len(list) > 0 {
-		target = d.credentialPath(defaultCredential(list).ID)
+	if len(list) == 0 {
+		http.Redirect(w, r, d.base+"/credentials/add", http.StatusSeeOther)
+		return
 	}
-	http.Redirect(w, r, target, http.StatusSeeOther)
+	d.datastarPolicy(w)
+	note := d.takeNotice(w, r, credentialNames(list))
+	render(w, r, http.StatusOK, credentialsView(d.base, current.csrf, "Credentials", list, time.Now(), note, nil))
 }
 
 func (d dashboard) addCredentialPage(w http.ResponseWriter, r *http.Request, current session) {
@@ -45,27 +47,19 @@ func (d dashboard) addCredentialPage(w http.ResponseWriter, r *http.Request, cur
 }
 
 func (d dashboard) showAddCredential(w http.ResponseWriter, r *http.Request, current session, status int, form formState) {
-	back, err := d.backCredential(r)
+	first, err := d.noCredential(r)
 	if err != nil {
 		serverError(w)
 		return
 	}
 	d.datastarPolicy(w)
-	render(w, r, status, addCredentialPage(d.base, current.csrf, addCredentialForm(d.base, current.csrf, form, back)))
+	render(w, r, status, addCredentialPage(d.base, current.csrf, addCredentialForm(d.base, current.csrf, form, first)))
 }
 
-// backCredential is the credential that Cancel on Add credential goes back to:
-// the one the operator came from, else the default one; empty when there is
-// none.
-func (d dashboard) backCredential(r *http.Request) (string, error) {
+// noCredential tells whether there is no list that Cancel could go back to.
+func (d dashboard) noCredential(r *http.Request) (bool, error) {
 	list, err := d.credentials.List(r.Context())
-	if err != nil || len(list) == 0 {
-		return "", err
-	}
-	if from, ok := findCredential(list, r.FormValue("from")); ok {
-		return from.ID, nil
-	}
-	return defaultCredential(list).ID, nil
+	return len(list) == 0, err
 }
 
 // createCredential answers with the token. The answer is the only place that
@@ -74,8 +68,8 @@ func (d dashboard) createCredential(w http.ResponseWriter, r *http.Request, curr
 	created, err := d.credentials.Create(r.Context(), current.operator(r), r.PostForm.Get("name"))
 	if err != nil {
 		d.finishForm(w, r, err, d.credentialEnd("", ""), credentialSpec, func(form formState) (templ.Component, func()) {
-			back, _ := d.backCredential(r)
-			return addCredentialForm(d.base, current.csrf, form, back), func() { d.showAddCredential(w, r, current, http.StatusBadRequest, form) }
+			first, err := d.noCredential(r)
+			return addCredentialForm(d.base, current.csrf, form, err == nil && first), func() { d.showAddCredential(w, r, current, http.StatusBadRequest, form) }
 		})
 		return
 	}
@@ -114,8 +108,14 @@ func (d dashboard) showCredential(w http.ResponseWriter, r *http.Request, curren
 	if status == http.StatusOK {
 		note = d.takeNotice(w, r, credentialNames(list))
 	}
-	d.datastarPolicy(w)
-	render(w, r, status, credentialView(d.base, current.csrf, list, credential, accountList, rate, time.Now(), note))
+	now := time.Now()
+	view := rowDetail{
+		title: credential.Name, url: d.credentialPath(credential.ID), back: d.base + "/credentials",
+		body: credentialDetail(d.base, current.csrf, credential, accountList, rate, now, note),
+	}
+	d.showDetail(w, r, view, func(dialog templ.Component) {
+		render(w, r, status, credentialsView(d.base, current.csrf, credential.Name, list, now, notice{}, dialog))
+	})
 }
 
 func (d dashboard) setRate(w http.ResponseWriter, r *http.Request, current session) {
@@ -153,7 +153,7 @@ func findCredential(list []storage.Credential, id string) (storage.Credential, b
 	return storage.Credential{}, false
 }
 
-// sortedCredentials is the order of the switcher: by name, then by ID.
+// sortedCredentials is the order of the list: by name, then by ID.
 func sortedCredentials(list []storage.Credential) []storage.Credential {
 	sorted := slices.Clone(list)
 	slices.SortStableFunc(sorted, func(a, b storage.Credential) int {
@@ -163,17 +163,6 @@ func sortedCredentials(list []storage.Credential) []storage.Credential {
 		return strings.Compare(a.ID, b.ID)
 	})
 	return sorted
-}
-
-// defaultCredential is the first active credential by name, else the first.
-func defaultCredential(list []storage.Credential) storage.Credential {
-	sorted := sortedCredentials(list)
-	for _, credential := range sorted {
-		if !revoked(credential) {
-			return credential
-		}
-	}
-	return sorted[0]
 }
 
 func revoked(credential storage.Credential) bool {
@@ -188,6 +177,17 @@ func credentialNames(list []storage.Credential) func(string) string {
 		credential, _ := findCredential(list, id)
 		return credential.Name
 	}
+}
+
+// accessSummary says on how many accounts a credential can read.
+func accessSummary(credential storage.Credential) string {
+	switch len(credential.Accounts) {
+	case 0:
+		return "No access"
+	case 1:
+		return "1 account"
+	}
+	return strconv.Itoa(len(credential.Accounts)) + " accounts"
 }
 
 func rateText(credential storage.Credential) string {

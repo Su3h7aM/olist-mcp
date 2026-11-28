@@ -49,9 +49,9 @@ templ syncAccount(base, csrf string, account admin.AccountSync, shared map[strin
 	<section aria-labelledby={ "sync-account-" + summary.Slug } class={ components.Section, components.Separated }>
 		<div class="-mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1">
 			<h2 id={ "sync-account-" + summary.Slug } class="min-w-0 text-base font-semibold">
-				<a class="flex min-h-11 items-center rounded-sm text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring" href={ templ.SafeURL(path) }>
+				@detailLink(path, "flex min-h-11 items-center rounded-sm text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring") {
 					<span class="min-w-0 break-words">{ summary.Name }</span>
-				</a>
+				}
 			</h2>
 			if shared[strings.ToLower(summary.Name)] {
 				<code class="font-mono text-xs break-all text-muted-foreground">{ summary.Slug }</code>

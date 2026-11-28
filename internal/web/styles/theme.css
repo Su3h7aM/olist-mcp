@@ -86,6 +86,11 @@
     }
   }
 
+  /* The page behind a modal dialog does not scroll. */
+  html:has(dialog:modal) {
+    overflow: hidden;
+  }
+
   * {
     border-color: var(--border);
   }

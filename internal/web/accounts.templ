@@ -1,7 +1,6 @@
 package web
 
 import (
-	"strings"
 	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
@@ -24,26 +23,59 @@ templ toasts(note notice) {
 	</div>
 }
 
-// switcher opens another account, sorted by name; the ID shows next to a name
-// that two accounts share.
-templ switcher(base string, list []storage.AccountSummary, current storage.AccountSummary) {
-	{{ shared := sharedNames(list, accountName) }}
-	@switcherBar(components.ComboboxArgs{ID: "account", Label: "Account", FilterLabel: "Filter accounts", Empty: "No account matches.", Class: "flex-1"}, switcherValue(current), templ.SafeURL(base+"/add?from="+current.Slug), "Add account") {
-		for _, account := range sortedAccounts(list) {
-			@components.ComboboxOption("account-"+account.Slug, templ.SafeURL(base+"/accounts/"+account.Slug), strings.ToLower(account.Name+" "+account.Slug), account.Slug == current.Slug) {
-				<span class="min-w-0 truncate">{ account.Name }</span>
-				if shared[strings.ToLower(account.Name)] {
-					<code class="shrink-0 font-mono text-xs text-muted-foreground">{ account.Slug }</code>
+// accountsView lists the accounts by name. detail, when set, is the dialog of
+// one of them.
+templ accountsView(base, csrf, title string, list []storage.AccountSummary, now time.Time, note notice, detail templ.Component) {
+	@layout(page{base: base, title: title, csrf: csrf, section: sectionAccounts, interactive: true, detail: detail}) {
+		@toasts(note)
+		<section aria-labelledby="accounts-title" class="rounded-xl border bg-card shadow-sm">
+			@listHeader("accounts-title", "Accounts", "") {
+				@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(base + "/add"), Class: components.Action}) {
+					@plusIcon()
+					Add account
 				}
-				@statusBadge(account.Status)
 			}
-		}
+			@listFilter("Filter accounts", "No account matches.")
+			<ul class={ components.Separated, "divide-y" }>
+				for _, account := range sortedAccounts(list) {
+					@accountRow(base, account, now)
+				}
+			</ul>
+		</section>
 	}
 }
 
-templ switcherValue(current storage.AccountSummary) {
-	<span class="min-w-0 truncate font-medium">{ current.Name }</span>
-	@statusBadge(current.Status)
+templ accountRow(base string, account storage.AccountSummary, now time.Time) {
+	<li id={ "account-row-" + account.Slug } { filterRow(account.Name, account.Slug)... }>
+		@rowLink(base+"/accounts/"+account.Slug, "grid gap-1.5 lg:grid-cols-[minmax(0,2fr)_12rem_minmax(0,1fr)_minmax(0,2fr)] lg:items-center lg:gap-x-6") {
+			<span class="flex items-start justify-between gap-3 lg:contents">
+				<span class="min-w-0 text-sm font-medium break-words">{ account.Name }</span>
+				<span class="justify-self-start">
+					@statusBadge(account.Status)
+				</span>
+			</span>
+			<span class="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground lg:contents">
+				<code class="min-w-0 font-mono break-all">{ account.Slug }</code>
+				<span class="min-w-0 break-words">
+					@accountNote(account, now)
+				</span>
+			</span>
+		}
+	</li>
+}
+
+// accountNote is what the operator should know about an account before they
+// open it; empty when there is nothing.
+templ accountNote(account storage.AccountSummary, now time.Time) {
+	switch {
+		case account.Failure != "" && account.Status != accounts.StatusDisabled:
+			<span class="text-destructive">Last authorization attempt failed</span>
+		case unverified(account):
+			New credentials not verified yet
+		case account.Status == accounts.StatusActive && account.RefreshExpiry != nil:
+			{ "Refresh token " }
+			@tokenExpiry(account.RefreshExpiry, now)
+	}
 }
 
 // primaryAction is the main action of the account, on the right side of the
@@ -77,70 +109,64 @@ templ editCredentialsButton(variant string) {
 	@components.Button(components.ButtonArgs{Variant: variant, Class: components.Action, Attributes: templ.Attributes{"data-on:click": components.DialogOpen(formCredentials)}}) { Edit credentials }
 }
 
-templ accountPage(base, csrf string, list []storage.AccountSummary, account storage.AccountSummary, forms accountForms, now time.Time, note notice) {
+// accountDetail is everything about one account and what the operator can do
+// with it.
+templ accountDetail(base, csrf string, account storage.AccountSummary, forms accountForms, now time.Time, note notice) {
 	{{
 		path := base + "/accounts/" + account.Slug
 		disabled := account.Status == accounts.StatusDisabled
 	}}
-	@layout(page{base: base, title: account.Name, csrf: csrf, section: sectionAccounts, interactive: true}) {
+	<div class={ components.Section }>
 		@toasts(note)
-		@switcher(base, list, account)
-		<section aria-labelledby="account-name" class="rounded-xl border bg-card shadow-sm">
-			<div class={ components.Section }>
-				<div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
-					<div class="min-w-0">
-						<h1 id="account-name" tabindex="-1" data-focus-heading class="text-xl font-semibold tracking-tight break-words outline-none">{ account.Name }</h1>
-						<div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground">
-							@statusBadge(account.Status)
-							<span>ID <code class="font-mono break-all text-foreground">{ account.Slug }</code></span>
-							@requestsLink(base, logQuery{account: account.Slug})
-						</div>
-					</div>
-					@primaryAction(path, csrf, account)
-				</div>
-				<p class="mt-4 text-sm text-muted-foreground">{ statusHelp(account) }</p>
-				if account.Failure != "" && !disabled {
-					@failurePanel(account, now)
-				}
-			</div>
-			if unverified(account) {
-				@unverifiedPanel(path, csrf)
-			}
-			if !disabled && account.AccessExpiry != nil {
-				<dl class={ components.Section, components.Separated, "grid grid-cols-2 gap-4 text-sm sm:gap-6" }>
-					<div class="min-w-0"><dt class="text-muted-foreground">Access token</dt><dd class="mt-1 font-medium">@tokenExpiry(account.AccessExpiry, now)</dd></div>
-					<div class="min-w-0"><dt class="text-muted-foreground">Refresh token</dt><dd class="mt-1 font-medium">@tokenExpiry(account.RefreshExpiry, now)</dd></div>
-				</dl>
-			}
-			@renameForm(path, csrf, account.Name, forms.rename)
-			<div class={ components.Section, components.Separated, components.ActionRow }>
-				<p class="min-w-0 text-sm text-muted-foreground">
-					Client ID <code class="font-mono break-all text-foreground">{ account.ClientID }</code>. Change it and the secret when Olist does not accept them.
-				</p>
-				if !credentialsRejected(account) {
-					@editCredentialsButton("outline")
-				}
-			</div>
-			if !disabled {
-				<div class={ components.Section, components.Separated, components.ActionRow }>
-					<p class="text-sm text-muted-foreground">Disabling stops every API call for this account.</p>
-					@components.Button(components.ButtonArgs{Variant: "outline", Class: components.Action + " text-destructive hover:text-destructive", Attributes: templ.Attributes{"data-on:click": components.DialogOpen("disable")}}) { Disable… }
-				</div>
-			}
-			if !account.Authorized {
-				<div class={ components.Section, components.Separated, components.ActionRow }>
-					<p class="text-sm text-muted-foreground">This account was never authorized, so you can delete it.</p>
-					@components.Button(components.ButtonArgs{Variant: "outline", Class: components.Action + " text-destructive hover:text-destructive", Attributes: templ.Attributes{"data-on:click": components.DialogOpen("delete")}}) { Delete… }
-				</div>
-			}
-		</section>
-		@credentialsDialog(path, csrf, account, forms.credentials)
-		if !disabled {
-			@disableDialog(path, csrf, account)
+		<div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground">
+			@statusBadge(account.Status)
+			<span>ID <code class="font-mono break-all text-foreground">{ account.Slug }</code></span>
+			@requestsLink(base, logQuery{account: account.Slug})
+		</div>
+		<p class="mt-4 text-sm text-muted-foreground">{ statusHelp(account) }</p>
+		if account.Failure != "" && !disabled {
+			@failurePanel(account, now)
 		}
-		if !account.Authorized {
-			@deleteDialog(path, csrf, account)
+		<div class="mt-4 flex empty:hidden sm:justify-end">
+			@primaryAction(path, csrf, account)
+		</div>
+	</div>
+	if unverified(account) {
+		@unverifiedPanel(path, csrf)
+	}
+	if !disabled && account.AccessExpiry != nil {
+		<dl class={ components.Section, components.Separated, "grid grid-cols-2 gap-4 text-sm sm:gap-6" }>
+			<div class="min-w-0"><dt class="text-muted-foreground">Access token</dt><dd class="mt-1 font-medium">@tokenExpiry(account.AccessExpiry, now)</dd></div>
+			<div class="min-w-0"><dt class="text-muted-foreground">Refresh token</dt><dd class="mt-1 font-medium">@tokenExpiry(account.RefreshExpiry, now)</dd></div>
+		</dl>
+	}
+	@renameForm(path, csrf, account.Name, forms.rename)
+	<div class={ components.Section, components.Separated, components.ActionRow }>
+		<p class="min-w-0 text-sm text-muted-foreground">
+			Client ID <code class="font-mono break-all text-foreground">{ account.ClientID }</code>. Change it and the secret when Olist does not accept them.
+		</p>
+		if !credentialsRejected(account) {
+			@editCredentialsButton("outline")
 		}
+	</div>
+	if !disabled {
+		<div class={ components.Section, components.Separated, components.ActionRow }>
+			<p class="text-sm text-muted-foreground">Disabling stops every API call for this account.</p>
+			@components.Button(components.ButtonArgs{Variant: "outline", Class: components.Action + " text-destructive hover:text-destructive", Attributes: templ.Attributes{"data-on:click": components.DialogOpen("disable")}}) { Disable… }
+		</div>
+	}
+	if !account.Authorized {
+		<div class={ components.Section, components.Separated, components.ActionRow }>
+			<p class="text-sm text-muted-foreground">This account was never authorized, so you can delete it.</p>
+			@components.Button(components.ButtonArgs{Variant: "outline", Class: components.Action + " text-destructive hover:text-destructive", Attributes: templ.Attributes{"data-on:click": components.DialogOpen("delete")}}) { Delete… }
+		</div>
+	}
+	@credentialsDialog(path, csrf, account, forms.credentials)
+	if !disabled {
+		@disableDialog(path, csrf, account)
+	}
+	if !account.Authorized {
+		@deleteDialog(path, csrf, account)
 	}
 }
 
@@ -207,13 +233,13 @@ templ renameForm(path, csrf, name string, form formState) {
 	</form>
 }
 
-// addAccountPage is the only page without the switcher: the operator is not
-// on an account, and Cancel goes back to the one they came from.
-templ addAccountPage(base, csrf string, list []storage.AccountSummary, back string, form formState) {
+// addAccountPage is the form of a new account. With no account yet it is the
+// first thing that the operator sees, and there is nothing to cancel to.
+templ addAccountPage(base, csrf string, first bool, form formState) {
 	@layout(page{base: base, title: "Add account", csrf: csrf, section: sectionAccounts, interactive: true}) {
 		<section aria-labelledby="add-account-title" class="rounded-xl border bg-card shadow-sm">
 			<div class={ components.Section }>
-				if len(list) == 0 {
+				if first {
 					<h1 id="add-account-title" class="text-xl font-semibold tracking-tight">Connect your first Olist company</h1>
 					<p class="mt-2 text-sm text-muted-foreground">Enter the client ID and secret of the app you created in the Olist developer area. You authorize the account in Olist next.</p>
 				} else {
@@ -221,12 +247,12 @@ templ addAccountPage(base, csrf string, list []storage.AccountSummary, back stri
 					<p class="mt-2 text-sm text-muted-foreground">You authorize the account in Olist next.</p>
 				}
 			</div>
-			@addAccountForm(base, csrf, form, back)
+			@addAccountForm(base, csrf, form, first)
 		</section>
 	}
 }
 
-templ addAccountForm(base, csrf string, form formState, back string) {
+templ addAccountForm(base, csrf string, form formState, first bool) {
 	<form
 		id={ form.id + "-form" }
 		method="post"
@@ -239,9 +265,6 @@ templ addAccountForm(base, csrf string, form formState, back string) {
 		data-on:submit__prevent={ postForm(base + "/accounts") }
 	>
 		@formToken(csrf)
-		if back != "" {
-			<input type="hidden" name="from" value={ back }/>
-		}
 		<div class="grid gap-5 sm:grid-cols-2 sm:gap-6">
 			@formField(form, "name", "Account name", "") {
 				@components.Input(form.input("name", "", components.InputArgs{Placeholder: "e.g. Riverside Store", Required: true, Attributes: templ.Attributes{"data-missing": admin.MissingName}}))
@@ -258,8 +281,8 @@ templ addAccountForm(base, csrf string, form formState, back string) {
 		</div>
 		@credentialFields(form, clientSecretHint, true)
 		<div class="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
-			if back != "" {
-				@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(base + "/accounts/" + back), Variant: "outline", Class: components.Action}) { Cancel }
+			if !first {
+				@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(base + "/"), Variant: "outline", Class: components.Action}) { Cancel }
 			}
 			@components.Button(components.ButtonArgs{Type: "submit", Class: components.Action, Attributes: templ.Attributes{"data-indicator:adding": true, "data-attr:disabled": "$adding"}}) { Add account }
 		</div>
@@ -364,7 +387,7 @@ templ credentialsForm(path, csrf string, form formState) {
 			@credentialFields(form, storedSecretHint, false)
 		</div>
 		@components.DialogFooter() {
-			@components.Button(components.ButtonArgs{Variant: "outline", Attributes: templ.Attributes{"data-on:click": components.DialogClose(formCredentials)}}) { Cancel }
+			@components.Button(components.ButtonArgs{Variant: "outline", Attributes: templ.Attributes{"data-on:click": components.DialogClose}}) { Cancel }
 			@components.Button(components.ButtonArgs{Type: "submit", Attributes: templ.Attributes{"data-indicator:saving": true, "data-attr:disabled": "$saving"}}) { Save credentials }
 		}
 	</form>
@@ -381,7 +404,7 @@ templ disableDialog(path, csrf string, account storage.AccountSummary) {
 			}
 		}
 		@components.DialogFooter() {
-			@components.Button(components.ButtonArgs{Variant: "outline", Attributes: templ.Attributes{"data-on:click": components.DialogClose(id), "data-autofocus": true}}) { Cancel }
+			@components.Button(components.ButtonArgs{Variant: "outline", Attributes: templ.Attributes{"data-on:click": components.DialogClose, "autofocus": true}}) { Cancel }
 			<form method="post" action={ templ.SafeURL(path + "/disable") }>
 				@formToken(csrf)
 				@components.Button(components.ButtonArgs{Type: "submit", Variant: "destructive", Class: "w-full"}) { Disable account }
@@ -398,7 +421,7 @@ templ deleteDialog(path, csrf string, account storage.AccountSummary) {
 			This removes { account.Name } and its client credentials. You can add it again later.
 		}
 		@components.DialogFooter() {
-			@components.Button(components.ButtonArgs{Variant: "outline", Attributes: templ.Attributes{"data-on:click": components.DialogClose(id), "data-autofocus": true}}) { Cancel }
+			@components.Button(components.ButtonArgs{Variant: "outline", Attributes: templ.Attributes{"data-on:click": components.DialogClose, "autofocus": true}}) { Cancel }
 			<form method="post" action={ templ.SafeURL(path + "/delete") }>
 				@formToken(csrf)
 				@components.Button(components.ButtonArgs{Type: "submit", Variant: "destructive", Class: "w-full"}) { Delete account }

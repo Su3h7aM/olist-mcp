@@ -1,5 +1,7 @@
 package components
 
+import "strconv"
+
 // ThemeToggle extends DatastarUI components/themetoggle to three choices:
 // Light, Dark and System. The server renders the current choice as pressed;
 // assets/theme.js saves a new one and applies it. It does not use Datastar, so
@@ -65,7 +67,7 @@ templ themeChoices(current Theme, class string) {
 // themeChoice shows the label next to the icon only in the phone menu; the
 // segmented control names it with aria-label and title.
 templ themeChoice(current, value Theme, label, class string) {
-	<button type="button" data-theme-choice={ string(value) } aria-pressed={ boolString(value == current) } aria-label={ label + " theme" } title={ label + " theme" } class={ cn(class, "text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-accent aria-pressed:text-foreground") }>
+	<button type="button" data-theme-choice={ string(value) } aria-pressed={ strconv.FormatBool(value == current) } aria-label={ label + " theme" } title={ label + " theme" } class={ cn(class, "text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-accent aria-pressed:text-foreground") }>
 		<svg aria-hidden="true" class="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
 			{ children... }
 		</svg>

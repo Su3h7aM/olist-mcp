@@ -17,6 +17,14 @@ The bar: good UX, visually pleasant, direct, simple, clean, aligned, consistent 
 - CSP is `'self'`: no inline `<script>`, no `style=""`, no inline event handlers. Behavior goes in `internal/web/assets/*.js`.
 - Run `scripts/generate` after templ or CSS changes; the gate checks that generated files are current.
 
+## Simplicity first (developer rule)
+
+The stack (Go, templ, Datastar) is for simple, efficient and robust code and interface. Take the simplest solution that meets the goal, in this order: semantic HTML and CSS; a native element (`<dialog>`, `<details>`, links, forms); a Datastar attribute or a server-sent patch; a small script in `assets/` for one specific job. No client-side framework, no custom script layer, no complex client state. Fewer moving parts wins over a clever solution. Remove a script when HTML can do its job.
+
+## Old devices (good practice)
+
+The dashboard should stay usable on old browsers (for example an old iPad), without the same looks. Build the function with HTML first (links with `href`, forms with `method` and `action`, content that the server renders), then add newer features on top, so that a browser without them loses polish and not the task. Improve this where you touch a page; it does not block a change.
+
 ## Layout and spacing
 
 - One spacing scale, defined in `internal/web/components/layout.go` (`Gutter`, `Column`, `Section`, `Field`, `Action`, `ActionRow`, `Hint`, `Problem`). Use these constants; do not add one-off padding, gaps or widths. Add a constant when a role is new.
@@ -33,12 +41,12 @@ The bar: good UX, visually pleasant, direct, simple, clean, aligned, consistent 
 - Height 44 px (`h-11`) for every input, button, select trigger and theme control, at every width. Controls in one row have the same height.
 - One primary action per screen section, always in the same place (title row, right side; full-width row under the title on a phone). Never show the same action twice in one state.
 - Disabled looks quieter than enabled, in both themes. A button that would do nothing (Rename with an unchanged name) stays disabled.
-- Lists that can grow (accounts, credentials) do not render as a long page on a phone. Use the switcher pattern (`components.Combobox`): type-to-filter, status as a small badge, stable order by name, current item marked, ID shown when two names match, arrow keys move the highlight without navigating, Enter or click opens.
+- A list shows one object a row, in a stable order (by name; logs newest first), with its status as a badge and its ID when two names match. A list that grows with configuration (accounts, credentials) has `listFilter`. Rows stack on a phone and become columns on a wide screen.
 - Programmatic focus targets (a heading with `tabindex="-1"` that receives focus after navigation) get `outline-none` and no ring. Rings are for elements the user tabs to.
 
 ## State and status
 
-- One status model per object, shown the same way everywhere (switcher, badge, page). Status badges use semantic tones and keep their text (color is never the only signal).
+- One status model per object, shown the same way everywhere (row, badge, dialog). Status badges use semantic tones and keep their text (color is never the only signal).
 - An event is not a state. A failed attempt shows inside the card as "Last … attempt failed · <time>" with the reason and the next step; it never replaces or contradicts the badge.
 - No dead ends. Every error state offers its recovery on the same screen (edit credentials, retry, delete a never-used item). A reversible action has its reverse (Disable ↔ Enable).
 - Destructive actions confirm in a dialog that uses the display name (never the slug), says the consequence, and says what is kept only when it exists.
@@ -60,9 +68,18 @@ The bar: good UX, visually pleasant, direct, simple, clean, aligned, consistent 
 - Errors stay inline, next to what failed. No toast that repeats an inline error.
 - Toasts sit bottom-right on desktop and in the page flow on a phone. They never cover the header or a control and sit below dialogs.
 
+## Row detail
+
+Every list opens the detail of a row in a dialog over the list (`showDetail`, `rowLink`, `detailLink`). The operator keeps the list, its filters, its scroll position and a live view.
+
+- The row is a real link to the address of the detail. Without scripts, with a modifier key or from a bookmark, that address shows the list with the dialog.
+- While the dialog is open, the address bar holds the address of the detail; closing restores the list's address. Use `history.replaceState`; do not manage a history stack.
+- A change inside the dialog ends on the address of the object, with the notice inside the dialog.
+- A long form that does not fit a dialog keeps its own view (the permission editor: many operation groups and filters, and a warning before leaving unsaved changes). The two add forms are own views too: they are not the detail of a row.
+
 ## Dialogs
 
-Use `components.Dialog` (`assets/dialog.js`) only to protect a decision (destructive action) or a short focused edit. It must: make the rest of the page `inert`, put initial focus on the first field (on Cancel for destructive dialogs), keep Tab and Shift+Tab inside, lock page scroll, close on Escape, and return focus to the trigger.
+Use `components.Dialog` only to protect a decision (destructive action) or a short focused edit, and `showDetail` for a row. Both are the native `<dialog>` shown with `showModal`, which makes the page inert, keeps focus inside, closes on Escape and returns focus to the trigger. Do not write a script for what the element does. A destructive dialog puts `autofocus` on Cancel; Cancel runs `components.DialogClose`. `styles/theme.css` locks the page scroll.
 
 ## Themes
 

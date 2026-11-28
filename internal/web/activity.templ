@@ -99,7 +99,9 @@ templ auditView(base, csrf string, entries []storage.AuditEntry, paged, older bo
 							<p class="min-w-0 text-sm break-words">
 								<span class="font-medium">{ actionLabel(entry.Action) }</span>
 								if path := targetPath(entry); path != "" {
-									<a class="ml-1 text-primary underline underline-offset-4" href={ templ.SafeURL(base + path) }>{ entry.TargetName }</a>
+									@detailLink(base+path, "ml-1 text-primary underline underline-offset-4") {
+										{ entry.TargetName }
+									}
 								} else if entry.TargetKind == "user" {
 									<span class="ml-1">{ entry.TargetName }</span>
 								} else if entry.Target != "" {

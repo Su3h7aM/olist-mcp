@@ -143,33 +143,28 @@ func mustNotContain(t *testing.T, what, body string, fragments ...string) {
 
 func TestCredentialsHomeAndPages(t *testing.T) {
 	f := newCredentialsFixture(t)
-	res := sendForm(f.handler, http.MethodGet, "/operator/credentials", nil, f.session)
-	if res.Header().Get("Location") != "/operator/credentials/empty" {
-		t.Fatalf("home goes to %q", res.Header().Get("Location"))
-	}
-
-	body := f.get("/credentials/partner", http.StatusOK)
+	detail := func(id string) string { return openRow(t, f.handler, "/credentials/"+id, f.session) }
+	body := detail("partner")
 	mustContain(t, "granted credential", body,
 		"Collection partner", "olgw_partner1…", "North Store", "Listar contas a receber", "situacao=atrasadas",
 		"A fixed filter does not limit every route", "Obter conta a receber", `value="30"`,
 		"Revoke Collection partner?", "/permissions?account=north", `href="/operator/credentials/partner/permissions"`,
-		`aria-current="page"`, "Old integration", "Revoked")
+		"Active")
 
-	body = f.get("/credentials/empty", http.StatusOK)
+	body = detail("empty")
 	mustContain(t, "credential without access", body, "No access. This credential cannot read any account.", "Add access")
 	mustNotContain(t, "credential without access", body, "does not limit")
 
-	body = f.get("/credentials/old", http.StatusOK)
+	body = detail("old")
 	mustContain(t, "revoked credential", body, "no longer works")
 	mustNotContain(t, "revoked credential", body, "Add access", "Revoke Old integration?", "Requests per minute")
 
 	f.get("/credentials/missing", http.StatusNotFound)
-	body = f.get("/credentials/add?from=partner", http.StatusOK)
-	mustContain(t, "add page", body, `href="/operator/credentials/partner"`, `data-missing="`+admin.MissingCredentialName+`"`)
-	mustNotContain(t, "add page", body, "data-combobox")
+	body = f.get("/credentials/add", http.StatusOK)
+	mustContain(t, "add page", body, `href="/operator/credentials"`, `data-missing="`+admin.MissingCredentialName+`"`)
 
 	f.store.list = nil
-	res = sendForm(f.handler, http.MethodGet, "/operator/credentials", nil, f.session)
+	res := sendForm(f.handler, http.MethodGet, "/operator/credentials", nil, f.session)
 	if res.Header().Get("Location") != "/operator/credentials/add" {
 		t.Fatalf("home without credentials goes to %q", res.Header().Get("Location"))
 	}

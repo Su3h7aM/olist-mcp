@@ -174,7 +174,7 @@ func TestAccessLogPaging(t *testing.T) {
 func TestRequestPage(t *testing.T) {
 	f := newActivityFixture(t)
 	f.activity.add(logEntry(7, "/v1/contas-receber", 200))
-	body := f.get("/log/7?account=north", http.StatusOK)
+	body := openRow(t, f.handler, "/log/7?account=north", f.session)
 	mustContain(t, "request", body, "Listar contas a receber", "20 Nov 2026 10:00:07 UTC", "Collection partner", "olgw_partner1…",
 		"North Store", "192.0.2.9", "1.2 s", "512 bytes", "request-/v1/contas-receber", "nomeCliente=Maria Teste", "situacao=atrasadas",
 		`href="/operator/log?account=north"`, `href="/operator/credentials/partner"`)

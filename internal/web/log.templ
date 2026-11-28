@@ -12,12 +12,12 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/web/components"
 )
 
-templ accessLogView(base, csrf string, view logView, now time.Time) {
+templ accessLogView(base, csrf, title string, view logView, now time.Time, detail templ.Component) {
 	{{
 		path := base + "/log"
 		query := view.query
 	}}
-	@layout(page{base: base, title: "Access log", csrf: csrf, section: sectionLog, interactive: true}) {
+	@layout(page{base: base, title: title, csrf: csrf, section: sectionLog, interactive: true, detail: detail}) {
 		<section aria-labelledby="log-title" class="rounded-xl border bg-card shadow-sm">
 			<div class={ components.Section }>
 				<div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
@@ -180,26 +180,26 @@ templ logResults(base string, query logQuery, entries []storage.AccessLogEntry, 
 	</div>
 }
 
+// logRow is one request: two lines on a phone, one line of columns on a wide
+// screen. The empty cells keep the columns aligned.
 templ logRow(base string, query logQuery, entry storage.AccessLogEntry, now time.Time) {
 	{{ id := strconv.FormatInt(entry.ID, 10) }}
 	<li id={ "log-row-" + id }>
-		<a href={ templ.SafeURL(query.address(base + "/log/" + id)) } class="grid gap-1.5 px-4 py-3 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset sm:px-6">
-			<span class="flex items-start gap-3">
-				@httpStatus(entry.Status)
+		@rowLink(query.here(base+"/log/"+id), "grid gap-1.5 lg:grid-cols-[3.5rem_minmax(0,3fr)_minmax(0,2fr)_minmax(0,2fr)_4.5rem_minmax(0,2fr)_8rem] lg:items-center lg:gap-x-4") {
+			<span class="flex items-start gap-3 lg:contents">
+				<span class="justify-self-start">
+					@httpStatus(entry.Status)
+				</span>
 				<span class="min-w-0 flex-1 text-sm font-medium break-words">{ operationTitle(entry) }</span>
-				<time class="shrink-0 text-xs text-muted-foreground tabular-nums" datetime={ entry.OccurredAt.UTC().Format(time.RFC3339) } title={ exactTime(entry.OccurredAt) }>{ logTime(entry.OccurredAt, now) }</time>
+				<time class="shrink-0 text-xs text-muted-foreground tabular-nums lg:order-last lg:text-right" datetime={ entry.OccurredAt.UTC().Format(time.RFC3339) } title={ exactTime(entry.OccurredAt) }>{ logTime(entry.OccurredAt, now) }</time>
 			</span>
-			<span class="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+			<span class="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground lg:contents">
 				<span class="min-w-0 break-words">{ credentialLabel(entry) }</span>
-				if entry.AccountSlug != "" {
-					<span class="min-w-0 font-mono break-all">{ accountList(entry.AccountSlug) }</span>
-				}
+				<span class="min-w-0 font-mono break-all empty:hidden lg:empty:block">{ accountList(entry.AccountSlug) }</span>
 				<span class="tabular-nums">{ duration(entry.DurationMs) }</span>
-				if entry.ErrorCode != "" {
-					<code class="font-mono break-all">{ entry.ErrorCode }</code>
-				}
+				<code class="min-w-0 font-mono break-all empty:hidden lg:empty:block">{ entry.ErrorCode }</code>
 			</span>
-		</a>
+		}
 	</li>
 }
 
@@ -207,70 +207,59 @@ templ httpStatus(status int) {
 	@components.Badge(statusClass(status)) { { strconv.Itoa(status) } }
 }
 
-templ requestView(base, csrf, back string, entry storage.AccessLogEntry, accountName func(string) string) {
-	@layout(page{base: base, title: "Request", csrf: csrf, section: sectionLog, interactive: true}) {
-		<section aria-labelledby="request-title" class="rounded-xl border bg-card shadow-sm">
-			<div class={ components.Section }>
-				<div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
-					<div class="min-w-0">
-						<h1 id="request-title" class="text-xl font-semibold tracking-tight break-words">{ operationTitle(entry) }</h1>
-						<div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground">
-							@httpStatus(entry.Status)
-							if entry.ErrorCode != "" {
-								<code class="font-mono break-all text-foreground">{ entry.ErrorCode }</code>
-							}
-							<time datetime={ entry.OccurredAt.UTC().Format(time.RFC3339) }>{ entry.OccurredAt.UTC().Format("02 Jan 2006 15:04:05 UTC") }</time>
-						</div>
-					</div>
-					@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(back), Variant: "outline", Class: components.Action}) { Back to the log }
-				</div>
-			</div>
-			<dl class={ components.Section, components.Separated, "grid gap-4 text-sm sm:grid-cols-2 sm:gap-x-6" }>
-				@detail("Credential") {
-					if entry.CredentialID != nil {
-						<a class="font-medium text-primary underline underline-offset-4" href={ templ.SafeURL(base + "/credentials/" + *entry.CredentialID) }>{ credentialLabel(entry) }</a>
-					} else {
-						{ credentialLabel(entry) }
-					}
-				}
-				@detail("Token") {
-					if entry.TokenPrefix != "" {
-						<code class="font-mono">{ entry.TokenPrefix }…</code>
-					} else {
-						None
-					}
-				}
-				@detail("Account") {
-					if entry.AccountSlug == "" {
-						None
-					}
-					for _, slug := range strings.FieldsFunc(entry.AccountSlug, func(r rune) bool { return r == ',' }) {
-						<span class="block">{ accountName(slug) } <code class="font-mono text-xs text-muted-foreground">{ slug }</code></span>
-					}
-				}
-				@detail("Client address") {
-					if entry.ClientIP != "" {
-						<code class="font-mono">{ entry.ClientIP }</code>
-					} else {
-						Unknown
-					}
-				}
-				@detail("Duration") { { duration(entry.DurationMs) } }
-				@detail("Response size") { { strconv.FormatInt(entry.ResponseBytes, 10) } bytes }
-				@detail("Calls to Olist") { { strconv.Itoa(entry.Attempts) } }
-				@detail("Request ID") { <code class="font-mono">{ entry.RequestID }</code> }
-			</dl>
-			<dl class={ components.Section, components.Separated, "grid gap-4 text-sm" }>
-				@detail("Request") { <code class="font-mono">{ entry.Method } { entry.Path }</code> }
-				@detail("Query") {
-					@parameters(queryParameters(entry.QueryString), "None")
-				}
-				@detail("Fixed filters applied") {
-					@parameters(filterTexts(entry.FixedFilters), "None")
-				}
-			</dl>
-		</section>
-	}
+// requestDetail is everything that the log keeps of one request.
+templ requestDetail(base string, entry storage.AccessLogEntry, accountName func(string) string) {
+	<div class={ components.Section, "flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground" }>
+		@httpStatus(entry.Status)
+		if entry.ErrorCode != "" {
+			<code class="font-mono break-all text-foreground">{ entry.ErrorCode }</code>
+		}
+		<time datetime={ entry.OccurredAt.UTC().Format(time.RFC3339) }>{ entry.OccurredAt.UTC().Format("02 Jan 2006 15:04:05 UTC") }</time>
+	</div>
+	<dl class={ components.Section, components.Separated, "grid gap-4 text-sm sm:grid-cols-2 sm:gap-x-6" }>
+		@detail("Credential") {
+			if entry.CredentialID != nil {
+				<a class="font-medium text-primary underline underline-offset-4" href={ templ.SafeURL(base + "/credentials/" + *entry.CredentialID) }>{ credentialLabel(entry) }</a>
+			} else {
+				{ credentialLabel(entry) }
+			}
+		}
+		@detail("Token") {
+			if entry.TokenPrefix != "" {
+				<code class="font-mono">{ entry.TokenPrefix }…</code>
+			} else {
+				None
+			}
+		}
+		@detail("Account") {
+			if entry.AccountSlug == "" {
+				None
+			}
+			for _, slug := range strings.FieldsFunc(entry.AccountSlug, func(r rune) bool { return r == ',' }) {
+				<span class="block">{ accountName(slug) } <code class="font-mono text-xs text-muted-foreground">{ slug }</code></span>
+			}
+		}
+		@detail("Client address") {
+			if entry.ClientIP != "" {
+				<code class="font-mono">{ entry.ClientIP }</code>
+			} else {
+				Unknown
+			}
+		}
+		@detail("Duration") { { duration(entry.DurationMs) } }
+		@detail("Response size") { { strconv.FormatInt(entry.ResponseBytes, 10) } bytes }
+		@detail("Calls to Olist") { { strconv.Itoa(entry.Attempts) } }
+		@detail("Request ID") { <code class="font-mono">{ entry.RequestID }</code> }
+	</dl>
+	<dl class={ components.Section, components.Separated, "grid gap-4 text-sm" }>
+		@detail("Request") { <code class="font-mono">{ entry.Method } { entry.Path }</code> }
+		@detail("Query") {
+			@parameters(queryParameters(entry.QueryString), "None")
+		}
+		@detail("Fixed filters applied") {
+			@parameters(filterTexts(entry.FixedFilters), "None")
+		}
+	</dl>
 }
 
 templ detail(term string) {

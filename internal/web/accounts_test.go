@@ -81,15 +81,21 @@ func TestAccountPageStates(t *testing.T) {
 	changed.Authorized, changed.HasTokens, changed.CredentialsUnverified = true, true, true
 	twin := summary("west_2", "West Store", accounts.StatusDisabled)
 	handler, _, session, _ := accountsHandler(t, pending, active, retried, changed, twin)
-	page := func(slug string) string {
-		return sendForm(handler, http.MethodGet, "/operator/accounts/"+slug, nil, session).Body.String()
+	page := func(slug string) string { return openRow(t, handler, "/accounts/"+slug, session) }
+
+	// The list sorts by name and shows every ID, so two accounts that share a
+	// name stay apart.
+	list := sendForm(handler, http.MethodGet, "/operator/", nil, session).Body.String()
+	if e, n, w := strings.Index(list, "account-row-east"), strings.Index(list, "account-row-north"), strings.Index(list, `account-row-west"`); e < 0 || e > n || n > w {
+		t.Error("the list is not sorted by name")
 	}
+	mustContain(t, "list", list, ">west_2</code>", ">west</code>", "Last authorization attempt failed", "New credentials not verified yet")
 
 	body := page("north")
 	mustContain(t, "failed pending account", body,
 		"Last authorization attempt failed", "2 h ago", "did not accept the client ID or secret", "Pending authorization",
 		`ID <code`, "client-north", "Delete North Store?", "This removes North Store and its client credentials.",
-		"API calls for North Store stop until you enable the account again.", `role="combobox"`, `aria-selected="true"`)
+		"API calls for North Store stop until you enable the account again.")
 	if n := strings.Count(body, ">Edit credentials </button>"); n != 1 {
 		t.Errorf("rejected credentials show Edit credentials %d times, want once", n)
 	}
@@ -99,15 +105,6 @@ func TestAccountPageStates(t *testing.T) {
 	if strings.Contains(body, "The tokens are kept.") || strings.Contains(body, "<code class=\"font-mono\">north</code>") {
 		t.Error("the dialogs mention tokens without tokens or name the raw ID")
 	}
-	// Names sort the switcher; a name that two accounts share shows the ID.
-	if e, n, w := strings.Index(body, "account-east"), strings.Index(body, "account-north"), strings.Index(body, "account-west\""); e < 0 || e > n || n > w {
-		t.Error("the switcher is not sorted by name")
-	}
-	mustContain(t, "shared names", body, ">west_2</code>")
-	if strings.Contains(body, ">south</code>") {
-		t.Error("the switcher shows the ID of an account with a unique name")
-	}
-
 	body = page("south")
 	mustContain(t, "active account", body, "Disable South Store?", "The tokens are kept.", "Reauthorize")
 	if strings.Contains(body, "Delete South Store?") || strings.Contains(body, "attempt failed") || strings.Contains(body, "not verified") {
@@ -124,13 +121,11 @@ func TestAccountPageStates(t *testing.T) {
 	}
 }
 
-func TestAddPageHidesSwitcher(t *testing.T) {
+func TestAddPage(t *testing.T) {
 	handler, _, session, _ := accountsHandler(t, summary("north", "North", accounts.StatusActive))
-	body := sendForm(handler, http.MethodGet, "/operator/add?from=north", nil, session).Body.String()
-	mustContain(t, "add page", body, "data-warn-unsaved", "data-validate", `pattern="`+accounts.SlugPattern+`"`, `data-missing="`+admin.MissingSecret+`"`, `href="/operator/accounts/north"`)
-	if strings.Contains(body, "data-combobox") || strings.Contains(body, "/operator/add?") {
-		t.Error("the add page shows the switcher or the Add account link")
-	}
+	body := sendForm(handler, http.MethodGet, "/operator/add", nil, session).Body.String()
+	mustContain(t, "add page", body, "data-warn-unsaved", "data-validate", `pattern="`+accounts.SlugPattern+`"`, `data-missing="`+admin.MissingSecret+`"`, `href="/operator/"`)
+	mustNotContain(t, "add page", body, "account-row-", ">Add account </a>")
 }
 
 func TestAccountFormsShowErrorsInline(t *testing.T) {
@@ -154,7 +149,7 @@ func TestAccountFormsShowErrorsInline(t *testing.T) {
 	if code != http.StatusBadRequest || strings.Contains(body, secret) {
 		t.Fatalf("rejected add = %d, or it shows the secret again", code)
 	}
-	mustContain(t, "rejected add", body, `id="add-slug-note" class="text-xs text-destructive"`, ">"+admin.SlugRule+"</p>", "Enter the client secret again.", `value="West"`, "novalidate", `href="/operator/accounts/north"`)
+	mustContain(t, "rejected add", body, `id="add-slug-note" class="text-xs text-destructive"`, ">"+admin.SlugRule+"</p>", "Enter the client secret again.", `value="West"`, "novalidate", ">Cancel </a>")
 
 	_, body = post("/operator/accounts", url.Values{"slug": {"west"}, "name": {"West"}, "client_id": {"client"}})
 	mustContain(t, "first add without a secret", body, ">"+admin.MissingSecret+"</p>")
