@@ -120,6 +120,8 @@ func New(c config.Config, d Dependencies) (*Gateway, error) {
 	if err != nil {
 		return nil, errors.New("GATEWAY_AUTHORIZATION_URL is invalid")
 	}
+	// Closed when the web listener stops, to end the live views.
+	stopping := make(chan struct{})
 	dashboard := web.New(web.Options{
 		Base:          strings.TrimSuffix(callbackURL.Path, "/oauth/callback"),
 		ConsentOrigin: consentURL.Scheme + "://" + consentURL.Host,
@@ -128,6 +130,8 @@ func New(c config.Config, d Dependencies) (*Gateway, error) {
 		Users:         admin.NewUsers(d.Store),
 		Accounts:      admin.NewAccounts(d.Store, manager),
 		Credentials:   admin.NewCredentials(d.Store),
+		Activity:      admin.NewActivity(d.Store),
+		Stopping:      stopping,
 	})
 	callback := server.NewWeb(observer, callbackURL.EscapedPath(), dashboard, dashboard)
 
@@ -142,6 +146,7 @@ func New(c config.Config, d Dependencies) (*Gateway, error) {
 	if g.callback, err = server.Listen(d.Logger, "callback", c.CallbackListenAddr, callback, oauth.ClientTimeout*time.Duration(c.Refresh.Retry.Attempts+2)+c.Refresh.Retry.MaxDelay*time.Duration(c.Refresh.Retry.Attempts-1)+writeMargin); err != nil {
 		return nil, errors.Join(err, g.api.Close())
 	}
+	g.callback.OnStop(func() { close(stopping) })
 	return g, nil
 }
 

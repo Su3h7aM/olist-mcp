@@ -35,7 +35,8 @@ func run(ctx context.Context) error {
 		return err
 	}
 	defer env.Close()
-	if err := seed(ctx, env); err != nil {
+	tokens, err := seed(ctx, env)
+	if err != nil {
 		return err
 	}
 	instance, err := env.Gateway()
@@ -43,13 +44,15 @@ func run(ctx context.Context) error {
 		return err
 	}
 	fmt.Printf("Dashboard: %s\nTest username: %s\nTest password: %s\n", env.PublicURL, demoUsername, demoPassphrase)
+	go traffic(ctx, "http://"+instance.APIAddr().String(), tokens)
 	return instance.Serve(ctx)
 }
 
-func seed(ctx context.Context, env *demo.Env) error {
+// seed fills the database and returns the credential tokens by name.
+func seed(ctx context.Context, env *demo.Env) (map[string]string, error) {
 	store := env.Store
 	if err := admin.NewUsers(store).Create(ctx, demoUsername, []byte(demoPassphrase)); err != nil {
-		return err
+		return nil, err
 	}
 	for _, example := range []struct {
 		slug, name string
@@ -70,17 +73,17 @@ func seed(ctx context.Context, env *demo.Env) error {
 		clientID := "review-" + example.slug
 		account, err := env.AddAccount(ctx, example.slug, example.name, clientID)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if example.failure != "" {
 			if err := store.RecordAuthorizationFailure(ctx, account.ID, example.failure, storage.AuditEvent{}); err != nil {
-				return err
+				return nil, err
 			}
 		}
 		switch example.status {
 		case accounts.StatusDisabled:
 			if err := store.Disable(ctx, account.Slug); err != nil {
-				return err
+				return nil, err
 			}
 		case accounts.StatusActive, accounts.StatusReauthorizationRequired:
 			now := time.Now()
@@ -89,28 +92,31 @@ func seed(ctx context.Context, env *demo.Env) error {
 				accessExpiry, refreshExpiry = now.Add(-time.Hour), now.Add(-time.Minute)
 			}
 			if err := env.Authorize(ctx, account.ID, clientID, accessExpiry, refreshExpiry); err != nil {
-				return err
+				return nil, err
 			}
 			if example.status == accounts.StatusReauthorizationRequired {
 				state, err := store.TokenState(ctx, account.ID)
 				if err != nil {
-					return err
+					return nil, err
 				}
 				if _, err := store.RequireReauthorization(ctx, storage.TokenRef{AccountID: account.ID, Version: state.Version}); err != nil {
-					return err
+					return nil, err
 				}
 			}
 		}
 		if example.edited {
 			if err := store.UpdateClientCredentials(ctx, account.Slug, clientID, nil, storage.AuditEvent{}); err != nil {
-				return err
+				return nil, err
 			}
 		}
 	}
 	user, err := store.UserByName(ctx, demoUsername)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	_, err = seedCredentials(ctx, env, admin.Actor{ID: user.ID, ClientIP: netip.MustParseAddr("127.0.0.1")})
-	return err
+	tokens, err := seedCredentials(ctx, env, admin.Actor{ID: user.ID, ClientIP: netip.MustParseAddr("127.0.0.1")})
+	if err != nil {
+		return nil, err
+	}
+	return tokens, seedAccessLog(ctx, env)
 }

@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,6 +21,8 @@ const examplePassword = "fake test passphrase"
 type loginStore struct {
 	admin.UserStore
 	admin.AccountStore
+	// mu guards sessions, which a live view reads while the test runs.
+	mu       sync.Mutex
 	sessions map[string]time.Time
 	user     storage.DashboardUser
 	audit    []string
@@ -42,13 +45,24 @@ func (store *loginStore) UserByName(_ context.Context, name string) (storage.Das
 }
 
 func (store *loginStore) StartSession(_ context.Context, _ storage.DashboardUser, previous, next []byte, _, expires, _ time.Time, event storage.AuditEvent) error {
+	store.mu.Lock()
+	defer store.mu.Unlock()
 	delete(store.sessions, string(previous))
 	store.sessions[string(next)] = expires
 	store.audit = append(store.audit, event.Action)
 	return nil
 }
 
+// expireSessions ends every session, as time would.
+func (store *loginStore) expireSessions() {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	clear(store.sessions)
+}
+
 func (store *loginStore) SessionUser(_ context.Context, hash []byte, now time.Time, _, _ time.Duration) (string, error) {
+	store.mu.Lock()
+	defer store.mu.Unlock()
 	if !store.sessions[string(hash)].After(now) {
 		return "", storage.ErrNotFound
 	}

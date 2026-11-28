@@ -89,6 +89,7 @@ templ accountPage(base, csrf string, list []storage.AccountSummary, account stor
 						<div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground">
 							@statusBadge(account.Status)
 							<span>ID <code class="font-mono break-all text-foreground">{ account.Slug }</code></span>
+							@requestsLink(base, logQuery{account: account.Slug})
 						</div>
 					</div>
 					@primaryAction(path, csrf, account)

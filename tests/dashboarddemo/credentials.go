@@ -8,12 +8,12 @@ import (
 )
 
 // seedCredentials creates a credential in every state through the use cases, so
-// that the audit page shows what an operator does. It returns the token of the
-// credential that the demo traffic uses.
-func seedCredentials(ctx context.Context, env *demo.Env, operator admin.Actor) (string, error) {
+// that the audit page shows what an operator does. It returns the token of each
+// credential by name, for the demo traffic.
+func seedCredentials(ctx context.Context, env *demo.Env, operator admin.Actor) (map[string]string, error) {
 	credentials := admin.NewCredentials(env.Store)
 	const receivables = "ListarContasReceberAction"
-	partnerToken := ""
+	tokens := map[string]string{}
 	for _, example := range []struct {
 		name       string
 		accounts   []string
@@ -38,32 +38,30 @@ func seedCredentials(ctx context.Context, env *demo.Env, operator admin.Actor) (
 	} {
 		created, err := credentials.Create(ctx, operator, example.name)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		id := created.Credential.ID
-		if partnerToken == "" {
-			partnerToken = created.Token
-		}
+		tokens[example.name] = created.Token
 		if len(example.accounts) > 0 {
 			draft := admin.PermissionDraft{Accounts: example.accounts, Operations: example.operations, Filters: example.filters}
 			if err := credentials.Grant(ctx, operator, id, draft); err != nil {
-				return "", err
+				return nil, err
 			}
 		}
 		if example.rate != "" {
 			rate, err := admin.ParseRate(example.rate)
 			if err != nil {
-				return "", err
+				return nil, err
 			}
 			if err := credentials.SetRate(ctx, operator, id, rate); err != nil {
-				return "", err
+				return nil, err
 			}
 		}
 		if example.revoked {
 			if err := credentials.Revoke(ctx, operator, id); err != nil {
-				return "", err
+				return nil, err
 			}
 		}
 	}
-	return partnerToken, nil
+	return tokens, nil
 }

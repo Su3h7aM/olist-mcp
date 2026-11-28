@@ -24,7 +24,10 @@ type section struct{ path, label string }
 var (
 	sectionAccounts    = section{"/", "Accounts"}
 	sectionCredentials = section{"/credentials", "Credentials"}
-	sections           = []section{sectionAccounts, sectionCredentials}
+	sectionLog         = section{"/log", "Access log"}
+	sectionUsage       = section{"/usage", "Usage"}
+	sectionAudit       = section{"/audit", "Audit"}
+	sections           = []section{sectionAccounts, sectionCredentials, sectionLog, sectionUsage, sectionAudit}
 )
 
 templ layout(p page) {

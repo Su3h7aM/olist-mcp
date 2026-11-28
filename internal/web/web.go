@@ -23,6 +23,9 @@ type dashboard struct {
 	users         *admin.Users
 	accounts      *admin.Accounts
 	credentials   *admin.Credentials
+	activity      *admin.Activity
+	stopping      <-chan struct{}
+	liveInterval  time.Duration
 }
 
 type session struct {
@@ -39,6 +42,13 @@ type Options struct {
 	Users         *admin.Users
 	Accounts      *admin.Accounts
 	Credentials   *admin.Credentials
+	Activity      *admin.Activity
+	// Stopping is closed when the server stops, so that live views end. It may
+	// be nil.
+	Stopping <-chan struct{}
+	// LiveInterval is how often a live view looks for new requests; zero
+	// selects the default.
+	LiveInterval time.Duration
 }
 
 func New(options Options) http.Handler {
@@ -46,7 +56,10 @@ func New(options Options) http.Handler {
 	if stateTTL <= 0 {
 		stateTTL = defaultStateTTL
 	}
-	d := dashboard{base: options.Base, consentOrigin: options.ConsentOrigin, secure: options.Secure, stateTTL: stateTTL, users: options.Users, accounts: options.Accounts, credentials: options.Credentials}
+	d := dashboard{base: options.Base, consentOrigin: options.ConsentOrigin, secure: options.Secure, stateTTL: stateTTL, users: options.Users, accounts: options.Accounts, credentials: options.Credentials, activity: options.Activity, stopping: options.Stopping, liveInterval: options.LiveInterval}
+	if d.liveInterval <= 0 {
+		d.liveInterval = liveInterval
+	}
 	mux := http.NewServeMux()
 	mux.Handle("GET /assets/", http.StripPrefix("/assets", assets()))
 	mux.HandleFunc("GET /login", d.loginPage)
@@ -72,6 +85,11 @@ func New(options Options) http.Handler {
 	mux.HandleFunc("POST /credentials/{id}/permissions", d.authenticated(d.savePermissions))
 	mux.HandleFunc("POST /credentials/{id}/permissions/check", d.authenticated(d.checkPermissions))
 	mux.HandleFunc("POST /credentials/{id}/accounts/{slug}/remove", d.authenticated(d.removeAccess))
+	mux.HandleFunc("GET /log", d.authenticated(d.logPage))
+	mux.HandleFunc("GET /log/stream", d.authenticated(d.logStream))
+	mux.HandleFunc("GET /log/{id}", d.authenticated(d.logEntryPage))
+	mux.HandleFunc("GET /usage", d.authenticated(d.usagePage))
+	mux.HandleFunc("GET /audit", d.authenticated(d.auditPage))
 	mux.HandleFunc("GET /oauth/callback", d.callback)
 	mux.HandleFunc("/", d.notFound)
 	protected := http.NewCrossOriginProtection().Handler(mux)
@@ -93,7 +111,7 @@ func (d dashboard) authenticated(next func(http.ResponseWriter, *http.Request, s
 	return func(w http.ResponseWriter, r *http.Request) {
 		current, err := d.authenticate(r)
 		if errors.Is(err, admin.ErrSession) {
-			http.Redirect(w, r, d.base+"/login", http.StatusSeeOther)
+			goTo(w, r, d.base+"/login")
 			return
 		}
 		if err != nil {

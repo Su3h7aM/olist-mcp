@@ -1,0 +1,308 @@
+package web
+
+import (
+	"maps"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Su3h7aM/olist-mcp/internal/storage"
+	"github.com/Su3h7aM/olist-mcp/internal/web/components"
+)
+
+templ accessLogView(base, csrf string, view logView, now time.Time) {
+	{{
+		path := base + "/log"
+		query := view.query
+	}}
+	@layout(page{base: base, title: "Access log", csrf: csrf, section: sectionLog, interactive: true}) {
+		<section aria-labelledby="log-title" class="rounded-xl border bg-card shadow-sm">
+			<div class={ components.Section }>
+				<div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
+					<div class="min-w-0">
+						<h1 id="log-title" class="text-xl font-semibold tracking-tight">Access log</h1>
+						<p class="mt-2 text-sm text-muted-foreground">Requests to the API, newest first. Times are UTC.</p>
+					</div>
+					if query.live {
+						@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(query.address(path)), Variant: "outline", Class: components.Action}) { Stop live view }
+					} else if query.canFollow() && view.problem.Field == "" {
+						@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(query.address(path, "live", "1")), Class: components.Action}) { Start live view }
+					}
+				</div>
+				if query.live {
+					<p role="status" class="mt-4 flex items-center gap-2 text-sm text-muted-foreground" data-signals="{streaming: false}">
+						<span aria-hidden="true" class="size-2 shrink-0 rounded-full bg-muted-foreground" data-class="{'bg-success': $streaming, 'motion-safe:animate-pulse': $streaming}"></span>
+						<span data-text="$streaming ? 'Live. New requests appear at the top.' : 'Live view stopped. Reload the page to resume.'">Connecting…</span>
+					</p>
+					<div data-indicator:streaming data-init={ followLog(query.address(path + "/stream")) }></div>
+				}
+			</div>
+			@logFilters(path, view)
+			if view.problem.Field == "" {
+				@logResults(base, query, view.entries, view.older, now)
+			}
+		</section>
+	}
+}
+
+// followLog opens the stream of a live view. Datastar must not open it again
+// by itself, on a hidden tab that returns or after a network error: each new
+// request would count as activity and keep an unattended session alive.
+func followLog(path string) string {
+	return "@get(" + jsString(path) + ", {openWhenHidden: true, retry: 'never'})"
+}
+
+// logFilters is a plain GET form, so the filter stays in the address.
+templ logFilters(path string, view logView) {
+	{{
+		query := view.query
+		names := sharedNames(view.credentials, credentialName)
+	}}
+	<form method="get" action={ templ.SafeURL(path) } novalidate aria-label="Filters" class={ components.Section, components.Separated, "grid grid-cols-2 gap-x-3 gap-y-4 sm:gap-x-6" } data-signals={ "{period: " + jsString(query.period) + "}" }>
+		if query.live {
+			<input type="hidden" name="live" value="1"/>
+		}
+		<div class={ components.Field, "min-w-0" }>
+			@components.Label("credential", "") { Credential }
+			@components.Select(components.InputArgs{ID: "credential", Name: "credential"}) {
+				@components.Option("", query.credential, "All")
+				for _, credential := range sortedCredentials(view.credentials) {
+					if names[strings.ToLower(credential.Name)] {
+						@components.Option(credential.ID, query.credential, credential.Name+" ("+credential.TokenPrefix+")")
+					} else {
+						@components.Option(credential.ID, query.credential, credential.Name)
+					}
+				}
+				@components.Option(anonymous, query.credential, "No valid credential")
+			}
+		</div>
+		<div class={ components.Field, "min-w-0" }>
+			@components.Label("account", "") { Account }
+			@components.Select(components.InputArgs{ID: "account", Name: "account"}) {
+				@components.Option("", query.account, "All")
+				for _, account := range sortedAccounts(view.accounts) {
+					@components.Option(account.Slug, query.account, account.Name+" ("+account.Slug+")")
+				}
+			}
+		</div>
+		<div class={ components.Field, "col-span-2 min-w-0" }>
+			@components.Label("operation", "") { Operation }
+			@components.Select(components.InputArgs{ID: "operation", Name: "operation"}) {
+				@components.Option("", query.operation, "All")
+				for _, group := range operationsByTag() {
+					<optgroup label={ group.tag }>
+						for _, op := range group.operations {
+							@components.Option(op.ID, query.operation, op.Summary)
+						}
+					</optgroup>
+				}
+			}
+		</div>
+		<div class={ components.Field, "min-w-0" }>
+			@components.Label("status", "") { Status }
+			@components.Select(components.InputArgs{ID: "status", Name: "status"}) {
+				@components.Option("", query.status, "All")
+				for _, choice := range statusChoices {
+					@components.Option(choice.key, query.status, choice.label)
+				}
+			}
+		</div>
+		<div class={ components.Field, "min-w-0" }>
+			@components.Label("period", "") { Period }
+			@components.Select(components.InputArgs{ID: "period", Name: "period", Attributes: templ.Attributes{"data-bind:period": true}}) {
+				@components.Option("", query.period, "All kept")
+				for _, choice := range periods {
+					@components.Option(choice.key, query.period, choice.label)
+				}
+				@components.Option(periodCustom, query.period, "Custom")
+			}
+		</div>
+		<div class={ "col-span-2 grid gap-4 sm:grid-cols-2 sm:gap-6", templ.KV("hidden", query.period != periodCustom) } data-class:hidden={ "$period !== " + jsString(periodCustom) }>
+			@customTimeField("from", "From (UTC)", query.from, view)
+			@customTimeField("to", "To (UTC)", query.to, view)
+		</div>
+		<div class="col-span-2 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+			if query.filtered() {
+				@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(path), Variant: "outline", Class: components.Action}) { Clear filters }
+			}
+			@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: components.Action}) { Apply filters }
+		</div>
+	</form>
+}
+
+templ customTimeField(name, label, value string, view logView) {
+	{{
+		invalid := view.problem.Field == name
+		args := components.InputArgs{ID: name, Name: name, Type: "datetime-local", Value: value, Invalid: invalid, Focus: invalid}
+		if invalid {
+			args.DescribedBy = name + "-note"
+		}
+	}}
+	<div class={ components.Field, "min-w-0" }>
+		@components.Label(name, "") { { label } }
+		@components.Input(args)
+		if invalid {
+			<p id={ name + "-note" } role="alert" class={ components.Problem }>{ view.problem.Message }</p>
+		}
+	</div>
+}
+
+// logResults is the list of requests. A live view replaces it.
+templ logResults(base string, query logQuery, entries []storage.AccessLogEntry, older bool, now time.Time) {
+	<div id="log-results" class={ components.Separated }>
+		if len(entries) == 0 {
+			<p class={ components.Section, "text-sm text-muted-foreground" }>
+				if query.filtered() || query.older != 0 {
+					No request matches.
+				} else {
+					No requests yet. They show here when a client calls the API with a credential.
+				}
+			</p>
+		} else {
+			<ul class="divide-y">
+				for _, entry := range entries {
+					@logRow(base, query, entry, now)
+				}
+			</ul>
+		}
+		if older || query.older != 0 {
+			<div class={ components.Section, components.Separated, "flex flex-col gap-3 sm:flex-row sm:justify-between" }>
+				if query.older != 0 {
+					@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(query.address(base + "/log")), Variant: "outline", Class: components.Action}) { Newest requests }
+				}
+				if older {
+					@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(query.address(base+"/log", "before", strconv.FormatInt(entries[len(entries)-1].ID, 10))), Variant: "outline", Class: components.Action + " sm:ml-auto"}) { Older requests }
+				}
+			</div>
+		}
+	</div>
+}
+
+templ logRow(base string, query logQuery, entry storage.AccessLogEntry, now time.Time) {
+	{{ id := strconv.FormatInt(entry.ID, 10) }}
+	<li id={ "log-row-" + id }>
+		<a href={ templ.SafeURL(query.address(base + "/log/" + id)) } class="grid gap-1.5 px-4 py-3 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset sm:px-6">
+			<span class="flex items-start gap-3">
+				@httpStatus(entry.Status)
+				<span class="min-w-0 flex-1 text-sm font-medium break-words">{ operationTitle(entry) }</span>
+				<time class="shrink-0 text-xs text-muted-foreground tabular-nums" datetime={ entry.OccurredAt.UTC().Format(time.RFC3339) } title={ exactTime(entry.OccurredAt) }>{ logTime(entry.OccurredAt, now) }</time>
+			</span>
+			<span class="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+				<span class="min-w-0 break-words">{ credentialLabel(entry) }</span>
+				if entry.AccountSlug != "" {
+					<span class="min-w-0 font-mono break-all">{ accountList(entry.AccountSlug) }</span>
+				}
+				<span class="tabular-nums">{ duration(entry.DurationMs) }</span>
+				if entry.ErrorCode != "" {
+					<code class="font-mono break-all">{ entry.ErrorCode }</code>
+				}
+			</span>
+		</a>
+	</li>
+}
+
+templ httpStatus(status int) {
+	@components.Badge(statusClass(status)) { { strconv.Itoa(status) } }
+}
+
+templ requestView(base, csrf, back string, entry storage.AccessLogEntry, accountName func(string) string) {
+	@layout(page{base: base, title: "Request", csrf: csrf, section: sectionLog, interactive: true}) {
+		<section aria-labelledby="request-title" class="rounded-xl border bg-card shadow-sm">
+			<div class={ components.Section }>
+				<div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
+					<div class="min-w-0">
+						<h1 id="request-title" class="text-xl font-semibold tracking-tight break-words">{ operationTitle(entry) }</h1>
+						<div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground">
+							@httpStatus(entry.Status)
+							if entry.ErrorCode != "" {
+								<code class="font-mono break-all text-foreground">{ entry.ErrorCode }</code>
+							}
+							<time datetime={ entry.OccurredAt.UTC().Format(time.RFC3339) }>{ entry.OccurredAt.UTC().Format("02 Jan 2006 15:04:05 UTC") }</time>
+						</div>
+					</div>
+					@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(back), Variant: "outline", Class: components.Action}) { Back to the log }
+				</div>
+			</div>
+			<dl class={ components.Section, components.Separated, "grid gap-4 text-sm sm:grid-cols-2 sm:gap-x-6" }>
+				@detail("Credential") {
+					if entry.CredentialID != nil {
+						<a class="font-medium text-primary underline underline-offset-4" href={ templ.SafeURL(base + "/credentials/" + *entry.CredentialID) }>{ credentialLabel(entry) }</a>
+					} else {
+						{ credentialLabel(entry) }
+					}
+				}
+				@detail("Token") {
+					if entry.TokenPrefix != "" {
+						<code class="font-mono">{ entry.TokenPrefix }…</code>
+					} else {
+						None
+					}
+				}
+				@detail("Account") {
+					if entry.AccountSlug == "" {
+						None
+					}
+					for _, slug := range strings.FieldsFunc(entry.AccountSlug, func(r rune) bool { return r == ',' }) {
+						<span class="block">{ accountName(slug) } <code class="font-mono text-xs text-muted-foreground">{ slug }</code></span>
+					}
+				}
+				@detail("Client address") {
+					if entry.ClientIP != "" {
+						<code class="font-mono">{ entry.ClientIP }</code>
+					} else {
+						Unknown
+					}
+				}
+				@detail("Duration") { { duration(entry.DurationMs) } }
+				@detail("Response size") { { strconv.FormatInt(entry.ResponseBytes, 10) } bytes }
+				@detail("Calls to Olist") { { strconv.Itoa(entry.Attempts) } }
+				@detail("Request ID") { <code class="font-mono">{ entry.RequestID }</code> }
+			</dl>
+			<dl class={ components.Section, components.Separated, "grid gap-4 text-sm" }>
+				@detail("Request") { <code class="font-mono">{ entry.Method } { entry.Path }</code> }
+				@detail("Query") {
+					@parameters(queryParameters(entry.QueryString), "None")
+				}
+				@detail("Fixed filters applied") {
+					@parameters(filterTexts(entry.FixedFilters), "None")
+				}
+			</dl>
+		</section>
+	}
+}
+
+templ detail(term string) {
+	<div class="min-w-0">
+		<dt class="text-muted-foreground">{ term }</dt>
+		<dd class="mt-1 break-all">
+			{ children... }
+		</dd>
+	</div>
+}
+
+templ parameters(texts []string, none string) {
+	if len(texts) == 0 {
+		{ none }
+	}
+	for _, text := range texts {
+		<code class="block font-mono">{ text }</code>
+	}
+}
+
+// queryParameters writes a logged query string one parameter a line; a query
+// that cannot be read shows as it is.
+func queryParameters(raw string) []string {
+	values, err := url.ParseQuery(raw)
+	if err != nil {
+		return []string{raw}
+	}
+	var texts []string
+	for _, name := range slices.Sorted(maps.Keys(values)) {
+		for _, value := range values[name] {
+			texts = append(texts, name+"="+value)
+		}
+	}
+	return texts
+}

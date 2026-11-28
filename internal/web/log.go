@@ -1,0 +1,302 @@
+package web
+
+import (
+	"errors"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/Su3h7aM/olist-mcp/internal/admin"
+	"github.com/Su3h7aM/olist-mcp/internal/storage"
+	"github.com/starfederation/datastar-go/datastar"
+)
+
+// period is a choice of how far back the log and usage pages look.
+type period struct {
+	key, label string
+	length     time.Duration
+}
+
+var periods = []period{
+	{"1h", "Last hour", time.Hour},
+	{"24h", "Last 24 hours", 24 * time.Hour},
+	{"7d", "Last 7 days", 7 * 24 * time.Hour},
+	{"30d", "Last 30 days", 30 * 24 * time.Hour},
+}
+
+// periodCustom is the period with a start and an end that the operator types.
+// An empty period is everything that the log keeps.
+const periodCustom = "custom"
+
+// customTime is the value format of a datetime-local field. The dashboard
+// reads it as UTC.
+const customTime = "2006-01-02T15:04"
+
+func findPeriod(key string) (period, bool) {
+	at := slices.IndexFunc(periods, func(p period) bool { return p.key == key })
+	if at < 0 {
+		return period{}, false
+	}
+	return periods[at], true
+}
+
+// statusChoice is a choice of the status filter.
+type statusChoice struct {
+	key, label string
+	min, max   int
+}
+
+var statusChoices = []statusChoice{
+	{"ok", "Successful (2xx, 3xx)", 200, 399},
+	{"errors", "Errors (4xx, 5xx)", 400, 599},
+	{"401", "Unauthorized (401)", 401, 401},
+	{"403", "Not allowed (403)", 403, 403},
+	{"404", "Not found (404)", 404, 404},
+	{"429", "Rate limited (429)", 429, 429},
+	{"4xx", "Client errors (4xx)", 400, 499},
+	{"5xx", "Server errors (5xx)", 500, 599},
+}
+
+// anonymous selects the requests without a valid credential.
+const anonymous = "none"
+
+// logQuery is the filter of the access log page, as its address holds it.
+type logQuery struct {
+	credential, account, operation, status, period, from, to string
+	live                                                     bool
+	// older is the ID of the row that the page continues after.
+	older int64
+}
+
+// parseLogQuery reads the address of the log page. An unknown choice does not
+// filter.
+func parseLogQuery(values url.Values) logQuery {
+	q := logQuery{
+		credential: values.Get("credential"), account: values.Get("account"), operation: values.Get("operation"),
+		live: values.Get("live") == "1",
+	}
+	if status := values.Get("status"); slices.ContainsFunc(statusChoices, func(c statusChoice) bool { return c.key == status }) {
+		q.status = status
+	}
+	if key := values.Get("period"); key == periodCustom {
+		q.period, q.from, q.to = key, values.Get("from"), values.Get("to")
+	} else if _, ok := findPeriod(key); ok {
+		q.period = key
+	}
+	if older, err := strconv.ParseInt(values.Get("before"), 10, 64); err == nil && older > 0 {
+		q.older = older
+	}
+	// A view of past requests only cannot show new ones.
+	q.live = q.live && q.canFollow()
+	if q.live {
+		q.older = 0
+	}
+	return q
+}
+
+func (q logQuery) canFollow() bool { return q.to == "" }
+
+// filtered tells whether any filter is set.
+func (q logQuery) filtered() bool {
+	return q.credential+q.account+q.operation+q.status+q.period != ""
+}
+
+// values is the filter as query values, without the page and the live view.
+func (q logQuery) values() url.Values {
+	values := url.Values{}
+	for name, value := range map[string]string{
+		"credential": q.credential, "account": q.account, "operation": q.operation,
+		"status": q.status, "period": q.period, "from": q.from, "to": q.to,
+	} {
+		if value != "" {
+			values.Set(name, value)
+		}
+	}
+	return values
+}
+
+// address is path with the filter and the extra values, given as name and
+// value pairs.
+func (q logQuery) address(path string, extra ...string) string {
+	values := q.values()
+	for i := 0; i+1 < len(extra); i += 2 {
+		values.Set(extra[i], extra[i+1])
+	}
+	if len(values) == 0 {
+		return path
+	}
+	return path + "?" + values.Encode()
+}
+
+// filter is the storage filter of the query at now. The error is a FormError
+// of the custom period.
+func (q logQuery) filter(now time.Time) (storage.AccessLogFilter, error) {
+	filter := storage.AccessLogFilter{AccountSlug: q.account, OperationID: q.operation, OlderThanID: q.older}
+	if q.credential == anonymous {
+		filter.Anonymous = true
+	} else {
+		filter.CredentialID = q.credential
+	}
+	for _, choice := range statusChoices {
+		if choice.key == q.status {
+			filter.MinStatus, filter.MaxStatus = choice.min, choice.max
+		}
+	}
+	if chosen, ok := findPeriod(q.period); ok {
+		filter.Since = now.Add(-chosen.length)
+	}
+	for _, field := range []struct {
+		name, value string
+		target      *time.Time
+	}{{"from", q.from, &filter.Since}, {"to", q.to, &filter.Until}} {
+		if field.value == "" {
+			continue
+		}
+		at, err := time.ParseInLocation(customTime, field.value, time.UTC)
+		if err != nil {
+			return filter, admin.FormError{Field: field.name, Message: "Enter a date and a time."}
+		}
+		*field.target = at
+	}
+	if !filter.Until.IsZero() {
+		// The end includes its whole minute.
+		filter.Until = filter.Until.Add(time.Minute - time.Microsecond)
+		if filter.Until.Before(filter.Since) {
+			return filter, admin.FormError{Field: "to", Message: "The end is before the start."}
+		}
+	}
+	return filter, nil
+}
+
+// logView is what the access log page shows.
+type logView struct {
+	query       logQuery
+	credentials []storage.Credential
+	accounts    []storage.AccountSummary
+	entries     []storage.AccessLogEntry
+	older       bool
+	problem     admin.FormError
+}
+
+func (d dashboard) logPage(w http.ResponseWriter, r *http.Request, current session) {
+	now := time.Now()
+	view := logView{query: parseLogQuery(r.URL.Query())}
+	status := http.StatusOK
+	filter, err := view.query.filter(now)
+	if errors.As(err, &view.problem) {
+		status = http.StatusBadRequest
+		view.query.live = false
+	} else if view.entries, view.older, err = d.activity.Requests(r.Context(), filter); err != nil {
+		serverError(w)
+		return
+	}
+	if view.credentials, err = d.credentials.List(r.Context()); err != nil {
+		serverError(w)
+		return
+	}
+	if view.accounts, err = d.accounts.List(r.Context()); err != nil {
+		serverError(w)
+		return
+	}
+	d.datastarPolicy(w)
+	render(w, r, status, accessLogView(d.base, current.csrf, view, now))
+}
+
+func (d dashboard) logEntryPage(w http.ResponseWriter, r *http.Request, current session) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		d.notFound(w, r)
+		return
+	}
+	entry, err := d.activity.Request(r.Context(), id)
+	if errors.Is(err, storage.ErrNotFound) {
+		d.notFound(w, r)
+		return
+	}
+	if err != nil {
+		serverError(w)
+		return
+	}
+	list, err := d.accounts.List(r.Context())
+	if err != nil {
+		serverError(w)
+		return
+	}
+	d.datastarPolicy(w)
+	back := parseLogQuery(r.URL.Query()).address(d.base + "/log")
+	render(w, r, http.StatusOK, requestView(d.base, current.csrf, back, entry, accountNames(list)))
+}
+
+const (
+	liveInterval = time.Second
+	// liveHeartbeat keeps a quiet stream open through proxies.
+	liveHeartbeat = 15 * time.Second
+	// liveWriteTimeout is the time that one message of a stream may take.
+	liveWriteTimeout = 30 * time.Second
+)
+
+// logStream sends the newest matching requests, then again each time a new one
+// is logged. It ends when the operator leaves, the session ends or the gateway
+// stops. It does not count as activity of the session.
+func (d dashboard) logStream(w http.ResponseWriter, r *http.Request, current session) {
+	query := parseLogQuery(r.URL.Query())
+	query.live, query.older = true, 0
+	filter, err := query.filter(time.Now())
+	if err != nil || !query.canFollow() {
+		http.Error(w, "Invalid filter", http.StatusBadRequest)
+		return
+	}
+	live, err := d.activity.Follow(r.Context(), filter)
+	if err != nil {
+		serverError(w)
+		return
+	}
+	// The write timeout of the server is for one answer; a stream moves its
+	// deadline as long as it runs.
+	deadline := http.NewResponseController(w)
+	extend := func() { _ = deadline.SetWriteDeadline(time.Now().Add(liveWriteTimeout)) }
+	extend()
+	stream := datastar.NewSSE(w, r)
+	send := func() error {
+		return stream.PatchElementTempl(logResults(d.base, query, live.Window(), false, time.Now()))
+	}
+	if send() != nil {
+		return
+	}
+	ticker := time.NewTicker(d.liveInterval)
+	defer ticker.Stop()
+	sent := time.Now()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-d.stopping:
+			return
+		case <-ticker.C:
+		}
+		extend()
+		if err := d.users.Active(r.Context(), current.token); err != nil {
+			if errors.Is(err, admin.ErrSession) {
+				goTo(w, r, d.base+"/login")
+			}
+			return
+		}
+		changed, err := live.Poll(r.Context())
+		switch {
+		case err != nil:
+			return
+		case changed:
+			err = send()
+		case time.Since(sent) >= liveHeartbeat:
+			err = stream.PatchSignals([]byte("{}"))
+		default:
+			continue
+		}
+		if err != nil {
+			return
+		}
+		sent = time.Now()
+	}
+}

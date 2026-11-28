@@ -186,15 +186,29 @@ func (u *Users) Login(ctx context.Context, username string, password []byte, pre
 }
 
 func (u *Users) Authenticate(ctx context.Context, token string) (string, error) {
+	return u.session(ctx, token, SessionIdleTimeout)
+}
+
+// session returns the user of a valid session and moves its idle expiry to
+// idle from now, when that is later.
+func (u *Users) session(ctx context.Context, token string, idle time.Duration) (string, error) {
 	hash := sessionHash(token)
 	if hash == nil {
 		return "", ErrSession
 	}
-	id, err := u.store.SessionUser(ctx, hash, u.now(), SessionIdleTimeout, SessionTouchInterval)
+	id, err := u.store.SessionUser(ctx, hash, u.now(), idle, SessionTouchInterval)
 	if errors.Is(err, storage.ErrNotFound) {
 		return "", ErrSession
 	}
 	return id, err
+}
+
+// Active checks that a session is still valid without extending it. A request
+// that stays open, like a live view, is no activity of the operator.
+func (u *Users) Active(ctx context.Context, token string) error {
+	// With no idle time to add, the store never moves the idle expiry.
+	_, err := u.session(ctx, token, 0)
+	return err
 }
 
 func (u *Users) Logout(ctx context.Context, actor, token string, ip netip.Addr) error {

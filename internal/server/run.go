@@ -49,6 +49,11 @@ func Listen(logger *slog.Logger, name, address string, handler http.Handler, wri
 // Addr returns the address of the socket.
 func (l *Listener) Addr() net.Addr { return l.socket.Addr() }
 
+// OnStop calls f when the server starts to stop, so that a handler that runs
+// until its caller leaves can end before the shutdown waits for it. Call it
+// before Serve.
+func (l *Listener) OnStop(f func()) { l.server.RegisterOnShutdown(f) }
+
 // Close closes the socket of a listener that was never served.
 func (l *Listener) Close() error { return l.socket.Close() }
 

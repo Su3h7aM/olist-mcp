@@ -22,10 +22,11 @@ A grant can fix an official query parameter for one account and operation. The G
 4. Open the web URL and sign in. Add an account with its slug, name, OAuth client ID and OAuth client secret. Open **Manage** for the account and select **Authorize**. After Olist returns the result, select **Return to accounts**.
 5. Check the account status and token expiry on the **Accounts** page. Use **Manage** to rename, reauthorize or disable an account.
 6. Open **Credentials** and add a credential for each client. The dashboard shows its token once. A new credential can read nothing: select **Add access**, then the accounts and the read operations, with an optional fixed filter on an official query parameter. Write operations are shown but cannot be granted yet. On the same page, set an optional request rate per account, edit or remove the access to an account, or revoke the credential. A revoked credential cannot be restored.
+7. Use **Access log** to search requests by credential, account, operation, status and period (times are UTC), open one request, or start the live view. The live view does not keep your session open: it ends when the session expires. **Usage** counts requests, errors and 429 answers per credential and account. **Audit** lists the administrative actions with their user, time and target. The log keeps rows for `GATEWAY_ACCESS_LOG_RETENTION` (default 90 days).
 
 Use `gateway user reset-password operator < /path/to/protected/password-file` to set a new password and end the user's existing sessions. For local development, the loopback HTTP URL works without TLS.
 
-Run `scripts/dashboard-demo` with Podman or Docker to review the dashboard locally. The script starts a temporary PostgreSQL container and a fake Olist server, then prints the URL and test login. Press Ctrl+C to stop the demo and remove its database. To add an account in the demo, use a fake client ID and the client secret `local-demo-client`.
+Run `scripts/dashboard-demo` with Podman or Docker to review the dashboard locally. The script starts a temporary PostgreSQL container and a fake Olist server, seeds accounts, credentials and requests, sends a demo request every few seconds, and prints the URL and test login. Press Ctrl+C to stop the demo and remove its database. To add an account in the demo, use a fake client ID and the client secret `local-demo-client`.
 
 ## Building and testing
 
