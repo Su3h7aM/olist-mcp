@@ -4,7 +4,7 @@
 - agent: -
 - branch: issue/0026-orders-slice
 - depends-on: 0024, 0025, 0032, 0033
-- touches: internal/replica (order tables), internal/sync (orders), internal/query (new), internal/proxy or internal/mirror, internal/web (sync status), tests/mockolist, tests/integration
+- touches: internal/replica (order tables), internal/sync (orders), internal/query (new), internal/proxy or internal/mirror, tests/mockolist, tests/integration
 - docs: ARCH.md, docs/olist-api.md
 
 ## Goal
@@ -15,7 +15,7 @@ The first resource end to end: Olist -> replica -> mirror. Phase D of `PLAN.md`.
 - [ ] Initial load in two phases (list, then detail by priority), incremental sync with `dataAlteracao`/`dataAtualizacao` and overlapping windows, dependency order, durable jobs.
 - [ ] Read-through: a detail or list not yet replicated for the account is fetched from Olist, stored and answered.
 - [ ] Mirror routes of orders served from the replica with the official parameters; parity tests against the fake Olist (same request, same answer) for every supported parameter; a parameter without a replica predicate goes read-through.
-- [ ] Dashboard: sync status per account and resource.
+- [ ] Coverage rows (`replica_coverage`) kept current by the sync, so the dashboard page (0035) can show them.
 - [ ] Gate green.
 
 ## Notes
