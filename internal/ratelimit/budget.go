@@ -1,6 +1,7 @@
 package ratelimit
 
 import (
+	"container/list"
 	"context"
 	"fmt"
 	"math"
@@ -12,15 +13,35 @@ import (
 
 // Budget is the request budget of one account. It is safe for concurrent use.
 type Budget struct {
-	cfg   Config
-	slots chan struct{} // one element for each request in flight
+	cfg Config
 
-	// mu keeps the clock reads in order for the limiter and guards the fields
-	// below it.
 	mu           sync.Mutex
+	quotas       [quotaCount]minuteQuota
+	sync         *rate.Limiter
+	starts       [OlistShortLimit]time.Time
+	nextStart    int
+	inFlight     int
+	blockedUntil time.Time
+	queues       [laneCount]list.List
+	sequence     uint64
+	timer        Timer
+	wakeAt       time.Time
+	wakeID       uint64
+	stats        Stats
+}
+
+type minuteQuota struct {
 	limiter      *rate.Limiter
 	blockedUntil time.Time
-	stats        Stats
+}
+
+type waiter struct {
+	ctx      context.Context
+	lane     Lane
+	sequence uint64
+	queued   *list.Element
+	done     chan struct{}
+	err      error
 }
 
 // Stats are the counters of one budget since its creation.
@@ -54,24 +75,48 @@ func (e *WaitError) Error() string {
 func (e *WaitError) Unwrap() error { return e.Err }
 
 // Acquire waits for permission to send one request to Olist: a free concurrency
-// slot, no active block and one token. Call release when the response is
+// slot, no active block and capacity in every limit for lane. Call release when the response is
 // complete, after Observe. More calls to release do nothing.
 //
-// The error is always a *WaitError. Acquire returns at once, without a wait,
+// An unsuccessful wait returns a *WaitError. Acquire returns at once
 // when the known wait would pass the deadline of ctx.
-func (b *Budget) Acquire(ctx context.Context) (release func(), err error) {
-	var waitStart time.Time // zero while the call did not wait
-	defer func() { b.recordWait(waitStart) }()
+func (b *Budget) Acquire(ctx context.Context, lane Lane) (release func(), err error) {
+	if lane >= laneCount {
+		return nil, fmt.Errorf("ratelimit: invalid lane %d", lane)
+	}
+	b.mu.Lock()
+	now := b.cfg.Clock.Now()
+	if err := checkWait(ctx, now, b.delay(lane, now)); err != nil {
+		b.mu.Unlock()
+		return nil, err
+	}
+	w := waiter{ctx: ctx, lane: lane, sequence: b.sequence, done: make(chan struct{})}
+	b.sequence++
+	w.queued = b.queues[lane].PushBack(&w)
+	b.dispatch(now)
+	waits := w.queued != nil
+	b.mu.Unlock()
 
-	if err := b.takeSlot(ctx, &waitStart); err != nil {
-		return nil, err
+	if waits {
+		select {
+		case <-w.done:
+		case <-ctx.Done():
+			b.mu.Lock()
+			if w.queued != nil {
+				b.finish(&w, &WaitError{Err: ctx.Err()})
+				b.dispatch(b.cfg.Clock.Now())
+			}
+			b.mu.Unlock()
+		}
+		b.mu.Lock()
+		b.stats.Waits++
+		b.stats.WaitTime += b.cfg.Clock.Now().Sub(now)
+		b.mu.Unlock()
 	}
-	release = sync.OnceFunc(func() { <-b.slots })
-	if err := b.takeToken(ctx, &waitStart); err != nil {
-		release()
-		return nil, err
+	if w.err != nil {
+		return nil, w.err
 	}
-	return release, nil
+	return sync.OnceFunc(b.release), nil
 }
 
 // Stats returns a snapshot of the counters.
@@ -81,95 +126,117 @@ func (b *Budget) Stats() Stats {
 	return b.stats
 }
 
-func (b *Budget) takeSlot(ctx context.Context, waitStart *time.Time) error {
-	// A block that passes the deadline fails now, not after the queue.
-	if err := b.checkWait(ctx, b.blockedFor()); err != nil {
-		return err
-	}
-	select {
-	case b.slots <- struct{}{}:
-		return nil
-	default:
-	}
-	b.startWait(waitStart)
-	select {
-	case b.slots <- struct{}{}:
-		return nil
-	case <-ctx.Done():
-		return &WaitError{Err: ctx.Err()}
-	}
+func (b *Budget) release() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.inFlight--
+	b.dispatch(b.cfg.Clock.Now())
 }
 
-func (b *Budget) takeToken(ctx context.Context, waitStart *time.Time) error {
-	for {
-		// A context that ended must not consume a token.
-		if err := b.checkWait(ctx, 0); err != nil {
-			return err
+// dispatch grants the slot and all tokens together. Its caller holds mu.
+func (b *Budget) dispatch(now time.Time) {
+	for b.inFlight < b.cfg.MaxConcurrent {
+		var next *waiter
+		var wakeAt time.Time
+		priority := laneCount
+		for lane := range laneCount {
+			if lane.priority() > priority {
+				break
+			}
+			for front := b.queues[lane].Front(); front != nil; front = b.queues[lane].Front() {
+				w := front.Value.(*waiter)
+				delay := b.delay(lane, now)
+				if err := checkWait(w.ctx, now, delay); err != nil {
+					b.finish(w, err)
+					continue
+				}
+				priority = lane.priority()
+				if delay > 0 {
+					if at := now.Add(delay); wakeAt.IsZero() || at.Before(wakeAt) {
+						wakeAt = at
+					}
+				} else if next == nil || w.sequence < next.sequence {
+					next = w
+				}
+				break
+			}
 		}
-		delay := b.tryToken()
-		if delay == 0 {
-			return nil
+		if next == nil {
+			b.setWake(wakeAt)
+			return
 		}
-		if err := b.checkWait(ctx, delay); err != nil {
-			return err
+		if err := next.ctx.Err(); err != nil {
+			b.finish(next, &WaitError{Err: err})
+			continue
 		}
-		b.startWait(waitStart)
-		// Check again after the pause: Observe can extend the block, and
-		// other callers compete for the token.
-		select {
-		case <-b.cfg.Clock.After(delay):
-		case <-ctx.Done():
-			return &WaitError{Err: ctx.Err()}
+		b.quotas[next.lane.quota()].limiter.AllowN(now, 1)
+		if next.lane == LaneSync {
+			b.sync.AllowN(now, 1)
 		}
+		b.starts[b.nextStart] = now
+		b.nextStart = (b.nextStart + 1) % len(b.starts)
+		b.inFlight++
+		b.finish(next, nil)
 	}
+	b.setWake(time.Time{})
 }
 
-// checkWait returns the reason not to start a wait of the given length.
-func (b *Budget) checkWait(ctx context.Context, delay time.Duration) error {
+func (b *Budget) finish(w *waiter, err error) {
+	b.queues[w.lane].Remove(w.queued)
+	w.queued = nil
+	w.err = err
+	close(w.done)
+}
+
+func (b *Budget) setWake(at time.Time) {
+	if at.Equal(b.wakeAt) {
+		return
+	}
+	if b.timer != nil {
+		b.timer.Stop()
+		b.timer = nil
+	}
+	b.wakeAt = at
+	b.wakeID++
+	if at.IsZero() {
+		return
+	}
+	id := b.wakeID
+	b.timer = b.cfg.Clock.AfterFunc(at.Sub(b.cfg.Clock.Now()), func() {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if id == b.wakeID {
+			b.wakeAt, b.timer = time.Time{}, nil
+			b.dispatch(b.cfg.Clock.Now())
+		}
+	})
+}
+
+func checkWait(ctx context.Context, now time.Time, delay time.Duration) error {
 	if err := ctx.Err(); err != nil {
 		return &WaitError{Err: err}
 	}
-	if deadline, ok := ctx.Deadline(); ok && b.cfg.Clock.Now().Add(delay).After(deadline) {
+	if deadline, ok := ctx.Deadline(); ok && now.Add(delay).After(deadline) {
 		return &WaitError{Err: context.DeadlineExceeded, Delay: delay}
 	}
 	return nil
 }
 
-// tryToken consumes one token if the account can send now, and returns zero.
-// If not, it returns the time to wait before the next try.
-func (b *Budget) tryToken() time.Duration {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	now := b.cfg.Clock.Now()
-	if blocked := b.blockedUntil.Sub(now); blocked > 0 {
-		return blocked
+func (b *Budget) delay(lane Lane, now time.Time) time.Duration {
+	quota := &b.quotas[lane.quota()]
+	blocked := max(b.blockedUntil.Sub(now), quota.blockedUntil.Sub(now))
+	short := b.starts[b.nextStart].Add(time.Second).Sub(now)
+	delay := max(blocked, short, tokenDelay(quota.limiter, now))
+	if lane == LaneSync {
+		delay = max(delay, tokenDelay(b.sync, now))
 	}
-	if b.limiter.AllowN(now, 1) {
+	return delay
+}
+
+func tokenDelay(limiter *rate.Limiter, now time.Time) time.Duration {
+	missing := 1 - limiter.TokensAt(now)
+	if missing <= 0 {
 		return 0
 	}
-	missing := 1 - b.limiter.TokensAt(now)
-	return time.Duration(math.Ceil(missing / float64(b.limiter.Limit()) * float64(time.Second)))
-}
-
-// blockedFor returns the time left in the current block, or zero.
-func (b *Budget) blockedFor() time.Duration {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return max(b.blockedUntil.Sub(b.cfg.Clock.Now()), 0)
-}
-
-func (b *Budget) startWait(start *time.Time) {
-	if start.IsZero() {
-		*start = b.cfg.Clock.Now()
-	}
-}
-
-func (b *Budget) recordWait(start time.Time) {
-	if start.IsZero() {
-		return
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.stats.Waits++
-	b.stats.WaitTime += b.cfg.Clock.Now().Sub(start)
+	return time.Duration(math.Ceil(missing / float64(limiter.Limit()) * float64(time.Second)))
 }

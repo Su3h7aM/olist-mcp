@@ -166,7 +166,7 @@ func newHarness(replies ...reply) *harness {
 			Transport:        fake,
 		},
 		budget: ratelimit.Config{
-			PerMinute: 600, Burst: 100, MaxConcurrent: 4, MaxBlock: 2 * time.Minute,
+			PerMinute: 600, WritePerMinute: 60, SyncPercent: 25, Burst: 4, MaxConcurrent: 4, MaxBlock: 2 * time.Minute,
 		},
 		options: Options{
 			Retry:   RetryPolicy{Attempts: 3, BaseDelay: time.Second, MaxDelay: 10 * time.Second},

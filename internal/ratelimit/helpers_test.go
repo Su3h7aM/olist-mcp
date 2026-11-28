@@ -3,6 +3,7 @@ package ratelimit
 import (
 	"context"
 	"net/http"
+	"slices"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -14,12 +15,24 @@ import (
 type fakeClock struct {
 	mu     sync.Mutex
 	now    time.Time
-	timers []fakeTimer
+	timers []*fakeTimer
 }
 
 type fakeTimer struct {
-	at time.Time
-	c  chan time.Time
+	clock *fakeClock
+	at    time.Time
+	fn    func()
+}
+
+func (timer *fakeTimer) Stop() bool {
+	clock := timer.clock
+	clock.mu.Lock()
+	defer clock.mu.Unlock()
+	if index := slices.Index(clock.timers, timer); index >= 0 {
+		clock.timers = slices.Delete(clock.timers, index, index+1)
+		return true
+	}
+	return false
 }
 
 // newFakeClock starts at the time of the bubble, which context deadlines use.
@@ -32,11 +45,17 @@ func (f *fakeClock) Now() time.Time {
 }
 
 func (f *fakeClock) After(d time.Duration) <-chan time.Time {
+	c := make(chan time.Time, 1)
+	f.AfterFunc(d, func() { c <- f.Now() })
+	return c
+}
+
+func (f *fakeClock) AfterFunc(d time.Duration, fn func()) Timer {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	c := make(chan time.Time, 1)
-	f.timers = append(f.timers, fakeTimer{at: f.now.Add(d), c: c})
-	return c
+	timer := &fakeTimer{clock: f, at: f.now.Add(d), fn: fn}
+	f.timers = append(f.timers, timer)
+	return timer
 }
 
 // advance moves the clock, fires the timers that are due and waits until all
@@ -45,21 +64,26 @@ func (f *fakeClock) advance(d time.Duration) {
 	f.mu.Lock()
 	f.now = f.now.Add(d)
 	pending := f.timers[:0]
+	var due []func()
 	for _, timer := range f.timers {
 		if timer.at.After(f.now) {
 			pending = append(pending, timer)
 			continue
 		}
-		timer.c <- f.now
+		due = append(due, timer.fn)
 	}
+	clear(f.timers[len(pending):])
 	f.timers = pending
 	f.mu.Unlock()
+	for _, fn := range due {
+		fn()
+	}
 	synctest.Wait()
 }
 
 // testConfig gives one token each second, so that expected waits are exact.
 func testConfig() Config {
-	return Config{PerMinute: 60, Burst: 2, MaxConcurrent: 4, Reserve: 10, MaxBlock: 5 * time.Minute}
+	return Config{PerMinute: 60, WritePerMinute: 30, SyncPercent: 25, Burst: 2, MaxConcurrent: 4, Reserve: 10, MaxBlock: 5 * time.Minute}
 }
 
 func newRegistry(t *testing.T, cfg Config) *Registry {
@@ -96,13 +120,24 @@ type result struct {
 
 // start calls Acquire in a goroutine and waits until it returns or parks.
 func start(ctx context.Context, b *Budget) <-chan result {
+	return startInLane(ctx, b, LaneLive)
+}
+
+func startInLane(ctx context.Context, b *Budget, lane Lane) <-chan result {
 	done := make(chan result, 1)
 	go func() {
-		release, err := b.Acquire(ctx)
+		release, err := b.Acquire(ctx, lane)
 		done <- result{release, err}
 	}()
 	synctest.Wait()
 	return done
+}
+
+func (b *Budget) blockedFor() time.Duration {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	now := b.cfg.Clock.Now()
+	return max(b.blockedUntil.Sub(now), b.quotas[readQuota].blockedUntil.Sub(now), 0)
 }
 
 func mustPending(t *testing.T, done <-chan result) {

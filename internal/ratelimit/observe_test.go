@@ -48,7 +48,7 @@ func TestObserveBlocks(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				b, _ := newBudget(t, testConfig())
-				if got := b.Observe(tc.status, tc.headers); got != tc.limited {
+				if got := b.Observe(LaneLive, tc.status, tc.headers); got != tc.limited {
 					t.Errorf("limited = %t, want %t", got, tc.limited)
 				}
 				if got := b.blockedFor(); got != tc.block {
@@ -64,7 +64,7 @@ func TestDefaultBlockRespectsMaximum(t *testing.T) {
 		cfg := testConfig()
 		cfg.MaxBlock = 10 * time.Second
 		b, _ := newBudget(t, cfg)
-		b.Observe(429, nil)
+		b.Observe(LaneLive, 429, nil)
 		if got := b.blockedFor(); got != cfg.MaxBlock {
 			t.Errorf("block = %s, want %s", got, cfg.MaxBlock)
 		}
@@ -74,12 +74,12 @@ func TestDefaultBlockRespectsMaximum(t *testing.T) {
 func TestObserveNeverShortensBlock(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		b, clock := newBudget(t, testConfig())
-		b.Observe(429, headers(headerReset, "60"))
+		b.Observe(LaneLive, 429, headers(headerReset, "60"))
 		clock.advance(10 * time.Second)
 
 		// Late responses of requests that started before the block.
-		b.Observe(429, headers(headerRetryAfter, "1"))
-		b.Observe(200, headers(headerRemaining, "100", headerReset, "1"))
+		b.Observe(LaneLive, 429, headers(headerRetryAfter, "1"))
+		b.Observe(LaneLive, 200, headers(headerRemaining, "100", headerReset, "1"))
 
 		if got, want := b.blockedFor(), 50*time.Second; got != want {
 			t.Errorf("block = %s, want %s", got, want)
@@ -106,8 +106,8 @@ func TestObserveAdaptsRate(t *testing.T) {
 			{"100000", 60},
 			{"99999999999999999999", 60},
 		} {
-			b.Observe(200, headers(headerLimit, step.limit))
-			if got, want := b.limiter.Limit(), perMinute(step.want); got != want {
+			b.Observe(LaneLive, 200, headers(headerLimit, step.limit))
+			if got, want := b.quotas[readQuota].limiter.Limit(), perMinute(step.want); got != want {
 				t.Errorf("after limit %q: rate = %v, want %v", step.limit, got, want)
 			}
 		}
@@ -119,19 +119,19 @@ func TestObserveKeepsRateOnLimitResponse(t *testing.T) {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				budget, clock := newBudget(t, testConfig())
-				budget.Observe(http.StatusOK, headers(headerLimit, "40"))
-				if !budget.Observe(status, headers(headerLimit, "4", headerRemaining, "0", headerReset, "1")) {
+				budget.Observe(LaneLive, http.StatusOK, headers(headerLimit, "40"))
+				if !budget.Observe(LaneLive, status, headers(headerLimit, "4", headerRemaining, "0", headerReset, "1")) {
 					t.Fatal("Observe did not report a limit response")
 				}
 				if got := budget.blockedFor(); got != time.Second {
 					t.Errorf("block = %s, want 1s", got)
 				}
-				if got, want := budget.limiter.Limit(), perMinute(30); got != want {
+				if got, want := budget.quotas[readQuota].limiter.Limit(), perMinute(30); got != want {
 					t.Errorf("rate after limit response = %v, want %v", got, want)
 				}
 				clock.advance(time.Second)
-				budget.Observe(http.StatusOK, headers(headerLimit, "60"))
-				if got, want := budget.limiter.Limit(), perMinute(50); got != want {
+				budget.Observe(LaneLive, http.StatusOK, headers(headerLimit, "60"))
+				if got, want := budget.quotas[readQuota].limiter.Limit(), perMinute(50); got != want {
 					t.Errorf("rate after success = %v, want %v", got, want)
 				}
 			})
@@ -145,7 +145,7 @@ func TestLowerRateMakesCallersWaitLonger(t *testing.T) {
 		cfg.Burst = 1
 		b, clock := newBudget(t, cfg)
 		mustGrant(t, start(t.Context(), b))
-		b.Observe(200, headers(headerLimit, "40")) // 30 per minute
+		b.Observe(LaneLive, 200, headers(headerLimit, "40")) // 30 per minute
 
 		done := start(t.Context(), b)
 		clock.advance(time.Second)

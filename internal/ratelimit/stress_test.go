@@ -15,7 +15,7 @@ import (
 func TestConcurrentUse(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const accounts, callers, requests = 4, 25, 20
-		cfg := Config{PerMinute: 6000, Burst: 3, MaxConcurrent: 5, Reserve: 10, MaxBlock: time.Minute}
+		cfg := Config{PerMinute: 6000, WritePerMinute: 60, SyncPercent: 25, Burst: 3, MaxConcurrent: 3, Reserve: 10, MaxBlock: time.Minute}
 		r := newRegistry(t, cfg)
 		begin := time.Now()
 
@@ -28,7 +28,7 @@ func TestConcurrentUse(t *testing.T) {
 				wg.Go(func() {
 					b := r.For(id)
 					for request := range requests {
-						release, err := b.Acquire(t.Context())
+						release, err := b.Acquire(t.Context(), LaneLive)
 						if err != nil {
 							t.Errorf("%s: %v", id, err)
 							return
@@ -46,9 +46,9 @@ func TestConcurrentUse(t *testing.T) {
 						}
 						time.Sleep(200 * time.Millisecond) // virtual time
 						if (caller+request)%97 == 0 {
-							b.Observe(429, headers(headerRetryAfter, "1"))
+							b.Observe(LaneLive, 429, headers(headerRetryAfter, "1"))
 						} else {
-							b.Observe(200, headers(headerLimit, "1000", headerRemaining, "500", headerReset, "30"))
+							b.Observe(LaneLive, 200, headers(headerLimit, "1000", headerRemaining, "500", headerReset, "30"))
 						}
 						_ = b.Stats()
 						inFlight.Add(-1)

@@ -69,7 +69,8 @@ func (h *handler) attempt(ctx context.Context, cred *policy.Credential, accountI
 	if err := h.credLimits.Wait(ctx, cred.ID, accountID, cred.RatePerMinute); err != nil {
 		return nil, false, err
 	}
-	release, err := budget.Acquire(ctx)
+	const lane = ratelimit.LaneLive
+	release, err := budget.Acquire(ctx, lane)
 	if err != nil {
 		return nil, false, err
 	}
@@ -77,7 +78,7 @@ func (h *handler) attempt(ctx context.Context, cred *policy.Credential, accountI
 	report.Attempts++
 	res, err = h.client.Get(ctx, request)
 	if res != nil {
-		limited = budget.Observe(res.Status, res.Header)
+		limited = budget.Observe(lane, res.Status, res.Header)
 	}
 	return res, limited, err
 }

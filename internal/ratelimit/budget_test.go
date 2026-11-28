@@ -10,11 +10,14 @@ import (
 
 func TestNewRegistryRejectsBadConfig(t *testing.T) {
 	for name, change := range map[string]func(*Config){
-		"no rate":          func(c *Config) { c.PerMinute = 0 },
-		"no burst":         func(c *Config) { c.Burst = 0 },
-		"no concurrency":   func(c *Config) { c.MaxConcurrent = 0 },
-		"negative reserve": func(c *Config) { c.Reserve = -1 },
-		"no maximum block": func(c *Config) { c.MaxBlock = 0 },
+		"no rate":           func(c *Config) { c.PerMinute = 0 },
+		"no write rate":     func(c *Config) { c.WritePerMinute = 0 },
+		"no sync share":     func(c *Config) { c.SyncPercent = 0 },
+		"excess sync share": func(c *Config) { c.SyncPercent = 101 },
+		"no burst":          func(c *Config) { c.Burst = 0 },
+		"no concurrency":    func(c *Config) { c.MaxConcurrent = 0 },
+		"negative reserve":  func(c *Config) { c.Reserve = -1 },
+		"no maximum block":  func(c *Config) { c.MaxBlock = 0 },
 	} {
 		cfg := testConfig()
 		change(&cfg)
@@ -83,14 +86,14 @@ func TestAccountsAreIndependent(t *testing.T) {
 
 		// Account a uses its slot and its token, and gets a block.
 		release := mustGrant(t, start(t.Context(), a))
-		a.Observe(429, headers(headerLimit, "11", headerReset, "60"))
+		a.Observe(LaneLive, 429, headers(headerLimit, "11", headerReset, "60"))
 		release()
 
 		mustGrant(t, start(t.Context(), b))
 		if got := b.blockedFor(); got != 0 {
 			t.Errorf("account b is blocked for %s", got)
 		}
-		if got, want := b.limiter.Limit(), perMinute(60); got != want {
+		if got, want := b.quotas[readQuota].limiter.Limit(), perMinute(60); got != want {
 			t.Errorf("rate of account b = %v, want %v", got, want)
 		}
 		if got := b.Stats(); got != (Stats{}) {
@@ -102,7 +105,7 @@ func TestAccountsAreIndependent(t *testing.T) {
 func TestWaitsForBlockToEnd(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		b, clock := newBudget(t, testConfig())
-		b.Observe(429, headers(headerReset, "30"))
+		b.Observe(LaneLive, 429, headers(headerReset, "30"))
 
 		done := start(t.Context(), b)
 		clock.advance(29 * time.Second)
@@ -115,10 +118,10 @@ func TestWaitsForBlockToEnd(t *testing.T) {
 func TestWaiterSeesExtendedBlock(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		b, clock := newBudget(t, testConfig())
-		b.Observe(429, headers(headerReset, "10"))
+		b.Observe(LaneLive, 429, headers(headerReset, "10"))
 		done := start(t.Context(), b)
 
-		b.Observe(429, headers(headerReset, "20"))
+		b.Observe(LaneLive, 429, headers(headerReset, "20"))
 		clock.advance(10 * time.Second)
 		mustPending(t, done)
 		clock.advance(10 * time.Second)
@@ -129,7 +132,7 @@ func TestWaiterSeesExtendedBlock(t *testing.T) {
 func TestCancel(t *testing.T) {
 	for name, prepare := range map[string]func(t *testing.T, b *Budget){
 		"during a block": func(_ *testing.T, b *Budget) {
-			b.Observe(200, headers(headerRemaining, "0", headerReset, "30"))
+			b.Observe(LaneLive, 200, headers(headerRemaining, "0", headerReset, "30"))
 		},
 		"during a wait for a slot": func(t *testing.T, b *Budget) {
 			mustGrant(t, start(t.Context(), b))
@@ -141,7 +144,7 @@ func TestCancel(t *testing.T) {
 				cfg.MaxConcurrent = 1
 				b, clock := newBudget(t, cfg)
 				prepare(t, b)
-				held := len(b.slots)
+				held := b.inFlight
 
 				ctx, cancel := context.WithCancel(t.Context())
 				done := start(ctx, b)
@@ -151,7 +154,7 @@ func TestCancel(t *testing.T) {
 				synctest.Wait()
 
 				assertWaitError(t, mustReturn(t, done), context.Canceled, 0)
-				if got := len(b.slots); got != held {
+				if got := b.inFlight; got != held {
 					t.Errorf("slots in use = %d, want %d", got, held)
 				}
 				want := Stats{Waits: 1, WaitTime: 5 * time.Second}
@@ -183,13 +186,13 @@ func TestFailsAtOnceWhenWaitPassesDeadline(t *testing.T) {
 		delay   time.Duration
 	}{
 		"block": {
-			prepare: func(_ *testing.T, b *Budget) { b.Observe(429, headers(headerReset, "30")) },
+			prepare: func(_ *testing.T, b *Budget) { b.Observe(LaneLive, 429, headers(headerReset, "30")) },
 			delay:   30 * time.Second,
 		},
 		"block, with no free slot": {
 			prepare: func(t *testing.T, b *Budget) {
 				mustGrant(t, start(t.Context(), b))
-				b.Observe(429, headers(headerReset, "30"))
+				b.Observe(LaneLive, 429, headers(headerReset, "30"))
 			},
 			delay: 30 * time.Second,
 		},
@@ -204,13 +207,13 @@ func TestFailsAtOnceWhenWaitPassesDeadline(t *testing.T) {
 				cfg.MaxConcurrent, cfg.Burst = 1, 1
 				b, clock := newBudget(t, cfg)
 				tc.prepare(t, b)
-				held := len(b.slots)
+				held := b.inFlight
 
 				ctx, cancel := context.WithDeadline(t.Context(), clock.Now().Add(tc.delay-time.Millisecond))
 				defer cancel()
 				assertWaitError(t, mustReturn(t, start(ctx, b)), context.DeadlineExceeded, tc.delay)
 
-				if got := len(b.slots); got != held {
+				if got := b.inFlight; got != held {
 					t.Errorf("slots in use = %d, want %d", got, held)
 				}
 				if got := b.Stats().Waits; got != 0 {
@@ -224,7 +227,7 @@ func TestFailsAtOnceWhenWaitPassesDeadline(t *testing.T) {
 func TestWaitsWhenDeadlineAllows(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		b, clock := newBudget(t, testConfig())
-		b.Observe(429, headers(headerReset, "30"))
+		b.Observe(LaneLive, 429, headers(headerReset, "30"))
 
 		ctx, cancel := context.WithDeadline(t.Context(), clock.Now().Add(time.Minute))
 		defer cancel()
@@ -256,9 +259,9 @@ func TestStats(t *testing.T) {
 			t.Fatalf("stats with no wait = %+v, want zero", got)
 		}
 
-		b.Observe(429, headers(headerReset, "10"))
+		b.Observe(LaneLive, 429, headers(headerReset, "10"))
 		done := start(t.Context(), b)
-		b.Observe(429, headers(headerReset, "20"))
+		b.Observe(LaneLive, 429, headers(headerReset, "20"))
 		// One call that pauses two times is one wait.
 		clock.advance(10 * time.Second)
 		clock.advance(10 * time.Second)

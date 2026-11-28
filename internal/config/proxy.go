@@ -31,11 +31,13 @@ type Proxy struct {
 func defaultProxy() Proxy {
 	return Proxy{
 		Budget: ratelimit.Config{
-			PerMinute:     30,
-			Burst:         3,
-			MaxConcurrent: 2,
-			Reserve:       10,
-			MaxBlock:      2 * time.Minute,
+			PerMinute:      30,
+			WritePerMinute: 20,
+			SyncPercent:    25,
+			Burst:          3,
+			MaxConcurrent:  2,
+			Reserve:        10,
+			MaxBlock:       2 * time.Minute,
 		},
 		Retry: proxy.RetryPolicy{
 			Attempts:  3,
@@ -52,6 +54,8 @@ func loadProxy() (Proxy, error) {
 	p := defaultProxy()
 	err := errors.Join(
 		override("GATEWAY_BUDGET_PER_MINUTE", &p.Budget.PerMinute, strconv.Atoi),
+		override("GATEWAY_BUDGET_WRITE_PER_MINUTE", &p.Budget.WritePerMinute, strconv.Atoi),
+		override("GATEWAY_BUDGET_SYNC_PERCENT", &p.Budget.SyncPercent, strconv.Atoi),
 		override("GATEWAY_BUDGET_BURST", &p.Budget.Burst, parseShortLimit),
 		override("GATEWAY_BUDGET_MAX_CONCURRENT", &p.Budget.MaxConcurrent, parseShortLimit),
 		override("GATEWAY_BUDGET_RESERVE", &p.Budget.Reserve, strconv.Atoi),
