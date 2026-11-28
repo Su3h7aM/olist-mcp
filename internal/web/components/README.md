@@ -9,3 +9,4 @@ Changes from the source:
 - `Combobox` takes the trigger, listbox and option markup of the DatastarUI select and adds a filter field. Its options are links inside `<details>`, so it works without JavaScript; `assets/combobox.js` adds filtering and the keyboard model, because the select's inline `style` attribute and expressions are blocked by the CSP.
 - `Dialog` makes the rest of the page `inert` while it is open (`assets/dialog.js`).
 - `Checkbox` and `Select` are native controls with the DatastarUI classes: the source components need scripts and inline styles that the CSP blocks.
+- The border of a field uses `--input` at 3:1 or more against the page and the card. The dark field fill is `bg-input/10` (source: `/30`) and the dark hover of the outline button is `input/20` (source: `/50`), so the fills stay as quiet as before with the stronger token.

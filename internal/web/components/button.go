@@ -25,7 +25,7 @@ const buttonBase = "inline-flex items-center justify-center gap-2 whitespace-now
 var buttonVariant = map[string]string{
 	"default":     "bg-primary text-primary-foreground shadow-xs hover:bg-primary/90",
 	"destructive": "bg-destructive-solid text-white shadow-xs hover:bg-destructive-solid/90 focus-visible:ring-destructive/20 dark:focus-visible:ring-destructive/40",
-	"outline":     "border bg-background shadow-xs hover:bg-accent hover:text-accent-foreground dark:bg-input/30 dark:border-input dark:hover:bg-input/50 disabled:shadow-none disabled:text-muted-foreground dark:disabled:bg-transparent dark:disabled:border-border",
+	"outline":     "border bg-background shadow-xs hover:bg-accent hover:text-accent-foreground dark:bg-input/10 dark:border-input dark:hover:bg-input/20 disabled:shadow-none disabled:text-muted-foreground dark:disabled:bg-transparent dark:disabled:border-border",
 	"secondary":   "bg-secondary text-secondary-foreground shadow-xs hover:bg-secondary/80",
 	"ghost":       "hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50",
 	"link":        "text-primary underline-offset-4 hover:underline",

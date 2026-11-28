@@ -1,7 +1,7 @@
 # 0035: Dashboard page for sync status per account and resource
 
-- status: open
-- agent: -
+- status: in-progress
+- agent: agent-4
 - branch: issue/0035-sync-status-page
 - depends-on: 0020, 0026
 - touches: internal/web, internal/admin (queries only)
@@ -16,6 +16,9 @@ The operator sees, per account and resource, whether the replica is complete and
 - [ ] Handler tests. Gate green.
 
 ## Log
+
+- 2026-11-28: Started in workspace `agent-4`. Plan: (1) `--input` border contrast, (2) coverage rules, queries and the `admin` read use case, (3) the page, demo seed, UI review and docs. No migration.
+- Input borders: `--input` is `#858c9a` in Light (3.38:1 on the card, 3.12:1 on the page) and `#69707e` in Dark (3.35:1 and 3.64:1; 3.04:1 against the field fill). The dark fills moved from `input/30` to `input/10` (hover `/50` to `/20`) so they look as before. `internal/web/theme_test.go` holds the 3:1 rule. `.agents/skills/dashboard-ui/SKILL.md` already states it (control borders of 3:1 or more), so it did not change.
 
 ## Follow-ups
 
