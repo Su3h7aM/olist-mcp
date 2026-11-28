@@ -16,13 +16,15 @@ func TestInputBorderContrast(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for theme, selector := range map[string]string{"light": `:root`, "dark": `\.dark`} {
-		block := regexp.MustCompile(`(?m)^  ` + selector + ` \{([^}]*)\}`).FindSubmatch(css)
-		if block == nil {
-			t.Fatalf("%s: no token block", theme)
-		}
+	// The :root block holds the light tokens, then the dark ones in a nested
+	// block.
+	blocks := regexp.MustCompile(`(?m)^  :root \{([^{}]*)@variant dark \{([^{}]*)\}`).FindSubmatch(css)
+	if blocks == nil {
+		t.Fatal("no token blocks")
+	}
+	for theme, block := range map[string][]byte{"light": blocks[1], "dark": blocks[2]} {
 		luminance := func(token string) float64 {
-			value := regexp.MustCompile(`--` + token + `: #([0-9a-f]{6});`).FindSubmatch(block[1])
+			value := regexp.MustCompile(`--` + token + `: #([0-9a-f]{6});`).FindSubmatch(block)
 			if value == nil {
 				t.Fatalf("%s: no hex value of --%s", theme, token)
 			}

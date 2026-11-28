@@ -32,35 +32,37 @@ var (
 )
 
 templ layout(p page) {
+	{{ theme := themeOf(ctx) }}
 	<!DOCTYPE html>
-	<html lang="en">
+	<html lang="en" data-theme={ string(theme) }>
 		<head>
 			<meta charset="utf-8"/>
 			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			<meta name="color-scheme" content={ theme.ColorScheme() }/>
 			if p.refresh != "" {
 				<meta http-equiv="refresh" content={ "0; url=" + p.refresh }/>
 			}
 			<title>{ p.title } · Olist Gateway</title>
-			<script src={ p.base + "/assets/theme.js" }></script>
-			<link rel="stylesheet" href={ p.base + "/assets/dashboard.css" }/>
-			<link rel="icon" type="image/svg+xml" href={ p.base + "/assets/favicon.svg" }/>
+			<link rel="stylesheet" href={ assetURL(p.base, "dashboard.css") }/>
+			<link rel="icon" type="image/svg+xml" href={ assetURL(p.base, "favicon.svg") }/>
+			<script src={ assetURL(p.base, "theme.js") } defer></script>
 			if p.interactive {
-				<script type="module" src={ p.base + "/assets/datastar.js" }></script>
-				<script src={ p.base + "/assets/dialog.js" } defer></script>
-				<script src={ p.base + "/assets/combobox.js" } defer></script>
-				<script src={ p.base + "/assets/form.js" } defer></script>
-				<script src={ p.base + "/assets/copy.js" } defer></script>
+				<script type="module" src={ assetURL(p.base, "datastar.js") }></script>
+				<script src={ assetURL(p.base, "dialog.js") } defer></script>
+				<script src={ assetURL(p.base, "combobox.js") } defer></script>
+				<script src={ assetURL(p.base, "form.js") } defer></script>
+				<script src={ assetURL(p.base, "copy.js") } defer></script>
 			}
 		</head>
 		<body class="min-h-screen bg-background font-sans text-foreground">
 			<header class={ "border-b bg-card", components.Gutter }>
 				<div class={ components.Column, "flex h-16 items-center justify-between gap-3" }>
 					<a class="flex items-center gap-2 rounded-md text-sm font-semibold tracking-tight outline-none focus-visible:ring-2 focus-visible:ring-ring" href={ templ.SafeURL(p.base + "/") }>
-						<img src={ p.base + "/assets/favicon.svg" } alt="" class="size-6"/>
+						<img src={ assetURL(p.base, "favicon.svg") } alt="" class="size-6"/>
 						Olist Gateway
 					</a>
 					<div class="flex items-center gap-1 sm:gap-2">
-						@components.ThemeToggle()
+						@components.ThemeToggle(theme)
 						if p.csrf != "" {
 							<form method="post" action={ templ.SafeURL(p.base + "/logout") }>
 								@formToken(p.csrf)

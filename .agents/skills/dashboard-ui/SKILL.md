@@ -66,7 +66,13 @@ Use `components.Dialog` (`assets/dialog.js`) only to protect a decision (destruc
 
 ## Themes
 
-Light, Dark and System (default). System follows `prefers-color-scheme` live. The choice persists, applies on every page including sign-in, and never flashes the wrong theme on load (`assets/theme.js` in `<head>`). Every new element is checked in both palettes.
+Light, Dark and System (default). The choice persists, applies on every page including sign-in, and never flashes the wrong theme on a first load or a change of page. Every new element is checked in both palettes.
+
+- The first byte carries the theme: the server reads the `gateway_theme` cookie and renders `data-theme` on `<html>`, `<meta name="color-scheme">` and the pressed theme button. No script takes part in the first paint.
+- System is CSS (`prefers-color-scheme` in the `dark` variant of `styles/theme.css`), so it follows the device live and works without JavaScript. Do not toggle a theme class from a script. Define each token once, in the `:root` block.
+- `assets/theme.js` only saves a new choice and applies it.
+- Nothing may repaint after load: render the initial state (pressed, hidden, selected) on the server, not from a script.
+- Address assets with `assetURL`. Its content hash lets the browser keep them, so a change of page waits for the page alone. Pages stay `no-store`.
 
 ## Copy
 

@@ -5,7 +5,17 @@
  * AA), and success and warning tokens exist for status.
  */
 
-@custom-variant dark (&:where(.dark, .dark *));
+/* The server sets data-theme on <html>; "system" follows the device. */
+@custom-variant dark {
+  &:where([data-theme="dark"], [data-theme="dark"] *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where([data-theme="system"], [data-theme="system"] *) {
+      @slot;
+    }
+  }
+}
 
 @theme {
   --color-background: var(--background);
@@ -30,8 +40,11 @@
 }
 
 @layer base {
+  /* The scrollbar keeps its place, so a short page and a long one put the
+     content at the same position. */
   html {
     color-scheme: light;
+    scrollbar-gutter: stable;
   }
 
   /* A cool paper and one "connection" blue: the console links Olist
@@ -52,25 +65,25 @@
     --border: #dfe2e8;
     --input: #858c9a;
     --ring: #2341c9;
-  }
 
-  .dark {
-    color-scheme: dark;
-    --background: #14161b;
-    --foreground: #eef0f4;
-    --card: #1b1e24;
-    --primary: #7d95ff;
-    --primary-foreground: #0d1330;
-    --muted: #23272f;
-    --muted-foreground: #9aa1ae;
-    --accent: #262a33;
-    --destructive: #ff8a80;
-    --destructive-solid: #b3271d;
-    --success: #4cc79a;
-    --warning: #f0b453;
-    --border: #2a2e36;
-    --input: #69707e;
-    --ring: #7d95ff;
+    @variant dark {
+      color-scheme: dark;
+      --background: #14161b;
+      --foreground: #eef0f4;
+      --card: #1b1e24;
+      --primary: #7d95ff;
+      --primary-foreground: #0d1330;
+      --muted: #23272f;
+      --muted-foreground: #9aa1ae;
+      --accent: #262a33;
+      --destructive: #ff8a80;
+      --destructive-solid: #b3271d;
+      --success: #4cc79a;
+      --warning: #f0b453;
+      --border: #2a2e36;
+      --input: #69707e;
+      --ring: #7d95ff;
+    }
   }
 
   * {
@@ -85,12 +98,10 @@
     -webkit-font-smoothing: antialiased;
   }
 
-  /* The phone theme button shows the icon of the current choice; theme.js
-     sets data-theme on <html> before the first paint. */
+  /* The phone theme button shows the icon of the current choice. */
   [data-theme-icon] {
     display: none;
   }
-  html:not([data-theme]) [data-theme-icon="system"],
   html[data-theme="system"] [data-theme-icon="system"],
   html[data-theme="light"] [data-theme-icon="light"],
   html[data-theme="dark"] [data-theme-icon="dark"] {

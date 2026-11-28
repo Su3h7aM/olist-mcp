@@ -1,7 +1,7 @@
 # 0036: Dashboard layout width, navigation without flash, row detail in a dialog
 
-- status: open
-- agent: -
+- status: in-progress
+- agent: agent-4
 - branch: issue/0036-dashboard-layout
 - depends-on: -
 - touches: internal/web, .agents/skills/dashboard-ui, .agents/skills/dashboard-ui-review, tests/dashboarddemo
@@ -27,6 +27,10 @@ Developer review of the dashboard (issues 0020 and 0035) on 2026-11-28. The page
 If the navigation fix needs a change in how the dashboard loads pages (for example partial updates with Datastar instead of full page loads), write a proposal first; a fix of the theme timing alone needs none.
 
 ## Log
+
+- 2026-11-28 (agent-4): rebased on `dev` with the coordinator update (every list opens its row detail in a dialog; simplicity rule). The developer also asked: semantic HTML, minimal JavaScript, and a dashboard that stays functional on old devices (progressive enhancement, a good practice and not a strict rule). The advisor was not available (`too_many_requests`).
+- Flash, cause (measured on the unchanged dashboard in headless Chromium 158, evidence in `.agents/scratch/0036/before*`): (1) before the stylesheet applied, a page painted `rgb(255,255,255)` in every theme, also dark, because nothing declared a color scheme; (2) every tab switch is a full document load and every response had `Cache-Control: no-store`, so each switch fetched the 9 assets again and the first paint took two round trips (about 1470 ms at 700 ms latency); (3) the theme control painted with no selection and then animated about 700 ms later. Not confirmed: the white frame itself on screen. Headless Chromium keeps the old frame during a navigation; whether the developer's browser drops it was not observed (no virtual display on this machine).
+- Flash, fix: theme in a cookie and server-rendered (`data-theme`, `color-scheme` meta, pressed button); System through CSS; `assets/theme.js` reduced to saving a new choice; assets under a content hash with `Cache-Control: private, immutable` (pages and the CDN header stay `no-store`); `scrollbar-gutter: stable`. After: the canvas matches the theme, assets come from the cache, first paint in one round trip (about 760 ms), one state of the theme control. Full page loads stay, so no proposal. A theme that an operator chose before this change was in `localStorage` and returns to System once.
 
 ## Follow-ups
 

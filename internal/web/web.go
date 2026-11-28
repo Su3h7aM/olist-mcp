@@ -102,7 +102,7 @@ func New(options Options) http.Handler {
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Content-Security-Policy", pagePolicy)
-		protected.ServeHTTP(w, r)
+		protected.ServeHTTP(w, withTheme(r))
 	}))
 }
 
