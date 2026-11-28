@@ -13,11 +13,12 @@ find_runtime() {
     fi
 }
 
-# start_postgres NAME starts a container with the empty database NAME on a free
-# loopback port. It sets container (for stop_postgres, also after a failure) and
-# database_port.
+# start_postgres DATABASE CONTAINER starts a container named CONTAINER with the
+# empty database DATABASE on a free loopback port. The name tells who owns the
+# container, and a second start with the same name fails. It sets container (for
+# stop_postgres, also after a failure) and database_port.
 start_postgres() {
-    container=$(timeout 180 "$runtime" run --detach --rm -e POSTGRES_HOST_AUTH_METHOD=trust -e "POSTGRES_DB=$1" \
+    container=$(timeout 180 "$runtime" run --detach --rm --name "$2" -e POSTGRES_HOST_AUTH_METHOD=trust -e "POSTGRES_DB=$1" \
         -p 127.0.0.1::5432 docker.io/library/postgres:18-alpine)
     database_port=$(timeout 10 "$runtime" port "$container" 5432/tcp)
     database_port=${database_port##*:}

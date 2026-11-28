@@ -52,6 +52,7 @@ Keep the simplicity rule of 0036: Datastar and Go, no new scripts unless there i
 - Stage numbers: list = `Offset` of `Total` (unknown before the first page: no bar); details = listed records without a pending detail, of the listed records.
 - Time left: the listed records that the stage saved in the last 10 minutes (or since the cycle started, at least 1 minute) give the rate. No saved record, a paused or stopped account, or a young cycle: no estimate. Limit: `synced_at` also changes when another sync saves the same contact or product, so the estimate of those two can be too short.
 - The bar is a native `<progress>` (`components.Progress`): the DatastarUI bar needs an inline style. No live update: the dialog says to reload.
+- Demo container: `olist-dashboard-demo-postgres-<port>` (`scripts/lib/postgres.sh`, outside `touches:`). The port is part of the name, so two demos on two ports can run at once.
 
 ## Follow-ups
 

@@ -22,11 +22,13 @@ trap 'exit 130' INT
 trap 'exit 143' HUP TERM
 
 timeout 120 go build -o "$temp/dashboard-demo" ./tests/dashboarddemo
-start_postgres olist_dashboard_demo
+port=${GATEWAY_DEMO_PORT:-8787}
+# The port is in the name, so that demos on two ports can run at once.
+start_postgres olist_dashboard_demo "olist-dashboard-demo-postgres-$port"
 
 env -i PATH="$PATH" \
     GATEWAY_DEMO_DB_PORT="$database_port" \
-    GATEWAY_DEMO_PORT="${GATEWAY_DEMO_PORT:-8787}" \
+    GATEWAY_DEMO_PORT="$port" \
     "$temp/dashboard-demo" &
 demo_pid=$!
 wait "$demo_pid"

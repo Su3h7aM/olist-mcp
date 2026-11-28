@@ -15,6 +15,7 @@ GATEWAY_DEMO_PORT=8811 scripts/dashboard-demo   # prints URL, test user and pass
 
 - It seeds an account in every state. When you add a state or a page, add seed data for it in `tests/dashboarddemo` so that reviewers can reach it.
 - Use your own port per agent. Stop the demo and check that no process, port or container of yours is left.
+- The database container of a demo is `olist-dashboard-demo-postgres-<port>`. A container with that name belongs to a running demo, maybe the one of the developer: it is not a leftover. Remove only the container of your port. If a start fails because the name is in use, check for a demo on that port first.
 - To keep a demo running for the developer after your turn ends, run it as its own user unit; a background process in the agent's shell is killed with the agent session:
   `systemd-run --user --unit=olist-dashboard-demo --working-directory="$PWD" --setenv=GATEWAY_DEMO_PORT=8787 --setenv=PATH="$PATH" --setenv=HOME="$HOME" sh -c 'exec scripts/dashboard-demo > .agents/scratch/<issue>/demo.log 2>&1'`
   Stop it with `systemctl --user stop olist-dashboard-demo`.

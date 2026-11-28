@@ -41,7 +41,7 @@ Search pages default to 10 rows per account and allow up to 25. Each call can se
 
 Use `gateway user reset-password operator < /path/to/protected/password-file` to set a new password and end the user's existing sessions. For local development, the loopback HTTP URL works without TLS.
 
-Run `scripts/dashboard-demo` with Podman or Docker to review the dashboard locally. The script starts a temporary PostgreSQL container and a fake Olist server, seeds accounts, sync states, credentials and requests, sends a demo request every few seconds, and prints the URL and test login. Press Ctrl+C to stop the demo and remove its database. To add an account in the demo, use a fake client ID and the client secret `local-demo-client`.
+Run `scripts/dashboard-demo` with Podman or Docker to review the dashboard locally. The script starts a temporary PostgreSQL container (`olist-dashboard-demo-postgres-<port>`) and a fake Olist server, seeds accounts, sync states, credentials and requests, sends a demo request every few seconds, and prints the URL and test login. Press Ctrl+C to stop the demo and remove its database. To add an account in the demo, use a fake client ID and the client secret `local-demo-client`.
 
 ## Building and testing
 
