@@ -18,6 +18,7 @@ Rules:
 
 ## Build and tooling
 
+- [D0056](DECISIONS.md#d0056-gitleaks-scans-the-change-for-secrets-in-the-gate) Gitleaks scans the change for secrets in the gate, offline, with exact reviewed exceptions. accepted.
 - [D0053](DECISIONS.md#d0053-the-mcp-server-uses-the-official-go-mcp-sdk) The MCP server uses the official Go MCP SDK (`v1.8.0`), only in `internal/mcp`. accepted.
 - [D0048](DECISIONS.md#d0048-always-use-the-latest-stable-release-of-every-dependency) Always use the latest stable release of Go, modules, tools and references. accepted.
 - [D0001](DECISIONS.md#d0001-go-toolchain-module-and-checks) Go 1.27.4 pinned, module path, gofmt and go vet as checks. accepted.

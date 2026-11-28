@@ -21,4 +21,10 @@ scripts/test
 echo "gate: build" >&2
 scripts/build
 
+echo "gate: Compose" >&2
+scripts/compose-check
+
+echo "gate: secret scan" >&2
+scripts/secret-scan
+
 echo "gate: passed" >&2

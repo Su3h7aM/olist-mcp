@@ -448,3 +448,15 @@ A retry after an uncertain result is safe because its worst outcome (`invalid_gr
 
 **Consequences.** Clients must send the header; a write without it is refused with a clear error. The write log keeps the Olist result (status, a few headers, body) for replay; it never holds tokens.
 
+### D0056: Gitleaks scans the change for secrets in the gate
+
+- Date: 2026-11-28
+- Issue: 0041
+- Category: Build and tooling
+- Status: accepted (coordinator, from P0041-1)
+
+**Context.** The gate and CI need a secret scan (PLAN.md section 6). Repository files must never go to an outside service, and project-made rules for many credential formats would be costly to keep correct.
+
+**Decision.** Gitleaks v8.30.1 (MIT), pinned in mise with the release checksums in `.mise/mise.lock`. `scripts/secret-scan` copies the files of the current working tree that the VCS tracks and runs `gitleaks dir --redact=100` on that copy, with the built-in rules and no network. A finding or a scanner error fails the gate. An exception in `.gitleaks.toml` names an exact path, rule and value, with a comment that gives the reason; no global allowlist and no path glob. Prefer to change a fixture over adding an exception. A found secret is never printed.
+
+**Consequences.** Local secret files and ignored files stay outside the scan, so the scan does not replace the rule to keep secrets out of the repository. A new fictional fixture that looks like a credential needs a reviewed exception or a different value. The tool follows D0048 (latest stable release).

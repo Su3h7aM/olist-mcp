@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+address=${GATEWAY_LISTEN_ADDR:-127.0.0.1:8080}
+case "$address" in
+    0.0.0.0:*) address=127.0.0.1:${address##*:} ;;
+esac
+exec wget -q -O /dev/null -- "http://$address/healthz"

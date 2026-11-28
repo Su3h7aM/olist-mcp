@@ -1,0 +1,47 @@
+[extend]
+useDefault = true
+
+[[rules]]
+id = "generic-api-key"
+
+# TestExtractTokenPrefix uses a fixed, fictional credential to check its prefix.
+[[rules.allowlists]]
+condition = "AND"
+paths = ['^internal/admin/credentials_test\.go$']
+regexes = ['^olgw_1234567890abcdef1234567890abcdef$']
+
+# The label report records the public OpenAPI document digest.
+[[rules.allowlists]]
+condition = "AND"
+paths = ['^internal/labels/unlabeled\.md$']
+regexes = ['^5a2bc5456c4f1965e34c7caf1e5eb16a5ffe7f232fc8a7d3c78f6abd9ebefc66$']
+
+# The authorization test uses a fixed display prefix for a fake partner.
+[[rules.allowlists]]
+condition = "AND"
+paths = ['^internal/proxy/auth_test\.go$']
+regexes = ['^olgw_12345678$']
+
+# The proxy helper supplies a display prefix for a fake credential.
+[[rules.allowlists]]
+condition = "AND"
+paths = ['^internal/proxy/helpers_test\.go$']
+regexes = ['^olgw_test1234$']
+
+# The activity dashboard fixtures show the fake partner's display prefix.
+[[rules.allowlists]]
+condition = "AND"
+paths = ['^internal/web/activity_test\.go$']
+regexes = ['^olgw_partner1$']
+
+# The server tests authenticate against a fake with this fixed credential.
+[[rules.allowlists]]
+condition = "AND"
+paths = ['^internal/server/server_test\.go$']
+regexes = ['^olgw_1234567890abcdef1234567890abcdef$']
+
+# The credentials dashboard fixture displays the fake partner's prefix.
+[[rules.allowlists]]
+condition = "AND"
+paths = ['^internal/web/credentials_test\.go$']
+regexes = ['^olgw_partner1$']

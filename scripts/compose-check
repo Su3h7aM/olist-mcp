@@ -1,0 +1,17 @@
+#!/bin/sh
+#MISE description="Validate the base and backup Compose files"
+set -eu
+cd -- "$(dirname -- "$0")/.."
+
+export GATEWAY_PUBLIC_URL=https://web.example.invalid
+export GATEWAY_MCP_ORIGIN=https://api.example.invalid
+export GATEWAY_SECRET_DIR=/unused
+export GATEWAY_API_PORT=8080 GATEWAY_WEB_PORT=8787
+export BACKUP_SECRET_DIR=/unused
+export POSTGRES_BACKUP_IMAGE=registry.example.invalid/postgres-backup:validation
+export PGBACKREST_REPO1_S3_ENDPOINT=s3.example.invalid
+export PGBACKREST_REPO1_S3_REGION=validation PGBACKREST_REPO1_S3_BUCKET=validation
+
+compose() { timeout 30s "${CONTAINER_ENGINE:-podman}" compose "$@"; }
+compose -f compose.yaml config --quiet
+compose -f compose.yaml -f compose.backup.yaml config --quiet

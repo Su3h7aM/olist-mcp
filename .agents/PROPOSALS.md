@@ -193,3 +193,18 @@ Source references from the spike include `mcp-go go-sdk/mcp/streamable.go:288`, 
 **Recommendation.** Require an `idempotency_key` tool argument with the same format and scope as the mirror header. The host or agent generates one key for each intended write and sends the same key and arguments on retries. Use this as the implementation default.
 
 **Answer.** Accepted. D0055 is corrected in place (it said the MCP tools make the key; that cannot protect a retry after a lost response). The tool description must tell the agent to reuse the key on a retry.
+
+### P0041-1: Use Gitleaks to scan for secrets
+
+- Date: 2026-11-28
+- Issue: 0041
+- Author: agent-3
+- Status: accepted (D0056)
+
+**Context.** The gate needs a secret scan that works on the files under review without sending their contents to a service.
+
+**Options.** Gitleaks supplies secret rules and can scan a directory with no network access. A project-specific search would require us to maintain rules for many credential formats.
+
+**Recommendation.** Pin Gitleaks to v8.30.1 (MIT, commit `83d9cd684c87d95d656c1458ef04895a7f1cbd8e`), the latest stable release checked. Set the version in mise and check release archive hashes in the lock file. Linux x64 SHA-256 is `551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb`. Linux arm64 SHA-256 is `e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080`. The gate runs the installed binary with `gitleaks dir --redact=100` against a snapshot of tracked files from the current working tree. Local secret files, scratch files and other workspaces stay outside the scan. Use the built-in rules. Replace a fixture if possible, or add a reviewed exception for its exact path, rule and fixture pattern. A finding or scanner error fails the gate. [Release and checksums](https://github.com/gitleaks/gitleaks/releases/tag/v8.30.1) · [License](https://github.com/gitleaks/gitleaks/blob/83d9cd684c87d95d656c1458ef04895a7f1cbd8e/LICENSE)
+
+**Answer.** Accepted as D0056. Each exception names an exact path, rule and value, with a reason; no global allowlist and no path glob. The scan needs no network after the install, and `--redact=100` stays in the gate and every report.

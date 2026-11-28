@@ -153,10 +153,12 @@ All in one module, `github.com/Su3h7aM/olist-mcp`, one binary (`cmd/gateway`).
 - Interfaces: api listener (mirror, MCP, `/healthz`, `/readyz`, `/metrics` with its own bearer) and web listener (dashboard, OAuth callback), both on loopback behind Cloudflare Tunnel (D0042).
 - CLI: `serve` (applies migrations), `user create`, `user reset-password`.
 - Backup: pgBackRest inside the `postgres` service, encrypted, off-host on an S3-compatible store, 90-day point-in-time recovery, RPO 15 minutes, RTO 4 hours; the Gateway keyring is recovered separately; restore drills before the real pilot, then quarterly (D0054).
+- Deployment: Compose with `gateway` and `postgres` on a private bridge network. Only the two Gateway listeners are published, on host loopback (`127.0.0.1:8080` api, `127.0.0.1:8787` web); PostgreSQL has no host port. Secrets are files under `/run/secrets`. Non-root image, pinned by digest (`Containerfile`, `compose.yaml`, `docs/runbooks/gateway-compose.md`).
 - Dependencies at the latest stable release, exact pins (D0048).
+- The gate scans the change for secrets with Gitleaks, offline (D0056).
 
 ## Decisions
 
-In `.agents/DECISIONS.md`. Current shape: D0050 (direction), D0051 (API mirror, agent MCP, replica, policy, writes). Still valid: D0001, D0003, D0011 (Gateway does Olist OAuth), D0031, D0032, D0035, D0036, D0037, D0038 (metrics part), D0039, D0040, D0041, D0042, D0043, D0044, D0045, D0046, D0047, D0048, D0052, D0053 (MCP SDK), D0054 (backup), D0055 (write idempotency key).
+In `.agents/DECISIONS.md`. Current shape: D0050 (direction), D0051 (API mirror, agent MCP, replica, policy, writes). Still valid: D0001, D0003, D0011 (Gateway does Olist OAuth), D0031, D0032, D0035, D0036, D0037, D0038 (metrics part), D0039, D0040, D0041, D0042, D0043, D0044, D0045, D0046, D0047, D0048, D0052, D0053 (MCP SDK), D0054 (backup), D0055 (write idempotency key), D0056 (secret scan).
 
 Olist API facts with their sources: `docs/olist-api.md`.

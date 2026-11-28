@@ -1,0 +1,13 @@
+*
+!.mise/
+.mise/*
+!.mise/config.toml
+!go.mod
+!go.sum
+!cmd/
+cmd/*
+!cmd/gateway/
+!internal/
+!scripts/
+scripts/*
+!scripts/gateway-healthcheck

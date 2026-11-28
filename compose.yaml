@@ -1,0 +1,70 @@
+services:
+  gateway:
+    build:
+      context: .
+      dockerfile: Containerfile
+    environment:
+      GATEWAY_LISTEN_ADDR: 0.0.0.0:8080
+      GATEWAY_CALLBACK_LISTEN_ADDR: 0.0.0.0:8787
+      GATEWAY_PUBLIC_URL: ${GATEWAY_PUBLIC_URL:?Set the Gateway web URL}
+      GATEWAY_MCP_ORIGIN: ${GATEWAY_MCP_ORIGIN:-}
+      GATEWAY_DATABASE_URL_FILE: /run/secrets/database-url
+      GATEWAY_ENCRYPTION_KEYS_FILE: /run/secrets/encryption-keys
+    secrets:
+      - database-url
+      - encryption-keys
+    ports:
+      - "127.0.0.1:${GATEWAY_API_PORT:-8080}:8080"
+      - "127.0.0.1:${GATEWAY_WEB_PORT:-8787}:8787"
+    networks:
+      - private
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/gateway-healthcheck"]
+      interval: 10s
+      timeout: 3s
+      start_period: 30s
+      retries: 3
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    stop_grace_period: 90s
+
+  postgres:
+    image: docker.io/library/postgres:18.7-alpine3.24@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+    environment:
+      POSTGRES_DB: gateway
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres-password
+    secrets:
+      - postgres-password
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    networks:
+      - private
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "gateway"]
+      interval: 5s
+      timeout: 3s
+      start_period: 30s
+      retries: 6
+    restart: unless-stopped
+    stop_grace_period: 90s
+
+networks:
+  private:
+    driver: bridge
+
+volumes:
+  postgres-data:
+
+secrets:
+  database-url:
+    file: ${GATEWAY_SECRET_DIR:?Set the Gateway secret directory}/database-url
+  encryption-keys:
+    file: ${GATEWAY_SECRET_DIR:?Set the Gateway secret directory}/encryption-keys
+  postgres-password:
+    file: ${GATEWAY_SECRET_DIR:?Set the Gateway secret directory}/postgres-password

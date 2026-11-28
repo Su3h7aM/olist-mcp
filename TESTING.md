@@ -15,6 +15,8 @@ Each task is a POSIX script in `scripts/` with `#MISE` annotations. Run it direc
 | unit tests (`-race`) | `mise run test` |
 | behavior / integration tests (needs `GATEWAY_TEST_DSN`) | `mise run integration` |
 | build | `mise run build` |
+| validate base and backup Compose files | `mise run compose-check` |
+| scan the working tree for secrets | `mise run secret-scan` |
 | gate | `mise run gate` |
 | board of issues | `mise run board` |
 
@@ -47,8 +49,11 @@ The gate is the one command that decides if a change may enter `dev`. It runs at
 4. `go vet ./...` and `go vet -tags integration ./...`.
 5. `go test -race -timeout 300s ./...`.
 6. `go build` of every command under `cmd/`.
+7. `scripts/compose-check` runs `compose config --quiet` on the base file and on the base file with the backup fragment. It uses placeholder settings and does not start containers or read secret files. The script uses `podman compose` by default. Set `CONTAINER_ENGINE=docker` for Docker Compose.
 
-Steps added later: `compose config` validation (P2 or P1-05) and secret scanning (P2-04). Add each step to `scripts/gate` and to this list in the same change.
+8. `scripts/secret-scan` uses the pinned Gitleaks release to scan the current files in an isolated directory with full redaction. It includes new files that the version control system does not ignore. The scan needs no network after tool installation. A finding or scanner error fails the gate. Replace false-positive fixtures if possible. Each reviewed exception must match the exact path, rule and fixture pattern and must explain why the fixture needs it.
+
+The GitHub Actions workflow runs the gate and the integration tests with a disposable PostgreSQL service. For a local stack test, follow the [Gateway runbook](docs/runbooks/gateway-compose.md).
 
 ## Iterating
 

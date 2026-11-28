@@ -3,6 +3,7 @@
 [tools]
 go = "1.27.4"
 "aqua:a-h/templ" = "0.3.1118"
+"aqua:gitleaks/gitleaks" = "8.30.1"
 "github:tailwindlabs/tailwindcss" = "4.3.5"
 
 [task_config]

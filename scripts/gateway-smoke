@@ -1,0 +1,69 @@
+#!/bin/sh
+#MISE description="Start, probe and stop an isolated Gateway Compose project"
+set -eu
+umask 077
+cd -- "$(dirname -- "$0")/.."
+
+engine=${CONTAINER_ENGINE:-podman}
+scratch=.agents/scratch/0041
+mkdir -p "$scratch"
+work=$(mktemp -d "$PWD/$scratch/gateway-smoke-0041-XXXXXXXX")
+project=$(printf '%s' "${work##*/}" | tr '[:upper:]' '[:lower:]')
+
+compose() {
+    limit=$1
+    shift
+    timeout "$limit" "$engine" compose -p "$project" -f compose.yaml "$@"
+}
+container() { timeout 30s "$engine" "$@"; }
+service_id() {
+    container ps -aq --filter "label=com.docker.compose.project=$project" \
+        --filter "label=com.docker.compose.service=$1"
+}
+cleanup() {
+    status=$?
+    trap - EXIT HUP INT TERM
+    compose 210s down --volumes --remove-orphans --rmi local || status=1
+    rm -rf -- "$work"
+    exit "$status"
+}
+
+export GATEWAY_SECRET_DIR="$work"
+export GATEWAY_API_PORT="${SMOKE_API_PORT:-19441}"
+export GATEWAY_WEB_PORT="${SMOKE_WEB_PORT:-19442}"
+export GATEWAY_PUBLIC_URL="http://127.0.0.1:$GATEWAY_WEB_PORT"
+export GATEWAY_MCP_ORIGIN=
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+password=$(openssl rand -hex 24)
+printf '%s\n' "$password" > "$work/postgres-password"
+printf 'postgres://postgres:%s@postgres:5432/gateway?sslmode=disable\n' "$password" > "$work/database-url"
+printf 'smoke:%s\n' "$(openssl rand -base64 32)" > "$work/encryption-keys"
+chmod 0444 "$work/postgres-password" "$work/database-url" "$work/encryption-keys"
+
+compose 12m up -d --build
+gateway=$(service_id gateway)
+postgres=$(service_id postgres)
+test -z "$(container port "$postgres")"
+test "$(container exec "$gateway" id -u)" = 10001
+
+api="http://127.0.0.1:$GATEWAY_API_PORT"
+remaining=60
+http_ok() { [ "$(curl -sS --max-time 2 -o /dev/null -w '%{http_code}' "$1")" = 200 ]; }
+until [ "$(container inspect --format '{{.State.Health.Status}}' "$gateway")" = healthy ] &&
+    http_ok "$api/healthz" && http_ok "$api/readyz"; do
+    remaining=$((remaining - 1))
+    if [ "$remaining" -eq 0 ]; then
+        compose 30s logs --tail 25 >&2
+        exit 1
+    fi
+    sleep 1
+done
+http_ok "$GATEWAY_PUBLIC_URL/login"
+echo 'smoke: Gateway healthy, /healthz and /readyz returned HTTP 200, dashboard login reachable, PostgreSQL port unpublished'
+
+compose 205s stop
+test "$(container inspect --format '{{.State.ExitCode}}' "$gateway")" = 0
+test "$(container inspect --format '{{.State.ExitCode}}' "$postgres")" = 0
+echo 'smoke: Gateway and PostgreSQL stopped with exit code 0'
