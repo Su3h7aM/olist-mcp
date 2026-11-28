@@ -53,10 +53,7 @@ templ switcherValue(current storage.AccountSummary) {
 templ primaryAction(path, csrf string, account storage.AccountSummary) {
 	switch {
 		case account.Status == accounts.StatusDisabled:
-			<form method="post" action={ templ.SafeURL(path + "/enable") } class="contents">
-				@formToken(csrf)
-				@components.Button(components.ButtonArgs{Type: "submit", Class: components.Action}) { Enable account }
-			</form>
+			@enableButton(path, csrf, "default")
 		case credentialsRejected(account):
 			@editCredentialsButton("default")
 		case account.Status == accounts.StatusPendingAuthorization:
@@ -67,6 +64,13 @@ templ primaryAction(path, csrf string, account storage.AccountSummary) {
 		default:
 			@authorizeButton(path, csrf, "outline") { Reauthorize }
 	}
+}
+
+templ enableButton(path, csrf, variant string) {
+	<form method="post" action={ templ.SafeURL(path + "/enable") } class="contents">
+		@formToken(csrf)
+		@components.Button(components.ButtonArgs{Type: "submit", Variant: variant, Class: components.Action}) { Enable account }
+	</form>
 }
 
 templ editCredentialsButton(variant string) {
@@ -143,14 +147,22 @@ templ accountPage(base, csrf string, list []storage.AccountSummary, account stor
 // failurePanel shows the last failed authorization attempt: an event, so the
 // status badge does not change. Its action is the primary action above.
 templ failurePanel(account storage.AccountSummary, now time.Time) {
+	@errorPanel(failureHelp(account.Failure)) {
+		Last authorization attempt failed
+		if account.FailedAt != nil {
+			<time class="font-normal text-muted-foreground" datetime={ account.FailedAt.UTC().Format(time.RFC3339) } title={ exactTime(*account.FailedAt) }>· { relativePast(*account.FailedAt, now) }</time>
+		}
+	}
+}
+
+// errorPanel shows a failed attempt inside a card section: the children are its
+// title, and help says what to do next.
+templ errorPanel(help string) {
 	<div class="mt-4 rounded-lg border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm" role="note">
 		<p class="font-medium text-destructive">
-			Last authorization attempt failed
-			if account.FailedAt != nil {
-				<time class="font-normal text-muted-foreground" datetime={ account.FailedAt.UTC().Format(time.RFC3339) } title={ exactTime(*account.FailedAt) }>· { relativePast(*account.FailedAt, now) }</time>
-			}
+			{ children... }
 		</p>
-		<p class="mt-1 text-muted-foreground">{ failureHelp(account.Failure) }</p>
+		<p class="mt-1 text-muted-foreground">{ help }</p>
 	</div>
 }
 

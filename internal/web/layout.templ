@@ -23,11 +23,12 @@ type section struct{ path, label string }
 
 var (
 	sectionAccounts    = section{"/", "Accounts"}
+	sectionSync        = section{"/sync", "Sync"}
 	sectionCredentials = section{"/credentials", "Credentials"}
 	sectionLog         = section{"/log", "Access log"}
 	sectionUsage       = section{"/usage", "Usage"}
 	sectionAudit       = section{"/audit", "Audit"}
-	sections           = []section{sectionAccounts, sectionCredentials, sectionLog, sectionUsage, sectionAudit}
+	sections           = []section{sectionAccounts, sectionSync, sectionCredentials, sectionLog, sectionUsage, sectionAudit}
 )
 
 templ layout(p page) {
@@ -90,7 +91,7 @@ templ layout(p page) {
 // mainNav is a row under the brand at every width, aligned with the page
 // column.
 templ mainNav(p page) {
-	<nav aria-label="Main" class={ components.Column, "flex flex-wrap gap-x-5" }>
+	<nav aria-label="Main" class={ components.Column, "flex flex-wrap gap-x-3" }>
 		for _, entry := range sections {
 			<a
 				href={ templ.SafeURL(p.base + entry.path) }

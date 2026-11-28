@@ -45,6 +45,7 @@ func run(ctx context.Context) error {
 	}
 	fmt.Printf("Dashboard: %s\nTest username: %s\nTest password: %s\n", env.PublicURL, demoUsername, demoPassphrase)
 	go traffic(ctx, "http://"+instance.APIAddr().String(), tokens)
+	go keepCurrent(ctx, env.Pool())
 	return instance.Serve(ctx)
 }
 
@@ -54,6 +55,7 @@ func seed(ctx context.Context, env *demo.Env) (map[string]string, error) {
 	if err := admin.NewUsers(store).Create(ctx, demoUsername, []byte(demoPassphrase)); err != nil {
 		return nil, err
 	}
+	ids := map[string]string{}
 	for _, example := range []struct {
 		slug, name string
 		status     accounts.Status
@@ -68,6 +70,7 @@ func seed(ctx context.Context, env *demo.Env) (map[string]string, error) {
 		{"north_annex", "North Outlet", accounts.StatusPendingAuthorization, "", false},
 		{"riverside", "Riverside Store", accounts.StatusReauthorizationRequired, "", false},
 		{"south", "South Outlet", accounts.StatusDisabled, "", false},
+		{"valley", "Valley Distribution Centre for Marketplace Orders", accounts.StatusActive, "", false},
 		{"west", "West Kiosk", accounts.StatusPendingAuthorization, accounts.FailureClient, false},
 	} {
 		clientID := "review-" + example.slug
@@ -75,6 +78,7 @@ func seed(ctx context.Context, env *demo.Env) (map[string]string, error) {
 		if err != nil {
 			return nil, err
 		}
+		ids[account.Slug] = account.ID
 		if example.failure != "" {
 			if err := store.RecordAuthorizationFailure(ctx, account.ID, example.failure, storage.AuditEvent{}); err != nil {
 				return nil, err
@@ -109,6 +113,9 @@ func seed(ctx context.Context, env *demo.Env) (map[string]string, error) {
 				return nil, err
 			}
 		}
+	}
+	if err := seedSync(ctx, env.Pool(), ids); err != nil {
+		return nil, err
 	}
 	user, err := store.UserByName(ctx, demoUsername)
 	if err != nil {

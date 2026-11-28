@@ -24,6 +24,7 @@ type dashboard struct {
 	accounts      *admin.Accounts
 	credentials   *admin.Credentials
 	activity      *admin.Activity
+	sync          *admin.Sync
 	stopping      <-chan struct{}
 	liveInterval  time.Duration
 }
@@ -43,6 +44,7 @@ type Options struct {
 	Accounts      *admin.Accounts
 	Credentials   *admin.Credentials
 	Activity      *admin.Activity
+	Sync          *admin.Sync
 	// Stopping is closed when the server stops, so that live views end. It may
 	// be nil.
 	Stopping <-chan struct{}
@@ -56,7 +58,7 @@ func New(options Options) http.Handler {
 	if stateTTL <= 0 {
 		stateTTL = defaultStateTTL
 	}
-	d := dashboard{base: options.Base, consentOrigin: options.ConsentOrigin, secure: options.Secure, stateTTL: stateTTL, users: options.Users, accounts: options.Accounts, credentials: options.Credentials, activity: options.Activity, stopping: options.Stopping, liveInterval: options.LiveInterval}
+	d := dashboard{base: options.Base, consentOrigin: options.ConsentOrigin, secure: options.Secure, stateTTL: stateTTL, users: options.Users, accounts: options.Accounts, credentials: options.Credentials, activity: options.Activity, sync: options.Sync, stopping: options.Stopping, liveInterval: options.LiveInterval}
 	if d.liveInterval <= 0 {
 		d.liveInterval = liveInterval
 	}
@@ -75,6 +77,7 @@ func New(options Options) http.Handler {
 	mux.HandleFunc("POST /accounts/{slug}/authorize", d.authenticated(d.authorizeAccount))
 	mux.HandleFunc("POST /accounts/{slug}/credentials", d.authenticated(d.editCredentials))
 	mux.HandleFunc("POST /accounts/{slug}/delete", d.authenticated(d.deleteAccount))
+	mux.HandleFunc("GET /sync", d.authenticated(d.syncPage))
 	mux.HandleFunc("GET /credentials", d.authenticated(d.credentialsHome))
 	mux.HandleFunc("GET /credentials/add", d.authenticated(d.addCredentialPage))
 	mux.HandleFunc("POST /credentials", d.authenticated(d.createCredential))

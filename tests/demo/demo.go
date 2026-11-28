@@ -84,6 +84,10 @@ func Open(ctx context.Context, o Options) (_ *Env, err error) {
 	return e, nil
 }
 
+// Pool is the database of the stack, to seed state that only background work
+// writes.
+func (e *Env) Pool() *pgxpool.Pool { return e.pool }
+
 // Close stops the fake Olist and closes the database connections.
 func (e *Env) Close() {
 	if e.pool != nil {

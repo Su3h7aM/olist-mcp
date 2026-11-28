@@ -131,6 +131,7 @@ func New(c config.Config, d Dependencies) (*Gateway, error) {
 		Accounts:      admin.NewAccounts(d.Store, manager),
 		Credentials:   admin.NewCredentials(d.Store),
 		Activity:      admin.NewActivity(d.Store),
+		Sync:          admin.NewSync(d.Store),
 		Stopping:      stopping,
 	})
 	callback := server.NewWeb(observer, callbackURL.EscapedPath(), dashboard, dashboard)

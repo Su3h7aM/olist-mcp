@@ -248,16 +248,19 @@ func (current session) operator(r *http.Request) admin.Actor {
 	return admin.Actor{ID: current.actor, ClientIP: server.WebClientIP(r)}
 }
 
-// sortedAccounts is the order of the switcher: by name, then by ID, so the
+// compareAccounts is the order of account lists: by name, then by ID, so the
 // order stays the same whatever the status.
+func compareAccounts(a, b storage.AccountSummary) int {
+	if c := strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)); c != 0 {
+		return c
+	}
+	return strings.Compare(a.Slug, b.Slug)
+}
+
+// sortedAccounts is a copy of the list in the order of compareAccounts.
 func sortedAccounts(list []storage.AccountSummary) []storage.AccountSummary {
 	sorted := slices.Clone(list)
-	slices.SortStableFunc(sorted, func(a, b storage.AccountSummary) int {
-		if c := strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)); c != 0 {
-			return c
-		}
-		return strings.Compare(a.Slug, b.Slug)
-	})
+	slices.SortStableFunc(sorted, compareAccounts)
 	return sorted
 }
 
