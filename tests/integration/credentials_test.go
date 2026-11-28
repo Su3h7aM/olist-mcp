@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 )
 
@@ -19,12 +20,12 @@ func TestPartnerCredentialPermissionsAndFixedFilters(t *testing.T) {
 	e := newEnv(t, nil)
 	ctx := context.Background()
 
-	partner, err := e.creds.Create(ctx, "partner-collection")
+	partner, err := e.creds.Create(ctx, admin.Actor{}, "partner-collection")
 	if err != nil {
 		t.Fatal(err)
 	}
 	e.tokens = append(e.tokens, partner.Token)
-	if err := e.creds.SetPermissions(ctx, partner.Credential.ID,
+	if err := e.creds.SetPermissions(ctx, admin.Actor{}, partner.Credential.ID,
 		[]string{"empresa_01", "empresa_02"},
 		[]storage.OperationGrant{{
 			OperationID:  "ListarContasReceberAction",
@@ -83,7 +84,7 @@ func TestPartnerCredentialPermissionsAndFixedFilters(t *testing.T) {
 	e.assertError(g.send(postReq), http.StatusMethodNotAllowed, "method_not_allowed")
 
 	// Revoking the credential immediately causes 401.
-	if err := e.creds.Revoke(ctx, partner.Credential.ID); err != nil {
+	if err := e.creds.Revoke(ctx, admin.Actor{}, partner.Credential.ID); err != nil {
 		t.Fatal(err)
 	}
 	e.assertError(g.getAs(partner.Token, "empresa_01", "/contas-receber"), http.StatusUnauthorized, "unauthorized")
@@ -97,18 +98,18 @@ func TestPerCredentialRateLimit(t *testing.T) {
 	e := newEnv(t, map[string]string{"GATEWAY_REQUEST_TIMEOUT": "200ms"})
 	ctx := context.Background()
 
-	slow, err := e.creds.Create(ctx, "partner-slow")
+	slow, err := e.creds.Create(ctx, admin.Actor{}, "partner-slow")
 	if err != nil {
 		t.Fatal(err)
 	}
 	e.tokens = append(e.tokens, slow.Token)
-	if err := e.creds.SetPermissions(ctx, slow.Credential.ID, []string{"empresa_01"}, []storage.OperationGrant{
+	if err := e.creds.SetPermissions(ctx, admin.Actor{}, slow.Credential.ID, []string{"empresa_01"}, []storage.OperationGrant{
 		{OperationID: "ListarPedidosAction"},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	rpm := 1
-	if err := e.creds.SetRate(ctx, slow.Credential.ID, &rpm); err != nil {
+	if err := e.creds.SetRate(ctx, admin.Actor{}, slow.Credential.ID, &rpm); err != nil {
 		t.Fatal(err)
 	}
 
@@ -130,12 +131,12 @@ func TestAccessLogWrittenPurgedAndSecretFree(t *testing.T) {
 	e := newEnv(t, map[string]string{"GATEWAY_ACCESS_LOG_RETENTION": "1h"})
 	ctx := context.Background()
 
-	partner, err := e.creds.Create(ctx, "partner-log")
+	partner, err := e.creds.Create(ctx, admin.Actor{}, "partner-log")
 	if err != nil {
 		t.Fatal(err)
 	}
 	e.tokens = append(e.tokens, partner.Token)
-	if err := e.creds.SetPermissions(ctx, partner.Credential.ID,
+	if err := e.creds.SetPermissions(ctx, admin.Actor{}, partner.Credential.ID,
 		[]string{"empresa_01"},
 		[]storage.OperationGrant{{
 			OperationID:  "ListarContasReceberAction",
@@ -164,7 +165,7 @@ func TestAccessLogWrittenPurgedAndSecretFree(t *testing.T) {
 	e.assertError(deniedRes, http.StatusForbidden, "filter_not_allowed")
 
 	// 3. Revoke and send failed-auth request.
-	if err := e.creds.Revoke(ctx, partner.Credential.ID); err != nil {
+	if err := e.creds.Revoke(ctx, admin.Actor{}, partner.Credential.ID); err != nil {
 		t.Fatal(err)
 	}
 	revokedReq := g.readAs(partner.Token, "empresa_01", "/contas-receber")

@@ -188,7 +188,7 @@ func newEnv(t *testing.T, settings map[string]string) *env {
 		}
 		e.ids[company] = a.ID
 	}
-	created, err := e.creds.Create(ctx, "partner")
+	created, err := e.creds.Create(ctx, admin.Actor{}, "partner")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +198,11 @@ func newEnv(t *testing.T, settings map[string]string) *env {
 			allReadOps = append(allReadOps, storage.OperationGrant{OperationID: op.ID, Method: op.Method})
 		}
 	}
-	if err := e.creds.SetPermissions(ctx, created.Credential.ID, companies, allReadOps); err != nil {
+	if err := e.creds.SetPermissions(ctx, admin.Actor{}, created.Credential.ID, companies, allReadOps); err != nil {
+		t.Fatal(err)
+	}
+	// The audit trail of a test starts empty: the setup is not what it checks.
+	if _, err := e.pool.Exec(ctx, "DELETE FROM admin_audit"); err != nil {
 		t.Fatal(err)
 	}
 	e.serviceToken = created.Token

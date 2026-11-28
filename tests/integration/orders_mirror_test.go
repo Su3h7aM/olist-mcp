@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/jobs"
 
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
@@ -30,12 +31,12 @@ func TestOrderMirrorReplicaParity(t *testing.T) {
 	first, second := companies[0], companies[1]
 	issueToken := func(name string, grants []storage.OperationGrant) string {
 		t.Helper()
-		cred, err := e.creds.Create(t.Context(), name)
+		cred, err := e.creds.Create(t.Context(), admin.Actor{}, name)
 		if err != nil {
 			t.Fatal(err)
 		}
 		e.tokens = append(e.tokens, cred.Token)
-		if err := e.creds.SetPermissions(t.Context(), cred.Credential.ID, []string{first, second}, grants); err != nil {
+		if err := e.creds.SetPermissions(t.Context(), admin.Actor{}, cred.Credential.ID, []string{first, second}, grants); err != nil {
 			t.Fatal(err)
 		}
 		return cred.Token

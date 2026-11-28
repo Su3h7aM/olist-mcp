@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"net/http"
+	"net/netip"
 	"reflect"
 	"strings"
 	"testing"
@@ -23,14 +24,18 @@ type fakeCredentialStore struct {
 	permID        string
 	permAccounts  []string
 	permOps       []storage.OperationGrant
+	scoped        bool
+	removed       string
 	rateID        string
 	rateValue     *int
+	events        []storage.AuditEvent
 }
 
-func (f *fakeCredentialStore) CreateCredential(_ context.Context, name, tokenPrefix string, tokenHash [sha256.Size]byte) (storage.Credential, error) {
+func (f *fakeCredentialStore) CreateCredential(_ context.Context, name, tokenPrefix string, tokenHash [sha256.Size]byte, event storage.AuditEvent) (storage.Credential, error) {
 	f.createdName = name
 	f.createdPrefix = tokenPrefix
 	f.createdHash = tokenHash
+	f.events = append(f.events, event)
 	return storage.Credential{
 		ID:          "cred-1",
 		Name:        name,
@@ -39,33 +44,57 @@ func (f *fakeCredentialStore) CreateCredential(_ context.Context, name, tokenPre
 	}, nil
 }
 
+func (f *fakeCredentialStore) GetCredential(_ context.Context, id string) (storage.Credential, error) {
+	for _, credential := range f.list {
+		if credential.ID == id {
+			return credential, nil
+		}
+	}
+	return storage.Credential{}, storage.ErrNotFound
+}
+
 func (f *fakeCredentialStore) ListCredentials(_ context.Context) ([]storage.Credential, error) {
 	return f.list, nil
 }
 
-func (f *fakeCredentialStore) RevokeCredential(_ context.Context, id string) error {
+func (f *fakeCredentialStore) RevokeCredential(_ context.Context, id string, event storage.AuditEvent) error {
 	f.revokedID = id
+	f.events = append(f.events, event)
 	return nil
 }
 
-func (f *fakeCredentialStore) SetCredentialPermissions(_ context.Context, id string, accountSlugs []string, operations []storage.OperationGrant) error {
-	f.permID = id
-	f.permAccounts = accountSlugs
-	f.permOps = operations
+func (f *fakeCredentialStore) SetCredentialPermissions(_ context.Context, id string, accountSlugs []string, operations []storage.OperationGrant, event storage.AuditEvent) error {
+	f.permID, f.permAccounts, f.permOps, f.scoped = id, accountSlugs, operations, false
+	f.events = append(f.events, event)
 	return nil
 }
 
-func (f *fakeCredentialStore) SetCredentialRate(_ context.Context, id string, ratePerMinute *int) error {
+func (f *fakeCredentialStore) SetCredentialAccountPermissions(_ context.Context, id string, accountSlugs []string, operations []storage.OperationGrant, event storage.AuditEvent) error {
+	f.permID, f.permAccounts, f.permOps, f.scoped = id, accountSlugs, operations, true
+	f.events = append(f.events, event)
+	return nil
+}
+
+func (f *fakeCredentialStore) RemoveCredentialAccount(_ context.Context, _, slug string, event storage.AuditEvent) error {
+	f.removed = slug
+	f.events = append(f.events, event)
+	return nil
+}
+
+func (f *fakeCredentialStore) SetCredentialRate(_ context.Context, id string, ratePerMinute *int, event storage.AuditEvent) error {
 	f.rateID = id
 	f.rateValue = ratePerMinute
+	f.events = append(f.events, event)
 	return nil
 }
+
+var testActor = Actor{ID: "user-1", ClientIP: netip.MustParseAddr("192.0.2.1")}
 
 func TestCreateCredential(t *testing.T) {
 	store := &fakeCredentialStore{}
 	svc := NewCredentials(store)
 
-	created, err := svc.Create(context.Background(), "  partner-collection  ")
+	created, err := svc.Create(context.Background(), testActor, "  partner-collection  ")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +114,7 @@ func TestCreateCredential(t *testing.T) {
 	if store.createdPrefix != policy.ExtractTokenPrefix(created.Token) {
 		t.Fatalf("prefix = %q, want %q", store.createdPrefix, policy.ExtractTokenPrefix(created.Token))
 	}
-	if _, err := svc.Create(context.Background(), "   "); err == nil {
+	if _, err := svc.Create(context.Background(), testActor, "   "); err == nil {
 		t.Fatal("blank name accepted")
 	}
 }
@@ -126,7 +155,7 @@ func TestSetPermissionsValidatesCatalog(t *testing.T) {
 	}
 
 	// Valid grant with enum fixed filter and array fixed filter.
-	err := svc.SetPermissions(context.Background(), "cred-1", []string{"empresa_02", "empresa_01", "empresa_01"}, []storage.OperationGrant{
+	err := svc.SetPermissions(context.Background(), testActor, "cred-1", []string{"empresa_02", "empresa_01", "empresa_01"}, []storage.OperationGrant{
 		{
 			OperationID: "ListarContasReceberAction",
 			FixedFilters: map[string][]string{
@@ -219,7 +248,7 @@ func TestSetPermissionsValidatesCatalog(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := svc.SetPermissions(context.Background(), "cred-1", tc.accounts, tc.ops); err == nil {
+			if err := svc.SetPermissions(context.Background(), testActor, "cred-1", tc.accounts, tc.ops); err == nil {
 				t.Fatalf("expected error for %s", tc.name)
 			}
 		})
@@ -231,24 +260,24 @@ func TestSetRateAndRevoke(t *testing.T) {
 	svc := NewCredentials(store)
 
 	zero := 0
-	if err := svc.SetRate(context.Background(), "cred-1", &zero); err == nil {
+	if err := svc.SetRate(context.Background(), testActor, "cred-1", &zero); err == nil {
 		t.Fatal("zero rate accepted")
 	}
 	rpm := 15
-	if err := svc.SetRate(context.Background(), "cred-1", &rpm); err != nil {
+	if err := svc.SetRate(context.Background(), testActor, "cred-1", &rpm); err != nil {
 		t.Fatal(err)
 	}
 	if store.rateID != "cred-1" || store.rateValue == nil || *store.rateValue != 15 {
 		t.Fatalf("rate = %q %v", store.rateID, store.rateValue)
 	}
-	if err := svc.SetRate(context.Background(), "cred-1", nil); err != nil {
+	if err := svc.SetRate(context.Background(), testActor, "cred-1", nil); err != nil {
 		t.Fatal(err)
 	}
 	if store.rateValue != nil {
 		t.Fatalf("rate not cleared: %v", store.rateValue)
 	}
 
-	if err := svc.Revoke(context.Background(), "cred-1"); err != nil {
+	if err := svc.Revoke(context.Background(), testActor, "cred-1"); err != nil {
 		t.Fatal(err)
 	}
 	if store.revokedID != "cred-1" {

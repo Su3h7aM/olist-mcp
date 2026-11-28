@@ -47,7 +47,7 @@ func TestCredentialGrantsMigration(t *testing.T) {
 	}
 	for _, name := range []string{"assigned", "unassigned"} {
 		hash := policy.HashToken("test-" + name)
-		credential, err := store.CreateCredential(ctx, name, "test", hash)
+		credential, err := store.CreateCredential(ctx, name, "test", hash, storage.AuditEvent{})
 		if err != nil {
 			t.Fatal(err)
 		}

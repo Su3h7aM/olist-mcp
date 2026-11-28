@@ -9,18 +9,19 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 )
 
 func TestMirrorPages(t *testing.T) {
 	e := newEnv(t, nil)
 	first, second := companies[0], companies[1]
-	credential, err := e.creds.Create(t.Context(), "mirror-reader")
+	credential, err := e.creds.Create(t.Context(), admin.Actor{}, "mirror-reader")
 	if err != nil {
 		t.Fatal(err)
 	}
 	e.tokens = append(e.tokens, credential.Token)
-	if err := e.creds.SetPermissions(t.Context(), credential.Credential.ID, []string{first, second}, []storage.OperationGrant{
+	if err := e.creds.SetPermissions(t.Context(), admin.Actor{}, credential.Credential.ID, []string{first, second}, []storage.OperationGrant{
 		{OperationID: "ListarPedidosAction"},
 		{OperationID: "ObterPedidoAction"},
 	}); err != nil {
@@ -83,12 +84,12 @@ func TestMirrorPages(t *testing.T) {
 func TestMirrorAppliesEachAccountGrant(t *testing.T) {
 	e := newEnv(t, nil)
 	first, second := companies[0], companies[1]
-	credential, err := e.creds.Create(t.Context(), "scoped-reader")
+	credential, err := e.creds.Create(t.Context(), admin.Actor{}, "scoped-reader")
 	if err != nil {
 		t.Fatal(err)
 	}
 	e.tokens = append(e.tokens, credential.Token)
-	if err := e.creds.SetPermissions(t.Context(), credential.Credential.ID, []string{first, second}, []storage.OperationGrant{
+	if err := e.creds.SetPermissions(t.Context(), admin.Actor{}, credential.Credential.ID, []string{first, second}, []storage.OperationGrant{
 		{AccountSlug: first, OperationID: "ListarContasReceberAction", FixedFilters: map[string][]string{"situacao": {"atrasadas"}, "limit": {"1"}}},
 		{AccountSlug: second, OperationID: "ListarContasReceberAction", FixedFilters: map[string][]string{"situacao": {"pago"}}},
 		{AccountSlug: first, OperationID: "ListarPedidosAction"},

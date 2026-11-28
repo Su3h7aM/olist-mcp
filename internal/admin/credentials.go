@@ -8,8 +8,9 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"net/http"
+	"math"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
@@ -20,12 +21,27 @@ import (
 
 // CredentialStore is the persistence contract used by Credentials.
 type CredentialStore interface {
-	CreateCredential(ctx context.Context, name, tokenPrefix string, tokenHash [sha256.Size]byte) (storage.Credential, error)
+	CreateCredential(ctx context.Context, name, tokenPrefix string, tokenHash [sha256.Size]byte, event storage.AuditEvent) (storage.Credential, error)
+	GetCredential(ctx context.Context, id string) (storage.Credential, error)
 	ListCredentials(ctx context.Context) ([]storage.Credential, error)
-	RevokeCredential(ctx context.Context, id string) error
-	SetCredentialPermissions(ctx context.Context, id string, accountSlugs []string, operations []storage.OperationGrant) error
-	SetCredentialRate(ctx context.Context, id string, ratePerMinute *int) error
+	RevokeCredential(ctx context.Context, id string, event storage.AuditEvent) error
+	SetCredentialPermissions(ctx context.Context, id string, accountSlugs []string, operations []storage.OperationGrant, event storage.AuditEvent) error
+	SetCredentialAccountPermissions(ctx context.Context, id string, accountSlugs []string, operations []storage.OperationGrant, event storage.AuditEvent) error
+	RemoveCredentialAccount(ctx context.Context, id, accountSlug string, event storage.AuditEvent) error
+	SetCredentialRate(ctx context.Context, id string, ratePerMinute *int, event storage.AuditEvent) error
 }
+
+// ErrCredentialRevoked refuses a change of a revoked credential.
+var ErrCredentialRevoked = storage.ErrCredentialRevoked
+
+// MissingCredentialName and RateRule are the texts of the credential forms.
+const (
+	MissingCredentialName = "Enter a credential name."
+	RateRule              = "Enter a whole number, 1 or more, or leave it empty for no limit."
+)
+
+// maxRate is the largest rate that the database column holds.
+const maxRate = math.MaxInt32
 
 // CreatedCredential is returned once when a credential is created. Token is
 // never stored or returned again.
@@ -45,17 +61,17 @@ func NewCredentials(store CredentialStore) *Credentials {
 }
 
 // Create generates a new random credential token, persists its hash and prefix,
-// and returns the plaintext token once.
-func (c *Credentials) Create(ctx context.Context, name string) (CreatedCredential, error) {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return CreatedCredential{}, errors.New("admin: credential name is required")
+// and returns the plaintext token once. The credential has no permission.
+func (c *Credentials) Create(ctx context.Context, actor Actor, name string) (CreatedCredential, error) {
+	name, err := formText("name", name, MaxNameLength, MissingCredentialName)
+	if err != nil {
+		return CreatedCredential{}, err
 	}
 	token, prefix, hash, err := generateToken()
 	if err != nil {
 		return CreatedCredential{}, err
 	}
-	cred, err := c.store.CreateCredential(ctx, name, prefix, hash)
+	cred, err := c.store.CreateCredential(ctx, name, prefix, hash, actor.audit("credential.create"))
 	if err != nil {
 		return CreatedCredential{}, err
 	}
@@ -70,20 +86,29 @@ func (c *Credentials) List(ctx context.Context) ([]storage.Credential, error) {
 	return c.store.ListCredentials(ctx)
 }
 
-// Revoke disables a credential so its bearer token is rejected.
-func (c *Credentials) Revoke(ctx context.Context, id string) error {
-	if strings.TrimSpace(id) == "" {
-		return errors.New("admin: credential ID is required")
+// Get returns one credential with its grants. The error is storage.ErrNotFound
+// when there is none.
+func (c *Credentials) Get(ctx context.Context, id string) (storage.Credential, error) {
+	if err := requireID(id); err != nil {
+		return storage.Credential{}, err
 	}
-	return c.store.RevokeCredential(ctx, id)
+	return c.store.GetCredential(ctx, id)
+}
+
+// Revoke disables a credential so its bearer token is rejected.
+func (c *Credentials) Revoke(ctx context.Context, actor Actor, id string) error {
+	if err := requireID(id); err != nil {
+		return err
+	}
+	return c.store.RevokeCredential(ctx, id, actor.audit("credential.revoke"))
 }
 
 // SetPermissions validates accounts, catalog operations, and fixed filters,
 // then replaces the credential's grants. An operation without AccountSlug
 // applies to all supplied accounts. Without accounts it is stored unassigned.
-func (c *Credentials) SetPermissions(ctx context.Context, id string, accountSlugs []string, operations []storage.OperationGrant) error {
-	if strings.TrimSpace(id) == "" {
-		return errors.New("admin: credential ID is required")
+func (c *Credentials) SetPermissions(ctx context.Context, actor Actor, id string, accountSlugs []string, operations []storage.OperationGrant) error {
+	if err := requireID(id); err != nil {
+		return err
 	}
 	slugs, err := normalizeSlugs(accountSlugs)
 	if err != nil {
@@ -93,19 +118,78 @@ func (c *Credentials) SetPermissions(ctx context.Context, id string, accountSlug
 	if err != nil {
 		return err
 	}
-	return c.store.SetCredentialPermissions(ctx, id, slugs, grants)
+	return c.store.SetCredentialPermissions(ctx, id, slugs, grants, actor.audit("credential.permissions"))
+}
+
+// Grant sets the operations of the drafted accounts to the drafted ones, with
+// their fixed filters. Other accounts keep their grants. An invalid draft is a
+// FormError.
+func (c *Credentials) Grant(ctx context.Context, actor Actor, id string, draft PermissionDraft) error {
+	if err := requireID(id); err != nil {
+		return err
+	}
+	slugs, err := normalizeSlugs(draft.Accounts)
+	if err != nil {
+		return FormError{FieldAccounts, "Choose accounts from the list."}
+	}
+	if len(slugs) == 0 {
+		return FormError{FieldAccounts, "Choose at least one account."}
+	}
+	operations, err := draft.Grants()
+	if err != nil {
+		return err
+	}
+	if len(operations) == 0 {
+		return FormError{FieldOperations, "Choose at least one operation."}
+	}
+	grants, err := validateOperations(slugs, operations)
+	if err != nil {
+		return err
+	}
+	return c.store.SetCredentialAccountPermissions(ctx, id, slugs, grants, actor.audit("credential.permissions"))
+}
+
+// RemoveAccount takes all access to one account away from a credential.
+func (c *Credentials) RemoveAccount(ctx context.Context, actor Actor, id, slug string) error {
+	if err := requireID(id); err != nil {
+		return err
+	}
+	if err := validateSlug(slug); err != nil {
+		return err
+	}
+	return c.store.RemoveCredentialAccount(ctx, id, slug, actor.audit("credential.account_remove"))
+}
+
+// ParseRate reads the rate field of a form. An empty field means no limit.
+func ParseRate(text string) (*int, error) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return nil, nil
+	}
+	rate, err := strconv.Atoi(text)
+	if err != nil || rate < 1 || rate > maxRate {
+		return nil, FormError{"rate", RateRule}
+	}
+	return &rate, nil
 }
 
 // SetRate sets or clears (when ratePerMinute is nil) the optional per-credential
 // request rate per account.
-func (c *Credentials) SetRate(ctx context.Context, id string, ratePerMinute *int) error {
+func (c *Credentials) SetRate(ctx context.Context, actor Actor, id string, ratePerMinute *int) error {
+	if err := requireID(id); err != nil {
+		return err
+	}
+	if ratePerMinute != nil && (*ratePerMinute < 1 || *ratePerMinute > maxRate) {
+		return FormError{"rate", RateRule}
+	}
+	return c.store.SetCredentialRate(ctx, id, ratePerMinute, actor.audit("credential.rate"))
+}
+
+func requireID(id string) error {
 	if strings.TrimSpace(id) == "" {
 		return errors.New("admin: credential ID is required")
 	}
-	if ratePerMinute != nil && *ratePerMinute < 1 {
-		return errors.New("admin: rate per minute must be at least 1")
-	}
-	return c.store.SetCredentialRate(ctx, id, ratePerMinute)
+	return nil
 }
 
 func generateToken() (token, prefix string, hash [sha256.Size]byte, err error) {
@@ -149,11 +233,8 @@ func validateOperations(accounts []string, operations []storage.OperationGrant) 
 		if !ok {
 			return nil, fmt.Errorf("admin: unknown catalog operation %q", grant.OperationID)
 		}
-		if op.Method != http.MethodGet {
-			return nil, fmt.Errorf("admin: operation %q (%s) cannot be granted: only GET is allowed", op.ID, op.Method)
-		}
-		if !op.JSON {
-			return nil, fmt.Errorf("admin: operation %q returns non-JSON and cannot be granted", op.ID)
+		if reason := Ungrantable(op); reason != "" {
+			return nil, fmt.Errorf("admin: operation %q (%s) cannot be granted: %s", op.ID, op.Method, reason)
 		}
 		if err := policy.ValidateParameters(op, grant.FixedFilters); err != nil {
 			return nil, fmt.Errorf("admin: invalid fixed filters: %w", err)

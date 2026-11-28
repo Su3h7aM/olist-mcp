@@ -49,19 +49,26 @@ type AuthenticatedCredential struct {
 	TokenHash [sha256.Size]byte
 }
 
+// ErrCredentialRevoked refuses a change of a revoked credential.
+var ErrCredentialRevoked = errors.New("credential is revoked")
+
 // CreateCredential inserts an active credential with its token prefix and
 // SHA-256 token hash.
-func (s *Store) CreateCredential(ctx context.Context, name, tokenPrefix string, tokenHash [sha256.Size]byte) (Credential, error) {
+func (s *Store) CreateCredential(ctx context.Context, name, tokenPrefix string, tokenHash [sha256.Size]byte, event AuditEvent) (Credential, error) {
 	if name == "" || tokenPrefix == "" {
 		return Credential{}, errors.New("storage: credential name and token prefix are required")
 	}
 	var c Credential
-	err := s.pool.QueryRow(ctx,
-		`INSERT INTO credentials (name, token_prefix, token_hash)
-		 VALUES ($1, $2, $3)
-		 RETURNING id::text, name, token_prefix, status, rate_per_minute, created_at, updated_at, revoked_at`,
-		name, tokenPrefix, tokenHash[:],
-	).Scan(&c.ID, &c.Name, &c.TokenPrefix, &c.Status, &c.RatePerMinute, &c.CreatedAt, &c.UpdatedAt, &c.RevokedAt)
+	err := s.audited(ctx, event, func(tx pgx.Tx, audit *AuditEvent) error {
+		err := tx.QueryRow(ctx,
+			`INSERT INTO credentials (name, token_prefix, token_hash)
+			 VALUES ($1, $2, $3)
+			 RETURNING id::text, name, token_prefix, status, rate_per_minute, created_at, updated_at, revoked_at`,
+			name, tokenPrefix, tokenHash[:],
+		).Scan(&c.ID, &c.Name, &c.TokenPrefix, &c.Status, &c.RatePerMinute, &c.CreatedAt, &c.UpdatedAt, &c.RevokedAt)
+		audit.Target = c.ID
+		return err
+	})
 	if err != nil {
 		return Credential{}, fmt.Errorf("insert credential: %w", err)
 	}
@@ -154,72 +161,146 @@ func scanCredential(row pgx.Row, credential *Credential, extra ...any) error {
 	return row.Scan(append(columns, extra...)...)
 }
 
-// RevokeCredential marks a credential as revoked.
-func (s *Store) RevokeCredential(ctx context.Context, id string) error {
-	tag, err := s.pool.Exec(ctx,
-		`UPDATE credentials
-		 SET status = 'revoked', revoked_at = COALESCE(revoked_at, now()), updated_at = now()
-		 WHERE id = $1`,
-		id,
-	)
-	if isInvalidUUID(err) {
+// RevokeCredential marks a credential as revoked. Revoking a revoked
+// credential keeps its first revocation time.
+func (s *Store) RevokeCredential(ctx context.Context, id string, event AuditEvent) error {
+	err := s.audited(ctx, event, func(tx pgx.Tx, audit *AuditEvent) error {
+		return noRows(tx.QueryRow(ctx,
+			`UPDATE credentials
+			 SET status = 'revoked', revoked_at = COALESCE(revoked_at, now()), updated_at = now()
+			 WHERE id = $1 RETURNING id::text`,
+			id,
+		).Scan(&audit.Target))
+	})
+	if errors.Is(err, ErrNotFound) || isInvalidUUID(err) {
 		return ErrNotFound
 	}
 	if err != nil {
 		return fmt.Errorf("revoke credential: %w", err)
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
 	return nil
 }
 
-// SetCredentialPermissions replaces the granted accounts and operations of a
-// credential inside one transaction.
-func (s *Store) SetCredentialPermissions(ctx context.Context, id string, accountSlugs []string, operations []OperationGrant) error {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("begin credential permissions transaction: %w", err)
-	}
-	defer tx.Rollback(ctx)
-
-	var exists bool
-	err = tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM credentials WHERE id = $1 FOR UPDATE)", id).Scan(&exists)
-	if isInvalidUUID(err) {
-		return ErrNotFound
-	}
-	if err != nil {
-		return fmt.Errorf("lock credential: %w", err)
-	}
-	if !exists {
-		return ErrNotFound
-	}
-
-	accountIDs := make(map[string]string, len(accountSlugs))
-	for _, slug := range accountSlugs {
-		var accountID string
-		err := tx.QueryRow(ctx, "SELECT id::text FROM accounts WHERE slug = $1", slug).Scan(&accountID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return fmt.Errorf("account %q: %w", slug, ErrNotFound)
-		}
+// SetCredentialPermissions replaces all granted accounts and operations of an
+// active credential.
+func (s *Store) SetCredentialPermissions(ctx context.Context, id string, accountSlugs []string, operations []OperationGrant, event AuditEvent) error {
+	return s.changeCredential(ctx, id, event, func(tx pgx.Tx) error {
+		accountIDs, err := accountIDsBySlug(ctx, tx, accountSlugs)
 		if err != nil {
-			return fmt.Errorf("resolve account %q: %w", slug, err)
+			return err
 		}
-		accountIDs[slug] = accountID
-	}
-
-	if _, err := tx.Exec(ctx, "DELETE FROM credential_operations WHERE credential_id = $1", id); err != nil {
-		return fmt.Errorf("clear credential operations: %w", err)
-	}
-	if _, err := tx.Exec(ctx, "DELETE FROM credential_accounts WHERE credential_id = $1", id); err != nil {
-		return fmt.Errorf("clear credential accounts: %w", err)
-	}
-	for _, accountID := range accountIDs {
-		if _, err := tx.Exec(ctx, "INSERT INTO credential_accounts (credential_id, account_id) VALUES ($1, $2)", id, accountID); err != nil {
-			return fmt.Errorf("insert credential account: %w", err)
+		if _, err := tx.Exec(ctx, "DELETE FROM credential_operations WHERE credential_id = $1", id); err != nil {
+			return fmt.Errorf("clear credential operations: %w", err)
 		}
-	}
+		if _, err := tx.Exec(ctx, "DELETE FROM credential_accounts WHERE credential_id = $1", id); err != nil {
+			return fmt.Errorf("clear credential accounts: %w", err)
+		}
+		for _, accountID := range accountIDs {
+			if _, err := tx.Exec(ctx, "INSERT INTO credential_accounts (credential_id, account_id) VALUES ($1, $2)", id, accountID); err != nil {
+				return fmt.Errorf("insert credential account: %w", err)
+			}
+		}
+		return insertGrants(ctx, tx, id, accountIDs, operations)
+	})
+}
 
+// SetCredentialAccountPermissions grants the listed accounts to an active
+// credential and replaces the operations of those accounts only. The other
+// accounts keep their grants. Operations stored without an account have no
+// effect once the credential has accounts, so they are removed.
+func (s *Store) SetCredentialAccountPermissions(ctx context.Context, id string, accountSlugs []string, operations []OperationGrant, event AuditEvent) error {
+	return s.changeCredential(ctx, id, event, func(tx pgx.Tx) error {
+		accountIDs, err := accountIDsBySlug(ctx, tx, accountSlugs)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "DELETE FROM credential_operations WHERE credential_id = $1 AND account_id IS NULL", id); err != nil {
+			return fmt.Errorf("clear unassigned operations: %w", err)
+		}
+		for _, accountID := range accountIDs {
+			if _, err := tx.Exec(ctx, "INSERT INTO credential_accounts (credential_id, account_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", id, accountID); err != nil {
+				return fmt.Errorf("insert credential account: %w", err)
+			}
+			if _, err := tx.Exec(ctx, "DELETE FROM credential_operations WHERE credential_id = $1 AND account_id = $2", id, accountID); err != nil {
+				return fmt.Errorf("clear account operations: %w", err)
+			}
+		}
+		return insertGrants(ctx, tx, id, accountIDs, operations)
+	})
+}
+
+// RemoveCredentialAccount takes one account and its operations away from an
+// active credential. The error is ErrNotFound when the account is not granted.
+func (s *Store) RemoveCredentialAccount(ctx context.Context, id, accountSlug string, event AuditEvent) error {
+	return s.changeCredential(ctx, id, event, func(tx pgx.Tx) error {
+		// The foreign key removes the operations of the account.
+		tag, err := tx.Exec(ctx, `DELETE FROM credential_accounts ca USING accounts a
+			WHERE ca.credential_id = $1 AND a.id = ca.account_id AND a.slug = $2`, id, accountSlug)
+		if err != nil {
+			return fmt.Errorf("remove credential account: %w", err)
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
+}
+
+// SetCredentialRate updates the optional per-credential request rate per
+// account of an active credential. Pass nil to clear the limit.
+func (s *Store) SetCredentialRate(ctx context.Context, id string, ratePerMinute *int, event AuditEvent) error {
+	if ratePerMinute != nil && *ratePerMinute < 1 {
+		return errors.New("storage: rate per minute must be at least 1")
+	}
+	return s.changeCredential(ctx, id, event, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "UPDATE credentials SET rate_per_minute = $2 WHERE id = $1", id, ratePerMinute); err != nil {
+			return fmt.Errorf("set credential rate: %w", err)
+		}
+		return nil
+	})
+}
+
+// changeCredential locks an active credential, applies change and writes the
+// audit event in one transaction. The error is ErrNotFound for an unknown
+// credential and ErrCredentialRevoked for a revoked one.
+func (s *Store) changeCredential(ctx context.Context, id string, event AuditEvent, change func(pgx.Tx) error) error {
+	return s.audited(ctx, event, func(tx pgx.Tx, audit *AuditEvent) error {
+		var status string
+		err := noRows(tx.QueryRow(ctx, "SELECT id::text, status FROM credentials WHERE id = $1 FOR UPDATE", id).Scan(&audit.Target, &status))
+		switch {
+		case errors.Is(err, ErrNotFound) || isInvalidUUID(err):
+			return ErrNotFound
+		case err != nil:
+			return fmt.Errorf("lock credential: %w", err)
+		case status != CredentialStatusActive:
+			return ErrCredentialRevoked
+		}
+		if err := change(tx); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "UPDATE credentials SET updated_at = now() WHERE id = $1", id); err != nil {
+			return fmt.Errorf("update credential timestamp: %w", err)
+		}
+		return nil
+	})
+}
+
+func accountIDsBySlug(ctx context.Context, tx pgx.Tx, slugs []string) (map[string]string, error) {
+	ids := make(map[string]string, len(slugs))
+	for _, slug := range slugs {
+		var accountID string
+		err := noRows(tx.QueryRow(ctx, "SELECT id::text FROM accounts WHERE slug = $1", slug).Scan(&accountID))
+		if err != nil {
+			return nil, fmt.Errorf("resolve account %q: %w", slug, err)
+		}
+		ids[slug] = accountID
+	}
+	return ids, nil
+}
+
+// insertGrants inserts operation grants. Each names one of accountIDs, or no
+// account when there is none.
+func insertGrants(ctx context.Context, tx pgx.Tx, credentialID string, accountIDs map[string]string, operations []OperationGrant) error {
 	for _, op := range operations {
 		var accountID *string
 		if op.AccountSlug != "" || len(accountIDs) > 0 {
@@ -235,39 +316,10 @@ func (s *Store) SetCredentialPermissions(ctx context.Context, id string, account
 		}
 		if _, err := tx.Exec(ctx,
 			"INSERT INTO credential_operations (credential_id, account_id, operation_id, method, fixed_filters) VALUES ($1, $2, $3, $4, $5)",
-			id, accountID, op.OperationID, op.Method, rawFilters,
+			credentialID, accountID, op.OperationID, op.Method, rawFilters,
 		); err != nil {
 			return fmt.Errorf("insert credential operation: %w", err)
 		}
-	}
-
-	if _, err := tx.Exec(ctx, "UPDATE credentials SET updated_at = now() WHERE id = $1", id); err != nil {
-		return fmt.Errorf("update credential timestamp: %w", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit credential permissions: %w", err)
-	}
-	return nil
-}
-
-// SetCredentialRate updates the optional per-credential request rate per
-// account. Pass nil to clear the limit.
-func (s *Store) SetCredentialRate(ctx context.Context, id string, ratePerMinute *int) error {
-	if ratePerMinute != nil && *ratePerMinute < 1 {
-		return errors.New("storage: rate per minute must be at least 1")
-	}
-	tag, err := s.pool.Exec(ctx,
-		"UPDATE credentials SET rate_per_minute = $2, updated_at = now() WHERE id = $1",
-		id, ratePerMinute,
-	)
-	if isInvalidUUID(err) {
-		return ErrNotFound
-	}
-	if err != nil {
-		return fmt.Errorf("set credential rate: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
 	}
 	return nil
 }

@@ -114,10 +114,23 @@ func Authorize(credential *Credential, request Request) ([]Selection, error) {
 	return selected, nil
 }
 
+// reserved parameters belong to the Gateway: a caller never sends them to
+// Olist and a grant never fixes them.
+var reserved = []string{"contas", "access_token"}
+
+// Filterable returns the query parameters of op that a grant can fix.
+func Filterable(op catalog.Operation) []catalog.Parameter {
+	return slices.DeleteFunc(slices.Clone(op.Query), func(parameter catalog.Parameter) bool {
+		return slices.Contains(reserved, parameter.Name)
+	})
+}
+
+// ValidateParameters checks query parameters against the catalog operation:
+// known and not reserved names, value counts, types and enums.
 func ValidateParameters(op catalog.Operation, parameters map[string][]string) error {
 	for name, values := range parameters {
 		parameter, ok := op.QueryParameter(name)
-		if !ok || name == "contas" || name == "access_token" {
+		if !ok || slices.Contains(reserved, name) {
 			return fmt.Errorf("operation %q has no query parameter %q", op.ID, name)
 		}
 		if len(values) == 0 || !parameter.Array && len(values) != 1 {
