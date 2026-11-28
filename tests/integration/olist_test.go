@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/Su3h7aM/olist-mcp/internal/catalog"
+	"github.com/Su3h7aM/olist-mcp/tests/mockolist"
 )
 
 const olistPrefix = "/public-api/v3"
@@ -43,9 +44,10 @@ type fakeOlist struct {
 	url      string
 	provider *fakeProvider
 
-	mu     sync.Mutex
-	faults map[string][]fault
-	calls  []call
+	mu             sync.Mutex
+	faults         map[string][]fault
+	calls          []call
+	contractOrders bool
 	// arrived gets one value for each data request, when it has room.
 	arrived chan call
 	// ended gets one value when the caller leaves a hanging request.
@@ -110,6 +112,7 @@ func (o *fakeOlist) serve(w http.ResponseWriter, r *http.Request, stop <-chan st
 	o.mu.Lock()
 	c := call{company: company, path: path, query: r.URL.RawQuery, header: r.Header.Clone()}
 	o.calls = append(o.calls, c)
+	contractOrders := o.contractOrders
 	var next *fault
 	if queue := o.faults[company]; len(queue) > 0 {
 		next, o.faults[company] = &queue[0], queue[1:]
@@ -133,6 +136,13 @@ func (o *fakeOlist) serve(w http.ResponseWriter, r *http.Request, stop <-chan st
 		}
 		if next.status != 0 {
 			writeJSON(w, next.status, map[string]string{"mensagem": privateData})
+			return
+		}
+	}
+	if contractOrders {
+		fixture := r.Clone(r.Context())
+		fixture.URL.Path = path
+		if mockolist.ServeOrders(w, fixture, company) || mockolist.ServeOrderDependencies(w, fixture, company) {
 			return
 		}
 	}

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Su3h7aM/olist-mcp/internal/jobs"
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
 	"github.com/Su3h7aM/olist-mcp/internal/policy"
 	"github.com/Su3h7aM/olist-mcp/internal/ratelimit"
@@ -17,10 +18,26 @@ import (
 // forwardedResponseHeaders are the only upstream headers that the caller gets.
 var forwardedResponseHeaders = append([]string{"Content-Type"}, ratelimit.LimitHeaders()...)
 
+// FetchForSync applies the same token renewal and retry rules on the sync lane.
+func (h *Handler) FetchForSync(ctx context.Context, accountID string, request olist.Request) (*olist.Response, error) {
+	res, f := h.fetch(ctx, nil, accountID, request, ratelimit.LaneSync, &Report{})
+	if f == nil {
+		return res, nil
+	}
+	switch f.code {
+	case errAccountInactive.code:
+		return nil, jobs.ErrPauseAccount
+	case errPermission.code:
+		return &olist.Response{Status: f.status}, nil
+	default:
+		return nil, errors.New(f.code)
+	}
+}
+
 // fetch reads from Olist for one account until it has a response to forward or
 // a final failure. Each attempt uses the budget of the account. A 401 gets one
 // retry with a new token; that retry does not count against the retry policy.
-func (h *handler) fetch(ctx context.Context, cred *policy.Credential, accountID string, request olist.Request, report *Report) (*olist.Response, *failure) {
+func (h *Handler) fetch(ctx context.Context, cred *policy.Credential, accountID string, request olist.Request, lane ratelimit.Lane, report *Report) (*olist.Response, *failure) {
 	budget := h.budgets.For(accountID)
 	token, f := h.token(ctx, accountID)
 	if f != nil {
@@ -29,7 +46,7 @@ func (h *handler) fetch(ctx context.Context, cred *policy.Credential, accountID 
 	renewed := false
 	for failures := 0; ; {
 		request.Token = token
-		res, limited, err := h.attempt(ctx, cred, accountID, budget, request, report)
+		res, limited, err := h.attempt(ctx, cred, accountID, budget, request, lane, report)
 
 		if res != nil && res.Status == http.StatusUnauthorized && !limited {
 			if renewed {
@@ -65,11 +82,12 @@ func (h *handler) fetch(ctx context.Context, cred *policy.Credential, accountID 
 // attempt sends one request within the per-credential rate and the account
 // budget. It frees the concurrency slot before it returns, so that no slot
 // stays in use during a backoff pause.
-func (h *handler) attempt(ctx context.Context, cred *policy.Credential, accountID string, budget *ratelimit.Budget, request olist.Request, report *Report) (res *olist.Response, limited bool, err error) {
-	if err := h.credLimits.Wait(ctx, cred.ID, accountID, cred.RatePerMinute); err != nil {
-		return nil, false, err
+func (h *Handler) attempt(ctx context.Context, cred *policy.Credential, accountID string, budget *ratelimit.Budget, request olist.Request, lane ratelimit.Lane, report *Report) (res *olist.Response, limited bool, err error) {
+	if cred != nil {
+		if err := h.credLimits.Wait(ctx, cred.ID, accountID, cred.RatePerMinute); err != nil {
+			return nil, false, err
+		}
 	}
-	const lane = ratelimit.LaneLive
 	release, err := budget.Acquire(ctx, lane)
 	if err != nil {
 		return nil, false, err
@@ -85,7 +103,7 @@ func (h *handler) attempt(ctx context.Context, cred *policy.Credential, accountI
 
 // classify returns nil for a response that goes to the caller. For all other
 // results it returns the failure, and whether a new attempt can help.
-func (h *handler) classify(ctx context.Context, res *olist.Response, limited bool, err error) (f *failure, retry bool) {
+func (h *Handler) classify(ctx context.Context, res *olist.Response, limited bool, err error) (f *failure, retry bool) {
 	final := func(f failure) (*failure, bool) { return f.because(err), false }
 	transient := func(f failure) (*failure, bool) {
 		if res != nil {
@@ -127,7 +145,7 @@ func (h *handler) classify(ctx context.Context, res *olist.Response, limited boo
 	return nil, false
 }
 
-func (h *handler) token(ctx context.Context, accountID string) (string, *failure) {
+func (h *Handler) token(ctx context.Context, accountID string) (string, *failure) {
 	token, err := h.tokens.Token(ctx, accountID)
 	if err != nil {
 		return "", tokenFailure(ctx, err)
@@ -136,7 +154,7 @@ func (h *handler) token(ctx context.Context, accountID string) (string, *failure
 }
 
 // renew reports a token that Olist rejected and gets the next one.
-func (h *handler) renew(ctx context.Context, accountID, rejected string) (string, *failure) {
+func (h *Handler) renew(ctx context.Context, accountID, rejected string) (string, *failure) {
 	if err := h.tokens.Rejected(ctx, accountID, rejected); err != nil {
 		return "", tokenFailure(ctx, err)
 	}

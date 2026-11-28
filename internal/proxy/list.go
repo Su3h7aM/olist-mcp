@@ -81,7 +81,7 @@ func tagList(res *olist.Response, slug string) (*olist.Response, *failure) {
 	return res, failure
 }
 
-func (h *handler) merge(ctx context.Context, cred *policy.Credential, target target, accountIDs []string, selections []policy.Selection, report *Report) (*olist.Response, *failure) {
+func (h *Handler) merge(ctx context.Context, cred *policy.Credential, target target, accountIDs []string, selections []policy.Selection, report *Report) (*olist.Response, *failure) {
 	_, paged := target.op.QueryParameter("limit")
 	merged := listResponse{items: []json.RawMessage{}}
 	combined := page{Limit: number(target.parameters, "limit", 100), Offset: number(target.parameters, "offset", 0)}
@@ -104,9 +104,8 @@ func (h *handler) merge(ctx context.Context, cred *policy.Credential, target tar
 			query.Set("limit", strconv.FormatInt(local.request.Limit, 10))
 			query.Set("offset", strconv.FormatInt(local.request.Offset, 10))
 		}
-		target.read.RawQuery = query.Encode()
 		previousAttempts := report.Attempts
-		res, failure := h.fetch(ctx, cred, accountIDs[index], target.read, report)
+		res, failure := h.readAccount(ctx, cred, accountIDs[index], target, query, report)
 		if report.Attempts > previousAttempts {
 			report.AccountAttempts[selection.Account] = report.Attempts - previousAttempts
 		}

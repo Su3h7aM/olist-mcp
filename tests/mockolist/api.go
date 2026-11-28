@@ -50,10 +50,14 @@ type object = map[string]any
 type resource func(client string, id, seed int) object
 
 func handleReads(mux *http.ServeMux) {
-	for path, make := range map[string]resource{"pedidos": order, "contatos": contact, "produtos": product} {
+	for path, make := range map[string]resource{"contatos": contact, "produtos": product} {
 		mux.HandleFunc("GET /"+path, authorized(list(make)))
 		mux.HandleFunc("GET /"+path+"/{id}", authorized(detail(make)))
 	}
+	orders := authorized(func(w http.ResponseWriter, r *http.Request, client string, _ int) { ServeOrders(w, r, client) })
+	mux.HandleFunc("GET /pedidos", orders)
+	mux.HandleFunc("GET /pedidos/{id}", orders)
+	mux.HandleFunc("GET /pedidos/{id}/marcadores", orders)
 	mux.HandleFunc("GET /estoque/{id}", authorized(detail(stock)))
 }
 
@@ -64,9 +68,11 @@ func authorized(next func(w http.ResponseWriter, r *http.Request, client string,
 			http.Error(w, "Invalid demo token", http.StatusUnauthorized)
 			return
 		}
-		next(w, r, client, int(crc32.ChecksumIEEE([]byte(client))%900)+100)
+		next(w, r, client, accountSeed(client))
 	}
 }
+
+func accountSeed(client string) int { return int(crc32.ChecksumIEEE([]byte(client))%900) + 100 }
 
 // list answers one page in the envelope of the Olist lists (docs/olist-api.md).
 func list(make resource) func(http.ResponseWriter, *http.Request, string, int) {
@@ -106,12 +112,24 @@ func code(kind, client string, id int) string {
 	return strings.ToUpper(kind) + "-" + client + "-" + strconv.Itoa(id)
 }
 
-func order(client string, id, seed int) object {
-	return object{
-		"id": id, "numeroPedido": seed*10 + id, "situacao": 3, "dataCriacao": "2026-01-02",
-		"valor":   fmt.Sprintf("%d.00", seed+id),
-		"cliente": object{"nome": label("Customer", client, id)},
+// ServeOrderDependencies supplies the standalone details used by the sync fixture.
+func ServeOrderDependencies(w http.ResponseWriter, r *http.Request, client string) bool {
+	path := strings.Split(strings.TrimPrefix(r.URL.Path, "/"), "/")
+	if len(path) != 2 {
+		return false
 	}
+	var make resource
+	switch path[0] {
+	case "contatos":
+		make = contact
+	case "produtos":
+		make = product
+	default:
+		return false
+	}
+	r.SetPathValue("id", path[1])
+	detail(make)(w, r, client, accountSeed(client))
+	return true
 }
 
 func contact(client string, id, _ int) object {

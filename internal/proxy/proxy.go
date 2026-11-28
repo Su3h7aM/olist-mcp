@@ -50,14 +50,15 @@ type TokenSource interface {
 	Rejected(ctx context.Context, accountID, token string) error
 }
 
-// Options are the dependencies and settings of the handler. All fields are
-// required, except CredentialLimits, Jitter, Now and Report.
+// Options contains the dependencies and settings of the handler.
 type Options struct {
 	Accounts         Accounts
 	Tokens           TokenSource
 	Client           *olist.Client
 	Budgets          *ratelimit.Registry
 	CredentialLimits *ratelimit.CredentialLimiter
+	OrderReader      OrderReader
+	OrderRecorder    OrderRecorder
 	Retry            RetryPolicy
 	// Timeout limits one caller request, with all its waits and attempts.
 	Timeout time.Duration
@@ -72,22 +73,25 @@ type Options struct {
 	Report func(context.Context, Report)
 }
 
-type handler struct {
-	accounts   Accounts
-	tokens     TokenSource
-	client     *olist.Client
-	budgets    *ratelimit.Registry
-	credLimits *ratelimit.CredentialLimiter
-	retry      RetryPolicy
-	timeout    time.Duration
-	jitter     func(time.Duration) time.Duration
-	now        func() time.Time
-	report     func(context.Context, Report)
+// Handler serves the mirror and shares its upstream reads with background sync.
+type Handler struct {
+	accounts      Accounts
+	tokens        TokenSource
+	client        *olist.Client
+	budgets       *ratelimit.Registry
+	credLimits    *ratelimit.CredentialLimiter
+	orderReader   OrderReader
+	orderRecorder OrderRecorder
+	retry         RetryPolicy
+	timeout       time.Duration
+	jitter        func(time.Duration) time.Duration
+	now           func() time.Time
+	report        func(context.Context, Report)
 }
 
 // New returns the handler of GET PathPrefix{route}, or an error if the
 // options are not valid.
-func New(o Options) (http.Handler, error) {
+func New(o Options) (*Handler, error) {
 	if o.Accounts == nil || o.Tokens == nil || o.Client == nil || o.Budgets == nil {
 		return nil, errors.New("proxy: Accounts, Tokens, Client and Budgets are required")
 	}
@@ -106,21 +110,23 @@ func New(o Options) (http.Handler, error) {
 	if o.Report == nil {
 		o.Report = func(context.Context, Report) {}
 	}
-	return &handler{
-		accounts:   o.Accounts,
-		tokens:     o.Tokens,
-		client:     o.Client,
-		budgets:    o.Budgets,
-		credLimits: o.CredentialLimits,
-		retry:      o.Retry,
-		timeout:    o.Timeout,
-		jitter:     o.Jitter,
-		now:        o.Now,
-		report:     o.Report,
+	return &Handler{
+		accounts:      o.Accounts,
+		tokens:        o.Tokens,
+		client:        o.Client,
+		budgets:       o.Budgets,
+		credLimits:    o.CredentialLimits,
+		orderReader:   o.OrderReader,
+		orderRecorder: o.OrderRecorder,
+		retry:         o.Retry,
+		timeout:       o.Timeout,
+		jitter:        o.Jitter,
+		now:           o.Now,
+		report:        o.Report,
 	}, nil
 }
 
-func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var report Report
 	if res, f := h.read(r, &report); f != nil {
 		answer := f.answer(w)
@@ -134,7 +140,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // read checks a caller request and reads its response from Olist. It records in
 // report what it learns about the request.
-func (h *handler) read(r *http.Request, report *Report) (*olist.Response, *failure) {
+func (h *Handler) read(r *http.Request, report *Report) (*olist.Response, *failure) {
 	cred, ok := CredentialFromContext(r.Context())
 	if !ok {
 		return nil, errUnauthorized.because(nil)
@@ -185,8 +191,7 @@ func (h *handler) read(r *http.Request, report *Report) (*olist.Response, *failu
 	if len(selection.FixedFilters) != 0 {
 		report.FixedFilters = selection.FixedFilters
 	}
-	target.read.RawQuery = url.Values(selection.Parameters).Encode()
-	res, f := h.fetch(ctx, cred, accountIDs[0], target.read, report)
+	res, f := h.readAccount(ctx, cred, accountIDs[0], target, url.Values(selection.Parameters), report)
 	if f != nil || !target.op.List || res.Status != http.StatusOK {
 		return res, f
 	}
@@ -213,7 +218,7 @@ func policyFailure(err error) *failure {
 
 // activeAccount resolves a slug to an account that can read from Olist. It also
 // returns an account that exists but cannot read.
-func (h *handler) activeAccount(ctx context.Context, slug string) (accounts.Account, *failure) {
+func (h *Handler) activeAccount(ctx context.Context, slug string) (accounts.Account, *failure) {
 	account, err := h.accounts.BySlug(ctx, slug)
 	switch {
 	case err == nil && account.Status == accounts.StatusActive:
