@@ -24,7 +24,6 @@ import (
 const (
 	OrdersJob     = "sync-orders"
 	PageSize      = 100
-	orderInterval = 15 * time.Minute
 	fullInterval  = 24 * time.Hour
 	updateOverlap = 48 * time.Hour
 )
@@ -77,13 +76,13 @@ func (s *Orders) Run(ctx context.Context, work *jobs.Work) error {
 		return save(work, state, now.Add(time.Minute), nil)
 	}
 	if err != nil && ctx.Err() == nil {
-		message := "order sync failed"
+		message := replica.CoverageSyncFailed
 		if errors.Is(err, jobs.ErrPauseAccount) {
-			message = "authorization required"
+			message = replica.CoverageAuthorizationRequired
 		}
 		_ = work.Save(jobs.Progress{}, func(ctx context.Context, tx jobs.Tx) error {
-			_, e := tx.Exec(ctx, `INSERT INTO replica_coverage (account_id,resource,last_error) VALUES ($1,'pedido',$2)
-   ON CONFLICT (account_id,resource) DO UPDATE SET last_error=excluded.last_error`, work.AccountID, message)
+			_, e := tx.Exec(ctx, `INSERT INTO replica_coverage (account_id,resource,last_error) VALUES ($1,$2,$3)
+   ON CONFLICT (account_id,resource) DO UPDATE SET last_error=excluded.last_error`, work.AccountID, replica.Orders.Name, message)
 			return e
 		})
 	}
@@ -117,7 +116,7 @@ func (s *Orders) start(ctx context.Context, work *jobs.Work, previous checkpoint
 				return replica.ErrOrderSweepChanged
 			}
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO replica_coverage (account_id,resource) VALUES ($1,'pedido') ON CONFLICT DO NOTHING`, work.AccountID)
+		_, err := tx.Exec(ctx, `INSERT INTO replica_coverage (account_id,resource) VALUES ($1,$2) ON CONFLICT DO NOTHING`, work.AccountID, replica.Orders.Name)
 		return err
 	})
 }
@@ -222,7 +221,7 @@ func (s *Orders) finish(ctx context.Context, work *jobs.Work, state checkpoint, 
 	if err := s.pool.QueryRow(ctx, `SELECT COALESCE((SELECT ready FROM replica.pedido_scan WHERE account_id=$1),false)`, work.AccountID).Scan(&ready); err != nil {
 		return err
 	}
-	next := now.Add(orderInterval)
+	next := now.Add(replica.Orders.Interval)
 	// A new order in an incremental page needs a new upstream position.
 	if !ready {
 		state.LastFull = time.Time{}
@@ -230,7 +229,7 @@ func (s *Orders) finish(ctx context.Context, work *jobs.Work, state checkpoint, 
 	}
 	return save(work, state, next, func(ctx context.Context, tx jobs.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE replica_coverage SET initial_load_done=true,last_sync=statement_timestamp(),
-   lag=GREATEST(statement_timestamp()-$2::timestamptz,interval '0'),last_error=NULL WHERE account_id=$1 AND resource='pedido'`, work.AccountID, state.Watermark)
+   lag=GREATEST(statement_timestamp()-$2::timestamptz,interval '0'),last_error=NULL WHERE account_id=$1 AND resource=$3`, work.AccountID, state.Watermark, replica.Orders.Name)
 		return err
 	})
 }
