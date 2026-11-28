@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -35,10 +36,10 @@ type tools struct {
 }
 
 type tool struct {
-	name, description, operation string
-	resource                     query.AgentResource
-	detail, summary, orderDetail bool
-	write                        bool
+	name, title, description, operation string
+	resource                            query.AgentResource
+	detail, summary, orderDetail        bool
+	write                               bool
 }
 
 func New(reader Reader, accounts Accounts, writer Writer, origin string) (http.Handler, error) {
@@ -87,19 +88,25 @@ func registerTools(tools *tools, service *sdk.Server) {
 		name: "get_order", description: "Read a replicated order detail by account and ID.",
 		operation: replica.GetOrder, resource: query.AgentOrders, detail: true,
 	}, detailArguments)
+	contactLabel := replica.Contacts.Label
+	contacts := strings.ToLower(contactLabel)
+	const contactTypeHelp = " To identify customers or suppliers, read tipos[].descricao in the HTTP API response from GET /contatos and filter the results by that value."
 	addTool(tools, service, tool{
-		name: "search_customers", description: "Find customer records present in the replica by name, code or status.",
-		operation: "ListarContatosAction", resource: query.AgentCustomers,
-	}, func(input customerSearch) arguments { return input.customerFilters.arguments(input.pageInput) })
+		name: "search_contacts", title: "Search " + contactLabel,
+		description: "Find " + contacts + " in the replica by name, code or status." + contactTypeHelp,
+		operation:   replica.ListContacts, resource: query.AgentContacts,
+	}, func(input contactSearch) arguments { return input.contactFilters.arguments(input.pageInput) })
 	addTool(tools, service, tool{
-		name: "count_customers", description: "Count customer records present in the replica per account.",
-		operation: "ListarContatosAction", resource: query.AgentCustomers, summary: true,
-	}, func(input customerSummary) arguments {
-		return input.customerFilters.arguments(pageInput{accountInput: input.accountInput})
+		name: "count_contacts", title: "Count " + contactLabel,
+		description: "Count " + contacts + " in the replica per account." + contactTypeHelp,
+		operation:   replica.ListContacts, resource: query.AgentContacts, summary: true,
+	}, func(input contactSummary) arguments {
+		return input.contactFilters.arguments(pageInput{accountInput: input.accountInput})
 	})
 	addTool(tools, service, tool{
-		name: "get_customer", description: "Read a replicated customer detail by account and ID.",
-		operation: "ObterContatoAction", resource: query.AgentCustomers, detail: true,
+		name: "get_contact", title: "Get " + strings.TrimSuffix(contactLabel, "s"),
+		description: "Read a record from the replica of " + contacts + " by account and ID." + contactTypeHelp,
+		operation:   replica.GetContact, resource: query.AgentContacts, detail: true,
 	}, detailArguments)
 	addTool(tools, service, tool{
 		name: "search_products", description: "Find product records present in the replica by name, SKU or status.",
@@ -139,7 +146,7 @@ func registerTool(tools *tools, service *sdk.Server, spec tool, schema *jsonsche
 	}
 	tools.byName[spec.name] = spec
 	service.AddTool(&sdk.Tool{
-		Name: spec.name, Description: spec.description, InputSchema: schema,
+		Name: spec.name, Title: spec.title, Description: spec.description, InputSchema: schema,
 		Annotations: annotations,
 	}, func(ctx context.Context, request *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
 		raw := request.Params.Arguments
@@ -312,13 +319,13 @@ type productOrders struct {
 	ProductID int64 `json:"product_id" jsonschema:"Positive Olist product ID within the selected accounts."`
 }
 
-type customerFilters struct {
-	Name   string `json:"name_contains,omitempty" jsonschema:"Case-insensitive substring in the replicated customer name."`
-	Code   string `json:"code,omitempty" jsonschema:"Exact Olist customer code."`
-	Status string `json:"status_code,omitempty" jsonschema:"Exact Olist customer status code."`
+type contactFilters struct {
+	Name   string `json:"name_contains,omitempty" jsonschema:"Case-insensitive substring in the replicated contact name."`
+	Code   string `json:"code,omitempty" jsonschema:"Exact Olist contact code."`
+	Status string `json:"status_code,omitempty" jsonschema:"Exact Olist contact status code."`
 }
 
-func (f customerFilters) arguments(page pageInput) arguments {
+func (f contactFilters) arguments(page pageInput) arguments {
 	filters := url.Values{}
 	if f.Code != "" {
 		filters.Set("codigo", f.Code)
@@ -329,14 +336,14 @@ func (f customerFilters) arguments(page pageInput) arguments {
 	return arguments{pageInput: page, request: query.AgentRequest{Filters: filters, Name: f.Name}, valid: true}
 }
 
-type customerSearch struct {
+type contactSearch struct {
 	pageInput
-	customerFilters
+	contactFilters
 }
 
-type customerSummary struct {
+type contactSummary struct {
 	accountInput
-	customerFilters
+	contactFilters
 }
 
 type productFilters struct {

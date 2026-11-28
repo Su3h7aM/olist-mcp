@@ -21,7 +21,7 @@ type AgentResource string
 
 const (
 	AgentOrders      AgentResource = "pedido"
-	AgentCustomers   AgentResource = "contato"
+	AgentContacts    AgentResource = "contato"
 	AgentProducts    AgentResource = "produto"
 	AgentRowLimit                  = 25
 	agentRowBytes                  = 8 << 10
@@ -78,10 +78,10 @@ func agentPredicate(resource AgentResource, name, value string) (string, any, bo
 		predicate, number, ok := orderPredicate(name, value)
 		return predicate, number, ok
 	}
-	if resource == AgentCustomers && name == "codigo" {
+	if resource == AgentContacts && name == "codigo" {
 		return " AND p.codigo=$%d::text", value, true
 	}
-	return " AND p.situacao=$%d::text", value, name == "situacao" && (resource == AgentCustomers || resource == AgentProducts)
+	return " AND p.situacao=$%d::text", value, name == "situacao" && (resource == AgentContacts || resource == AgentProducts)
 }
 
 // ReadAgent returns one bounded page for an account selected by policy.
@@ -186,7 +186,7 @@ func agentQuery(accountID string, request AgentRequest) (string, []any, error) {
 		}
 		summary = `jsonb_build_object('count',count(*),'orders_with_value',count(p.valor),'total_value',sum(p.valor))`
 		source = "replica.pedido p"
-	case AgentCustomers:
+	case AgentContacts:
 		projection = `jsonb_build_object('id',p.olist_id,'nome',p.nome,'codigo',p.codigo,'situacao',p.situacao)`
 		if request.ID != 0 {
 			projection += ` || jsonb_build_object('tipoPessoa',p.tipo_pessoa)`

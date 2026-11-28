@@ -24,6 +24,8 @@ const mcpTestOrigin = "https://api.example.test"
 type mcpResponse struct {
 	Tools []struct {
 		Name        string
+		Title       string
+		Description string
 		Annotations struct{ ReadOnlyHint bool }
 	}
 	IsError bool
@@ -70,6 +72,11 @@ func TestGatewayMCP(t *testing.T) {
 		t.Fatalf("MCP path suffix got HTTP %d", got.status)
 	}
 	testMCPCoverageScope(t, e, first, second)
+	contactTitles := map[string]string{
+		"search_contacts": "Search Contacts",
+		"count_contacts":  "Count Contacts",
+		"get_contact":     "Get Contact",
+	}
 	list := func(token string, expected ...string) {
 		t.Helper()
 		res := sendMCP(t, g, token, "tools/list", "", `{}`)
@@ -79,6 +86,11 @@ func TestGatewayMCP(t *testing.T) {
 			if !tool.Annotations.ReadOnlyHint {
 				t.Errorf("tool %s lacks readOnlyHint", tool.Name)
 			}
+			if title, ok := contactTitles[tool.Name]; ok {
+				if tool.Title != title || !strings.Contains(tool.Description, "tipos") {
+					t.Errorf("tool %s returned title %q and description %q", tool.Name, tool.Title, tool.Description)
+				}
+			}
 			names = append(names, tool.Name)
 		}
 		if !reflect.DeepEqual(names, expected) || res.header.Get("Mcp-Session-Id") != "" {
@@ -86,13 +98,13 @@ func TestGatewayMCP(t *testing.T) {
 		}
 	}
 	list(partner.Token, "orders_for_customer", "search_orders", "summarize_orders")
-	list(e.serviceToken, "count_customers", "count_products", "get_customer", "get_order", "get_product", "orders_for_customer",
-		"orders_for_product", "search_customers", "search_orders", "search_products", "summarize_orders")
+	list(e.serviceToken, "count_contacts", "count_products", "get_contact", "get_order", "get_product", "orders_for_customer",
+		"orders_for_product", "search_contacts", "search_orders", "search_products", "summarize_orders")
 	call := func(token, tool, args string) response {
 		t.Helper()
 		return sendMCP(t, g, token, "tools/call", tool, args)
 	}
-	denied := call(partner.Token, "get_order", `{"account":"empresa_01","id":42}`)
+	denied := call(partner.Token, "get_contact", `{"account":"empresa_01","id":42}`)
 	unknown := call(partner.Token, "unknown_tool", `{}`)
 	if !parseMCP(t, denied).IsError || denied.body != unknown.body {
 		t.Fatal("unavailable tools have different responses")
@@ -126,9 +138,9 @@ func TestGatewayMCP(t *testing.T) {
 		{"orders_for_customer", `{"accounts":["empresa_01","empresa_02"],"customer_id":7}`, "numeroPedido", [2]any{100.0, 200.0}, true},
 		{"orders_for_product", `{"accounts":["empresa_01","empresa_02"],"product_id":3}`, "numeroPedido", [2]any{100.0, 200.0}, true},
 		{"summarize_orders", `{"accounts":["empresa_01","empresa_02"]}`, "total_value", [2]any{101.0, 201.0}, true},
-		{"count_customers", `{"accounts":["empresa_01","empresa_02"]}`, "count", [2]any{1.0, 1.0}, false},
+		{"count_contacts", `{"accounts":["empresa_01","empresa_02"]}`, "count", [2]any{1.0, 1.0}, false},
 		{"count_products", `{"accounts":["empresa_01","empresa_02"]}`, "count", [2]any{1.0, 1.0}, false},
-		{"search_customers", `{"accounts":["empresa_01","empresa_02"],"name_contains":"customer"}`, "nome", [2]any{"North customer", "South customer"}, false},
+		{"search_contacts", `{"accounts":["empresa_01","empresa_02"],"name_contains":"customer"}`, "nome", [2]any{"North customer", "South customer"}, false},
 		{"search_products", `{"accounts":["empresa_01","empresa_02"]}`, "sku", [2]any{"North sku", "South sku"}, false},
 	} {
 		res := call(e.serviceToken, tc.tool, tc.args)
@@ -148,7 +160,7 @@ func TestGatewayMCP(t *testing.T) {
 		field, label string
 	}{
 		{"get_order", 42, "situacao", "Aprovada"},
-		{"get_customer", 7, "tipoPessoa", "Juridica"},
+		{"get_contact", 7, "tipoPessoa", "Juridica"},
 		{"get_product", 3, "tipo", "Simples"},
 	} {
 		res := call(e.serviceToken, tc.tool, fmt.Sprintf(`{"account":%q,"id":%d}`, first, tc.id))

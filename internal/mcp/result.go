@@ -75,7 +75,7 @@ func labelResource(resource query.AgentResource) string {
 	switch resource {
 	case query.AgentOrders:
 		return "pedidos"
-	case query.AgentCustomers:
+	case query.AgentContacts:
 		return "contatos"
 	case query.AgentProducts:
 		return "produtos"
