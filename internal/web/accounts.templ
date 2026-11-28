@@ -24,29 +24,21 @@ templ toasts(note notice) {
 	</div>
 }
 
-// switcher opens another account. It is a combobox of links, sorted by name,
-// that filters as the operator types; the ID shows next to a name that two
-// accounts share. On a phone it takes the full width and Add account sits on
-// its own row below; from sm up they share one row as wide as the card.
+// switcher opens another account, sorted by name; the ID shows next to a name
+// that two accounts share.
 templ switcher(base string, list []storage.AccountSummary, current storage.AccountSummary) {
-	{{ shared := sharedNames(list) }}
-	<div class="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:gap-6">
-		@components.Combobox(components.ComboboxArgs{ID: "account", Label: "Account", FilterLabel: "Filter accounts", Empty: "No account matches.", Class: "flex-1"}, switcherValue(current)) {
-			for _, account := range sortedAccounts(list) {
-				@components.ComboboxOption("account-"+account.Slug, templ.SafeURL(base+"/accounts/"+account.Slug), strings.ToLower(account.Name+" "+account.Slug), account.Slug == current.Slug) {
-					<span class="min-w-0 truncate">{ account.Name }</span>
-					if shared[strings.ToLower(account.Name)] {
-						<code class="shrink-0 font-mono text-xs text-muted-foreground">{ account.Slug }</code>
-					}
-					@statusBadge(account.Status)
+	{{ shared := sharedNames(list, accountName) }}
+	@switcherBar(components.ComboboxArgs{ID: "account", Label: "Account", FilterLabel: "Filter accounts", Empty: "No account matches.", Class: "flex-1"}, switcherValue(current), templ.SafeURL(base+"/add?from="+current.Slug), "Add account") {
+		for _, account := range sortedAccounts(list) {
+			@components.ComboboxOption("account-"+account.Slug, templ.SafeURL(base+"/accounts/"+account.Slug), strings.ToLower(account.Name+" "+account.Slug), account.Slug == current.Slug) {
+				<span class="min-w-0 truncate">{ account.Name }</span>
+				if shared[strings.ToLower(account.Name)] {
+					<code class="shrink-0 font-mono text-xs text-muted-foreground">{ account.Slug }</code>
 				}
+				@statusBadge(account.Status)
 			}
 		}
-		@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(base + "/add?from=" + current.Slug), Variant: "outline", Class: components.Action}) {
-			<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg>
-			Add account
-		}
-	</div>
+	}
 }
 
 templ switcherValue(current storage.AccountSummary) {
@@ -86,7 +78,7 @@ templ accountPage(base, csrf string, list []storage.AccountSummary, account stor
 		path := base + "/accounts/" + account.Slug
 		disabled := account.Status == accounts.StatusDisabled
 	}}
-	@layout(page{base: base, title: account.Name, csrf: csrf, interactive: true}) {
+	@layout(page{base: base, title: account.Name, csrf: csrf, section: sectionAccounts, interactive: true}) {
 		@toasts(note)
 		@switcher(base, list, account)
 		<section aria-labelledby="account-name" class="rounded-xl border bg-card shadow-sm">
@@ -154,7 +146,7 @@ templ failurePanel(account storage.AccountSummary, now time.Time) {
 		<p class="font-medium text-destructive">
 			Last authorization attempt failed
 			if account.FailedAt != nil {
-				<time class="font-normal text-muted-foreground" datetime={ account.FailedAt.UTC().Format(time.RFC3339) } title={ account.FailedAt.UTC().Format("02 Jan 2006 15:04 UTC") }>· { relativePast(*account.FailedAt, now) }</time>
+				<time class="font-normal text-muted-foreground" datetime={ account.FailedAt.UTC().Format(time.RFC3339) } title={ exactTime(*account.FailedAt) }>· { relativePast(*account.FailedAt, now) }</time>
 			}
 		</p>
 		<p class="mt-1 text-muted-foreground">{ failureHelp(account.Failure) }</p>
@@ -172,7 +164,7 @@ templ unverifiedPanel(path, csrf string) {
 
 // renameForm is disabled until the name changes. The field and Rename share
 // one row at every width.
-templ renameForm(path, csrf, name string, form accountForm) {
+templ renameForm(path, csrf, name string, form formState) {
 	{{
 		changed := "false"
 		if form.rejected() {
@@ -180,14 +172,14 @@ templ renameForm(path, csrf, name string, form accountForm) {
 		}
 	}}
 	<form
-		id={ form.id + "-account" }
+		id={ form.id + "-form" }
 		method="post"
 		action={ templ.SafeURL(path + "/rename") }
 		novalidate
 		data-validate
 		class={ components.Section, components.Separated, components.Field }
 		data-signals={ "{renamed: " + changed + "}" }
-		data-on:submit__prevent={ "@post(" + jsString(path+"/rename") + ", {contentType: 'form'})" }
+		data-on:submit__prevent={ postForm(path + "/rename") }
 	>
 		@formToken(csrf)
 		@components.Label(form.fieldID("name"), "") { Account name }
@@ -204,8 +196,8 @@ templ renameForm(path, csrf, name string, form accountForm) {
 
 // addAccountPage is the only page without the switcher: the operator is not
 // on an account, and Cancel goes back to the one they came from.
-templ addAccountPage(base, csrf string, list []storage.AccountSummary, back string, form accountForm) {
-	@layout(page{base: base, title: "Add account", csrf: csrf, interactive: true}) {
+templ addAccountPage(base, csrf string, list []storage.AccountSummary, back string, form formState) {
+	@layout(page{base: base, title: "Add account", csrf: csrf, section: sectionAccounts, interactive: true}) {
 		<section aria-labelledby="add-account-title" class="rounded-xl border bg-card shadow-sm">
 			<div class={ components.Section }>
 				if len(list) == 0 {
@@ -221,9 +213,9 @@ templ addAccountPage(base, csrf string, list []storage.AccountSummary, back stri
 	}
 }
 
-templ addAccountForm(base, csrf string, form accountForm, back string) {
+templ addAccountForm(base, csrf string, form formState, back string) {
 	<form
-		id={ form.id + "-account" }
+		id={ form.id + "-form" }
 		method="post"
 		action={ templ.SafeURL(base + "/accounts") }
 		novalidate
@@ -231,7 +223,7 @@ templ addAccountForm(base, csrf string, form accountForm, back string) {
 		data-warn-unsaved
 		class={ components.Section, components.Separated, "grid gap-5" }
 		autocomplete="off"
-		data-on:submit__prevent={ "@post(" + jsString(base+"/accounts") + ", {contentType: 'form'})" }
+		data-on:submit__prevent={ postForm(base + "/accounts") }
 	>
 		@formToken(csrf)
 		if back != "" {
@@ -269,7 +261,7 @@ const storedSecretHint = "A secret is stored. Type a new one to replace it."
 // Edit credentials. The secret is never sent back; required is false when a
 // secret is stored and an empty field keeps it. Show appears once the field
 // has content.
-templ credentialFields(form accountForm, secretHint string, required bool) {
+templ credentialFields(form formState, secretHint string, required bool) {
 	{{
 		reveal := "$" + form.id + "_reveal"
 		filled := "$" + form.id + "_filled"
@@ -303,7 +295,7 @@ templ credentialFields(form accountForm, secretHint string, required bool) {
 	}
 }
 
-templ formField(form accountForm, name, label, hint string) {
+templ formField(form formState, name, label, hint string) {
 	<div class={ components.Field }>
 		@components.Label(form.fieldID(name), "") { { label } }
 		{ children... }
@@ -314,7 +306,7 @@ templ formField(form accountForm, name, label, hint string) {
 // fieldNote is the line under a field. It is always in the page, hidden when
 // empty, so the browser check in assets/form.js can show an error in it with
 // the same classes.
-templ fieldNote(form accountForm, name, hint string) {
+templ fieldNote(form formState, name, hint string) {
 	{{ text, problem := form.note(name, hint) }}
 	<p
 		id={ form.fieldID(name) + "-note" }
@@ -333,7 +325,7 @@ templ authorizeButton(path, csrf, variant string) {
 	</form>
 }
 
-templ credentialsDialog(path, csrf string, account storage.AccountSummary, form accountForm) {
+templ credentialsDialog(path, csrf string, account storage.AccountSummary, form formState) {
 	@components.Dialog(formCredentials, formCredentials+"-title", formCredentials+"-text", form.rejected()) {
 		@components.DialogTitle(formCredentials + "-title") { Edit credentials of { account.Name } }
 		@components.DialogDescription(formCredentials + "-text") {
@@ -343,16 +335,16 @@ templ credentialsDialog(path, csrf string, account storage.AccountSummary, form 
 	}
 }
 
-templ credentialsForm(path, csrf string, form accountForm) {
+templ credentialsForm(path, csrf string, form formState) {
 	<form
-		id={ form.id + "-account" }
+		id={ form.id + "-form" }
 		method="post"
 		action={ templ.SafeURL(path + "/credentials") }
 		novalidate
 		autocomplete="off"
 		class="mt-5"
 		data-validate
-		data-on:submit__prevent={ "@post(" + jsString(path+"/credentials") + ", {contentType: 'form'})" }
+		data-on:submit__prevent={ postForm(path + "/credentials") }
 	>
 		@formToken(csrf)
 		<div class="grid gap-5">
@@ -410,7 +402,7 @@ templ tokenExpiry(expiry *time.Time, now time.Time) {
 	if expiry == nil {
 		not reported
 	} else {
-		<time datetime={ expiry.UTC().Format(time.RFC3339) } title={ expiry.UTC().Format("02 Jan 2006 15:04 UTC") } class={ templ.KV("text-destructive", !expiry.After(now)) }>{ relativeExpiry(*expiry, now) }</time>
+		<time datetime={ expiry.UTC().Format(time.RFC3339) } title={ exactTime(*expiry) } class={ templ.KV("text-destructive", !expiry.After(now)) }>{ relativeExpiry(*expiry, now) }</time>
 	}
 }
 

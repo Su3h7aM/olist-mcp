@@ -1,0 +1,19 @@
+package web
+
+import "github.com/Su3h7aM/olist-mcp/internal/web/components"
+
+// switcherBar opens another object of a kind that can grow. It is a combobox
+// of links that filters as the operator types, with the button that adds one.
+// On a phone the combobox takes the full width and the button sits on its own
+// row below; from sm up they share one row as wide as the card.
+templ switcherBar(args components.ComboboxArgs, value templ.Component, add templ.SafeURL, addLabel string) {
+	<div class="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:gap-6">
+		@components.Combobox(args, value) {
+			{ children... }
+		}
+		@components.LinkButton(components.LinkButtonArgs{Href: add, Variant: "outline", Class: components.Action}) {
+			<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg>
+			{ addLabel }
+		}
+	</div>
+}

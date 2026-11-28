@@ -193,6 +193,16 @@ func TestUnauthenticatedRefusalOnAllProtectedRoutes(t *testing.T) {
 		{http.MethodPost, "/operator/accounts/empresa_01/authorize"},
 		{http.MethodPost, "/operator/accounts/empresa_01/credentials"},
 		{http.MethodPost, "/operator/accounts/empresa_01/delete"},
+		{http.MethodGet, "/operator/credentials"},
+		{http.MethodGet, "/operator/credentials/add"},
+		{http.MethodPost, "/operator/credentials"},
+		{http.MethodGet, "/operator/credentials/id"},
+		{http.MethodPost, "/operator/credentials/id/rate"},
+		{http.MethodPost, "/operator/credentials/id/revoke"},
+		{http.MethodGet, "/operator/credentials/id/permissions"},
+		{http.MethodPost, "/operator/credentials/id/permissions"},
+		{http.MethodPost, "/operator/credentials/id/permissions/check"},
+		{http.MethodPost, "/operator/credentials/id/accounts/empresa_01/remove"},
 	}
 	for _, rt := range routes {
 		res := sendForm(handler, rt.method, rt.path, url.Values{"slug": {"empresa_02"}, "name": {"Other"}})

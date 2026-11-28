@@ -52,7 +52,7 @@ func Combobox(args ComboboxArgs, value templ.Component) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var2 = []any{cn(Field, "relative min-w-0", args.Class)}
+			var templ_7745c5c3_Var2 = []any{cn(Field, "relative min-w-0 grid-cols-1", args.Class)}
 			templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var2...)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err

@@ -18,7 +18,7 @@ type ComboboxArgs struct {
 // Combobox renders the label, the trigger with value inside and the options
 // in children.
 templ Combobox(args ComboboxArgs, value templ.Component) {
-	<div data-combobox class={ cn(Field, "relative min-w-0", args.Class) }>
+	<div data-combobox class={ cn(Field, "relative min-w-0 grid-cols-1", args.Class) }>
 		<span id={ args.ID + "-label" } class="text-sm font-medium text-muted-foreground">{ args.Label }</span>
 		<details data-combobox-details class="group">
 			<summary

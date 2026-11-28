@@ -127,6 +127,7 @@ func New(c config.Config, d Dependencies) (*Gateway, error) {
 		StateTTL:      c.StateTTL,
 		Users:         admin.NewUsers(d.Store),
 		Accounts:      admin.NewAccounts(d.Store, manager),
+		Credentials:   admin.NewCredentials(d.Store),
 	})
 	callback := server.NewWeb(observer, callbackURL.EscapedPath(), dashboard, dashboard)
 

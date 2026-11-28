@@ -147,7 +147,7 @@ func TestDashboardAccountWorkflow(t *testing.T) {
 		t.Fatal("missing notice cookie")
 	}
 	check(send(http.MethodGet, "/", nil, session), http.StatusSeeOther)
-	check(send(http.MethodGet, "/add", nil, session), http.StatusOK, `id="add-account"`, "Account ID (slug)")
+	check(send(http.MethodGet, "/add", nil, session), http.StatusOK, `id="add-form"`, "Account ID (slug)")
 	check(send(http.MethodGet, "/missing", nil, session), http.StatusNotFound, "Page not found", "Back to accounts")
 	check(send(http.MethodGet, "/accounts/missing", nil, session), http.StatusNotFound, "Page not found")
 	check(send(http.MethodPost, "/accounts", nil, session), http.StatusForbidden)

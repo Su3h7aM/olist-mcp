@@ -1,4 +1,4 @@
-These components adapt [DatastarUI](https://github.com/coreycole/datastarui/tree/feb9af0c58ade31f8fefc1443b7e7e15ad413242/components) (button, card, input, label, dialog, select, toast, themetoggle) to this module. `styles/theme.css` adapts its `static/css/theme.css`. See [LICENSE](LICENSE) for the MIT notice.
+These components adapt [DatastarUI](https://github.com/coreycole/datastarui/tree/feb9af0c58ade31f8fefc1443b7e7e15ad413242/components) (button, card, checkbox, input, label, dialog, select, toast, themetoggle) to this module. `styles/theme.css` adapts its `static/css/theme.css`. See [LICENSE](LICENSE) for the MIT notice.
 
 Changes from the source:
 
@@ -8,3 +8,4 @@ Changes from the source:
 - `Badge` is not in DatastarUI; it uses the shadcn/ui badge classes with semantic tones.
 - `Combobox` takes the trigger, listbox and option markup of the DatastarUI select and adds a filter field. Its options are links inside `<details>`, so it works without JavaScript; `assets/combobox.js` adds filtering and the keyboard model, because the select's inline `style` attribute and expressions are blocked by the CSP.
 - `Dialog` makes the rest of the page `inert` while it is open (`assets/dialog.js`).
+- `Checkbox` and `Select` are native controls with the DatastarUI classes: the source components need scripts and inline styles that the CSP blocks.

@@ -22,6 +22,7 @@ type dashboard struct {
 	stateTTL      time.Duration
 	users         *admin.Users
 	accounts      *admin.Accounts
+	credentials   *admin.Credentials
 }
 
 type session struct {
@@ -37,6 +38,7 @@ type Options struct {
 	StateTTL      time.Duration
 	Users         *admin.Users
 	Accounts      *admin.Accounts
+	Credentials   *admin.Credentials
 }
 
 func New(options Options) http.Handler {
@@ -44,7 +46,7 @@ func New(options Options) http.Handler {
 	if stateTTL <= 0 {
 		stateTTL = defaultStateTTL
 	}
-	d := dashboard{base: options.Base, consentOrigin: options.ConsentOrigin, secure: options.Secure, stateTTL: stateTTL, users: options.Users, accounts: options.Accounts}
+	d := dashboard{base: options.Base, consentOrigin: options.ConsentOrigin, secure: options.Secure, stateTTL: stateTTL, users: options.Users, accounts: options.Accounts, credentials: options.Credentials}
 	mux := http.NewServeMux()
 	mux.Handle("GET /assets/", http.StripPrefix("/assets", assets()))
 	mux.HandleFunc("GET /login", d.loginPage)
@@ -60,6 +62,16 @@ func New(options Options) http.Handler {
 	mux.HandleFunc("POST /accounts/{slug}/authorize", d.authenticated(d.authorizeAccount))
 	mux.HandleFunc("POST /accounts/{slug}/credentials", d.authenticated(d.editCredentials))
 	mux.HandleFunc("POST /accounts/{slug}/delete", d.authenticated(d.deleteAccount))
+	mux.HandleFunc("GET /credentials", d.authenticated(d.credentialsHome))
+	mux.HandleFunc("GET /credentials/add", d.authenticated(d.addCredentialPage))
+	mux.HandleFunc("POST /credentials", d.authenticated(d.createCredential))
+	mux.HandleFunc("GET /credentials/{id}", d.authenticated(d.credentialPage))
+	mux.HandleFunc("POST /credentials/{id}/rate", d.authenticated(d.setRate))
+	mux.HandleFunc("POST /credentials/{id}/revoke", d.authenticated(d.revokeCredential))
+	mux.HandleFunc("GET /credentials/{id}/permissions", d.authenticated(d.permissionsPage))
+	mux.HandleFunc("POST /credentials/{id}/permissions", d.authenticated(d.savePermissions))
+	mux.HandleFunc("POST /credentials/{id}/permissions/check", d.authenticated(d.checkPermissions))
+	mux.HandleFunc("POST /credentials/{id}/accounts/{slug}/remove", d.authenticated(d.removeAccess))
 	mux.HandleFunc("GET /oauth/callback", d.callback)
 	mux.HandleFunc("/", d.notFound)
 	protected := http.NewCrossOriginProtection().Handler(mux)

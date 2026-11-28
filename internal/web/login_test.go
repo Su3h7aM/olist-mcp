@@ -78,15 +78,23 @@ func testUsers(t *testing.T) (*loginStore, *admin.Users) {
 
 var tokenPattern = regexp.MustCompile(`name="csrf" value="([a-zA-Z0-9_-]+)"`)
 
-func sendForm(handler http.Handler, method, path string, form url.Values, cookies ...*http.Cookie) *httptest.ResponseRecorder {
+func newFormRequest(method, path string, form url.Values, cookies ...*http.Cookie) *http.Request {
 	req := httptest.NewRequest(method, path, strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	for _, cookie := range cookies {
 		req.AddCookie(cookie)
 	}
+	return req
+}
+
+func serve(handler http.Handler, req *http.Request) *httptest.ResponseRecorder {
 	result := httptest.NewRecorder()
 	handler.ServeHTTP(result, req)
 	return result
+}
+
+func sendForm(handler http.Handler, method, path string, form url.Values, cookies ...*http.Cookie) *httptest.ResponseRecorder {
+	return serve(handler, newFormRequest(method, path, form, cookies...))
 }
 
 func TestDashboardSessionsAndCSRF(t *testing.T) {

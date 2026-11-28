@@ -1,0 +1,31 @@
+package components
+
+// Select is the native select drawn like an Input. The DatastarUI select needs
+// scripts and inline styles that the CSP blocks; the native one also uses the
+// system picker on a phone. The children are its options and option groups.
+
+templ Select(args InputArgs) {
+	<select
+		data-slot="select-trigger"
+		class={ cn(inputBase, "pr-2", args.Class) }
+		id={ args.ID }
+		name={ args.Name }
+		if args.DescribedBy != "" {
+			aria-describedby={ args.DescribedBy }
+		}
+		if args.Invalid {
+			aria-invalid="true"
+		}
+		if args.Focus {
+			data-init="el.focus()"
+		}
+		{ args.Attributes... }
+	>
+		{ children... }
+	</select>
+}
+
+// Option is one option of a Select; it is selected when its value is current.
+templ Option(value, current, label string) {
+	<option value={ value } selected?={ value == current }>{ label }</option>
+}

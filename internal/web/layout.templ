@@ -9,12 +9,23 @@ import "github.com/Su3h7aM/olist-mcp/internal/web/components"
 // a Datastar form that succeeded sets it to the next URL, because a redirect
 // from an event stream needs an inline script, which the CSP blocks.
 type page struct {
-	base        string
-	title       string
-	csrf        string
+	base  string
+	title string
+	csrf  string
+	// section marks the current entry of the main navigation.
+	section     section
 	refresh     string
 	interactive bool
 }
+
+// section is an entry of the main navigation.
+type section struct{ path, label string }
+
+var (
+	sectionAccounts    = section{"/", "Accounts"}
+	sectionCredentials = section{"/credentials", "Credentials"}
+	sections           = []section{sectionAccounts, sectionCredentials}
+)
 
 templ layout(p page) {
 	<!DOCTYPE html>
@@ -34,6 +45,7 @@ templ layout(p page) {
 				<script src={ p.base + "/assets/dialog.js" } defer></script>
 				<script src={ p.base + "/assets/combobox.js" } defer></script>
 				<script src={ p.base + "/assets/form.js" } defer></script>
+				<script src={ p.base + "/assets/copy.js" } defer></script>
 			}
 		</head>
 		<body class="min-h-screen bg-background font-sans text-foreground">
@@ -53,6 +65,9 @@ templ layout(p page) {
 						}
 					</div>
 				</div>
+				if p.csrf != "" {
+					@mainNav(p)
+				}
 			</header>
 			<main
 				class={ components.Gutter, "py-8" }
@@ -67,6 +82,22 @@ templ layout(p page) {
 			</main>
 		</body>
 	</html>
+}
+
+// mainNav is a row under the brand at every width, aligned with the page
+// column.
+templ mainNav(p page) {
+	<nav aria-label="Main" class={ components.Column, "flex flex-wrap gap-x-5" }>
+		for _, entry := range sections {
+			<a
+				href={ templ.SafeURL(p.base + entry.path) }
+				if entry == p.section {
+					aria-current="page"
+				}
+				class="-mb-px inline-flex h-11 items-center rounded-sm border-b-2 border-transparent text-sm font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-[current=page]:border-primary aria-[current=page]:text-foreground"
+			>{ entry.label }</a>
+		}
+	</nav>
 }
 
 templ formToken(csrf string) {

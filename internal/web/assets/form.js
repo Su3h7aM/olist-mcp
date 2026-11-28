@@ -7,7 +7,8 @@
 // gives its hint back. The server checks the same rules with the same texts.
 //
 // form[data-warn-unsaved]: after an edit, leaving the page asks first, until
-// the form is sent.
+// the form is sent. data-dirty marks a form that the server sent back with
+// values that are not saved.
 (() => {
   const note = (field) => document.getElementById(`${field.id}-note`);
 
@@ -51,6 +52,7 @@
         }
       }
       dirty.delete(form);
+      form.removeAttribute("data-dirty");
     },
     true,
   );
@@ -65,7 +67,7 @@
 
   window.addEventListener("beforeunload", (event) => {
     for (const form of document.querySelectorAll("form[data-warn-unsaved]")) {
-      if (dirty.has(form)) {
+      if (dirty.has(form) || form.hasAttribute("data-dirty")) {
         event.preventDefault();
         return;
       }

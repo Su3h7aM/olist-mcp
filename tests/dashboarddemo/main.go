@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/netip"
 	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
@@ -106,5 +107,10 @@ func seed(ctx context.Context, env *demo.Env) error {
 			}
 		}
 	}
-	return nil
+	user, err := store.UserByName(ctx, demoUsername)
+	if err != nil {
+		return err
+	}
+	_, err = seedCredentials(ctx, env, admin.Actor{ID: user.ID, ClientIP: netip.MustParseAddr("127.0.0.1")})
+	return err
 }

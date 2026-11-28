@@ -37,7 +37,7 @@ func TestSwitcherOrderAndDefault(t *testing.T) {
 	if strings.Join(order, ",") != "a,b,z" {
 		t.Fatalf("switcher order = %v", order)
 	}
-	if shared := sharedNames(list); !shared["alpha"] || shared["beta"] {
+	if shared := sharedNames(list, accountName); !shared["alpha"] || shared["beta"] {
 		t.Fatalf("shared names = %v", shared)
 	}
 	if defaultAccount(list).Slug != "a" {

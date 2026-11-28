@@ -1,7 +1,6 @@
 package web
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -13,94 +12,14 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/server"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
-	"github.com/Su3h7aM/olist-mcp/internal/web/components"
 	"github.com/a-h/templ"
-	"github.com/starfederation/datastar-go/datastar"
 )
 
 const pagePolicy = "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
 
-// accountForm is the state of an account form (add, rename or credentials)
-// after the server rejected it: the entered values and the field at fault.
-// It never holds the client secret: the operator types it again, and again
-// is the line under the secret field when a typed secret was cleared.
-type accountForm struct {
-	id             string
-	values         map[string]string
-	field, problem string
-	again          string
-}
-
-// Forms of the account page. The prefix is the ID of the form element
-// ("<prefix>-account") and of its fields ("<prefix>-<name>").
-const (
-	formAdd         = "add"
-	formRename      = "rename"
-	formCredentials = "credentials"
-)
-
-func (f accountForm) rejected() bool { return f.field != "" }
-
-func (f accountForm) fieldID(name string) string { return f.id + "-" + name }
-
-// note is the line under a field: its error, a request to type a cleared
-// secret again, or the hint. problem tells the error style.
-func (f accountForm) note(name, hint string) (text string, problem bool) {
-	switch {
-	case f.field == name:
-		return f.problem, true
-	case name == "client_secret" && f.again != "":
-		return f.again, true
-	}
-	return hint, false
-}
-
-func (f accountForm) input(name, hint string, args components.InputArgs) components.InputArgs {
-	args.ID, args.Name, args.Value = f.fieldID(name), name, f.values[name]
-	if text, _ := f.note(name, hint); text != "" {
-		args.DescribedBy = f.fieldID(name) + "-note"
-	}
-	if f.field == name {
-		args.Invalid, args.Focus = true, true
-	}
-	return args
-}
-
-// formSpec names a form and the fields it shows again after a rejection.
-// again is set for a form with a client secret field, which is never shown
-// again: it asks the operator to type a cleared secret once more.
-type formSpec struct {
-	id    string
-	keep  []string
-	again string
-}
-
-var (
-	addSpec         = formSpec{id: formAdd, keep: []string{"slug", "name", "client_id"}, again: "Enter the client secret again."}
-	renameSpec      = formSpec{id: formRename, keep: []string{"name"}}
-	credentialsSpec = formSpec{id: formCredentials, keep: []string{"client_id"}, again: "Type the new client secret again, or leave it empty to keep the stored one."}
-)
-
-// rejected returns the form state after a FormError, and false when the
-// error is not about a field of this form (for example a bad slug in the
-// URL of a rename).
-func (spec formSpec) rejected(r *http.Request, invalid admin.FormError) (accountForm, bool) {
-	if !slices.Contains(spec.keep, invalid.Field) && !(spec.again != "" && invalid.Field == "client_secret") {
-		return accountForm{}, false
-	}
-	form := accountForm{id: spec.id, values: map[string]string{}, field: invalid.Field, problem: invalid.Message}
-	if spec.again != "" && r.PostForm.Get("client_secret") != "" {
-		form.again = spec.again
-	}
-	for _, name := range spec.keep {
-		form.values[name] = r.PostForm.Get(name)
-	}
-	return form, true
-}
-
 // accountForms holds the state of the forms on the account page.
 type accountForms struct {
-	rename, credentials accountForm
+	rename, credentials formState
 }
 
 // home opens the account that needs action first, or the first account. With
@@ -142,7 +61,7 @@ func (d dashboard) showAccount(w http.ResponseWriter, r *http.Request, current s
 	}
 	note := notice{}
 	if status == http.StatusOK {
-		note = d.takeNotice(w, r, list)
+		note = d.takeNotice(w, r, accountNames(list))
 	}
 	d.datastarPolicy(w)
 	render(w, r, status, accountPage(d.base, current.csrf, list, account, forms, time.Now(), note))
@@ -160,10 +79,10 @@ func findAccount(list []storage.AccountSummary, slug string) (storage.AccountSum
 // addPage serves the Add account form. from names the account to go back to
 // on Cancel.
 func (d dashboard) addPage(w http.ResponseWriter, r *http.Request, current session) {
-	d.showAddPage(w, r, current, http.StatusOK, accountForm{id: formAdd})
+	d.showAddPage(w, r, current, http.StatusOK, formState{id: formAdd})
 }
 
-func (d dashboard) showAddPage(w http.ResponseWriter, r *http.Request, current session, status int, form accountForm) {
+func (d dashboard) showAddPage(w http.ResponseWriter, r *http.Request, current session, status int, form formState) {
 	list, err := d.accounts.List(r.Context())
 	if err != nil {
 		serverError(w)
@@ -201,7 +120,7 @@ func (d dashboard) addAccount(w http.ResponseWriter, r *http.Request, current se
 	secret := []byte(r.PostForm.Get("client_secret"))
 	defer clear(secret)
 	err := d.accounts.Add(r.Context(), current.operator(r), slug, r.PostForm.Get("name"), r.PostForm.Get("client_id"), secret)
-	d.finishForm(w, r, err, noticeAdded, slug, addSpec, func(form accountForm) (templ.Component, func()) {
+	d.finishForm(w, r, err, d.accountEnd(noticeAdded, slug), addSpec, func(form formState) (templ.Component, func()) {
 		back := ""
 		if list, err := d.accounts.List(r.Context()); err == nil {
 			back = backAccount(r, list)
@@ -213,7 +132,7 @@ func (d dashboard) addAccount(w http.ResponseWriter, r *http.Request, current se
 func (d dashboard) renameAccount(w http.ResponseWriter, r *http.Request, current session) {
 	slug := r.PathValue("slug")
 	err := d.accounts.Rename(r.Context(), current.operator(r), slug, r.PostForm.Get("name"))
-	d.finishForm(w, r, err, noticeRenamed, slug, renameSpec, func(form accountForm) (templ.Component, func()) {
+	d.finishForm(w, r, err, d.accountEnd(noticeRenamed, slug), renameSpec, func(form formState) (templ.Component, func()) {
 		return d.renameFragment(r, current, slug, form), func() { d.showAccount(w, r, current, http.StatusBadRequest, accountForms{rename: form}) }
 	})
 }
@@ -223,13 +142,13 @@ func (d dashboard) editCredentials(w http.ResponseWriter, r *http.Request, curre
 	secret := []byte(r.PostForm.Get("client_secret"))
 	defer clear(secret)
 	err := d.accounts.EditCredentials(r.Context(), current.operator(r), slug, r.PostForm.Get("client_id"), secret)
-	d.finishForm(w, r, err, noticeCredentials, slug, credentialsSpec, func(form accountForm) (templ.Component, func()) {
+	d.finishForm(w, r, err, d.accountEnd(noticeCredentials, slug), credentialsSpec, func(form formState) (templ.Component, func()) {
 		return credentialsForm(d.base+"/accounts/"+slug, current.csrf, form), func() { d.showAccount(w, r, current, http.StatusBadRequest, accountForms{credentials: form}) }
 	})
 }
 
 // renameFragment is the rename form with an error, for a Datastar patch.
-func (d dashboard) renameFragment(r *http.Request, current session, slug string, form accountForm) templ.Component {
+func (d dashboard) renameFragment(r *http.Request, current session, slug string, form formState) templ.Component {
 	name := ""
 	if list, err := d.accounts.List(r.Context()); err == nil {
 		if account, ok := findAccount(list, slug); ok {
@@ -239,42 +158,11 @@ func (d dashboard) renameFragment(r *http.Request, current session, slug string,
 	return renameForm(d.base+"/accounts/"+slug, current.csrf, name, form)
 }
 
-// finishForm ends a POST of an account form. On success the browser goes to
-// the account with a notice. A FormError for a field of the form shows the
-// form again with the error under the field: Datastar replaces the form
-// element (replace, not morph: a morph keeps the typed client secret), a
-// plain POST gets the whole page with status 400. rejected builds both from
-// the form state.
-func (d dashboard) finishForm(w http.ResponseWriter, r *http.Request, err error, done noticeKind, slug string, spec formSpec, rejected func(accountForm) (templ.Component, func())) {
-	var invalid admin.FormError
-	form, ok := accountForm{}, false
-	if errors.As(err, &invalid) {
-		form, ok = spec.rejected(r, invalid)
-	}
-	if !ok {
-		if err == nil && datastarRequest(r) {
-			// A redirect from an event stream needs an inline script, which
-			// the CSP blocks; the page follows the goto signal instead.
-			d.setNotice(w, done, slug)
-			_ = datastar.NewSSE(w, r).PatchSignals([]byte(`{"goto":` + jsString(d.base+"/accounts/"+slug) + `}`))
-			return
-		}
-		d.accountChange(w, r, err, done, slug)
-		return
-	}
-	fragment, page := rejected(form)
-	if datastarRequest(r) {
-		_ = datastar.NewSSE(w, r).PatchElementTempl(fragment, datastar.WithMode(datastar.ElementPatchModeReplace))
-		return
-	}
-	page()
-}
-
 func (d dashboard) deleteAccount(w http.ResponseWriter, r *http.Request, current session) {
 	slug := r.PathValue("slug")
 	err := d.accounts.Delete(r.Context(), current.operator(r), slug)
 	if errors.Is(err, admin.ErrAccountAuthorized) {
-		d.redirectHome(w, r, noticeAuthorizedOnce, slug)
+		d.accountChange(w, r, nil, noticeAuthorizedOnce, slug)
 		return
 	}
 	if err == nil {
@@ -306,28 +194,15 @@ func (d dashboard) authorizeAccount(w http.ResponseWriter, r *http.Request, curr
 	http.Redirect(w, r, target, http.StatusSeeOther)
 }
 
-// accountChange ends a change of one account: back to the accounts page with
-// a notice that names the account.
-func (d dashboard) accountChange(w http.ResponseWriter, r *http.Request, err error, done noticeKind, slug string) {
-	var invalid admin.FormError
-	switch {
-	case err == nil:
-		d.redirectHome(w, r, done, slug)
-	case errors.As(err, &invalid), errors.Is(err, storage.ErrNotFound):
-		d.redirectHome(w, r, noticeUnavailable, slug)
-	default:
-		serverError(w)
-	}
+// accountEnd is the end of a change of one account: its page, with a notice
+// that names it.
+func (d dashboard) accountEnd(done noticeKind, slug string) changeEnd {
+	return changeEnd{done: done, subject: slug, page: d.base + "/accounts/" + slug, gone: noticeUnavailable, home: d.base + "/"}
 }
 
-// redirectHome shows the account after a change, with a notice.
-func (d dashboard) redirectHome(w http.ResponseWriter, r *http.Request, kind noticeKind, slug string) {
-	d.setNotice(w, kind, slug)
-	target := d.base + "/accounts/" + slug
-	if kind == noticeUnavailable {
-		target = d.base + "/"
-	}
-	http.Redirect(w, r, target, http.StatusSeeOther)
+// accountChange ends a change of one account that has no form to show again.
+func (d dashboard) accountChange(w http.ResponseWriter, r *http.Request, err error, done noticeKind, slug string) {
+	d.finishChange(w, r, err, d.accountEnd(done, slug))
 }
 
 // callback finishes an OAuth consent. When the account is known, the
@@ -386,12 +261,12 @@ func sortedAccounts(list []storage.AccountSummary) []storage.AccountSummary {
 	return sorted
 }
 
-// sharedNames are the names that more than one account uses; the switcher
-// shows the ID next to them.
-func sharedNames(list []storage.AccountSummary) map[string]bool {
+// sharedNames are the names that more than one item of a switcher uses; the
+// switcher shows the ID next to them.
+func sharedNames[T any](list []T, name func(T) string) map[string]bool {
 	count := map[string]int{}
-	for _, account := range list {
-		count[strings.ToLower(account.Name)]++
+	for _, item := range list {
+		count[strings.ToLower(name(item))]++
 	}
 	shared := map[string]bool{}
 	for name, n := range count {
@@ -400,6 +275,18 @@ func sharedNames(list []storage.AccountSummary) map[string]bool {
 		}
 	}
 	return shared
+}
+
+func accountName(account storage.AccountSummary) string { return account.Name }
+
+// accountNames names an account by its slug, for a notice.
+func accountNames(list []storage.AccountSummary) func(string) string {
+	return func(slug string) string {
+		if account, ok := findAccount(list, slug); ok {
+			return account.Name
+		}
+		return slug
+	}
 }
 
 // defaultAccount is the account home opens: the first one, by name, that
@@ -490,23 +377,8 @@ func statusHelp(account storage.AccountSummary) string {
 	return "Sign in to Olist to let the gateway call the API for this account."
 }
 
-func datastarRequest(r *http.Request) bool {
-	return r.Header.Get("Datastar-Request") == "true"
-}
-
-// jsString is a JavaScript string literal of value that is safe in an HTML
-// attribute.
-func jsString(value string) string {
-	encoded, _ := json.Marshal(value)
-	return string(encoded)
-}
-
-func problemID(problem, id string) string {
-	if problem == "" {
-		return ""
-	}
-	return id
-}
+// exactTime is the exact UTC time, for the title of a relative one.
+func exactTime(at time.Time) string { return at.UTC().Format("02 Jan 2006 15:04 UTC") }
 
 // relativeExpiry says when a token expires, for example "expires in 6 h" or
 // "expired 2 h ago".

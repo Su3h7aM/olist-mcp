@@ -1,0 +1,231 @@
+package web
+
+import (
+	"errors"
+	"maps"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+
+	"github.com/Su3h7aM/olist-mcp/internal/accounts"
+	"github.com/Su3h7aM/olist-mcp/internal/admin"
+	"github.com/Su3h7aM/olist-mcp/internal/catalog"
+	"github.com/Su3h7aM/olist-mcp/internal/policy"
+	"github.com/Su3h7aM/olist-mcp/internal/storage"
+	"github.com/starfederation/datastar-go/datastar"
+)
+
+// permissionForm is the permission editor of one credential.
+type permissionForm struct {
+	credential storage.Credential
+	// edit is the account whose access the operator opened; empty for new
+	// access.
+	edit     *accountChoice
+	accounts []accountChoice
+	groups   []operationGroup
+	// selected are the grants that the form would save on each account.
+	selected []storage.OperationGrant
+	problem  admin.FormError
+}
+
+type accountChoice struct {
+	slug, name string
+	status     accounts.Status
+	checked    bool
+	// operations counts what the credential can read on the account now.
+	operations int
+}
+
+// operationGroup is the operations of one catalog tag.
+type operationGroup struct {
+	tag        string
+	open       bool
+	operations []operationChoice
+}
+
+type operationChoice struct {
+	id, summary, route string
+	// blocked says why the operation cannot be granted.
+	blocked     string
+	checked     bool
+	filtersOpen bool
+	filters     []filterChoice
+}
+
+// filterChoice is the fixed filter on one query parameter.
+type filterChoice struct {
+	field, name, help, value string
+	// options are the allowed values; empty for a free value.
+	options []string
+	list    bool
+}
+
+// buildPermissionForm builds the editor from the form values: the stored
+// grants on the first visit, the submitted values after a rejection.
+func buildPermissionForm(credential storage.Credential, list []storage.AccountSummary, values url.Values, problem admin.FormError) permissionForm {
+	draft := parseDraft(values)
+	form := permissionForm{credential: credential, selected: draft.Selected(), problem: problem}
+	for _, account := range sortedAccounts(list) {
+		choice := accountChoice{
+			slug: account.Slug, name: account.Name, status: account.Status,
+			checked:    slices.Contains(draft.Accounts, account.Slug),
+			operations: len(grantsOf(credential, account.Slug)),
+		}
+		form.accounts = append(form.accounts, choice)
+		if values.Get("edit") == account.Slug && slices.Contains(credential.Accounts, account.Slug) {
+			form.edit = &choice
+		}
+	}
+	chosen := map[string]bool{}
+	for _, id := range draft.Operations {
+		chosen[id] = true
+	}
+	for _, tag := range operationsByTag() {
+		group := operationGroup{tag: tag.tag}
+		for _, op := range tag.operations {
+			choice := buildOperationChoice(op, chosen[op.ID], values, problem)
+			group.open = group.open || choice.checked || choice.filtersOpen
+			group.operations = append(group.operations, choice)
+		}
+		form.groups = append(form.groups, group)
+	}
+	return form
+}
+
+func buildOperationChoice(op catalog.Operation, chosen bool, values url.Values, problem admin.FormError) operationChoice {
+	blocked := admin.Ungrantable(op)
+	choice := operationChoice{id: op.ID, summary: op.Summary, route: op.Method + " " + op.Path, blocked: blocked, checked: chosen && blocked == ""}
+	if blocked != "" {
+		return choice
+	}
+	for _, parameter := range policy.Filterable(op) {
+		field := admin.FilterField(op.ID, parameter.Name)
+		filter := filterChoice{field: field, name: parameter.Name, help: parameter.Description, value: values.Get(field), options: parameter.Enum, list: parameter.Array}
+		if len(filter.options) == 0 && parameter.Type == "boolean" {
+			filter.options = []string{"true", "false"}
+		}
+		choice.filters = append(choice.filters, filter)
+	}
+	// A value for a parameter that is gone from the catalog keeps its field,
+	// so the operator sees the restriction and removes it knowingly.
+	for _, field := range slices.Sorted(maps.Keys(values)) {
+		operationID, name, ok := admin.ParseFilterField(field)
+		if !ok || operationID != op.ID || values.Get(field) == "" || slices.ContainsFunc(choice.filters, func(filter filterChoice) bool { return filter.field == field }) {
+			continue
+		}
+		choice.filters = append(choice.filters, filterChoice{field: field, name: name, help: admin.UnknownFilter, value: values.Get(field)})
+	}
+	choice.filtersOpen = slices.ContainsFunc(choice.filters, func(filter filterChoice) bool {
+		return filter.value != "" || problem.Field == filter.field
+	})
+	return choice
+}
+
+// parseDraft reads the permission form. A filter on a list parameter holds its
+// values separated by commas.
+func parseDraft(form url.Values) admin.PermissionDraft {
+	draft := admin.PermissionDraft{Accounts: form["account"], Operations: form["op"], Filters: map[string]map[string][]string{}}
+	for field, values := range form {
+		operationID, name, ok := admin.ParseFilterField(field)
+		if !ok {
+			continue
+		}
+		if op, ok := catalog.ByID(operationID); ok {
+			if parameter, ok := op.QueryParameter(name); ok && parameter.Array {
+				values = strings.Split(strings.Join(values, ","), ",")
+			}
+		}
+		if draft.Filters[operationID] == nil {
+			draft.Filters[operationID] = map[string][]string{}
+		}
+		draft.Filters[operationID][name] = values
+	}
+	return draft
+}
+
+// storedValues are the form values that show the stored access of a credential
+// to one account; no account starts an empty form.
+func storedValues(credential storage.Credential, slug string) url.Values {
+	values := url.Values{}
+	if !slices.Contains(credential.Accounts, slug) {
+		return values
+	}
+	values.Set("edit", slug)
+	values.Set("account", slug)
+	for _, grant := range grantsOf(credential, slug) {
+		values.Add("op", grant.OperationID)
+		for name, filter := range grant.FixedFilters {
+			values.Set(admin.FilterField(grant.OperationID, name), strings.Join(filter, ", "))
+		}
+	}
+	return values
+}
+
+func (d dashboard) permissionsPage(w http.ResponseWriter, r *http.Request, current session) {
+	credential, ok := d.editable(w, r)
+	if !ok {
+		return
+	}
+	d.showPermissions(w, r, current, credential, storedValues(credential, r.URL.Query().Get("account")), admin.FormError{})
+}
+
+// editable returns the credential of the path when its access can change; else
+// it answers the request.
+func (d dashboard) editable(w http.ResponseWriter, r *http.Request) (storage.Credential, bool) {
+	credential, err := d.credentials.Get(r.Context(), r.PathValue("id"))
+	switch {
+	case errors.Is(err, storage.ErrNotFound):
+		d.notFound(w, r)
+	case err != nil:
+		serverError(w)
+	case revoked(credential):
+		d.finishChange(w, r, admin.ErrCredentialRevoked, d.credentialEnd("", credential.ID))
+	default:
+		return credential, true
+	}
+	return storage.Credential{}, false
+}
+
+// showPermissions renders the editor: the page, or after a rejection the form
+// for Datastar.
+func (d dashboard) showPermissions(w http.ResponseWriter, r *http.Request, current session, credential storage.Credential, values url.Values, problem admin.FormError) {
+	list, err := d.accounts.List(r.Context())
+	if err != nil {
+		serverError(w)
+		return
+	}
+	form := buildPermissionForm(credential, list, values, problem)
+	status := http.StatusOK
+	if problem.Field != "" {
+		status = http.StatusBadRequest
+	}
+	page := func() {
+		d.datastarPolicy(w)
+		render(w, r, status, permissionsView(d.base, current.csrf, form))
+	}
+	if problem.Field == "" {
+		page()
+		return
+	}
+	showAgain(w, r, permissionsFields(d.credentialPath(credential.ID), current.csrf, form), page)
+}
+
+func (d dashboard) savePermissions(w http.ResponseWriter, r *http.Request, current session) {
+	id := r.PathValue("id")
+	err := d.credentials.Grant(r.Context(), current.operator(r), id, parseDraft(r.PostForm))
+	var invalid admin.FormError
+	if errors.As(err, &invalid) {
+		if credential, ok := d.editable(w, r); ok {
+			d.showPermissions(w, r, current, credential, r.PostForm, invalid)
+		}
+		return
+	}
+	d.finishChange(w, r, err, d.credentialEnd(noticePermissions, id))
+}
+
+// checkPermissions shows what the form would grant, with its warnings, while
+// the operator edits. It changes nothing.
+func (d dashboard) checkPermissions(w http.ResponseWriter, r *http.Request, _ session) {
+	_ = datastar.NewSSE(w, r).PatchElementTempl(grantReview(parseDraft(r.PostForm).Selected()))
+}

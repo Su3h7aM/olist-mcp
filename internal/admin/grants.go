@@ -26,6 +26,17 @@ func FilterField(operationID, parameter string) string {
 	return "f." + operationID + "." + parameter
 }
 
+// ParseFilterField returns the operation and parameter that a FilterField
+// name holds.
+func ParseFilterField(field string) (operationID, parameter string, ok bool) {
+	rest, ok := strings.CutPrefix(field, "f.")
+	if !ok {
+		return "", "", false
+	}
+	operationID, parameter, ok = strings.Cut(rest, ".")
+	return operationID, parameter, ok && operationID != "" && parameter != ""
+}
+
 // Ungrantable says why no credential can be granted op. It is empty for a
 // grantable operation: the Gateway forwards only reads that answer JSON
 // (D0041).
@@ -49,10 +60,25 @@ type PermissionDraft struct {
 	Filters map[string]map[string][]string
 }
 
+// Selected returns one grant per chosen operation with the entered filters,
+// in operation ID order, without checking them. It previews a draft.
+func (d PermissionDraft) Selected() []storage.OperationGrant {
+	var grants []storage.OperationGrant
+	for _, id := range d.chosen() {
+		grants = append(grants, storage.OperationGrant{OperationID: id, FixedFilters: enteredFilters(d.Filters[id])})
+	}
+	return grants
+}
+
+// chosen returns the operation IDs of the draft, sorted, each once.
+func (d PermissionDraft) chosen() []string {
+	return slices.Compact(slices.Sorted(slices.Values(d.Operations)))
+}
+
 // Grants checks the operations and filters of the draft and returns one grant
 // per operation, in operation ID order. The error is a FormError.
 func (d PermissionDraft) Grants() ([]storage.OperationGrant, error) {
-	chosen := slices.Compact(slices.Sorted(slices.Values(d.Operations)))
+	chosen := d.chosen()
 	// A filter of an operation that is not chosen would be lost without a
 	// word, and the operator would believe that it restricts something.
 	for _, id := range slices.Sorted(maps.Keys(d.Filters)) {
@@ -65,8 +91,8 @@ func (d PermissionDraft) Grants() ([]storage.OperationGrant, error) {
 			return nil, FormError{FilterField(id, name), "Select this operation, or clear its filter."}
 		}
 	}
-	grants := make([]storage.OperationGrant, 0, len(chosen))
-	for _, id := range chosen {
+	grants := d.Selected()
+	for index, id := range chosen {
 		op, ok := catalog.ByID(id)
 		if !ok {
 			return nil, FormError{FieldOperations, "An operation is not in the Olist catalog. Reload the page."}
@@ -86,7 +112,7 @@ func (d PermissionDraft) Grants() ([]storage.OperationGrant, error) {
 				return nil, FormError{field, filterRule(op, name)}
 			}
 		}
-		grants = append(grants, storage.OperationGrant{OperationID: id, Method: op.Method, FixedFilters: filters})
+		grants[index].Method = op.Method
 	}
 	return grants, nil
 }
