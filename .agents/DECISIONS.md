@@ -334,6 +334,54 @@ A retry after an uncertain result is safe because its worst outcome (`invalid_gr
 
 **Consequences.** Supersedes G4 and the read-only parts of `PLAN.md` (sections 1, 7 and 13). The Gateway must forward non-GET methods with a request body, a body size limit and content-type checks. Write operations are part of the catalog from the start. The cache must not serve stale data after a write. Open: the MCP shape of each write (issue 0029).
 
+### D0048: Always use the latest stable release of every dependency
+
+- Date: 2026-11-27
+- Issue: 0021
+- Category: Build and tooling
+- Status: accepted (developer)
+
+**Context.** Pins had fallen behind: Go, modules, dashboard tools and references stayed on the version of the day they were added. The developer wants the project current.
+
+**Decision.** Go, every module, every tool in `.mise/config.toml` and every pinned reference use the latest stable release. Pins stay exact (version and checksum or commit), so builds are reproducible. A pin is never left behind on purpose: when a new stable release appears, upgrade, run the gate and fix what breaks. Pre-releases are not used.
+
+**Consequences.** Upgrades are routine work, not decisions (issue 0021 did the first round). A dependency that cannot move because of a break gets a note in `docs/status.md` with the reason. New dependencies still need their own decision (D0035 rule).
+
+### D0050: The Gateway is the core: replica, own API and MCP
+
+- Date: 2026-11-27
+- Issue: -
+- Category: Architecture
+- Status: accepted (developer)
+
+**Context.** The earlier design put an upstream query engine in front of a caching proxy. The engine did not fit Olist OAuth, account isolation or writes, and the cache gave no backup and no relational queries. The developer needs the data under our control, reads without the Olist rate limit, and queries across tables and accounts.
+
+**Decision.** The Gateway (one Go service) and one PostgreSQL are the product. The Gateway keeps a relational replica of the Olist data of each connected account, and serves it through its own HTTP API and its own MCP server. Reads use SQL that the Gateway builds itself over pgx (`internal/query`); no outside query engine. One copy per account, also under Olist multiempresa: records are never merged across accounts, and comparing accounts (by SKU, CPF/CNPJ) is a normal query. The replica covers only what the API exposes; it is not a full copy of the ERP.
+
+**Consequences.** `ARCH.md` and `PLAN.md` are rewritten around the replica. The upstream engine reference and its issues are dropped. Coverage, freshness and backup of the replica become Gateway responsibilities (sync, coverage table, backup issue 0030).
+
+### D0051: API mirror, agent MCP, read-through replica, policy layer and durable writes
+
+- Date: 2026-11-27
+- Issue: -
+- Category: Architecture
+- Status: accepted (developer, after the council review of 2026-11-27)
+
+**Context.** D0050 sets the direction. The shape of the API, the MCP, the replica keys, the permissions and the writes needed one decision, so that issues 0024 to 0033 build on the same base.
+
+**Decision.**
+
+- **HTTP API:** a mirror of the official Olist API v3, path form `/v1/{olist path}`: same paths, parameters, filters, bodies, JSON shapes and codes. The only additions are the parameter `contas` (none: every granted account; `contas=a,b`: only those; ungranted or unknown is the same 404) and the field `conta` on each item. Paging works over the combined result. Detail and write routes need exactly one account. The form `/v1/accounts/{slug}/...` is replaced. Parity tests compare the replica answer with the fake Olist answer.
+- **MCP:** designed for agent tasks, not one tool per route: search, detail, relations and aggregates with structured filters, labels instead of codes (unknown code is reported, never guessed), completeness in every result, `readOnlyHint` and `destructiveHint` annotations, tool list limited to the grant. Same policy, access log and write log as the API.
+- **Reads:** from the replica; a record or resource not replicated yet is read from Olist, stored and returned (read-through). Aggregate queries have no read-through and report completeness.
+- **Policy:** one layer (`internal/policy`) for API and MCP: credential, accounts, operations, fixed filters (official parameters, never overridable). Fails closed. A fixed filter with no replica predicate is served read-through or refused, never widened.
+- **Replica keys and isolation:** surrogate `id bigint`, unique `(account_id, olist_id)`, single-column foreign keys. Same-account references are enforced by `BEFORE INSERT OR UPDATE` triggers (SQLSTATE `23514`), not by composite foreign keys sharing `account_id`. Child rows without an Olist ID are keyed from the parent and replaced with it. Row-level security by account on every replica table, from one transaction-local setting with the granted account set; empty or missing setting reads nothing. The query role is `NOSUPERUSER NOBYPASSRLS` with access to the `replica` schema only. Rows carry hidden `raw jsonb`, `synced_at`, `olist_updated_at`, `deleted_at` and a revision for conditional upserts.
+- **Sync and jobs:** durable jobs in PostgreSQL with leases, idempotency keys and checkpoints in the same transaction as the data. Initial load in two phases, incremental sync with overlapping windows, tombstone only after two complete scans.
+- **Writes:** Olist first, with a durable write log (intent and Olist result). Then fetch the record and write it to the replica; if that fails, the answer is still the Olist success. An uncertain result is never resent.
+- **Budget:** per account, separate read and write limits, priority lanes (live and writes, read-through, sync) with a cap on sync.
+
+**Consequences.** New packages: `internal/policy`, `internal/replica`, `internal/sync`, `internal/query`, `internal/mirror`, `internal/mcp`, `internal/writes`, `internal/labels`. `ARCH.md` holds the detail. The MCP SDK choice waits for a spike (Phase D).
+
 ### D0052: XERJ is the local knowledge tool for agents
 
 - Date: 2026-11-28
