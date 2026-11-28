@@ -99,11 +99,7 @@ type observation struct {
 	body     []byte
 }
 
-func (s *Orders) dependencies(ctx context.Context, account string, order []byte) ([]observation, error) {
-	dependencies, err := replica.OrderDependencies(order)
-	if err != nil {
-		return nil, err
-	}
+func (s *cycle) loadDependencies(ctx context.Context, account string, dependencies []replica.Dependency) ([]observation, error) {
 	var records []observation
 	for _, dep := range dependencies {
 		operation := dependencyDetails[dep.Resource]
@@ -128,7 +124,7 @@ func (s *Orders) dependencies(ctx context.Context, account string, order []byte)
 	return records, nil
 }
 
-func (s *Orders) reference(ctx context.Context, account string, dep replica.Dependency, operation string) (*observation, error) {
+func (s *cycle) reference(ctx context.Context, account string, dep replica.Dependency, operation string) (*observation, error) {
 	revision, err := replica.ReserveOrderRevision(ctx, s.pool)
 	if err != nil {
 		return nil, err

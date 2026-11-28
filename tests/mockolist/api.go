@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -153,4 +154,26 @@ func stock(client string, id, seed int) object {
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeFixturePage(w http.ResponseWriter, params url.Values, all []object) {
+	limit, offset := int64(100), int64(0)
+	for name, dst := range map[string]*int64{"limit": &limit, "offset": &offset} {
+		if params.Has(name) {
+			value, err := strconv.ParseInt(params.Get(name), 10, 64)
+			if err != nil {
+				value = -1
+			}
+			*dst = value
+		}
+	}
+	if limit < 1 || limit > 100 || offset < 0 {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		writeJSON(w, object{"mensagem": "invalid page"})
+		return
+	}
+	start := min(offset, int64(len(all)))
+	stop := min(start+limit, int64(len(all)))
+	writeJSON(w, object{"itens": all[start:stop], "paginacao": object{"limit": limit, "offset": offset, "total": len(all)}})
 }

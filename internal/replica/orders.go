@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const (
@@ -18,41 +17,13 @@ const (
 	GetOrderMarkers = "ObterMarcadoresPedidoAction"
 )
 
-// OrderPage is an upstream list page. The metadata must agree with the records.
-type OrderPage struct {
-	Items []json.RawMessage                    `json:"itens"`
-	Page  struct{ Limit, Offset, Total int64 } `json:"paginacao"`
-}
-
-// DecodeListPage validates pagination and detects short upstream pages.
-func DecodeListPage(body []byte, limit, offset int64) (OrderPage, error) {
-	var p OrderPage
-	var shape map[string]json.RawMessage
-	var metadata struct{ Limit, Offset, Total *int64 }
-	if json.Unmarshal(body, &shape) != nil || len(shape) != 2 ||
-		json.Unmarshal(shape["paginacao"], &metadata) != nil || metadata.Limit == nil || metadata.Offset == nil || metadata.Total == nil ||
-		json.Unmarshal(shape["itens"], &p.Items) != nil || p.Items == nil ||
-		*metadata.Limit != limit || *metadata.Offset != offset || *metadata.Total < 0 || int64(len(p.Items)) != min(limit, max(*metadata.Total-offset, 0)) {
-		return p, errors.New("invalid order list page")
-	}
-	p.Page.Limit, p.Page.Offset, p.Page.Total = limit, offset, *metadata.Total
-	return p, nil
-}
+type OrderPage = ListPage
 
 func DecodeOrderPage(body []byte, limit, offset int64) (OrderPage, error) {
-	p, err := DecodeListPage(body, limit, offset)
-	if err != nil {
-		return p, err
-	}
-	ids := make(map[int64]bool, len(p.Items))
-	for _, item := range p.Items {
+	return decodeResourcePage(body, limit, offset, func(item []byte) (int64, error) {
 		_, id, err := orderFields(item, listFields)
-		if err != nil || ids[id] {
-			return p, errors.New("invalid order list item")
-		}
-		ids[id] = true
-	}
-	return p, nil
+		return id, err
+	})
 }
 
 var listFields = strings.Fields("id situacao numeroPedido ecommerce dataCriacao dataPrevista dataLimiteDespacho cliente valor vendedor transportador origemPedido")
@@ -87,25 +58,16 @@ func orderFields(body []byte, allowed []string) (fields, int64, error) {
 	return f, f.id("id"), nil
 }
 
-// OrderTx is the database work needed to store one observation.
-type OrderTx interface {
-	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
-	QueryRow(context.Context, string, ...any) pgx.Row
+type OrderTx = Tx
+
+func lockOrders(ctx context.Context, tx Tx, account string) error {
+	return lockResource(ctx, tx, account)
 }
 
-func lockOrders(ctx context.Context, tx OrderTx, account string) error {
-	// Serialize short replica writes for an account. There is no lock during HTTP calls.
-	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(826, hashtext($1))", account)
-	return err
-}
-
-// ReserveOrderRevision reserves a revision before an upstream read starts.
 func ReserveOrderRevision(ctx context.Context, db interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }) (int64, error) {
-	var revision int64
-	err := db.QueryRow(ctx, "SELECT nextval('replica.observation_revision')").Scan(&revision)
-	return revision, err
+	return ReserveRevision(ctx, db)
 }
 
 // ConfirmOrderWrite fences observations that started before this Olist success.
@@ -139,13 +101,7 @@ func StoreOrderPage(ctx context.Context, tx OrderTx, account string, page OrderP
 			return err
 		}
 		if scan == 0 {
-			// The upstream sort key is unknown. A changed summary needs a
-			// new ordering observation before the replica can page again.
-			if _, err := tx.Exec(ctx, `UPDATE replica.pedido_scan s SET ready=false
- WHERE s.account_id=$1 AND s.ready AND NOT EXISTS (
-  SELECT FROM replica.pedido p WHERE p.account_id=s.account_id AND p.olist_id=$2
-   AND p.scan_revision=s.revision AND (p.list_item=$3 OR p.list_revision >= $4)
- )`, account, id, body, revision); err != nil {
+			if err := Orders.invalidateOrdering(ctx, tx, account, id, body, revision); err != nil {
 				return err
 			}
 		}
@@ -177,13 +133,8 @@ WHERE p.write_revision <= excluded.revision AND (p.deleted_at IS NULL OR p.revis
 			return err
 		}
 		if scan != 0 {
-			tag, err := tx.Exec(ctx, `UPDATE replica.pedido SET scan_revision=$3, list_position=$4, missed_scans=0
-    WHERE account_id=$1 AND olist_id=$2 AND scan_revision IS DISTINCT FROM $3 AND list_item=$5 AND deleted_at IS NULL AND write_revision <= $3`, account, id, scan, page.Page.Offset+int64(i), body)
-			if err != nil {
+			if err := Orders.setPosition(ctx, tx, account, id, scan, page.Page.Offset+int64(i), body, " AND write_revision <= $3"); err != nil {
 				return err
-			}
-			if tag.RowsAffected() != 1 {
-				return ErrOrderSweepChanged
 			}
 		}
 	}

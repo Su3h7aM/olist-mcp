@@ -17,6 +17,13 @@ var Orders = Resource{Name: "pedido", Interval: 15 * time.Minute}
 // SyncedResources lists every resource that the sync keeps.
 func SyncedResources() []Resource { return []Resource{Orders} }
 
+func (r Resource) SyncFailure() string {
+	if r.Name == Orders.Name {
+		return CoverageSyncFailed
+	}
+	return "sync failed"
+}
+
 // SyncedResource returns the resource with this coverage name, or a zero Resource.
 func SyncedResource(name string) Resource {
 	for _, resource := range SyncedResources() {

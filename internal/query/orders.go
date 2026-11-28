@@ -3,14 +3,11 @@ package query
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/url"
 	"strconv"
 	"strings"
-	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Su3h7aM/olist-mcp/internal/catalog"
@@ -32,7 +29,7 @@ func (q *Orders) Read(ctx context.Context, accountID, operation string, id int64
 		if !ok {
 			return nil, nil
 		}
-		return q.read(ctx, accountID, statement, args...)
+		return read(ctx, q.pool, accountID, statement, args...)
 	case replica.GetOrder, replica.GetOrderMarkers:
 		if len(params) != 0 || id <= 0 {
 			return nil, nil
@@ -41,36 +38,11 @@ func (q *Orders) Read(ctx context.Context, accountID, operation string, id int64
 		if operation == replica.GetOrderMarkers {
 			column, freshness = "markers", "(NOT detail_pending OR markers_revision > list_revision)"
 		}
-		return q.read(ctx, accountID, `SELECT `+column+` FROM replica.pedido
+		return read(ctx, q.pool, accountID, `SELECT `+column+` FROM replica.pedido
   WHERE account_id=$1 AND olist_id=$2 AND deleted_at IS NULL AND missed_scans=0 AND `+freshness, accountID, id)
 	default:
 		return nil, nil
 	}
-}
-
-func (q *Orders) read(ctx context.Context, account, statement string, args ...any) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	tx, err := replica.BeginRead(ctx, q.pool, []string{account})
-	if err != nil {
-		return nil, err
-	}
-	defer rollbackRead(ctx, tx)
-	var body []byte
-	err = tx.QueryRow(ctx, statement, args...).Scan(&body)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return body, tx.Commit(ctx)
-}
-
-func rollbackRead(ctx context.Context, tx pgx.Tx) {
-	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
-	defer cancel()
-	_ = tx.Rollback(cleanup)
 }
 
 // orderList uses the order observed in a complete upstream sweep. The
@@ -116,17 +88,7 @@ func orderList(account string, params url.Values) (string, []any, bool) {
 		return "", nil, false
 	}
 	args[1], args[2] = limit, offset
-	statement := `WITH matching AS NOT MATERIALIZED (
-  SELECT p.list_item,p.list_position FROM replica.pedido p
-  JOIN replica.pedido_scan s ON s.account_id=p.account_id AND s.revision=p.scan_revision
-  WHERE p.account_id=$1 AND s.ready AND p.deleted_at IS NULL` + filters.String() + `
- )
- SELECT jsonb_build_object('itens',COALESCE((
-  SELECT jsonb_agg(p.list_item ORDER BY p.list_position)
-  FROM (SELECT list_item,list_position FROM matching ORDER BY list_position LIMIT $2::bigint OFFSET $3::bigint) p
- ),'[]'::jsonb),'paginacao',jsonb_build_object('limit',$2,'offset',$3,'total',(SELECT count(*) FROM matching)))
- FROM replica.pedido_scan WHERE account_id=$1 AND ready`
-	return statement, args, true
+	return listStatement(replica.Orders, filters.String()), args, true
 }
 
 func orderPredicate(name, value string) (string, int64, bool) {

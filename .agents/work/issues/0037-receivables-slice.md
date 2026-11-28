@@ -1,7 +1,7 @@
 # 0037: Second slice: contas a receber replicated and served by the mirror
 
-- status: open
-- agent: -
+- status: in-progress
+- agent: agent-2
 - branch: issue/0037-receivables
 - depends-on: 0026, 0029
 - touches: internal/replica, internal/sync, internal/query, internal/proxy, internal/storage/migrations, tests/mockolist, tests/integration
@@ -22,6 +22,8 @@ Phase F of `PLAN.md`: the second resource, after orders. Contas a receber is the
 Do not sum money across accounts unless the query states the accounts. Writes of contas a receber are not in scope (the write path covers orders and orçamentos).
 
 ## Log
+
+- Shared the page parser, scan generation, SQL paging, durable cycle, detail loading and read-through page recording with the order slice. The public `internal/query` order interface is the same. The focused order integration and fake Olist race tests passed on PostgreSQL 18.
 
 ## Follow-ups
 
