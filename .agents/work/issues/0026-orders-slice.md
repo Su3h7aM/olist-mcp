@@ -1,6 +1,6 @@
 # 0026: First slice: orders replicated and served by the mirror
 
-- status: open
+- status: in-progress
 - agent: -
 - branch: issue/0026-orders-slice
 - depends-on: 0024, 0025, 0032, 0033
@@ -22,6 +22,8 @@ The first resource end to end: Olist -> replica -> mirror. Phase D of `PLAN.md`.
 Order items have no Olist ID: key from the order, replace with the order. Do not sum stock across accounts (multiempresa scope unknown).
 
 ## Log
+
+- The first change adds account-scoped order, item and reference tables in the storage migration directory. The order response contract is in `olist-api olist-api-v3/operations/get_pedidos.md:1` and `olist-api olist-api-v3/operations/get_pedidos-idPedido.md:1` (swagger SHA-256 `5a2bc5456c4f1965e34c7caf1e5eb16a5ffe7f232fc8a7d3c78f6abd9ebefc66`). The full schemas show that updates are a list filter and have no returned timestamp.
 
 ## Follow-ups
 
