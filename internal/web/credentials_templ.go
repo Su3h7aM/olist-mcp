@@ -816,7 +816,7 @@ func credentialDetail(base, csrf string, credential storage.Credential, accountL
 					}
 					return nil
 				})
-				templ_7745c5c3_Err = components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(path + "/permissions?account=" + account.slug), Variant: "outline", Class: "w-20 sm:w-44", Attributes: templ.Attributes{"aria-label": "Edit access to " + account.name}}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var35), templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(path + "/permissions?account=" + account.slug), Variant: "outline", Class: "w-20 sm:w-40", Attributes: templ.Attributes{"aria-label": "Edit access to " + account.name}}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var35), templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -963,7 +963,7 @@ func grantList(lines []grantLine) templ.Component {
 				return templ_7745c5c3_Err
 			}
 			for _, filter := range line.filters {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 64, "<code class=\"ml-1 inline-block max-w-full rounded-md border bg-muted px-1.5 py-0.5 font-mono text-xs break-all\">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 64, "<code class=\"ml-1 inline-block max-w-full rounded-sm border bg-muted px-1.5 py-0.5 font-mono text-xs break-all\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -1243,7 +1243,7 @@ func rateForm(path, csrf, stored string, form formState) templ.Component {
 			}
 			return nil
 		})
-		templ_7745c5c3_Err = components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: "w-20 sm:w-44", Attributes: templ.Attributes{"data-attr:disabled": "!$rated"}}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var54), templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: "w-20 sm:w-40", Attributes: templ.Attributes{"data-attr:disabled": "!$rated"}}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var54), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -1925,7 +1925,7 @@ func createdCredential(path string, created admin.CreatedCredential) templ.Compo
 			}
 			templ.ReleaseBuffer(templ_7745c5c3_Buffer)
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 123, "><span id=\"token-label\" class=\"text-sm font-medium\">Token</span> <code id=\"new-token\" tabindex=\"0\" aria-labelledby=\"token-label\" class=\"rounded-md border bg-muted px-3 py-3 font-mono text-sm break-all select-all outline-none focus-visible:ring-2 focus-visible:ring-ring\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 123, "><span id=\"token-label\" class=\"text-sm font-medium\">Token</span> <code id=\"new-token\" tabindex=\"0\" aria-labelledby=\"token-label\" class=\"rounded-lg border bg-muted px-3 py-3 font-mono text-sm break-all select-all outline-none focus-visible:ring-2 focus-visible:ring-ring\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

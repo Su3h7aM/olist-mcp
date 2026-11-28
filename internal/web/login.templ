@@ -14,7 +14,7 @@ templ signIn(base, csrf, username, problem string, note notice) {
 					<form method="post" action={ templ.SafeURL(base + "/login") } novalidate class="grid gap-5">
 						@formToken(csrf)
 						if !note.empty() {
-							<p class="rounded-md border border-success/40 bg-success/10 px-3 py-2 text-sm text-foreground" role="status">{ note.text() }</p>
+							<p class="rounded-lg border border-success/40 bg-success/10 px-3 py-2 text-sm text-foreground" role="status">{ note.text() }</p>
 						}
 						if problem != "" {
 							<p id="login-problem" class="text-sm text-destructive" role="alert">{ problem }</p>

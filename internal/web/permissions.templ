@@ -143,7 +143,7 @@ templ operationGroupView(group operationGroup, problem admin.FormError) {
 // operation is selected or holds a value.
 templ filterList(op operationChoice, problem admin.FormError) {
 	<details class={ "ml-8", templ.KV("hidden group-has-[input[name=op]:checked]/op:block", !op.filtersOpen) } open?={ op.filtersOpen }>
-		<summary class="flex min-h-11 w-fit cursor-pointer list-none items-center gap-2 rounded-md text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+		<summary class="flex min-h-11 w-fit cursor-pointer list-none items-center gap-2 rounded-sm text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
 			@chevron()
 			Fixed filters
 			<span class="sr-only">of { op.summary }</span>

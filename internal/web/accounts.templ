@@ -227,7 +227,7 @@ templ renameForm(path, csrf, name string, form formState) {
 				"data-missing":  admin.MissingName,
 				"data-on:input": "$renamed = el.value.trim() !== " + jsString(name),
 			}}))
-			@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: "sm:w-44", Attributes: templ.Attributes{"data-attr:disabled": "!$renamed"}}) { Rename }
+			@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: "sm:w-40", Attributes: templ.Attributes{"data-attr:disabled": "!$renamed"}}) { Rename }
 		</div>
 		@fieldNote(form, "name", "")
 	</form>

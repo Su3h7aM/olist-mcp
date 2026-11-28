@@ -12,7 +12,7 @@ var badgeTone = map[string]string{
 }
 
 templ Badge(tone string) {
-	<span data-slot="badge" class={ cn("inline-flex w-fit shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 py-0.5 text-xs font-medium", badgeTone[tone]) }>
+	<span data-slot="badge" class={ cn("inline-flex w-fit shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm border px-2 py-0.5 text-xs font-medium", badgeTone[tone]) }>
 		<span aria-hidden="true" class="size-1.5 rounded-full bg-current"></span>
 		{ children... }
 	</span>

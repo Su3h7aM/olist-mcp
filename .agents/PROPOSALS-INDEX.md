@@ -11,11 +11,11 @@ Rules:
 
 ## Open
 
-- [P0044-1](PROPOSALS.md#p0044-1-name-the-contact-resource-the-same-in-the-mcp-and-the-dashboard) Name the contact resource the same in the MCP and the dashboard. Issue 0044. open.
 
 
 ## Accepted
 
+- [P0044-1](PROPOSALS.md#p0044-1-name-the-contact-resource-the-same-in-the-mcp-and-the-dashboard) Name the contact resource the same in the MCP and the dashboard. Issue 0044. accepted (coordinator answer).
 - [P0042-1](PROPOSALS.md#p0042-1-use-full-scans-for-payables) Use full scans for payables. Issue 0042. accepted (coordinator answer).
 - [P0041-1](PROPOSALS.md#p0041-1-use-gitleaks-to-scan-for-secrets) Use Gitleaks to scan for secrets. Issue 0041. accepted (D0056).
 - [P0039-1](PROPOSALS.md#p0039-1-require-a-stable-key-for-mcp-writes) Require a stable key for MCP writes. Issue 0039. accepted (D0055).

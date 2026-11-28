@@ -37,6 +37,15 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+
+  /* One radius, and each step derives from it. A part takes the step of its
+     role: sm for a small part (badge, checkbox, a choice inside a group, the
+     focus ring of a text link), md for a control, lg for a block inside a
+     surface (note, notice, code block), xl for a surface (card, dialog). */
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
 }
 
 @layer base {
@@ -50,6 +59,7 @@
   /* A cool paper and one "connection" blue: the console links Olist
      companies, so blue marks the act of connecting and nothing else. */
   :root {
+    --radius: 0.5rem;
     --background: #f5f6f8;
     --foreground: #171a21;
     --card: #ffffff;

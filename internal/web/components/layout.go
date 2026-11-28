@@ -28,7 +28,7 @@ const (
 	Field = "grid content-start gap-2"
 	// Action is the width of every action button: full width on a phone,
 	// one shared width from sm up, so buttons in a column share both edges.
-	Action = "w-full sm:w-44"
+	Action = "w-full sm:w-40"
 	// ActionRow puts an explanation on the left and its Action on the right.
 	ActionRow = "flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6"
 	// Hint and Problem are the line under a field.
@@ -36,5 +36,11 @@ const (
 	Problem = "text-xs text-destructive"
 	// FilterAction is the button that ends a row of filters: as wide as its
 	// place on a phone and a tablet, the width of an Action from lg up.
-	FilterAction = "w-full lg:w-44"
+	FilterAction = "w-full lg:w-40"
+	// IconControl is the size of a control that holds only an icon: square,
+	// and as high as every other control (controlHeight).
+	IconControl = "size-10"
 )
+
+// Every control is 40 px high at every width, so that controls in a row line up.
+const controlHeight = "h-10"

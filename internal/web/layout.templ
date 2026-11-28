@@ -57,7 +57,7 @@ templ layout(p page) {
 		<body class="min-h-screen bg-background font-sans text-foreground">
 			<header class={ "border-b bg-card", components.Gutter }>
 				<div class={ components.Column, "flex h-16 items-center justify-between gap-3" }>
-					<a class="flex items-center gap-2 rounded-md text-sm font-semibold tracking-tight outline-none focus-visible:ring-2 focus-visible:ring-ring" href={ templ.SafeURL(p.base + "/") }>
+					<a class="flex items-center gap-2 rounded-sm text-sm font-semibold tracking-tight outline-none focus-visible:ring-2 focus-visible:ring-ring" href={ templ.SafeURL(p.base + "/") }>
 						<img src={ assetURL(p.base, "favicon.svg") } alt="" class="size-6"/>
 						Olist Gateway
 					</a>

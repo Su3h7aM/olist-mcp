@@ -6,20 +6,20 @@ import "strconv"
 // Light, Dark and System. The server renders the current choice as pressed;
 // assets/theme.js saves a new one and applies it. It does not use Datastar, so
 // the control also works on pages that do not load Datastar.
-// From sm up it is a segmented control; on a phone it is one 44 px button
-// that opens a menu and shows the icon of the current choice, so the header
-// keeps room and every target is 44 px.
+// From sm up it is a segmented control; on a phone it is one button that opens
+// a menu and shows the icon of the current choice, so the header keeps room and
+// every target has the size of a control.
 
 templ ThemeToggle(current Theme) {
-	<div role="group" aria-label="Theme" data-theme-cookie={ ThemeCookie } class="inline-flex h-11 items-center gap-0.5 rounded-md border p-0.5 max-sm:hidden">
-		@themeChoices(current, "inline-flex aspect-square h-full items-center justify-center rounded-[5px]")
+	<div role="group" aria-label="Theme" data-theme-cookie={ ThemeCookie } class={ controlHeight, "inline-flex items-center gap-0.5 rounded-md border p-0.5 max-sm:hidden" }>
+		@themeChoices(current, "inline-flex aspect-square h-full items-center justify-center rounded-sm")
 	</div>
 	<details class="relative sm:hidden" data-theme-menu>
-		<summary aria-label="Theme" title="Theme" class="inline-flex size-11 cursor-pointer list-none items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+		<summary aria-label="Theme" title="Theme" class={ IconControl, "inline-flex cursor-pointer list-none items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden" }>
 			@themeIcons()
 		</summary>
 		<div role="group" aria-label="Theme" data-theme-cookie={ ThemeCookie } class="absolute right-0 z-30 mt-1 grid w-40 rounded-md border bg-card p-1 shadow-lg">
-			@themeChoices(current, "flex h-11 w-full items-center gap-3 rounded-[5px] px-3 text-sm")
+			@themeChoices(current, cn(controlHeight, "flex w-full items-center gap-3 rounded-sm px-3 text-sm"))
 		</div>
 	</details>
 }

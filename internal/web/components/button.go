@@ -32,11 +32,10 @@ var buttonVariant = map[string]string{
 }
 
 var buttonSize = map[string]string{
-	// Controls are 44 px high on a phone (touch target) and 40 px from sm up,
-	// the same height as an input, so a field and its button line up.
-	"default": "h-11 px-4 py-2 has-[>svg]:px-3",
-	"sm":      "h-11 gap-1.5 px-3 has-[>svg]:px-2.5",
-	"icon":    "size-11 sm:size-10",
+	// A button is as high as an input, so a field and its button line up.
+	"default": controlHeight + " px-3.5 py-2 has-[>svg]:px-3",
+	"sm":      controlHeight + " gap-1.5 px-3 has-[>svg]:px-2.5",
+	"icon":    IconControl,
 }
 
 func buttonClasses(variant, size, class string) string {

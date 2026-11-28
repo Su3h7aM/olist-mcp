@@ -229,7 +229,7 @@ Source references from the spike include `mcp-go go-sdk/mcp/streamable.go:288`, 
 - Date: 2026-11-28
 - Issue: 0044
 - Author: agent-4
-- Status: open
+- Status: accepted (coordinator answer)
 
 **Context.** Each synced resource now has one label, `replica.Resource.Label`: Orders, Receivables, Contacts, Products, Payables. Issue 0044 asks for the same label where the MCP names resources. The MCP agrees on orders and products. It says "customers" for the `contato` resource (`search_customers`, `count_customers`, `get_customer`), but these tools read every contact: the query has no type predicate, and payables also link to a contact. The permission editor shows the Portuguese tags of the Olist contract. A tool name is a client contract, so 0044 changed no MCP code.
 
@@ -237,4 +237,4 @@ Source references from the spike include `mcp-go go-sdk/mcp/streamable.go:288`, 
 
 **Recommendation.** (2) before the first release, while no client depends on the names; else (1).
 
-**Answer.**
+**Answer.** Accepted: option 2. Rename the three tools to `search_contacts`, `count_contacts` and `get_contact`, with words from `replica.Resource.Label`, before the first release. No client depends on the names yet. Issue 0046 does it.

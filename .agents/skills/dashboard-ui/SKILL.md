@@ -43,7 +43,8 @@ The dashboard should stay usable on old browsers (for example an old iPad), with
 
 ## Controls
 
-- Height 44 px (`h-11`) for every input, button, select trigger and theme control, at every width. Controls in one row have the same height.
+- Height 40 px for every input, button, select trigger and theme control, at every width (`components.controlHeight`, `components.IconControl`). Controls in one row have the same height. The developer found 44 px too big (0044); do not make controls larger again, and do not add padding to a button beyond its size.
+- Radius has one logic, not one value. `styles/theme.css` derives four steps from `--radius`, and a part takes the step of its role: `rounded-sm` for a small part (badge, checkbox, code chip, a choice inside a group, the focus ring of a text link, the top corners of a tab), `rounded-md` for a control, `rounded-lg` for a block inside a surface (note, notice, code block), `rounded-xl` for a surface (card, dialog), `rounded-full` for a round thing (dot, progress bar). A part inside another takes a smaller step than its parent. Never write a radius as a value (`rounded-[5px]`); `radius_test.go` fails on it.
 - One primary action per screen section, always in the same place (title row, right side; full-width row under the title on a phone). Never show the same action twice in one state.
 - Disabled looks quieter than enabled, in both themes. A button that would do nothing (Rename with an unchanged name) stays disabled.
 - A list shows one object a row, in a stable order (by name; logs newest first), with its status as a badge and its ID when two names match. A list that grows with configuration (accounts, credentials) has `listFilter`. Rows stack on a phone and become columns on a wide screen.

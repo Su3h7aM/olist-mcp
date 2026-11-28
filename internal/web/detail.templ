@@ -78,7 +78,7 @@ templ detailDialog(view rowDetail, loaded bool) {
 					aria-label="Close"
 					title="Close"
 					data-on:click__prevent={ components.DialogClose }
-					class="inline-flex size-11 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+					class={ components.IconControl, "inline-flex shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" }
 				>
 					<svg aria-hidden="true" class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
 				</a>

@@ -73,7 +73,7 @@ func Checkbox(name, value string, checked, disabled bool) templ.Component {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, " class=\"peer size-5 appearance-none rounded-[4px] border border-muted-foreground bg-background shadow-xs outline-none transition-shadow checked:border-primary checked:bg-primary focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:border-border disabled:bg-muted dark:bg-input/10\"> <svg aria-hidden=\"true\" class=\"pointer-events-none absolute hidden size-3.5 text-primary-foreground peer-checked:block\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"3\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M20 6 9 17l-5-5\"></path></svg></span>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, " class=\"peer size-5 appearance-none rounded-sm border border-muted-foreground bg-background shadow-xs outline-none transition-shadow checked:border-primary checked:bg-primary focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:border-border disabled:bg-muted dark:bg-input/10\"> <svg aria-hidden=\"true\" class=\"pointer-events-none absolute hidden size-3.5 text-primary-foreground peer-checked:block\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"3\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M20 6 9 17l-5-5\"></path></svg></span>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

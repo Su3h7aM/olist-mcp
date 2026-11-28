@@ -152,7 +152,7 @@ func signIn(base, csrf, username, problem string, note notice) templ.Component {
 						return templ_7745c5c3_Err
 					}
 					if !note.empty() {
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, "<p class=\"rounded-md border border-success/40 bg-success/10 px-3 py-2 text-sm text-foreground\" role=\"status\">")
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, "<p class=\"rounded-lg border border-success/40 bg-success/10 px-3 py-2 text-sm text-foreground\" role=\"status\">")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
