@@ -1,0 +1,25 @@
+#!/bin/sh
+#MISE description="Take a Gateway PostgreSQL backup through Compose"
+set -eu
+
+compose() {
+    timeout "$compose_timeout" "${CONTAINER_ENGINE:-podman}" compose \
+        -f "${GATEWAY_COMPOSE_FILE:-compose.yaml}" -f compose.backup.yaml \
+        exec -T -u postgres postgres "$@"
+}
+
+case ${1:-} in
+    full|diff)
+        compose_timeout=105m
+        # Both persistent timers can catch up after downtime.
+        (
+            flock -w 3600 9
+            compose pgbackrest --stanza=gateway --type="$1" backup
+        ) 9>"${XDG_RUNTIME_DIR:-/run/lock}/olist-gateway-backup.lock"
+        ;;
+    health)
+        compose_timeout=45s
+        compose postgres-backup-health "${BACKUP_WAL_RESERVE_KIB:?Set the WAL free-space reserve in KiB}"
+        ;;
+    *) echo "Usage: $0 full|diff|health" >&2; exit 2 ;;
+esac

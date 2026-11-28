@@ -1,0 +1,9 @@
+[Unit]
+Description=Gateway PostgreSQL %i backup
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/olist-mcp
+ExecStart=/opt/olist-mcp/scripts/postgres-backup %i
+EnvironmentFile=/etc/olist-mcp/backup.env
+TimeoutStartSec=3h

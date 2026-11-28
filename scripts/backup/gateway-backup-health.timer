@@ -1,0 +1,11 @@
+[Unit]
+Description=Check Gateway PostgreSQL backup age, WAL archive and free space
+
+[Timer]
+OnStartupSec=1min
+OnUnitActiveSec=1min
+AccuracySec=5s
+Unit=gateway-backup@health.service
+
+[Install]
+WantedBy=timers.target

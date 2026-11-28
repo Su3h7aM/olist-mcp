@@ -1,0 +1,55 @@
+#!/bin/sh
+set -eu
+
+min_free_kib=${1:?Supply the minimum free WAL space in KiB}
+case $min_free_kib in
+    *[!0-9]*|0) echo 'Minimum free WAL space must be a positive integer.' >&2; exit 2 ;;
+esac
+
+# An unavailable repository or database is an alert too.
+info=$(pgbackrest --stanza=gateway --output=json info)
+ages=$(printf '%s\n' "$info" | jq -er '
+    .[] | select(.name == "gateway" and .status.code == 0) |
+    [.backup[] | select(.error == false)] as $ok |
+    [($ok | map(.timestamp.stop) | max),
+     ($ok | map(select(.type == "full") | .timestamp.stop) | max)] |
+    if any(. == null) then error("missing successful backup")
+    else map((now - .) | floor) | @tsv end
+')
+read -r backup_age full_age <<EOF
+$ages
+EOF
+
+pending=$(psql -X -v ON_ERROR_STOP=1 -At -F ' ' -d postgres <<'SQL'
+SELECT count(*), coalesce(floor(extract(epoch FROM now() - min(file.modification))), 0)::bigint,
+       current_setting('archive_mode') = 'on'
+       AND current_setting('archive_timeout')::interval BETWEEN interval '1 second' AND interval '5 minutes'
+       AND current_setting('archive_command') <> ''
+FROM pg_ls_dir('pg_wal/archive_status') AS entry(name)
+CROSS JOIN LATERAL pg_stat_file('pg_wal/archive_status/' || entry.name, true) AS file
+WHERE entry.name LIKE '%.ready' AND file.modification IS NOT NULL;
+SQL
+)
+read -r pending_count oldest_ready archive_enabled <<EOF
+$pending
+EOF
+space=$(df -Pk "$PGDATA/pg_wal")
+free_kib=$(printf '%s\n' "$space" | awk 'NR == 2 {print $4}')
+printf 'backup_age_seconds=%s full_backup_age_seconds=%s pending_wal_files=%s oldest_ready_wal_seconds=%s wal_free_kib=%s archive_config_ok=%s\n' \
+    "$backup_age" "$full_age" "$pending_count" "$oldest_ready" "$free_kib" "$archive_enabled"
+
+status=0
+if [ "$backup_age" -ge 93600 ] || [ "$full_age" -ge 612000 ]; then
+    echo 'Alert: PostgreSQL backup is overdue.' >&2
+    status=1
+fi
+# Allow five minutes before the WAL switch and one minute between polls.
+if [ "$archive_enabled" != t ] || [ "$oldest_ready" -ge 480 ]; then
+    echo 'Alert: PostgreSQL WAL archive is delayed or disabled.' >&2
+    status=1
+fi
+if [ "$free_kib" -lt "$min_free_kib" ]; then
+    echo 'Alert: PostgreSQL WAL free space is below its reserve.' >&2
+    status=1
+fi
+exit "$status"

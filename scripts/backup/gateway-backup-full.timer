@@ -1,0 +1,10 @@
+[Unit]
+Description=Gateway PostgreSQL weekly full backup
+
+[Timer]
+OnCalendar=Sun *-*-* 02:00:00 UTC
+Persistent=true
+Unit=gateway-backup@full.service
+
+[Install]
+WantedBy=timers.target

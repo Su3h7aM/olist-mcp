@@ -1,0 +1,10 @@
+[Unit]
+Description=Gateway PostgreSQL daily differential backup
+
+[Timer]
+OnCalendar=Mon..Sat *-*-* 02:00:00 UTC
+Persistent=true
+Unit=gateway-backup@diff.service
+
+[Install]
+WantedBy=timers.target

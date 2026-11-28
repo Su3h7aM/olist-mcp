@@ -1,0 +1,20 @@
+# Merge after the base Compose file. See docs/runbooks/postgres-backup.md.
+services:
+  postgres:
+    image: "${POSTGRES_BACKUP_IMAGE:?Set a published PostgreSQL backup image by digest}"
+    command:
+      - postgres
+      - -c
+      - archive_mode=on
+      - -c
+      - archive_timeout=5min
+      - -c
+      - archive_command=pgbackrest --stanza=gateway archive-push "%p"
+    environment:
+      PGBACKREST_REPO1_S3_ENDPOINT: ${PGBACKREST_REPO1_S3_ENDPOINT:?Set the backup endpoint}
+      PGBACKREST_REPO1_S3_REGION: ${PGBACKREST_REPO1_S3_REGION:?Set the backup region}
+      PGBACKREST_REPO1_S3_BUCKET: ${PGBACKREST_REPO1_S3_BUCKET:?Set the backup bucket}
+    volumes:
+      - ${BACKUP_SECRET_DIR:?Set the backup secret directory}/backup-passphrase:/run/secrets/backup-passphrase:ro,Z
+      - ${BACKUP_SECRET_DIR:?Set the backup secret directory}/backup-s3-key:/run/secrets/backup-s3-key:ro,Z
+      - ${BACKUP_SECRET_DIR:?Set the backup secret directory}/backup-s3-key-secret:/run/secrets/backup-s3-key-secret:ro,Z

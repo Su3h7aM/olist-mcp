@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+
+# Resolve the same mounts for backup, archive-push and archive-get.
+PGBACKREST_REPO1_CIPHER_PASS=$(cat /run/secrets/backup-passphrase)
+PGBACKREST_REPO1_S3_KEY=${PGBACKREST_REPO1_S3_KEY:-$(cat /run/secrets/backup-s3-key)}
+PGBACKREST_REPO1_S3_KEY_SECRET=${PGBACKREST_REPO1_S3_KEY_SECRET:-$(cat /run/secrets/backup-s3-key-secret)}
+: "${PGBACKREST_REPO1_CIPHER_PASS:?empty repository passphrase}"
+: "${PGBACKREST_REPO1_S3_KEY:?empty S3 access key}"
+: "${PGBACKREST_REPO1_S3_KEY_SECRET:?empty S3 secret key}"
+PGBACKREST_PG1_PATH=${PGDATA:?missing PGDATA}
+export PGBACKREST_REPO1_CIPHER_PASS PGBACKREST_REPO1_S3_KEY PGBACKREST_REPO1_S3_KEY_SECRET PGBACKREST_PG1_PATH
+exec /usr/local/libexec/pgbackrest "$@"
