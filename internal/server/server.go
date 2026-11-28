@@ -19,6 +19,7 @@ const (
 	healthPath  = "/healthz"
 	readyPath   = "/readyz"
 	metricsPath = "/metrics"
+	mcpPath     = "/mcp"
 )
 
 // Route labels of the requests that match no route of the allowlist.
@@ -33,6 +34,7 @@ type API struct {
 	// Proxy serves proxy.PathPrefix. Give Report to it as its report
 	// function.
 	Proxy http.Handler
+	MCP   http.Handler
 	// Credentials authenticates caller bearer tokens by SHA-256 hash (D0041).
 	Credentials Authenticator
 	// Scrape is the credential of the metrics. Nil means that the metrics are
@@ -57,6 +59,10 @@ func NewAPI(observer *Observer, api API) (http.Handler, error) {
 		return nil, errors.New("server: Metrics is required with Scrape")
 	}
 	reads := observer.observe(proxyRoute, api.AccessLog, stripForwardingHeaders(requireCredential(api.Credentials, api.Proxy)))
+	var mcp http.Handler
+	if api.MCP != nil {
+		mcp = observer.observe(route{name: mcpPath}, api.AccessLog, stripForwardingHeaders(requireCredential(api.Credentials, api.MCP)))
+	}
 	probes := map[string]http.Handler{
 		healthPath: observer.observe(probeRoute(healthPath), nil, getOnly(http.HandlerFunc(healthy))),
 		readyPath:  observer.observe(probeRoute(readyPath), nil, getOnly(ready(api.Ready))),
@@ -71,6 +77,8 @@ func NewAPI(observer *Observer, api API) (http.Handler, error) {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.EscapedPath(), proxy.PathPrefix) {
 			reads.ServeHTTP(w, r)
+		} else if r.URL.EscapedPath() == mcpPath && mcp != nil {
+			mcp.ServeHTTP(w, r)
 		} else if probe, ok := probes[r.URL.EscapedPath()]; ok {
 			probe.ServeHTTP(w, r)
 		} else {

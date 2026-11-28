@@ -194,6 +194,11 @@ func buildAccessLogEntry(occurredAt time.Time, id string, r *http.Request, statu
 		credID = &v
 	}
 	accountSlug := cmp.Or(state.report.Account, state.report.RequestedAccount)
+	path := r.URL.EscapedPath()
+	var query string
+	if path != mcpPath {
+		query = sanitizeQueryString(r.URL.RawQuery)
+	}
 	return AccessLogEntry{
 		OccurredAt:     occurredAt.UTC(),
 		RequestID:      id,
@@ -204,8 +209,8 @@ func buildAccessLogEntry(occurredAt time.Time, id string, r *http.Request, statu
 		AccountSlug:    accountSlug,
 		OperationID:    state.report.OperationID,
 		Method:         r.Method,
-		Path:           r.URL.EscapedPath(),
-		QueryString:    sanitizeQueryString(r.URL.RawQuery),
+		Path:           path,
+		QueryString:    query,
 		FixedFilters:   state.report.FixedFilters,
 		Status:         status,
 		ErrorCode:      state.report.Code,
