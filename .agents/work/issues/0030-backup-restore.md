@@ -16,7 +16,7 @@ The replica is our backup of the ERP data only if it can be restored. Phase G of
 - [ ] Runbook: schedule, retention, key recovery, restore steps.
 
 ## Notes
-Retention, RPO/RTO and storage target need the developer (PLAN.md section 7).
+Decided in D0054 (P0030-1): pgBackRest, 90-day PITR, RPO 15 min, RTO 4 h, passphrase on the host, keyring recovered separately. The S3-compatible provider is not named yet: build and drill against a local S3-compatible server in tests; the real target is configuration only.
 
 ## Log
 

@@ -8,6 +8,8 @@ Pending items and blocked steps. Phase progress is in the checkboxes of `PLAN.md
 | --- | --- | --- | --- |
 | Olist refresh rotation, token error responses, over-limit status code | documented flow is known (`docs/olist-api.md`); these details are not documented and need one live test with an authorized account | developer | 0004 |
 | Pilot with one real account | needs authorized accounts and real data | developer | 0012 |
+| Backup storage provider, region and account | developer chose an S3-compatible store other than AWS (D0054) but has not named it; 0030 tests against a local S3-compatible server until then | developer | 0030 |
+| Order list filters with unspecified rules (text, dates, markers, `orderBy`) and accepted date formats for the update window | contract does not define them; they stay read-through until one live check on the pilot account (P0026-1) | developer | 0026 |
 | Redirect URL for the OAuth callback | needs the public HTTPS host (not defined) | developer | 0006 |
 
 ## Open decisions
@@ -21,6 +23,7 @@ Pending items and blocked steps. Phase progress is in the checkboxes of `PLAN.md
 
 ## Facts to keep in mind
 
+- The `mcp-go` XERJ corpus is pinned at `13d3c71f`; D0053 pins the SDK at `v1.8.0`. Move the corpus to `v1.8.0` (`xerjctl ref update mcp-go`, then `.refs/REFERENCES.md`).
 - XERJ (D0052): first Codex session must confirm that the `xerj` MCP tools load (`codex mcp list` shows the server as enabled, but does not connect). Claude Code, pi and opencode were checked on 2026-11-28. Open agent sessions need a restart to load the tools.
 - Olist API facts with sources: `docs/olist-api.md`.
 - Olist limit: per account, per minute, read and write counted separately, shared by all apps of that account. Additional packages exist (+120/+80, +240/+160 per minute). Each account can have at most 5 apps. Source: Olist help center, "Aplicativos API V3 - Configurações e Utilização".

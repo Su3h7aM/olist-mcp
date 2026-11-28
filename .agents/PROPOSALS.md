@@ -72,7 +72,7 @@ Rules:
 - Date: 2026-11-28
 - Issue: 0026
 - Author: agent-2
-- Status: open
+- Status: accepted
 
 **Context.** `orderBy` has no documented sort field or tie rule. Text matching, date boundaries and marker matching are unspecified. The list gives no timestamp for the `dataAtualizacao` filter. These rules affect fixed-filter grants.
 
@@ -80,12 +80,14 @@ Rules:
 
 **Recommendation.** Page in observed upstream order. Apply exact numeric identifiers and enums in SQL. Keep the other filters on read-through until the rules are confirmed. Verify Olist's accepted date formats for overlapping incremental windows.
 
+**Answer.** Accepted as recommended (coordinator; follows ARCH.md "a filter with no defined replica predicate is served read-through, or refused; never silently widened"). The replica answers only exact numeric identifiers and enums, in the observed upstream order. Text, date and marker filters and `orderBy` stay read-through until a live check on the pilot account confirms their rules and the accepted date formats; that check is recorded in `docs/status.md`. No new decision is needed.
+
 ### P0026-2: Define coverage for embedded order references
 
 - Date: 2026-11-28
 - Issue: 0026
 - Author: agent-2
-- Status: open
+- Status: accepted
 
 **Context.** The detail has `pagamento.formaRecebimento` and a documented detail route for that resource. Seller, carrier, freight mode, operation nature, e-commerce, payment medium and income and expense category lack standalone detail routes for the identities shown in the order. The carrier schema does not establish a link to contacts.
 
@@ -93,12 +95,14 @@ Rules:
 
 **Recommendation.** Retain embedded identities in separate account-scoped tables. Fetch documented details and refresh referenced contacts and products with their update filters. Keep the other resource routes on the live lane until their identity and list mappings are confirmed. Claim initial coverage for orders.
 
+**Answer.** Accepted as recommended (coordinator). Embedded identities stay in their own account-scoped tables. Documented standalone details (for example `formaRecebimento`) are fetched; contacts and products refresh with their update filters. Resources whose identity or list mapping is not confirmed stay on the live lane, and nothing is inferred across schemas. Coverage is claimed for orders only. Each later resource issue maps its own references.
+
 ### P0034-1: Use the official Go SDK for MCP
 
 - Date: 2026-11-27
 - Issue: 0034
 - Author: agent-3
-- Status: open
+- Status: accepted (D0053)
 
 **Context.** D0051 puts the Gateway's own MCP on the api listener with Gateway credentials and policy. D0035 requires a decision before issue 0028 adds a module. The spike compared three Streamable HTTP handlers over a real `httptest` socket. All three passed the shared checks for grant-filtered lists and calls, annotations, structured results, request size, session ownership, revocation and legacy cancellation. Both SDKs also passed a sessionless `2026-07-28` list and cancellation on HTTP disconnect. [Measurements and commands](work/research/0034/README.md)
 
@@ -116,12 +120,14 @@ For issue 0028, keep credential lookup and tool policy in the Gateway. Start wit
 
 Source references from the spike include `mcp-go go-sdk/mcp/streamable.go:288`, `:624` and `:955`, and `mcp-go go-sdk/mcp/protocol.go:2065` (commit `13d3c71f7f58d668d74ed67df680e686e9e09709`). The stable release contains the same transport split and metadata behavior. [Stable source](https://github.com/modelcontextprotocol/go-sdk/blob/v1.8.0/mcp/streamable.go#L559)
 
+**Answer.** Accepted as D0053. Issue 0028 handles the integration risks listed here before it enables legacy sessions or SSE.
+
 ### P0030-1: Use pgBackRest for PostgreSQL recovery
 
 - Date: 2026-11-27
 - Issue: 0030
 - Author: agent-1
-- Status: open
+- Status: accepted (D0054)
 
 **Context.** Recovery after loss of the host requires a PostgreSQL 18 base backup, a continuous WAL archive, and access to the keys. The recovered cluster must contain both the ERP replica and the Gateway control data. PLAN sections 6 and 7 require two Compose services, independent recovery of the Gateway encryption keys, and a developer decision on retention, recovery targets and off-host storage. D0042 keeps PostgreSQL private. D0043 sets the Gateway secret interface. D0048 requires current stable releases with exact pins.
 
@@ -140,3 +146,5 @@ Source references from the spike include `mcp-go go-sdk/mcp/streamable.go:288`, 
 | How long can the Gateway be unavailable after host loss (RTO)? | 4 hours from incident declaration to validated Gateway readiness, including access to keys and provisioning. | Measure the cold restore. Faster recovery can require more download capacity, additional compute, or a standby. Confirm operator coverage and how to handle any Olist reauthorization. |
 | Which provider, region and account may hold the backups? | Private AWS S3 Standard bucket in a developer-approved region and a separate account. Give production scoped access to the repository and keep bucket administration separate. Use a separate recovery credential. | Pay for backup and WAL storage, requests and any restore transfer. A separate account adds access administration. Region, approved residency and actual cost remain open. |
 | Who can recover the backup passphrase and who is the alternate? | Developer as primary and one named recovery operator as alternate. Store the generated repository passphrase in an off-host vault with an independent emergency copy. Give the PostgreSQL backup process access through a mounted secret. | Two custodians must maintain access and verify it in drills. The live pgBackRest process needs the passphrase to write the repository, so host compromise can expose it. WAL-G with public-key upload is an option if the developer requires the backup decryption key to stay off the VPS. |
+
+**Answer.** Accepted as D0054 with the developer's answers: pgBackRest with the passphrase on the host, an S3-compatible provider other than AWS (to be named before the pilot), 90-day PITR, RPO 15 minutes, RTO 4 hours.

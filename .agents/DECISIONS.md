@@ -400,3 +400,38 @@ A retry after an uncertain result is safe because its worst outcome (`invalid_gr
 - Memory namespaces `olist-mcp` and `shared` hold short, verified facts with evidence. They add to this log, issue logs and code, and never replace them.
 
 **Consequences.** Agents retrieve contracts and peer code before they write, and cite `path:line`. A search hit is a pointer: agents read the file before they rely on it. A new session is necessary to load the MCP tools. XERJ is a release candidate (`1.0.0-rc.105`): an upgrade can change flags; `xerjctl upgrade` then `xerjctl health` and `xerjctl mcp-check`. Without the node, nothing in the build changes; agents fall back to grep, LSP and file reads.
+
+### D0053: The MCP server uses the official Go MCP SDK
+
+- Date: 2026-11-28
+- Issue: 0034
+- Category: Build and tooling
+- Status: accepted (coordinator, from P0034-1)
+
+**Context.** D0051 puts our own MCP server on the api listener, with Gateway credentials and the policy layer. The spike of issue 0034 compared the official Go SDK, `mark3labs/mcp-go` and a standard-library implementation over a real `httptest` socket. All three passed grant-filtered lists and calls, annotations, structured results, request size, session ownership and revocation. The official SDK needed the smallest adapter (72 lines), reuses four modules the Gateway already has, and supports the current and the sessionless protocol versions.
+
+**Decision.** Add `github.com/modelcontextprotocol/go-sdk` `v1.8.0` (commit `3f3b699b2b67e1ed033a63d6651671dab53c2d32`, module sum `h1:KIvahhYqwtbeniWVPs3TcXEA7b8jEtwfBpOTAI+Urx4=`) as the only MCP dependency, in `internal/mcp` only. Credential lookup, the tool list per grant, tool policy, size limits, labels and the access log stay Gateway code; the SDK carries the protocol and the transport. Start with bounded JSON responses and one page for the grant-filtered tool list (the SDK makes its cursor before filtering, and the cursor can carry a hidden tool name). Legacy sessions and SSE are enabled only after issue 0028 shows that session IDs are stored as hashes, sessions have a capacity limit, and the target clients need them. Host and Origin checks are verified through the api listener and the tunnel.
+
+**Consequences.** D0048 applies: the SDK moves to each new stable release, and the `mcp-go` XERJ corpus moves to the same release. The licence is in transition to Apache-2.0 with some MIT contributions; record the licence of the pinned release in issue 0028. Replacing the SDK later touches only `internal/mcp`.
+
+### D0054: Backups with pgBackRest, 90-day PITR, RPO 15 minutes, RTO 4 hours
+
+- Date: 2026-11-28
+- Issue: 0030
+- Category: Operations
+- Status: accepted (developer, from P0030-1)
+
+**Context.** The replica and the control data (accounts, sealed tokens, credentials, logs) are recoverable only from an off-host, encrypted backup with a tested restore (G9). P0030-1 compared pgBackRest, WAL-G, Barman and native tools and asked the developer five questions.
+
+**Decision.**
+
+- Tool: pgBackRest, latest stable release (2.60.1 when checked), source pinned by SHA-256 and the image by digest, added to the PostgreSQL image. A host timer runs the backups inside the existing `postgres` service; no third service.
+- Repository: one encrypted (repository cipher) off-host repository on an S3-compatible object store, reached over TLS. The developer chose an S3-compatible provider other than AWS; the provider, region and account are named before the pilot. Until then, scripts and the restore drill use a local S3-compatible server (for example MinIO) in tests only.
+- Retention: point-in-time recovery for 90 days. Weekly full and daily differential backups. pgBackRest expiry keeps complete chains, so the oldest data can live about one week longer than 90 days.
+- RPO 15 minutes: `archive_timeout` 5 minutes, alert before 15 minutes of unarchived WAL. RTO 4 hours from incident to a validated Gateway, including key access and provisioning.
+- Key custody: the repository passphrase is on the host as a mounted secret (a host compromise can expose it; accepted). The passphrase and the Gateway keyring (`GATEWAY_ENCRYPTION_KEYS`) are distinct secrets with distinct access, each with an off-host emergency copy held by the developer and one named alternate. The keyring is never stored only with the backup. Old keys stay until no recoverable point needs them.
+- Monitoring: backup age, WAL archive lag and free space for pending WAL.
+- Restore drill: before the real pilot, then quarterly and after material changes.
+
+**Consequences.** Issue 0030 implements this. The LGPD deletion deadline is not set; 90 days plus one chain is the current retention. The storage provider is a pilot blocker in `docs/status.md`.
+

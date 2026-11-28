@@ -11,13 +11,13 @@ Rules:
 
 ## Open
 
-- [P0026-1](PROPOSALS.md#p0026-1-verify-order-list-predicates-that-the-contract-does-not-specify) Verify unspecified order list predicates. Issue 0026. open.
-- [P0026-2](PROPOSALS.md#p0026-2-define-coverage-for-embedded-order-references) Define coverage for embedded order references. Issue 0026. open.
-- [P0034-1](PROPOSALS.md#p0034-1-use-the-official-go-sdk-for-mcp) Use the official Go SDK for MCP. Issue 0034. open.
-- [P0030-1](PROPOSALS.md#p0030-1-use-pgbackrest-for-postgresql-recovery) Use pgBackRest for PostgreSQL recovery. Issue 0030. open.
-
 
 ## Accepted
+
+- [P0030-1](PROPOSALS.md#p0030-1-use-pgbackrest-for-postgresql-recovery) Use pgBackRest for PostgreSQL recovery. Issue 0030. accepted (D0054).
+- [P0034-1](PROPOSALS.md#p0034-1-use-the-official-go-sdk-for-mcp) Use the official Go SDK for MCP. Issue 0034. accepted (D0053).
+- [P0026-2](PROPOSALS.md#p0026-2-define-coverage-for-embedded-order-references) Define coverage for embedded order references. Issue 0026. accepted (coordinator answer).
+- [P0026-1](PROPOSALS.md#p0026-1-verify-order-list-predicates-that-the-contract-does-not-specify) Verify unspecified order list predicates. Issue 0026. accepted (coordinator answer).
 
 - [P0009-1](PROPOSALS.md#p0009-1-report-the-outcome-of-each-token-refresh) Report the outcome of each token refresh. Issue 0009. accepted (coordinator answer).
 

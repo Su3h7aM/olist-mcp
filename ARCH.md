@@ -152,11 +152,11 @@ All in one module, `github.com/Su3h7aM/olist-mcp`, one binary (`cmd/gateway`).
 
 - Interfaces: api listener (mirror, MCP, `/healthz`, `/readyz`, `/metrics` with its own bearer) and web listener (dashboard, OAuth callback), both on loopback behind Cloudflare Tunnel (D0042).
 - CLI: `serve` (applies migrations), `user create`, `user reset-password`.
-- Backup: encrypted, off-host, point-in-time recovery, restore drills before the real pilot.
+- Backup: pgBackRest inside the `postgres` service, encrypted, off-host on an S3-compatible store, 90-day point-in-time recovery, RPO 15 minutes, RTO 4 hours; the Gateway keyring is recovered separately; restore drills before the real pilot, then quarterly (D0054).
 - Dependencies at the latest stable release, exact pins (D0048).
 
 ## Decisions
 
-In `.agents/DECISIONS.md`. Current shape: D0050 (direction), D0051 (API mirror, agent MCP, replica, policy, writes). Still valid: D0001, D0003, D0011 (Gateway does Olist OAuth), D0031, D0032, D0035, D0036, D0037, D0038 (metrics part), D0039, D0040, D0041, D0042, D0043, D0044, D0045, D0046, D0047, D0048.
+In `.agents/DECISIONS.md`. Current shape: D0050 (direction), D0051 (API mirror, agent MCP, replica, policy, writes). Still valid: D0001, D0003, D0011 (Gateway does Olist OAuth), D0031, D0032, D0035, D0036, D0037, D0038 (metrics part), D0039, D0040, D0041, D0042, D0043, D0044, D0045, D0046, D0047, D0048, D0052, D0053 (MCP SDK), D0054 (backup).
 
 Olist API facts with their sources: `docs/olist-api.md`.

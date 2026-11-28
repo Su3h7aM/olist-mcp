@@ -18,6 +18,7 @@ Rules:
 
 ## Build and tooling
 
+- [D0053](DECISIONS.md#d0053-the-mcp-server-uses-the-official-go-mcp-sdk) The MCP server uses the official Go MCP SDK (`v1.8.0`), only in `internal/mcp`. accepted.
 - [D0048](DECISIONS.md#d0048-always-use-the-latest-stable-release-of-every-dependency) Always use the latest stable release of Go, modules, tools and references. accepted.
 - [D0001](DECISIONS.md#d0001-go-toolchain-module-and-checks) Go 1.27.4 pinned, module path, gofmt and go vet as checks. accepted.
 - [D0043](DECISIONS.md#d0043-configuration-only-from-environment-variables) Configuration only from environment variables. accepted.
@@ -32,6 +33,10 @@ Rules:
 - [D0039](DECISIONS.md#d0039-refresh-retry-policy-after-an-uncertain-result) Refresh retry policy after an uncertain result (answers P0007-1). accepted.
 - [D0040](DECISIONS.md#d0040-the-budget-adapts-only-to-the-per-minute-limit) The budget adapts only to the per-minute limit (short limit found live). accepted.
 - [D0044](DECISIONS.md#d0044-operation-catalog-generated-from-the-openapi-document) Operation catalog generated from the OpenAPI document. accepted.
+
+## Operations
+
+- [D0054](DECISIONS.md#d0054-backups-with-pgbackrest-90-day-pitr-rpo-15-minutes-rto-4-hours) Backups with pgBackRest, 90-day PITR, RPO 15 minutes, RTO 4 hours, separate keyring recovery. accepted.
 
 ## Process
 
