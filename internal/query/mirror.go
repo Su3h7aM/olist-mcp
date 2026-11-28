@@ -19,12 +19,8 @@ func NewMirror(pool *pgxpool.Pool) *Mirror { return &Mirror{orders: NewOrders(po
 func (q *Mirror) Read(ctx context.Context, accountID, operation string, id int64, params url.Values) ([]byte, error) {
 	pool := q.orders.pool
 	switch operation {
-	case replica.ListReceivables:
-		statement, args, ok := receivableList(accountID, params)
-		if !ok {
-			return nil, nil
-		}
-		return read(ctx, pool, accountID, statement, args...)
+	case replica.ListReceivables, replica.GetReceivable, replica.GetReceivableMarkers:
+		return q.readFinancialAccount(ctx, accountID, operation, id, params, replica.ReceivableAccount)
 	case replica.ListContacts, replica.ListProducts:
 		resource := replica.Contacts
 		if operation == replica.ListProducts {
@@ -39,10 +35,6 @@ func (q *Mirror) Read(ctx context.Context, accountID, operation string, id int64
 		return readDetail(ctx, pool, replica.Contacts, accountID, id, params, "detail", "NOT detail_pending")
 	case replica.GetProduct:
 		return readDetail(ctx, pool, replica.Products, accountID, id, params, "detail", "NOT detail_pending")
-	case replica.GetReceivable:
-		return readDetail(ctx, pool, replica.Receivables, accountID, id, params, "detail", "NOT detail_pending")
-	case replica.GetReceivableMarkers:
-		return readDetail(ctx, pool, replica.Receivables, accountID, id, params, "markers", "true")
 	default:
 		return q.orders.Read(ctx, accountID, operation, id, params)
 	}
@@ -85,8 +77,24 @@ func contactProductList(account, operation string, resource replica.Resource, pa
 	return listStatement(resource, filter), args, true
 }
 
-func receivableList(account string, params url.Values) (string, []any, bool) {
-	op, _ := catalog.ByID(replica.ListReceivables)
+func (q *Mirror) readFinancialAccount(ctx context.Context, accountID, operation string, id int64, params url.Values, resource replica.FinancialAccount) ([]byte, error) {
+	pool := q.orders.pool
+	switch operation {
+	case resource.DetailOperation:
+		return readDetail(ctx, pool, resource.Resource, accountID, id, params, "detail", "NOT detail_pending")
+	case resource.MarkerOperation:
+		return readDetail(ctx, pool, resource.Resource, accountID, id, params, "markers", "true")
+	default:
+		statement, args, ok := financialAccountList(accountID, params, resource)
+		if !ok {
+			return nil, nil
+		}
+		return read(ctx, pool, accountID, statement, args...)
+	}
+}
+
+func financialAccountList(account string, params url.Values, resource replica.FinancialAccount) (string, []any, bool) {
+	op, _ := catalog.ByID(resource.ListOperation)
 	args, recognized, valid := pageArgs(account, op, params)
 	if !valid {
 		return "", nil, false
@@ -105,5 +113,5 @@ func receivableList(account string, params url.Values) (string, []any, bool) {
 	if recognized != len(params) {
 		return "", nil, false
 	}
-	return listStatement(replica.Receivables, filter), args, true
+	return listStatement(resource.Resource, filter), args, true
 }

@@ -53,19 +53,24 @@ func (r *ReadThrough) Record(ctx context.Context, account, operation string, id,
 			if len(params) == 0 {
 				return replica.StoreMarkers(ctx, tx, account, id, revision, body)
 			}
-		case replica.GetReceivable:
-			if len(params) == 0 {
-				return replica.StoreReceivableDetail(ctx, tx, account, id, revision, body)
-			}
-		case replica.GetReceivableMarkers:
-			if len(params) == 0 {
-				return replica.StoreReceivableMarkers(ctx, tx, account, id, revision, body)
-			}
-		case replica.ListReceivables:
-			return recordPage(ctx, tx, account, revision, params, body, replica.Receivables, replica.DecodeReceivablePage, replica.StoreReceivablePage)
+		case replica.GetReceivable, replica.GetReceivableMarkers, replica.ListReceivables:
+			return recordFinancialAccount(ctx, tx, account, operation, id, revision, params, body, replica.ReceivableAccount)
 		case replica.ListOrders:
 			return recordPage(ctx, tx, account, revision, params, body, replica.Orders, replica.DecodeOrderPage, replica.StoreOrderPage)
 		}
 		return nil
 	})
+}
+
+func recordFinancialAccount(ctx context.Context, tx pgx.Tx, account, operation string, id, revision int64, params url.Values, body []byte, resource replica.FinancialAccount) error {
+	if operation == resource.ListOperation {
+		return recordPage(ctx, tx, account, revision, params, body, resource.Resource, resource.DecodePage, resource.StorePage)
+	}
+	if len(params) != 0 {
+		return nil
+	}
+	if operation == resource.DetailOperation {
+		return resource.StoreDetail(ctx, tx, account, id, revision, body)
+	}
+	return resource.StoreMarkers(ctx, tx, account, id, revision, body)
 }
