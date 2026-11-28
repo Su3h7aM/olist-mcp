@@ -5,27 +5,47 @@ umask 077
 cd "$(dirname "$0")/.."
 
 engine=${CONTAINER_ENGINE:-podman}
-s3_image=docker.io/chrislusf/seaweedfs:4.55@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9
-scratch=.agents/scratch/0030
+scratch=.agents/scratch/0043
 mkdir -p "$scratch"
-work=$(mktemp -d "$PWD/$scratch/gateway-drill-0030-XXXXXXXX")
+work=$(mktemp -d "$PWD/$scratch/gateway-drill-0043-XXXXXXXX")
 prefix=$(printf '%s' "${work##*/}" | tr '[:upper:]' '[:lower:]')
 started=$(date +%s)
 
+export GATEWAY_PUBLIC_URL=https://web.example.invalid
+export GATEWAY_SECRET_DIR="$work/secrets" BACKUP_SECRET_DIR="$work/secrets"
+export POSTGRES_BACKUP_IMAGE="localhost/$prefix"
+export PGBACKREST_REPO1_S3_ENDPOINT=backup-s3 PGBACKREST_REPO1_S3_REGION=us-east-1 PGBACKREST_REPO1_S3_BUCKET=drill
+
+cat > "$work/drill.yaml" <<'YAML'
+services:
+  gateway:
+    profiles: [manual]
+YAML
+
 container() { timeout 30s "$engine" "$@"; }
+compose() {
+    timeout 210s "$engine" compose -p "$prefix" -f compose.yaml -f compose.backup.yaml -f compose.backup-example.yaml \
+        -f "$work/drill.yaml" "$@"
+}
+service_id() {
+    container ps -aq --filter "label=com.docker.compose.project=$prefix" --filter "label=com.docker.compose.service=$1"
+}
+check_private_service() {
+    [ -n "$1" ] && published_ports=$(container port "$1") && [ -z "$published_ports" ]
+}
 cleanup() {
     status=$?
     trap - EXIT HUP INT TERM
-    for name in "$prefix-restore" "$prefix-source" "$prefix-s3"; do
-        if [ "$status" -ne 0 ]; then
-            container logs --tail 25 "$name" >&2 || :
-        fi
-        container rm -f --ignore "$name" >/dev/null || status=1
-    done
-    container volume rm -f "$prefix-source" "$prefix-restore" >/dev/null || status=1
-    container network rm -f "$prefix" >/dev/null || status=1
+    if [ "$status" -ne 0 ]; then
+        compose logs --tail 25 >&2 || :
+    fi
+    restore_job=$(container ps -aq --filter "name=^${prefix}-restore-job$") || status=1
+    if [ -n "$restore_job" ]; then
+        container rm -f "$restore_job" >/dev/null || status=1
+    fi
+    compose down --volumes >/dev/null || status=1
     if [ -s "$work/image-id" ]; then
-        container image untag "localhost/$prefix" >/dev/null || status=1
+        container image untag "$POSTGRES_BACKUP_IMAGE" >/dev/null || status=1
     fi
     rm -rf "$work"
     exit "$status"
@@ -33,44 +53,22 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
-# Isolate every service from external addresses. Publish no ports.
-container network create --internal "$prefix" >/dev/null
-container volume create "$prefix-source" >/dev/null
-container volume create "$prefix-restore" >/dev/null
-timeout 5m "$engine" pull "$s3_image" >/dev/null
-timeout 15m "$engine" build --iidfile "$work/image-id" -f scripts/backup/Containerfile -t "localhost/$prefix" scripts/backup
+timeout 15m "$engine" build --iidfile "$work/image-id" -f scripts/backup/Containerfile -t "$POSTGRES_BACKUP_IMAGE" scripts/backup
 image=$(cat "$work/image-id")
 image_digest=$(container image inspect "$image" --format '{{.Digest}}')
 timeout 2m go build -o "$work/keyring" ./scripts/backup/testdata/keyring/main.go
 
-# Public test credentials and a TLS certificate for this drill only.
-mkdir "$work/secrets" "$work/tls"
-printf '%s\n' drill-repository-passphrase > "$work/passphrase-emergency"
-cp "$work/passphrase-emergency" "$work/secrets/backup-passphrase"
-printf '%s\n' drill-access-key > "$work/secrets/backup-s3-key"
-printf '%s\n' drill-access-secret > "$work/secrets/backup-s3-key-secret"
-chmod 755 "$work/secrets"
-chmod 444 "$work/secrets/"*
-openssl req -x509 -newkey rsa:2048 -noenc -days 1 -subj "/CN=$prefix-s3" \
-    -addext "subjectAltName=DNS:$prefix-s3" -keyout "$work/tls/key.pem" -out "$work/tls/cert.pem" 2> "$work/openssl.log"
-chmod 444 "$work/tls/cert.pem"
-container run -d --name "$prefix-s3" --network "$prefix" --entrypoint weed \
-    -e AWS_ACCESS_KEY_ID=drill-access-key -e AWS_SECRET_ACCESS_KEY=drill-access-secret \
-    -v "$work/tls:/tls:ro,Z" --tmpfs /data "$s3_image" mini -dir=/data -bucket=drill \
-    -ip=127.0.0.1 -master.telemetry=false -s3.port.https=9443 -s3.cert.file=/tls/cert.pem -s3.key.file=/tls/key.pem >/dev/null
-
-# All PostgreSQL containers use this deployment configuration. The source alone initializes a cluster.
-pg_run() {
-    container run --network "$prefix" \
-        -e PGBACKREST_REPO1_S3_ENDPOINT="$prefix-s3" -e PGBACKREST_REPO1_S3_REGION=us-east-1 \
-        -e PGBACKREST_REPO1_S3_BUCKET=drill -e PGBACKREST_REPO1_STORAGE_PORT=9443 \
-        -e PGBACKREST_REPO1_STORAGE_CA_FILE=/drill-ca.pem \
-        -v "$work/secrets:/run/secrets:ro,z" -v "$work/tls/cert.pem:/drill-ca.pem:ro,z" "$@"
-}
-pg_run -d --name "$prefix-source" -v "$prefix-source:/var/lib/postgresql" \
-    -e POSTGRES_PASSWORD=drill-postgres "$image" postgres -c listen_addresses= \
-    -c archive_mode=on -c archive_timeout=5min \
-    -c 'archive_command=pgbackrest --stanza=gateway archive-push "%p"' >/dev/null
+timeout 30s scripts/backup-example-prepare "$BACKUP_SECRET_DIR"
+secret_checksums=$(sha256sum "$BACKUP_SECRET_DIR/"*)
+timeout 30s scripts/backup-example-prepare "$BACKUP_SECRET_DIR"
+[ "$secret_checksums" = "$(sha256sum "$BACKUP_SECRET_DIR/"*)" ]
+cp "$BACKUP_SECRET_DIR/backup-passphrase" "$work/passphrase-emergency"
+compose up -d postgres backup-s3
+source_id=$(service_id postgres)
+store_id=$(service_id backup-s3)
+check_private_service "$source_id"
+check_private_service "$store_id"
+[ "$(container network inspect "${prefix}_backup" --format '{{.Internal}}')" = true ]
 
 sql() {
     name=$1
@@ -88,8 +86,8 @@ wait_sql() {
         sleep 1
     done
 }
-backup() { timeout 180s "$engine" exec -u postgres "$prefix-source" pgbackrest --stanza=gateway "$@"; }
-wait_sql "$prefix-source"
+backup() { timeout 180s "$engine" exec -u postgres "$source_id" pgbackrest --stanza=gateway "$@"; }
+wait_sql "$source_id"
 # Retry stanza creation while the private bucket starts.
 remaining=20
 until backup --io-timeout=3 --db-timeout=5 --protocol-timeout=10 stanza-create; do
@@ -97,11 +95,21 @@ until backup --io-timeout=3 --db-timeout=5 --protocol-timeout=10 stanza-create; 
     [ "$remaining" -gt 0 ] || exit 1
     sleep 1
 done
+if tls_error=$(backup --io-timeout=3 --db-timeout=5 --protocol-timeout=10 \
+    --repo1-storage-ca-file=/etc/ssl/certs/ca-certificates.crt check 2>&1); then
+    echo 'Expected pgBackRest to reject the untrusted S3 certificate.' >&2
+    exit 1
+fi
+if ! printf '%s\n' "$tls_error" | grep -Fq 'unable to verify certificate'; then
+    printf '%s\n' "$tls_error" >&2
+    exit 1
+fi
+echo 'pgBackRest rejected the untrusted S3 certificate.'
 
 printf 'drill:%s\n' "$(openssl rand -base64 32)" > "$work/keyring-active"
 cp "$work/keyring-active" "$work/keyring-emergency"
 sealed=$("$work/keyring" seal "$work/keyring-active")
-sql "$prefix-source" -v sealed="$sealed" <<'SQL'
+sql "$source_id" -v sealed="$sealed" <<'SQL'
 CREATE SCHEMA replica;
 CREATE SCHEMA control;
 CREATE TABLE replica.records (id integer PRIMARY KEY);
@@ -111,40 +119,47 @@ INSERT INTO replica.records VALUES (1), (2);
 INSERT INTO control.tokens VALUES (:'sealed');
 SQL
 backup --type=full backup
-sql "$prefix-source" -c 'INSERT INTO replica.records VALUES (3)' </dev/null
+sql "$source_id" -c 'INSERT INTO replica.records VALUES (3)' </dev/null
 backup --type=diff backup
-sql "$prefix-source" -c "INSERT INTO control.markers VALUES ('before-target')" </dev/null
-target=$(sql "$prefix-source" -c "SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US') || '+00'" </dev/null)
-sql "$prefix-source" -c "INSERT INTO control.markers VALUES ('after-target')" </dev/null
+sql "$source_id" -c "INSERT INTO control.markers VALUES ('before-target')" </dev/null
+target=$(sql "$source_id" -c "SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US') || '+00'" </dev/null)
+sql "$source_id" -c "INSERT INTO control.markers VALUES ('after-target')" </dev/null
 backup check
-container exec -u postgres "$prefix-source" postgres-backup-health 1
-if health=$(container exec -u postgres "$prefix-source" postgres-backup-health 9223372036854775807 2>&1); then
+container exec -u postgres "$source_id" postgres-backup-health 1
+if health=$(container exec -u postgres "$source_id" postgres-backup-health 9223372036854775807 2>&1); then
     echo 'Expected a WAL free-space alert.' >&2
     exit 1
 fi
 printf '%s\n' "$health" | grep -F 'Alert: PostgreSQL WAL free space is below its reserve.'
 
 # Remove the source and its active keyring. Use only the repository and the emergency copy.
-container rm -f "$prefix-source" >/dev/null
-container volume rm "$prefix-source" >/dev/null
-rm "$work/keyring-active" "$work/secrets/backup-passphrase"
-cp "$work/passphrase-emergency" "$work/secrets/backup-passphrase"
-chmod 444 "$work/secrets/backup-passphrase"
+container rm -f "$source_id" >/dev/null
+container volume rm "${prefix}_postgres-data" >/dev/null
+rm "$work/keyring-active" "$BACKUP_SECRET_DIR/backup-passphrase"
+cp "$work/passphrase-emergency" "$BACKUP_SECRET_DIR/backup-passphrase"
+chmod 444 "$BACKUP_SECRET_DIR/backup-passphrase"
+cat > "$work/restore.yaml" <<'YAML'
+services:
+  postgres:
+    command: [postgres, -c, archive_mode=off]
+YAML
 restore_started=$(date +%s)
 # The shell expands PGDATA and the restore arguments inside the container.
 # shellcheck disable=SC2016
-pg_run --rm --name "$prefix-restore" -v "$prefix-restore:/var/lib/postgresql" --entrypoint sh "$image" \
+compose run -T --rm --no-deps --name "$prefix-restore-job" --entrypoint sh postgres \
     -ec 'mkdir -p "$PGDATA"; chmod 700 "$PGDATA"; chown postgres:postgres "$PGDATA"; exec gosu postgres pgbackrest "$@"' restore \
     --stanza=gateway --type=time --target="$target" --target-action=promote --archive-mode=off \
     '--recovery-option=restore_command=pgbackrest --stanza=gateway archive-get "%f" "%p"' restore
-pg_run -d --name "$prefix-restore" -v "$prefix-restore:/var/lib/postgresql" "$image" \
-    postgres -c listen_addresses= -c archive_mode=off >/dev/null
-wait_sql "$prefix-restore"
-[ "$(sql "$prefix-restore" -c 'SELECT pg_is_in_recovery()' </dev/null)" = f ]
-[ "$(sql "$prefix-restore" -c 'SELECT count(*) FROM replica.records' </dev/null)" = 3 ]
-[ "$(sql "$prefix-restore" -c 'SELECT id FROM control.markers' </dev/null)" = before-target ]
-[ "$(sql "$prefix-restore" -c 'SELECT count(*) FROM control.tokens' </dev/null)" = 1 ]
-sql "$prefix-restore" -c 'SELECT sealed FROM control.tokens' </dev/null | "$work/keyring" open "$work/keyring-emergency"
+compose -f "$work/restore.yaml" up -d --no-deps postgres
+restore_id=$(service_id postgres)
+check_private_service "$restore_id"
+wait_sql "$restore_id"
+[ "$(sql "$restore_id" -c 'SELECT pg_is_in_recovery()' </dev/null)" = f ]
+[ "$(sql "$restore_id" -c 'SHOW archive_mode' </dev/null)" = off ]
+[ "$(sql "$restore_id" -c 'SELECT count(*) FROM replica.records' </dev/null)" = 3 ]
+[ "$(sql "$restore_id" -c 'SELECT id FROM control.markers' </dev/null)" = before-target ]
+[ "$(sql "$restore_id" -c 'SELECT count(*) FROM control.tokens' </dev/null)" = 1 ]
+sql "$restore_id" -c 'SELECT sealed FROM control.tokens' </dev/null | "$work/keyring" open "$work/keyring-emergency"
 now=$(date +%s)
 printf 'PASS: encrypted full and differential backups via TLS, target %s, 3 replica rows, 1 token, only the before-target marker, emergency keyring opened the token. Restore %ss. Total %ss. Image manifest %s.\n' \
     "$target" "$((now - restore_started))" "$((now - started))" "$image_digest"

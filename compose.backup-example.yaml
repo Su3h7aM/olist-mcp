@@ -1,0 +1,44 @@
+# Local trials only. Merge after compose.yaml and compose.backup.yaml.
+services:
+  postgres:
+    environment:
+      PGBACKREST_REPO1_STORAGE_PORT: 9443
+      PGBACKREST_REPO1_STORAGE_CA_FILE: /run/secrets/backup-s3-cert.pem
+    volumes:
+      - &backup-key ${BACKUP_SECRET_DIR:?Set the backup secret directory}/backup-s3-key:/run/secrets/backup-s3-key:ro,z
+      - &backup-key-secret ${BACKUP_SECRET_DIR:?Set the backup secret directory}/backup-s3-key-secret:/run/secrets/backup-s3-key-secret:ro,z
+      - &backup-cert ${BACKUP_SECRET_DIR:?Set the backup secret directory}/backup-s3-cert.pem:/run/secrets/backup-s3-cert.pem:ro,z
+    networks:
+      - private
+      - backup
+
+  backup-s3:
+    image: docker.io/chrislusf/seaweedfs:4.55@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        AWS_ACCESS_KEY_ID=$$(cat /run/secrets/backup-s3-key)
+        AWS_SECRET_ACCESS_KEY=$$(cat /run/secrets/backup-s3-key-secret)
+        : "$${AWS_ACCESS_KEY_ID:?Empty S3 access key}" "$${AWS_SECRET_ACCESS_KEY:?Empty S3 secret key}"
+        export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
+        exec weed mini -dir=/data -ip=127.0.0.1 -master.telemetry=false -s3.port.https=9443 -s3.cert.file=/run/secrets/backup-s3-cert.pem -s3.key.file=/run/secrets/backup-s3-key.pem
+    environment:
+      S3_BUCKET: ${PGBACKREST_REPO1_S3_BUCKET:?Set the backup bucket}
+    volumes:
+      - backup-s3-data:/data
+      - *backup-key
+      - *backup-key-secret
+      - *backup-cert
+      - ${BACKUP_SECRET_DIR:?Set the backup secret directory}/backup-s3-key.pem:/run/secrets/backup-s3-key.pem:ro,Z
+    networks:
+      - backup
+
+# A separate network: an internal flag on the shared network would also cut the
+# Gateway's access to Olist and its published ports.
+networks:
+  backup:
+    internal: true
+
+volumes:
+  backup-s3-data:

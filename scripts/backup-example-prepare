@@ -1,0 +1,61 @@
+#!/bin/sh
+#MISE description="Prepare secret files for the local S3 backup example"
+set -eu
+umask 077
+
+directory=${1:?Supply an absolute directory for the example secrets}
+case $directory in
+    /*) ;;
+    *) echo 'Use an absolute directory for the example secrets.' >&2; exit 2 ;;
+esac
+mkdir -p "$directory"
+if [ "$(stat -Lc %a "$directory")" != 700 ]; then
+    echo 'Set the example secret directory permissions to 700.' >&2
+    exit 1
+fi
+staging=$(mktemp -d "$directory/.prepare-XXXXXXXX")
+trap 'rm -rf "$staging"' EXIT
+trap 'exit 1' HUP INT TERM
+
+prepare_file() {
+    file=$1
+    mode=$2
+    shift 2
+    if [ -e "$directory/$file" ] || [ -L "$directory/$file" ]; then
+        [ -f "$directory/$file" ] && [ -s "$directory/$file" ] && return 0
+        printf 'Expected a nonempty file at %s.\n' "$directory/$file" >&2
+        return 1
+    fi
+    "$@" > "$staging/$file"
+    chmod "$mode" "$staging/$file"
+    ln -T "$staging/$file" "$directory/$file"
+}
+
+database_url() {
+    printf 'postgres://postgres:%s@postgres:5432/gateway?sslmode=disable\n' "$(cat "$directory/postgres-password")"
+}
+gateway_key() {
+    printf 'example:%s\n' "$(openssl rand -base64 32)"
+}
+
+prepare_file postgres-password 600 openssl rand -hex 32
+prepare_file database-url 444 database_url
+prepare_file encryption-keys 444 gateway_key
+prepare_file backup-passphrase 444 openssl rand -hex 32
+prepare_file backup-s3-key 444 openssl rand -hex 12
+prepare_file backup-s3-key-secret 444 openssl rand -hex 32
+if [ ! -e "$directory/backup-s3-key.pem" ] && [ -e "$directory/backup-s3-cert.pem" ]; then
+    echo 'The example certificate exists but its private key is missing.' >&2
+    exit 1
+fi
+prepare_file backup-s3-key.pem 600 openssl genpkey -quiet -algorithm RSA -pkeyopt rsa_keygen_bits:2048
+prepare_file backup-s3-cert.pem 444 openssl req -new -x509 -key "$directory/backup-s3-key.pem" -days 30 \
+    -subj /CN=backup-s3 -addext subjectAltName=DNS:backup-s3
+openssl verify -verify_hostname backup-s3 -CAfile "$directory/backup-s3-cert.pem" \
+    "$directory/backup-s3-cert.pem" >/dev/null
+openssl x509 -in "$directory/backup-s3-cert.pem" -pubkey -noout > "$staging/cert.pub"
+openssl pkey -in "$directory/backup-s3-key.pem" -pubout > "$staging/key.pub"
+if ! cmp -s "$staging/cert.pub" "$staging/key.pub"; then
+    echo 'The example certificate and private key do not match.' >&2
+    exit 1
+fi

@@ -31,6 +31,7 @@ Notes for the coordinator (the main agent).
 ## Health checks (when an agent has been quiet for a while)
 - Check each agent's status. An agent that is idle but has not reported may have lost its final message: read its last answer.
 - List processes that run for more than ~15 minutes (test runners, servers, build tools). Probably a hang: kill it and tell the agent.
+- Before you remove a container that looks left over, check that no running unit uses it (`systemctl --user status olist-dashboard-demo`): the dashboard demo starts an unnamed PostgreSQL container.
 - Look at the agent's commits since `dev` and its uncommitted changes. An agent with no commits for a long time needs a nudge ("commit often").
 
 ## Parallelism

@@ -426,14 +426,14 @@ A retry after an uncertain result is safe because its worst outcome (`invalid_gr
 **Decision.**
 
 - Tool: pgBackRest, latest stable release (2.60.1 when checked), source pinned by SHA-256 and the image by digest, added to the PostgreSQL image. A host timer runs the backups inside the existing `postgres` service; no third service.
-- Repository: one encrypted (repository cipher) off-host repository on an S3-compatible object store, reached over TLS. The developer chose an S3-compatible provider other than AWS; the provider, region and account are named before the pilot. Until then, scripts and the restore drill use a local S3-compatible server (for example MinIO) in tests only.
+- Repository: one encrypted (repository cipher) off-host repository on an S3-compatible object store, reached over TLS. The operator of each deployment chooses the provider, region and account; the project names none (developer, 2026-11-28). The repository ships a local SeaweedFS service as the example store for tests and the restore drill (MinIO is no longer maintained; SeaweedFS is Apache 2.0 and widely used as its replacement).
 - Retention: point-in-time recovery for 90 days. Weekly full and daily differential backups. pgBackRest expiry keeps complete chains, so the oldest data can live about one week longer than 90 days.
 - RPO 15 minutes: `archive_timeout` 5 minutes, alert before 15 minutes of unarchived WAL. RTO 4 hours from incident to a validated Gateway, including key access and provisioning.
 - Key custody: the repository passphrase is on the host as a mounted secret (a host compromise can expose it; accepted). The passphrase and the Gateway keyring (`GATEWAY_ENCRYPTION_KEYS`) are distinct secrets with distinct access, each with an off-host emergency copy held by the developer and one named alternate. The keyring is never stored only with the backup. Old keys stay until no recoverable point needs them.
 - Monitoring: backup age, WAL archive lag and free space for pending WAL.
 - Restore drill: before the real pilot, then quarterly and after material changes.
 
-**Consequences.** Issue 0030 implements this. The LGPD deletion deadline is not set; 90 days plus one chain is the current retention. The storage provider is a pilot blocker in `docs/status.md`.
+**Consequences.** Issue 0030 implements this. The LGPD deletion deadline is not set; 90 days plus one chain is the current retention. The storage provider is configuration of each deployment, not a project blocker.
 
 ### D0055: Mirror writes require an Idempotency-Key header
 

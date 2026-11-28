@@ -152,7 +152,7 @@ All in one module, `github.com/Su3h7aM/olist-mcp`, one binary (`cmd/gateway`).
 
 - Interfaces: api listener (mirror, MCP, `/healthz`, `/readyz`, `/metrics` with its own bearer) and web listener (dashboard, OAuth callback), both on loopback behind Cloudflare Tunnel (D0042).
 - CLI: `serve` (applies migrations), `user create`, `user reset-password`.
-- Backup: pgBackRest inside the `postgres` service, encrypted, off-host on an S3-compatible store, 90-day point-in-time recovery, RPO 15 minutes, RTO 4 hours; the Gateway keyring is recovered separately; restore drills before the real pilot, then quarterly (D0054).
+- Backup: pgBackRest inside the `postgres` service, encrypted, off-host on an S3-compatible store that the operator chooses (local SeaweedFS example for tests), 90-day point-in-time recovery, RPO 15 minutes, RTO 4 hours; the Gateway keyring is recovered separately; restore drills before the real pilot, then quarterly (D0054).
 - Deployment: Compose with `gateway` and `postgres` on a private bridge network. Only the two Gateway listeners are published, on host loopback (`127.0.0.1:8080` api, `127.0.0.1:8787` web); PostgreSQL has no host port. Secrets are files under `/run/secrets`. Non-root image, pinned by digest (`Containerfile`, `compose.yaml`, `docs/runbooks/gateway-compose.md`).
 - Dependencies at the latest stable release, exact pins (D0048).
 - The gate scans the change for secrets with Gitleaks, offline (D0056).

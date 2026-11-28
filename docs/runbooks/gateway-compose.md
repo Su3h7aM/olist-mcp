@@ -30,6 +30,8 @@ The Gateway applies database migrations at startup. `/healthz` checks that the G
 
 ## Test a local stack with fictional data
 
+To test PostgreSQL backup and recovery with a local S3 store, follow the [backup example](postgres-backup.md#try-the-local-s3-example).
+
 Use a host with Podman and a Compose provider or Docker Compose, plus `curl` and `openssl`. Run `timeout 18m mise run gateway-smoke`. The script creates a separate Compose project and temporary secret files under `.agents/scratch/0041/`. It uses the base Compose file and publishes `19441` and `19442` on loopback. Use `SMOKE_API_PORT` and `SMOKE_WEB_PORT` if these ports are in use.
 
 The script checks that the Gateway runs as UID `10001`, the healthcheck passes, `/healthz` and `/readyz` return success, the dashboard login is reachable and PostgreSQL publishes no port. It checks the service exit codes after `compose stop` and removes the test containers, network, volume and temporary secret files. It needs no tunnel or Olist account.

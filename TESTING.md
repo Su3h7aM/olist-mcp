@@ -15,7 +15,8 @@ Each task is a POSIX script in `scripts/` with `#MISE` annotations. Run it direc
 | unit tests (`-race`) | `mise run test` |
 | behavior / integration tests (needs `GATEWAY_TEST_DSN`) | `mise run integration` |
 | build | `mise run build` |
-| validate base and backup Compose files | `mise run compose-check` |
+| validate base, backup, and example Compose files | `mise run compose-check` |
+| test the local S3 example backup and restore with Podman | `timeout 18m mise run postgres-restore-drill` |
 | scan the working tree for secrets | `mise run secret-scan` |
 | gate | `mise run gate` |
 | board of issues | `mise run board` |
@@ -49,11 +50,11 @@ The gate is the one command that decides if a change may enter `dev`. It runs at
 4. `go vet ./...` and `go vet -tags integration ./...`.
 5. `go test -race -timeout 300s ./...`.
 6. `go build` of every command under `cmd/`.
-7. `scripts/compose-check` runs `compose config --quiet` on the base file and on the base file with the backup fragment. It uses placeholder settings and does not start containers or read secret files. The script uses `podman compose` by default. Set `CONTAINER_ENGINE=docker` for Docker Compose.
+7. `scripts/compose-check` runs `compose config --quiet` on the base file, on the base file with the backup fragment, and on the three files with the local S3 example. It uses placeholder settings and does not start containers or read secret files. The script uses `podman compose` by default. Set `CONTAINER_ENGINE=docker` for Docker Compose.
 
 8. `scripts/secret-scan` uses the pinned Gitleaks release to scan the current files in an isolated directory with full redaction. It includes new files that the version control system does not ignore. The scan needs no network after tool installation. A finding or scanner error fails the gate. Replace false-positive fixtures if possible. Each reviewed exception must match the exact path, rule and fixture pattern and must explain why the fixture needs it.
 
-The GitHub Actions workflow runs the gate and the integration tests with a disposable PostgreSQL service. For a local stack test, follow the [Gateway runbook](docs/runbooks/gateway-compose.md).
+The GitHub Actions workflow runs the gate and the integration tests with a disposable PostgreSQL service. For a local Gateway stack test, follow the [Gateway runbook](docs/runbooks/gateway-compose.md). The [backup and restore drill](docs/runbooks/postgres-backup.md#run-the-drill) starts the local S3 example and tests point-in-time recovery outside the gate.
 
 ## Iterating
 

@@ -1,5 +1,5 @@
 #!/bin/sh
-#MISE description="Validate the base and backup Compose files"
+#MISE description="Validate the base, backup, and example Compose files"
 set -eu
 cd -- "$(dirname -- "$0")/.."
 
@@ -15,3 +15,4 @@ export PGBACKREST_REPO1_S3_REGION=validation PGBACKREST_REPO1_S3_BUCKET=validati
 compose() { timeout 30s "${CONTAINER_ENGINE:-podman}" compose "$@"; }
 compose -f compose.yaml config --quiet
 compose -f compose.yaml -f compose.backup.yaml config --quiet
+compose -f compose.yaml -f compose.backup.yaml -f compose.backup-example.yaml config --quiet

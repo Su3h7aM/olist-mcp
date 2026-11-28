@@ -20,6 +20,44 @@ The Gateway backs up the entire PostgreSQL cluster, including the replica and co
 
 7. Install the service and three timer units under `scripts/backup/` for the systemd manager that owns the Compose project. Use the same user and project directory that started the containers. For rootless Podman, use the user manager with linger enabled so timers run across logouts and reboots. Set `WorkingDirectory` and `ExecStart` in the service for the deployment path if it differs from `/opt/olist-mcp`. Put the Compose environment from step 4 and `BACKUP_WAL_RESERVE_KIB` in `/etc/olist-mcp/backup.env`, or change `EnvironmentFile` to the deployment file. This file contains paths and non-secret configuration. Set `GATEWAY_COMPOSE_FILE` if the base file has a different name. Enable the timers with `systemctl --user enable --now gateway-backup-full.timer gateway-backup-diff.timer gateway-backup-health.timer` for a user deployment. Verify timer activation and the first health result in the journal.
 
+## Try the local S3 example
+
+Use SeaweedFS only for local trials with fictional data. The fragment sets the Compose network to internal and publishes no PostgreSQL or S3 ports. Use a separate project name, a new secret directory, and a host with Podman, a Compose provider and OpenSSL.
+
+Run from the repository root. The setup command creates the trial secret files and the certificate for `backup-s3`. Use a directory with mode `700`. You can run the command again with the same directory. It keeps existing files. To use a fresh certificate after expiry, start a new trial with a new directory.
+
+```sh
+export BACKUP_SECRET_DIR="$(mktemp -d)"
+export GATEWAY_SECRET_DIR="$BACKUP_SECRET_DIR"
+export GATEWAY_PUBLIC_URL=http://127.0.0.1:8787
+export POSTGRES_BACKUP_IMAGE=localhost/olist-postgres-backup
+export PGBACKREST_REPO1_S3_ENDPOINT=backup-s3
+export PGBACKREST_REPO1_S3_REGION=us-east-1
+export PGBACKREST_REPO1_S3_BUCKET=backup-trial
+
+timeout 30s scripts/backup-example-prepare "$BACKUP_SECRET_DIR"
+timeout 15m podman build -f scripts/backup/Containerfile -t "$POSTGRES_BACKUP_IMAGE" scripts/backup
+trial() {
+    timeout 6m podman compose -p olist-backup-trial \
+        -f compose.yaml -f compose.backup.yaml -f compose.backup-example.yaml "$@"
+}
+trial up -d postgres backup-s3
+trial ps
+```
+
+SeaweedFS creates the example bucket at startup. When PostgreSQL is healthy and `trial logs backup-s3` shows the store is ready, create the stanza and run a backup. pgBackRest trusts the trial certificate and verifies the server name.
+
+```sh
+trial exec -T -u postgres postgres pgbackrest --stanza=gateway stanza-create
+trial exec -T -u postgres postgres pgbackrest --stanza=gateway check
+trial exec -T -u postgres postgres pgbackrest --stanza=gateway --type=full backup
+trial exec -T -u postgres postgres pgbackrest --stanza=gateway info
+```
+
+Use `trial down` to stop the trial and keep its data, or `trial down --volumes` to delete the trial database and backups. After the trial, remove its temporary secret directory if you no longer need it.
+
+For a deployment, use the base and backup Compose files and follow the repository setup steps. Set the endpoint, region and bucket for your provider. Put its access keys and the deployment passphrase in the deployment secret directory. Use the system trust store for a publicly trusted endpoint. For a private CA, mount its CA file read-only in `postgres` and set `PGBACKREST_REPO1_STORAGE_CA_FILE` to the path inside the container. Keep certificate verification on.
+
 ## Schedule and alerts
 
 | Signal | Schedule or alert |
@@ -67,7 +105,7 @@ Start a clock at incident declaration. Record the completion time of each checkp
 
 ## Run the drill
 
-Run `scripts/postgres-restore-drill` or `mise run postgres-restore-drill` before the pilot, quarterly and after a material backup or deployment change. Use a host with Podman, Go, OpenSSL and access to the public image and source registries. The script creates an internal container network, a local SeaweedFS S3 endpoint with a temporary TLS certificate, and fictional Postgres data. It publishes no ports. It builds the PostgreSQL image, takes an encrypted full and differential backup, writes markers on both sides of a UTC target, removes the source volume, and restores into a separate volume using the emergency passphrase copy. It checks row counts, excludes the later marker and uses the emergency Gateway keyring copy to open the restored sealed value. It removes the drill containers, network, volumes and secret files when it exits.
+Run `timeout 18m mise run postgres-restore-drill` before the pilot, quarterly and after a material backup or deployment change. Use a host with Podman, a Compose provider, Go, OpenSSL and access to the public image and source registries. The drill is also the end-to-end test for the local example. It starts PostgreSQL and SeaweedFS from the same Compose files. It verifies that the network is internal, the services publish no ports and pgBackRest rejects an untrusted certificate. It takes an encrypted full and differential backup with fictional data, writes markers on both sides of a UTC target, removes the source volume, and restores into a new volume using the emergency passphrase copy. It checks row counts, excludes the later marker and uses the emergency Gateway keyring copy to open the restored sealed value. It removes the drill containers, network, volumes and secret files when it exits.
 
 Record the drill result, image digests, time to retrieve emergency copies, provisioning time, base download time, replay time and validation time. The local drill measures only a small fictional load. Before the pilot, verify the chosen provider and measure restore throughput on representative data with the replacement host and storage path. Review the result against the four-hour objective.
 
@@ -75,4 +113,4 @@ Record the drill result, image digests, time to retrieve emergency copies, provi
 
 - [pgBackRest user guide](https://pgbackrest.org/user-guide.html), [configuration and retention](https://pgbackrest.org/configuration.html), and [2.60.1 source release](https://github.com/pgbackrest/pgbackrest/releases/tag/release%2F2.60.1).
 - [PostgreSQL 18 continuous archiving and point-in-time recovery](https://www.postgresql.org/docs/18/continuous-archiving.html).
-- [SeaweedFS 4.55 drill image source](https://github.com/seaweedfs/seaweedfs/releases/tag/4.55).
+- [SeaweedFS 4.55 release](https://github.com/seaweedfs/seaweedfs/releases/tag/4.55) and [quick start](https://github.com/seaweedfs/seaweedfs/blob/4.55/README.md).
