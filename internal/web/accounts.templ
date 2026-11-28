@@ -237,7 +237,7 @@ templ renameForm(path, csrf, name string, form formState) {
 // first thing that the operator sees, and there is nothing to cancel to.
 templ addAccountPage(base, csrf string, first bool, form formState) {
 	@layout(page{base: base, title: "Add account", csrf: csrf, section: sectionAccounts, interactive: true}) {
-		<section aria-labelledby="add-account-title" class="rounded-xl border bg-card shadow-sm">
+		<section aria-labelledby="add-account-title" class={ components.FormPage, "rounded-xl border bg-card shadow-sm" }>
 			<div class={ components.Section }>
 				if first {
 					<h1 id="add-account-title" class="text-xl font-semibold tracking-tight">Connect your first Olist company</h1>

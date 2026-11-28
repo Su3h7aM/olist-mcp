@@ -14,7 +14,7 @@ templ usageView(base, csrf string, chosen period, usage admin.Usage) {
 		<section aria-labelledby="usage-title" class="rounded-xl border bg-card shadow-sm">
 			<div class={ components.Section }>
 				<h1 id="usage-title" class="text-xl font-semibold tracking-tight">Usage</h1>
-				<nav aria-label="Period" class="mt-4 grid grid-cols-3 gap-1 rounded-md border p-1">
+				<nav aria-label="Period" class="mt-4 grid grid-cols-3 gap-1 rounded-md border p-1 lg:max-w-xl">
 					for _, choice := range periods[1:] {
 						<a
 							href={ templ.SafeURL(base + "/usage?period=" + choice.key) }
@@ -29,9 +29,11 @@ templ usageView(base, csrf string, chosen period, usage admin.Usage) {
 			if len(usage.Credentials) == 0 {
 				<p class={ components.Section, components.Separated, "text-sm text-muted-foreground" }>No requests in this period.</p>
 			} else {
-				for _, section := range usageSections(usage) {
-					@usageTable(base, chosen, section)
-				}
+				<div class="grid items-start xl:grid-cols-2">
+					for _, section := range usageSections(usage) {
+						@usageTable(base, chosen, section)
+					}
+				</div>
 				<p class={ components.Section, components.Separated, components.Hint }>Errors are answers with status 400 or higher, 429 included. A request over several accounts counts for each of them.</p>
 			}
 		</section>
@@ -95,7 +97,7 @@ templ auditView(base, csrf string, entries []storage.AuditEntry, paged, older bo
 			} else {
 				<ol class="divide-y border-t">
 					for _, entry := range entries {
-						<li class="grid gap-1 px-4 py-3 sm:px-6">
+						<li class="grid gap-1 px-4 py-3 sm:px-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,1fr)_8rem_minmax(0,1fr)] lg:items-center lg:gap-x-6">
 							<p class="min-w-0 text-sm break-words">
 								<span class="font-medium">{ actionLabel(entry.Action) }</span>
 								if path := targetPath(entry); path != "" {
@@ -108,7 +110,7 @@ templ auditView(base, csrf string, entries []storage.AuditEntry, paged, older bo
 									<span class="ml-1 text-muted-foreground">(removed, ID <code class="font-mono break-all">{ entry.Target }</code>)</span>
 								}
 							</p>
-							<p class="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+							<p class="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground lg:contents">
 								<span class="break-all">By { actorName(entry) }</span>
 								@pastTime(entry.OccurredAt, now)
 								if entry.ClientIP != "" {

@@ -46,7 +46,7 @@ templ syncAccount(base, csrf string, account admin.AccountSync, shared map[strin
 		path := base + "/accounts/" + summary.Slug
 		title, text := syncStop(account)
 	}}
-	<section aria-labelledby={ "sync-account-" + summary.Slug } class={ components.Section, components.Separated }>
+	<section aria-labelledby={ "sync-account-" + summary.Slug } class={ components.Section, components.Separated, "lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] lg:items-start lg:gap-x-6" }>
 		<div class="-mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1">
 			<h2 id={ "sync-account-" + summary.Slug } class="min-w-0 text-base font-semibold">
 				@detailLink(path, "flex min-h-11 items-center rounded-sm text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring") {
@@ -60,29 +60,31 @@ templ syncAccount(base, csrf string, account admin.AccountSync, shared map[strin
 				@statusBadge(summary.Status)
 			}
 		</div>
-		for _, resource := range account.Resources {
-			@syncResource(resource, summary.Status, now)
-		}
-		if title != "" {
-			<div class={ "mt-4", components.ActionRow }>
-				<p class="min-w-0 text-sm"><span class="font-medium">{ title }.</span> <span class="text-muted-foreground">{ text }</span></p>
-				switch {
-					case needsNewCredentials(summary):
-						@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(path), Class: components.Action}) { Open account }
-					case summary.Status == accounts.StatusDisabled:
-						@enableButton(path, csrf, "outline")
-					case summary.Status == accounts.StatusPendingAuthorization:
-						@authorizeButton(path, csrf, "default") { Authorize in Olist }
-					case summary.Status == accounts.StatusReauthorizationRequired:
-						@authorizeButton(path, csrf, "default") { Reauthorize in Olist }
-				}
-			</div>
-		}
+		<div class="min-w-0">
+			for _, resource := range account.Resources {
+				@syncResource(resource, summary.Status, now)
+			}
+			if title != "" {
+				<div class={ "mt-4", components.ActionRow }>
+					<p class="min-w-0 text-sm"><span class="font-medium">{ title }.</span> <span class="text-muted-foreground">{ text }</span></p>
+					switch {
+						case needsNewCredentials(summary):
+							@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(path), Class: components.Action, Attributes: openDetail(path)}) { Open account }
+						case summary.Status == accounts.StatusDisabled:
+							@enableButton(path, csrf, "outline")
+						case summary.Status == accounts.StatusPendingAuthorization:
+							@authorizeButton(path, csrf, "default") { Authorize in Olist }
+						case summary.Status == accounts.StatusReauthorizationRequired:
+							@authorizeButton(path, csrf, "default") { Reauthorize in Olist }
+					}
+				</div>
+			}
+		</div>
 	</section>
 }
 
 templ syncResource(resource admin.ResourceSync, status accounts.Status, now time.Time) {
-	<div class="mt-2">
+	<div class="mt-2 lg:mt-0 lg:not-first:mt-4">
 		<div class="flex items-center gap-3">
 			<h3 class="text-sm font-medium">{ resourceLabel(resource.Resource) }</h3>
 			@components.Badge(syncStateTone(resource.State)) {

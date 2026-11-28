@@ -28,10 +28,11 @@ The dashboard should stay usable on old browsers (for example an old iPad), with
 ## Layout and spacing
 
 - One spacing scale, defined in `internal/web/components/layout.go` (`Gutter`, `Column`, `Section`, `Field`, `Action`, `ActionRow`, `Hint`, `Problem`). Use these constants; do not add one-off padding, gaps or widths. Add a constant when a role is new.
-- One grid: header and content share `Column` and `Gutter`. Brand left edge = content left edge; last header control right edge = content right edge.
-- A bar above a card spans exactly the card width: the main control grows (`flex-1`), the button ends flush with the card.
+- One grid: header and content share `Column` and `Gutter`. Brand left edge = content left edge; last header control right edge = right edge of a list.
+- Width per page type: a list (every main tab) takes the whole `Column`, 1440 px at most, never the full width of an ultrawide screen. A page that is one form takes `FormPage` (768 px), a long form with choices side by side `WideFormPage` (1024 px), both from the left edge of the column. A dialog and the sign-in card are narrow. The column is the same on every tab, so nothing moves when the operator switches.
+- A wider screen changes the arrangement, not the size of things: stacked rows become columns (`lg:` or `xl:`, when every column fits), filters share one row, two tables sit side by side. Keep running text short (a hint or a sentence, not a line across the screen).
 - Stacked action buttons use `Action`: same width, one shared right edge, a clean column.
-- Breakpoints change arrangement only (stack vs. row, columns). Sizes stay fixed across breakpoints: control height, header height, page padding, card position. A value like `py-6 sm:py-8` or `h-11 sm:h-10` makes things jump when the window crosses 640 px; do not write it.
+- Breakpoints change arrangement only (stack vs. row, columns). Sizes stay fixed across breakpoints: control height, header height, page padding. A value like `py-6 sm:py-8` or `h-11 sm:h-10` makes things jump when the window crosses 640 px; do not write it. The maximum widths above are the exception by page type, never by breakpoint.
 - Use horizontal space. Two short blocks that fit on one line sit side by side, also at 390 px (for example two token dates, a field and its button). Stack only when the content does not fit.
 - One card per screen section, divided by `Separated` rules. No nested cards, no grid of identical cards as the page structure.
 - No horizontal scroll at 390 px. Long names wrap; nothing truncates text the operator needs.

@@ -60,7 +60,7 @@ templ logFilters(path string, view logView) {
 		query := view.query
 		names := sharedNames(view.credentials, credentialName)
 	}}
-	<form method="get" action={ templ.SafeURL(path) } novalidate aria-label="Filters" class={ components.Section, components.Separated, "grid grid-cols-2 gap-x-3 gap-y-4 sm:gap-x-6" } data-signals={ "{period: " + jsString(query.period) + "}" }>
+	<form method="get" action={ templ.SafeURL(path) } novalidate aria-label="Filters" class={ components.Section, components.Separated, "grid grid-cols-2 gap-x-3 gap-y-4 sm:gap-x-6 lg:grid-cols-6 lg:gap-x-4" } data-signals={ "{period: " + jsString(query.period) + "}" }>
 		if query.live {
 			<input type="hidden" name="live" value="1"/>
 		}
@@ -119,11 +119,11 @@ templ logFilters(path string, view logView) {
 				@components.Option(periodCustom, query.period, "Custom")
 			}
 		</div>
-		<div class={ "col-span-2 grid gap-4 sm:grid-cols-2 sm:gap-6", templ.KV("hidden", query.period != periodCustom) } data-class:hidden={ "$period !== " + jsString(periodCustom) }>
+		<div class={ "col-span-full grid gap-4 sm:grid-cols-2 sm:gap-6", templ.KV("hidden", query.period != periodCustom) } data-class:hidden={ "$period !== " + jsString(periodCustom) }>
 			@customTimeField("from", "From (UTC)", query.from, view)
 			@customTimeField("to", "To (UTC)", query.to, view)
 		</div>
-		<div class="col-span-2 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+		<div class="col-span-full flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
 			if query.filtered() {
 				@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(path), Variant: "outline", Class: components.Action}) { Clear filters }
 			}
@@ -185,19 +185,19 @@ templ logResults(base string, query logQuery, entries []storage.AccessLogEntry, 
 templ logRow(base string, query logQuery, entry storage.AccessLogEntry, now time.Time) {
 	{{ id := strconv.FormatInt(entry.ID, 10) }}
 	<li id={ "log-row-" + id }>
-		@rowLink(query.here(base+"/log/"+id), "grid gap-1.5 lg:grid-cols-[3.5rem_minmax(0,3fr)_minmax(0,2fr)_minmax(0,2fr)_4.5rem_minmax(0,2fr)_8rem] lg:items-center lg:gap-x-4") {
-			<span class="flex items-start gap-3 lg:contents">
+		@rowLink(query.here(base+"/log/"+id), "grid gap-1.5 xl:grid-cols-[3.5rem_minmax(0,3fr)_minmax(0,2fr)_minmax(0,2fr)_4.5rem_minmax(0,2fr)_7rem] xl:items-center xl:gap-x-4") {
+			<span class="flex items-start gap-3 xl:contents">
 				<span class="justify-self-start">
 					@httpStatus(entry.Status)
 				</span>
 				<span class="min-w-0 flex-1 text-sm font-medium break-words">{ operationTitle(entry) }</span>
-				<time class="shrink-0 text-xs text-muted-foreground tabular-nums lg:order-last lg:text-right" datetime={ entry.OccurredAt.UTC().Format(time.RFC3339) } title={ exactTime(entry.OccurredAt) }>{ logTime(entry.OccurredAt, now) }</time>
+				<time class="shrink-0 text-xs text-muted-foreground tabular-nums xl:order-last xl:text-right" datetime={ entry.OccurredAt.UTC().Format(time.RFC3339) } title={ exactTime(entry.OccurredAt) }>{ logTime(entry.OccurredAt, now) }</time>
 			</span>
-			<span class="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground lg:contents">
+			<span class="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground xl:contents">
 				<span class="min-w-0 break-words">{ credentialLabel(entry) }</span>
-				<span class="min-w-0 font-mono break-all empty:hidden lg:empty:block">{ accountList(entry.AccountSlug) }</span>
+				<span class="min-w-0 font-mono break-all empty:hidden xl:empty:block">{ accountList(entry.AccountSlug) }</span>
 				<span class="tabular-nums">{ duration(entry.DurationMs) }</span>
-				<code class="min-w-0 font-mono break-all empty:hidden lg:empty:block">{ entry.ErrorCode }</code>
+				<code class="min-w-0 font-mono break-all empty:hidden xl:empty:block">{ entry.ErrorCode }</code>
 			</span>
 		}
 	</li>

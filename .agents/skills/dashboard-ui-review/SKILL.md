@@ -23,10 +23,10 @@ GATEWAY_DEMO_PORT=8811 scripts/dashboard-demo   # prints URL, test user and pass
 
 Use headless Chromium (`/usr/bin/chromium`) with Playwright. Save screenshots and a `report.json` with the numbers in `.agents/scratch/<issue>/`.
 
-1. **Widths:** 390, 639, 640, 1024, 1440 px. Compare 639 and 640: no element may move or resize across the `sm` breakpoint unless the arrangement is meant to change (rule: sizes are fixed, breakpoints change arrangement).
+1. **Widths:** 390, 639, 640, 1024, 1440, 1920, 2560 px, on every list, every form page and a dialog. No horizontal scroll, columns readable at each width, the maximum width of each page type. Compare 639 and 640: no element may move or resize across the `sm` breakpoint unless the arrangement is meant to change (rule: sizes are fixed, breakpoints change arrangement).
 2. **Themes:** Light, Dark and System (emulate `prefers-color-scheme` both ways and switch it live). Reload: the choice persists. System also works with JavaScript off.
 3. **No flash:** in each theme, with the system set both ways, on a first load, a reload and a switch of main tab: (a) block `dashboard.css` and sample the page color, which must already match the theme (this is what the browser can show while it waits); (b) with added network latency, record paint frames (CDP `Page.startScreencast`) and the requests: no frame in the other theme, every asset from the cache, the theme control painted once in its final state; (c) compare header and content positions between tabs, with a short and a long page: no jump. Headless Chromium keeps the old frame during a navigation, so (b) alone does not prove (a).
-4. **Edges** (`getBoundingClientRect`): header brand left = card left; last header control right = card right; top bar right = card right; stacked action buttons share width and right edge; control heights are 44 px; card position is the same at every width.
+4. **Edges** (`getBoundingClientRect`): header brand left = card left; last header control right = right edge of a list; stacked action buttons share width and right edge; control heights are 44 px; header and card edges are the same on every tab.
 5. **States:** every status, empty, error, failed attempt, disabled, long name (40+ characters), duplicate names, signed out, 404 signed in and out.
 6. **Flows:** add, edit, rename (unchanged name keeps the button disabled), disable/enable, delete, authorize accept/deny, sign in (wrong, empty), sign out.
 7. **Row detail:** for every list, open a row by click, Enter and Ctrl+click; the list, its filters and a running live view stay; the address changes and returns on close; a reload of the detail address shows the dialog over the list; Escape, Close and a backdrop click close it. Repeat the load with JavaScript off.
@@ -40,7 +40,7 @@ Minimal measuring snippet:
 ```js
 import { chromium } from 'playwright';
 const b = await chromium.launch({ executablePath: '/usr/bin/chromium' });
-for (const w of [390, 639, 640, 1024, 1440]) {
+for (const w of [390, 639, 640, 1024, 1440, 1920, 2560]) {
   const p = await b.newPage({ viewport: { width: w, height: 900 }, colorScheme: 'dark' });
   await p.goto(url);
   console.log(w, await p.evaluate(() => [...document.querySelectorAll('header, main [class*=rounded-xl], button, input')]

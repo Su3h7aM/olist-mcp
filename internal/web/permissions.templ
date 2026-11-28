@@ -11,7 +11,7 @@ import (
 templ permissionsView(base, csrf string, form permissionForm) {
 	{{ path := base + "/credentials/" + form.credential.ID }}
 	@layout(page{base: base, title: "Access of " + form.credential.Name, csrf: csrf, section: sectionCredentials, interactive: true}) {
-		<section aria-labelledby="permissions-title" class="rounded-xl border bg-card shadow-sm">
+		<section aria-labelledby="permissions-title" class={ components.WideFormPage, "rounded-xl border bg-card shadow-sm" }>
 			<div class={ components.Section }>
 				<h1 id="permissions-title" class="text-xl font-semibold tracking-tight break-words">
 					if form.edit != nil {
@@ -59,7 +59,7 @@ templ permissionsFields(path, csrf string, form permissionForm) {
 			}
 			<fieldset class={ components.Section, components.Separated } aria-describedby="accounts-note">
 				<legend class="float-left mb-1 w-full text-sm font-semibold">Accounts</legend>
-				<div class="clear-left grid sm:grid-cols-2 sm:gap-x-6">
+				<div class="clear-left grid sm:grid-cols-2 sm:gap-x-6 lg:grid-cols-3">
 					for _, account := range form.accounts {
 						<label class="flex min-h-11 min-w-0 items-center gap-3 py-1.5 text-sm">
 							@components.Checkbox("account", account.slug, account.checked, false)
