@@ -19,7 +19,7 @@ const pagePolicy = "default-src 'self'; object-src 'none'; base-uri 'none'; fram
 
 // accountForms holds the state of the forms on the account page.
 type accountForms struct {
-	rename, credentials formState
+	rename, credentials, budget formState
 }
 
 // home lists the accounts. With no account, it opens the form to add one.
@@ -53,12 +53,17 @@ func (d dashboard) showAccount(w http.ResponseWriter, r *http.Request, current s
 		d.notFound(w, r)
 		return
 	}
-	forms.rename.id, forms.credentials.id = formRename, formCredentials
+	forms.rename.id, forms.credentials.id, forms.budget.id = formRename, formCredentials, formBudget
 	if forms.rename.values == nil {
 		forms.rename.values = map[string]string{"name": account.Name}
 	}
 	if forms.credentials.values == nil {
 		forms.credentials.values = map[string]string{"client_id": account.ClientID}
+	}
+	if forms.budget.values == nil {
+		forms.budget.values = map[string]string{
+			admin.BudgetReadField: strconv.Itoa(account.BudgetShare.ReadPercent), admin.BudgetWriteField: strconv.Itoa(account.BudgetShare.WritePercent),
+		}
 	}
 	note := notice{}
 	if status == http.StatusOK {
@@ -127,6 +132,20 @@ func (d dashboard) renameAccount(w http.ResponseWriter, r *http.Request, current
 	err := d.accounts.Rename(r.Context(), current.operator(r), slug, r.PostForm.Get("name"))
 	d.finishForm(w, r, err, d.accountEnd(noticeRenamed, slug), renameSpec, func(form formState) (templ.Component, func()) {
 		return d.renameFragment(r, current, slug, form), func() { d.showAccount(w, r, current, http.StatusBadRequest, accountForms{rename: form}) }
+	})
+}
+
+func (d dashboard) editBudget(w http.ResponseWriter, r *http.Request, current session) {
+	slug := r.PathValue("slug")
+	err := d.accounts.EditBudget(r.Context(), current.operator(r), slug, r.PostForm.Get(admin.BudgetReadField), r.PostForm.Get(admin.BudgetWriteField))
+	d.finishForm(w, r, err, d.accountEnd(noticeBudget, slug), budgetSpec, func(form formState) (templ.Component, func()) {
+		var stored accounts.BudgetShare
+		if list, err := d.accounts.List(r.Context()); err == nil {
+			if account, ok := findAccount(list, slug); ok {
+				stored = account.BudgetShare
+			}
+		}
+		return budgetForm(d.accountPath(slug), current.csrf, stored, form), func() { d.showAccount(w, r, current, http.StatusBadRequest, accountForms{budget: form}) }
 	})
 }
 

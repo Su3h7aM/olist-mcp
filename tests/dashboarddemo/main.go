@@ -79,6 +79,12 @@ func seed(ctx context.Context, env *demo.Env) (map[string]string, error) {
 			return nil, err
 		}
 		ids[account.Slug] = account.ID
+		if example.slug == "central" {
+			share := accounts.BudgetShare{ReadPercent: 80, WritePercent: 25}
+			if _, err := store.UpdateBudgetShare(ctx, account.Slug, share, storage.AuditEvent{Action: "account.budget"}); err != nil {
+				return nil, err
+			}
+		}
 		if example.failure != "" {
 			if err := store.RecordAuthorizationFailure(ctx, account.ID, example.failure, storage.AuditEvent{}); err != nil {
 				return nil, err

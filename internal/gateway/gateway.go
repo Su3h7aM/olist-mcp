@@ -80,6 +80,9 @@ func New(c config.Config, d Dependencies) (*Gateway, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := loadBudgetShares(d.Store, budgets); err != nil {
+		return nil, err
+	}
 	metrics := telemetry.NewRegistry()
 	refreshes := metrics.NewCounter("gateway_token_refresh_total", "Token refresh outcomes.", "account", "result")
 	manager := NewManager(d.Store, c, d.Logger, func(account string, result oauth.RefreshResult) {
@@ -137,9 +140,9 @@ func New(c config.Config, d Dependencies) (*Gateway, error) {
 		Secure:        callbackURL.Scheme == "https",
 		StateTTL:      c.StateTTL,
 		Users:         admin.NewUsers(d.Store),
-		Accounts:      admin.NewAccounts(d.Store, manager),
+		Accounts:      admin.NewAccounts(&budgetAccountStore{Store: d.Store, budgets: budgets}, manager),
 		Credentials:   admin.NewCredentials(d.Store),
-		Activity:      admin.NewActivity(d.Store),
+		Activity:      admin.NewActivity(d.Store, budgets),
 		Sync:          admin.NewSync(d.Store),
 		Stopping:      stopping,
 	})

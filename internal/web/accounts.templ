@@ -141,6 +141,7 @@ templ accountDetail(base, csrf string, account storage.AccountSummary, forms acc
 		</dl>
 	}
 	@renameForm(path, csrf, account.Name, forms.rename)
+	@budgetForm(path, csrf, account.BudgetShare, forms.budget)
 	<div class={ components.Section, components.Separated, components.ActionRow }>
 		<p class="min-w-0 text-sm text-muted-foreground">
 			Client ID <code class="font-mono break-all text-foreground">{ account.ClientID }</code>. Change it and the secret when Olist does not accept them.

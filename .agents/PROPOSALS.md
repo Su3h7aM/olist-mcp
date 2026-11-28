@@ -244,10 +244,12 @@ Source references from the spike include `mcp-go go-sdk/mcp/streamable.go:288`, 
 - Date: 2026-11-28
 - Issue: 0045
 - Author: agent-1
-- Status: open
+- Status: accepted (coordinator answer)
 
 **Context.** D0057 limits the delay that sync can cause to one second. The current settings accept a burst of one and a concurrency of one. With one minute token, sync can use the only token for several seconds. With one slot, a sync request can hold it until the upstream timeout.
 
 **Options.** Require at least two burst tokens and two slots when sync is active. Keep single-slot mode for client requests and disable sync in that mode. Or keep single-slot mode with a one-second timeout on sync requests and increase the shared read bucket by one token, which also changes the client burst.
 
 **Recommendation.** Keep the configured limits. Require two burst tokens and two slots for background sync, with one of each reserved for clients. Show a clear configuration error when sync is active with either value set to one. Use the configured minute ceilings as the rates until Olist reports a limit. After that, take the minimum of the ceiling, the selected share of the reported limit, and the limit less the header reserve, with the current one-request probe floor.
+
+**Answer.** Accepted as recommended. Background sync needs a burst of at least two and at least two slots; one token and one slot stay reserved for clients, and a configuration with either value at one is an error while sync is active. Before Olist reports a limit, the rate is `max(1, floor(ceiling × share))`. After a valid header, it is `max(1, min(ceiling, floor(limit × share), limit − reserve))`. Both rules live in one place in `internal/ratelimit`. Implemented in issue 0045 under D0057.

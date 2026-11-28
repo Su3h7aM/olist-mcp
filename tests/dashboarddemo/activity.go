@@ -69,6 +69,7 @@ func seedAccessLog(ctx context.Context, env *demo.Env) error {
 func traffic(ctx context.Context, apiURL string, tokens map[string]string) {
 	partner, agent := tokens["Collection partner"], tokens["Reporting agent"]
 	calls := []struct{ path, token string }{
+		{"/v1/info?contas=central", agent},
 		{"/v1/pedidos?contas=central&limit=5", agent},
 		{"/v1/pedidos?contas=central", partner},
 		{"/v1/produtos?contas=central&limit=5", agent},

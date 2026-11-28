@@ -29,7 +29,7 @@ func seedCredentials(ctx context.Context, env *demo.Env, operator admin.Actor) (
 		},
 		{
 			name: "Reporting agent", accounts: []string{"central"},
-			operations: []string{"ListarPedidosAction", "ObterPedidoAction", "ListarProdutosAction", "ListarContatosAction"},
+			operations: []string{"ListarPedidosAction", "ObterPedidoAction", "ListarProdutosAction", "ListarContatosAction", "ObterInfoContaAction"},
 		},
 		{name: "Warehouse integration for the northern distribution centre", accounts: []string{"north"}, operations: []string{"ListarProdutosAction"}},
 		{name: "Sales agent", accounts: []string{"east"}, operations: []string{"ListarPedidosAction"}},

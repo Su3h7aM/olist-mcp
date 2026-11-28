@@ -2,6 +2,7 @@ package web
 
 import (
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -24,6 +25,9 @@ func (d dashboard) usagePage(w http.ResponseWriter, r *http.Request, current ses
 		serverError(w)
 		return
 	}
+	slices.SortStableFunc(usage.Budgets, func(first, second admin.AccountBudgetUsage) int {
+		return compareAccounts(first.AccountSummary, second.AccountSummary)
+	})
 	d.datastarPolicy(w)
 	render(w, r, http.StatusOK, usageView(d.base, current.csrf, chosen, usage))
 }
@@ -50,6 +54,7 @@ func (d dashboard) auditPage(w http.ResponseWriter, r *http.Request, current ses
 var auditActions = map[string]string{
 	"account.add":               "Added account",
 	"account.rename":            "Renamed account",
+	"account.budget":            "Changed Olist budget",
 	"account.credentials":       "Changed client credentials",
 	"account.delete":            "Deleted account",
 	"account.disable":           "Disabled account",

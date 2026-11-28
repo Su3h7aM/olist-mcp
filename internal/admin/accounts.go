@@ -21,6 +21,7 @@ type AccountStore interface {
 	AccountSummaries(context.Context) ([]storage.AccountSummary, error)
 	AddAccount(context.Context, string, string, string, []byte, storage.AuditEvent) (accounts.Account, error)
 	RenameAccount(context.Context, string, string, storage.AuditEvent) error
+	UpdateBudgetShare(context.Context, string, accounts.BudgetShare, storage.AuditEvent) (string, error)
 	DisableAccount(context.Context, string, storage.AuditEvent) error
 	EnableAccount(context.Context, string, storage.AuditEvent) error
 	UpdateClientCredentials(context.Context, string, string, []byte, storage.AuditEvent) error
@@ -96,6 +97,37 @@ func (a *Accounts) Rename(ctx context.Context, actor Actor, slug, name string) e
 		return err
 	}
 	return a.store.RenameAccount(ctx, slug, name, actor.audit("account.rename"))
+}
+
+const (
+	BudgetReadField      = "read_percent"
+	BudgetWriteField     = "write_percent"
+	BudgetPercentRule    = "Enter a whole number from 1 to 100."
+	BudgetPercentPattern = `[1-9][0-9]?|100`
+)
+
+func (a *Accounts) EditBudget(ctx context.Context, actor Actor, slug, read, write string) error {
+	if err := validateSlug(slug); err != nil {
+		return err
+	}
+	readPercent, err := budgetPercent(BudgetReadField, read)
+	if err != nil {
+		return err
+	}
+	writePercent, err := budgetPercent(BudgetWriteField, write)
+	if err != nil {
+		return err
+	}
+	_, err = a.store.UpdateBudgetShare(ctx, slug, accounts.BudgetShare{ReadPercent: readPercent, WritePercent: writePercent}, actor.audit("account.budget"))
+	return err
+}
+
+func budgetPercent(field, text string) (int, error) {
+	percent, err := strconv.Atoi(text)
+	if err != nil || !accounts.ValidBudgetPercent(percent) || strconv.Itoa(percent) != text {
+		return 0, FormError{field, BudgetPercentRule}
+	}
+	return percent, nil
 }
 
 // EditCredentials replaces the client ID and secret of an account, for

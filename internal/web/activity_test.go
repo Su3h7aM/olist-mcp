@@ -15,19 +15,21 @@ import (
 
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
+	"github.com/Su3h7aM/olist-mcp/internal/ratelimit"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 )
 
 // activityStore is a fake of the monitoring queries. It records the log
 // filters and returns the entries that were logged.
 type activityStore struct {
-	mu      sync.Mutex
-	entries []storage.AccessLogEntry // oldest first
-	filters []storage.AccessLogFilter
-	usage   admin.Usage
-	since   time.Time
-	audit   []storage.AuditEntry
-	before  int64
+	accounts []storage.AccountSummary
+	mu       sync.Mutex
+	entries  []storage.AccessLogEntry // oldest first
+	filters  []storage.AccessLogFilter
+	usage    admin.Usage
+	since    time.Time
+	audit    []storage.AuditEntry
+	before   int64
 }
 
 func (s *activityStore) add(entries ...storage.AccessLogEntry) {
@@ -76,6 +78,10 @@ func (s *activityStore) UsageByAccount(context.Context, time.Time) ([]storage.Us
 	return s.usage.Accounts, nil
 }
 
+func (s *activityStore) AccountSummaries(context.Context) ([]storage.AccountSummary, error) {
+	return s.accounts, nil
+}
+
 func (s *activityStore) ListAudit(_ context.Context, before int64, limit int) ([]storage.AuditEntry, error) {
 	s.before = before
 	return s.audit[:min(limit, len(s.audit))], nil
@@ -104,11 +110,22 @@ func newActivityFixture(t *testing.T) activityFixture {
 	base, users := testUsers(t)
 	accountStore := &securityAccountStore{loginStore: base, list: []storage.AccountSummary{summary("north", "North Store", accounts.StatusActive)}}
 	credentials := &credentialStore{list: []storage.Credential{{ID: "partner", Name: "Collection partner", TokenPrefix: "olgw_partner1", Status: storage.CredentialStatusActive}}}
-	store := &activityStore{}
+	store := &activityStore{accounts: accountStore.list}
+	budgets, err := ratelimit.NewRegistry(ratelimit.Config{PerMinute: 60, WritePerMinute: 30, Burst: 4, MaxConcurrent: 4, MaxBlock: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lane := range []ratelimit.Lane{ratelimit.LaneLive, ratelimit.LaneWrite, ratelimit.LaneReadThrough, ratelimit.LaneSync} {
+		release, err := budgets.For(accountStore.list[0].ID).Acquire(t.Context(), lane)
+		if err != nil {
+			t.Fatal(err)
+		}
+		release()
+	}
 	stopping := make(chan struct{})
 	handler := New(Options{
 		Base: "/operator", Secure: true, Users: users, Accounts: admin.NewAccounts(accountStore, nil),
-		Credentials: admin.NewCredentials(credentials), Activity: admin.NewActivity(store),
+		Credentials: admin.NewCredentials(credentials), Activity: admin.NewActivity(store, budgets),
 		Stopping: stopping, LiveInterval: time.Millisecond,
 	})
 	session, csrf := signInSession(t, handler, "/operator")
@@ -320,7 +337,10 @@ func TestLiveViewRefusesAPastPeriod(t *testing.T) {
 func TestUsagePage(t *testing.T) {
 	f := newActivityFixture(t)
 	body := f.get("/usage", http.StatusOK)
-	mustContain(t, "empty usage", body, "No requests in this period.")
+	mustContain(t, "empty usage", body, "No requests in this period.", "Olist requests by account", "Read share", "Write share", "50%", "Read-through", `href="/operator/accounts/north"`)
+	if count := strings.Count(body, `class="tabular-nums">1</dd>`); count != 4 {
+		t.Fatalf("lanes showing one upstream request = %d, want 4", count)
+	}
 	if age := time.Since(f.activity.since); age < 23*time.Hour || age > 25*time.Hour {
 		t.Fatalf("default period starts %v ago", age)
 	}

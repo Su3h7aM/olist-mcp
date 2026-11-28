@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/Su3h7aM/olist-mcp/internal/ratelimit"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 )
 
@@ -20,15 +21,21 @@ type ActivityStore interface {
 	LatestAccessLogID(context.Context) (int64, error)
 	UsageByCredential(context.Context, time.Time) ([]storage.Usage, error)
 	UsageByAccount(context.Context, time.Time) ([]storage.Usage, error)
+	AccountSummaries(context.Context) ([]storage.AccountSummary, error)
 	ListAudit(context.Context, int64, int) ([]storage.AuditEntry, error)
 }
 
 // Activity implements the monitoring use cases: the access log (D0046), usage
 // and the audit trail (D0045). It changes nothing.
-type Activity struct{ store ActivityStore }
+type Activity struct {
+	store   ActivityStore
+	budgets *ratelimit.Registry
+}
 
 // NewActivity creates an activity service backed by store.
-func NewActivity(store ActivityStore) *Activity { return &Activity{store: store} }
+func NewActivity(store ActivityStore, budgets *ratelimit.Registry) *Activity {
+	return &Activity{store: store, budgets: budgets}
+}
 
 // Requests returns one page of the access log, newest first, and whether older
 // requests match too.
@@ -47,6 +54,12 @@ func (a *Activity) Request(ctx context.Context, id int64) (storage.AccessLogEntr
 // Usage is the summary of the requests of a period.
 type Usage struct {
 	Credentials, Accounts []storage.Usage
+	Budgets               []AccountBudgetUsage
+}
+
+type AccountBudgetUsage struct {
+	storage.AccountSummary
+	Starts ratelimit.LaneUsage
 }
 
 // Usage summarizes the requests since a time per credential and per account.
@@ -55,8 +68,19 @@ func (a *Activity) Usage(ctx context.Context, since time.Time) (Usage, error) {
 	if err != nil {
 		return Usage{}, err
 	}
-	accounts, err := a.store.UsageByAccount(ctx, since)
-	return Usage{Credentials: credentials, Accounts: accounts}, err
+	byAccount, err := a.store.UsageByAccount(ctx, since)
+	if err != nil {
+		return Usage{}, err
+	}
+	list, err := a.store.AccountSummaries(ctx)
+	if err != nil {
+		return Usage{}, err
+	}
+	budgets := make([]AccountBudgetUsage, 0, len(list))
+	for _, account := range list {
+		budgets = append(budgets, AccountBudgetUsage{AccountSummary: account, Starts: a.budgets.RecentStarts(account.ID)})
+	}
+	return Usage{Credentials: credentials, Accounts: byAccount, Budgets: budgets}, nil
 }
 
 // Audit returns one page of administrative actions, newest first, older than

@@ -45,7 +45,7 @@ func TestFollowKeepsTheNewestPage(t *testing.T) {
 		return result
 	}
 	store := &logStore{}
-	live, err := NewActivity(store).Follow(t.Context(), storage.AccessLogFilter{AccountSlug: "empresa_01", OlderThanID: 4})
+	live, err := NewActivity(store, nil).Follow(t.Context(), storage.AccessLogFilter{AccountSlug: "empresa_01", OlderThanID: 4})
 	if err != nil || len(live.Window()) != 0 {
 		t.Fatalf("empty log = %v %v", live.Window(), err)
 	}

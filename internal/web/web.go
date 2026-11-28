@@ -72,6 +72,7 @@ func New(options Options) http.Handler {
 	mux.HandleFunc("GET /accounts/{slug}", d.authenticated(d.accountPage))
 	mux.HandleFunc("POST /accounts", d.authenticated(d.addAccount))
 	mux.HandleFunc("POST /accounts/{slug}/rename", d.authenticated(d.renameAccount))
+	mux.HandleFunc("POST /accounts/{slug}/budget", d.authenticated(d.editBudget))
 	mux.HandleFunc("POST /accounts/{slug}/disable", d.authenticated(d.disableAccount))
 	mux.HandleFunc("POST /accounts/{slug}/enable", d.authenticated(d.enableAccount))
 	mux.HandleFunc("POST /accounts/{slug}/authorize", d.authenticated(d.authorizeAccount))

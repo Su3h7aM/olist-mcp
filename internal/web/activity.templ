@@ -37,6 +37,9 @@ templ usageView(base, csrf string, chosen period, usage admin.Usage) {
 				<p class={ components.Section, components.Separated, components.Hint }>Errors are answers with status 400 or higher, 429 included. A request over several accounts counts for each of them.</p>
 			}
 		</section>
+		if len(usage.Budgets) > 0 {
+			@budgetUsage(base, usage.Budgets)
+		}
 	}
 }
 

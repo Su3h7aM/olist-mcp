@@ -32,6 +32,7 @@ const (
 	formCredentials = "credentials"
 	formCredential  = "credential"
 	formRate        = "rate"
+	formBudget      = "budget"
 )
 
 func (f formState) rejected() bool { return f.field != "" }
@@ -76,6 +77,7 @@ var (
 	credentialsSpec = formSpec{id: formCredentials, keep: []string{"client_id"}, again: "Type the new client secret again, or leave it empty to keep the stored one."}
 	credentialSpec  = formSpec{id: formCredential, keep: []string{"name"}}
 	rateSpec        = formSpec{id: formRate, keep: []string{"rate"}}
+	budgetSpec      = formSpec{id: formBudget, keep: []string{admin.BudgetReadField, admin.BudgetWriteField}}
 )
 
 // rejected returns the form state after a FormError, and false when the

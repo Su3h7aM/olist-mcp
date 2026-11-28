@@ -22,7 +22,10 @@ func accountsHandler(t *testing.T, list ...storage.AccountSummary) (http.Handler
 }
 
 func summary(slug, name string, status accounts.Status) storage.AccountSummary {
-	return storage.AccountSummary{Account: accounts.Account{ID: "id-" + slug, Slug: slug, Name: name, Status: status}, ClientID: "client-" + slug}
+	return storage.AccountSummary{
+		Account: accounts.Account{ID: "id-" + slug, Slug: slug, Name: name, Status: status}, ClientID: "client-" + slug,
+		BudgetShare: accounts.BudgetShare{ReadPercent: accounts.DefaultBudgetPercent, WritePercent: accounts.DefaultBudgetPercent},
+	}
 }
 
 func cookieNamed(res *http.Response, suffix string) *http.Cookie {
