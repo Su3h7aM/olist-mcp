@@ -195,23 +195,51 @@ type logView struct {
 
 func (d dashboard) logPage(w http.ResponseWriter, r *http.Request, current session) {
 	d.datastarPolicy(w)
+	if datastarRequest(r) {
+		d.moreLog(w, r)
+		return
+	}
 	d.renderLog(w, r, current, "Access log", nil)
+}
+
+// loadLog reads the requests that the address asks for. status is not OK when
+// the period is wrong, and then view.problem says why.
+func (d dashboard) loadLog(w http.ResponseWriter, r *http.Request, now time.Time) (view logView, status int, ok bool) {
+	view = logView{query: parseLogQuery(r.URL.Query())}
+	filter, err := view.query.filter(now)
+	if errors.As(err, &view.problem) {
+		view.query.live = false
+		return view, http.StatusBadRequest, true
+	}
+	if view.entries, view.older, err = d.activity.Requests(r.Context(), filter); err != nil {
+		serverError(w)
+		return view, 0, false
+	}
+	return view, http.StatusOK, true
+}
+
+// moreLog answers the link at the end of the list: the next page of requests.
+func (d dashboard) moreLog(w http.ResponseWriter, r *http.Request) {
+	now := time.Now()
+	view, status, ok := d.loadLog(w, r, now)
+	switch {
+	case !ok:
+	case status != http.StatusOK || view.query.older == 0:
+		http.Error(w, "Invalid page", http.StatusBadRequest)
+	default:
+		appendRows(w, r, "#log-rows", logRows(d.base, view.query, view.entries, now), logMore(d.base, view.query, view.entries, view.older))
+	}
 }
 
 // renderLog writes the list of the log page, as the address asks for it, with
 // the dialog of one request when dialog is set.
 func (d dashboard) renderLog(w http.ResponseWriter, r *http.Request, current session, title string, dialog templ.Component) {
 	now := time.Now()
-	view := logView{query: parseLogQuery(r.URL.Query())}
-	status := http.StatusOK
-	filter, err := view.query.filter(now)
-	if errors.As(err, &view.problem) {
-		status = http.StatusBadRequest
-		view.query.live = false
-	} else if view.entries, view.older, err = d.activity.Requests(r.Context(), filter); err != nil {
-		serverError(w)
+	view, status, ok := d.loadLog(w, r, now)
+	if !ok {
 		return
 	}
+	var err error
 	if view.credentials, err = d.credentials.List(r.Context()); err != nil {
 		serverError(w)
 		return

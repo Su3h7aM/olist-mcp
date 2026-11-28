@@ -5,6 +5,10 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/Su3h7aM/olist-mcp/internal/admin"
+	"github.com/Su3h7aM/olist-mcp/internal/storage"
 )
 
 // openRow gets a detail as a click in a list does.
@@ -73,4 +77,41 @@ func TestListsOpenAccountsAndCredentials(t *testing.T) {
 		t.Fatalf("bad rate = %d", code)
 	}
 	mustContain(t, "rejected rate", body, `id="credential-row-partner"`, `<dialog id="detail-dialog"`, `data-back="/operator/credentials"`)
+}
+
+// The end of a long list is a link to the next page. A Datastar request for it
+// gets the rows to append and the link after, so the page loads on scroll;
+// without scripts, the link pages as before.
+func TestLogLoadsOlderRequestsAsTheOperatorScrolls(t *testing.T) {
+	f := newActivityFixture(t)
+	for id := range int64(admin.RequestPageSize + 5) {
+		f.activity.add(logEntry(id+1, "/v1/contas-receber", 200))
+	}
+	page := f.get("/log?account=north", http.StatusOK)
+	mustContain(t, "first page", page, `<ul id="log-rows"`, `id="log-more"`, ">Older requests</a>",
+		`data-on-intersect="@get(&#34;/operator/log?account=north\u0026before=6&#34;)"`, `href="/operator/log?account=north&amp;before=6"`)
+
+	patch := openRow(t, f.handler, "/log?account=north&before=6", f.session)
+	mustContain(t, "next page", patch, "datastar-patch-elements", "mode append", "selector #log-rows", `id="log-row-5"`, `id="log-row-1"`, `id="log-more"`)
+	mustNotContain(t, "next page", patch, "<html", `id="log-results"`, "Older requests")
+
+	// A request for the first page, or with a wrong period, loads nothing.
+	for _, address := range []string{"/log?account=north", "/log?before=6&period=custom&from=yesterday"} {
+		req := newFormRequest(http.MethodGet, "/operator"+address, nil, f.session)
+		req.Header.Set("Datastar-Request", "true")
+		if res := serve(f.handler, req); res.Code != http.StatusBadRequest {
+			t.Errorf("%s = %d, want 400", address, res.Code)
+		}
+	}
+}
+
+func TestAuditLoadsOlderActionsAsTheOperatorScrolls(t *testing.T) {
+	f := newActivityFixture(t)
+	at := time.Now().Add(-time.Hour)
+	for id := range int64(admin.AuditPageSize + 1) {
+		f.activity.audit = append(f.activity.audit, storage.AuditEntry{ID: 100 - id, OccurredAt: at, Action: "user.login"})
+	}
+	mustContain(t, "first page", f.get("/audit", http.StatusOK), `<ol id="audit-rows"`, `data-on-intersect="@get(&#34;/operator/audit?before=51&#34;)"`)
+	patch := openRow(t, f.handler, "/audit?before=51", f.session)
+	mustContain(t, "next page", patch, "mode append", "selector #audit-rows", `id="audit-more"`)
 }

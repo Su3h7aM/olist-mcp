@@ -39,7 +39,12 @@ func (d dashboard) auditPage(w http.ResponseWriter, r *http.Request, current ses
 		return
 	}
 	d.datastarPolicy(w)
-	render(w, r, http.StatusOK, auditView(d.base, current.csrf, entries, before > 0, older, time.Now()))
+	now := time.Now()
+	if datastarRequest(r) && before > 0 {
+		appendRows(w, r, "#audit-rows", auditRows(d.base, entries, now), auditMore(d.base, entries, older))
+		return
+	}
+	render(w, r, http.StatusOK, auditView(d.base, current.csrf, entries, before > 0, older, now))
 }
 
 var auditActions = map[string]string{

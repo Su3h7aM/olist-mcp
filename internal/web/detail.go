@@ -32,3 +32,12 @@ func (d dashboard) showDetail(w http.ResponseWriter, r *http.Request, view rowDe
 	}
 	page(detailDialog(view, true))
 }
+
+// appendRows answers a Datastar request for the next page of a list: the rows
+// go to the end of the list, and more replaces the link to the page after.
+func appendRows(w http.ResponseWriter, r *http.Request, list string, rows, more templ.Component) {
+	stream := datastar.NewSSE(w, r)
+	if stream.PatchElementTempl(rows, datastar.WithSelector(list), datastar.WithMode(datastar.ElementPatchModeAppend)) == nil {
+		_ = stream.PatchElementTempl(more)
+	}
+}

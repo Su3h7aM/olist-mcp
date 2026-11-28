@@ -26,9 +26,13 @@ templ accessLogView(base, csrf, title string, view logView, now time.Time, detai
 						<p class="mt-2 text-sm text-muted-foreground">Requests to the API, newest first. Times are UTC.</p>
 					</div>
 					if query.live {
-						@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(query.address(path)), Variant: "outline", Class: components.Action}) { Stop live view }
+						@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(query.address(path)), Variant: "outline", Class: components.Action}) {
+							Stop live view 
+						}
 					} else if query.canFollow() && view.problem.Field == "" {
-						@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(query.address(path, "live", "1")), Class: components.Action}) { Start live view }
+						@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(query.address(path, "live", "1")), Class: components.Action}) {
+							Start live view 
+						}
 					}
 				</div>
 				if query.live {
@@ -65,7 +69,9 @@ templ logFilters(path string, view logView) {
 			<input type="hidden" name="live" value="1"/>
 		}
 		<div class={ components.Field, "min-w-0" }>
-			@components.Label("credential", "") { Credential }
+			@components.Label("credential", "") {
+				Credential 
+			}
 			@components.Select(components.InputArgs{ID: "credential", Name: "credential"}) {
 				@components.Option("", query.credential, "All")
 				for _, credential := range sortedCredentials(view.credentials) {
@@ -79,7 +85,9 @@ templ logFilters(path string, view logView) {
 			}
 		</div>
 		<div class={ components.Field, "min-w-0" }>
-			@components.Label("account", "") { Account }
+			@components.Label("account", "") {
+				Account 
+			}
 			@components.Select(components.InputArgs{ID: "account", Name: "account"}) {
 				@components.Option("", query.account, "All")
 				for _, account := range sortedAccounts(view.accounts) {
@@ -88,7 +96,9 @@ templ logFilters(path string, view logView) {
 			}
 		</div>
 		<div class={ components.Field, "col-span-2 min-w-0" }>
-			@components.Label("operation", "") { Operation }
+			@components.Label("operation", "") {
+				Operation 
+			}
 			@components.Select(components.InputArgs{ID: "operation", Name: "operation"}) {
 				@components.Option("", query.operation, "All")
 				for _, group := range operationsByTag() {
@@ -101,7 +111,9 @@ templ logFilters(path string, view logView) {
 			}
 		</div>
 		<div class={ components.Field, "min-w-0" }>
-			@components.Label("status", "") { Status }
+			@components.Label("status", "") {
+				Status 
+			}
 			@components.Select(components.InputArgs{ID: "status", Name: "status"}) {
 				@components.Option("", query.status, "All")
 				for _, choice := range statusChoices {
@@ -110,7 +122,9 @@ templ logFilters(path string, view logView) {
 			}
 		</div>
 		<div class={ components.Field, "min-w-0" }>
-			@components.Label("period", "") { Period }
+			@components.Label("period", "") {
+				Period 
+			}
 			@components.Select(components.InputArgs{ID: "period", Name: "period", Attributes: templ.Attributes{"data-bind:period": true}}) {
 				@components.Option("", query.period, "All kept")
 				for _, choice := range periods {
@@ -125,9 +139,13 @@ templ logFilters(path string, view logView) {
 		</div>
 		<div class="col-span-full flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
 			if query.filtered() {
-				@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(path), Variant: "outline", Class: components.Action}) { Clear filters }
+				@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(path), Variant: "outline", Class: components.Action}) {
+					Clear filters 
+				}
 			}
-			@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: components.Action}) { Apply filters }
+			@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: components.Action}) {
+				Apply filters 
+			}
 		</div>
 	</form>
 }
@@ -141,7 +159,9 @@ templ customTimeField(name, label, value string, view logView) {
 		}
 	}}
 	<div class={ components.Field, "min-w-0" }>
-		@components.Label(name, "") { { label } }
+		@components.Label(name, "") {
+			{ label }
+		}
 		@components.Input(args)
 		if invalid {
 			<p id={ name + "-note" } role="alert" class={ components.Problem }>{ view.problem.Message }</p>
@@ -149,9 +169,17 @@ templ customTimeField(name, label, value string, view logView) {
 	</div>
 }
 
-// logResults is the list of requests. A live view replaces it.
+// logResults is the list of requests, with the link that loads the next page
+// as it comes into view. A live view replaces it with the newest requests.
 templ logResults(base string, query logQuery, entries []storage.AccessLogEntry, older bool, now time.Time) {
 	<div id="log-results" class={ components.Separated }>
+		if query.older != 0 {
+			<div class={ components.Section, "border-b" }>
+				@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(query.address(base + "/log")), Variant: "outline", Class: components.Action}) {
+					Newest requests 
+				}
+			</div>
+		}
 		if len(entries) == 0 {
 			<p class={ components.Section, "text-sm text-muted-foreground" }>
 				if query.filtered() || query.older != 0 {
@@ -161,23 +189,26 @@ templ logResults(base string, query logQuery, entries []storage.AccessLogEntry, 
 				}
 			</p>
 		} else {
-			<ul class="divide-y">
-				for _, entry := range entries {
-					@logRow(base, query, entry, now)
-				}
+			<ul id="log-rows" class="divide-y">
+				@logRows(base, query, entries, now)
 			</ul>
 		}
-		if older || query.older != 0 {
-			<div class={ components.Section, components.Separated, "flex flex-col gap-3 sm:flex-row sm:justify-between" }>
-				if query.older != 0 {
-					@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(query.address(base + "/log")), Variant: "outline", Class: components.Action}) { Newest requests }
-				}
-				if older {
-					@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(query.address(base+"/log", "before", strconv.FormatInt(entries[len(entries)-1].ID, 10))), Variant: "outline", Class: components.Action + " sm:ml-auto"}) { Older requests }
-				}
-			</div>
-		}
+		@logMore(base, query, entries, older)
 	</div>
+}
+
+templ logRows(base string, query logQuery, entries []storage.AccessLogEntry, now time.Time) {
+	for _, entry := range entries {
+		@logRow(base, query, entry, now)
+	}
+}
+
+templ logMore(base string, query logQuery, entries []storage.AccessLogEntry, older bool) {
+	if older {
+		@moreRows("log-more", "Older requests", query.address(base+"/log", "before", strconv.FormatInt(entries[len(entries)-1].ID, 10)))
+	} else {
+		@moreRows("log-more", "", "")
+	}
 }
 
 // logRow is one request: two lines on a phone, one line of columns on a wide
@@ -204,7 +235,9 @@ templ logRow(base string, query logQuery, entry storage.AccessLogEntry, now time
 }
 
 templ httpStatus(status int) {
-	@components.Badge(statusClass(status)) { { strconv.Itoa(status) } }
+	@components.Badge(statusClass(status)) {
+		{ strconv.Itoa(status) }
+	}
 }
 
 // requestDetail is everything that the log keeps of one request.
@@ -246,13 +279,23 @@ templ requestDetail(base string, entry storage.AccessLogEntry, accountName func(
 				Unknown
 			}
 		}
-		@detail("Duration") { { duration(entry.DurationMs) } }
-		@detail("Response size") { { strconv.FormatInt(entry.ResponseBytes, 10) } bytes }
-		@detail("Calls to Olist") { { strconv.Itoa(entry.Attempts) } }
-		@detail("Request ID") { <code class="font-mono">{ entry.RequestID }</code> }
+		@detail("Duration") {
+			{ duration(entry.DurationMs) }
+		}
+		@detail("Response size") {
+			{ strconv.FormatInt(entry.ResponseBytes, 10) } bytes 
+		}
+		@detail("Calls to Olist") {
+			{ strconv.Itoa(entry.Attempts) }
+		}
+		@detail("Request ID") {
+			<code class="font-mono">{ entry.RequestID }</code>
+		}
 	</dl>
 	<dl class={ components.Section, components.Separated, "grid gap-4 text-sm" }>
-		@detail("Request") { <code class="font-mono">{ entry.Method } { entry.Path }</code> }
+		@detail("Request") {
+			<code class="font-mono">{ entry.Method } { entry.Path }</code>
+		}
 		@detail("Query") {
 			@parameters(queryParameters(entry.QueryString), "None")
 		}

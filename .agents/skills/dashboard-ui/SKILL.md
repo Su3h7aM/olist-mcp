@@ -43,6 +43,7 @@ The dashboard should stay usable on old browsers (for example an old iPad), with
 - One primary action per screen section, always in the same place (title row, right side; full-width row under the title on a phone). Never show the same action twice in one state.
 - Disabled looks quieter than enabled, in both themes. A button that would do nothing (Rename with an unchanged name) stays disabled.
 - A list shows one object a row, in a stable order (by name; logs newest first), with its status as a badge and its ID when two names match. A list that grows with configuration (accounts, credentials) has `listFilter`. Rows stack on a phone and become columns on a wide screen.
+- A list that can be long (access log, audit) loads without pages: the filters sit above it, and more rows load as the operator reaches the end (`moreRows` is a link to the next page with `data-on-intersect`; the server answers with `appendRows`). The link still pages without scripts. A live view shows the newest window only.
 - Programmatic focus targets (a heading with `tabindex="-1"` that receives focus after navigation) get `outline-none` and no ring. Rings are for elements the user tabs to.
 
 ## State and status

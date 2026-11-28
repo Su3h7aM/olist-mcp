@@ -41,7 +41,7 @@ func (s *activityStore) ListAccessLogs(_ context.Context, filter storage.AccessL
 	s.filters = append(s.filters, filter)
 	var result []storage.AccessLogEntry
 	for _, entry := range slices.Backward(s.entries) {
-		if entry.ID > filter.AfterID && (filter.UpToID == 0 || entry.ID <= filter.UpToID) && len(result) < filter.Limit {
+		if entry.ID > filter.AfterID && (filter.OlderThanID == 0 || entry.ID < filter.OlderThanID) && (filter.UpToID == 0 || entry.ID <= filter.UpToID) && len(result) < filter.Limit {
 			result = append(result, entry)
 		}
 	}

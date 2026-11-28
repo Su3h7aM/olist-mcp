@@ -92,45 +92,59 @@ templ auditView(base, csrf string, entries []storage.AuditEntry, paged, older bo
 				<h1 id="audit-title" class="text-xl font-semibold tracking-tight">Audit</h1>
 				<p class="mt-2 text-sm text-muted-foreground">Administrative actions, newest first.</p>
 			</div>
-			if len(entries) == 0 {
-				<p class={ components.Section, components.Separated, "text-sm text-muted-foreground" }>No actions to show.</p>
-			} else {
-				<ol class="divide-y border-t">
-					for _, entry := range entries {
-						<li class="grid gap-1 px-4 py-3 sm:px-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,1fr)_8rem_minmax(0,1fr)] lg:items-center lg:gap-x-6">
-							<p class="min-w-0 text-sm break-words">
-								<span class="font-medium">{ actionLabel(entry.Action) }</span>
-								if path := targetPath(entry); path != "" {
-									@detailLink(base+path, "ml-1 text-primary underline underline-offset-4") {
-										{ entry.TargetName }
-									}
-								} else if entry.TargetKind == "user" {
-									<span class="ml-1">{ entry.TargetName }</span>
-								} else if entry.Target != "" {
-									<span class="ml-1 text-muted-foreground">(removed, ID <code class="font-mono break-all">{ entry.Target }</code>)</span>
-								}
-							</p>
-							<p class="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground lg:contents">
-								<span class="break-all">By { actorName(entry) }</span>
-								@pastTime(entry.OccurredAt, now)
-								if entry.ClientIP != "" {
-									<code class="font-mono break-all">{ entry.ClientIP }</code>
-								}
-							</p>
-						</li>
-					}
-				</ol>
-			}
-			if paged || older {
-				<div class={ components.Section, components.Separated, "flex flex-col gap-3 sm:flex-row sm:justify-between" }>
-					if paged {
-						@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(base + "/audit"), Variant: "outline", Class: components.Action}) { Newest actions }
-					}
-					if older && len(entries) > 0 {
-						@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(base + "/audit?before=" + strconv.FormatInt(entries[len(entries)-1].ID, 10)), Variant: "outline", Class: components.Action + " sm:ml-auto"}) { Older actions }
+			if paged {
+				<div class={ components.Section, components.Separated }>
+					@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(base + "/audit"), Variant: "outline", Class: components.Action}) {
+						Newest actions 
 					}
 				</div>
 			}
+			if len(entries) == 0 {
+				<p class={ components.Section, components.Separated, "text-sm text-muted-foreground" }>No actions to show.</p>
+			} else {
+				<ol id="audit-rows" class="divide-y border-t">
+					@auditRows(base, entries, now)
+				</ol>
+			}
+			@auditMore(base, entries, older)
 		</section>
 	}
+}
+
+templ auditMore(base string, entries []storage.AuditEntry, older bool) {
+	if older && len(entries) > 0 {
+		@moreRows("audit-more", "Older actions", base+"/audit?before="+strconv.FormatInt(entries[len(entries)-1].ID, 10))
+	} else {
+		@moreRows("audit-more", "", "")
+	}
+}
+
+templ auditRows(base string, entries []storage.AuditEntry, now time.Time) {
+	for _, entry := range entries {
+		@auditRow(base, entry, now)
+	}
+}
+
+templ auditRow(base string, entry storage.AuditEntry, now time.Time) {
+	<li class="grid gap-1 px-4 py-3 sm:px-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,1fr)_8rem_minmax(0,1fr)] lg:items-center lg:gap-x-6">
+		<p class="min-w-0 text-sm break-words">
+			<span class="font-medium">{ actionLabel(entry.Action) }</span>
+			if path := targetPath(entry); path != "" {
+				@detailLink(base+path, "ml-1 text-primary underline underline-offset-4") {
+					{ entry.TargetName }
+				}
+			} else if entry.TargetKind == "user" {
+				<span class="ml-1">{ entry.TargetName }</span>
+			} else if entry.Target != "" {
+				<span class="ml-1 text-muted-foreground">(removed, ID <code class="font-mono break-all">{ entry.Target }</code>)</span>
+			}
+		</p>
+		<p class="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground lg:contents">
+			<span class="break-all">By { actorName(entry) }</span>
+			@pastTime(entry.OccurredAt, now)
+			if entry.ClientIP != "" {
+				<code class="font-mono break-all">{ entry.ClientIP }</code>
+			}
+		</p>
+	</li>
 }

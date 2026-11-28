@@ -100,3 +100,19 @@ func filterRow(text ...string) templ.Attributes {
 		"data-show":   "el.dataset.filter.includes($filter.trim().toLowerCase())",
 	}
 }
+
+// moreRows ends a list that loads in pages. It is a link to the next page, so
+// without scripts it pages as before; with Datastar, it loads the page as soon
+// as it comes into view and the server replaces it with the next one. With no
+// next page (href is empty) it is an empty element that keeps the ID.
+templ moreRows(id, label, href string) {
+	if href == "" {
+		<div id={ id }></div>
+	} else {
+		<div id={ id } class={ components.Section, components.Separated, "flex" }>
+			@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(href), Variant: "outline", Class: components.Action + " sm:mx-auto", Attributes: templ.Attributes{"data-on-intersect": "@get(" + jsString(href) + ")"}}) {
+				{ label }
+			}
+		</div>
+	}
+}

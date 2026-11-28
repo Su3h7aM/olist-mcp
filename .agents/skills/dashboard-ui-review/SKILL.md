@@ -29,11 +29,12 @@ Use headless Chromium (`/usr/bin/chromium`) with Playwright. Save screenshots an
 4. **Edges** (`getBoundingClientRect`): header brand left = card left; last header control right = right edge of a list; stacked action buttons share width and right edge; control heights are 44 px; header and card edges are the same on every tab.
 5. **States:** every status, empty, error, failed attempt, disabled, long name (40+ characters), duplicate names, signed out, 404 signed in and out.
 6. **Flows:** add, edit, rename (unchanged name keeps the button disabled), disable/enable, delete, authorize accept/deny, sign in (wrong, empty), sign out.
-7. **Row detail:** for every list, open a row by click, Enter and Ctrl+click; the list, its filters and a running live view stay; the address changes and returns on close; a reload of the detail address shows the dialog over the list; Escape, Close and a backdrop click close it. Repeat the load with JavaScript off.
-8. **Keyboard only:** Tab order follows the visual order; every tabbable element shows focus; a list filter narrows the rows; each dialog traps focus (Tab never reaches the page behind it), starts on the right element, closes on Escape and returns focus to its trigger.
-9. **Contrast:** compute ratios for body text, muted text, badges and borders in both themes (text ≥ 4.5:1, borders ≥ 3:1).
-10. **Console:** no errors and no CSP violations, except the expected ones you name.
-11. **Text:** read every string on screen. Delete what repeats; replace jargon, slugs and codes.
+7. **Long lists:** scroll the access log and the audit page to the end on a phone and a desktop width: the next rows load without a page load or a repeated row, a filter applies to every loaded row, an appended row opens its dialog.
+8. **Row detail:** for every list, open a row by click, Enter and Ctrl+click; the list, its filters and a running live view stay; the address changes and returns on close; a reload of the detail address shows the dialog over the list; Escape, Close and a backdrop click close it. Repeat the load with JavaScript off.
+9. **Keyboard only:** Tab order follows the visual order; every tabbable element shows focus; a list filter narrows the rows; each dialog traps focus (Tab never reaches the page behind it), starts on the right element, closes on Escape and returns focus to its trigger.
+10. **Contrast:** compute ratios for body text, muted text, badges and borders in both themes (text ≥ 4.5:1, borders ≥ 3:1).
+11. **Console:** no errors and no CSP violations, except the expected ones you name.
+12. **Text:** read every string on screen. Delete what repeats; replace jargon, slugs and codes.
 
 Minimal measuring snippet:
 
