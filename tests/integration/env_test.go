@@ -36,6 +36,7 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/ratelimit"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
+	"github.com/Su3h7aM/olist-mcp/tests/integration/testdb"
 )
 
 const (
@@ -213,28 +214,7 @@ func newEnv(t *testing.T, settings map[string]string) *env {
 // URL to connect to it.
 func createDatabase(t *testing.T, ctx context.Context, dsn string) string {
 	t.Helper()
-	admin, err := pgxpool.New(ctx, dsn)
-	if err != nil {
-		t.Fatal("GATEWAY_TEST_DSN is not valid")
-	}
-	t.Cleanup(admin.Close)
-	name := "gateway_it_" + strings.ToLower(rand.Text()[:12])
-	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), wait)
-		defer cancel()
-		if _, err := admin.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)"); err != nil {
-			t.Error(err)
-		}
-	})
-	databaseURL, err := url.Parse(dsn)
-	if err != nil {
-		t.Fatal("GATEWAY_TEST_DSN is not valid")
-	}
-	databaseURL.Path = "/" + name
-	return databaseURL.String()
+	return testdb.Create(t, ctx, dsn)
 }
 
 func (e *env) openPool() *pgxpool.Pool {

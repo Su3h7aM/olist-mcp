@@ -3,12 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"io"
 	"log"
 	"log/slog"
 	"net/netip"
-	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -18,6 +16,7 @@ import (
 
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
+	"github.com/Su3h7aM/olist-mcp/tests/integration/testdb"
 )
 
 func TestRunVersion(t *testing.T) {
@@ -64,29 +63,7 @@ func TestServeMigratesForUserCommands(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	pool, err := pgxpool.New(ctx, dsn)
-	if err != nil {
-		t.Fatal("invalid test database URL")
-	}
-	t.Cleanup(pool.Close)
-	schema := "cli_" + strings.ToLower(rand.Text()[:12])
-	if _, err := pool.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if _, err := pool.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE"); err != nil {
-			t.Error(err)
-		}
-	})
-	testURL, err := url.Parse(dsn)
-	if err != nil {
-		t.Fatal("invalid test database URL")
-	}
-	query := testURL.Query()
-	query.Set("search_path", schema)
-	testURL.RawQuery = query.Encode()
+	testDSN := testdb.Create(t, ctx, dsn)
 	for _, entry := range os.Environ() {
 		name, _, _ := strings.Cut(entry, "=")
 		if strings.HasPrefix(name, "GATEWAY_") && name != "GATEWAY_TEST_DSN" {
@@ -96,7 +73,7 @@ func TestServeMigratesForUserCommands(t *testing.T) {
 			}
 		}
 	}
-	t.Setenv("GATEWAY_DATABASE_URL", testURL.String())
+	t.Setenv("GATEWAY_DATABASE_URL", testDSN)
 	t.Setenv("GATEWAY_ENCRYPTION_KEYS", "one:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
 	t.Setenv("GATEWAY_LISTEN_ADDR", "127.0.0.1:0")
 	t.Setenv("GATEWAY_CALLBACK_LISTEN_ADDR", "127.0.0.1:0")
@@ -117,7 +94,7 @@ func TestServeMigratesForUserCommands(t *testing.T) {
 	if ctx.Err() != nil || serveCtx.Err() != context.Canceled {
 		t.Fatal("gateway did not start before the deadline")
 	}
-	testPool, err := pgxpool.New(ctx, testURL.String())
+	testPool, err := pgxpool.New(ctx, testDSN)
 	if err != nil {
 		t.Fatal(err)
 	}
