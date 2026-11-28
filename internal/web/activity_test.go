@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -118,7 +119,16 @@ func TestAccessLogPageFilters(t *testing.T) {
 	f := newActivityFixture(t)
 	body := f.get("/log", http.StatusOK)
 	mustContain(t, "empty log", body, "No requests yet.", "Start live view", `href="/operator/log?live=1"`, `<optgroup label="Contas a receber">`)
-	mustNotContain(t, "empty log", body, "Clear filters", "log/stream")
+	mustNotContain(t, "empty log", body, "log/stream", "log-address")
+	// The reset control is disabled at the defaults, and the only submit button
+	// is for a browser without scripts.
+	disabled := regexp.MustCompile(`<button type="button" class="[^"]*" disabled>\s*Clear filters`)
+	if !disabled.MatchString(body) {
+		t.Error("Clear filters is not disabled at the default filters")
+	}
+	if got := strings.Count(body, "Apply filters"); got != 1 || !regexp.MustCompile(`<noscript><button type="submit"[^>]*>\s*Apply filters`).MatchString(body) {
+		t.Errorf("Apply filters shown %d times, or outside noscript", got)
+	}
 
 	f.activity.add(logEntry(1, "/v1/contas-receber", 200), logEntry(2, "/v1/contas-receber", 429))
 	query := url.Values{"credential": {"partner"}, "account": {"north"}, "operation": {listReceivables}, "status": {"errors"}, "period": {"24h"}}
@@ -152,6 +162,47 @@ func TestAccessLogPageFilters(t *testing.T) {
 	if len(f.activity.filters) != before {
 		t.Fatal("an invalid period queried the log")
 	}
+}
+
+// A change of a filter replaces the list in place; the controls send the form.
+func TestAccessLogFiltersApplyAtOnce(t *testing.T) {
+	f := newActivityFixture(t)
+	f.activity.add(logEntry(1, "/v1/contas-receber", 200), logEntry(2, "/v1/contas-receber", 429))
+	const send = `@get(&#34;/operator/log&#34;, {contentType: &#39;form&#39;})`
+	page := f.get("/log", http.StatusOK)
+	for id, event := range map[string]string{
+		"credential": "data-on:change", "account": "data-on:change", "operation": "data-on:change",
+		"status": "data-on:change", "period": "data-on:change",
+		"from": "data-on:input__debounce.500ms", "to": "data-on:input__debounce.500ms",
+	} {
+		control := regexp.MustCompile(`<(select|input)[^>]* id="` + id + `"[^>]*>`).FindString(page)
+		if !strings.Contains(control, event+`="`+send+`"`) {
+			t.Errorf("%s does not apply on %s: %s", id, event, control)
+		}
+		if strings.HasPrefix(control, "<input") && !strings.Contains(control, "evt.key === &#39;Enter&#39;") {
+			t.Errorf("%s does not apply on Enter", id)
+		}
+	}
+
+	// Datastar sends the whole form, empty fields too.
+	body := openRow(t, f.handler, "/log?credential=&account=north&operation=&status=errors&period=&from=&to=", f.session)
+	mustContain(t, "filtered", body, "datastar-patch-elements", `<section id="log"`, `value="errors" selected`, `id="log-rows"`,
+		`history.replaceState(null, &#39;&#39;, &#34;/operator/log?account=north\u0026status=errors&#34;)`,
+		`href="/operator/log"`, `getElementById(&#34;credential&#34;).focus(), @get(&#34;/operator/log&#34;)`, "Clear filters")
+	mustNotContain(t, "filtered", body, "<html", "log-stream")
+	if filter := f.activity.filters[len(f.activity.filters)-1]; filter.AccountSlug != "north" || filter.MinStatus != 400 || filter.OlderThanID != 0 {
+		t.Fatalf("filter = %+v", filter)
+	}
+
+	// A live view follows the new filters, and clearing them keeps it live.
+	body = openRow(t, f.handler, "/log?live=1&account=north", f.session)
+	mustContain(t, "live", body, `id="log-stream"`, `/operator/log/stream?account=north&#34;`, "requestCancellation: &#39;cleanup&#39;",
+		`name="live" value="1"`, `href="/operator/log?live=1"`, `focus(), @get(&#34;/operator/log?live=1&#34;)`)
+
+	// A wrong period says why, and does not take the focus.
+	body = openRow(t, f.handler, "/log?period=custom&from=2026-11-02T08:00&to=2026-11-01T08:00", f.session)
+	mustContain(t, "wrong period", body, "The end is before the start.", `aria-invalid="true"`, "log-address")
+	mustNotContain(t, "wrong period", body, "el.focus()", "autofocus", `id="log-results"`)
 }
 
 func TestAccessLogPaging(t *testing.T) {
@@ -226,7 +277,7 @@ func TestLiveViewSendsNewRequestsAndStops(t *testing.T) {
 	f := newActivityFixture(t)
 	f.activity.add(logEntry(1, "/v1/contas-receber", 200))
 	body := f.get("/log?live=1&account=north", http.StatusOK)
-	mustContain(t, "live page", body, "Stop live view", `href="/operator/log?account=north"`, `data-init="@get(&#34;/operator/log/stream?account=north&#34;, {openWhenHidden: true, retry: &#39;never&#39;})"`)
+	mustContain(t, "live page", body, "Stop live view", `href="/operator/log?account=north"`, `data-init="@get(&#34;/operator/log/stream?account=north&#34;, {openWhenHidden: true, retry: &#39;never&#39;, requestCancellation: &#39;cleanup&#39;})"`)
 
 	scanner, res := f.live("/log/stream?account=north")
 	if res.StatusCode != http.StatusOK || res.Header.Get("Content-Type") != "text/event-stream" {

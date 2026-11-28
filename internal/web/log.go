@@ -191,15 +191,34 @@ type logView struct {
 	entries     []storage.AccessLogEntry
 	older       bool
 	problem     admin.FormError
+	// patched marks a view that replaces the one in the page.
+	patched bool
 }
 
+// logPage answers a page load with the page. Datastar asks the same address for
+// the next page of a list, or for the list after a change of its filters.
 func (d dashboard) logPage(w http.ResponseWriter, r *http.Request, current session) {
 	d.datastarPolicy(w)
-	if datastarRequest(r) {
+	switch {
+	case !datastarRequest(r):
+		d.renderLog(w, r, current, "Access log", nil)
+	case parseLogQuery(r.URL.Query()).older != 0:
 		d.moreLog(w, r)
+	default:
+		d.filterLog(w, r)
+	}
+}
+
+// filterLog replaces the list with the one of the filters of the address. A
+// wrong period is part of the list, so it is not a failed request.
+func (d dashboard) filterLog(w http.ResponseWriter, r *http.Request) {
+	now := time.Now()
+	view, _, ok := d.loadLogView(w, r, now)
+	if !ok {
 		return
 	}
-	d.renderLog(w, r, current, "Access log", nil)
+	view.patched = true
+	_ = datastar.NewSSE(w, r).PatchElementTempl(logSection(d.base, view, now))
 }
 
 // loadLog reads the requests that the address asks for. status is not OK when
@@ -224,7 +243,7 @@ func (d dashboard) moreLog(w http.ResponseWriter, r *http.Request) {
 	view, status, ok := d.loadLog(w, r, now)
 	switch {
 	case !ok:
-	case status != http.StatusOK || view.query.older == 0:
+	case status != http.StatusOK:
 		http.Error(w, "Invalid page", http.StatusBadRequest)
 	default:
 		appendRows(w, r, "#log-rows", logRows(d.base, view.query, view.entries, now), logMore(d.base, view.query, view.entries, view.older))
@@ -235,20 +254,28 @@ func (d dashboard) moreLog(w http.ResponseWriter, r *http.Request) {
 // the dialog of one request when dialog is set.
 func (d dashboard) renderLog(w http.ResponseWriter, r *http.Request, current session, title string, dialog templ.Component) {
 	now := time.Now()
-	view, status, ok := d.loadLog(w, r, now)
+	view, status, ok := d.loadLogView(w, r, now)
 	if !ok {
 		return
+	}
+	render(w, r, status, accessLogView(d.base, current.csrf, title, view, now, dialog))
+}
+
+// loadLogView is loadLog with the choices of the filters.
+func (d dashboard) loadLogView(w http.ResponseWriter, r *http.Request, now time.Time) (view logView, status int, ok bool) {
+	if view, status, ok = d.loadLog(w, r, now); !ok {
+		return view, status, false
 	}
 	var err error
 	if view.credentials, err = d.credentials.List(r.Context()); err != nil {
 		serverError(w)
-		return
+		return view, 0, false
 	}
 	if view.accounts, err = d.accounts.List(r.Context()); err != nil {
 		serverError(w)
-		return
+		return view, 0, false
 	}
-	render(w, r, status, accessLogView(d.base, current.csrf, title, view, now, dialog))
+	return view, status, true
 }
 
 func (d dashboard) logEntryPage(w http.ResponseWriter, r *http.Request, current session) {

@@ -17,9 +17,21 @@ type rowDetail struct {
 // openDetail makes a link fetch its detail into the page, so the list, its
 // filters and a live view stay as they are.
 func openDetail(href string) templ.Attributes {
-	return templ.Attributes{
-		"data-on:click": "evt.button === 0 && !evt.ctrlKey && !evt.metaKey && !evt.shiftKey && !evt.altKey && (evt.preventDefault(), @get(" + jsString(href) + "))",
-	}
+	return templ.Attributes{"data-on:click": onPlainClick("@get(" + jsString(href) + ")")}
+}
+
+// onPlainClick runs a Datastar action instead of following a link. A click with
+// another button or a modifier key stays with the browser.
+func onPlainClick(action string) string {
+	return "evt.button === 0 && !evt.ctrlKey && !evt.metaKey && !evt.shiftKey && !evt.altKey && (evt.preventDefault(), " + action + ")"
+}
+
+// listAddress gives the browser the address of a list that changed in place. An
+// open dialog has its own address, so then the list gets it when the dialog
+// closes.
+func listAddress(address string) string {
+	return "const open = document.getElementById('detail-dialog'); open ? open.dataset.back = " + jsString(address) +
+		" : history.replaceState(null, '', " + jsString(address) + ")"
 }
 
 // showDetail answers the address of a detail: a click in a list gets the dialog

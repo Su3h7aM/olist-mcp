@@ -89,19 +89,17 @@ func TestLogLoadsOlderRequestsAsTheOperatorScrolls(t *testing.T) {
 	}
 	page := f.get("/log?account=north", http.StatusOK)
 	mustContain(t, "first page", page, `<ul id="log-rows"`, `id="log-more"`, ">Older requests</a>",
-		`data-on-intersect="@get(&#34;/operator/log?account=north\u0026before=6&#34;)"`, `href="/operator/log?account=north&amp;before=6"`)
+		`data-on-intersect="@get(&#34;/operator/log?account=north\u0026before=6&#34;, {requestCancellation: &#39;cleanup&#39;})"`, `href="/operator/log?account=north&amp;before=6"`)
 
 	patch := openRow(t, f.handler, "/log?account=north&before=6", f.session)
 	mustContain(t, "next page", patch, "datastar-patch-elements", "mode append", "selector #log-rows", `id="log-row-5"`, `id="log-row-1"`, `id="log-more"`)
 	mustNotContain(t, "next page", patch, "<html", `id="log-results"`, "Older requests")
 
-	// A request for the first page, or with a wrong period, loads nothing.
-	for _, address := range []string{"/log?account=north", "/log?before=6&period=custom&from=yesterday"} {
-		req := newFormRequest(http.MethodGet, "/operator"+address, nil, f.session)
-		req.Header.Set("Datastar-Request", "true")
-		if res := serve(f.handler, req); res.Code != http.StatusBadRequest {
-			t.Errorf("%s = %d, want 400", address, res.Code)
-		}
+	// A next page with a wrong period loads nothing.
+	req := newFormRequest(http.MethodGet, "/operator/log?before=6&period=custom&from=yesterday", nil, f.session)
+	req.Header.Set("Datastar-Request", "true")
+	if res := serve(f.handler, req); res.Code != http.StatusBadRequest {
+		t.Errorf("a wrong next page = %d, want 400", res.Code)
 	}
 }
 
@@ -111,7 +109,7 @@ func TestAuditLoadsOlderActionsAsTheOperatorScrolls(t *testing.T) {
 	for id := range int64(admin.AuditPageSize + 1) {
 		f.activity.audit = append(f.activity.audit, storage.AuditEntry{ID: 100 - id, OccurredAt: at, Action: "user.login"})
 	}
-	mustContain(t, "first page", f.get("/audit", http.StatusOK), `<ol id="audit-rows"`, `data-on-intersect="@get(&#34;/operator/audit?before=51&#34;)"`)
+	mustContain(t, "first page", f.get("/audit", http.StatusOK), `<ol id="audit-rows"`, `data-on-intersect="@get(&#34;/operator/audit?before=51&#34;, {requestCancellation: &#39;cleanup&#39;})"`)
 	patch := openRow(t, f.handler, "/audit?before=51", f.session)
 	mustContain(t, "next page", patch, "mode append", "selector #audit-rows", `id="audit-more"`)
 }

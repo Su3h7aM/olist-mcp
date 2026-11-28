@@ -34,4 +34,7 @@ const (
 	// Hint and Problem are the line under a field.
 	Hint    = "text-xs text-muted-foreground"
 	Problem = "text-xs text-destructive"
+	// FilterAction is the button that ends a row of filters: as wide as its
+	// place on a phone and a tablet, the width of an Action from lg up.
+	FilterAction = "w-full lg:w-44"
 )

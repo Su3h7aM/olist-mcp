@@ -88,6 +88,32 @@ templ detailDialog(view rowDetail, loaded bool) {
 	}
 }
 
+// filterActions ends the row of a filter form: the one control that sets every
+// filter back to its default, disabled when each is there already. href is the
+// list with the default filters and focus is the ID of the first field, which
+// gets the focus, because the control that the operator used is then disabled.
+// Without scripts, the form has a submit button instead of applying each change.
+// class places the controls in the grid of the form; they sit at the bottom of
+// their row, in line with the fields.
+templ filterActions(class, href, focus string, filtered bool) {
+	<div class={ "flex flex-col-reverse gap-3 self-end lg:flex-row", class }>
+		if filtered {
+			@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(href), Variant: "outline", Class: components.FilterAction, Attributes: templ.Attributes{"data-on:click": onPlainClick("document.getElementById(" + jsString(focus) + ").focus(), @get(" + jsString(href) + ")")}}) {
+				Clear filters
+			}
+		} else {
+			@components.Button(components.ButtonArgs{Variant: "outline", Class: components.FilterAction, Disabled: true}) {
+				Clear filters
+			}
+		}
+		<noscript>
+			@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: components.FilterAction}) {
+				Apply filters
+			}
+		</noscript>
+	</div>
+}
+
 // listFilter narrows the rows of a list as the operator types. It needs
 // scripts, so it shows only when they run.
 templ listFilter(label, empty string) {
@@ -109,13 +135,15 @@ func filterRow(text ...string) templ.Attributes {
 // moreRows ends a list that loads in pages. It is a link to the next page, so
 // without scripts it pages as before; with Datastar, it loads the page as soon
 // as it comes into view and the server replaces it with the next one. With no
-// next page (href is empty) it is an empty element that keeps the ID.
+// next page (href is empty) it is an empty element that keeps the ID. A request
+// that is still on its way is cancelled when the list changes, so it cannot add
+// the rows of an earlier filter.
 templ moreRows(id, label, href string) {
 	if href == "" {
 		<div id={ id }></div>
 	} else {
 		<div id={ id } class={ components.Section, components.Separated, "flex" }>
-			@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(href), Variant: "outline", Class: components.Action + " sm:mx-auto", Attributes: templ.Attributes{"data-on-intersect": "@get(" + jsString(href) + ")"}}) {
+			@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(href), Variant: "outline", Class: components.Action + " sm:mx-auto", Attributes: templ.Attributes{"data-on-intersect": "@get(" + jsString(href) + ", {requestCancellation: 'cleanup'})"}}) {
 				{ label }
 			}
 		</div>

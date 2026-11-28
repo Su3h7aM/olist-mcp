@@ -53,6 +53,9 @@ Keep the simplicity rule of 0036: Datastar and Go, no new scripts unless there i
 - Time left: the listed records that the stage saved in the last 10 minutes (or since the cycle started, at least 1 minute) give the rate. No saved record, a paused or stopped account, or a young cycle: no estimate. Limit: `synced_at` also changes when another sync saves the same contact or product, so the estimate of those two can be too short.
 - The bar is a native `<progress>` (`components.Progress`): the DatastarUI bar needs an inline style. No live update: the dialog says to reload.
 - Demo container: `olist-dashboard-demo-postgres-<port>` (`scripts/lib/postgres.sh`, outside `touches:`). The port is part of the name, so two demos on two ports can run at once.
+- 2026-11-28 (agent-4): goal item 5 (filters). The access log is the only list with a filter form (Usage has period links, which already apply at once; accounts, credentials and Sync have the name filter). Each select sends the form on change, the date fields after 500 ms and on Enter; the same address answers Datastar with the whole log section, which the page morphs, and gives the browser the new address (`data-init`; an open dialog keeps its own). "Clear filters" is disabled at the defaults and keeps a live view. The developer saw it alone on a row: it is now the last cell of the filter row from 640 px (full width below that). The live stream and the next-page request use `requestCancellation: 'cleanup'`, so an answer of earlier filters cannot arrive later. The submit button is inside `<noscript>`.
+- Limit of `<noscript>`: a browser that runs scripts but not Datastar (an old iPad without module support) shows no submit button. Before, "Apply filters" worked there.
+- Browser check `.agents/scratch/0044/filters.mjs`: 48 of 48 at 1440 and 390 px and without scripts.
 
 ## Follow-ups
 

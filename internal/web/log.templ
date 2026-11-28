@@ -13,58 +13,71 @@ import (
 )
 
 templ accessLogView(base, csrf, title string, view logView, now time.Time, detail templ.Component) {
+	@layout(page{base: base, title: title, csrf: csrf, section: sectionLog, interactive: true, detail: detail}) {
+		@logSection(base, view, now)
+	}
+}
+
+// logSection is the access log: its title, its filters and its requests. A
+// change of a filter replaces it in place.
+templ logSection(base string, view logView, now time.Time) {
 	{{
 		path := base + "/log"
 		query := view.query
 	}}
-	@layout(page{base: base, title: title, csrf: csrf, section: sectionLog, interactive: true, detail: detail}) {
-		<section aria-labelledby="log-title" class="rounded-xl border bg-card shadow-sm">
-			<div class={ components.Section }>
-				<div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
-					<div class="min-w-0">
-						<h1 id="log-title" class="text-xl font-semibold tracking-tight">Access log</h1>
-						<p class="mt-2 text-sm text-muted-foreground">Requests to the API, newest first. Times are UTC.</p>
-					</div>
-					if query.live {
-						@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(query.address(path)), Variant: "outline", Class: components.Action}) {
-							Stop live view 
-						}
-					} else if query.canFollow() && view.problem.Field == "" {
-						@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(query.address(path, "live", "1")), Class: components.Action}) {
-							Start live view 
-						}
-					}
+	<section id="log" aria-labelledby="log-title" class="rounded-xl border bg-card shadow-sm">
+		<div class={ components.Section }>
+			<div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
+				<div class="min-w-0">
+					<h1 id="log-title" class="text-xl font-semibold tracking-tight">Access log</h1>
+					<p class="mt-2 text-sm text-muted-foreground">Requests to the API, newest first. Times are UTC.</p>
 				</div>
 				if query.live {
-					<p role="status" class="mt-4 flex items-center gap-2 text-sm text-muted-foreground" data-signals="{streaming: false}">
-						<span aria-hidden="true" class="size-2 shrink-0 rounded-full bg-muted-foreground" data-class="{'bg-success': $streaming, 'motion-safe:animate-pulse': $streaming}"></span>
-						<span data-text="$streaming ? 'Live. New requests appear at the top.' : 'Live view stopped. Reload the page to resume.'">Connecting…</span>
-					</p>
-					<div data-indicator:streaming data-init={ followLog(query.address(path + "/stream")) }></div>
+					@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(query.address(path)), Variant: "outline", Class: components.Action}) {
+						Stop live view
+					}
+				} else if query.canFollow() && view.problem.Field == "" {
+					@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(query.address(path, "live", "1")), Class: components.Action}) {
+						Start live view
+					}
 				}
 			</div>
-			@logFilters(path, view)
-			if view.problem.Field == "" {
-				@logResults(base, query, view.entries, view.older, now)
+			if query.live {
+				<p role="status" class="mt-4 flex items-center gap-2 text-sm text-muted-foreground" data-signals="{streaming: false}" data-ignore-morph>
+					<span aria-hidden="true" class="size-2 shrink-0 rounded-full bg-muted-foreground" data-class="{'bg-success': $streaming, 'motion-safe:animate-pulse': $streaming}"></span>
+					<span data-text="$streaming ? 'Live. New requests appear at the top.' : 'Live view stopped. Reload the page to resume.'">Connecting…</span>
+				</p>
+				<div id="log-stream" data-indicator:streaming data-init={ followLog(query.address(path + "/stream")) }></div>
 			}
-		</section>
-	}
+			if view.patched {
+				<div id="log-address" data-init={ listAddress(query.here(path)) }></div>
+			}
+		</div>
+		@logFilters(path, view)
+		if view.problem.Field == "" {
+			@logResults(base, query, view.entries, view.older, now)
+		}
+	</section>
 }
 
 // followLog opens the stream of a live view. Datastar must not open it again
 // by itself, on a hidden tab that returns or after a network error: each new
-// request would count as activity and keep an unattended session alive.
+// request would count as activity and keep an unattended session alive. When
+// the filters change, the stream of the earlier filters ends.
 func followLog(path string) string {
-	return "@get(" + jsString(path) + ", {openWhenHidden: true, retry: 'never'})"
+	return "@get(" + jsString(path) + ", {openWhenHidden: true, retry: 'never', requestCancellation: 'cleanup'})"
 }
 
-// logFilters is a plain GET form, so the filter stays in the address.
+// logFilters is a plain GET form, so the filter stays in the address. Each
+// change applies at once.
 templ logFilters(path string, view logView) {
 	{{
 		query := view.query
 		names := sharedNames(view.credentials, credentialName)
+		change := applyOnChange(path)
+		cleared := logQuery{live: query.live}
 	}}
-	<form method="get" action={ templ.SafeURL(path) } novalidate aria-label="Filters" class={ components.Section, components.Separated, "grid grid-cols-2 gap-x-3 gap-y-4 sm:gap-x-6 lg:grid-cols-6 lg:gap-x-4" } data-signals={ "{period: " + jsString(query.period) + "}" }>
+	<form method="get" action={ templ.SafeURL(path) } novalidate aria-label="Filters" class={ components.Section, components.Separated, "grid grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-3 sm:gap-x-6 lg:grid-cols-[repeat(5,minmax(0,1fr))_auto] lg:gap-x-4 xl:grid-cols-[repeat(6,minmax(0,1fr))_auto]" } data-signals={ "{period: " + jsString(query.period) + "}" }>
 		if query.live {
 			<input type="hidden" name="live" value="1"/>
 		}
@@ -72,7 +85,7 @@ templ logFilters(path string, view logView) {
 			@components.Label("credential", "") {
 				Credential 
 			}
-			@components.Select(components.InputArgs{ID: "credential", Name: "credential"}) {
+			@components.Select(components.InputArgs{ID: "credential", Name: "credential", Attributes: change}) {
 				@components.Option("", query.credential, "All")
 				for _, credential := range sortedCredentials(view.credentials) {
 					if names[strings.ToLower(credential.Name)] {
@@ -88,18 +101,18 @@ templ logFilters(path string, view logView) {
 			@components.Label("account", "") {
 				Account 
 			}
-			@components.Select(components.InputArgs{ID: "account", Name: "account"}) {
+			@components.Select(components.InputArgs{ID: "account", Name: "account", Attributes: change}) {
 				@components.Option("", query.account, "All")
 				for _, account := range sortedAccounts(view.accounts) {
 					@components.Option(account.Slug, query.account, account.Name+" ("+account.Slug+")")
 				}
 			}
 		</div>
-		<div class={ components.Field, "col-span-2 min-w-0" }>
+		<div class={ components.Field, "col-span-2 min-w-0 sm:col-span-1 xl:col-span-2" }>
 			@components.Label("operation", "") {
 				Operation 
 			}
-			@components.Select(components.InputArgs{ID: "operation", Name: "operation"}) {
+			@components.Select(components.InputArgs{ID: "operation", Name: "operation", Attributes: change}) {
 				@components.Option("", query.operation, "All")
 				for _, group := range operationsByTag() {
 					<optgroup label={ group.tag }>
@@ -114,7 +127,7 @@ templ logFilters(path string, view logView) {
 			@components.Label("status", "") {
 				Status 
 			}
-			@components.Select(components.InputArgs{ID: "status", Name: "status"}) {
+			@components.Select(components.InputArgs{ID: "status", Name: "status", Attributes: change}) {
 				@components.Option("", query.status, "All")
 				for _, choice := range statusChoices {
 					@components.Option(choice.key, query.status, choice.label)
@@ -125,7 +138,7 @@ templ logFilters(path string, view logView) {
 			@components.Label("period", "") {
 				Period 
 			}
-			@components.Select(components.InputArgs{ID: "period", Name: "period", Attributes: templ.Attributes{"data-bind:period": true}}) {
+			@components.Select(components.InputArgs{ID: "period", Name: "period", Attributes: templ.Attributes{"data-bind:period": true, "data-on:change": applyFilters(path)}}) {
 				@components.Option("", query.period, "All kept")
 				for _, choice := range periods {
 					@components.Option(choice.key, query.period, choice.label)
@@ -133,27 +146,19 @@ templ logFilters(path string, view logView) {
 				@components.Option(periodCustom, query.period, "Custom")
 			}
 		</div>
+		@filterActions("col-span-2 sm:col-span-1", cleared.here(path), "credential", query.filtered())
 		<div class={ "col-span-full grid gap-4 sm:grid-cols-2 sm:gap-6", templ.KV("hidden", query.period != periodCustom) } data-class:hidden={ "$period !== " + jsString(periodCustom) }>
-			@customTimeField("from", "From (UTC)", query.from, view)
-			@customTimeField("to", "To (UTC)", query.to, view)
-		</div>
-		<div class="col-span-full flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
-			if query.filtered() {
-				@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(path), Variant: "outline", Class: components.Action}) {
-					Clear filters 
-				}
-			}
-			@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: components.Action}) {
-				Apply filters 
-			}
+			@customTimeField(path, "from", "From (UTC)", query.from, view)
+			@customTimeField(path, "to", "To (UTC)", query.to, view)
 		</div>
 	</form>
 }
 
-templ customTimeField(name, label, value string, view logView) {
+templ customTimeField(path, name, label, value string, view logView) {
 	{{
 		invalid := view.problem.Field == name
-		args := components.InputArgs{ID: name, Name: name, Type: "datetime-local", Value: value, Invalid: invalid, Focus: invalid}
+		// A change in place must not move the focus from where the operator types.
+		args := components.InputArgs{ID: name, Name: name, Type: "datetime-local", Value: value, Invalid: invalid, Focus: invalid && !view.patched, Attributes: applyOnType(path)}
 		if invalid {
 			args.DescribedBy = name + "-note"
 		}
