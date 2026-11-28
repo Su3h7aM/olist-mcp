@@ -163,3 +163,16 @@ Source references from the spike include `mcp-go go-sdk/mcp/streamable.go:288`, 
 **Recommendation.** Require one `Idempotency-Key` header with 1 to 128 ASCII letters, digits, hyphens, periods, or underscores. The client generates a unique value for each intended write. Scope it to the authenticated credential and selected account. Reuse it with the same method, target, parameters, content headers and body bytes to replay a completed result. Return 409 for a different request on the same key. Return 409 with `write_uncertain` when an intent has no safe result to replay. Keep the header inside the Gateway.
 
 **Answer.** Accepted as D0055. The `409` body must say `write_uncertain` clearly, so a client does not treat it as a normal conflict.
+
+### P0037-1: Keep overdue receivable filters on read-through
+
+- Date: 2026-11-28
+- Issue: 0037
+- Author: agent-2
+- Status: open
+
+**Context.** The Olist v3 list operation and response schemas list `atrasadas` as a value. They do not specify the due-date boundary, time zone, or included states for the filter. The documented Brasília time applies to `dataAtualizacao`. It does not define the overdue rule. A collection partner uses this value as a fixed filter.
+
+**Options.** Forward the exact filter to Olist, or add a replica predicate after Olist supplies the rule or the coordinator approves an authorized contract check. Matching the stored status string alone would omit records if Olist calculates overdue status at query time.
+
+**Recommendation.** Keep `situacao=atrasadas` on read-through. Verify which states qualify, what happens on the due date, and which clock Olist uses before adding a replica predicate. Test those boundaries against the confirmed rule.

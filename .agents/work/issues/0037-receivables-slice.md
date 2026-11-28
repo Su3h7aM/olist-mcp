@@ -25,6 +25,9 @@ Do not sum money across accounts unless the query states the accounts. Writes of
 
 - Shared the page parser, scan generation, SQL paging, durable cycle, detail loading and read-through page recording with the order slice. The public `internal/query` order interface is the same. The focused order integration and fake Olist race tests passed on PostgreSQL 18.
 
+- Migration `012` adds receivables with same-account contact, category and payment-method links. The sync uses Brasília timestamps with 48 hours of overlap and stores the timestamp returned by the list. The integration test verified the window, decimal amounts and account isolation for identical receivable and contact IDs.
+- XERJ located `olist-api olist-api-v3/operations/get_contas-receber.md:1`, `olist-api olist-api-v3/operations/get_contas-receber-idContaReceber.md:1`, `olist-api olist-api-v3/operations/get_contas-receber-idContaReceber-marcadores.md:1`, `olist-api olist-api-v3/schemas/ListagemContasReceberResponseModel.md:65`, and `olist-api olist-api-v3/schemas/ObterContaReceberResponseModel.md:1` (swagger SHA-256 `5a2bc5456c4f1965e34c7caf1e5eb16a5ffe7f232fc8a7d3c78f6abd9ebefc66`). The operation describes the update timestamp and the list returns it. The detail does not. P0037-1 records the missing `atrasadas` rule.
+
 ## Follow-ups
 
 ## Result

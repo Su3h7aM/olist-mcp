@@ -14,6 +14,9 @@ type Resource struct {
 // Orders is the order list with the order details.
 var Orders = Resource{Name: "pedido", Interval: 15 * time.Minute}
 
+// Receivables covers the receivable list and details.
+var Receivables = Resource{Name: "conta_receber", Interval: 15 * time.Minute}
+
 // SyncedResources lists every resource that the sync keeps.
 func SyncedResources() []Resource { return []Resource{Orders} }
 

@@ -11,6 +11,7 @@ Rules:
 
 ## Open
 
+- [P0037-1](PROPOSALS.md#p0037-1-keep-overdue-receivable-filters-on-read-through) Keep overdue receivable filters on read-through. Issue 0037. open.
 
 ## Accepted
 
