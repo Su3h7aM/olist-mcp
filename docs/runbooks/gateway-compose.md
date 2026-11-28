@@ -28,6 +28,14 @@ timeout 30s podman compose ps
 
 The Gateway applies database migrations at startup. `/healthz` checks that the Gateway responds, and `/readyz` also checks PostgreSQL. After both probes pass, start sending traffic through the tunnel. To stop the stack and keep its PostgreSQL data volume, run `timeout 205s podman compose stop`.
 
+## Set an account's Olist budget
+
+Open the account in the dashboard and set its read and write shares. Each share starts at 50%. The Gateway applies changes when you save. The Audit page records the change. The Usage page shows upstream attempts by account in the last minute.
+
+`GATEWAY_BUDGET_PER_MINUTE` and `GATEWAY_BUDGET_WRITE_PER_MINUTE` set the global ceilings, with defaults of 30 and 20. Until the first successful Olist response with a limit header, the Gateway applies the share to the configured ceiling. It then applies the share to the reported limit, subject to the ceiling and the reserve for other applications. If the remaining quota reaches `GATEWAY_BUDGET_RESERVE`, the Gateway waits for the reset.
+
+Use values from 2 to 4 for `GATEWAY_BUDGET_BURST` and `GATEWAY_BUDGET_MAX_CONCURRENT`. Background sync leaves one read token and one slot for clients. Remove `GATEWAY_BUDGET_SYNC_PERCENT` from deployments. The Gateway no longer reads it because sync uses the capacity that clients leave.
+
 ## Test a local stack with fictional data
 
 To test PostgreSQL backup and recovery with a local S3 store, follow the [backup example](postgres-backup.md#try-the-local-s3-example).

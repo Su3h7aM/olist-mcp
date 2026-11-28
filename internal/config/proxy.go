@@ -33,7 +33,6 @@ func defaultProxy() Proxy {
 		Budget: ratelimit.Config{
 			PerMinute:      30,
 			WritePerMinute: 20,
-			SyncPercent:    25,
 			Burst:          3,
 			MaxConcurrent:  2,
 			Reserve:        10,
@@ -55,7 +54,6 @@ func loadProxy() (Proxy, error) {
 	err := errors.Join(
 		override("GATEWAY_BUDGET_PER_MINUTE", &p.Budget.PerMinute, strconv.Atoi),
 		override("GATEWAY_BUDGET_WRITE_PER_MINUTE", &p.Budget.WritePerMinute, strconv.Atoi),
-		override("GATEWAY_BUDGET_SYNC_PERCENT", &p.Budget.SyncPercent, strconv.Atoi),
 		override("GATEWAY_BUDGET_BURST", &p.Budget.Burst, parseShortLimit),
 		override("GATEWAY_BUDGET_MAX_CONCURRENT", &p.Budget.MaxConcurrent, parseShortLimit),
 		override("GATEWAY_BUDGET_RESERVE", &p.Budget.Reserve, strconv.Atoi),
@@ -75,10 +73,7 @@ func parseShortLimit(raw string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	if value > ratelimit.OlistShortLimit {
-		return 0, fmt.Errorf("must be at most %d (Olist short limit, D0040)", ratelimit.OlistShortLimit)
-	}
-	return value, nil
+	return value, ratelimit.ValidateCapacity(value)
 }
 
 func parseInt64(s string) (int64, error) { return strconv.ParseInt(s, 10, 64) }

@@ -98,7 +98,7 @@ func TestALimitedAccountDoesNotBlockTheOthers(t *testing.T) {
 }
 
 func TestWaitForTheBudgetShowsInTheMetrics(t *testing.T) {
-	e := newEnv(t, map[string]string{"GATEWAY_BUDGET_PER_MINUTE": "1200", "GATEWAY_BUDGET_BURST": "1"})
+	e := newEnv(t, map[string]string{"GATEWAY_BUDGET_PER_MINUTE": "1200", "GATEWAY_BUDGET_BURST": "2"})
 	g := e.start()
 	g.authorize("empresa_01")
 	for range 3 {
@@ -124,8 +124,7 @@ func eventually(t *testing.T, what string, condition func() bool) {
 }
 
 func TestCancellationOfTheCaller(t *testing.T) {
-	// One slot: a request that keeps it would block the next one.
-	e := newEnv(t, map[string]string{"GATEWAY_BUDGET_MAX_CONCURRENT": "1"})
+	e := newEnv(t, nil)
 	g := e.start()
 	g.authorize("empresa_01")
 

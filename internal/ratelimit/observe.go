@@ -58,15 +58,8 @@ func (b *Budget) Observe(lane Lane, status int, h http.Header) (limited bool) {
 	now := b.cfg.Clock.Now()
 	quota := &b.quotas[lane.quota()]
 	if status >= http.StatusOK && status < http.StatusMultipleChoices && hasLimit && limit > 0 {
-		ceiling := b.cfg.PerMinute
-		if lane == LaneWrite {
-			ceiling = b.cfg.WritePerMinute
-		}
-		learned := perMinute(b.cfg.rateFor(limit, ceiling))
-		quota.limiter.SetLimitAt(now, learned)
-		if lane.quota() == readQuota {
-			b.sync.SetLimitAt(now, b.cfg.syncRate(learned))
-		}
+		quota.reported = limit
+		quota.updateRate(now, b.cfg.Reserve)
 	}
 
 	reset, hasReset := b.cfg.reset(h)
@@ -92,17 +85,6 @@ func (b *Budget) Observe(lane Lane, status int, h http.Header) (limited bool) {
 	}
 	b.dispatch(now)
 	return limited
-}
-
-// rateFor returns the requests per minute for an account with the given Olist
-// limit: the limit minus the reserve, no higher than the configured ceiling. It is at least one,
-// so that the account can still receive a new limit.
-func (c Config) rateFor(limit uint64, ceiling int) int {
-	reserve := uint64(c.Reserve)
-	if limit <= reserve {
-		return 1
-	}
-	return int(min(limit-reserve, uint64(ceiling)))
 }
 
 func (c Config) reset(h http.Header) (time.Duration, bool) {

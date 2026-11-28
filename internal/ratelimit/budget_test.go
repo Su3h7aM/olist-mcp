@@ -6,18 +6,20 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 )
 
 func TestNewRegistryRejectsBadConfig(t *testing.T) {
 	for name, change := range map[string]func(*Config){
-		"no rate":           func(c *Config) { c.PerMinute = 0 },
-		"no write rate":     func(c *Config) { c.WritePerMinute = 0 },
-		"no sync share":     func(c *Config) { c.SyncPercent = 0 },
-		"excess sync share": func(c *Config) { c.SyncPercent = 101 },
-		"no burst":          func(c *Config) { c.Burst = 0 },
-		"no concurrency":    func(c *Config) { c.MaxConcurrent = 0 },
-		"negative reserve":  func(c *Config) { c.Reserve = -1 },
-		"no maximum block":  func(c *Config) { c.MaxBlock = 0 },
+		"no rate":            func(c *Config) { c.PerMinute = 0 },
+		"no write rate":      func(c *Config) { c.WritePerMinute = 0 },
+		"no spare token":     func(c *Config) { c.Burst = 1 },
+		"no spare slot":      func(c *Config) { c.MaxConcurrent = 1 },
+		"excess burst":       func(c *Config) { c.Burst = 5 },
+		"excess concurrency": func(c *Config) { c.MaxConcurrent = 5 },
+		"negative reserve":   func(c *Config) { c.Reserve = -1 },
+		"no maximum block":   func(c *Config) { c.MaxBlock = 0 },
 	} {
 		cfg := testConfig()
 		change(&cfg)
@@ -56,35 +58,40 @@ func TestBurstThenSteadyRate(t *testing.T) {
 func TestConcurrencyCap(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cfg := testConfig()
-		cfg.MaxConcurrent, cfg.Burst = 1, 10
+		cfg.MaxConcurrent, cfg.Burst = 2, 4
 		b, _ := newBudget(t, cfg)
 
 		first := mustGrant(t, start(t.Context(), b))
-		second := start(t.Context(), b)
-		mustPending(t, second)
+		second := mustGrant(t, start(t.Context(), b))
+		third := start(t.Context(), b)
+		mustPending(t, third)
 
 		first()
 		synctest.Wait()
-		release := mustGrant(t, second)
+		release := mustGrant(t, third)
 
 		// A second call to an old release must not free the slot of another call.
 		first()
-		third := start(t.Context(), b)
-		mustPending(t, third)
-		release()
+		fourth := start(t.Context(), b)
+		mustPending(t, fourth)
+		second()
 		synctest.Wait()
-		mustGrant(t, third)
+		mustGrant(t, fourth)()
+		release()
 	})
 }
 
 func TestAccountsAreIndependent(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cfg := testConfig()
-		cfg.MaxConcurrent, cfg.Burst, cfg.Clock = 1, 1, newFakeClock()
+		cfg.Clock = newFakeClock()
 		r := newRegistry(t, cfg)
 		a, b := r.For("a"), r.For("b")
 
-		// Account a uses its slot and its token, and gets a block.
+		if err := a.SetShare(accounts.BudgetShare{ReadPercent: 10, WritePercent: 75}); err != nil {
+			t.Fatal(err)
+		}
+		// Account a uses a slot and a token, and gets a block.
 		release := mustGrant(t, start(t.Context(), a))
 		a.Observe(LaneLive, 429, headers(headerLimit, "11", headerReset, "60"))
 		release()
@@ -93,11 +100,14 @@ func TestAccountsAreIndependent(t *testing.T) {
 		if got := b.blockedFor(); got != 0 {
 			t.Errorf("account b is blocked for %s", got)
 		}
-		if got, want := b.quotas[readQuota].limiter.Limit(), perMinute(60); got != want {
+		if got, want := b.quotas[readQuota].limiter.Limit(), perMinute(30); got != want {
 			t.Errorf("rate of account b = %v, want %v", got, want)
 		}
 		if got := b.Stats(); got != (Stats{}) {
 			t.Errorf("stats of account b = %+v, want zero", got)
+		}
+		if a.RecentStarts()[LaneLive] != 1 || b.RecentStarts()[LaneLive] != 1 {
+			t.Fatal("recent starts are not isolated by account")
 		}
 	})
 }
@@ -135,13 +145,14 @@ func TestCancel(t *testing.T) {
 			b.Observe(LaneLive, 200, headers(headerRemaining, "0", headerReset, "30"))
 		},
 		"during a wait for a slot": func(t *testing.T, b *Budget) {
-			mustGrant(t, start(t.Context(), b))
+			mustGrant(t, startInLane(t.Context(), b, LaneWrite))
+			mustGrant(t, startInLane(t.Context(), b, LaneWrite))
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				cfg := testConfig()
-				cfg.MaxConcurrent = 1
+				cfg.MaxConcurrent = 2
 				b, clock := newBudget(t, cfg)
 				prepare(t, b)
 				held := b.inFlight
@@ -169,13 +180,13 @@ func TestCancel(t *testing.T) {
 func TestEndedContextConsumesNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cfg := testConfig()
-		cfg.Burst = 1
 		b, _ := newBudget(t, cfg)
 
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		assertWaitError(t, mustReturn(t, start(ctx, b)), context.Canceled, 0)
 
+		mustGrant(t, start(t.Context(), b))
 		mustGrant(t, start(t.Context(), b))
 	})
 }
@@ -192,19 +203,24 @@ func TestFailsAtOnceWhenWaitPassesDeadline(t *testing.T) {
 		"block, with no free slot": {
 			prepare: func(t *testing.T, b *Budget) {
 				mustGrant(t, start(t.Context(), b))
+				mustGrant(t, start(t.Context(), b))
 				b.Observe(LaneLive, 429, headers(headerReset, "30"))
 			},
 			delay: 30 * time.Second,
 		},
 		"empty bucket": {
-			prepare: func(t *testing.T, b *Budget) { mustGrant(t, start(t.Context(), b))() },
-			delay:   time.Second,
+			prepare: func(t *testing.T, b *Budget) {
+				for range b.cfg.Burst {
+					mustGrant(t, start(t.Context(), b))()
+				}
+			},
+			delay: time.Second,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				cfg := testConfig()
-				cfg.MaxConcurrent, cfg.Burst = 1, 1
+				cfg.MaxConcurrent = 2
 				b, clock := newBudget(t, cfg)
 				tc.prepare(t, b)
 				held := b.inFlight
@@ -240,9 +256,10 @@ func TestWaitsWhenDeadlineAllows(t *testing.T) {
 func TestDeadlineEndsWaitForSlot(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cfg := testConfig()
-		cfg.MaxConcurrent = 1
+		cfg.MaxConcurrent = 2
 		b, _ := newBudget(t, cfg)
-		mustGrant(t, start(t.Context(), b))
+		mustGrant(t, startInLane(t.Context(), b, LaneWrite))
+		mustGrant(t, startInLane(t.Context(), b, LaneWrite))
 
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()

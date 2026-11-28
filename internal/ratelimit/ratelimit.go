@@ -5,14 +5,25 @@ package ratelimit
 
 import (
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
+	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 	"golang.org/x/time/rate"
 )
 
 // OlistShortLimit caps starts per second and the configured burst and concurrency (D0040).
 const OlistShortLimit = 4
+
+const clientReserve = 1
+
+func ValidateCapacity(value int) error {
+	if value <= clientReserve || value > OlistShortLimit {
+		return fmt.Errorf("must be between %d and %d (client reserve and Olist short limit)", clientReserve+1, OlistShortLimit)
+	}
+	return nil
+}
 
 // Clock is the time source of the budgets. It must use the same time base as
 // the context deadlines that callers give to Acquire.
@@ -60,15 +71,13 @@ func (lane Lane) quota() quotaKind {
 	return readQuota
 }
 
-// Config is the budget that each account gets. All accounts get the same one.
+// Config sets the global limits for account budgets.
 type Config struct {
 	// PerMinute is the read ceiling per minute. Response headers can
 	// lower the rate of an account, but never raise it above this value.
 	PerMinute int
 	// WritePerMinute is the separate write ceiling per minute.
 	WritePerMinute int
-	// SyncPercent is the maximum sustained percentage of the read rate for sync.
-	SyncPercent int
 	// Burst is the number of requests that can start with no pause between them.
 	Burst int
 	// MaxConcurrent is the number of requests that can be in flight.
@@ -88,16 +97,16 @@ func (c Config) validate() error {
 		return errors.New("ratelimit: PerMinute must be at least 1")
 	case c.WritePerMinute < 1:
 		return errors.New("ratelimit: WritePerMinute must be at least 1")
-	case c.SyncPercent < 1 || c.SyncPercent > 100:
-		return errors.New("ratelimit: SyncPercent must be between 1 and 100")
-	case c.Burst < 1:
-		return errors.New("ratelimit: Burst must be at least 1")
-	case c.MaxConcurrent < 1:
-		return errors.New("ratelimit: MaxConcurrent must be at least 1")
 	case c.Reserve < 0:
 		return errors.New("ratelimit: Reserve must not be negative")
 	case c.MaxBlock <= 0:
 		return errors.New("ratelimit: MaxBlock must be positive")
+	}
+	if err := ValidateCapacity(c.Burst); err != nil {
+		return fmt.Errorf("ratelimit: Burst %w", err)
+	}
+	if err := ValidateCapacity(c.MaxConcurrent); err != nil {
+		return fmt.Errorf("ratelimit: MaxConcurrent %w", err)
 	}
 	return nil
 }
@@ -129,21 +138,27 @@ func (r *Registry) For(accountID string) *Budget {
 	defer r.mu.Unlock()
 	b, ok := r.budgets[accountID]
 	if !ok {
-		b = &Budget{
-			cfg:  r.cfg,
-			sync: rate.NewLimiter(r.cfg.syncRate(perMinute(r.cfg.PerMinute)), 1),
+		b = &Budget{cfg: r.cfg}
+		for kind, ceiling := range [quotaCount]int{r.cfg.PerMinute, r.cfg.WritePerMinute} {
+			quota := &b.quotas[kind]
+			quota.ceiling, quota.percent = ceiling, accounts.DefaultBudgetPercent
+			quota.limiter = rate.NewLimiter(perMinute(quota.effectiveRate(r.cfg.Reserve)), r.cfg.Burst)
 		}
-		b.quotas[readQuota].limiter = rate.NewLimiter(perMinute(r.cfg.PerMinute), r.cfg.Burst)
-		b.quotas[writeQuota].limiter = rate.NewLimiter(perMinute(r.cfg.WritePerMinute), r.cfg.Burst)
 		r.budgets[accountID] = b
 	}
 	return b
 }
 
-func perMinute(n int) rate.Limit {
-	return rate.Limit(float64(n) / time.Minute.Seconds())
+func (r *Registry) RecentStarts(accountID string) LaneUsage {
+	r.mu.Lock()
+	budget := r.budgets[accountID]
+	r.mu.Unlock()
+	if budget == nil {
+		return LaneUsage{}
+	}
+	return budget.RecentStarts()
 }
 
-func (c Config) syncRate(readRate rate.Limit) rate.Limit {
-	return readRate * rate.Limit(c.SyncPercent) / 100
+func perMinute(n int) rate.Limit {
+	return rate.Limit(float64(n) / time.Minute.Seconds())
 }

@@ -6,18 +6,28 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 )
 
 func TestPriorityOverSlotsAndTokens(t *testing.T) {
-	for name, burst := range map[string]int{"free slot": 4, "next token": 1} {
+	for _, name := range []string{"free slot", "next token"} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				cfg := testConfig()
-				cfg.Burst, cfg.MaxConcurrent = burst, 1
+				cfg.Burst, cfg.MaxConcurrent = 4, 2
+				if name == "next token" {
+					cfg.Burst = 2
+				}
 				budget, clock := newBudget(t, cfg)
-				release := mustGrant(t, start(t.Context(), budget))
-				if burst == 1 {
-					release()
+				var first, second func()
+				if name == "free slot" {
+					first = mustGrant(t, startInLane(t.Context(), budget, LaneWrite))
+					second = mustGrant(t, startInLane(t.Context(), budget, LaneWrite))
+				} else {
+					for range cfg.Burst {
+						mustGrant(t, start(t.Context(), budget))()
+					}
 				}
 				syncRead := startInLane(t.Context(), budget, LaneSync)
 				through := startInLane(t.Context(), budget, LaneReadThrough)
@@ -26,16 +36,27 @@ func TestPriorityOverSlotsAndTokens(t *testing.T) {
 					mustPending(t, pending)
 				}
 
-				for _, pending := range []<-chan result{live, through, syncRead} {
-					release()
-					if burst == 1 {
-						clock.advance(time.Second)
-					} else {
-						synctest.Wait()
-					}
-					release = mustGrant(t, pending)
+				if name == "free slot" {
+					first()
+					synctest.Wait()
+				} else {
+					clock.advance(time.Second)
 				}
-				release()
+				mustGrant(t, live)()
+				if name == "next token" {
+					clock.advance(time.Second)
+				} else {
+					synctest.Wait()
+				}
+				mustGrant(t, through)()
+				mustPending(t, syncRead)
+				if name == "free slot" {
+					second()
+					clock.advance(time.Second)
+				} else {
+					clock.advance(2 * time.Second)
+				}
+				mustGrant(t, syncRead)()
 			})
 		})
 	}
@@ -45,18 +66,25 @@ func TestLiveAndWriteSharePriority(t *testing.T) {
 	for _, firstLane := range []Lane{LaneLive, LaneWrite} {
 		synctest.Test(t, func(t *testing.T) {
 			cfg := testConfig()
-			cfg.MaxConcurrent = 1
-			budget, _ := newBudget(t, cfg)
+			cfg.MaxConcurrent, cfg.Burst = 2, 4
+			budget, clock := newBudget(t, cfg)
 			release := mustGrant(t, startInLane(t.Context(), budget, LaneWrite))
+			held := mustGrant(t, startInLane(t.Context(), budget, LaneWrite))
 			through := startInLane(t.Context(), budget, LaneReadThrough)
 			first := startInLane(t.Context(), budget, firstLane)
 			second := startInLane(t.Context(), budget, LaneLive+LaneWrite-firstLane)
 			for _, pending := range []<-chan result{first, second, through} {
+				mustPending(t, pending)
+			}
+			for _, pending := range []<-chan result{first, second} {
 				release()
 				synctest.Wait()
 				release = mustGrant(t, pending)
 			}
 			release()
+			clock.advance(time.Second)
+			mustGrant(t, through)()
+			held()
 		})
 	}
 }
@@ -64,10 +92,11 @@ func TestLiveAndWriteSharePriority(t *testing.T) {
 func TestReadAndWriteRefillSeparately(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cfg := testConfig()
-		cfg.Burst = 1
 		budget, clock := newBudget(t, cfg)
-		mustGrant(t, start(t.Context(), budget))()
-		mustGrant(t, startInLane(t.Context(), budget, LaneWrite))()
+		for range cfg.Burst {
+			mustGrant(t, start(t.Context(), budget))()
+			mustGrant(t, startInLane(t.Context(), budget, LaneWrite))()
+		}
 		write := startInLane(t.Context(), budget, LaneWrite)
 		read := start(t.Context(), budget)
 		clock.advance(time.Second)
@@ -97,47 +126,90 @@ func TestReadAndWriteShareShortLimit(t *testing.T) {
 	})
 }
 
-func TestSyncShareUsesLearnedReadRate(t *testing.T) {
+func TestIdleSyncUsesFullShareWithOneTokenKeptForClients(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		budget, clock := newBudget(t, testConfig())
-		mustGrant(t, startInLane(t.Context(), budget, LaneSync))()
-		waiting := startInLane(t.Context(), budget, LaneSync)
-		budget.Observe(LaneReadThrough, http.StatusOK, headers(headerLimit, "40"))
+		cfg := testConfig()
+		clock := newFakeClock()
+		cfg.Clock = clock
+		budget := newRegistry(t, cfg).For("idle")
+		budget.Observe(LaneSync, http.StatusOK, headers(headerLimit, "80"))
 		budget.Observe(LaneWrite, http.StatusOK, headers(headerLimit, "25"))
+		mustGrant(t, startInLane(t.Context(), budget, LaneSync))()
+		for range 39 {
+			waiting := startInLane(t.Context(), budget, LaneSync)
+			clock.advance(1500*time.Millisecond - time.Nanosecond)
+			mustPending(t, waiting)
+			clock.advance(time.Nanosecond)
+			mustGrant(t, waiting)()
+		}
+		if got := budget.RecentStarts()[LaneSync]; got != 40 {
+			t.Fatalf("idle account started %d sync requests in one minute, want 40", got)
+		}
 		mustGrant(t, start(t.Context(), budget))()
-		clock.advance(8*time.Second - time.Millisecond)
-		mustPending(t, waiting)
-		clock.advance(time.Millisecond)
-		mustGrant(t, waiting)()
 	})
 }
 
-func TestLiveKeepsProgressWithSyncWaiting(t *testing.T) {
+func TestLiveBurstGetsReserveAndNextTokensBeforeSync(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cfg := testConfig()
-		cfg.Burst, cfg.MaxConcurrent, cfg.SyncPercent = 1, 1, 100
+		cfg.MaxConcurrent = 2
 		budget, clock := newBudget(t, cfg)
 		release := mustGrant(t, startInLane(t.Context(), budget, LaneSync))
 		backlog := startInLane(t.Context(), budget, LaneSync)
-		for range 10 {
-			live := start(t.Context(), budget)
-			release()
+		first := mustGrant(t, start(t.Context(), budget))
+		first()
+		const waitingClients = 5
+		var burst [waitingClients]<-chan result
+		for index := range burst {
+			burst[index] = start(t.Context(), budget)
+		}
+		for _, live := range burst {
+			mustPending(t, live)
 			clock.advance(time.Second)
 			mustPending(t, backlog)
-			release = mustGrant(t, live)
+			mustGrant(t, live)()
 		}
 		release()
 		clock.advance(time.Second)
+		mustPending(t, backlog)
+		clock.advance(time.Second)
 		mustGrant(t, backlog)()
+		if got := budget.RecentStarts(); got != [laneCount]int{LaneLive: 6, LaneSync: 2} {
+			t.Fatalf("recent lane counts = %v", got)
+		}
+		clock.advance(time.Minute)
+		if got := budget.RecentStarts(); got != [laneCount]int{} {
+			t.Fatalf("expired lane counts = %v", got)
+		}
+	})
+}
+
+func TestSyncCanOnlyDelayAReservedLiveRequestUntilShortLimitRefill(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cfg := testConfig()
+		cfg.PerMinute, cfg.Burst = 60000, OlistShortLimit
+		budget, clock := newBudget(t, cfg)
+		for range OlistShortLimit - 1 {
+			mustGrant(t, startInLane(t.Context(), budget, LaneSync))()
+		}
+		clock.advance(time.Millisecond)
+		held := mustGrant(t, startInLane(t.Context(), budget, LaneSync))
+		live := start(t.Context(), budget)
+		clock.advance(time.Second - time.Millisecond - time.Nanosecond)
+		mustPending(t, live)
+		clock.advance(time.Nanosecond)
+		mustGrant(t, live)()
+		held()
 	})
 }
 
 func TestCanceledWriteUnblocksLowerPriority(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cfg := testConfig()
-		cfg.Burst = 1
 		budget, _ := newBudget(t, cfg)
-		mustGrant(t, startInLane(t.Context(), budget, LaneWrite))()
+		for range cfg.Burst {
+			mustGrant(t, startInLane(t.Context(), budget, LaneWrite))()
+		}
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		write := startInLane(ctx, budget, LaneWrite)
@@ -151,10 +223,37 @@ func TestCanceledWriteUnblocksLowerPriority(t *testing.T) {
 	})
 }
 
+func TestShareChangeReschedulesQueuedWork(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		budget, clock := newBudget(t, testConfig())
+		budget.Observe(LaneLive, http.StatusOK, headers(headerLimit, "50"))
+		budget.Observe(LaneWrite, http.StatusOK, headers(headerLimit, "30"))
+		if err := budget.SetShare(accounts.BudgetShare{ReadPercent: 20, WritePercent: 100}); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			mustGrant(t, start(t.Context(), budget))()
+		}
+		waiting := start(t.Context(), budget)
+		clock.advance(600 * time.Millisecond)
+		mustPending(t, waiting)
+		if err := budget.SetShare(accounts.BudgetShare{ReadPercent: 100, WritePercent: 10}); err != nil {
+			t.Fatal(err)
+		}
+		clock.advance(1350*time.Millisecond - time.Nanosecond)
+		mustPending(t, waiting)
+		clock.advance(time.Nanosecond)
+		mustGrant(t, waiting)()
+		if got := budget.quotas[writeQuota].limiter.Limit(); got != perMinute(3) {
+			t.Fatalf("updated write rate = %v, want %v", got, perMinute(3))
+		}
+	})
+}
+
 func TestRetryAfterFromSyncBlocksEveryLane(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cfg := testConfig()
-		cfg.Burst = 3
+		cfg.Burst = 4
 		budget, clock := newBudget(t, cfg)
 		budget.Observe(LaneSync, http.StatusTooManyRequests, headers(headerRetryAfter, "2", headerReset, "30"))
 		var waits [laneCount]<-chan result
@@ -168,6 +267,7 @@ func TestRetryAfterFromSyncBlocksEveryLane(t *testing.T) {
 		clock.advance(time.Millisecond)
 		for _, pending := range waits {
 			mustGrant(t, pending)()
+			synctest.Wait()
 		}
 	})
 }

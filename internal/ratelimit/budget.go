@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 	"golang.org/x/time/rate"
 )
 
@@ -17,8 +18,7 @@ type Budget struct {
 
 	mu           sync.Mutex
 	quotas       [quotaCount]minuteQuota
-	sync         *rate.Limiter
-	starts       [OlistShortLimit]time.Time
+	starts       [OlistShortLimit * int(window/time.Second)]requestStart
 	nextStart    int
 	inFlight     int
 	blockedUntil time.Time
@@ -33,6 +33,34 @@ type Budget struct {
 type minuteQuota struct {
 	limiter      *rate.Limiter
 	blockedUntil time.Time
+	reported     uint64
+	ceiling      int
+	percent      int
+}
+
+type requestStart struct {
+	at   time.Time
+	lane Lane
+}
+
+func (q *minuteQuota) effectiveRate(reserve int) int {
+	base := q.reported
+	if base == 0 {
+		base = uint64(q.ceiling)
+	}
+	percent := uint64(q.percent)
+	share := (base/100)*percent + (base%100)*percent/100
+	if q.reported != 0 {
+		share = min(share, base-min(base, uint64(reserve)))
+	}
+	return int(max(1, min(uint64(q.ceiling), share)))
+}
+
+func (q *minuteQuota) updateRate(now time.Time, reserve int) {
+	limit := perMinute(q.effectiveRate(reserve))
+	if q.limiter.Limit() != limit {
+		q.limiter.SetLimitAt(now, limit)
+	}
 }
 
 type waiter struct {
@@ -126,6 +154,40 @@ func (b *Budget) Stats() Stats {
 	return b.stats
 }
 
+type LaneUsage [laneCount]int
+
+// RecentStarts counts grants per lane during the last minute.
+func (b *Budget) RecentStarts() LaneUsage {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var counts LaneUsage
+	cutoff := b.cfg.Clock.Now().Add(-window)
+	for offset := 1; offset <= len(b.starts); offset++ {
+		start := b.starts[(b.nextStart+len(b.starts)-offset)%len(b.starts)]
+		if start.at.IsZero() || !start.at.After(cutoff) {
+			break
+		}
+		counts[start.lane]++
+	}
+	return counts
+}
+
+// SetShare changes both rates without clearing blocks, tokens or queued work.
+func (b *Budget) SetShare(share accounts.BudgetShare) error {
+	if !accounts.ValidBudgetPercent(share.ReadPercent) || !accounts.ValidBudgetPercent(share.WritePercent) {
+		return fmt.Errorf("ratelimit: share must be between 1 and 100 percent")
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	now := b.cfg.Clock.Now()
+	for kind, percent := range [quotaCount]int{share.ReadPercent, share.WritePercent} {
+		b.quotas[kind].percent = percent
+		b.quotas[kind].updateRate(now, b.cfg.Reserve)
+	}
+	b.dispatch(now)
+	return nil
+}
+
 func (b *Budget) release() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -141,6 +203,9 @@ func (b *Budget) dispatch(now time.Time) {
 		priority := laneCount
 		for lane := range laneCount {
 			if lane.priority() > priority {
+				break
+			}
+			if lane == LaneSync && b.inFlight >= b.cfg.MaxConcurrent-clientReserve {
 				break
 			}
 			for front := b.queues[lane].Front(); front != nil; front = b.queues[lane].Front() {
@@ -170,10 +235,7 @@ func (b *Budget) dispatch(now time.Time) {
 			continue
 		}
 		b.quotas[next.lane.quota()].limiter.AllowN(now, 1)
-		if next.lane == LaneSync {
-			b.sync.AllowN(now, 1)
-		}
-		b.starts[b.nextStart] = now
+		b.starts[b.nextStart] = requestStart{at: now, lane: next.lane}
 		b.nextStart = (b.nextStart + 1) % len(b.starts)
 		b.inFlight++
 		b.finish(next, nil)
@@ -225,16 +287,16 @@ func checkWait(ctx context.Context, now time.Time, delay time.Duration) error {
 func (b *Budget) delay(lane Lane, now time.Time) time.Duration {
 	quota := &b.quotas[lane.quota()]
 	blocked := max(b.blockedUntil.Sub(now), quota.blockedUntil.Sub(now))
-	short := b.starts[b.nextStart].Add(time.Second).Sub(now)
-	delay := max(blocked, short, tokenDelay(quota.limiter, now))
+	short := b.starts[(b.nextStart+len(b.starts)-OlistShortLimit)%len(b.starts)].at.Add(time.Second).Sub(now)
+	tokens := 1
 	if lane == LaneSync {
-		delay = max(delay, tokenDelay(b.sync, now))
+		tokens += clientReserve
 	}
-	return delay
+	return max(blocked, short, tokenDelay(quota.limiter, now, tokens))
 }
 
-func tokenDelay(limiter *rate.Limiter, now time.Time) time.Duration {
-	missing := 1 - limiter.TokensAt(now)
+func tokenDelay(limiter *rate.Limiter, now time.Time, tokens int) time.Duration {
+	missing := float64(tokens) - limiter.TokensAt(now)
 	if missing <= 0 {
 		return 0
 	}

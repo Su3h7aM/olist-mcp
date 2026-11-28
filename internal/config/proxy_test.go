@@ -25,7 +25,6 @@ func TestProxyOverrides(t *testing.T) {
 	for name, value := range map[string]string{
 		"GATEWAY_BUDGET_PER_MINUTE":           "50",
 		"GATEWAY_BUDGET_WRITE_PER_MINUTE":     "29",
-		"GATEWAY_BUDGET_SYNC_PERCENT":         "40",
 		"GATEWAY_BUDGET_BURST":                "4",
 		"GATEWAY_BUDGET_MAX_CONCURRENT":       "4",
 		"GATEWAY_BUDGET_RESERVE":              "0",
@@ -40,7 +39,7 @@ func TestProxyOverrides(t *testing.T) {
 		t.Setenv(name, value)
 	}
 	var want Proxy
-	want.Budget = ratelimit.Config{PerMinute: 50, WritePerMinute: 29, SyncPercent: 40, Burst: 4, MaxConcurrent: 4, MaxBlock: 3 * time.Minute}
+	want.Budget = ratelimit.Config{PerMinute: 50, WritePerMinute: 29, Burst: 4, MaxConcurrent: 4, MaxBlock: 3 * time.Minute}
 	want.Retry.Attempts, want.Retry.BaseDelay, want.Retry.MaxDelay = 6, time.Second, 7*time.Second
 	want.RequestTimeout, want.UpstreamTimeout, want.MaxResponseBytes = 90*time.Second, 8*time.Second, 1024
 	if p, err := loadProxy(); err != nil || p != want {
@@ -48,13 +47,15 @@ func TestProxyOverrides(t *testing.T) {
 	}
 }
 
-func TestProxyRejectsValuesAboveOlistShortLimit(t *testing.T) {
+func TestProxyRejectsCapacityOutsideClientReserveAndOlistShortLimit(t *testing.T) {
 	for _, name := range []string{"GATEWAY_BUDGET_BURST", "GATEWAY_BUDGET_MAX_CONCURRENT"} {
 		t.Run(name, func(t *testing.T) {
-			t.Setenv(name, "5")
-			_, err := loadProxy()
-			if err == nil || !strings.Contains(err.Error(), name) || !strings.Contains(err.Error(), "Olist short limit") {
-				t.Errorf("loadProxy error = %v, want an Olist short limit error for %s", err, name)
+			for _, value := range []string{"1", "5"} {
+				t.Setenv(name, value)
+				_, err := loadProxy()
+				if err == nil || !strings.Contains(err.Error(), name) || !strings.Contains(err.Error(), "between 2 and 4") {
+					t.Errorf("loadProxy error = %v, want a capacity error for %s=%s", err, name, value)
+				}
 			}
 		})
 	}

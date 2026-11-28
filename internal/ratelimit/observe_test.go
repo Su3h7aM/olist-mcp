@@ -142,9 +142,10 @@ func TestObserveKeepsRateOnLimitResponse(t *testing.T) {
 func TestLowerRateMakesCallersWaitLonger(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cfg := testConfig()
-		cfg.Burst = 1
 		b, clock := newBudget(t, cfg)
-		mustGrant(t, start(t.Context(), b))
+		for range cfg.Burst {
+			mustGrant(t, start(t.Context(), b))()
+		}
 		b.Observe(LaneLive, 200, headers(headerLimit, "40")) // 30 per minute
 
 		done := start(t.Context(), b)
@@ -153,6 +154,32 @@ func TestLowerRateMakesCallersWaitLonger(t *testing.T) {
 		clock.advance(time.Second)
 		mustGrant(t, done)
 	})
+}
+
+func TestEffectiveRate(t *testing.T) {
+	for _, test := range []struct {
+		name                      string
+		ceiling, percent, reserve int
+		reported                  uint64
+		want                      int
+	}{
+		{"default before a header", 31, 50, 10, 0, 15},
+		{"edited before a header", 60, 80, 10, 0, 48},
+		{"floor before a header", 5, 1, 10, 0, 1},
+		{"reported share rounds down", 60, 50, 10, 81, 40},
+		{"ceiling", 60, 90, 10, 120, 60},
+		{"header reserve", 60, 95, 10, 40, 30},
+		{"floor below reserve", 60, 90, 10, 5, 1},
+		{"floor for small share", 60, 1, 0, 60, 1},
+		{"largest reported limit", 60, 100, 10, math.MaxUint64, 60},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			quota := minuteQuota{ceiling: test.ceiling, percent: test.percent, reported: test.reported}
+			if got := quota.effectiveRate(test.reserve); got != test.want {
+				t.Errorf("rate = %d, want %d", got, test.want)
+			}
+		})
+	}
 }
 
 func TestRetryAfter(t *testing.T) {

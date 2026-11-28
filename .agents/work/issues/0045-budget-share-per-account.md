@@ -29,6 +29,7 @@ agent-4 works on `internal/web` in 0044 (tabs, Sync page, log filters). Your web
 - P0045-1 asks how to reserve client capacity when the burst or concurrency setting is one.
 - The coordinator accepted P0045-1. Burst and concurrency must each be 2 to 4. Sync reserves one slot and one read token. Before Olist reports a valid limit, apply the share to the environment ceiling. After that, use the lowest of the ceiling, the share of the reported limit, and the limit less the header reserve. Keep the one-request floor.
 - Migration 017 adds both shares. The audited update returns the account ID after commit. PostgreSQL tests passed for defaults, constraints, audit rollback, and isolation. The `internal/accounts` change defines the shared account setting and its validation.
+- The ratelimit, config, and proxy race tests passed. With an Olist read limit of 80 and share of 50%, idle sync started 40 requests in one minute and left a token for a live request. Under a burst at 60 requests per minute, the reserved token and slot served the first live request at once. Five queued live requests started before sync used another token. `internal/config` removes the old sync percentage and uses the ratelimit capacity validation. Proxy and integration tests now use capacities of at least two.
 
 ## Follow-ups
 

@@ -230,19 +230,24 @@ func TestBlockedAccountDoesNotBlockOthers(t *testing.T) {
 
 func TestNoSlotInUseDuringBackoff(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		h := newHarness(reply{status: 503, headers: []string{"Retry-After", "10"}}, reply{status: 200})
-		h.budget.MaxConcurrent = 1
+		backoff := reply{status: 503, headers: []string{"Retry-After", "10"}}
+		h := newHarness(backoff, backoff, reply{status: 200})
+		h.budget.MaxConcurrent = 2
 		handler := h.handler(t)
 		start := time.Now()
-		first := make(chan int)
-		go func() { first <- get(t, handler, orderURL).Code }()
-		synctest.Wait()
+		backingOff := make(chan int, h.budget.MaxConcurrent)
+		for range cap(backingOff) {
+			go func() { backingOff <- get(t, handler, orderURL).Code }()
+			synctest.Wait()
+		}
 
 		if w := get(t, handler, orderURL); w.Code != http.StatusOK || time.Since(start) != 0 {
-			t.Errorf("second request = %d after %s", w.Code, time.Since(start))
+			t.Errorf("request during backoff = %d after %s", w.Code, time.Since(start))
 		}
-		if code := <-first; code != http.StatusOK {
-			t.Errorf("first request = %d", code)
+		for range cap(backingOff) {
+			if code := <-backingOff; code != http.StatusOK {
+				t.Errorf("retried request = %d", code)
+			}
 		}
 	})
 }

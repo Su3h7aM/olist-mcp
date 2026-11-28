@@ -8,6 +8,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 )
 
 // fakeClock moves only when a test calls advance. The tests run in synctest
@@ -83,7 +85,7 @@ func (f *fakeClock) advance(d time.Duration) {
 
 // testConfig gives one token each second, so that expected waits are exact.
 func testConfig() Config {
-	return Config{PerMinute: 60, WritePerMinute: 30, SyncPercent: 25, Burst: 2, MaxConcurrent: 4, Reserve: 10, MaxBlock: 5 * time.Minute}
+	return Config{PerMinute: 60, WritePerMinute: 30, Burst: 2, MaxConcurrent: 4, Reserve: 10, MaxBlock: 5 * time.Minute}
 }
 
 func newRegistry(t *testing.T, cfg Config) *Registry {
@@ -101,7 +103,11 @@ func newBudget(t *testing.T, cfg Config) (*Budget, *fakeClock) {
 	t.Helper()
 	clock := newFakeClock()
 	cfg.Clock = clock
-	return newRegistry(t, cfg).For("empresa_01"), clock
+	budget := newRegistry(t, cfg).For("empresa_01")
+	if err := budget.SetShare(accounts.BudgetShare{ReadPercent: 100, WritePercent: 100}); err != nil {
+		t.Fatal(err)
+	}
+	return budget, clock
 }
 
 // headers builds response headers from name and value pairs.
