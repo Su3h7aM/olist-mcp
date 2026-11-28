@@ -32,7 +32,7 @@ func TestSyncStatusStates(t *testing.T) {
 	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 	ago := func(d time.Duration) *time.Time { at := now.Add(-d); return &at }
 	took := func(d time.Duration) *time.Duration { return &d }
-	limit := behindAfter * replica.Orders.Interval
+	limit := 2 * replica.Orders.Interval
 
 	for name, test := range map[string]struct {
 		row     *storage.Coverage

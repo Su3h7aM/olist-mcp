@@ -39,10 +39,6 @@ const (
 	SyncBehind SyncState = "behind"
 )
 
-// behindAfter is the lag, in sync intervals, from which a resource is behind:
-// a healthy sync stays near one interval.
-const behindAfter = 2
-
 // SyncFailure is the category of the failure recorded since the last complete
 // sync cycle. It is all the dashboard learns about a failure.
 type SyncFailure string
@@ -126,19 +122,14 @@ func (s *Sync) Status(ctx context.Context, now time.Time) ([]AccountSync, error)
 
 func resourceSync(resource replica.Resource, row storage.Coverage, now time.Time) ResourceSync {
 	status := ResourceSync{Resource: resource.Name, State: SyncIncomplete, LastSync: row.LastSync, Failure: syncFailure(row.LastError)}
-	if row.LastSync != nil {
-		// The data is as old as the start of the last complete cycle.
-		status.Lag = max(now.Sub(*row.LastSync), 0)
-		if row.Lag != nil {
-			status.Lag += *row.Lag
-		}
-	}
+	age, current := resource.Freshness(now, row.InitialLoadDone, row.LastSync, row.Lag)
+	status.Lag = age
 	switch {
 	case !row.InitialLoadDone:
-	case row.LastSync == nil || status.Lag > behindAfter*resource.Interval:
-		status.State = SyncBehind
-	default:
+	case current:
 		status.State = SyncCurrent
+	default:
+		status.State = SyncBehind
 	}
 	return status
 }

@@ -26,7 +26,6 @@ const (
 	AgentRowLimit                  = 25
 	agentRowBytes                  = 8 << 10
 	agentDetailBytes               = 32 << 10
-	maxCoverageLag                 = 30 * time.Minute
 )
 
 type Agent struct{ pool *pgxpool.Pool }
@@ -113,7 +112,7 @@ func (q *Agent) ReadAgent(ctx context.Context, accountID string, request AgentRe
 	if err != nil {
 		return AgentPage{}, err
 	}
-	page.Complete = page.Coverage.Fresh && ready && (request.ProductID == 0 || detailsReady) &&
+	page.Complete = page.Coverage.Fresh && !page.Coverage.SyncFailed && ready && (request.ProductID == 0 || detailsReady) &&
 		request.AfterID == 0 && page.NextID == 0 && !page.Truncated && (request.ID == 0 || len(page.Rows) == 1)
 	return page, tx.Commit(ctx)
 }
@@ -151,15 +150,23 @@ func scanAgentPage(ctx context.Context, tx pgx.Tx, statement string, args []any,
 
 func readCoverage(ctx context.Context, tx pgx.Tx, accountID string, resource AgentResource) (Coverage, error) {
 	var coverage Coverage
-	err := tx.QueryRow(ctx, `SELECT initial_load_done, last_sync, lag_seconds, sync_failed
+	var lag *time.Duration
+	err := tx.QueryRow(ctx, `SELECT initial_load_done, last_sync, lag, sync_failed
  FROM replica.read_coverage($1,$2)`, accountID, string(resource)).
-		Scan(&coverage.InitialLoadDone, &coverage.LastSync, &coverage.LagSeconds, &coverage.SyncFailed)
+		Scan(&coverage.InitialLoadDone, &coverage.LastSync, &lag, &coverage.SyncFailed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return coverage, nil
 	}
-	coverage.Fresh = coverage.InitialLoadDone && coverage.LastSync != nil && !coverage.SyncFailed &&
-		coverage.LagSeconds != nil && *coverage.LagSeconds <= int64(maxCoverageLag/time.Second)
-	return coverage, err
+	if err != nil {
+		return coverage, err
+	}
+	age, current := replica.SyncedResource(string(resource)).Freshness(time.Now(), coverage.InitialLoadDone, coverage.LastSync, lag)
+	coverage.Fresh = current
+	if coverage.LastSync != nil {
+		seconds := int64(age.Round(time.Second) / time.Second)
+		coverage.LagSeconds = &seconds
+	}
+	return coverage, nil
 }
 
 func agentQuery(accountID string, request AgentRequest) (string, []any, error) {

@@ -40,6 +40,7 @@ type mcpResponse struct {
 			Coverage  struct {
 				Fresh           bool
 				InitialLoadDone bool `json:"initial_load_done"`
+				SyncFailed      bool `json:"sync_failed"`
 			}
 		}
 	} `json:"structuredContent"`

@@ -17,6 +17,28 @@ var Orders = Resource{Name: "pedido", Interval: 15 * time.Minute}
 // SyncedResources lists every resource that the sync keeps.
 func SyncedResources() []Resource { return []Resource{Orders} }
 
+// SyncedResource returns the resource with this coverage name, or a zero Resource.
+func SyncedResource(name string) Resource {
+	for _, resource := range SyncedResources() {
+		if resource.Name == name {
+			return resource
+		}
+	}
+	return Resource{}
+}
+
+// Freshness gives the age of the last complete data and whether it is current.
+func (r Resource) Freshness(now time.Time, loaded bool, lastSync *time.Time, lag *time.Duration) (time.Duration, bool) {
+	if lastSync == nil {
+		return 0, false
+	}
+	age := max(now.Sub(*lastSync), 0)
+	if lag != nil {
+		age += *lag
+	}
+	return age, loaded && r.Interval > 0 && age <= 2*r.Interval
+}
+
 // The values of replica_coverage.last_error. The column holds only these fixed
 // texts, so that no upstream data reaches it.
 const (
