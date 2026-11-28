@@ -7,23 +7,26 @@ import "time"
 type Resource struct {
 	// Name identifies the resource in its coverage rows.
 	Name string
+	// Label names the resource to a person. Every page and message that names
+	// a resource in words uses it.
+	Label string
 	// Interval is the normal time between two sync cycles.
 	Interval time.Duration
 }
 
 // Orders is the order list with the order details.
-var Orders = Resource{Name: "pedido", Interval: 15 * time.Minute}
+var Orders = Resource{Name: "pedido", Label: "Orders", Interval: 15 * time.Minute}
 
 // Receivables covers the receivable list and details.
-var Receivables = Resource{Name: "conta_receber", Interval: 15 * time.Minute}
+var Receivables = Resource{Name: "conta_receber", Label: "Receivables", Interval: 15 * time.Minute}
 
 // Payables covers the payable list and details.
-var Payables = Resource{Name: "conta_pagar", Interval: 15 * time.Minute}
+var Payables = Resource{Name: "conta_pagar", Label: "Payables", Interval: 15 * time.Minute}
 
 // Contacts and Products cover their standalone lists and details.
 var (
-	Contacts = Resource{Name: "contato", Interval: 15 * time.Minute}
-	Products = Resource{Name: "produto", Interval: 15 * time.Minute}
+	Contacts = Resource{Name: "contato", Label: "Contacts", Interval: 15 * time.Minute}
+	Products = Resource{Name: "produto", Label: "Products", Interval: 15 * time.Minute}
 )
 
 // SyncedResources lists every resource that the sync keeps.

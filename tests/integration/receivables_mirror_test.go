@@ -106,11 +106,9 @@ func TestReceivablesMirrorParity(t *testing.T) {
 			if resource.Resource == replica.Receivables.Name && resource.State == admin.SyncCurrent {
 				compare(e.serviceToken, first, list+"/2", list+"/2", 0)
 				_, session := e.operator()
-				dashboard := g.send(request{url: g.callback + "/sync", header: map[string]string{"Cookie": "gateway_session=" + session}})
-				_, section, found := strings.Cut(dashboard.body, `<section aria-labelledby="sync-account-`+first+`"`)
-				section, _, _ = strings.Cut(section, "</section>")
-				if dashboard.status != http.StatusOK || !found || !strings.Contains(section, replica.Receivables.Name) || !strings.Contains(section, ">Current<") {
-					t.Fatalf("Sync page did not show current receivables for %s (HTTP %d)", first, dashboard.status)
+				_, row := syncDetail(t, g, session, first, replica.Receivables)
+				if !strings.Contains(row, ">"+replica.Receivables.Label+"<") || !strings.Contains(row, ">Current<") {
+					t.Fatalf("Sync page did not show current receivables for %s: %s", first, row)
 				}
 				return
 			}

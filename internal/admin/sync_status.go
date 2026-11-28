@@ -71,19 +71,73 @@ type AccountSync struct {
 	Resources []ResourceSync
 }
 
+// SyncHealth is the one status of the replica of an account, from the state of
+// the account and of its resources.
+type SyncHealth string
+
+const (
+	// HealthBlocked: the account must be authorized before the sync can run.
+	HealthBlocked SyncHealth = "blocked"
+	// HealthDisabled: the operator stopped the account.
+	HealthDisabled SyncHealth = "disabled"
+	// HealthFailing: a resource is behind or its last attempt failed.
+	HealthFailing SyncHealth = "failing"
+	// HealthLoading: the initial load of a resource is not done.
+	HealthLoading SyncHealth = "loading"
+	// HealthNotStarted: no resource has a sync yet.
+	HealthNotStarted SyncHealth = "not_started"
+	// HealthCurrent: every resource is current.
+	HealthCurrent SyncHealth = "current"
+)
+
+// Health is the worst thing that is true of the account.
+func (a AccountSync) Health() SyncHealth {
+	switch a.Account.Status {
+	case accounts.StatusDisabled:
+		return HealthDisabled
+	case accounts.StatusPendingAuthorization, accounts.StatusReauthorizationRequired:
+		return HealthBlocked
+	}
+	if slices.ContainsFunc(a.Resources, ResourceSync.Failing) {
+		return HealthFailing
+	}
+	count := func(state SyncState) (n int) {
+		for _, resource := range a.Resources {
+			if resource.State == state {
+				n++
+			}
+		}
+		return n
+	}
+	switch {
+	case count(SyncCurrent) == len(a.Resources):
+		return HealthCurrent
+	case count(SyncNotStarted) == len(a.Resources):
+		return HealthNotStarted
+	}
+	return HealthLoading
+}
+
 // NeedsAttention reports whether the operator has a reason to act or to look: a
 // missing authorization, a failed sync or old data. A disabled account is
 // stopped on purpose.
 func (a AccountSync) NeedsAttention() bool {
-	switch a.Account.Status {
-	case accounts.StatusDisabled:
-		return false
-	case accounts.StatusPendingAuthorization, accounts.StatusReauthorizationRequired:
-		return true
+	health := a.Health()
+	return health == HealthBlocked || health == HealthFailing
+}
+
+// Failing reports a failed sync or old data.
+func (r ResourceSync) Failing() bool { return r.Failure == SyncFailed || r.State == SyncBehind }
+
+// DataAge is the age of the oldest data among the resources that have data; ok
+// is false when none has.
+func (a AccountSync) DataAge() (age time.Duration, ok bool) {
+	for _, resource := range a.Resources {
+		if resource.LastSync != nil {
+			age, ok = max(age, resource.Lag), true
+		}
 	}
-	return slices.ContainsFunc(a.Resources, func(r ResourceSync) bool {
-		return r.Failure == SyncFailed || r.State == SyncBehind
-	})
+	return age, ok
 }
 
 // Status returns every account with the state of each synced resource at now.

@@ -31,6 +31,9 @@ The dashboard should stay usable on old browsers (for example an old iPad), with
 - One grid: header and content share `Column` and `Gutter`. Brand left edge = content left edge; last header control right edge = right edge of a list.
 - Width per page type: a list (every main tab) takes the whole `Column`, 1440 px at most, never the full width of an ultrawide screen. A page that is one form takes `FormPage` (768 px), a long form with choices side by side `WideFormPage` (1024 px), both from the left edge of the column. A dialog and the sign-in card are narrow. The column is the same on every tab, so nothing moves when the operator switches.
 - A wider screen changes the arrangement, not the size of things: stacked rows become columns (`lg:` or `xl:`, when every column fits), filters share one row, two tables sit side by side. Keep running text short (a hint or a sentence, not a line across the screen).
+- Use the width for the content. On a wide screen, no block leaves most of the row empty: a narrow label column next to tall stacked blocks, or a few values spread far apart, is a defect. One object is one row, and its facts are columns of that row. Look at the full page at 1920 and 2560 px before you report.
+- Show first what the operator must know at a glance; keep the rest one click away. A list row has the name, one status and at most one or two facts. Records, times, explanations and actions go in the dialog of the row (see Row detail). A page that repeats the same facts for every object (a grid of accounts by resources) buries the one that matters.
+- Do not show a value that the status already says (an "Initial load: Done" beside "Current"). A healthy row stays quiet: no sentence only to fill a column.
 - Stacked action buttons use `Action`: same width, one shared right edge, a clean column.
 - Breakpoints change arrangement only (stack vs. row, columns). Sizes stay fixed across breakpoints: control height, header height, page padding. A value like `py-6 sm:py-8` or `h-11 sm:h-10` makes things jump when the window crosses 640 px; do not write it. The maximum widths above are the exception by page type, never by breakpoint.
 - Use horizontal space. Two short blocks that fit on one line sit side by side, also at 390 px (for example two token dates, a field and its button). Stack only when the content does not fit.
@@ -99,6 +102,7 @@ Light, Dark and System (default). The choice persists, applies on every page inc
 - Short, plain, sentence case. Say each idea once; if the heading says it, delete the intro.
 - Controls name their action ("Reauthorize in Olist", "Edit credentials"). Errors name the problem and the recovery.
 - Operator words, not implementation words: "characters", not "bytes"; display names, not slugs; no internal codes as the message.
+- A thing has one name. A replica resource takes `Label` of `replica.Resource`; never show a table or column name, and add no second list of labels in a page.
 - Relative times first ("expires in 3 h"), exact UTC in `title`.
 
 ## Accessibility

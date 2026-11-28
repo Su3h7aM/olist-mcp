@@ -4,7 +4,10 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
+
+	"github.com/a-h/templ"
 
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
@@ -13,44 +16,160 @@ import (
 )
 
 func (d dashboard) syncPage(w http.ResponseWriter, r *http.Request, current session) {
+	list, now, ok := d.loadSync(w, r)
+	if !ok {
+		return
+	}
+	d.datastarPolicy(w)
+	render(w, r, http.StatusOK, syncView(d.base, current.csrf, "Sync", list, now, nil))
+}
+
+// syncDetailPage is the sync of one account, in a dialog over the Sync list.
+func (d dashboard) syncDetailPage(w http.ResponseWriter, r *http.Request, current session) {
+	list, now, ok := d.loadSync(w, r)
+	if !ok {
+		return
+	}
+	slug := r.PathValue("slug")
+	at := slices.IndexFunc(list, func(account admin.AccountSync) bool { return account.Account.Slug == slug })
+	if at < 0 {
+		d.notFound(w, r)
+		return
+	}
+	view := rowDetail{
+		title: list[at].Account.Name,
+		url:   d.base + "/sync/" + slug,
+		back:  d.base + "/sync",
+		body:  syncDetail(d.base, current.csrf, list[at], now),
+	}
+	d.showDetail(w, r, view, func(dialog templ.Component) {
+		render(w, r, http.StatusOK, syncView(d.base, current.csrf, view.title, list, now, dialog))
+	})
+}
+
+// loadSync reads the sync of every account, in the order of account lists.
+func (d dashboard) loadSync(w http.ResponseWriter, r *http.Request) ([]admin.AccountSync, time.Time, bool) {
 	now := time.Now()
 	list, err := d.sync.Status(r.Context(), now)
 	if err != nil {
 		serverError(w)
-		return
+		return nil, now, false
 	}
 	slices.SortStableFunc(list, func(a, b admin.AccountSync) int { return compareAccounts(a.Account, b.Account) })
-	d.datastarPolicy(w)
-	render(w, r, http.StatusOK, syncView(d.base, current.csrf, list, now))
+	return list, now, true
 }
 
 func syncAccountName(account admin.AccountSync) string { return account.Account.Name }
 
-// attentionSummary counts the accounts that give the operator a reason to act.
+// attentionSummary counts the accounts that give the operator a reason to act,
+// and those that still load.
 func attentionSummary(list []admin.AccountSync) string {
-	count := 0
+	attention, loading := 0, 0
 	for _, account := range list {
 		if account.NeedsAttention() {
-			count++
+			attention++
+		}
+		if account.Health() == admin.HealthLoading {
+			loading++
 		}
 	}
-	switch count {
+	summary := strconv.Itoa(attention) + " accounts need attention."
+	switch attention {
 	case 0:
-		return "No account needs attention."
+		summary = "No account needs attention."
 	case 1:
-		return "1 account needs attention."
+		summary = "1 account needs attention."
 	}
-	return strconv.Itoa(count) + " accounts need attention."
+	switch loading {
+	case 0:
+		return summary
+	case 1:
+		return summary + " 1 account is loading."
+	}
+	return summary + " " + strconv.Itoa(loading) + " accounts are loading."
 }
 
-var resourceLabels = map[string]string{replica.Orders.Name: "Orders"}
-
 // resourceLabel names a replica resource in words.
-func resourceLabel(resource string) string {
-	if label, ok := resourceLabels[resource]; ok {
-		return label
+func resourceLabel(resource string) string { return replica.SyncedResource(resource).Label }
+
+// resourceList names the resources that match, in words.
+func resourceList(account admin.AccountSync, match func(admin.ResourceSync) bool) string {
+	var labels []string
+	for _, resource := range account.Resources {
+		if match(resource) {
+			labels = append(labels, resourceLabel(resource.Resource))
+		}
 	}
-	return resource
+	if len(labels) == len(account.Resources) {
+		return "all resources"
+	}
+	return strings.Join(labels, ", ")
+}
+
+// syncHeadline is the one fact that the row of an account shows beside its
+// status. It is empty when the status says it all.
+func syncHeadline(account admin.AccountSync) string {
+	if needsNewCredentials(account.Account) {
+		return "Olist rejected the client ID or secret"
+	}
+	if title, _ := syncStop(account); title != "" {
+		return title
+	}
+	switch account.Health() {
+	case admin.HealthFailing:
+		behind := func(r admin.ResourceSync) bool { return r.State == admin.SyncBehind }
+		if slices.ContainsFunc(account.Resources, behind) {
+			return "Behind: " + resourceList(account, behind)
+		}
+		return "Last attempt failed: " + resourceList(account, admin.ResourceSync.Failing)
+	case admin.HealthLoading:
+		loaded := 0
+		for _, resource := range account.Resources {
+			if resource.State == admin.SyncCurrent {
+				loaded++
+			}
+		}
+		return strconv.Itoa(loaded) + " of " + strconv.Itoa(len(account.Resources)) + " resources loaded"
+	}
+	return ""
+}
+
+// syncHealth is the label and the tone of the badge of an account that can
+// sync. A blocked or disabled account shows its account status instead.
+func syncHealth(health admin.SyncHealth) (label, tone string) {
+	switch health {
+	case admin.HealthFailing:
+		return "Needs attention", "warning"
+	case admin.HealthLoading:
+		return "Loading", "info"
+	case admin.HealthCurrent:
+		return syncStateLabel(admin.SyncCurrent), syncStateTone(admin.SyncCurrent)
+	}
+	return syncStateLabel(admin.SyncNotStarted), syncStateTone(admin.SyncNotStarted)
+}
+
+// syncNotice explains failed attempts of one account once, for all the
+// resources that have the same explanation.
+type syncNotice struct {
+	help      string
+	resources []string
+}
+
+func syncNotices(account admin.AccountSync) []syncNotice {
+	var notices []syncNotice
+	for _, resource := range account.Resources {
+		help := syncFailureHelp(resource.Failure, account.Account.Status)
+		if help == "" {
+			continue
+		}
+		at := slices.IndexFunc(notices, func(n syncNotice) bool { return n.help == help })
+		if at < 0 {
+			at = len(notices)
+			notices = append(notices, syncNotice{help: help})
+		}
+		notices[at].resources = append(notices[at].resources, resourceLabel(resource.Resource))
+	}
+	return notices
 }
 
 func syncStateLabel(state admin.SyncState) string {

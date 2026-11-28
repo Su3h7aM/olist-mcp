@@ -9,126 +9,136 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/web/components"
 )
 
-// syncView lists every account with its resources, so that one look tells
-// which account needs the operator.
-templ syncView(base, csrf string, list []admin.AccountSync, now time.Time) {
-	@layout(page{base: base, title: "Sync", csrf: csrf, section: sectionSync, interactive: true}) {
+// syncView lists every account with its one status, so that one look tells
+// which account needs the operator. The rest is in the dialog of the account.
+templ syncView(base, csrf, title string, list []admin.AccountSync, now time.Time, detail templ.Component) {
+	@layout(page{base: base, title: title, csrf: csrf, section: sectionSync, interactive: true, detail: detail}) {
 		<section aria-labelledby="sync-title" class="rounded-xl border bg-card shadow-sm">
-			<div class={ components.Section }>
-				<h1 id="sync-title" class="text-xl font-semibold tracking-tight">Sync</h1>
-				if len(list) > 0 {
-					<p class="mt-2 text-sm text-muted-foreground">{ attentionSummary(list) }</p>
-				}
-			</div>
 			if len(list) == 0 {
+				@listHeader("sync-title", "Sync", "")
 				<div class={ components.Section, components.Separated, components.ActionRow }>
 					<p class="text-sm text-muted-foreground">No accounts yet. Add one to start the sync.</p>
 					@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(base + "/add"), Class: components.Action}) { Add account }
 				</div>
 			} else {
 				{{ shared := sharedNames(list, syncAccountName) }}
-				for _, account := range list {
-					@syncAccount(base, csrf, account, shared, now)
-				}
-				<p class={ components.Section, components.Separated, components.Hint }>Lag is the age of the replica data: later changes in Olist can be missing. Reload the page to update.</p>
+				@listHeader("sync-title", "Sync", attentionSummary(list))
+				@listFilter("Filter accounts", "No account matches.")
+				<ul class={ components.Separated, "divide-y" }>
+					for _, account := range list {
+						@syncRow(base, account, shared)
+					}
+				</ul>
 			}
 		</section>
 	}
 }
 
-// syncAccount is the section of one account. The account status shows only when
-// it is not active, because it is then the reason why the sync does not run.
-// The negative margin of the title row keeps the 44 px name link and gives the
-// section the same space above and below its text.
-templ syncAccount(base, csrf string, account admin.AccountSync, shared map[string]bool, now time.Time) {
+// syncRow is one account: its name, status, one fact and the age of its data.
+templ syncRow(base string, account admin.AccountSync, shared map[string]bool) {
+	{{
+		summary := account.Account
+		headline := syncHeadline(account)
+	}}
+	<li id={ "sync-row-" + summary.Slug } { filterRow(summary.Name, summary.Slug)... }>
+		@rowLink(base+"/sync/"+summary.Slug, "grid min-h-14 grid-cols-[minmax(0,1fr)_auto] content-center items-center gap-x-3 gap-y-1.5 lg:grid-cols-[minmax(0,2fr)_12rem_minmax(0,3fr)_7rem] lg:gap-x-6") {
+			<span class="flex min-w-0 flex-wrap items-baseline gap-x-2">
+				<span class="min-w-0 text-sm font-medium break-words">{ summary.Name }</span>
+				if shared[strings.ToLower(summary.Name)] {
+					<code class="font-mono text-xs break-all text-muted-foreground">{ summary.Slug }</code>
+				}
+			</span>
+			<span class="justify-self-end lg:justify-self-start">
+				@syncBadge(account)
+			</span>
+			<span class="col-start-1 min-w-0 text-sm break-words text-muted-foreground empty:hidden lg:col-start-3 lg:empty:block">{ headline }</span>
+			<span class="col-start-2 self-end justify-self-end text-xs whitespace-nowrap text-muted-foreground tabular-nums lg:col-start-4 lg:self-center">
+				if age, ok := account.DataAge(); ok {
+					{ span(age) } old
+				}
+			</span>
+		}
+	</li>
+}
+
+templ syncBadge(account admin.AccountSync) {
+	switch account.Health() {
+		case admin.HealthBlocked, admin.HealthDisabled:
+			@statusBadge(account.Account.Status)
+		default:
+			{{ label, tone := syncHealth(account.Health()) }}
+			@components.Badge(tone) {
+				{ label }
+			}
+	}
+}
+
+// syncDetail is everything about the sync of one account: why it does not run
+// with the next action, each resource, and the failed attempts.
+templ syncDetail(base, csrf string, account admin.AccountSync, now time.Time) {
 	{{
 		summary := account.Account
 		path := base + "/accounts/" + summary.Slug
 		title, text := syncStop(account)
 	}}
-	<section aria-labelledby={ "sync-account-" + summary.Slug } class={ components.Section, components.Separated, "lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] lg:items-start lg:gap-x-6" }>
-		<div class="-mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1">
-			<h2 id={ "sync-account-" + summary.Slug } class="min-w-0 text-base font-semibold">
-				@detailLink(path, "flex min-h-11 items-center rounded-sm text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring") {
-					<span class="min-w-0 break-words">{ summary.Name }</span>
+	<div class={ components.Section, "flex flex-wrap items-center gap-x-3 gap-y-1.5" }>
+		@syncBadge(account)
+		<code class="font-mono text-xs break-all text-muted-foreground">{ summary.Slug }</code>
+	</div>
+	if title != "" {
+		<div class={ components.Section, components.Separated, components.ActionRow }>
+			<p class="min-w-0 text-sm"><span class="font-medium">{ title }.</span> <span class="text-muted-foreground">{ text }</span></p>
+			switch {
+				case needsNewCredentials(summary):
+					@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(path), Class: components.Action, Attributes: openDetail(path)}) { Open account }
+				case summary.Status == accounts.StatusDisabled:
+					@enableButton(path, csrf, "outline")
+				case summary.Status == accounts.StatusPendingAuthorization:
+					@authorizeButton(path, csrf, "default") { Authorize in Olist }
+				case summary.Status == accounts.StatusReauthorizationRequired:
+					@authorizeButton(path, csrf, "default") { Reauthorize in Olist }
+			}
+		</div>
+	}
+	if notices := syncNotices(account); len(notices) > 0 {
+		<div class={ components.Section, components.Separated, "*:first:mt-0" }>
+			for _, notice := range notices {
+				@errorPanel(notice.help) {
+					A sync attempt failed: { strings.Join(notice.resources, ", ") }
 				}
-			</h2>
-			if shared[strings.ToLower(summary.Name)] {
-				<code class="font-mono text-xs break-all text-muted-foreground">{ summary.Slug }</code>
-			}
-			if summary.Status != accounts.StatusActive {
-				@statusBadge(summary.Status)
 			}
 		</div>
-		<div class="min-w-0">
-			for _, resource := range account.Resources {
-				@syncResource(resource, summary.Status, now)
-			}
-			if title != "" {
-				<div class={ "mt-4", components.ActionRow }>
-					<p class="min-w-0 text-sm"><span class="font-medium">{ title }.</span> <span class="text-muted-foreground">{ text }</span></p>
-					switch {
-						case needsNewCredentials(summary):
-							@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(path), Class: components.Action, Attributes: openDetail(path)}) { Open account }
-						case summary.Status == accounts.StatusDisabled:
-							@enableButton(path, csrf, "outline")
-						case summary.Status == accounts.StatusPendingAuthorization:
-							@authorizeButton(path, csrf, "default") { Authorize in Olist }
-						case summary.Status == accounts.StatusReauthorizationRequired:
-							@authorizeButton(path, csrf, "default") { Reauthorize in Olist }
-					}
-				</div>
-			}
-		</div>
-	</section>
+	}
+	<ul class={ components.Separated, "divide-y" }>
+		for _, resource := range account.Resources {
+			@syncResource(resource, now)
+		}
+	</ul>
+	<div class={ components.Section, components.Separated, components.ActionRow }>
+		<p class={ "min-w-0", components.Hint }>Data age: later changes in Olist can be missing. Reload the page to update.</p>
+		if !needsNewCredentials(summary) {
+			@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(path), Variant: "outline", Class: components.Action, Attributes: openDetail(path)}) { Open account }
+		}
+	</div>
 }
 
-templ syncResource(resource admin.ResourceSync, status accounts.Status, now time.Time) {
-	<div class="mt-2 lg:mt-0 lg:not-first:mt-4">
-		<div class="flex items-center gap-3">
-			<h3 class="text-sm font-medium">{ resourceLabel(resource.Resource) }</h3>
+// syncResource is one resource of an account.
+templ syncResource(resource admin.ResourceSync, now time.Time) {
+	<li id={ "sync-resource-" + resource.Resource } class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 px-4 py-3 sm:grid-cols-[7rem_7rem_minmax(0,1fr)] sm:px-6">
+		<h3 class="text-sm font-medium">{ resourceLabel(resource.Resource) }</h3>
+		<span class="justify-self-end sm:justify-self-start">
 			@components.Badge(syncStateTone(resource.State)) {
 				{ syncStateLabel(resource.State) }
 			}
-		</div>
-		if resource.State != admin.SyncNotStarted {
-			<dl class="mt-2 grid grid-cols-3 gap-4 text-sm sm:gap-6">
-				<div class="min-w-0">
-					<dt class="text-muted-foreground">Initial load</dt>
-					<dd class="mt-1 font-medium">
-						if resource.State == admin.SyncIncomplete {
-							Not finished
-						} else {
-							Done
-						}
-					</dd>
-				</div>
-				<div class="min-w-0">
-					<dt class="text-muted-foreground">Last sync</dt>
-					<dd class="mt-1 font-medium">
-						if resource.LastSync == nil {
-							Never
-						} else {
-							@pastTime(*resource.LastSync, now)
-						}
-					</dd>
-				</div>
-				<div class="min-w-0">
-					<dt class="text-muted-foreground">Lag</dt>
-					<dd class="mt-1 font-medium">
-						if resource.LastSync == nil {
-							Unknown
-						} else {
-							{ span(resource.Lag) }
-						}
-					</dd>
-				</div>
-			</dl>
-		}
-		if help := syncFailureHelp(resource.Failure, status); help != "" {
-			@errorPanel(help) {
-				A sync attempt failed
+		</span>
+		<p class="col-span-2 flex min-w-0 flex-wrap gap-x-3 text-sm text-muted-foreground empty:hidden sm:col-span-1">
+			if resource.State == admin.SyncIncomplete {
+				<span>Initial load not done</span>
 			}
-		}
-	</div>
+			if resource.LastSync != nil {
+				<span>Synced @pastTime(*resource.LastSync, now)</span>
+				<span>Data age { span(resource.Lag) }</span>
+			}
+		</p>
+	</li>
 }

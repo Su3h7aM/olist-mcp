@@ -39,7 +39,7 @@ func TestRowDetailByClickAndByAddress(t *testing.T) {
 	patch := openRow(t, f.handler, "/log/7?live=1&account=north", f.session)
 	mustContain(t, "patch", patch, "datastar-patch-elements", `<div id="detail">`, `<dialog id="detail-dialog"`, `aria-labelledby="detail-title"`,
 		"history.replaceState", "el.showModal()", `href="/operator/log?`+filtered+`" aria-label="Close"`, "192.0.2.9")
-	mustNotContain(t, "patch", patch, "<html", "log-results", "data-back")
+	mustNotContain(t, "patch", patch, "<html", "log-results", `data-back="`)
 
 	page := f.get("/log/7?live=1&account=north", http.StatusOK)
 	mustContain(t, "page load", page, "<html", `id="log-results"`, "log/stream?account=north", `<dialog id="detail-dialog"`,

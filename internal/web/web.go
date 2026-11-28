@@ -78,6 +78,7 @@ func New(options Options) http.Handler {
 	mux.HandleFunc("POST /accounts/{slug}/credentials", d.authenticated(d.editCredentials))
 	mux.HandleFunc("POST /accounts/{slug}/delete", d.authenticated(d.deleteAccount))
 	mux.HandleFunc("GET /sync", d.authenticated(d.syncPage))
+	mux.HandleFunc("GET /sync/{slug}", d.authenticated(d.syncDetailPage))
 	mux.HandleFunc("GET /credentials", d.authenticated(d.credentialsHome))
 	mux.HandleFunc("GET /credentials/add", d.authenticated(d.addCredentialPage))
 	mux.HandleFunc("POST /credentials", d.authenticated(d.createCredential))

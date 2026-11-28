@@ -11,6 +11,7 @@ Rules:
 
 ## Open
 
+- [P0044-1](PROPOSALS.md#p0044-1-name-the-contact-resource-the-same-in-the-mcp-and-the-dashboard) Name the contact resource the same in the MCP and the dashboard. Issue 0044. open.
 
 
 ## Accepted

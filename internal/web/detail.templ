@@ -50,9 +50,14 @@ templ detailOutlet(content templ.Component) {
 // page is the address of the detail, so a reload or a copied link shows it
 // again; closing gives the list its address back. loaded is true when the page
 // arrived with the dialog, so the browser has no earlier address to return to.
+// A detail that opens from another one replaces its content and keeps the
+// address of the list, which the patch must not remove.
 templ detailDialog(view rowDetail, loaded bool) {
 	{{
-		attributes := templ.Attributes{"data-on:close": "history.replaceState(null, '', el.dataset.back); el.remove()"}
+		attributes := templ.Attributes{
+			"data-on:close":      "history.replaceState(null, '', el.dataset.back); el.remove()",
+			"data-preserve-attr": "data-back",
+		}
 		if loaded {
 			attributes["data-back"] = view.back
 		}

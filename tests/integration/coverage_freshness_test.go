@@ -41,12 +41,9 @@ func TestDashboardAndMCPCoverageFreshness(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		dashboard := g.send(request{url: g.callback + "/sync", header: map[string]string{"Cookie": "gateway_session=" + session}})
-		_, section, found := strings.Cut(dashboard.body, `<section aria-labelledby="sync-account-`+company+`"`)
-		section, _, _ = strings.Cut(section, "</section>")
-		if dashboard.status != http.StatusOK || !found || !strings.Contains(section, ">"+test.state+"<") ||
-			strings.Contains(section, "A sync attempt failed") != test.failed {
-			t.Fatalf("dashboard: expected %s, failed=%v, got HTTP %d: %s", test.state, test.failed, dashboard.status, section)
+		page, row := syncDetail(t, g, session, company, replica.Orders)
+		if !strings.Contains(row, ">"+test.state+"<") || strings.Contains(page, "A sync attempt failed: "+replica.Orders.Label) != test.failed {
+			t.Fatalf("dashboard: expected %s, failed=%v, got %s", test.state, test.failed, row)
 		}
 		res := sendMCP(t, g, e.serviceToken, "tools/call", "search_orders", `{"accounts":["`+company+`"]}`)
 		result := parseMCP(t, res)
@@ -60,4 +57,17 @@ func TestDashboardAndMCPCoverageFreshness(t *testing.T) {
 			t.Fatalf("MCP: expected fresh=%v, failed=%v, got %+v", test.fresh, test.failed, coverage)
 		}
 	}
+}
+
+// syncDetail is the sync detail of an account, as the dashboard shows it at the
+// address of that detail: the page and the part about one resource.
+func syncDetail(t *testing.T, g *instance, session, account string, resource replica.Resource) (page, row string) {
+	t.Helper()
+	res := g.send(request{url: g.callback + "/sync/" + account, header: map[string]string{"Cookie": "gateway_session=" + session}})
+	_, row, found := strings.Cut(res.body, `<li id="sync-resource-`+resource.Name+`"`)
+	if res.status != http.StatusOK || !found {
+		t.Fatalf("sync detail of %s: HTTP %d, resource found %v", account, res.status, found)
+	}
+	row, _, _ = strings.Cut(row, "</li>")
+	return res.body, row
 }

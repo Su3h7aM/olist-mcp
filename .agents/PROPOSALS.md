@@ -223,3 +223,18 @@ Source references from the spike include `mcp-go go-sdk/mcp/streamable.go:288`, 
 **Recommendation.** Use the shared full-scan path and its two-scan deletion rule. Refresh details in priority order each cycle. Use the normal sync interval and budget, then measure the cost in the pilot. Add an overlapping update window only after confirmation of the filter and its time and boundary rules.
 
 **Answer.** Accepted. The catalog confirms that the list has only issue-date and due-date filters, and ARCH.md already gives full scans to resources without an update filter, so no new decision is needed. Conditions: the normal sync lane and its cap; details fetched when the list item is new or changed, the rest in a rolling sweep in priority order inside the same budget; coverage never reports more than the sweep has checked; the worst-case revisit time is documented for the pilot to measure.
+
+### P0044-1: Name the contact resource the same in the MCP and the dashboard
+
+- Date: 2026-11-28
+- Issue: 0044
+- Author: agent-4
+- Status: open
+
+**Context.** Each synced resource now has one label, `replica.Resource.Label`: Orders, Receivables, Contacts, Products, Payables. Issue 0044 asks for the same label where the MCP names resources. The MCP agrees on orders and products. It says "customers" for the `contato` resource (`search_customers`, `count_customers`, `get_customer`), but these tools read every contact: the query has no type predicate, and payables also link to a contact. The permission editor shows the Portuguese tags of the Olist contract. A tool name is a client contract, so 0044 changed no MCP code.
+
+**Options.** (1) Keep the tool names and say "contacts" in the three descriptions. (2) Rename the tools to `*_contacts` and take the words from `Label`. (3) Show "Customers" in the dashboard: wrong for the other contacts.
+
+**Recommendation.** (2) before the first release, while no client depends on the names; else (1).
+
+**Answer.**

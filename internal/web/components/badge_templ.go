@@ -13,6 +13,7 @@ import templruntime "github.com/a-h/templ/runtime"
 // classes, which DatastarUI ports, with semantic tones for status.
 
 var badgeTone = map[string]string{
+	"info":        "border-primary/30 bg-primary/10 text-primary",
 	"success":     "border-success/30 bg-success/10 text-success",
 	"warning":     "border-warning/30 bg-warning/10 text-warning",
 	"destructive": "border-destructive/30 bg-destructive/10 text-destructive",

@@ -37,6 +37,13 @@ Keep the simplicity rule of 0036: Datastar and Go, no new scripts unless there i
 
 - 2026-11-28 (agent-4): Started in workspace `agent-4`. Plan: (1) straight tab indicator, (2) shared resource labels and an account × resource layout on Sync, (3) access log filters that apply on change, (4) a fixed demo container name. The coordinator added goal item 5 and its criteria during the first change.
 - Outside `touches:`, expected: `internal/replica` (the shared label), `tests/integration` (a test reads the raw name on the page), `scripts/lib/postgres.sh` (container name).
+- Tab indicator: cause is `rounded-sm` on the element that draws `border-b-2`. Now `rounded-t-sm`.
+- Sync: raw names came from a label map in `internal/web/sync.go` that held only `Orders`. The label is now `replica.Resource.Label` (`internal/replica/coverage.go`, outside `touches:`): Orders, Receivables, Contacts, Products, Payables. `tests/integration/receivables_mirror_test.go` read the raw name on the page and now reads the label.
+- Sync layout, first version: an account × resource table. The developer did not like it on a wide screen and asked for research and for a clean page: the important facts at a glance, the rest one click away, not heavy.
+- Research (public pages and screenshots): Airbyte connection status (https://docs.airbyte.com/platform/cloud/managing-airbyte-cloud/review-connection-status), Fivetran connections (https://fivetran.com/docs/getting-started/fivetran-dashboard/connectors), Healthchecks.io check list (https://healthchecks.io/), Syncthing GUI (https://docs.syncthing.net/intro/gui.html), Argo CD, Uptime Kuma, NN/g data tables (https://www.nngroup.com/articles/data-tables/), and Impeccable `skill/reference/layout.md`, `operate.md`, `distill.md` (`.refs/impeccable`, `2fc5e14`). Common points: one row for each object with columns; a summary first and detail on demand; progress on the item that syncs.
+- Sync layout, now: one row for each account (name, one status, one fact, data age) with the name filter. A click opens the account sync detail in a dialog at `/sync/{slug}` (the row detail rule of 0036): reason and next action, each resource, failed attempts, and "Open account". No `<details>`: the dialog is the pattern of every other list. "Initial load: Done" is gone, because Current and Behind say it.
+- The one status of an account is `admin.AccountSync.Health` (outside `touches:`, with `DataAge`). `NeedsAttention` uses it and keeps its meaning.
+- MCP: its tool descriptions say "orders", "customers" and "products". "Customers" reads the `contato` resource, which also holds suppliers, so the page says "Contacts". No MCP change here (see the report).
 
 ## Follow-ups
 

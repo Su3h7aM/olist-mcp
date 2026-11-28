@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -32,13 +33,23 @@ func (s *syncStore) ReplicaCoverage(context.Context) ([]storage.Coverage, error)
 
 func (s *syncStore) PausedAccounts(context.Context) ([]string, error) { return s.paused, nil }
 
-// add registers an account; a nil row means that no sync ran.
+// add registers an account with the same coverage for every resource; a nil row
+// means that no sync ran.
 func (s *syncStore) add(account storage.AccountSummary, row *storage.Coverage) {
 	s.accounts = append(s.accounts, account)
 	if row != nil {
-		row.AccountID, row.Resource = account.ID, replica.Orders.Name
-		s.coverage = append(s.coverage, *row)
+		for _, resource := range replica.SyncedResources() {
+			s.cover(account, resource, row)
+		}
 	}
+}
+
+// cover records the coverage of one resource of an account.
+func (s *syncStore) cover(account storage.AccountSummary, resource replica.Resource, row *storage.Coverage) {
+	one := *row
+	one.AccountID, one.Resource = account.ID, resource.Name
+	s.coverage = slices.DeleteFunc(s.coverage, func(c storage.Coverage) bool { return c.AccountID == one.AccountID && c.Resource == one.Resource })
+	s.coverage = append(s.coverage, one)
 }
 
 func newSyncFixture(t *testing.T) (credentialsFixture, *syncStore) {
@@ -52,15 +63,21 @@ func newSyncFixture(t *testing.T) (credentialsFixture, *syncStore) {
 	return credentialsFixture{t: t, handler: handler, session: session, csrf: csrf}, store
 }
 
-// accountSection is the part of the page about one account.
-func accountSection(t *testing.T, body, slug string) string {
+// listRow is the row of one account in the Sync list.
+func listRow(t *testing.T, body, slug string) string {
 	t.Helper()
-	_, rest, found := strings.Cut(body, `<section aria-labelledby="sync-account-`+slug+`"`)
+	_, rest, found := strings.Cut(body, `<li id="sync-row-`+slug+`"`)
 	if !found {
-		t.Fatalf("no section of %s", slug)
+		t.Fatalf("no row of %s", slug)
 	}
-	section, _, _ := strings.Cut(rest, "</section>")
-	return section
+	row, _, _ := strings.Cut(rest, "</li>")
+	return row
+}
+
+// detail is the dialog that a click on the row of an account gets.
+func (f credentialsFixture) detail(slug string) string {
+	f.t.Helper()
+	return openRow(f.t, f.handler, "/sync/"+slug, f.session)
 }
 
 func synced(ago time.Duration, lastError string) *storage.Coverage {
@@ -85,48 +102,94 @@ func TestSyncPageStates(t *testing.T) {
 	store.paused = []string{"id-reauth", "id-resuming"}
 
 	body := f.get("/sync", http.StatusOK)
-	mustContain(t, "page", body, `href="/operator/sync" aria-current="page"`, "5 accounts need attention.", "Lag is the age of the replica data")
+	mustContain(t, "page", body, `href="/operator/sync" aria-current="page"`, "5 accounts need attention. 1 account is loading.", "Filter accounts")
+	// The list holds one status and one fact; the rest is in the dialog.
+	mustNotContain(t, "page", body, "<form method=\"post\" action=\"/operator/accounts", "Initial load not done", "A sync attempt failed")
 
-	actions := []string{"Authorize in Olist", "Reauthorize in Olist", "Enable account", "Open account"}
+	actions := []string{"Authorize in Olist", "Reauthorize in Olist", "Enable account"}
 	for slug, want := range map[string]struct {
-		contains []string
-		action   string
+		row, detail []string
+		action      string
 	}{
-		"current":  {contains: []string{"Orders", "Current", "Done", ">4 min ago<", "4 min"}},
-		"behind":   {contains: []string{"Behind", "Done", ">3 h ago<"}},
-		"failed":   {contains: []string{"Current", "A sync attempt failed", "The sync retries by itself."}},
-		"loading":  {contains: []string{"Incomplete", "Not finished", "Never", "Unknown"}},
-		"fresh":    {contains: []string{"Not started"}},
-		"pending":  {contains: []string{"Pending authorization", "Not started", "Sync waits for authorization."}, action: "Authorize in Olist"},
-		"reauth":   {contains: []string{"Reauthorization required", "Behind", "Sync jobs paused", "Olist no longer accepts the tokens."}, action: "Reauthorize in Olist"},
-		"stopped":  {contains: []string{"Disabled", "Sync stopped", "The account is disabled.", "A sync attempt failed", "clears after the next complete sync"}, action: "Enable account"},
-		"rejected": {contains: []string{"Olist rejected the client ID or secret.", `href="/operator/accounts/rejected"`}, action: "Open account"},
-		"resuming": {contains: []string{"Sync jobs paused", "resume within a minute", "Olist asked for a new authorization."}},
+		"current":  {row: []string{">Current<", "4 min old"}, detail: []string{">4 min ago<", "Data age 4 min"}},
+		"behind":   {row: []string{"Needs attention", "Behind: all resources", "3 h old"}, detail: []string{">Behind<", ">3 h ago<"}},
+		"failed":   {row: []string{"Needs attention", "Last attempt failed: all resources"}, detail: []string{">Current<", "A sync attempt failed: Orders, Receivables", "The sync retries by itself."}},
+		"loading":  {row: []string{">Loading<", "0 of 5 resources loaded"}, detail: []string{">Incomplete<", "Initial load not done"}},
+		"fresh":    {row: []string{">Not started<"}, detail: []string{">Not started<"}},
+		"pending":  {row: []string{"Pending authorization", "Sync waits for authorization"}, detail: []string{">Not started<"}, action: "Authorize in Olist"},
+		"reauth":   {row: []string{"Reauthorization required", "Sync jobs paused"}, detail: []string{">Behind<", "Olist no longer accepts the tokens."}, action: "Reauthorize in Olist"},
+		"stopped":  {row: []string{"Disabled", "Sync stopped"}, detail: []string{"The account is disabled.", "A sync attempt failed", "clears after the next complete sync"}, action: "Enable account"},
+		"rejected": {row: []string{"Olist rejected the client ID or secret"}, detail: []string{"Edit them, then authorize."}},
+		"resuming": {row: []string{"Sync jobs paused"}, detail: []string{"resume within a minute", "Olist asked for a new authorization."}},
 	} {
-		section := accountSection(t, body, slug)
-		mustContain(t, slug, section, want.contains...)
-		mustContain(t, slug, section, `href="/operator/accounts/`+slug+`"`)
+		row := listRow(t, body, slug)
+		mustContain(t, slug, row, want.row...)
+		mustContain(t, slug, row, `href="/operator/sync/`+slug+`"`)
+		detail := f.detail(slug)
+		mustContain(t, slug, detail, want.detail...)
+		mustContain(t, slug, detail, `href="/operator/accounts/`+slug+`"`)
 		for _, action := range actions {
-			if got := strings.Contains(section, action); got != (action == want.action) {
+			if got := strings.Contains(detail, action); got != (action == want.action) {
 				t.Errorf("%s: action %q shown = %v", slug, action, got)
 			}
 		}
+		if got := strings.Count(detail, "Open account"); got != 1 {
+			t.Errorf("%s: %d actions to open the account", slug, got)
+		}
 	}
 	for _, slug := range []string{"current", "behind", "loading", "fresh", "pending"} {
-		mustNotContain(t, slug, accountSection(t, body, slug), "A sync attempt failed")
+		mustNotContain(t, slug, f.detail(slug), "A sync attempt failed")
 	}
-	mustNotContain(t, "fresh", accountSection(t, body, "fresh"), "Initial load", "Sync waits")
-	// An active account shows no account badge: only its sync state.
-	mustNotContain(t, "current", accountSection(t, body, "current"), "Active", "Sync jobs paused", "<form")
+	mustNotContain(t, "fresh", f.detail("fresh"), "Initial load", "Synced", "Sync waits")
+	mustNotContain(t, "current", f.detail("current"), "Sync jobs paused", "<form")
 	// The pause note already says why the authorization is missing.
-	mustNotContain(t, "reauth", accountSection(t, body, "reauth"), "A sync attempt failed")
-	mustNotContain(t, "stopped", accountSection(t, body, "stopped"), "retries by itself")
+	mustNotContain(t, "reauth", f.detail("reauth"), "A sync attempt failed")
+	mustNotContain(t, "stopped", f.detail("stopped"), "retries by itself")
 	// The recorded text is a category; the page words it itself. (The other
 	// recorded text is part of the badge "Reauthorization required".)
 	mustNotContain(t, "page", body, replica.CoverageSyncFailed)
-	mustContain(t, "reauthorize form", accountSection(t, body, "reauth"),
+	mustContain(t, "reauthorize form", f.detail("reauth"),
 		`action="/operator/accounts/reauth/authorize"`, `name="csrf" value="`+f.csrf+`"`)
-	mustContain(t, "enable form", accountSection(t, body, "stopped"), `action="/operator/accounts/stopped/enable"`)
+	mustContain(t, "enable form", f.detail("stopped"), `action="/operator/accounts/stopped/enable"`)
+
+	// The account dialog that "Open account" puts in place of this one keeps the
+	// address of the Sync list to return to.
+	mustContain(t, "return address", f.detail("current"), `data-preserve-attr="data-back"`)
+
+	// The address of a detail shows the list with the dialog over it.
+	loaded := f.get("/sync/behind", http.StatusOK)
+	mustContain(t, "loaded detail", loaded, `id="detail-dialog"`, `data-back="/operator/sync"`, `<li id="sync-row-current"`)
+	f.get("/sync/unknown", http.StatusNotFound)
+}
+
+func TestSyncPageNamesResourcesInWords(t *testing.T) {
+	f, store := newSyncFixture(t)
+	store.add(summary("north", "North Store", accounts.StatusActive), synced(time.Minute, ""))
+	detail := f.detail("north")
+	for _, resource := range replica.SyncedResources() {
+		if got := strings.Count(detail, ">"+resource.Label+"<"); got != 1 {
+			t.Errorf("label %q shown %d times", resource.Label, got)
+		}
+		mustNotContain(t, "raw name", detail, ">"+resource.Name+"<")
+	}
+}
+
+func TestSyncPageExplainsFailuresOncePerCause(t *testing.T) {
+	f, store := newSyncFixture(t)
+	account := summary("north", "North Store", accounts.StatusActive)
+	store.add(account, synced(time.Minute, ""))
+	store.cover(account, replica.Orders, synced(time.Minute, replica.CoverageSyncFailed))
+	store.cover(account, replica.Receivables, synced(time.Minute, replica.Receivables.SyncFailure()))
+	store.cover(account, replica.Payables, synced(time.Minute, replica.CoverageAuthorizationRequired))
+	mustContain(t, "row", listRow(t, f.get("/sync", http.StatusOK), "north"), "Last attempt failed: Orders, Receivables")
+	detail := f.detail("north")
+	mustContain(t, "notices", detail,
+		"A sync attempt failed: Orders, Receivables", "A sync attempt failed: Payables", "The account is authorized now")
+	for text, want := range map[string]int{"A sync attempt failed": 2, "The sync retries by itself.": 1} {
+		if got := strings.Count(detail, text); got != want {
+			t.Errorf("%q shown %d times, want %d", text, got, want)
+		}
+	}
 }
 
 func TestSyncPageNeverShowsRecordedText(t *testing.T) {
@@ -134,26 +197,28 @@ func TestSyncPageNeverShowsRecordedText(t *testing.T) {
 	const recorded = `status 500: {"access_token":"fake-upstream-secret","cliente":"Maria Teste"}`
 	store.add(summary("north", "North Store", accounts.StatusActive), synced(time.Minute, recorded))
 	body := f.get("/sync", http.StatusOK)
-	mustContain(t, "failure", body, "A sync attempt failed", "1 account needs attention.")
-	mustNotContain(t, "failure", body, "status 500", "fake-upstream-secret", "Maria Teste", "access_token")
+	mustContain(t, "failure", body, "Last attempt failed", "1 account needs attention.")
+	for _, page := range []string{body, f.detail("north")} {
+		mustNotContain(t, "failure", page, "status 500", "fake-upstream-secret", "Maria Teste", "access_token")
+	}
 }
 
 func TestSyncPageOrderNamesAndEmpty(t *testing.T) {
 	f, store := newSyncFixture(t)
 	empty := f.get("/sync", http.StatusOK)
 	mustContain(t, "empty", empty, "No accounts yet.", `href="/operator/add"`)
-	mustNotContain(t, "empty", empty, "attention", "Lag is")
+	mustNotContain(t, "empty", empty, "attention", "Filter accounts")
 
 	store.add(summary("a_west", "West Store", accounts.StatusActive), synced(0, ""))
 	store.add(summary("b_twin", "East Store", accounts.StatusActive), synced(0, ""))
 	store.add(summary("c_twin", "east store", accounts.StatusActive), synced(0, ""))
 	body := f.get("/sync", http.StatusOK)
 	mustContain(t, "healthy", body, "No account needs attention.")
-	if first, last := strings.Index(body, "sync-account-b_twin"), strings.Index(body, "sync-account-a_west"); first > last {
+	if first, last := strings.Index(body, "sync-row-b_twin"), strings.Index(body, "sync-row-a_west"); first > last {
 		t.Error("accounts are not in the order of their names")
 	}
-	mustContain(t, "shared name", accountSection(t, body, "b_twin"), ">b_twin</code>")
-	mustNotContain(t, "unique name", accountSection(t, body, "a_west"), "<code")
+	mustContain(t, "shared name", listRow(t, body, "b_twin"), ">b_twin</code>")
+	mustNotContain(t, "unique name", listRow(t, body, "a_west"), "<code")
 
 	// No account ID can take the ID of the page heading.
 	store.add(summary("title", "Title Store", accounts.StatusActive), nil)
