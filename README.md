@@ -2,7 +2,7 @@
 
 A Go Gateway for six independent accounts of the Olist ERP API V3. It owns the OAuth tokens and the request budget per account, keeps a relational replica of the data in PostgreSQL, and serves it through an HTTP API that mirrors the official Olist API and through an MCP server for AI agents. The Olist ERP stays the source of truth. See `ARCH.md`.
 
-Status: in development. v0.1 is read-only and has no replica. See `PLAN.md` for the phases and `docs/status.md` for open items and blocked steps.
+Status: in development. The replica covers orders and stores the customers and products that orders reference. See `PLAN.md` for the phases and `docs/status.md` for open items.
 
 ## Using it
 
@@ -13,6 +13,16 @@ Send a Gateway bearer credential in the `Authorization` header. For example, use
 Lists use the Olist response format and add `conta` to each item. The Gateway combines lists in slug order and keeps the Olist order within each account. `limit`, `offset` and `paginacao.total` apply to the combined list. Each combined page costs one Olist call per selected account before retries, even if an earlier account fills the page. If any account fails or returns an incomplete page, the Gateway returns an error for the whole request.
 
 A grant can fix an official query parameter for one account and operation. The Gateway refuses a request that supplies that parameter. A fixed `limit` or `offset` limits that account's contribution to a combined list.
+
+### Agent MCP
+
+Connect a Streamable HTTP client to `/mcp` on the API listener. Send a Gateway bearer credential in `Authorization` on each request. This endpoint uses JSON POST requests and does not issue session IDs. For a public API listener behind Cloudflare Tunnel, set `GATEWAY_MCP_ORIGIN` to its HTTPS origin and preserve that host in the request to the Gateway. For example, use `https://api.example.test` as the origin and `https://api.example.test/mcp` as the client endpoint. The Gateway accepts loopback hosts for local clients and checks any `Origin` header against the corresponding origin.
+
+`tools/list` returns one page with the read tools available to the credential. The tools search orders, customers and products, read details by account and Olist ID, find orders by customer or product ID, and return per-account counts. `summarize_orders` also sums known order values. `orders_for_product` requires both order list and order detail grants. A detail call requires one account. Other calls default to the accounts that grant the tool and have supported fixed filters. The Gateway rejects a caller override of a fixed filter or an explicit account selection with an unsupported fixed filter.
+
+Results give the accounts, effective filters, rows and coverage. Status and origin fields use Olist labels. Coverage reports the initial load, last sync, lag and sync failure. A result can be incomplete while the replica is loading, when its lag exceeds 30 minutes, or when paging or size limits apply. Customer and product results cover the references present in the orders replica. A detail absent from the replica gives an empty, incomplete result. MCP tools in this release read from the replica.
+
+Search pages default to 10 rows per account and allow up to 25. Each call can select up to 10 accounts and 100 rows in total. To continue, pass `next_after_id` as `after_id` for that account. POST bodies have a 16 KiB limit, and the tool result has a 128 KiB limit, including the text fallback. If the result is too large, select fewer accounts or a smaller page size.
 
 ### Gateway dashboard
 

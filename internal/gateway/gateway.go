@@ -18,6 +18,7 @@ import (
 
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/config"
+	"github.com/Su3h7aM/olist-mcp/internal/mcp"
 	"github.com/Su3h7aM/olist-mcp/internal/oauth"
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
 	"github.com/Su3h7aM/olist-mcp/internal/proxy"
@@ -107,8 +108,13 @@ func New(c config.Config, d Dependencies) (*Gateway, error) {
 	})
 	metrics.Register(server.AccountMetrics(d.Logger, d.Store.List,
 		func(accountID string) ratelimit.Stats { return budgets.For(accountID).Stats() }))
+	agent, err := mcp.New(query.NewAgent(d.Pool), accountLookup{d.Store}, c.MCPOrigin)
+	if err != nil {
+		return nil, err
+	}
 	api, err := server.NewAPI(observer, server.API{
 		Proxy:       reads,
+		MCP:         agent,
 		Credentials: credentialAuth{d.Store},
 		Scrape:      scrape,
 		Metrics:     metrics,
