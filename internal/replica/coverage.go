@@ -17,6 +17,9 @@ var Orders = Resource{Name: "pedido", Interval: 15 * time.Minute}
 // Receivables covers the receivable list and details.
 var Receivables = Resource{Name: "conta_receber", Interval: 15 * time.Minute}
 
+// Payables covers the payable list and details.
+var Payables = Resource{Name: "conta_pagar", Interval: 15 * time.Minute}
+
 // Contacts and Products cover their standalone lists and details.
 var (
 	Contacts = Resource{Name: "contato", Interval: 15 * time.Minute}
@@ -24,7 +27,9 @@ var (
 )
 
 // SyncedResources lists every resource that the sync keeps.
-func SyncedResources() []Resource { return []Resource{Orders, Receivables, Contacts, Products} }
+func SyncedResources() []Resource {
+	return []Resource{Orders, Receivables, Contacts, Products, Payables}
+}
 
 func (r Resource) SyncFailure() string {
 	if r.Name == Orders.Name {

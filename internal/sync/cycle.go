@@ -31,6 +31,7 @@ const (
 type Fetch func(context.Context, string, olist.Request) (*olist.Response, error)
 
 type cycle struct {
+	oldestDetail    func(context.Context, jobs.Tx, string, int64) (*time.Time, error)
 	pool            *pgxpool.Pool
 	fetch           Fetch
 	resource        replica.Resource
@@ -47,6 +48,8 @@ type checkpoint struct {
 	Stage                        string
 	Offset, Total, Sweep         int64
 	Started, Watermark, LastFull time.Time
+	RefreshBefore, LastRefresh   time.Time
+	Refreshed                    int
 }
 
 // run commits one page or detail per lease so another account can make progress.
@@ -102,8 +105,10 @@ func save(work *jobs.Work, state checkpoint, next time.Time, write func(context.
 }
 
 func (s *cycle) start(ctx context.Context, work *jobs.Work, previous checkpoint, now time.Time) error {
-	state := checkpoint{Stage: "list", Started: now, Watermark: previous.Watermark, LastFull: previous.LastFull}
-	if now.Sub(state.LastFull) >= fullInterval {
+	state := previous
+	state.Stage, state.Started = "list", now
+	state.Offset, state.Total, state.Sweep, state.Refreshed = 0, 0, 0, 0
+	if s.updateFilter == "" || now.Sub(state.LastFull) >= fullInterval {
 		revision, err := replica.ReserveRevision(ctx, s.pool)
 		if err != nil {
 			return err
@@ -182,8 +187,18 @@ func (s *cycle) finish(ctx context.Context, work *jobs.Work, state checkpoint, n
 		next = now
 	}
 	return save(work, state, next, func(ctx context.Context, tx jobs.Tx) error {
+		coveredSince := state.Watermark
+		if s.oldestDetail != nil {
+			oldest, err := s.oldestDetail(ctx, tx, work.AccountID, state.Sweep)
+			if err != nil {
+				return err
+			}
+			if oldest != nil && oldest.Before(coveredSince) {
+				coveredSince = *oldest
+			}
+		}
 		_, err := tx.Exec(ctx, `UPDATE replica_coverage SET initial_load_done=true,last_sync=statement_timestamp(),
-   lag=GREATEST(statement_timestamp()-$2::timestamptz,interval '0'),last_error=NULL WHERE account_id=$1 AND resource=$3`, work.AccountID, state.Watermark, s.resource.Name)
+   lag=GREATEST(statement_timestamp()-$2::timestamptz,interval '0'),last_error=NULL WHERE account_id=$1 AND resource=$3`, work.AccountID, coveredSince, s.resource.Name)
 		return err
 	})
 }

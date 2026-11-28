@@ -46,11 +46,11 @@ type fakeOlist struct {
 	url      string
 	provider *fakeProvider
 
-	mu                                                            sync.Mutex
-	faults                                                        map[string][]fault
-	calls                                                         []call
-	contractOrders, contractReceivables, contractContactsProducts bool
-	writes                                                        mockolist.Writes
+	mu                                                                              sync.Mutex
+	faults                                                                          map[string][]fault
+	calls                                                                           []call
+	contractOrders, contractReceivables, contractContactsProducts, contractPayables bool
+	writes                                                                          mockolist.Writes
 	// arrived gets one value for each data request, when it has room.
 	arrived chan call
 	// ended gets one value when the caller leaves a hanging request.
@@ -127,7 +127,7 @@ func (o *fakeOlist) serve(w http.ResponseWriter, r *http.Request, stop <-chan st
 	o.mu.Lock()
 	c := call{company: company, method: r.Method, path: path, query: r.URL.RawQuery, header: r.Header.Clone()}
 	o.calls = append(o.calls, c)
-	contractOrders, contractReceivables, contractContactsProducts := o.contractOrders, o.contractReceivables, o.contractContactsProducts
+	contractOrders, contractReceivables, contractContactsProducts, contractPayables := o.contractOrders, o.contractReceivables, o.contractContactsProducts, o.contractPayables
 	var next *fault
 	if queue := o.faults[company]; len(queue) > 0 {
 		next, o.faults[company] = &queue[0], queue[1:]
@@ -165,11 +165,12 @@ func (o *fakeOlist) serve(w http.ResponseWriter, r *http.Request, stop <-chan st
 	if o.serveWrites(w, r, company, path) {
 		return
 	}
-	if contractOrders || contractReceivables || contractContactsProducts {
+	if contractOrders || contractReceivables || contractContactsProducts || contractPayables {
 		fixture := r.Clone(r.Context())
 		fixture.URL.Path = path
 		if contractOrders && mockolist.ServeOrders(w, fixture, company) ||
 			contractReceivables && mockolist.ServeReceivables(w, fixture, company) ||
+			contractPayables && mockolist.ServePayables(w, fixture, company) ||
 			contractContactsProducts && mockolist.ServeContactsProducts(w, fixture, company) ||
 			mockolist.ServeOrderDependencies(w, fixture, company) {
 			return

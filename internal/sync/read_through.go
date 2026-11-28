@@ -55,6 +55,11 @@ func (r *ReadThrough) Record(ctx context.Context, account, operation string, id,
 			}
 		case replica.GetReceivable, replica.GetReceivableMarkers, replica.ListReceivables:
 			return recordFinancialAccount(ctx, tx, account, operation, id, revision, params, body, replica.ReceivableAccount)
+		case replica.GetPayable, replica.GetPayableMarkers, replica.ListPayables:
+			if operation == replica.ListPayables && len(params) != pagingParameters(params) {
+				return nil
+			}
+			return recordFinancialAccount(ctx, tx, account, operation, id, revision, params, body, replica.PayableAccount)
 		case replica.ListOrders:
 			return recordPage(ctx, tx, account, revision, params, body, replica.Orders, replica.DecodeOrderPage, replica.StoreOrderPage)
 		}

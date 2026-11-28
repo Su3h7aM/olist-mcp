@@ -24,7 +24,7 @@ type FinancialAccount struct {
 	ListOperation, DetailOperation, MarkerOperation string
 	listFields, detailFields                        []string
 	detailContact, methodField, methodResource      string
-	hasBankNumber                                   bool
+	hasBankNumber, trackDetailCheck                 bool
 }
 
 const financialListFields = "id situacao data dataVencimento historico valor numeroDocumento serieDocumento cliente saldo"
@@ -99,7 +99,7 @@ func (r FinancialAccount) Dependencies(body []byte) ([]Dependency, error) {
 	return deps, nil
 }
 
-func (r FinancialAccount) StorePage(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64, incremental bool) error {
+func (r FinancialAccount) StorePage(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64, refreshWithoutTimestamp bool) error {
 	if err := lockResource(ctx, tx, account); err != nil {
 		return err
 	}
@@ -115,8 +115,8 @@ func (r FinancialAccount) StorePage(ctx context.Context, tx Tx, account string, 
  raw=CASE WHEN c.revision < excluded.revision THEN excluded.raw ELSE c.raw END,
  revision=GREATEST(c.revision,excluded.revision),olist_updated_at=COALESCE(excluded.olist_updated_at,c.olist_updated_at),
  detail_pending=c.detail_pending OR (c.revision < excluded.revision AND
-  (c.list_item IS DISTINCT FROM excluded.list_item OR ($7 AND excluded.olist_updated_at IS NULL))),
- markers=CASE WHEN (c.list_item IS DISTINCT FROM excluded.list_item OR ($7 AND excluded.olist_updated_at IS NULL))
+  (c.deleted_at IS NOT NULL OR c.list_item IS DISTINCT FROM excluded.list_item OR ($7 AND excluded.olist_updated_at IS NULL))),
+ markers=CASE WHEN (c.deleted_at IS NOT NULL OR c.list_item IS DISTINCT FROM excluded.list_item OR ($7 AND excluded.olist_updated_at IS NULL))
   AND c.markers_revision < excluded.list_revision THEN NULL ELSE c.markers END,
  contato_id=excluded.contato_id,situacao=excluded.situacao,data_emissao=excluded.data_emissao,data_vencimento=excluded.data_vencimento,
  numero_documento=excluded.numero_documento,serie_documento=excluded.serie_documento%s,
@@ -142,7 +142,7 @@ func (r FinancialAccount) StorePage(ctx context.Context, tx Tx, account string, 
 			return err
 		}
 		if _, err := tx.Exec(ctx, statement,
-			account, id, body, revision, updated, contact, incremental); err != nil {
+			account, id, body, revision, updated, contact, refreshWithoutTimestamp); err != nil {
 			return err
 		}
 		if scan != 0 {
@@ -176,16 +176,21 @@ func (r FinancialAccount) StoreDetail(ctx context.Context, tx Tx, account string
 	}
 	bank := r.bankNumberSQL()
 	methodColumn := r.methodResource + "_id"
+	checkColumn, checkValue, checkAssignment := "", "", ""
+	if r.trackDetailCheck {
+		checkColumn, checkValue = ",detail_checked_at", ",statement_timestamp()"
+		checkAssignment = ",detail_checked_at=excluded.detail_checked_at"
+	}
 	statement := fmt.Sprintf(`INSERT INTO %s AS c
  (account_id,olist_id,detail,raw,revision,contato_id,categoria_receita_despesa_id,%s,
-  situacao,data_emissao,data_vencimento,numero_documento,serie_documento,valor,saldo,valor_pago%s)
+  situacao,data_emissao,data_vencimento,numero_documento,serie_documento,valor,saldo,valor_pago%s%s)
  SELECT $1,$2,$3,$3,$4,$5,$6,$7,r->>'situacao',NULLIF(r->>'data','')::date,NULLIF(r->>'dataVencimento','')::date,
-  r->>'numeroDocumento',r->>'serieDocumento',(r->>'valor')::numeric,(r->>'saldo')::numeric,(r->>'valorPago')::numeric%s
+  r->>'numeroDocumento',r->>'serieDocumento',(r->>'valor')::numeric,(r->>'saldo')::numeric,(r->>'valorPago')::numeric%s%s
  FROM (SELECT $3::jsonb r) s
  ON CONFLICT (account_id,olist_id) DO UPDATE SET
  detail=excluded.detail,raw=excluded.raw,revision=excluded.revision,synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0,
  detail_pending=false,contato_id=excluded.contato_id,categoria_receita_despesa_id=excluded.categoria_receita_despesa_id,
- %s=excluded.%s,valor_pago=excluded.valor_pago,
+ %s=excluded.%s,valor_pago=excluded.valor_pago%s,
  situacao=CASE WHEN c.list_revision IS NULL THEN excluded.situacao ELSE c.situacao END,
  data_emissao=CASE WHEN c.list_revision IS NULL THEN excluded.data_emissao ELSE c.data_emissao END,
  data_vencimento=CASE WHEN c.list_revision IS NULL THEN excluded.data_vencimento ELSE c.data_vencimento END,
@@ -193,7 +198,7 @@ func (r FinancialAccount) StoreDetail(ctx context.Context, tx Tx, account string
  serie_documento=CASE WHEN c.list_revision IS NULL THEN excluded.serie_documento ELSE c.serie_documento END,
  valor=CASE WHEN c.list_revision IS NULL THEN excluded.valor ELSE c.valor END,
  saldo=CASE WHEN c.list_revision IS NULL THEN excluded.saldo ELSE c.saldo END%s
- WHERE replica.observation_is_current(c.revision,excluded.revision,c.olist_updated_at,excluded.olist_updated_at)`, r.Table(), methodColumn, bank.column, bank.value, methodColumn, methodColumn, bank.detailAssignment)
+ WHERE replica.observation_is_current(c.revision,excluded.revision,c.olist_updated_at,excluded.olist_updated_at)`, r.Table(), methodColumn, bank.column, checkColumn, bank.value, checkValue, methodColumn, methodColumn, checkAssignment, bank.detailAssignment)
 	_, err = tx.Exec(ctx, statement, account, id, body, revision, contact, category, method)
 	return err
 }

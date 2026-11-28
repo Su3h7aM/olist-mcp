@@ -12,8 +12,10 @@ Rules:
 ## Open
 
 
+
 ## Accepted
 
+- [P0042-1](PROPOSALS.md#p0042-1-use-full-scans-for-payables) Use full scans for payables. Issue 0042. accepted (coordinator answer).
 - [P0041-1](PROPOSALS.md#p0041-1-use-gitleaks-to-scan-for-secrets) Use Gitleaks to scan for secrets. Issue 0041. accepted (D0056).
 - [P0039-1](PROPOSALS.md#p0039-1-require-a-stable-key-for-mcp-writes) Require a stable key for MCP writes. Issue 0039. accepted (D0055).
 - [P0037-1](PROPOSALS.md#p0037-1-keep-overdue-receivable-filters-on-read-through) Keep overdue receivable filters on read-through. Issue 0037. accepted (coordinator answer).

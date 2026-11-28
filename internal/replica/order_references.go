@@ -98,7 +98,7 @@ var referenceTables = map[string]bool{
 	"contato": true, "produto": true, "transportador": true, "vendedor": true, "ecommerce": true,
 	"deposito": true, "forma_envio": true, "forma_frete": true, "lista_preco": true,
 	"natureza_operacao": true, "intermediador": true, "forma_recebimento": true,
-	"meio_pagamento": true, "categoria_receita_despesa": true, "nota_fiscal": true,
+	"forma_pagamento": true, "meio_pagamento": true, "categoria_receita_despesa": true, "nota_fiscal": true,
 }
 
 // ReferenceID extracts the upstream identity from a referenced record.

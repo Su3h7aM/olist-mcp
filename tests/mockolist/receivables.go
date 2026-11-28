@@ -9,20 +9,25 @@ import (
 
 // ServeReceivables serves fictional records with the documented response fields.
 func ServeReceivables(w http.ResponseWriter, r *http.Request, client string) bool {
-	if r.URL.Path == "/contas-receber" {
+	return serveFinancialAccount(w, r, client, "/contas-receber", "Receivable marker", receivable, matchesReceivableFixture, receivableDetail)
+}
+
+func serveFinancialAccount(w http.ResponseWriter, r *http.Request, client, path, marker string,
+	record func(string, int) object, matches func(url.Values, object) bool, detail func(object)) bool {
+	if r.URL.Path == path {
 		params := r.URL.Query()
 		items := make([]object, 0, recordCount)
 		for id := 1; id <= recordCount; id++ {
-			item := receivable(client, id)
-			if matchesReceivableFixture(params, item) {
+			item := record(client, id)
+			if matches(params, item) {
 				items = append(items, item)
 			}
 		}
 		writeFixturePage(w, params, items)
 		return true
 	}
-	id, suffix, ok := fixtureID(r.URL.Path, "/contas-receber/")
-	if !strings.HasPrefix(r.URL.Path, "/contas-receber/") {
+	id, suffix, ok := fixtureID(r.URL.Path, path+"/")
+	if !strings.HasPrefix(r.URL.Path, path+"/") {
 		return false
 	}
 	if !ok || id > recordCount {
@@ -31,23 +36,33 @@ func ServeReceivables(w http.ResponseWriter, r *http.Request, client string) boo
 	}
 	switch suffix {
 	case "":
-		detail := receivable(client, id)
-		delete(detail, "dataAtualizacao")
-		detail["valorPago"] = 0.25
-		detail["categoria"] = object{"id": id, "descricao": "Fictional sales"}
-		writeJSON(w, detail)
+		item := record(client, id)
+		detail(item)
+		writeJSON(w, item)
 	case "marcadores":
-		writeJSON(w, []object{{"descricao": label("Receivable marker", client, id)}})
+		writeJSON(w, []object{{"descricao": label(marker, client, id)}})
 	default:
 		return false
 	}
 	return true
 }
 
+func receivableDetail(item object) {
+	delete(item, "dataAtualizacao")
+	item["valorPago"] = 0.25
+	item["categoria"] = object{"id": item["id"], "descricao": "Fictional sales"}
+}
+
 func receivable(client string, id int) object {
+	item := financialAccountFixture(client, id)
+	item["dataAtualizacao"] = "2026-01-03 10:00:00"
+	return item
+}
+
+func financialAccountFixture(client string, id int) object {
 	return object{
 		"id": id, "situacao": []string{"aberto", "pago"}[id-1],
-		"data": "2026-01-02", "dataVencimento": "2026-02-03", "dataAtualizacao": "2026-01-03 10:00:00",
+		"data": "2026-01-02", "dataVencimento": "2026-02-03",
 		"valor": float64(accountSeed(client)+id) + 0.25, "saldo": float64(accountSeed(client)+id) + 0.5,
 		"numeroDocumento": fmt.Sprintf("%d", id), "serieDocumento": "F",
 		"cliente": object{"id": id, "nome": label("Customer", client, id)},

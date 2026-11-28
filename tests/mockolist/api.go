@@ -62,10 +62,14 @@ func handleReads(mux *http.ServeMux) {
 	mux.HandleFunc("GET /pedidos", orders)
 	mux.HandleFunc("GET /pedidos/{id}", orders)
 	mux.HandleFunc("GET /pedidos/{id}/marcadores", orders)
-	receivables := authorized(func(w http.ResponseWriter, r *http.Request, client string, _ int) { ServeReceivables(w, r, client) })
-	mux.HandleFunc("GET /contas-receber", receivables)
-	mux.HandleFunc("GET /contas-receber/{id}", receivables)
-	mux.HandleFunc("GET /contas-receber/{id}/marcadores", receivables)
+	for path, serve := range map[string]func(http.ResponseWriter, *http.Request, string) bool{
+		"/contas-receber": ServeReceivables, "/contas-pagar": ServePayables,
+	} {
+		handler := authorized(func(w http.ResponseWriter, r *http.Request, client string, _ int) { serve(w, r, client) })
+		mux.HandleFunc("GET "+path, handler)
+		mux.HandleFunc("GET "+path+"/{id}", handler)
+		mux.HandleFunc("GET "+path+"/{id}/marcadores", handler)
+	}
 	mux.HandleFunc("GET /estoque/{id}", authorized(detail(stock)))
 }
 

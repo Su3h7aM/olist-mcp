@@ -208,3 +208,18 @@ Source references from the spike include `mcp-go go-sdk/mcp/streamable.go:288`, 
 **Recommendation.** Pin Gitleaks to v8.30.1 (MIT, commit `83d9cd684c87d95d656c1458ef04895a7f1cbd8e`), the latest stable release checked. Set the version in mise and check release archive hashes in the lock file. Linux x64 SHA-256 is `551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb`. Linux arm64 SHA-256 is `e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080`. The gate runs the installed binary with `gitleaks dir --redact=100` against a snapshot of tracked files from the current working tree. Local secret files, scratch files and other workspaces stay outside the scan. Use the built-in rules. Replace a fixture if possible, or add a reviewed exception for its exact path, rule and fixture pattern. A finding or scanner error fails the gate. [Release and checksums](https://github.com/gitleaks/gitleaks/releases/tag/v8.30.1) · [License](https://github.com/gitleaks/gitleaks/blob/83d9cd684c87d95d656c1458ef04895a7f1cbd8e/LICENSE)
 
 **Answer.** Accepted as D0056. Each exception names an exact path, rule and value, with a reason; no global allowlist and no path glob. The scan needs no network after the install, and `--redact=100` stays in the gate and every report.
+
+### P0042-1: Use full scans for payables
+
+- Date: 2026-11-28
+- Issue: 0042
+- Author: agent-2
+- Status: accepted (coordinator answer)
+
+**Context.** The pinned `GET /contas-pagar` contract has issue-date and due-date filters. It gives no update filter or update timestamp in the list or detail. An edit to an old bill can keep both dates and the list item the same.
+
+**Options.** Run paged full scans with priority detail refresh. Keep payables on read-through until Olist supplies an update filter. Date-filtered sweeps can miss older edits and cannot establish deletion coverage.
+
+**Recommendation.** Use the shared full-scan path and its two-scan deletion rule. Refresh details in priority order each cycle. Use the normal sync interval and budget, then measure the cost in the pilot. Add an overlapping update window only after confirmation of the filter and its time and boundary rules.
+
+**Answer.** Accepted. The catalog confirms that the list has only issue-date and due-date filters, and ARCH.md already gives full scans to resources without an update filter, so no new decision is needed. Conditions: the normal sync lane and its cap; details fetched when the list item is new or changed, the rest in a rolling sweep in priority order inside the same budget; coverage never reports more than the sweep has checked; the worst-case revisit time is documented for the pilot to measure.

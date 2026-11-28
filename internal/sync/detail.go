@@ -18,15 +18,22 @@ type detailSource struct {
 	load                                             func(context.Context, string, []byte) ([]observation, error)
 	store                                            func(context.Context, replica.Tx, string, int64, int64, []byte) error
 	done                                             runStage
+	rolling                                          bool
 }
 
 func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state checkpoint, now time.Time, source detailSource) error {
 	var id int64
 	var listRevision *int64
 	table := s.resource.Table()
+	condition := "detail_pending"
+	args := []any{work.AccountID}
+	if source.rolling {
+		condition = "NOT detail_pending AND detail_checked_at < $2 AND scan_revision=$3"
+		args = append(args, state.RefreshBefore, state.Sweep)
+	}
 	err := s.pool.QueryRow(ctx, `SELECT olist_id,list_revision FROM `+table+`
- WHERE account_id=$1 AND detail_pending AND deleted_at IS NULL
- ORDER BY `+source.priority+` LIMIT 1`, work.AccountID).Scan(&id, &listRevision)
+ WHERE account_id=$1 AND `+condition+` AND deleted_at IS NULL
+ ORDER BY `+source.priority+` LIMIT 1`, args...).Scan(&id, &listRevision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return source.done(ctx, work, state, now)
 	}
@@ -40,6 +47,9 @@ func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state checkpoin
 	res, err := s.read(ctx, work.AccountID, source.operation, id, nil)
 	if err != nil {
 		return err
+	}
+	if source.rolling {
+		state.Refreshed++
 	}
 	if res.Status == http.StatusNotFound {
 		// Only complete sweeps count a missing record toward a tombstone.

@@ -21,6 +21,8 @@ func (q *Mirror) Read(ctx context.Context, accountID, operation string, id int64
 	switch operation {
 	case replica.ListReceivables, replica.GetReceivable, replica.GetReceivableMarkers:
 		return q.readFinancialAccount(ctx, accountID, operation, id, params, replica.ReceivableAccount)
+	case replica.ListPayables, replica.GetPayable, replica.GetPayableMarkers:
+		return q.readFinancialAccount(ctx, accountID, operation, id, params, replica.PayableAccount)
 	case replica.ListContacts, replica.ListProducts:
 		resource := replica.Contacts
 		if operation == replica.ListProducts {
@@ -108,6 +110,18 @@ func financialAccountList(account string, params url.Values, resource replica.Fi
 		}
 		filter = " AND p.situacao=$4"
 		args = append(args, values[0])
+		recognized++
+	}
+	if values, present := params["idContato"]; present && resource.ListOperation == replica.ListPayables {
+		if len(values) != 1 {
+			return "", nil, false
+		}
+		id, err := strconv.ParseInt(values[0], 10, 64)
+		if err != nil || id <= 0 {
+			return "", nil, false
+		}
+		filter += " AND p.list_item#>'{cliente,id}'=to_jsonb($" + strconv.Itoa(len(args)+1) + "::bigint)"
+		args = append(args, id)
 		recognized++
 	}
 	if recognized != len(params) {

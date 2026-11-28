@@ -14,6 +14,7 @@ var dependencyDetails = map[string]string{
 	"deposito":            "ObterDepositoAction",
 	"forma_envio":         "ObterFormaEnvioAction",
 	"forma_recebimento":   "ObterFormaRecebimentoAction",
+	"forma_pagamento":     "ObterFormaPagamentoAction",
 	"intermediador":       "ObterIntermediadorAction",
 	"lista_preco":         "ObterListaDePrecosAction",
 	"nota_fiscal":         "ObterNotaFiscalAction",

@@ -10,7 +10,10 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
 )
 
-const ReceivablesJob = "sync-receivables"
+const (
+	ReceivablesJob = "sync-receivables"
+	PayablesJob    = "sync-payables"
+)
 
 type FinancialAccounts struct {
 	cycle
@@ -19,6 +22,12 @@ type FinancialAccounts struct {
 
 func NewReceivables(pool *pgxpool.Pool, fetch Fetch) *FinancialAccounts {
 	return newFinancialAccounts(pool, fetch, replica.ReceivableAccount, "dataAtualizacao", replica.FormatReceivableUpdate)
+}
+
+func NewPayables(pool *pgxpool.Pool, fetch Fetch) *FinancialAccounts {
+	service := newFinancialAccounts(pool, fetch, replica.PayableAccount, "", nil)
+	service.oldestDetail = oldestPayableDetail
+	return service
 }
 
 func newFinancialAccounts(pool *pgxpool.Pool, fetch Fetch, account replica.FinancialAccount, updateFilter string, formatUpdate func(time.Time) string) *FinancialAccounts {
@@ -32,7 +41,15 @@ func (s *FinancialAccounts) Run(ctx context.Context, work *jobs.Work) error {
 }
 
 func (s *FinancialAccounts) detail(ctx context.Context, work *jobs.Work, state checkpoint, now time.Time) error {
-	return s.loadDetail(ctx, work, state, now, detailSource{
+	source := s.detailSource()
+	if s.account.Resource == replica.Payables {
+		source.done = s.refreshPayableDetails
+	}
+	return s.loadDetail(ctx, work, state, now, source)
+}
+
+func (s *FinancialAccounts) detailSource() detailSource {
+	source := detailSource{
 		operation:     s.account.DetailOperation,
 		priority:      "(situacao IN ('aberto','parcial','atrasadas')) DESC NULLS LAST,data_emissao DESC NULLS LAST,olist_id DESC",
 		missingFields: ",markers=NULL",
@@ -45,5 +62,9 @@ func (s *FinancialAccounts) detail(ctx context.Context, work *jobs.Work, state c
 		},
 		store: s.account.StoreDetail,
 		done:  s.finish,
-	})
+	}
+	if s.account.Resource == replica.Payables {
+		source.missingFields = ",detail_checked_at=statement_timestamp(),markers=CASE WHEN markers_revision<$4 THEN NULL ELSE markers END"
+	}
+	return source
 }
