@@ -26,7 +26,7 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/ratelimit"
 	"github.com/Su3h7aM/olist-mcp/internal/server"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
-	ordersync "github.com/Su3h7aM/olist-mcp/internal/sync"
+	replicasync "github.com/Su3h7aM/olist-mcp/internal/sync"
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 	"github.com/Su3h7aM/olist-mcp/internal/web"
 	"github.com/Su3h7aM/olist-mcp/internal/writes"
@@ -52,7 +52,7 @@ type Gateway struct {
 	logger        *slog.Logger
 	manager       *oauth.Manager
 	accessLog     *server.AccessLogger
-	orderSync     *orderWorker
+	replicaSync   *replicaWorker
 }
 
 // New builds the gateway and opens its listeners. Serve it, or close it.
@@ -91,8 +91,8 @@ func New(c config.Config, d Dependencies) (*Gateway, error) {
 		Client:           client,
 		Budgets:          budgets,
 		CredentialLimits: ratelimit.NewCredentialLimiter(nil),
-		OrderReader:      query.NewOrders(d.Pool),
-		OrderRecorder:    ordersync.NewOrderReadThrough(d.Pool),
+		ReplicaReader:    query.NewMirror(d.Pool),
+		ReplicaRecorder:  replicasync.NewReadThrough(d.Pool),
 		WriteLog:         writes.NewLog(d.Pool),
 		Retry:            c.Proxy.Retry,
 		Timeout:          c.Proxy.RequestTimeout,
@@ -144,11 +144,11 @@ func New(c config.Config, d Dependencies) (*Gateway, error) {
 	})
 	callback := server.NewWeb(observer, callbackURL.EscapedPath(), dashboard, dashboard)
 
-	orders, err := newOrderWorker(d.Pool, d.Store, d.Logger, reads.FetchForSync)
+	worker, err := newReplicaWorker(d.Pool, d.Store, d.Logger, reads.FetchForSync)
 	if err != nil {
 		return nil, err
 	}
-	g := &Gateway{logger: d.Logger, manager: manager, accessLog: accessLog, orderSync: orders}
+	g := &Gateway{logger: d.Logger, manager: manager, accessLog: accessLog, replicaSync: worker}
 	if g.api, err = server.Listen(d.Logger, "api", c.ListenAddr, api, c.Proxy.RequestTimeout+writeMargin); err != nil {
 		return nil, err
 	}
@@ -171,15 +171,15 @@ func (g *Gateway) Serve(ctx context.Context) error {
 	loopCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() { defer close(done); g.manager.RunRefreshLoop(loopCtx) }()
-	orderDone := make(chan struct{})
-	go func() { defer close(orderDone); g.orderSync.run(loopCtx) }()
+	replicaDone := make(chan struct{})
+	go func() { defer close(replicaDone); g.replicaSync.run(loopCtx) }()
 	accessCtx, stopAccess := context.WithCancel(context.Background())
 	accessDone := make(chan struct{})
 	go func() { defer close(accessDone); g.accessLog.Run(accessCtx) }()
 	err := server.Serve(ctx, g.logger, g.api, g.callback)
 	cancel()
 	<-done
-	<-orderDone
+	<-replicaDone
 	stopAccess()
 	<-accessDone
 	return err

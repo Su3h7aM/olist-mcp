@@ -59,7 +59,7 @@ func TestSyncStatusStates(t *testing.T) {
 			store.coverage = []storage.Coverage{row}
 		}
 		list, err := NewSync(store).Status(t.Context(), now)
-		if err != nil || len(list) != 1 || len(list[0].Resources) != 1 {
+		if err != nil || len(list) != 1 || len(list[0].Resources) != len(replica.SyncedResources()) {
 			t.Fatalf("%s: status = %+v, %v", name, list, err)
 		}
 		got := list[0].Resources[0]

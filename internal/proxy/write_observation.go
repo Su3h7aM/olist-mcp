@@ -16,7 +16,7 @@ import (
 )
 
 func (h *Handler) refreshWrittenOrder(ctx context.Context, accountID string, id, revision int64, report *Report) {
-	if h.orderRecorder == nil || revision <= 0 {
+	if h.replicaRecorder == nil || revision <= 0 {
 		return
 	}
 	detail, failure := h.fetch(ctx, nil, accountID, olist.Request{Path: "/pedidos/" + strconv.FormatInt(id, 10)}, ratelimit.LaneReadThrough, report)
@@ -29,7 +29,7 @@ func (h *Handler) refreshWrittenOrder(ctx context.Context, accountID string, id,
 		reportWriteReplicaFailure(report, nil)
 		return
 	}
-	if err := h.orderRecorder.Record(ctx, accountID, replica.GetOrder, id, revision, nil, detail.Body); err != nil {
+	if err := h.replicaRecorder.Record(ctx, accountID, replica.GetOrder, id, revision, nil, detail.Body); err != nil {
 		reportWriteReplicaFailure(report, err)
 	}
 }

@@ -18,7 +18,7 @@ var Orders = Resource{Name: "pedido", Interval: 15 * time.Minute}
 var Receivables = Resource{Name: "conta_receber", Interval: 15 * time.Minute}
 
 // SyncedResources lists every resource that the sync keeps.
-func SyncedResources() []Resource { return []Resource{Orders} }
+func SyncedResources() []Resource { return []Resource{Orders, Receivables} }
 
 func (r Resource) SyncFailure() string {
 	if r.Name == Orders.Name {

@@ -126,7 +126,7 @@ func (h *Handler) finishWrite(ctx context.Context, intent writes.Intent, token s
 	}
 	res.Header = header
 	var orderID, revision int64
-	if status < http.StatusMultipleChoices && h.orderRecorder != nil {
+	if status < http.StatusMultipleChoices && h.replicaRecorder != nil {
 		orderID = writtenOrderID(intent.Path, intent.OperationID, res.Body)
 	}
 	if orderID > 0 {

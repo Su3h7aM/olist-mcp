@@ -11,6 +11,7 @@ Pending items and blocked steps. Phase progress is in the checkboxes of `PLAN.md
 | Mirror live write check | needs an authorized account and a disposable orçamento | developer | 0029 |
 | Backup storage provider, region and account | developer chose an S3-compatible store other than AWS (D0054) but has not named it; 0030 tests against a local S3-compatible server until then | developer | 0030 |
 | Order list filters with unspecified rules (text, dates, markers, `orderBy`) and accepted date formats for the update window | contract does not define them; they stay read-through until one live check on the pilot account (P0026-1) | developer | 0026 |
+| Rule of `situacao=atrasadas` on contas a receber (states, due-date boundary, clock) | contract lists the value but not the rule; the fixed filter of the collection partner stays read-through until one live check on the pilot account (P0037-1) | developer | 0037 |
 | Redirect URL for the OAuth callback | needs the public HTTPS host (not defined) | developer | 0006 |
 | Public MCP endpoint | local API listener tests cover the configured public Host and Origin. A live tunnel check needs the public HTTPS origin and a Gateway credential | developer | 0028 |
 

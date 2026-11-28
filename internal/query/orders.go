@@ -31,15 +31,11 @@ func (q *Orders) Read(ctx context.Context, accountID, operation string, id int64
 		}
 		return read(ctx, q.pool, accountID, statement, args...)
 	case replica.GetOrder, replica.GetOrderMarkers:
-		if len(params) != 0 || id <= 0 {
-			return nil, nil
-		}
 		column, freshness := "detail", "NOT detail_pending"
 		if operation == replica.GetOrderMarkers {
 			column, freshness = "markers", "(NOT detail_pending OR markers_revision > list_revision)"
 		}
-		return read(ctx, q.pool, accountID, `SELECT `+column+` FROM replica.pedido
-  WHERE account_id=$1 AND olist_id=$2 AND deleted_at IS NULL AND missed_scans=0 AND `+freshness, accountID, id)
+		return readDetail(ctx, q.pool, replica.Orders, accountID, id, params, column, freshness)
 	default:
 		return nil, nil
 	}
@@ -49,11 +45,12 @@ func (q *Orders) Read(ctx context.Context, accountID, operation string, id int64
 // specification does not identify a sort key for orderBy.
 func orderList(account string, params url.Values) (string, []any, bool) {
 	op, _ := catalog.ByID(replica.ListOrders)
-	limit, offset := int64(100), int64(0)
-	args := []any{account, nil, nil}
+	args, recognized, valid := pageArgs(account, op, params)
+	if !valid {
+		return "", nil, false
+	}
 	var filters strings.Builder
-	recognized := 0
-	for _, name := range []string{"limit", "offset", "numero", "situacao", "origemPedido", "idVendedor"} {
+	for _, name := range []string{"numero", "situacao", "origemPedido", "idVendedor"} {
 		values, present := params[name]
 		if !present {
 			continue
@@ -63,31 +60,18 @@ func orderList(account string, params url.Values) (string, []any, bool) {
 		if !ok || len(values) != 1 || !parameter.Valid(values[0]) {
 			return "", nil, false
 		}
-		switch name {
-		case "limit", "offset":
-			value, err := strconv.ParseInt(values[0], 10, 64)
-			if err != nil {
-				return "", nil, false
-			}
-			if name == "limit" {
-				limit = value
-			} else {
-				offset = value
-			}
-		default:
-			predicate, value, valid := orderPredicate(name, values[0])
-			if !valid {
-				return "", nil, false
-			}
-			args = append(args, value)
-			fmt.Fprintf(&filters, predicate, len(args))
+		predicate, value, valid := orderPredicate(name, values[0])
+		if !valid {
+			return "", nil, false
 		}
+		args = append(args, value)
+		fmt.Fprintf(&filters, predicate, len(args))
 	}
+
 	// Any unknown parameter forces read-through, including if it is fixed by policy.
-	if len(params) != recognized || limit < 1 || limit > 100 || offset < 0 {
+	if len(params) != recognized {
 		return "", nil, false
 	}
-	args[1], args[2] = limit, offset
 	return listStatement(replica.Orders, filters.String()), args, true
 }
 

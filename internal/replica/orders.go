@@ -220,16 +220,5 @@ func validMarkers(body []byte) bool {
 
 // StoreMarkers stores the independent order markers response, which has its own revision.
 func StoreMarkers(ctx context.Context, tx OrderTx, account string, id, revision int64, body []byte) error {
-	if id <= 0 || !validMarkers(body) {
-		return errors.New("invalid order markers")
-	}
-	if err := lockOrders(ctx, tx, account); err != nil {
-		return err
-	}
-	_, err := tx.Exec(ctx, `INSERT INTO replica.pedido AS p (account_id,olist_id,raw,revision,markers,markers_revision)
- VALUES ($1,$2,$3,$4,$3,$4)
- ON CONFLICT (account_id,olist_id) DO UPDATE SET markers=excluded.markers, markers_revision=excluded.markers_revision
- WHERE p.deleted_at IS NULL AND p.write_revision <= excluded.markers_revision
- AND replica.observation_is_current(COALESCE(p.markers_revision,0), excluded.markers_revision, NULL, NULL)`, account, id, body, revision)
-	return err
+	return Orders.storeMarkers(ctx, tx, account, id, revision, body, " AND p.write_revision <= excluded.markers_revision")
 }

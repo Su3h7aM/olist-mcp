@@ -66,3 +66,18 @@ func ReserveRevision(ctx context.Context, db interface {
 	err := db.QueryRow(ctx, "SELECT nextval('replica.observation_revision')").Scan(&revision)
 	return revision, err
 }
+
+func (r Resource) storeMarkers(ctx context.Context, tx Tx, account string, id, revision int64, body []byte, guard string) error {
+	if id <= 0 || !validMarkers(body) {
+		return errors.New("invalid resource markers")
+	}
+	if err := lockResource(ctx, tx, account); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO `+r.Table()+` AS p (account_id,olist_id,raw,revision,markers,markers_revision)
+ VALUES ($1,$2,$3,$4,$3,$4)
+ ON CONFLICT (account_id,olist_id) DO UPDATE SET markers=excluded.markers, markers_revision=excluded.markers_revision
+ WHERE p.deleted_at IS NULL`+guard+`
+ AND replica.observation_is_current(COALESCE(p.markers_revision,0), excluded.markers_revision, NULL, NULL)`, account, id, body, revision)
+	return err
+}

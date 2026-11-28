@@ -12,35 +12,40 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/jobs"
 	"github.com/Su3h7aM/olist-mcp/internal/retry"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
-	ordersync "github.com/Su3h7aM/olist-mcp/internal/sync"
+	replicasync "github.com/Su3h7aM/olist-mcp/internal/sync"
 )
 
-const orderScheduleInterval = 30 * time.Second
+const replicaScheduleInterval = 30 * time.Second
 
-type orderWorker struct {
+type replicaWorker struct {
 	queue  *jobs.Queue
 	runner *jobs.Runner
 	store  *storage.Store
 	logger *slog.Logger
+	kinds  []string
 }
 
-func newOrderWorker(pool *pgxpool.Pool, store *storage.Store, logger *slog.Logger, fetch ordersync.Fetch) (*orderWorker, error) {
+func newReplicaWorker(pool *pgxpool.Pool, store *storage.Store, logger *slog.Logger, fetch replicasync.Fetch) (*replicaWorker, error) {
 	// The worker keeps one lease connection while its HTTP calls, token lookup,
 	// and observation reservation use another connection.
 	if pool.Config().MaxConns < 2 {
-		logger.Warn("order sync needs at least two database connections")
+		logger.Warn("replica sync needs at least two database connections")
 		return nil, nil
 	}
 	queue := jobs.NewQueue(pool)
-	syncOrders := ordersync.NewOrders(pool, fetch)
-	runner, err := jobs.NewRunner(queue, jobs.DefaultConfig(), map[string]jobs.Handler{ordersync.OrdersJob: syncOrders.Run})
+	syncOrders := replicasync.NewOrders(pool, fetch)
+	syncReceivables := replicasync.NewReceivables(pool, fetch)
+	runner, err := jobs.NewRunner(queue, jobs.DefaultConfig(), map[string]jobs.Handler{
+		replicasync.OrdersJob:      syncOrders.Run,
+		replicasync.ReceivablesJob: syncReceivables.Run,
+	})
 	if err != nil {
 		return nil, err
 	}
-	return &orderWorker{queue: queue, runner: runner, store: store, logger: logger}, nil
+	return &replicaWorker{queue: queue, runner: runner, store: store, logger: logger, kinds: []string{replicasync.OrdersJob, replicasync.ReceivablesJob}}, nil
 }
 
-func (w *orderWorker) run(ctx context.Context) {
+func (w *replicaWorker) run(ctx context.Context) {
 	if w == nil {
 		return
 	}
@@ -48,20 +53,20 @@ func (w *orderWorker) run(ctx context.Context) {
 	workers.Go(func() {
 		for ctx.Err() == nil {
 			if err := w.runner.Run(ctx); err != nil && ctx.Err() == nil {
-				w.logger.Warn("order sync worker stopped")
+				w.logger.Warn("replica sync worker stopped")
 			}
 			if !retry.Pause(ctx, time.Second) {
 				return
 			}
 		}
 	})
-	ticker := time.NewTicker(orderScheduleInterval)
+	ticker := time.NewTicker(replicaScheduleInterval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ticker.C:
 			if err := w.schedule(ctx); err != nil && ctx.Err() == nil {
-				w.logger.Warn("order sync schedule failed")
+				w.logger.Warn("replica sync schedule failed")
 			}
 		case <-ctx.Done():
 			workers.Wait()
@@ -70,7 +75,7 @@ func (w *orderWorker) run(ctx context.Context) {
 	}
 }
 
-func (w *orderWorker) schedule(ctx context.Context) error {
+func (w *replicaWorker) schedule(ctx context.Context) error {
 	registered, err := w.store.List(ctx)
 	if err != nil {
 		return err
@@ -83,12 +88,14 @@ func (w *orderWorker) schedule(ctx context.Context) error {
 		if err := w.queue.SetPaused(ctx, account.ID, false); err != nil {
 			return err
 		}
-		id, err := w.queue.Enqueue(ctx, jobs.Request{Kind: ordersync.OrdersJob, AccountID: account.ID, IdempotencyKey: ordersync.OrdersJob})
-		if err != nil {
-			return err
-		}
-		if err := w.queue.RestartFailed(ctx, id, time.Now().Add(orderScheduleInterval)); err != nil {
-			return err
+		for _, kind := range w.kinds {
+			id, err := w.queue.Enqueue(ctx, jobs.Request{Kind: kind, AccountID: account.ID, IdempotencyKey: kind})
+			if err != nil {
+				return err
+			}
+			if err := w.queue.RestartFailed(ctx, id, time.Now().Add(replicaScheduleInterval)); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

@@ -114,7 +114,10 @@ func StoreReceivablePage(ctx context.Context, tx Tx, account string, page ListPa
  list_item=excluded.list_item,list_revision=excluded.list_revision,
  raw=CASE WHEN c.revision < excluded.revision THEN excluded.raw ELSE c.raw END,
  revision=GREATEST(c.revision,excluded.revision),olist_updated_at=COALESCE(excluded.olist_updated_at,c.olist_updated_at),
- detail_pending=c.detail_pending OR (c.revision < excluded.revision AND ($7 OR c.list_item IS DISTINCT FROM excluded.list_item)),
+ detail_pending=c.detail_pending OR (c.revision < excluded.revision AND
+  (c.list_item IS DISTINCT FROM excluded.list_item OR ($7 AND excluded.olist_updated_at IS NULL))),
+ markers=CASE WHEN (c.list_item IS DISTINCT FROM excluded.list_item OR ($7 AND excluded.olist_updated_at IS NULL))
+  AND c.markers_revision < excluded.list_revision THEN NULL ELSE c.markers END,
  contato_id=excluded.contato_id,situacao=excluded.situacao,data_emissao=excluded.data_emissao,data_vencimento=excluded.data_vencimento,
  numero_documento=excluded.numero_documento,serie_documento=excluded.serie_documento,numero_banco=excluded.numero_banco,
  valor=excluded.valor,saldo=excluded.saldo,synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0
@@ -173,4 +176,8 @@ func StoreReceivableDetail(ctx context.Context, tx Tx, account string, upstreamI
  WHERE replica.observation_is_current(c.revision,excluded.revision,c.olist_updated_at,excluded.olist_updated_at)`,
 		account, id, body, revision, contact, category, method)
 	return err
+}
+
+func StoreReceivableMarkers(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
+	return Receivables.storeMarkers(ctx, tx, account, id, revision, body, " AND (p.list_revision IS NULL OR p.list_revision < excluded.markers_revision)")
 }

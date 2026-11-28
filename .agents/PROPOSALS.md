@@ -169,10 +169,12 @@ Source references from the spike include `mcp-go go-sdk/mcp/streamable.go:288`, 
 - Date: 2026-11-28
 - Issue: 0037
 - Author: agent-2
-- Status: open
+- Status: accepted (coordinator answer)
 
 **Context.** The Olist v3 list operation and response schemas list `atrasadas` as a value. They do not specify the due-date boundary, time zone, or included states for the filter. The documented Brasília time applies to `dataAtualizacao`. It does not define the overdue rule. A collection partner uses this value as a fixed filter.
 
 **Options.** Forward the exact filter to Olist, or add a replica predicate after Olist supplies the rule or the coordinator approves an authorized contract check. Matching the stored status string alone would omit records if Olist calculates overdue status at query time.
 
 **Recommendation.** Keep `situacao=atrasadas` on read-through. Verify which states qualify, what happens on the due date, and which clock Olist uses before adding a replica predicate. Test those boundaries against the confirmed rule.
+
+**Answer.** Accepted as recommended (coordinator; follows ARCH.md: a fixed filter with no defined replica predicate is served read-through, never widened). `situacao=atrasadas` stays read-through until one live check on the pilot account confirms which states qualify, the behavior on the due date and the clock Olist uses; the check is recorded in `docs/status.md`. Consequence: the collection partner's main query spends the account's read-through budget until then.

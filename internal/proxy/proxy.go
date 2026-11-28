@@ -57,8 +57,8 @@ type Options struct {
 	Client           *olist.Client
 	Budgets          *ratelimit.Registry
 	CredentialLimits *ratelimit.CredentialLimiter
-	OrderReader      OrderReader
-	OrderRecorder    OrderRecorder
+	ReplicaReader    ReplicaReader
+	ReplicaRecorder  ReplicaRecorder
 	WriteLog         *writes.Log
 	Retry            RetryPolicy
 	// Timeout limits one caller request, with all its waits and attempts.
@@ -76,19 +76,19 @@ type Options struct {
 
 // Handler serves the mirror and shares its upstream reads with background sync.
 type Handler struct {
-	accounts      Accounts
-	tokens        TokenSource
-	client        *olist.Client
-	budgets       *ratelimit.Registry
-	credLimits    *ratelimit.CredentialLimiter
-	orderReader   OrderReader
-	orderRecorder OrderRecorder
-	writeLog      *writes.Log
-	retry         RetryPolicy
-	timeout       time.Duration
-	jitter        func(time.Duration) time.Duration
-	now           func() time.Time
-	report        func(context.Context, Report)
+	accounts        Accounts
+	tokens          TokenSource
+	client          *olist.Client
+	budgets         *ratelimit.Registry
+	credLimits      *ratelimit.CredentialLimiter
+	replicaReader   ReplicaReader
+	replicaRecorder ReplicaRecorder
+	writeLog        *writes.Log
+	retry           RetryPolicy
+	timeout         time.Duration
+	jitter          func(time.Duration) time.Duration
+	now             func() time.Time
+	report          func(context.Context, Report)
 }
 
 // New returns the handler of PathPrefix{route}, or an error if the
@@ -113,19 +113,19 @@ func New(o Options) (*Handler, error) {
 		o.Report = func(context.Context, Report) {}
 	}
 	return &Handler{
-		accounts:      o.Accounts,
-		tokens:        o.Tokens,
-		client:        o.Client,
-		budgets:       o.Budgets,
-		credLimits:    o.CredentialLimits,
-		orderReader:   o.OrderReader,
-		orderRecorder: o.OrderRecorder,
-		writeLog:      o.WriteLog,
-		retry:         o.Retry,
-		timeout:       o.Timeout,
-		jitter:        o.Jitter,
-		now:           o.Now,
-		report:        o.Report,
+		accounts:        o.Accounts,
+		tokens:          o.Tokens,
+		client:          o.Client,
+		budgets:         o.Budgets,
+		credLimits:      o.CredentialLimits,
+		replicaReader:   o.ReplicaReader,
+		replicaRecorder: o.ReplicaRecorder,
+		writeLog:        o.WriteLog,
+		retry:           o.Retry,
+		timeout:         o.Timeout,
+		jitter:          o.Jitter,
+		now:             o.Now,
+		report:          o.Report,
 	}, nil
 }
 

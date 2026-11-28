@@ -3,8 +3,11 @@ package query
 import (
 	"context"
 	"errors"
+	"net/url"
+	"strconv"
 	"time"
 
+	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -46,4 +49,34 @@ func listStatement(resource replica.Resource, filters string) string {
   FROM (SELECT list_item,list_position FROM matching ORDER BY list_position LIMIT $2::bigint OFFSET $3::bigint) p
  ),'[]'::jsonb),'paginacao',jsonb_build_object('limit',$2,'offset',$3,'total',(SELECT count(*) FROM matching)))
  FROM ` + resource.ScanTable() + ` WHERE account_id=$1 AND ready`
+}
+
+func pageArgs(account string, op catalog.Operation, params url.Values) ([]any, int, bool) {
+	limit, offset := int64(100), int64(0)
+	recognized := 0
+	for name, dst := range map[string]*int64{"limit": &limit, "offset": &offset} {
+		values, present := params[name]
+		if !present {
+			continue
+		}
+		param, ok := op.QueryParameter(name)
+		if !ok || len(values) != 1 || !param.Valid(values[0]) {
+			return nil, 0, false
+		}
+		value, err := strconv.ParseInt(values[0], 10, 64)
+		if err != nil {
+			return nil, 0, false
+		}
+		*dst = value
+		recognized++
+	}
+	return []any{account, limit, offset}, recognized, limit >= 1 && limit <= 100 && offset >= 0
+}
+
+func readDetail(ctx context.Context, pool *pgxpool.Pool, resource replica.Resource, account string, id int64, params url.Values, column, freshness string) ([]byte, error) {
+	if id <= 0 || len(params) != 0 {
+		return nil, nil
+	}
+	return read(ctx, pool, account, `SELECT `+column+` FROM `+resource.Table()+`
+ WHERE account_id=$1 AND olist_id=$2 AND deleted_at IS NULL AND missed_scans=0 AND `+freshness, account, id)
 }
