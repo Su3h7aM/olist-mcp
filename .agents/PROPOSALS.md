@@ -93,3 +93,25 @@ Rules:
 
 **Recommendation.** Retain embedded identities in separate account-scoped tables. Fetch documented details and refresh referenced contacts and products with their update filters. Keep the other resource routes on the live lane until their identity and list mappings are confirmed. Claim initial coverage for orders.
 
+### P0034-1: Use the official Go SDK for MCP
+
+- Date: 2026-11-27
+- Issue: 0034
+- Author: agent-3
+- Status: open
+
+**Context.** D0051 puts the Gateway's own MCP on the api listener with Gateway credentials and policy. D0035 requires a decision before issue 0028 adds a module. The spike compared three Streamable HTTP handlers over a real `httptest` socket. All three passed the shared checks for grant-filtered lists and calls, annotations, structured results, request size, session ownership, revocation and legacy cancellation. Both SDKs also passed a sessionless `2026-07-28` list and cancellation on HTTP disconnect. [Measurements and commands](work/research/0034/README.md)
+
+**Options.**
+
+| Option | Measured adapter | Runtime modules including SDK | Trade-off |
+| --- | ---: | ---: | --- |
+| Official `github.com/modelcontextprotocol/go-sdk` `v1.8.0` | 72 lines | 9, of which 5 are new to the Gateway | Typed tool schemas and structured results. Binds legacy sessions by credential ID and has an idle timeout. Uses separate stateful and stateless handlers on the same route. |
+| `github.com/mark3labs/mcp-go` `v1.6.0` | 79 lines | 7, of which 6 are new to the Gateway | One handler for both versions. Has a direct tool-filter hook. The tested stateful transport needs a Gateway-owned session ownership check and expiry cleanup. MIT. |
+| Standard library | 182 lines | 0 | Covers the tested legacy subset. The Gateway would own protocol updates, validation, stream behavior and session expiry. |
+
+**Recommendation.** Use `github.com/modelcontextprotocol/go-sdk v1.8.0` at `3f3b699b2b67e1ed033a63d6651671dab53c2d32`. The Go module sum is `h1:KIvahhYqwtbeniWVPs3TcXEA7b8jEtwfBpOTAI+Urx4=`. This is the latest stable release checked on 2026-11-27. The licence is in transition to Apache-2.0 with some MIT contributions and CC-BY-4.0 for non-spec documentation. `govulncheck` found no reachable issues in the spike. The SDK had the shortest measured adapter and reuses four modules already in the Gateway. It provides typed results, session identity checks and a request body limit. [Release](https://github.com/modelcontextprotocol/go-sdk/releases/tag/v1.8.0) · [Licence](https://github.com/modelcontextprotocol/go-sdk/blob/v1.8.0/LICENSE)
+
+For issue 0028, keep credential lookup and tool policy in the Gateway. Start with bounded JSON responses. Verify Host and Origin handling through the api listener and tunnel. Use one page for the first grant-filtered tool catalog. The SDK generates its cursor before filtering and the cursor can carry a hidden tool name. Before enabling legacy sessions, confirm that the design meets the rule for storing only session ID hashes and set a capacity limit. Confirm which target clients need legacy sessions or SSE. [Integration risks](work/research/0034/README.md#gateway-integration-for-issue-0028)
+
+Source references from the spike include `mcp-go go-sdk/mcp/streamable.go:288`, `:624` and `:955`, and `mcp-go go-sdk/mcp/protocol.go:2065` (commit `13d3c71f7f58d668d74ed67df680e686e9e09709`). The stable release contains the same transport split and metadata behavior. [Stable source](https://github.com/modelcontextprotocol/go-sdk/blob/v1.8.0/mcp/streamable.go#L559)

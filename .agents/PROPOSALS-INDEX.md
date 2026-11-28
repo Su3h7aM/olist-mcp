@@ -13,6 +13,7 @@ Rules:
 
 - [P0026-1](PROPOSALS.md#p0026-1-verify-order-list-predicates-that-the-contract-does-not-specify) Verify unspecified order list predicates. Issue 0026. open.
 - [P0026-2](PROPOSALS.md#p0026-2-define-coverage-for-embedded-order-references) Define coverage for embedded order references. Issue 0026. open.
+- [P0034-1](PROPOSALS.md#p0034-1-use-the-official-go-sdk-for-mcp) Use the official Go SDK for MCP. Issue 0034. open.
 
 
 ## Accepted
