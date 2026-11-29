@@ -20,7 +20,7 @@ func orderReferences(f fields, detail bool) []reference {
 		{"customer_id", Contacts.Name, f["cliente"]},
 		{"carrier_id", carriers.Name, f["transportador"]},
 		{"seller_id", sellers.Name, f["vendedor"]},
-		{"ecommerce_id", "ecommerce", f["ecommerce"]},
+		{"ecommerce_id", ecommerce.Name, f["ecommerce"]},
 	}
 	if !detail {
 		return refs
@@ -140,6 +140,12 @@ func StoreReference(ctx context.Context, tx OrderTx, account, resource string, r
 	}
 	var updated *time.Time
 	columns, values, assignments := ",name", ",COALESCE(r->>'nome',r->>'descricao')", ",name=COALESCE(excluded.name,r0.name)"
+	if len(spec.typedFields) != 0 {
+		// A resource that declares typed fields writes exactly those, and name is
+		// one of them: every observation of a reference row carries it.
+		typed := projectFields(spec.typedFields, detail, "r0", "raw")
+		columns, values, assignments = typed.columns, typed.values, typed.assignments
+	}
 	guard := ""
 	if spec.Detail.Store != nil {
 		if detail && spec.Detail.UpdateField != "" {
@@ -152,10 +158,9 @@ func StoreReference(ctx context.Context, tx OrderTx, account, resource string, r
 				return nil, err
 			}
 		}
-		typed := projectFields(spec.typedFields, detail, "r0", "raw")
-		columns = typed.columns + ",detail,detail_checked_at"
-		values = typed.values + ",CASE WHEN $5 THEN r END,CASE WHEN $5 THEN statement_timestamp() END"
-		assignments = typed.assignments + ",detail=excluded.detail,detail_checked_at=CASE WHEN $5 THEN excluded.detail_checked_at ELSE r0.detail_checked_at END,detail_pending=CASE WHEN $5 THEN false ELSE r0.detail_pending END"
+		columns += ",detail,detail_checked_at"
+		values += ",CASE WHEN $5 THEN r END,CASE WHEN $5 THEN statement_timestamp() END"
+		assignments += ",detail=excluded.detail,detail_checked_at=CASE WHEN $5 THEN excluded.detail_checked_at ELSE r0.detail_checked_at END,detail_pending=CASE WHEN $5 THEN false ELSE r0.detail_pending END"
 	}
 	if spec.ListOperation != "" {
 		// A standalone list is stronger evidence than an order's embedded summary.

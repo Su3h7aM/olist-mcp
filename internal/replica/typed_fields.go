@@ -46,6 +46,20 @@ func projectFields(fields []typedField, detail bool, alias, payload string) type
 	return p
 }
 
+// selectedAssignments keeps the stored value of a typed field when the incoming
+// list page does not carry it, or when the row holds a newer observation.
+// A page reads the value it selected, because PostgreSQL has no FROM in
+// ON CONFLICT DO UPDATE.
+func selectedAssignments(fields []typedField, alias string) string {
+	var assignments string
+	for _, field := range fields {
+		value := "excluded." + field.column
+		assignments += "," + field.column + "=CASE WHEN " + value + " IS NOT NULL AND " +
+			alias + ".revision <= excluded.revision THEN " + value + " ELSE " + alias + "." + field.column + " END"
+	}
+	return assignments
+}
+
 func (r Resource) typedProjection(detail bool, alias, payload string) typedProjection {
 	for _, spec := range registry {
 		if spec.Name == r.Name {

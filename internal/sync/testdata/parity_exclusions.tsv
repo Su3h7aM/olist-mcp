@@ -3,7 +3,6 @@ ListarArvoreCategoriasAction	pending	parity backlog
 ObterCategoriaAction	pending	parity backlog
 ObterRecebimentosContaPagarAction	pending	parity backlog
 ObterRecebimentosContaReceberAction	pending	parity backlog
-ListarTiposDeContatosAction	pending	parity backlog
 ListarContatosContatoAction	pending	parity backlog
 ObterContatoContatoAction	pending	parity backlog
 ListarCrmAssuntoAcoesAction	pending	parity backlog
@@ -17,13 +16,9 @@ ListarAgrupamentosAction	pending	parity backlog
 ObterAgrupamentoAction	pending	parity backlog
 ObterEtiquetasAgrupamentoAction	excluded	expiring shipping label URLs
 ObterEtiquetasExpedicaoAgrupamentoAction	excluded	expiring shipping label URLs
-ListarFormasEnvioAction	pending	parity backlog
-ListarFormasPagamentoAction	pending	parity backlog
-ListarFormasRecebimentoAction	pending	parity backlog
 ListarGruposTagsAction	pending	parity backlog
 ListarListasDePrecosAction	pending	parity backlog
 ListarMarcasAction	pending	parity backlog
-ListarMeiosRecebimentoAction	pending	parity backlog
 ListarNotasFiscaisAction	pending	parity backlog
 ObterComprovanteNotaFiscalAction	excluded	invoice proof document fetched on demand under D0068
 ObterItemNotaFiscalAction	pending	parity backlog

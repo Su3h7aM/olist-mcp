@@ -92,7 +92,7 @@ func TestIndexedRelations(t *testing.T) {
 		t.Fatal(err)
 	}
 	relations := replicaRelations(t, pool)
-	checkRegistryRelations(t, relations)
+	checkRegistryRelations(t, relations, replicaSchema(t, pool))
 	if err := replica.CheckRelations(ctx, pool, relations); err != nil {
 		t.Fatal(err)
 	}
@@ -216,15 +216,58 @@ ORDER BY child.relname, a.attname`)
 	return relations
 }
 
-func checkRegistryRelations(t *testing.T, relations []replica.Relation) {
+// replicaSchema returns the tables and the table.column pairs of the snapshot
+// database, which applies the migrations up to 023 only.
+func replicaSchema(t *testing.T, pool *pgxpool.Pool) map[string]bool {
+	t.Helper()
+	rows, err := pool.Query(t.Context(), `SELECT table_name FROM information_schema.tables WHERE table_schema = 'replica'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	present := make(map[string]bool, len(schema))
+	for _, table := range schema {
+		present[table] = true
+	}
+	rows, err = pool.Query(t.Context(), `SELECT table_name || '.' || column_name FROM information_schema.columns WHERE table_schema = 'replica'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	columns, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, column := range columns {
+		present[column] = true
+	}
+	return present
+}
+
+// checkRegistryRelations compares the registry with the foreign keys of the
+// snapshot. A relation that a later migration adds is absent from it: its column
+// or its table does not exist yet, or an older migration still names the table
+// with its previous name.
+func checkRegistryRelations(t *testing.T, relations []replica.Relation, schema map[string]bool) {
 	t.Helper()
 	type edge struct{ source, column, target string }
+	registered := make(map[string]bool)
+	for _, spec := range replica.Registry() {
+		registered[spec.TableName()] = true
+	}
 	actual := make(map[edge]bool, len(relations))
 	for _, relation := range relations {
-		actual[edge{relation.SourceTable, relation.SourceColumn, relation.TargetTable}] = true
+		if registered[relation.SourceTable] && registered[relation.TargetTable] {
+			actual[edge{relation.SourceTable, relation.SourceColumn, relation.TargetTable}] = true
+		}
 	}
 	for _, spec := range replica.Registry() {
 		for _, relation := range spec.Relations {
+			if !schema[spec.TableName()] || !schema[relation.Target.TableName()] || !schema[spec.TableName()+"."+relation.Column] {
+				continue
+			}
 			key := edge{spec.TableName(), relation.Column, relation.Target.TableName()}
 			if !actual[key] {
 				t.Errorf("registry relation has no matching foreign key: %+v", key)

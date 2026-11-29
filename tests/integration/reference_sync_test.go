@@ -55,49 +55,9 @@ func TestStandaloneReferenceSync(t *testing.T) {
 		}
 		return &olist.Response{Status: http.StatusOK, Body: []byte(body)}, nil
 	})
-	config := jobs.DefaultConfig()
-	config.PollInterval = 5 * time.Millisecond
-	runner, err := jobs.NewRunner(queue, config, handlers)
-	if err != nil {
-		t.Fatal(err)
-	}
-	runCtx, cancel := context.WithCancel(ctx)
-	stopped := make(chan error, 1)
-	go func() { stopped <- runner.Run(runCtx) }()
-	t.Cleanup(func() {
-		cancel()
-		if err := <-stopped; err != nil {
-			t.Error(err)
-		}
-	})
+	newSyncQueue(t, pool, handlers)
 	run := func(resource replica.Resource, after time.Time) time.Time {
-		t.Helper()
-		kind := replicasync.JobKind(resource)
-		id, err := queue.Enqueue(ctx, jobs.Request{Kind: kind, AccountID: firstReplicaAccount, IdempotencyKey: kind})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !after.IsZero() {
-			if _, err := pool.Exec(ctx, `UPDATE jobs SET next_run_at=statement_timestamp() WHERE id=$1`, id); err != nil {
-				t.Fatal(err)
-			}
-		}
-		deadline, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-		for deadline.Err() == nil {
-			var latest time.Time
-			err = pool.QueryRow(deadline, `SELECT last_sync FROM replica_coverage WHERE account_id=$1 AND resource=$2
-    AND initial_load_done AND last_sync > $3`, firstReplicaAccount, resource.Name, after).Scan(&latest)
-			if err == nil {
-				return latest
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-		var state string
-		var cp []byte
-		_ = pool.QueryRow(ctx, "SELECT state,checkpoint FROM jobs WHERE id=$1", id).Scan(&state, &cp)
-		t.Fatalf("%s sync did not finish: state %s, checkpoint %s", kind, state, cp)
-		return time.Time{}
+		return runResourceSync(t, ctx, pool, queue, firstReplicaAccount, resource, after)
 	}
 	seller := replica.SyncedResource("sellers")
 	deposit := replica.SyncedResource("deposits")
@@ -115,7 +75,7 @@ func TestStandaloneReferenceSync(t *testing.T) {
 	run(deposit, depositSync)
 	var linkedSeller, linkedDeposit int64
 	var sellerName, depositName, depositListName string
-	err = pool.QueryRow(ctx, `SELECT s.id,d.id,s.name,d.name,d.list_item->>'descricao' FROM replica.orders o
+	err := pool.QueryRow(ctx, `SELECT s.id,d.id,s.name,d.name,d.list_item->>'descricao' FROM replica.orders o
  JOIN replica.sellers s ON s.id=o.seller_id JOIN replica.deposits d ON d.id=o.deposit_id WHERE o.olist_id=42`).Scan(&linkedSeller, &linkedDeposit, &sellerName, &depositName, &depositListName)
 	if err != nil || linkedSeller != sellerID || linkedDeposit != depositID || sellerName != "Listed seller" || depositName != "Deposit detail" || depositListName != "Listed deposit" || depositDetails.Load() != 1 {
 		t.Fatalf("order references: seller %d %q, deposit %d %q (list %q), detail calls %d: %v", linkedSeller, sellerName, linkedDeposit, depositName, depositListName, depositDetails.Load(), err)

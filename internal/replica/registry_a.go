@@ -1,0 +1,160 @@
+package replica
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+)
+
+// Parity group A holds the catalogue lookups of docs/replica-parity.md
+// section 4. They sit in tier 0 and 1: none of them references another
+// replicated resource, except a freight method that belongs to a shipping
+// method. Their resource name is the reviewed table name.
+const (
+	ListContactTypes     = "ListarTiposDeContatosAction"
+	ListPaymentTypes     = "ListarFormasPagamentoAction"
+	GetPaymentType       = "ObterFormaPagamentoAction"
+	ListReceivingMethods = "ListarFormasRecebimentoAction"
+	GetReceivingMethod   = "ObterFormaRecebimentoAction"
+	ListPaymentMethods   = "ListarMeiosRecebimentoAction"
+	ListShippingMethods  = "ListarFormasEnvioAction"
+	GetShippingMethod    = "ObterFormaEnvioAction"
+)
+
+var (
+	contactTypes     = Resource{Name: "contact_types", Label: "Contact types", Interval: 15 * time.Minute}
+	paymentTypes     = Resource{Name: "payment_types", Label: "Payment types", Interval: 15 * time.Minute}
+	receivingMethods = Resource{Name: "receiving_methods", Label: "Receiving methods", Interval: 15 * time.Minute}
+	paymentMethods   = Resource{Name: "payment_methods", Label: "Payment methods", Interval: 15 * time.Minute}
+	shippingMethods  = Resource{Name: "shipping_methods", Label: "Shipping methods", Interval: 15 * time.Minute}
+
+	carriers         = Resource{Name: "carriers"}
+	freightMethods   = Resource{Name: "freight_methods"}
+	transactionTypes = Resource{Name: "transaction_types"}
+	ecommerce        = Resource{Name: "ecommerce_channels"}
+)
+
+// catalogueLookups returns the registry entries of parity group A. The five
+// lists page like the other reference lists, except /meios-recebimento: the
+// contract documents no pagination for it. Carriers, freight methods,
+// transaction types and ecommerce channels have no route of their own, so a
+// parent response fills them.
+func catalogueLookups() []ResourceSpec {
+	return []ResourceSpec{
+		{Resource: contactTypes, Reference: true, ListOperation: ListContactTypes,
+			DecodePage: decodeReferencePage, StorePage: contactTypes.storeStandaloneReferencePage,
+			typedFields: []typedField{
+				{column: "name", detailPath: "nome"},
+				{column: "contact_profile", detailPath: "perfilContato"},
+			}},
+		{Resource: paymentTypes, Reference: true, ListOperation: ListPaymentTypes,
+			DecodePage: decodeReferencePage, StorePage: paymentTypes.storeStandaloneReferencePage,
+			Detail: DetailPolicy{Operation: GetPaymentType},
+			typedFields: []typedField{
+				{column: "name", detailPath: "nome"},
+				{column: "status", detailPath: "situacao"},
+			}},
+		{Resource: receivingMethods, Reference: true, ListOperation: ListReceivingMethods,
+			DecodePage: decodeReferencePage, StorePage: receivingMethods.storeStandaloneReferencePage,
+			Detail: DetailPolicy{Operation: GetReceivingMethod},
+			typedFields: []typedField{
+				{column: "name", detailPath: "nome"},
+				{column: "status", detailPath: "situacao"},
+			}},
+		{Resource: paymentMethods, Reference: true, ListOperation: ListPaymentMethods, Unpaginated: true,
+			DecodePage: decodeReferenceItems, StorePage: paymentMethods.storeStandaloneReferencePage,
+			typedFields: []typedField{
+				{column: "name", detailPath: "nome"},
+				{column: "type", detailPath: "tipo"},
+				{column: "status", detailPath: "situacao"},
+				{column: "bank_code", detailPath: "detalhes,banco"},
+				{column: "gateway_code", cast: "bigint", detailPath: "detalhes,gateway"},
+				{column: "details_description", detailPath: "detalhes,descricao"},
+			}},
+		{Resource: shippingMethods, Reference: true, ListOperation: ListShippingMethods,
+			DecodePage: decodeReferencePage, StorePage: shippingMethods.storeStandaloneReferencePage,
+			Detail: DetailPolicy{Operation: GetShippingMethod, PendingPredicate: detailPending,
+				OrderBy: referenceOrder, MissingFields: ",detail_loaded=false",
+				Store: shippingMethods.StoreDetailWithFreight, Refresh: standardDetailRefresh},
+			typedFields: []typedField{
+				{column: "name", detailPath: "nome"},
+				{column: "type", detailPath: "tipo"},
+				{column: "status", detailPath: "situacao"},
+				{column: "logistics_gateway_id", cast: "bigint", detailPath: "gatewayLogistico,id"},
+				{column: "logistics_gateway", detailPath: "gatewayLogistico,nome"},
+			}},
+		{Resource: freightMethods, Reference: true, Relations: []ResourceRelation{{"shipping_method_id", shippingMethods}},
+			typedFields: []typedField{
+				{column: "name", detailPath: "nome"},
+				{column: "code", detailPath: "codigo"},
+				{column: "external_code", detailPath: "codigoExterno"},
+				{column: "delivery_type", detailPath: "tipoEntrega"},
+			}},
+		{Resource: carriers, Reference: true,
+			typedFields: []typedField{
+				{column: "name", detailPath: "nome"},
+				{column: "freight_payer", detailPath: "fretePorConta"},
+			}},
+		{Resource: transactionTypes, Reference: true,
+			typedFields: []typedField{{column: "name", detailPath: "nome"}}},
+		{Resource: ecommerce, Reference: true,
+			typedFields: []typedField{
+				{column: "name", detailPath: "nome"},
+				{column: "sales_channel", detailPath: "canalVenda"},
+			}},
+	}
+}
+
+// decodeReferenceItems reads the unpaginated `itens` response of
+// /meios-recebimento. The contract documents no `paginacao` for it, and the
+// decoder ignores one if the live response carries it.
+func decodeReferenceItems(body []byte, _, offset int64) (ListPage, error) {
+	var page ListPage
+	if offset != 0 || json.Unmarshal(body, &page) != nil || page.Items == nil {
+		return page, errors.New("invalid unpaginated list")
+	}
+	page.Page.Total = int64(len(page.Items))
+	return page, validateListIDs(page.Items, referenceListID)
+}
+
+// StoreDetailWithFreight stores a shipping method detail with the freight
+// methods it lists. The relation lives on the freight method: a shipping method
+// lists many, so one key on the parent row cannot hold them. A freight method
+// that leaves the list keeps its row and loses the link, because an order, an
+// invoice or a quote can name it too.
+func (r Resource) StoreDetailWithFreight(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
+	if id <= 0 || ReferenceID(body) != id {
+		return errors.New("invalid shipping method detail")
+	}
+	row, err := StoreReference(ctx, tx, account, r.Name, revision, body, true)
+	if err != nil || row == nil {
+		return err
+	}
+	var f fields
+	if json.Unmarshal(body, &f) != nil {
+		return errors.New("invalid shipping method detail")
+	}
+	var listed []json.RawMessage
+	if data := f["formasFrete"]; len(data) != 0 && string(data) != "null" && json.Unmarshal(data, &listed) != nil {
+		return errors.New("invalid shipping method freight list")
+	}
+	ids := make([]int64, 0, len(listed))
+	for _, item := range listed {
+		freight := ReferenceID(item)
+		if freight <= 0 {
+			return errors.New("invalid freight method")
+		}
+		ids = append(ids, freight)
+		if _, err := StoreReference(ctx, tx, account, freightMethods.Name, revision, item, true); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE `+freightMethods.Table()+`
+ SET shipping_method_id=$3 WHERE account_id=$1 AND olist_id=$2`, account, freight, *row); err != nil {
+			return err
+		}
+	}
+	_, err = tx.Exec(ctx, `UPDATE `+freightMethods.Table()+`
+ SET shipping_method_id=NULL WHERE account_id=$1 AND shipping_method_id=$2 AND olist_id <> ALL($3)`, account, *row, ids)
+	return err
+}

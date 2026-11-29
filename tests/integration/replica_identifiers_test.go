@@ -17,14 +17,14 @@ import (
 // Review new words with the migration. Format alone also accepts names such
 // as conta_receber. The list includes Gateway and database abbreviations.
 var replicaWords = strings.Fields(`
-account allowed amount at balance bank brand carrier carriers categories category check
-checked code contact contacts coverage created current customer date deleted deposit deposits
-detail document due ecommerce email expense fkey freight id idx intermediaries intermediary
-invoice invoices is isolation issue item items keep key list lists loaded
-markers method methods missed name not null number observation olist order orders
-ordinal origin paid payables payment pending person phone pkey position price product
-products protect quantity raw read ready receivables receiving reference revenue revision same
-scan scans seller sellers seq series shipping sku status synced table tax
+account allowed amount at balance bank brand carrier carriers categories category channel channels
+check checked code contact contacts coverage created current customer date deleted delivery deposit
+deposits description detail details document due ecommerce email expense external fkey freight
+gateway id idx intermediaries intermediary invoice invoices is isolation issue item items keep key
+list lists loaded logistics markers method methods missed name not null number observation olist
+order orders ordinal origin paid payables payer payment pending person phone pkey position price
+product products profile protect quantity raw read ready receivables receiving reference revenue
+revision sales same scan scans seller sellers seq series shipping sku status synced table tax
 total transaction type types unit updated value write
 accounts action actions additional address annotation annotations archived channel cnpj
 communication company complement count country crm department description details extension

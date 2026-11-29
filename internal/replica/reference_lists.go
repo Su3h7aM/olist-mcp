@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 )
 
 func referenceListID(item []byte) (int64, error) {
@@ -49,14 +50,18 @@ func (r Resource) storeReferenceSweep(ctx context.Context, tx Tx, account string
   (r0.list_item IS NOT NULL AND r0.list_item IS DISTINCT FROM excluded.list_item) END,
  detail=CASE WHEN r0.deleted_at IS NULL THEN r0.detail END`
 	}
-	statement := `INSERT INTO ` + r.Table() + ` AS r0 (account_id,olist_id,raw,list_item,revision,list_revision,name` + columns + `)
- SELECT $1,$2,r,r,$4,$4,COALESCE(r->>'nome',r->>'descricao',r#>>'{contato,nome}')` + values + ` FROM (SELECT $3::jsonb r) item
+	// The page fills the name from the payload itself, so a typed name field stays
+	// out of the projection; every other typed field follows this observation.
+	fields := slices.DeleteFunc(slices.Clone(spec.typedFields), func(field typedField) bool { return field.column == "name" })
+	typed := projectFields(fields, false, "r0", "list_item")
+	statement := `INSERT INTO ` + r.Table() + ` AS r0 (account_id,olist_id,raw,list_item,revision,list_revision,name` + columns + typed.columns + `)
+ SELECT $1,$2,r,r,$4,$4,COALESCE(r->>'nome',r->>'descricao',r#>>'{contato,nome}')` + values + typed.values + ` FROM (SELECT $3::jsonb r) item
  ON CONFLICT (account_id,olist_id) DO UPDATE SET
  list_item=excluded.list_item,list_revision=excluded.list_revision,
  raw=CASE WHEN NOT r0.detail_loaded OR r0.deleted_at IS NOT NULL THEN excluded.raw ELSE r0.raw END,
  name=CASE WHEN NOT r0.detail_loaded OR r0.deleted_at IS NOT NULL THEN excluded.name ELSE COALESCE(r0.name,excluded.name) END,
  detail_loaded=r0.detail_loaded AND r0.deleted_at IS NULL,
- revision=GREATEST(r0.revision,excluded.revision),synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0` + detail + `
+ revision=GREATEST(r0.revision,excluded.revision),synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0` + detail + selectedAssignments(fields, "r0") + `
  WHERE (r0.deleted_at IS NULL OR r0.revision < excluded.revision)
  AND replica.observation_is_current(COALESCE(r0.list_revision,0),excluded.list_revision,NULL,NULL)`
 	for i, body := range page.Items {

@@ -132,9 +132,9 @@ Source column: file under `olist-api-v3/operations/` in the `olist-api` corpus. 
 
 ### 2.0 What the replica does today
 
-The sync keeps orders, receivables, payables, contacts, products, sellers and deposits. Each coverage key is the English table name from `internal/replica/registry.go`. Orders, receivables, payables, contacts and products have a detail phase. Each scheduled resource has a `*_scan` table for the two-scan deletion rule.
+The sync keeps orders, receivables, payables, contacts, products, sellers and deposits, and the catalogue lookups of parity group A: contact types, payment types, receiving methods, payment methods and shipping methods. Each coverage key is the English table name from `internal/replica/registry.go`. Orders, receivables, payables, contacts, products and shipping methods have a detail phase. Each scheduled resource has a `*_scan` table for the two-scan deletion rule.
 
-Fourteen tables hold reference rows: an Olist ID, a name, the full response in `raw` and a `detail_loaded` flag. They come from one array of upstream names in `internal/storage/migrations/008_orders.sql:5`, one table per name (`internal/storage/migrations/008_orders.sql:10`), plus `forma_pagamento` (`internal/storage/migrations/016_payables.sql:1`). D0063 renamed them: `carriers`, `sellers`, `deposits`, `shipping_methods`, `freight_methods`, `price_lists`, `transaction_types`, `intermediaries`, `receiving_methods`, `payment_methods`, `revenue_expense_categories`, `invoices`, `payment_types` (`internal/storage/migrations/023_english_replica_identifiers.sql:2` to `:20`), with `ecommerce` left as it is (the naming pass of section 2.5 renames it `ecommerce_channels`). Sellers and deposits also have standalone list jobs. The same array also gave `contato` and `produto` that shape; both became full resources with a typed list and detail later (`contacts`, `products`). A reference row is filled on demand from the parent detail through nine detail operations (`internal/sync/order_dependencies.go:11`), and the sync skips it when the row already has `detail_loaded` (`internal/replica/order_references.go:112`).
+Fourteen tables hold reference rows: an Olist ID, a name, the full response in `raw` and a `detail_loaded` flag. They come from one array of upstream names in `internal/storage/migrations/008_orders.sql:5`, one table per name (`internal/storage/migrations/008_orders.sql:10`), plus `forma_pagamento` (`internal/storage/migrations/016_payables.sql:1`). D0063 renamed them: `carriers`, `sellers`, `deposits`, `shipping_methods`, `freight_methods`, `price_lists`, `transaction_types`, `intermediaries`, `receiving_methods`, `payment_methods`, `revenue_expense_categories`, `invoices`, `payment_types` (`internal/storage/migrations/023_english_replica_identifiers.sql:2` to `:20`), with `ecommerce` left as it is until 029 renamed it `ecommerce_channels`. Sellers and deposits also have standalone list jobs. The same array also gave `contato` and `produto` that shape; both became full resources with a typed list and detail later (`contacts`, `products`). A reference row is filled on demand from the parent detail through nine detail operations (`internal/sync/order_dependencies.go:11`), and the sync skips it when the row already has `detail_loaded` (`internal/replica/order_references.go:112`).
 
 The order detail writes those references in one pass (`internal/replica/order_references.go:18`). The order items have their own table with a typed product key (`internal/storage/migrations/008_orders.sql:90`).
 
@@ -160,15 +160,15 @@ Migration 023 landed before this file (`internal/storage/migrations/023_english_
 | tag_groups | none | `tag_groups` | `ListarGruposTagsAction` | — | missing |
 | price_lists | `price_lists` | `price_lists`, `price_list_exceptions` | `ListarListasDePrecosAction` | `ObterListaDePrecosAction` | partial |
 | sellers | `sellers` | `sellers` | `ListarVendedoresAction` | — | partial |
-| carriers | `carriers` | `carriers` | — | — | partial |
+| carriers | `carriers` | `carriers` | — | — | replicated |
 | deposits | `deposits` | `deposits` | `ListarDepositosAction` † | `ObterDepositoAction` | partial |
-| shipping_methods | `shipping_methods` | `shipping_methods` | `ListarFormasEnvioAction` | `ObterFormaEnvioAction` | partial |
-| freight_methods | `freight_methods` | `freight_methods` | — | — | partial |
-| transaction_types | `transaction_types` | `transaction_types` | — | — | partial |
-| ecommerce | `ecommerce` | `ecommerce_channels` | — | — | partial |
-| payment_types | `payment_types` | `payment_types` | `ListarFormasPagamentoAction` | `ObterFormaPagamentoAction` | partial |
-| receiving_methods | `receiving_methods` | `receiving_methods` | `ListarFormasRecebimentoAction` | `ObterFormaRecebimentoAction` | partial |
-| payment_methods | `payment_methods` | `payment_methods` | `ListarMeiosRecebimentoAction` (no page) | — | partial |
+| shipping_methods | `shipping_methods` | `shipping_methods` | `ListarFormasEnvioAction` | `ObterFormaEnvioAction` | replicated |
+| freight_methods | `freight_methods` | `freight_methods` | — | — | replicated |
+| transaction_types | `transaction_types` | `transaction_types` | — | — | replicated |
+| ecommerce_channels | `ecommerce_channels` | `ecommerce_channels` | — | — | replicated |
+| payment_types | `payment_types` | `payment_types` | `ListarFormasPagamentoAction` | `ObterFormaPagamentoAction` | replicated |
+| receiving_methods | `receiving_methods` | `receiving_methods` | `ListarFormasRecebimentoAction` | `ObterFormaRecebimentoAction` | replicated |
+| payment_methods | `payment_methods` | `payment_methods` | `ListarMeiosRecebimentoAction` (no page) | — | replicated |
 | intermediaries | `intermediaries` | `intermediaries` | `ListarIntermediadoresAction` | `ObterIntermediadorAction` | replicated |
 | revenue_expense_categories | `revenue_expense_categories` | `revenue_expense_categories` | `ListarCategoriasReceitaDespesaAction` | — | replicated |
 | stock_items | none | `stock_items`, `stock_item_deposits`, `stock_movement_logs` | `ListarEstoqueAction` | `ObterProdutoEstoqueAction` | missing |
@@ -184,7 +184,7 @@ Migration 023 landed before this file (`internal/storage/migrations/023_english_
 | users | `users` | `users` | `ListarUsuariosAction` | — | replicated |
 | services | `services` | `services` | `ListarServicosAction` | `ObterServicoAction` | replicated |
 | company_details | `company_details` | `company_details` | — | `ObterInfoContaAction` | replicated |
-| contact_types | none | `contact_types` | `ListarTiposDeContatosAction` | — | missing |
+| contact_types | `contact_types` | `contact_types` | `ListarTiposDeContatosAction` | — | replicated |
 | crm_subjects | `crm_subjects` | `crm_subjects` | `ListarCrmAssuntosAction` | `ObterCrmAssuntoAction` | replicated |
 | crm_stages | `crm_stages` | `crm_stages` | `ListarCrmEstagiosAction` † | `ObterCrmEstagioAction` | replicated |
 | crm_actions | none | `crm_actions` | `ListarCrmAssuntoAcoesAction` | `ObterCrmAssuntoAcaoAction` | missing |
@@ -486,9 +486,11 @@ Each item needs an answer before or during the issue that builds it. D0069 answe
 2. **Fifteen operations document no response schema** for their `200` with `application/json` (the `†` rows of section 1, including all markers, both receipts routes, `/depositos`, `/crm/estagios`, `/orcamentos/modelos`, `/produtos/{idProduto}/anexos` and `/kit`). The shape of those responses is unverified. Answered 2026-11-29: the coordinator captured the key structure through the pilot Gateway (section 2.6). Four routes stay unverified because the pilot account has no data for them.
 3. **The format of five update filters is only partly known.** The contract gives no format for `dataAtualizacao`, `dataAlteracao` or their boundary rule. The Gateway sends a date for orders and a timestamp for contacts, products and receivables, in three different layouts (section 2.3). Question: is that difference a fact found live, or an inheritance of the order path? The stock filter `dataAlteracao` has no format at all.
 4. **`origem` of an invoice is polymorphic** (`NotaFiscalOrigemModelResponse.md:19`): one string `id` for five target types. Question: does the replica store it as data only, and does the query surface expose it as a filterable text pair (`origem_type`, `origem_id`)? That is the edge this file breaks in 3.3.
-5. **Four resources have no route of their own**: carriers, freight_methods, transaction_types, ecommerce_channels. Answered by D0069: filled from the parent responses that embed them, with no sync of their own. The refresh rule is the registry's. The shipping method also embeds a list of freight methods (`formasFrete`), which the group A issue stores as a link or replaces with a fill edge.
+5. **Four resources have no route of their own**: carriers, freight_methods, transaction_types, ecommerce_channels. Answered by D0069: filled from the parent responses that embed them, with no sync of their own. The refresh rule is the registry's: each parent observation rewrites `raw` in revision order, and a standalone detail marks the row so an embedded summary cannot replace it. The shipping method also embeds a list of freight methods (`formasFrete`): 0077 put the key on `freight_methods.shipping_method_id`, a real column with its index and same-account trigger, because a listed array cannot be one key on the parent and a link table would need table and relation rows that the naming pass did not review. A freight method that leaves the list keeps its row and loses the link, because an order, an invoice or a quote can name it too.
 6. **Four reference fields name something the API cannot read**: `fornecedores[].id` of a product, `parcelas[].contaContabil` of a purchase order, `idContaContabil` of a service order, and `idOrigemVinc` of a picking order. Question: are these kept as plain numbers (no foreign key, no join), or dropped from the query surface?
 7. **The table names of the CRM group** come from route names (`crm_records/subjects` and the rest). Answered by 0075: the vocabulary has one `table` row per CRM table, `crm_subjects`, `crm_stages`, `crm_actions` and `crm_annotations`, next to the resource rows of the routes (section 2.5).
 8. **`ecommerce` has no reviewed resource row.** Answered by 0075: the table is `ecommerce_channels` and the relation is `ecommerce_channel` (section 2.5). A resource row is not added, because no route returns it.
 9. **Marker lists are a `markers jsonb` column, not rows**, in the five resources that have them today. Answered by D0069: the column stays, and a child table appears only where a query must filter on a marker. No marker table is named, so a group that needs one proposes it.
 10. **No list operation for variants** and **no detail route for brands, payment methods, revenue and expense categories** limit some tables to the parent response. Question: is that accepted as the parity target for those resources (parity of the data, not of the routes)?
+
+11. **`payment_methods` names receiving methods as codes.** `formas` of a payment method is an array of integers, and the contract says the values "correspond to the campo forma of the receiving method listing" (`olist-api-v3/schemas/MeioRecebimentoResponseModel.md:51`). Section 2.2 does not name that edge, so 0077 stores the field in `raw` only. Question: is it a reference that needs a link table and its naming rows, or a code list that stays data?

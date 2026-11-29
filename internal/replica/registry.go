@@ -86,18 +86,10 @@ var (
 )
 
 var (
-	carriers                 = Resource{Name: "carriers"}
 	sellers                  = Resource{Name: "sellers", Label: "Sellers", Interval: 15 * time.Minute}
-	ecommerce                = Resource{Name: "ecommerce"}
 	deposits                 = Resource{Name: "deposits", Label: "Deposits", Interval: 15 * time.Minute}
-	shippingMethods          = Resource{Name: "shipping_methods"}
-	freightMethods           = Resource{Name: "freight_methods"}
 	priceLists               = Resource{Name: "price_lists"}
-	transactionTypes         = Resource{Name: "transaction_types"}
 	intermediaries           = Resource{Name: "intermediaries", Label: "Intermediaries", Interval: 15 * time.Minute}
-	receivingMethods         = Resource{Name: "receiving_methods"}
-	paymentTypes             = Resource{Name: "payment_types"}
-	paymentMethods           = Resource{Name: "payment_methods"}
 	revenueExpenseCategories = Resource{Name: "revenue_expense_categories", Label: "Revenue and expense categories", Interval: 15 * time.Minute}
 	invoices                 = Resource{Name: "invoices"}
 	orderItems               = Resource{Name: "order_items"}
@@ -176,23 +168,16 @@ func init() {
 			Relations: []ResourceRelation{{"contact_id", Contacts}, {"revenue_expense_category_id", revenueExpenseCategories}, {PayableAccount.methodColumn, paymentTypes}},
 		},
 		{Resource: orderItems, Parent: Orders, Relations: []ResourceRelation{{"order_id", Orders}, {"product_id", Products}}},
-		{Resource: carriers, Reference: true},
 		{Resource: sellers, Reference: true, ListOperation: "ListarVendedoresAction",
 			DecodePage: decodeReferencePage, StorePage: sellers.storeStandaloneReferencePage},
-		{Resource: ecommerce, Reference: true},
 		{Resource: deposits, Reference: true, ListOperation: "ListarDepositosAction", Unpaginated: true,
 			DecodePage: decodeReferenceArray, StorePage: deposits.storeStandaloneReferencePage, Detail: DetailPolicy{Operation: "ObterDepositoAction"}},
-		{Resource: shippingMethods, Reference: true, Detail: DetailPolicy{Operation: "ObterFormaEnvioAction"}},
-		{Resource: freightMethods, Reference: true},
 		{Resource: priceLists, Reference: true, Detail: DetailPolicy{Operation: "ObterListaDePrecosAction"}},
-		{Resource: transactionTypes, Reference: true},
-		{Resource: receivingMethods, Reference: true, Detail: DetailPolicy{Operation: "ObterFormaRecebimentoAction"}},
-		{Resource: paymentTypes, Reference: true, Detail: DetailPolicy{Operation: "ObterFormaPagamentoAction"}},
-		{Resource: paymentMethods, Reference: true},
 		{Resource: invoices, Reference: true, Detail: DetailPolicy{Operation: "ObterNotaFiscalAction"}},
 	}
 	registry = append(registry, groupCResources()...)
 	registry = append(registry, groupMResources()...)
+	registry = append(registry, catalogueLookups()...)
 }
 
 var financialTypedFields = []typedField{
