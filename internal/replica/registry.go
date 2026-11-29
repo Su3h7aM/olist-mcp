@@ -14,15 +14,19 @@ type ResourceSpec struct {
 	Relations []ResourceRelation
 	Reference bool
 	// Singleton marks a resource with one record per account, Olist ID 1.
-	Singleton       bool
-	ListOperation   string
-	Unpaginated     bool
-	UpdateFilter    string
-	FormatUpdate    func(time.Time) string
-	DecodePage      func([]byte, int64, int64) (ListPage, error)
-	StorePage       func(context.Context, Tx, string, ListPage, int64, int64, bool) error
-	Detail          DetailPolicy
-	typedFields     []typedField
+	Singleton     bool
+	ListOperation string
+	Unpaginated   bool
+	UpdateFilter  string
+	FormatUpdate  func(time.Time) string
+	DecodePage    func([]byte, int64, int64) (ListPage, error)
+	StorePage     func(context.Context, Tx, string, ListPage, int64, int64, bool) error
+	Detail        DetailPolicy
+	typedFields   []typedField
+	// ChildOperations are the routes of a child whose identity is the parent
+	// ID. The sync fills the rows from the parent response, so it schedules no
+	// job for them; the registry records them for the parity test.
+	ChildOperations []string
 	MarkerOperation string
 	StoreMarkers    func(context.Context, Tx, string, int64, int64, []byte) error
 }
@@ -132,18 +136,12 @@ func init() {
 			Relations: []ResourceRelation{{"contact_id", Contacts}, {"revenue_expense_category_id", revenueExpenseCategories}, {ReceivableAccount.methodColumn, receivingMethods}},
 		},
 		{
-			Resource: Contacts, Reference: true, typedFields: []typedField{
-				{column: "name", detailPath: "nome"},
-				{column: "code", detailPath: "codigo"},
-				{column: "tax_id", detailPath: "cpfCnpj"},
-				{column: "status", detailPath: "situacao"},
-				{column: "person_type", detailPath: "tipoPessoa"},
-				{column: "email", detailPath: "email"},
-				{column: "phone", detailPath: "telefone"},
-			}, ListOperation: ListContacts, UpdateFilter: updateFilter, FormatUpdate: dateTime,
+			Resource: Contacts, Reference: true, typedFields: contactsTypedFields,
+			ListOperation: ListContacts, UpdateFilter: updateFilter, FormatUpdate: dateTime,
 			DecodePage: DecodeContactProductPage, StorePage: Contacts.StoreReferencePage,
 			Detail: DetailPolicy{Operation: GetContact, UpdateField: updateFilter, ActivePredicate: "(list_item->>'situacao' IN ('A','B'))", PendingPredicate: detailPending,
-				OrderBy: referenceOrder, MissingFields: ",detail_loaded=false", Store: Contacts.StoreReferenceDetail, Refresh: standardDetailRefresh},
+				OrderBy: referenceOrder, MissingFields: ",detail_loaded=false", Store: StoreContactDetail, Refresh: standardDetailRefresh},
+			Relations: []ResourceRelation{{"seller_id", sellers}, {"price_list_id", priceLists}},
 		},
 		{
 			Resource: Products, Reference: true, typedFields: []typedField{
@@ -180,6 +178,42 @@ func init() {
 	registry = append(registry, groupMResources()...)
 	registry = append(registry, catalogueLookups()...)
 	registry = append(registry, parityGroupB()...)
+	registry = append(registry, contactParitySpecs()...)
+}
+
+var contactsTypedFields = []typedField{
+	{column: "name", detailPath: "nome"},
+	{column: "code", detailPath: "codigo"},
+	{column: "trade_name", detailPath: "fantasia"},
+	{column: "tax_id", detailPath: "cpfCnpj"},
+	{column: "state_registration", detailPath: "inscricaoEstadual"},
+	{column: "city_registration", detailPath: "inscricaoMunicipal", detailOnly: true},
+	{column: "rg", detailPath: "rg"},
+	{column: "status", detailPath: "situacao"},
+	{column: "person_type", detailPath: "tipoPessoa"},
+	{column: "crm_status", detailPath: "statusCrm"},
+	{column: "email", detailPath: "email"},
+	{column: "phone", detailPath: "telefone"},
+	{column: "mobile_phone", detailPath: "celular"},
+	{column: "additional_phone", detailPath: "telefoneAdicional", detailOnly: true},
+	{column: "invoice_email", detailPath: "emailNfe", detailOnly: true},
+	{column: "site", detailPath: "site", detailOnly: true},
+	{column: "tax_regime", cast: "bigint", detailPath: "regimeTributario", detailOnly: true},
+	{column: "marital_status", cast: "bigint", detailPath: "estadoCivil", detailOnly: true},
+	{column: "sex", detailPath: "sexo", detailOnly: true},
+	{column: "birth_date", cast: "date", detailPath: "dataNascimento", detailOnly: true},
+	{column: "profession", detailPath: "profissao", detailOnly: true},
+	{column: "nationality", detailPath: "naturalidade", detailOnly: true},
+	{column: "father_name", detailPath: "nomePai", detailOnly: true},
+	{column: "mother_name", detailPath: "nomeMae", detailOnly: true},
+	{column: "father_cpf", detailPath: "cpfPai", detailOnly: true},
+	{column: "mother_cpf", detailPath: "cpfMae", detailOnly: true},
+	{column: "credit_limit", cast: "numeric", detailPath: "limiteCredito", detailOnly: true},
+	{column: "notes", detailPath: "observacoes", detailOnly: true},
+	{column: "contact_notes", detailPath: "observacoesDoContato", detailOnly: true},
+	{column: "created_at", cast: "timestamptz", detailPath: "dataCriacao"},
+	{column: "address", cast: "jsonb", detailPath: "endereco"},
+	{column: "billing_address", cast: "jsonb", detailPath: "enderecoCobranca", detailOnly: true},
 }
 
 var financialTypedFields = []typedField{

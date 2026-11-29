@@ -106,7 +106,7 @@ func StoreOrderPage(ctx context.Context, tx OrderTx, account string, page OrderP
 				return err
 			}
 		}
-		refs, err := storeOrderReferences(ctx, tx, account, orderReferences(f, false), revision)
+		refs, err := storeReferences(ctx, tx, account, orderReferences(f, false), revision)
 		if err != nil {
 			return err
 		}
@@ -152,7 +152,7 @@ func StoreOrderDetail(ctx context.Context, tx OrderTx, account string, upstreamI
 		return err
 	}
 	references := orderReferences(f, true)
-	refs, err := storeOrderReferences(ctx, tx, account, references, revision)
+	refs, err := storeReferences(ctx, tx, account, references, revision)
 	if err != nil {
 		return err
 	}

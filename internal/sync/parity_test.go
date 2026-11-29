@@ -13,7 +13,7 @@ import (
 func TestCatalogParity(t *testing.T) {
 	registered := make(map[string]string)
 	for _, spec := range replica.Registry() {
-		for _, id := range []string{spec.ListOperation, spec.Detail.Operation, spec.MarkerOperation} {
+		for _, id := range append([]string{spec.ListOperation, spec.Detail.Operation, spec.MarkerOperation}, spec.ChildOperations...) {
 			if id == "" {
 				continue
 			}

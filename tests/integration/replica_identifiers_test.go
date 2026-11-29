@@ -17,21 +17,21 @@ import (
 // Review new words with the migration. Format alone also accepts names such
 // as conta_receber. The list includes Gateway and database abbreviations.
 var replicaWords = strings.Fields(`
-account allowed amount at balance bank brand brands carrier carriers categories category channel
-channels check checked code contact contacts coverage created current customer date deleted delivery
-deposit deposits description detail details document due ecommerce email expense external fkey
-freight full gateway group groups id idx intermediaries intermediary invoice invoices is isolation
-issue item items keep key list lists loaded logistics markers method methods missed name not null
-number observation olist order orders ordinal origin paid parent path payables payer payment pending
-person phone pkey position price product products profile protect quantity raw read ready
-receivables receiving reference revenue revision sales same scan scans seller sellers seq series
-shipping sku status synced table tag tags tax
-total transaction type types unit updated value write
-accounts action actions additional address annotation annotations archived channel cnpj
-communication company complement count country crm department description details extension
-accrual attachments cash children entries entry external file history mark movements reconciled statement statements url
-financial group legal limit mobile municipality nbs neighborhood next notes postal recent
-regime registration rg sales service services singleton sped stage stages star state subject subjects trade users
+account accounts accrual action actions additional address allowed amount annotation annotations
+archived at attachments balance bank billing birth brand brands carrier carriers cash categories
+category channel channels check checked children city cnpj code communication company complement
+contact contacts count country coverage cpf created credit crm current customer date deleted
+delivery department deposit deposits description detail details document due ecommerce email entries
+entry expense extension external father file financial fkey freight full gateway group groups
+history id idx intermediaries intermediary invoice invoices is isolation issue item items keep key
+legal limit list lists loaded logistics marital mark markers method methods missed mobile mother
+movements municipality name nationality nbs neighborhood next not notes null number observation
+olist order orders ordinal origin paid parent path payables payer payment pending people person
+phone pkey position postal price product products profession profile protect quantity raw read ready
+receivables receiving recent reconciled reference regime registration revenue revision rg sales same
+scan scans sector seller sellers seq series service services sex shipping singleton site sku sped
+stage stages star state statement statements status subject subjects synced table tag tags tax total
+trade transaction type types unit updated url users value write
 `)
 
 var replicaIdentifier = regexp.MustCompile(`^[a-z][a-z0-9]*(_[a-z0-9]+)*$`)

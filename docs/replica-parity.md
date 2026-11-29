@@ -64,9 +64,9 @@ Source column: file under `olist-api-v3/operations/` in the `olist-api` corpus. 
 | `ObterRecebimentosContaReceberAction` | `/contas-receber/{idContaReceber}/recebimentos` | child list † | none | `receivable_receipts` | missing | get_contas-receber-idContaReceber-recebimentos.md:1 |
 | `ListarContatosAction` | `/contatos` | list | `contacts` | `contacts` | replicated | get_contatos.md:1 |
 | `ListarTiposDeContatosAction` | `/contatos/tipos` | list | none | `contact_types` | missing | get_contatos-tipos.md:1 |
-| `ObterContatoAction` | `/contatos/{idContato}` | detail | `contacts` | `contacts` | partial: people and types only in `raw` | get_contatos-idContato.md:1 |
-| `ListarContatosContatoAction` | `/contatos/{idContato}/pessoas` | child list | none | `contact_people` | missing | get_contatos-idContato-pessoas.md:1 |
-| `ObterContatoContatoAction` | `/contatos/{idContato}/pessoas/{idPessoa}` | child detail | none | `contact_people` | missing | get_contatos-idContato-pessoas-idPessoa.md:1 |
+| `ObterContatoAction` | `/contatos/{idContato}` | detail | `contacts` | `contacts` | partial: contact types only in `raw` (P0083-1) | get_contatos-idContato.md:1 |
+| `ListarContatosContatoAction` | `/contatos/{idContato}/pessoas` | child list | `contact_people` | `contact_people` | replicated | get_contatos-idContato-pessoas.md:1 |
+| `ObterContatoContatoAction` | `/contatos/{idContato}/pessoas/{idPessoa}` | child detail | `contact_people` | `contact_people` | replicated | get_contatos-idContato-pessoas-idPessoa.md:1 |
 | `ObterInfoContaAction` | `/info` | singleton | `company_details` | `company_details` | replicated | get_info.md:1 |
 | `ListarDepositosAction` | `/depositos` | list † | `deposits` | `deposits` | partial: reference row only; no list sync | get_depositos.md:1 |
 | `ObterDepositoAction` | `/depositos/{idDeposito}` | detail | `deposits` | `deposits` | partial: reference row only; no list sync | get_depositos-idDeposito.md:1 |
@@ -151,7 +151,7 @@ Migration 023 landed before this file (`internal/storage/migrations/023_english_
 | orders | `orders`, `order_items`, `orders_scan` | `orders`, `order_items`, `order_installments`, `orders_scan` | `ListarPedidosAction` | `ObterPedidoAction` | partial |
 | receivables | `receivables`, `receivables_scan` | `receivables`, `receivable_receipts`, `receivables_scan` | `ListarContasReceberAction` | `ObterContaReceberAction` | partial |
 | payables | `payables`, `payables_scan` | `payables`, `payable_receipts`, `payables_scan` | `ListarContasPagarAction` | `ObterContaPagarAction` | partial |
-| contacts | `contacts`, `contacts_scan` | `contacts`, `contact_people`, `contacts_scan` | `ListarContatosAction` | `ObterContatoAction` | partial |
+| contacts | `contacts`, `contact_people`, `contacts_scan` | `contacts`, `contact_people`, `contacts_scan` | `ListarContatosAction` | `ObterContatoAction` | partial |
 | products | `products`, `products_scan` | `products`, `product_variants`, `product_variant_costs`, `product_costs`, `product_tags`, `product_kit_items`, `product_attachments`, `product_change_logs`, `product_manufacturing`, `products_scan` | `ListarProdutosAction` | `ObterProdutoAction` | partial |
 | invoices | `invoices` | `invoices`, `invoice_items` | `ListarNotasFiscaisAction` | `ObterNotaFiscalAction` | partial |
 | product_categories | none | `product_categories` | `ListarArvoreCategoriasAction` (tree, no page) | `ObterCategoriaAction` | replicated |
@@ -233,6 +233,8 @@ A reference is a field in a response that names another resource. Two facts hold
 | payables | `contato` (`cliente` in the list) | contacts | no | yes | `ObterContaPagarModelResponse.md:139` |
 | payables | `categoria` | revenue_expense_categories | no | yes | `ObterContaPagarModelResponse.md:142` |
 | payables | `formaPagamento` | payment_types | no | yes | `ObterContaPagarModelResponse.md:145` |
+| contacts | `vendedor` | sellers | no | yes | `ObterContatoModelResponse.md:46` |
+| contacts | `listaPreco` | price_lists | no | yes | `ObterContatoModelResponse.md:54` |
 | contacts | `tipos[]` | contact_types | no, null | yes | `ObterContatoModelResponse.md:62` |
 | contacts | `contatos[]` | contact_people (child of this row) | no, null | yes (`/contatos/{idContato}/pessoas`) | `ObterContatoModelResponse.md:69` |
 | products | `produtoPai` | products (same table) | no | yes | `ObterProdutoModelResponse.md:56` |
@@ -336,7 +338,7 @@ List operations with a creation-date filter only, therefore full scan for parity
 | --- | --- | --- |
 | orders | installments: `pagamento.parcelas[]` (receiving method, payment method, value, due date, transaction) exist only in the `detail` payload; there is no child table | `internal/storage/migrations/008_orders.sql:32`, `internal/replica/order_references.go:18` |
 | orders | no typed column for the items' money or the totals; `created_at` is still text and `total_value` is one number | `internal/storage/migrations/008_orders.sql:32`, `internal/storage/migrations/023_english_replica_identifiers.sql:69`, `internal/storage/migrations/023_english_replica_identifiers.sql:84` |
-| contacts | people (`contatos[]`) and contact types (`tipos[]`) exist only in `raw`; the typed columns are `name`, `code`, `tax_id`, `status`, `person_type`, and the virtual `email` and `phone` | `internal/storage/migrations/008_orders.sql:5`, `internal/storage/migrations/011_agent_reference_fields.sql:1`, `internal/storage/migrations/022_indexed_relations.sql:20`, `internal/storage/migrations/023_english_replica_identifiers.sql:51` |
+| contacts | contact types (`tipos[]`) exist only in `raw`: they are an array, and the reviewed relation names one column (P0083-1). The people are rows of `contact_people` since 0083 | `internal/storage/migrations/029_contact_people.sql`, `internal/vocabulary/overrides.tsv` |
 | products | variants, variant prices and stock, costs, tags, kit, manufactured items, attachments, change logs and SEO exist only in `detail`; the typed columns are `name`, `sku`, `status`, `type`, and the virtual `price` and `brand` | `internal/storage/migrations/008_orders.sql:10`, `internal/storage/migrations/022_indexed_relations.sql:25`, `internal/storage/migrations/023_english_replica_identifiers.sql:90` |
 | products | no list of variants exists upstream, so a variant change appears only through the product update filter `dataAlteracao` | section 2.1 remark |
 | invoices | a reference row only: `id`, `name`, `raw`, `detail_loaded`; no typed columns, no items, no markers, no own list sweep | `internal/storage/migrations/008_orders.sql:5`, `internal/storage/migrations/023_english_replica_identifiers.sql:66` |
@@ -405,7 +407,7 @@ An edge goes from the resource that carries the reference to the resource it nam
 | from | to | how many fields |
 | --- | --- | --- |
 | tags | tag_groups | 1 |
-| contacts | contact_types | 1 |
+| contacts | contact_types, sellers, price_lists | 3 |
 | shipping_methods | freight_methods | 1 |
 | products | brands, product_categories, tags, products | 4 |
 | sellers | contacts | 1 |
@@ -433,7 +435,7 @@ Tier 0 has no reference to another replicated resource. Tier N references only r
 | tier | resources | why the tier |
 | --- | --- | --- |
 | 0 | company_details, contact_types, payment_types, receiving_methods, payment_methods, freight_methods, carriers, transaction_types, ecommerce_channels, brands, product_categories, tag_groups, revenue_expense_categories, deposits, financial_accounts, bank_accounts, users, services, intermediaries, crm_stages | no reference to another resource; the only values they carry are embedded ones (a bank code, an address, a gateway identifier) |
-| 1 | contacts, tags, shipping_methods | contact_types; tag_groups; freight_methods |
+| 1 | contacts, tags, shipping_methods | contact_types; tag_groups; freight_methods. The seller (2) and price list (3) of a contact are nullable keys that the contact detail fills later |
 | 2 | products, sellers, receivables, payables, cash_entries, crm_subjects | products: brands, product_categories, tags (1) + itself; sellers: contacts; receivables: contacts; payables: contacts; cash_entries: contacts; crm_subjects: contacts and crm_stages |
 | 3 | price_lists, invoices, stock_items, bank_statements, crm_actions, crm_annotations | price_lists: products (2); invoices: sellers and products (2); stock_items: products (2); bank_statements: cash_entries (2); crm_actions and crm_annotations: crm_subjects (2) |
 | 4 | orders, quotes, purchase_orders, service_orders | orders: price_lists and invoices (3); quotes: price_lists (3); purchase_orders: invoices (3); service_orders: price_lists (3) |

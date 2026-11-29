@@ -29,10 +29,7 @@ func projectFields(fields []typedField, detail bool, alias, payload string) type
 			}
 		}
 		key := "'{" + path + "}'"
-		value := "r#>>" + key
-		if field.cast != "" {
-			value = "NULLIF(" + value + ",'')::" + field.cast
-		}
+		value := payloadValue(field, path)
 		p.columns += "," + field.column
 		p.values += "," + value
 		p.assignments += "," + observedUpsert(alias, field.column, payload, key)
@@ -58,6 +55,26 @@ func selectedAssignments(fields []typedField, alias string) string {
 			alias + ".revision <= excluded.revision THEN " + value + " ELSE " + alias + "." + field.column + " END"
 	}
 	return assignments
+}
+
+// projectInsert returns the columns and values of one embedded row for an
+// insert. The statement names the row r, and an embedded row has no list form.
+func projectInsert(fields []typedField) typedProjection {
+	var p typedProjection
+	for _, field := range fields {
+		p.columns += "," + field.column
+		p.values += "," + payloadValue(field, field.detailPath)
+	}
+	return p
+}
+
+// payloadValue reads one scalar of the payload r and casts it to its column type.
+func payloadValue(field typedField, path string) string {
+	value := "r#>>'{" + path + "}'"
+	if field.cast != "" {
+		value = "NULLIF(" + value + ",'')::" + field.cast
+	}
+	return value
 }
 
 func (r Resource) typedProjection(detail bool, alias, payload string) typedProjection {

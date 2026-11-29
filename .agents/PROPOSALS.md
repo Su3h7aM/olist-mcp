@@ -479,3 +479,18 @@ Remove all three scripts. No new script of our own (D0060).
 **Recommendation.** Review these assignments before merge. Map `Categorias de receita e despesa` and `Contas Financeiras` to Cash, `Contas Bancárias` to Bank statements, `Grupos de Tags` to CRM, `Meios de recebimento` to Receiving methods, `Tags de Produtos` to Products, and `Vendedores` to Users. A pilot application with one enabled module at a time can confirm the uncertain assignments. Use the pinned paths and an authorized account for that check.
 
 **Answer.** Accepted with one change: `Grupos de Tags` goes to Products, the same module as `Tags de Produtos` (a tag group exists only to group those tags). The other six stay as proposed. Mark these seven assignments `unverified` in the reviewed module map, so a later live check can find them, and list them in `docs/status.md` as a manual step: confirm each with a pilot application that has one module enabled (developer, authorized account). Until then the map is used as written; a wrong assignment is fixed in data only.
+
+### P0083-1: Name the link table for the contact types of a contact
+
+- Date: 2026-11-29
+- Issue: 0083
+- Author: agent-8
+- Status: open
+
+**Context.** The contact detail returns `tipos` as an array (`ObterContatoModelResponse.md:62`, `TipoContatoModel`: `id` and `descricao`), and a contact can have several types. The naming pass reviewed one relation for it: `relation contatos "tipos" contact_type contact_types` (`internal/vocabulary/overrides.tsv`), which yields the single column `contacts.contact_type_id` and cannot hold more than one type. A link table cannot be named under the current rule: a `table` row for a child of `contacts` sourced from `tipos` holds the key `contatos/tipos`, which `table - "contatos/tipos" contact_types` already owns, and `internal/vocabulary/parity_test.go` stops on that collision ("sources %q and %q both map to table"). Storing one type and dropping the rest is wrong data, not a simplification.
+
+**Options.** (1) Give the link table its own source key, for example `table contatos "tipos[]" contact_contact_types`, so that the route table `contact_types` and the link table have different keys. (2) Keep the type list as data in `raw` and drop the reviewed relation, with the column removed from the parity target. (3) Store a single type in `contacts.contact_type_id` and accept that a contact with several types loses all but one.
+
+**Recommendation.** Option 1, with the table named `contact_types_of_contact` or `contact_contact_types` (the coordinator decides the name) and one row per type: `account_id`, `contact_id`, `olist_id`, `ordinal`, `raw`, `revision`. It keeps every value, gives the relation a real foreign key, and follows the child-table rule of D0069. The link table would add `contact_people`-style rows from the contact detail.
+
+**Answer.**

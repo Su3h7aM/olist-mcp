@@ -90,6 +90,7 @@ Fields: issue, harness/model/effort, kind, result (gate first pass y/n), coordin
 | 0082 | codex sol medium | replica parity group M (4 tables) | y | none | none reported | one run | Clean. Good. |
 | 0077 | pi deepseek-v4.1-flash high | replica parity group A (9 tables, rename ecommerce) | y | none | 2 coordinator choices logged, not guessed | one run, two self-rebases | Thorough; admitted two shell searches (rule slip). Good. |
 | 0078 | opencode hungerg-free | replica parity group B (4 tables) | y | none | none reported | one run | Took migration 028 already used on dev; one per-resource branch (brands) moved to registry data by coordinator at merge. Acceptable. |
+| 0083 | pi deepseek-v4.1-flash high | replica parity group D (contacts, 25 typed columns, people) | y | none | P0083-1 (contact types array) | one run | Good report; claimed doc section 2.6 missing (it exists on dev). Good. |
 | 0075 (1st) | codex terra high | naming data | n/a | none | none | short | Stopped on a partial-scope question with a clear answer (2nd terra stop of this kind). Prefer sol or deepseek for scoped work. |
 
 ## Parallelism

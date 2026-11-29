@@ -47,7 +47,9 @@ func orderReferences(f fields, detail bool) []reference {
 	)
 }
 
-func storeOrderReferences(ctx context.Context, tx OrderTx, account string, references []reference, revision int64) (map[string]*int64, error) {
+// storeReferences keeps the rows that the columns of a payload name, so that
+// the foreign keys can point at them.
+func storeReferences(ctx context.Context, tx Tx, account string, references []reference, revision int64) (map[string]*int64, error) {
 	refs := make(map[string]*int64)
 	for _, ref := range references {
 		id, err := StoreReference(ctx, tx, account, ref.resource, revision, ref.body, false)

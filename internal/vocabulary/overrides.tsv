@@ -853,8 +853,10 @@ relation	contas-receber	"categoria"	revenue_expense_category	revenue_expense_cat
 relation	contas-receber	"cliente"	contact	contacts
 relation	contas-receber	"formaRecebimento"	receiving_method	receiving_methods
 relation	contas-receber	"recebimentos"	receipts	receivable_receipts
+relation	contatos	"listaPreco"	price_list	price_lists
 relation	contatos	"pessoas"	people	contact_people
 relation	contatos	"tipos"	contact_type	contact_types
+relation	contatos	"vendedor"	seller	sellers
 relation	crm/assuntos	"cliente"	contact	contacts
 relation	crm/assuntos	"estagio"	crm_stage	crm_stages
 relation	crm/assuntos/acoes	"idAssunto"	crm_subject	crm_subjects

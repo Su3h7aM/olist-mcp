@@ -131,7 +131,8 @@ func contact(client string, id, _ int) object {
 		status = "I"
 	}
 	return object{"id": id, "nome": label("Contact", client, id), "codigo": code("c", client, id), "situacao": status,
-		"vendedor": object{"id": id, "nome": label("Seller", client, id)}}
+		"vendedor": object{"id": id, "nome": label("Seller", client, id)},
+		"contatos": []object{{"id": id, "nome": label("Person", client, id), "ramal": "1", "email": "person@example.invalid", "setor": "Sales"}}}
 }
 
 func product(client string, id, seed int) object {
