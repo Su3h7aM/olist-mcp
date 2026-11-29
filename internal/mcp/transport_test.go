@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -25,7 +26,7 @@ func TestJSONTransport(t *testing.T) {
 			return next(ctx, method, req)
 		}
 	})
-	handler, err := transport(service, "https://api.example.test")
+	handler, err := transport(service, nil, "https://api.example.test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +44,10 @@ func TestJSONTransport(t *testing.T) {
 		{"host", "POST", "fake.example.test", "", list, 403},
 		{"origin", "POST", "api.example.test", "https://fake.example.test", list, 403},
 		{"get", "GET", "", "", "", 405},
-		{"oversize", "POST", "", "", strings.Repeat(" ", maxRequestBytes+1), 413},
+		{"oversize", "POST", "", "", list + strings.Repeat(" ", maxRequestBytes), 413},
+		{"whitespace", "POST", "", "", list + " \n", 200},
+		{"trailing text", "POST", "", "", list + "garbage", 400},
+		{"trailing object", "POST", "", "", list + list, 400},
 		{"batch", "POST", "", "", "[" + list + "]", 400},
 		{"subscribe", "POST", "", "", strings.Replace(list, "tools/list", "subscriptions/listen", 1), 400},
 	} {
@@ -69,6 +73,42 @@ func TestJSONTransport(t *testing.T) {
 			}
 			if tc.status == 200 && (!strings.Contains(string(body), `"tools":[]`) || response.Header.Get("Mcp-Session-Id") != "") {
 				t.Fatalf("expected one sessionless tool list, got %s", body)
+			}
+		})
+	}
+}
+
+func TestStatelessCapabilities(t *testing.T) {
+	handler, err := New(nil, nil, nil, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct{ method, version, params string }{
+		{"initialize", "2025-11-25", `{"protocolVersion":"2025-11-25","clientInfo":{"name":"test","version":"0"},"capabilities":{}}`},
+		{"server/discover", "2026-07-28", `{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"test","version":"0"},"io.modelcontextprotocol/clientCapabilities":{}}}`},
+	} {
+		t.Run(test.method, func(t *testing.T) {
+			body := `{"jsonrpc":"2.0","id":1,"method":"` + test.method + `","params":` + test.params + `}`
+			request := httptest.NewRequest(http.MethodPost, "http://localhost/mcp", strings.NewReader(body))
+			request.Header.Set("Content-Type", "application/json")
+			request.Header.Set("Accept", "application/json, text/event-stream")
+			request.Header.Set("Mcp-Protocol-Version", test.version)
+			request.Header.Set("Mcp-Method", test.method)
+			request = request.WithContext(proxy.WithCredential(request.Context(), &policy.Credential{ID: "test-credential"}))
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			var message struct {
+				Result struct{ Capabilities sdk.ServerCapabilities }
+			}
+			if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &message) != nil {
+				t.Fatalf("response = %d %s", response.Code, response.Body)
+			}
+			tools := message.Result.Capabilities.Tools
+			if tools == nil || tools.ListChanged {
+				t.Errorf("tools capability = %+v, want tools without listChanged", tools)
+			}
+			if cache := response.Header().Get("Cache-Control"); cache != "no-store" {
+				t.Errorf("Cache-Control = %q", cache)
 			}
 		})
 	}

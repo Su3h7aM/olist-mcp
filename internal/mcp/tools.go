@@ -51,6 +51,10 @@ type tool struct {
 func New(reader Reader, accounts Accounts, erp ERPReader, writer Writer, origin string) (http.Handler, error) {
 	service := sdk.NewServer(&sdk.Implementation{Name: "olist-erp", Version: "0.1.0"}, &sdk.ServerOptions{
 		GetSessionID: func() string { return "" },
+		Capabilities: &sdk.ServerCapabilities{
+			Logging: &sdk.LoggingCapabilities{},
+			Tools:   &sdk.ToolCapabilities{},
+		},
 	})
 	tools := &tools{reader: reader, erp: erp, accounts: accounts, writer: writer, byName: make(map[string]tool)}
 	registerTools(tools, service)
@@ -58,7 +62,7 @@ func New(reader Reader, accounts Accounts, erp ERPReader, writer Writer, origin 
 		registerWriteTools(tools, service)
 	}
 	service.AddReceivingMiddleware(tools.filterTools)
-	return transport(service, origin)
+	return transport(service, tools.byName, origin)
 }
 
 func registerTools(tools *tools, service *sdk.Server) {

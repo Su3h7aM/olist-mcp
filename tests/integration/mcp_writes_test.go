@@ -152,6 +152,29 @@ func TestGatewayMCPWriteUncertainAcrossRestart(t *testing.T) {
 	}
 }
 
+func TestGatewayMCPWriteBodyLimit(t *testing.T) {
+	e := newEnv(t, map[string]string{"GATEWAY_MCP_ORIGIN": mcpTestOrigin})
+	account := companies[0]
+	token := e.writer([]string{account}, writeGrant(http.MethodPost, "/orcamentos", account))
+	g := e.start()
+	g.authorize(account)
+	const prefix, suffix = `{"observacao":"`, `"}`
+	const limit = 2 << 20
+	for _, size := range []int{limit, limit + 1} {
+		body := prefix + strings.Repeat("x", size-len(prefix)-len(suffix)) + suffix
+		args := fmt.Sprintf(`{"account":%q,"idempotency_key":"limit-%d","body":%s}`, account, size, body)
+		res := sendMCP(t, g, token, "tools/call", "create_quote", args)
+		if size == limit {
+			checkMCPWrite(t, res, account, http.StatusOK, "")
+		} else if res.status != http.StatusRequestEntityTooLarge {
+			t.Fatalf("oversize write = %d %s, want 413", res.status, res.body)
+		}
+	}
+	if got := len(e.olist.writesOf(account)); got != 1 {
+		t.Fatalf("upstream writes = %d, want one", got)
+	}
+}
+
 type mcpCreatedRecord struct {
 	ID          int64
 	OrderNumber string `json:"numeroPedido"`

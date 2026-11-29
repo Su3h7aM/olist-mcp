@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -14,11 +15,12 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/Su3h7aM/olist-mcp/internal/proxy"
+	"github.com/Su3h7aM/olist-mcp/internal/writes"
 )
 
 const maxRequestBytes = 16 << 10
 
-func transport(service *sdk.Server, publicOrigin string) (http.Handler, error) {
+func transport(service *sdk.Server, tools map[string]tool, publicOrigin string) (http.Handler, error) {
 	var publicHost string
 	if publicOrigin != "" {
 		origin, err := url.Parse(publicOrigin)
@@ -34,9 +36,10 @@ func transport(service *sdk.Server, publicOrigin string) (http.Handler, error) {
 		JSONResponse:                 true,
 		DisableLocalhostProtection:   true,
 		PropagateRequestCancellation: true,
-		MaxRequestBodyBytes:          maxRequestBytes,
+		MaxRequestBodyBytes:          maxRequestBytes + writes.MaxBodyBytes,
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
 		if !allowedOrigin(r, publicHost, publicOrigin) {
 			http.Error(w, "Host or Origin denied", http.StatusForbidden)
 			return
@@ -54,7 +57,7 @@ func transport(service *sdk.Server, publicOrigin string) (http.Handler, error) {
 			http.Error(w, "query strings and session IDs are unsupported", http.StatusBadRequest)
 			return
 		}
-		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequestBytes))
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequestBytes+writes.MaxBodyBytes))
 		if err != nil {
 			var limit *http.MaxBytesError
 			if errors.As(err, &limit) {
@@ -64,16 +67,53 @@ func transport(service *sdk.Server, publicOrigin string) (http.Handler, error) {
 			}
 			return
 		}
+		if !json.Valid(body) {
+			http.Error(w, "expected one MCP request or notification", http.StatusBadRequest)
+			return
+		}
 		message, err := jsonrpc.DecodeMessage(body)
 		request, ok := message.(*jsonrpc.Request)
 		if err != nil || !ok || request.Method == "subscriptions/listen" {
 			http.Error(w, "expected one MCP request or notification", http.StatusBadRequest)
 			return
 		}
+		if len(body) > maxRequestBytes && !fitsWriteRequest(request, tools, len(body)) {
+			http.Error(w, "request too large", http.StatusRequestEntityTooLarge)
+			return
+		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
-		handler.ServeHTTP(w, r)
+		handler.ServeHTTP(noStoreWriter{w}, r)
 	}), nil
 }
+
+func fitsWriteRequest(request *jsonrpc.Request, tools map[string]tool, size int) bool {
+	if request.Method != "tools/call" {
+		return false
+	}
+	var params struct {
+		Name      string
+		Arguments struct{ Body json.RawMessage }
+	}
+	if json.Unmarshal(request.Params, &params) != nil || !tools[params.Name].write {
+		return false
+	}
+	bodySize := len(params.Arguments.Body)
+	return bodySize <= writes.MaxBodyBytes && size-bodySize <= maxRequestBytes
+}
+
+type noStoreWriter struct{ http.ResponseWriter }
+
+func (w noStoreWriter) WriteHeader(status int) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w noStoreWriter) Write(body []byte) (int, error) {
+	w.Header().Set("Cache-Control", "no-store")
+	return w.ResponseWriter.Write(body)
+}
+
+func (w noStoreWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func allowedOrigin(r *http.Request, publicHost, publicOrigin string) bool {
 	local := loopbackHost(r.Host)

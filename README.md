@@ -26,7 +26,7 @@ Write tools cover orders and sales quotes (`orçamentos`). Each call requires on
 
 Generate one key per intended write. Reuse the same key and arguments if you retry. The Gateway sends the write to Olist and records the result in the same log as the HTTP mirror. A different request on the same key returns `idempotency_conflict`. If the result is `write_uncertain`, check Olist before starting a new write. The recorded key cannot send a second request. The result gives the account, Olist status on a completed write and response body when it fits. An order write uses the same replica refresh as the mirror.
 
-Search pages default to 10 rows per account and allow up to 25. Each call can select up to 10 accounts and 100 rows in total. To continue, pass `next_after_id` as `after_id` for that account. POST bodies have a 16 KiB limit, and the tool result has a 128 KiB limit, including the text fallback. If the result is too large, select fewer accounts or a smaller page size.
+Search pages default to 10 rows per account and allow up to 25. Each call can select up to 10 accounts and 100 rows in total. To continue, pass `next_after_id` as `after_id` for that account. An MCP POST has a 16 KiB limit. A write tool can also carry up to 2 MiB in its JSON `body` argument, the same write body limit as the HTTP API. Oversize requests receive HTTP 413. The tool result has a 128 KiB limit, including the text fallback. If the result is too large, select fewer accounts or a smaller page size.
 
 ### Gateway dashboard
 

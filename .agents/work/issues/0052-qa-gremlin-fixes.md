@@ -31,6 +31,7 @@ A gremlin QA run (2026-11-29, fake Olist, fictional data) found no crash, auth b
 
 - M1: XERJ found `internal/writes/service.go:98` and `internal/writes/log.go:1`. The request claims the durable key before it waits for a token or budget. A confirmed pre-send failure releases the claim so the same request can retry. Exact replays and uncertain results follow D0055. The concurrent regression failed before the fix and passed with the mirror write tests under `-race`.
 - M2, L2, L6, I1: XERJ found the shared response code in `internal/proxy/errors.go:45`. The API sets `no-store`, calculates `Allow` from the served catalog operations, adds `conta` to detail records, and gives unknown paths the mirror JSON error. The new HTTP assertions failed before the fix. Proxy and server unit tests, mirror parity tests, and the quote write test passed under `-race`.
+- M2, M3, L5, L7: XERJ found `mcp-go go-sdk/mcp/client.go:313` and `go-sdk/mcp/mcp_test.go:4562` (corpus pin `13d3c71f7f58d668d74ed67df680e686e9e09709`). The installed v1.8.0 SDK uses the configured tool capability in both discovery responses and sets its own cache header. The MCP now sends `no-store`, omits `listChanged`, checks the complete JSON message, and shares the mirror's 2 MiB write body limit. The tests failed before the fix and passed under `-race`.
 
 ## Follow-ups
 

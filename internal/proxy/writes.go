@@ -15,10 +15,7 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/writes"
 )
 
-const (
-	idempotencyHeader = "Idempotency-Key"
-	maxWriteBody      = 2 << 20
-)
+const idempotencyHeader = "Idempotency-Key"
 
 type ToolWrite struct {
 	OperationID, Path, Account, Key string
@@ -129,7 +126,7 @@ func (h *Handler) fetchForWrite(ctx context.Context, accountID string, request o
 }
 
 func writeBody(r *http.Request, header http.Header) ([]byte, *failure) {
-	if r.ContentLength > maxWriteBody {
+	if r.ContentLength > writes.MaxBodyBytes {
 		return nil, errWriteBodySize.because(nil)
 	}
 	if r.Header.Get("Content-Encoding") != "" {
@@ -138,11 +135,11 @@ func writeBody(r *http.Request, header http.Header) ([]byte, *failure) {
 	if r.Body == nil || r.Body == http.NoBody {
 		return nil, nil
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxWriteBody+1))
+	body, err := io.ReadAll(io.LimitReader(r.Body, writes.MaxBodyBytes+1))
 	if err != nil {
 		return nil, errWriteBody.because(err)
 	}
-	if len(body) > maxWriteBody {
+	if len(body) > writes.MaxBodyBytes {
 		return nil, errWriteBodySize.because(nil)
 	}
 	if len(body) == 0 {
