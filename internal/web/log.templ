@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 	"github.com/Su3h7aM/olist-mcp/internal/web/components"
 	"github.com/Su3h7aM/olist-mcp/internal/web/components/solar"
@@ -118,7 +117,7 @@ templ logFilters(path string, view logView, now time.Time) {
 			}
 			@components.Select(components.InputArgs{ID: "operation", Name: "operation", Attributes: change}) {
 				@components.Option("", query.operation, "All")
-				for _, resource := range admin.Resources() {
+				for _, resource := range logOperationGroups() {
 					<optgroup label={ resource.Name }>
 						for _, op := range resource.Operations {
 							@components.Option(op.ID, query.operation, op.Summary)

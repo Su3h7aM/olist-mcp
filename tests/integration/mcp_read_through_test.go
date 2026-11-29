@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
+	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/proxy"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
@@ -26,8 +27,8 @@ func TestMCPReadThrough(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.tokens = append(e.tokens, partner.Token)
-	if err := e.creds.SetPermissions(t.Context(), actor, partner.Credential.ID, []string{first}, []storage.OperationGrant{
-		{OperationID: replica.ListContacts, FixedFilters: map[string][]string{"idVendedor": {"2"}}},
+	if err := e.creds.SetPermissions(t.Context(), actor, partner.Credential.ID, []string{first}, []storage.ModuleGrant{
+		{Scope: catalog.ParseScope("contacts:read"), FixedFilters: map[string]map[string][]string{replica.ListContacts: {"idVendedor": {"2"}}}},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -53,9 +54,9 @@ func TestMCPReadThrough(t *testing.T) {
 		t.Fatalf("ERP parameters = %v", params)
 	}
 	before := e.olist.callCount()
-	_, denied := call(partner.Token, "get_contact", `{"account":"empresa_01","id":2}`)
+	_, denied := call(partner.Token, "get_product", `{"account":"empresa_01","id":2}`)
 	if !denied.IsError || e.olist.callCount() != before {
-		t.Fatal("a missing detail grant allowed a request")
+		t.Fatal("a request without the Products module reached Olist")
 	}
 	_, counted := call(e.serviceToken, "count_products", `{"accounts":["empresa_02"]}`)
 	if counted.IsError || len(counted.Data.Accounts) != 1 || len(counted.Data.Accounts[0].Rows) != 1 || counted.Data.Accounts[0].Rows[0]["count"] != 2.0 {

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
+	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 )
 
@@ -27,10 +28,8 @@ func TestPartnerCredentialPermissionsAndFixedFilters(t *testing.T) {
 	e.tokens = append(e.tokens, partner.Token)
 	if err := e.creds.SetPermissions(ctx, admin.Actor{}, partner.Credential.ID,
 		[]string{"empresa_01", "empresa_02"},
-		[]storage.OperationGrant{{
-			OperationID:  "ListarContasReceberAction",
-			FixedFilters: map[string][]string{"situacao": {"atrasadas"}},
-		}},
+		[]storage.ModuleGrant{{
+			Scope: catalog.ParseScope("receivables:read"), FixedFilters: map[string]map[string][]string{"ListarContasReceberAction": {"situacao": {"atrasadas"}}}}},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -103,8 +102,8 @@ func TestPerCredentialRateLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.tokens = append(e.tokens, slow.Token)
-	if err := e.creds.SetPermissions(ctx, admin.Actor{}, slow.Credential.ID, []string{"empresa_01"}, []storage.OperationGrant{
-		{OperationID: "ListarPedidosAction"},
+	if err := e.creds.SetPermissions(ctx, admin.Actor{}, slow.Credential.ID, []string{"empresa_01"}, []storage.ModuleGrant{
+		{Scope: catalog.ParseScope("orders:read")},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -138,10 +137,8 @@ func TestAccessLogWrittenPurgedAndSecretFree(t *testing.T) {
 	e.tokens = append(e.tokens, partner.Token)
 	if err := e.creds.SetPermissions(ctx, admin.Actor{}, partner.Credential.ID,
 		[]string{"empresa_01"},
-		[]storage.OperationGrant{{
-			OperationID:  "ListarContasReceberAction",
-			FixedFilters: map[string][]string{"situacao": {"atrasadas"}},
-		}},
+		[]storage.ModuleGrant{{
+			Scope: catalog.ParseScope("receivables:read"), FixedFilters: map[string]map[string][]string{"ListarContasReceberAction": {"situacao": {"atrasadas"}}}}},
 	); err != nil {
 		t.Fatal(err)
 	}

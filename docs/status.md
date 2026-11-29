@@ -16,9 +16,23 @@ Pending items and blocked steps. Phase progress is in the checkboxes of `PLAN.md
 | Public MCP endpoint | local API listener tests cover the configured public Host and Origin. A live tunnel check needs the public HTTPS origin and a Gateway credential | developer | 0028 |
 | Timezone used by the Olist API (UTC or America/Sao_Paulo) | dates and instants are documented as free strings with route-specific examples; the field rule is set (calendar dates stay dates, instants keep the offset received), but a live check on an authorized account must confirm how a range filter is interpreted | developer | 0060 |
 
+## Manual module permission check (0073)
+
+The pinned Olist OpenAPI lists tags but does not give the permission for these seven tags. On an authorized pilot account, enable one listed module at a time, authorize the application again, and check the documented routes for the tag. Use a disposable product for any write. Record the status only.
+
+| Olist tag | Module to check |
+| --- | --- |
+| `Categorias de receita e despesa` | Cash |
+| `Contas Financeiras` | Cash |
+| `Contas Bancárias` | Bank statements |
+| `Grupos de Tags` | Products |
+| `Meios de recebimento` | Receiving methods |
+| `Tags de Produtos` | Products |
+| `Vendedores` | Users |
+
 ## Manual mirror write check
 
-Run this on one authorized Olist account with a disposable orçamento. Use a temporary Gateway credential with explicit grants for `CriarOrcamentoAction`, `ObterOrcamentoAction` and `ExcluirOrcamentoAction` on that account.
+Run this on one authorized Olist account with a disposable orçamento. Use a temporary Gateway credential with the Quotes read, insert/edit and delete capabilities on that account.
 
 1. Send `POST /v1/orcamentos?contas=<slug>` with `Content-Type: application/json` and a new `Idempotency-Key`. Use test data that the account accepts. Save the `200` response with `id` and `numeroProposta`.
 2. Repeat the same request and key. Verify the same status, ID and number. In Olist, verify there is one test orçamento. Use `GET /v1/orcamentos/<id>?contas=<slug>` to verify the mirror can read it.

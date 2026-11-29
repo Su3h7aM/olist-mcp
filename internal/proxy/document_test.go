@@ -9,6 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/policy"
 )
 
@@ -41,7 +42,7 @@ func TestInvoiceDocument(t *testing.T) {
 				if req.URL.Path != "/public-api/v3/notas/7/comprovante" || req.URL.RawQuery != "format="+tc.format+"&layout="+tc.layout {
 					t.Errorf("upstream URL = %s", req.URL)
 				}
-				if reports[i].OperationID != invoiceDocumentOperation || reports[i].Status != http.StatusOK || reports[i].Attempts != 1 {
+				if reports[i].OperationID != catalog.InvoiceDocument || reports[i].Status != http.StatusOK || reports[i].Attempts != 1 {
 					t.Errorf("report = %+v", reports[i])
 				}
 			}
@@ -71,10 +72,10 @@ func TestInvoiceDocumentRefusals(t *testing.T) {
 	}
 }
 
-func TestInvoiceDocumentRequiresParentGrant(t *testing.T) {
+func TestInvoiceDocumentRequiresInvoiceReadGrant(t *testing.T) {
 	h := newHarness()
-	cred := &policy.Credential{ID: "other-reader", Accounts: map[string]map[string]policy.Grant{
-		"empresa_01": {"ObterPedidoAction": {Method: http.MethodGet}},
+	cred := &policy.Credential{ID: "other-reader", Accounts: map[string]map[catalog.Scope]policy.Grant{
+		"empresa_01": {{Module: "orders", Capability: catalog.Read}: nil},
 	}}
 	r := httptest.NewRequest(http.MethodGet, documentURL, nil)
 	r = r.WithContext(WithCredential(r.Context(), cred))
@@ -84,13 +85,29 @@ func TestInvoiceDocumentRequiresParentGrant(t *testing.T) {
 	}
 }
 
+func TestInvoiceDocumentAppliesRouteFilter(t *testing.T) {
+	h := newHarness(reply{status: http.StatusOK, body: "%PDF", headers: []string{"Content-Type", "application/pdf"}})
+	cred := &policy.Credential{ID: "invoice-reader", Accounts: map[string]map[catalog.Scope]policy.Grant{
+		"empresa_01": {{Module: "invoices", Capability: catalog.Read}: {catalog.InvoiceDocument: {"format": {"pdf"}}}},
+	}}
+	handler := h.handler(t)
+	request := func(query string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, documentURL+query, nil)
+		return serve(t, handler, r.WithContext(WithCredential(r.Context(), cred)))
+	}
+	assertError(t, request("&format=html"), errFilterOverride)
+	if res := request("&layout=S"); res.Code != http.StatusOK || h.upstream.calls() != 1 || h.upstream.requests[0].URL.RawQuery != "format=pdf&layout=S" {
+		t.Fatalf("response status %d, upstream calls %d", res.Code, h.upstream.calls())
+	}
+}
+
 func TestInvoiceDocumentExcludedFromAuthorizedJSONReads(t *testing.T) {
 	h := newHarness()
 	handler, err := New(h.complete(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	response, failure := handler.ReadAuthorized(t.Context(), defaultTestCredential, "account", invoiceDocumentOperation, 7, nil, &Report{})
+	response, failure := handler.ReadAuthorized(t.Context(), defaultTestCredential, "account", catalog.InvoiceDocument, 7, nil, &Report{})
 	if response != nil || failure == nil || h.upstream.calls() != 0 {
 		t.Fatalf("JSON read returned %v, %v after %d Olist calls", response, failure, h.upstream.calls())
 	}

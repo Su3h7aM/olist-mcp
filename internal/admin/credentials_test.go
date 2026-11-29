@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
-	"net/http"
 	"net/netip"
 	"reflect"
 	"strings"
@@ -23,7 +22,7 @@ type fakeCredentialStore struct {
 	revokedID     string
 	permID        string
 	permAccounts  []string
-	permOps       []storage.OperationGrant
+	permOps       []storage.ModuleGrant
 	scoped        bool
 	removed       string
 	rateID        string
@@ -63,13 +62,13 @@ func (f *fakeCredentialStore) RevokeCredential(_ context.Context, id string, eve
 	return nil
 }
 
-func (f *fakeCredentialStore) SetCredentialPermissions(_ context.Context, id string, accountSlugs []string, operations []storage.OperationGrant, event storage.AuditEvent) error {
+func (f *fakeCredentialStore) SetCredentialPermissions(_ context.Context, id string, accountSlugs []string, operations []storage.ModuleGrant, event storage.AuditEvent) error {
 	f.permID, f.permAccounts, f.permOps, f.scoped = id, accountSlugs, operations, false
 	f.events = append(f.events, event)
 	return nil
 }
 
-func (f *fakeCredentialStore) SetCredentialAccountPermissions(_ context.Context, id string, accountSlugs []string, operations []storage.OperationGrant, _ []string, event storage.AuditEvent) error {
+func (f *fakeCredentialStore) SetCredentialAccountPermissions(_ context.Context, id string, accountSlugs []string, operations []storage.ModuleGrant, _ []string, event storage.AuditEvent) error {
 	f.permID, f.permAccounts, f.permOps, f.scoped = id, accountSlugs, operations, true
 	f.events = append(f.events, event)
 	return nil
@@ -138,120 +137,47 @@ func TestExtractTokenPrefix(t *testing.T) {
 func TestSetPermissionsValidatesCatalog(t *testing.T) {
 	store := &fakeCredentialStore{}
 	svc := NewCredentials(store)
-
-	// Find an unsupported write and a non-JSON GET operation from the catalog
-	// without hard-coding names that might change if the spec updates.
-	var writeOpID, nonJSONGetID string
-	for _, op := range catalog.Operations() {
-		if op.Method != http.MethodGet && !op.MirrorWrite() && writeOpID == "" {
-			writeOpID = op.ID
-		}
-		if op.Method == http.MethodGet && !op.JSON && nonJSONGetID == "" {
-			nonJSONGetID = op.ID
-		}
+	ctx := t.Context()
+	read := catalog.ParseScope(receivablesRead)
+	grant := func(operation, name string, values ...string) storage.ModuleGrant {
+		return storage.ModuleGrant{Scope: read, FixedFilters: map[string]map[string][]string{operation: {name: values}}}
 	}
-	if writeOpID == "" {
-		t.Fatal("catalog has no write operation")
-	}
-
-	// Valid grant with enum fixed filter and array fixed filter.
-	err := svc.SetPermissions(context.Background(), testActor, "cred-1", []string{"empresa_02", "empresa_01", "empresa_01"}, []storage.OperationGrant{
-		{
-			OperationID: "ListarContasReceberAction",
-			FixedFilters: map[string][]string{
-				"situacao":   {"atrasadas"},
-				"marcadores": {"cobranca", "vip"},
-			},
-		},
-	})
-	if err != nil {
+	valid := storage.ModuleGrant{Scope: read, FixedFilters: map[string]map[string][]string{
+		receivables: {"situacao": {"atrasadas"}, "marcadores": {"cobranca", "vip"}},
+	}}
+	accounts := []string{"empresa_02", "empresa_01", "empresa_01"}
+	if err := svc.SetPermissions(ctx, testActor, "cred-1", accounts, []storage.ModuleGrant{valid}); err != nil {
 		t.Fatalf("valid permissions failed: %v", err)
 	}
 	if !reflect.DeepEqual(store.permAccounts, []string{"empresa_01", "empresa_02"}) {
 		t.Fatalf("accounts = %v", store.permAccounts)
 	}
-	if len(store.permOps) != 2 || store.permOps[0].Method != http.MethodGet ||
+	if len(store.permOps) != 2 || store.permOps[0].Scope != read ||
 		store.permOps[0].AccountSlug != "empresa_01" || store.permOps[1].AccountSlug != "empresa_02" {
-		t.Fatalf("ops = %+v", store.permOps)
+		t.Fatalf("grants = %+v", store.permOps)
 	}
-
-	cases := []struct {
-		name     string
-		accounts []string
-		ops      []storage.OperationGrant
-	}{
-		{
-			name:     "invalid slug",
-			accounts: []string{"Empresa-01"},
-		},
-		{
-			name: "unknown operation",
-			ops:  []storage.OperationGrant{{OperationID: "NoSuchOperation"}},
-		},
-		{
-			name: "unsupported write operation refused",
-			ops:  []storage.OperationGrant{{OperationID: writeOpID}},
-		},
-		{
-			name: "duplicate operation refused",
-			ops: []storage.OperationGrant{
-				{OperationID: "ListarContasReceberAction"},
-				{OperationID: "ListarContasReceberAction"},
-			},
-		},
-		{
-			name: "unknown filter parameter",
-			ops: []storage.OperationGrant{{
-				OperationID:  "ListarContasReceberAction",
-				FixedFilters: map[string][]string{"naoExiste": {"1"}},
-			}},
-		},
-		{
-			name: "empty filter values",
-			ops: []storage.OperationGrant{{
-				OperationID:  "ListarContasReceberAction",
-				FixedFilters: map[string][]string{"situacao": {}},
-			}},
-		},
-		{
-			name: "invalid enum value",
-			ops: []storage.OperationGrant{{
-				OperationID:  "ListarContasReceberAction",
-				FixedFilters: map[string][]string{"situacao": {"invalida"}},
-			}},
-		},
-		{
-			name: "invalid integer value",
-			ops: []storage.OperationGrant{{
-				OperationID:  "ListarContasReceberAction",
-				FixedFilters: map[string][]string{"limit": {"abc"}},
-			}},
-		},
-		{
-			name: "scalar parameter with multiple values",
-			ops: []storage.OperationGrant{{
-				OperationID:  "ListarContasReceberAction",
-				FixedFilters: map[string][]string{"situacao": {"atrasadas", "aberto"}},
-			}},
-		},
-	}
-	if nonJSONGetID != "" {
-		cases = append(cases, struct {
-			name     string
-			accounts []string
-			ops      []storage.OperationGrant
-		}{
-			name: "non-JSON GET operation refused",
-			ops:  []storage.OperationGrant{{OperationID: nonJSONGetID}},
-		})
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if err := svc.SetPermissions(context.Background(), testActor, "cred-1", tc.accounts, tc.ops); err == nil {
-				t.Fatalf("expected error for %s", tc.name)
+	for name, grants := range map[string][]storage.ModuleGrant{
+		"unknown scope":               {{Scope: catalog.ParseScope("missing:read")}},
+		"unsupported write":           {{Scope: catalog.ParseScope("cash:insert_edit")}},
+		"duplicate scope":             {valid, valid},
+		"outside scope":               {grant("ListarPedidosAction", "limit", "1")},
+		"unknown filter":              {grant(receivables, "naoExiste", "1")},
+		"empty values":                {grant(receivables, "situacao")},
+		"invalid enum value":          {grant(receivables, "situacao", "invalida")},
+		"invalid integer":             {grant(receivables, "limit", "abc")},
+		"scalar with multiple values": {grant(receivables, "situacao", "atrasadas", "aberto")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := svc.SetPermissions(ctx, testActor, "cred-1", accounts, grants); err == nil {
+				t.Fatal("accepted an invalid grant")
 			}
 		})
+	}
+	if err := svc.SetPermissions(ctx, testActor, "cred-1", []string{"Empresa-01"}, nil); err == nil {
+		t.Fatal("invalid account accepted")
+	}
+	if err := svc.SetPermissions(ctx, testActor, "cred-1", nil, []storage.ModuleGrant{valid}); err == nil {
+		t.Fatal("unassigned grant accepted")
 	}
 }
 

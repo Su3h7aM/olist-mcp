@@ -4,15 +4,18 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+
+	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 )
 
 func TestAuthorize(t *testing.T) {
 	const list = "ListarContasReceberAction"
-	const detail = "ObterContaReceberAction"
+	const detail = "ObterContaPagarAction"
 	const write = "CriarPedidoAction"
-	credential := &Credential{ID: "credential", Accounts: map[string]map[string]Grant{
-		"a": {list: {Method: "GET", FixedFilters: map[string][]string{"situacao": {"atrasadas"}}}},
-		"b": {list: {Method: "GET", FixedFilters: map[string][]string{"situacao": {"pago"}}}},
+	scope := catalog.Scope{Module: "receivables", Capability: catalog.Read}
+	credential := &Credential{ID: "credential", Accounts: map[string]map[catalog.Scope]Grant{
+		"a": {scope: {list: {"situacao": {"atrasadas"}}}},
+		"b": {scope: {list: {"situacao": {"pago"}}}},
 	}}
 	parameters := map[string][]string{"limit": {"2"}}
 	got, err := Authorize(credential, Request{OperationID: list, Parameters: parameters})
@@ -28,7 +31,7 @@ func TestAuthorize(t *testing.T) {
 	}
 	got[0].Parameters["limit"][0] = "1"
 	got[0].Parameters["situacao"][0] = "pago"
-	if parameters["limit"][0] != "2" || credential.Accounts["a"][list].FixedFilters["situacao"][0] != "atrasadas" {
+	if parameters["limit"][0] != "2" || credential.Accounts["a"][scope][list]["situacao"][0] != "atrasadas" {
 		t.Fatal("decision changed its inputs")
 	}
 	for _, test := range []struct {
@@ -49,12 +52,13 @@ func TestAuthorize(t *testing.T) {
 	}
 }
 
-func TestAuthorizeWithoutContasSelectsGrantedAccounts(t *testing.T) {
+func TestAuthorizeSelectsAccountsWithTheModule(t *testing.T) {
 	const list = "ListarContasReceberAction"
 	const detail = "ObterContaReceberAction"
-	credential := &Credential{ID: "credential", Accounts: map[string]map[string]Grant{
-		"a": {list: {Method: "GET"}, detail: {Method: "GET"}},
-		"b": {detail: {Method: "GET"}},
+	scope := catalog.Scope{Module: "receivables", Capability: catalog.Read}
+	credential := &Credential{ID: "credential", Accounts: map[string]map[catalog.Scope]Grant{
+		"a": {scope: nil},
+		"b": {},
 	}}
 	got, err := Authorize(credential, Request{OperationID: list})
 	if err != nil {
@@ -63,9 +67,14 @@ func TestAuthorizeWithoutContasSelectsGrantedAccounts(t *testing.T) {
 	if len(got) != 1 || got[0].Account != "a" {
 		t.Fatalf("selection = %+v, want only account a", got)
 	}
-	if _, err := Authorize(credential, Request{OperationID: detail}); !errors.Is(err, AccountCount) {
-		t.Fatalf("detail without contas over two granted accounts = %v, want %v", err, AccountCount)
+	if _, err := Authorize(credential, Request{OperationID: detail}); err != nil {
+		t.Fatalf("read scope must also grant detail: %v", err)
 	}
+	credential.Accounts["b"][scope] = nil
+	if _, err := Authorize(credential, Request{OperationID: detail}); !errors.Is(err, AccountCount) {
+		t.Fatalf("detail on two granted accounts = %v, want %v", err, AccountCount)
+	}
+	delete(credential.Accounts["b"], scope)
 	if _, err := Authorize(credential, Request{OperationID: list, Accounts: []string{"b"}}); !errors.Is(err, DeniedOperation) {
 		t.Fatalf("explicit account without the grant = %v, want %v", err, DeniedOperation)
 	}

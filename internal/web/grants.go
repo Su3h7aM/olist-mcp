@@ -19,14 +19,13 @@ type grantLine struct {
 
 // grantLines describes grants, by tag and summary. An operation that a newer
 // catalog no longer has shows its ID: the Gateway refuses it.
-func grantLines(grants []storage.OperationGrant) []grantLine {
+func grantLines(grants []storage.ModuleGrant) []grantLine {
 	lines := make([]grantLine, 0, len(grants))
 	for _, grant := range grants {
-		line := grantLine{resource: grant.OperationID + " (not in the catalog)", filters: filterTexts(grant.FixedFilters)}
-		if op, ok := catalog.ByID(grant.OperationID); ok {
-			line.resource, line.summary = op.Tag, op.Summary
+		for id, filters := range grant.FixedFilters {
+			line := grantLine{resource: catalog.ModuleLabel(grant.Module), summary: operationName(id), filters: filterTexts(filters)}
+			lines = append(lines, line)
 		}
-		lines = append(lines, line)
 	}
 	slices.SortStableFunc(lines, func(a, b grantLine) int {
 		return cmp.Or(strings.Compare(a.resource, b.resource), strings.Compare(a.summary, b.summary))
@@ -50,7 +49,7 @@ type exposureNote struct {
 	routes []string
 }
 
-func exposureNotes(grants []storage.OperationGrant) []exposureNote {
+func exposureNotes(grants []storage.ModuleGrant) []exposureNote {
 	return notesOf(admin.UnfilteredRoutes(grants))
 }
 

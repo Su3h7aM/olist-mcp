@@ -21,7 +21,7 @@ import (
 
 const (
 	listReceivables = "ListarContasReceberAction"
-	getReceivable   = "ObterContaReceberAction"
+	receivablesRead = "receivables:read"
 )
 
 // credentialStore is a fake of the credential persistence that records the
@@ -29,7 +29,7 @@ const (
 type credentialStore struct {
 	list    []storage.Credential
 	changes []string
-	granted []storage.OperationGrant
+	granted []storage.ModuleGrant
 	rate    *int
 }
 
@@ -67,11 +67,11 @@ func (s *credentialStore) RevokeCredential(_ context.Context, id string, event s
 	return s.change(id, event)
 }
 
-func (s *credentialStore) SetCredentialPermissions(_ context.Context, id string, _ []string, _ []storage.OperationGrant, event storage.AuditEvent) error {
+func (s *credentialStore) SetCredentialPermissions(_ context.Context, id string, _ []string, _ []storage.ModuleGrant, event storage.AuditEvent) error {
 	return s.change(id, event)
 }
 
-func (s *credentialStore) SetCredentialAccountPermissions(_ context.Context, id string, _ []string, grants []storage.OperationGrant, _ []string, event storage.AuditEvent) error {
+func (s *credentialStore) SetCredentialAccountPermissions(_ context.Context, id string, _ []string, grants []storage.ModuleGrant, _ []string, event storage.AuditEvent) error {
 	s.granted = grants
 	return s.change(id, event)
 }
@@ -106,10 +106,7 @@ func newCredentialsFixture(t *testing.T) credentialsFixture {
 	rate := 30
 	revokedAt := time.Now().Add(-time.Hour)
 	store := &credentialStore{list: []storage.Credential{
-		{ID: "partner", Name: "Collection partner", TokenPrefix: "olgw_partner1", Status: storage.CredentialStatusActive, RatePerMinute: &rate, Accounts: []string{"north"}, CreatedAt: time.Now().Add(-48 * time.Hour), Operations: []storage.OperationGrant{
-			{AccountSlug: "north", OperationID: listReceivables, Method: "GET", FixedFilters: map[string][]string{"situacao": {"atrasadas"}}},
-			{AccountSlug: "north", OperationID: getReceivable, Method: "GET"},
-		}},
+		{ID: "partner", Name: "Collection partner", TokenPrefix: "olgw_partner1", Status: storage.CredentialStatusActive, RatePerMinute: &rate, Accounts: []string{"north"}, CreatedAt: time.Now().Add(-48 * time.Hour), Grants: grants([]string{"north"}, []string{receivablesRead}, true)},
 		{ID: "empty", Name: "Agent", TokenPrefix: "olgw_agent001", Status: storage.CredentialStatusActive},
 		{ID: "old", Name: "Old integration", TokenPrefix: "olgw_old00001", Status: storage.CredentialStatusRevoked, RevokedAt: &revokedAt},
 	}}
@@ -174,6 +171,16 @@ func TestCredentialsHomeAndPages(t *testing.T) {
 	}
 }
 
+func TestCredentialShowsMigrationLosses(t *testing.T) {
+	f := newCredentialsFixture(t)
+	f.store.list[0].MigrationLosses = []storage.GrantMigrationLoss{{
+		Account: "north", Operation: listReceivables, Module: "receivables", Capability: "read", Reason: "incomplete_scope",
+	}}
+	body := openRow(t, f.handler, "/credentials/partner", f.session)
+	mustContain(t, "migration report", body, "Access removed when permissions moved to modules",
+		"North Store · Receivables · Read · Listar contas a receber", "held only part of the module capability")
+}
+
 func TestCreateCredentialShowsTokenOnce(t *testing.T) {
 	f := newCredentialsFixture(t)
 	code, _, body := f.post("/credentials", url.Values{"name": {"  "}})
@@ -236,18 +243,18 @@ func TestPermissionEditor(t *testing.T) {
 	body := f.get("/credentials/partner/permissions?account=north", http.StatusOK)
 	mustContain(t, "edit access", body,
 		"Edit access to North Store", `name="edit" value="north"`,
-		`name="account" value="north" checked`, `name="op" value="`+listReceivables+`" checked`,
-		`<option value="atrasadas" selected`, `name="reviewed" value="`, "On 1 account:", "2 reads", "1 fixed filter",
+		`name="account" value="north" checked`, `name="scope" value="`+receivablesRead+`" checked`,
+		`<option value="atrasadas" selected`, `name="reviewed" value="`, "On 1 account:", "1 module with read access", "1 fixed filter",
 		"A fixed filter does not limit every route", "Remove access to North Store?", "not available")
-	mustContain(t, "write operations", body, "this write is not supported yet", "Criar conta a receber", `name="op" value="CriarPedidoAction"`, `name="op" value="ExcluirOrcamentoAction"`, ">Delete")
-	mustNotContain(t, "supported write operations", body, `name="op" value="CriarPedidoAction" disabled`, `name="op" value="CriarPedidoAction" checked`, `name="op" value="ExcluirOrcamentoAction" disabled`, `name="op" value="ExcluirOrcamentoAction" checked`)
-	mustNotContain(t, "unsupported operation", body, `value="CriarContaReceberAction"`)
+	mustContain(t, "write operations", body, "This route is not available", "Criar conta a receber", `name="scope" value="orders:insert_edit"`, `name="scope" value="quotes:delete"`, "Delete")
+	mustNotContain(t, "supported write operations", body, `name="scope" value="orders:insert_edit" disabled`, `name="scope" value="orders:insert_edit" checked`, `name="scope" value="quotes:delete" disabled`, `name="scope" value="quotes:delete" checked`)
+	mustNotContain(t, "unsupported operation", body, `value="receivables:insert_edit"`)
 	if strings.Contains(body, `name="f.CriarContaReceberAction.`) {
 		t.Error("a write operation offers filters")
 	}
 
 	body = f.get("/credentials/empty/permissions", http.StatusOK)
-	mustContain(t, "new access", body, ">Add access", "No account selected", "No operation selected")
+	mustContain(t, "new access", body, ">Add access", "No account selected", "No module capability selected")
 	mustNotContain(t, "new access", body, `" checked`, "Remove access to", `name="edit"`, `name="copy"`)
 
 	// An account that is not granted starts an empty form.
@@ -265,11 +272,11 @@ func TestPermissionEditor(t *testing.T) {
 // the form and blocks the save: dropping it would widen the access.
 func TestPermissionEditorKeepsUnknownFilters(t *testing.T) {
 	f := newCredentialsFixture(t)
-	f.store.list[0].Operations[0].FixedFilters = map[string][]string{"gone": {"x"}}
+	f.store.list[0].Grants[0].FixedFilters[listReceivables] = map[string][]string{"gone": {"x"}}
 	field := admin.FilterField(listReceivables, "gone")
 	body := f.get("/credentials/partner/permissions?account=north", http.StatusOK)
 	mustContain(t, "unknown filter", body, `name="`+field+`"`, `value="x"`, admin.UnknownFilter, "More filters")
-	code, _, body := f.post("/credentials/partner/permissions", url.Values{"account": {"north"}, "op": {listReceivables}, field: {"x"}})
+	code, _, body := f.post("/credentials/partner/permissions", url.Values{"account": {"north"}, "scope": {receivablesRead}, field: {"x"}})
 	if code != http.StatusBadRequest || len(f.store.changes) != 0 {
 		t.Fatalf("save with an unknown filter = %d, changes %v", code, f.store.changes)
 	}
@@ -280,7 +287,7 @@ func TestSavePermissions(t *testing.T) {
 	f := newCredentialsFixture(t)
 	field := admin.FilterField(listReceivables, "idVenda")
 	tags := admin.FilterField(listReceivables, "marcadores")
-	form := url.Values{"account": {"north", "south"}, "op": {listReceivables}, field: {"abc"}, tags: {"vip, late"}}
+	form := url.Values{"account": {"north", "south"}, "scope": {receivablesRead}, field: {"abc"}, tags: {"vip, late"}}
 	code, _, body := f.post("/credentials/partner/permissions", form)
 	if code != http.StatusBadRequest || len(f.store.changes) != 0 {
 		t.Fatalf("bad filter = %d, changes %v", code, f.store.changes)
@@ -291,11 +298,11 @@ func TestSavePermissions(t *testing.T) {
 		form    url.Values
 		message string
 	}{
-		"no account":             {url.Values{"op": {listReceivables}}, "Choose at least one account."},
-		"no operation":           {url.Values{"account": {"north"}}, "Choose at least one operation."},
-		"unsupported write":      {url.Values{"account": {"north"}, "op": {"CriarContaReceberAction"}}, "cannot be granted"},
-		"filter of no operation": {url.Values{"account": {"north"}, "op": {getReceivable}, tags: {"vip"}}, "Select this operation"},
-		"unknown enum":           {url.Values{"account": {"north"}, "op": {listReceivables}, admin.FilterField(listReceivables, "situacao"): {"late"}}, "Choose one of the listed values."},
+		"no account":             {url.Values{"scope": {receivablesRead}}, "Choose at least one account."},
+		"no operation":           {url.Values{"account": {"north"}}, "Choose at least one module capability."},
+		"unsupported write":      {url.Values{"account": {"north"}, "scope": {"receivables:insert_edit"}}, "module capability is unavailable"},
+		"filter of no operation": {url.Values{"account": {"north"}, "scope": {"orders:read"}, tags: {"vip"}}, "Select the module capability"},
+		"unknown enum":           {url.Values{"account": {"north"}, "scope": {receivablesRead}, admin.FilterField(listReceivables, "situacao"): {"late"}}, "Choose one of the listed values."},
 	} {
 		code, _, body := f.post("/credentials/partner/permissions", tc.form)
 		if code != http.StatusBadRequest {
@@ -318,7 +325,7 @@ func TestSavePermissions(t *testing.T) {
 	if code != http.StatusSeeOther || location != "/operator/credentials/partner" || len(f.store.granted) != 2 {
 		t.Fatalf("save = %d %q %+v", code, location, f.store.granted)
 	}
-	if got := f.store.granted[0].FixedFilters["marcadores"]; !slices.Equal(got, []string{"vip", "late"}) {
+	if got := f.store.granted[0].FixedFilters[listReceivables]["marcadores"]; !slices.Equal(got, []string{"vip", "late"}) {
 		t.Fatalf("list filter = %q", got)
 	}
 
@@ -329,8 +336,8 @@ func TestSavePermissions(t *testing.T) {
 		req.Header.Set("Datastar-Request", "true")
 		return serve(f.handler, req).Body.String()
 	}
-	mustContain(t, "datastar rejection", send(url.Values{"op": {listReceivables}}), "datastar-patch-elements", `id="permissions-form"`, "Choose at least one account.")
-	mustContain(t, "datastar save", send(url.Values{"edit": {"north"}, "account": {"north"}, "op": {listReceivables, getReceivable}, admin.FilterField(listReceivables, "situacao"): {"atrasadas"}}), "datastar-patch-signals", `"goto":"/operator/credentials/partner"`)
+	mustContain(t, "datastar rejection", send(url.Values{"scope": {receivablesRead}}), "datastar-patch-elements", `id="permissions-form"`, "Choose at least one account.")
+	mustContain(t, "datastar save", send(url.Values{"edit": {"north"}, "account": {"north"}, "scope": {receivablesRead}, admin.FilterField(listReceivables, "situacao"): {"atrasadas"}}), "datastar-patch-signals", `"goto":"/operator/credentials/partner"`)
 }
 
 // confirmToken reads the token of the confirmation that a page shows.
@@ -346,16 +353,16 @@ func confirmToken(t *testing.T, body string) string {
 func TestSavePermissionsAsksBeforeASensitiveChange(t *testing.T) {
 	f := newCredentialsFixture(t)
 	// A new write and delete, and the stored filter goes away.
-	form := url.Values{"edit": {"north"}, "account": {"north"}, "op": {listReceivables, getReceivable, "CriarPedidoAction", "ExcluirOrcamentoAction"}}
+	form := url.Values{"edit": {"north"}, "account": {"north"}, "scope": {receivablesRead, "orders:insert_edit", "quotes:delete"}}
 	code, _, body := f.post("/credentials/partner/permissions", form)
 	if code != http.StatusOK || len(f.store.changes) != 0 {
 		t.Fatalf("sensitive save = %d, changes %v", code, f.store.changes)
 	}
 	mustContain(t, "confirmation", body,
-		"Let Collection partner change data in Olist?", "North Store", "Adds 1 write", "Criar pedido", "Adds 1 delete", "Excluir orçamento",
-		"Removes a fixed filter", "situacao=atrasadas", "can then read the records that this filter hides", `name="op" value="CriarPedidoAction" checked`)
+		"Let Collection partner change data in Olist?", "North Store", "Adds 1 module with insert/edit access", "Criar pedido", "Adds 1 module with delete access", "Excluir orçamento",
+		"Removes a fixed filter", "situacao=atrasadas", "can then read the records that this filter hides", `name="scope" value="orders:insert_edit" checked`)
 	mustNotContain(t, "confirmation", body, "Replaces the stored access")
-	if strings.Index(body, "Adds 1 delete") > strings.Index(body, "Adds 1 write") {
+	if strings.Index(body, "Adds 1 module with delete access") > strings.Index(body, "Adds 1 module with insert/edit access") {
 		t.Error("the confirmation does not show the delete first")
 	}
 	token := confirmToken(t, body)
@@ -375,16 +382,16 @@ func TestSavePermissionsAsksBeforeASensitiveChange(t *testing.T) {
 
 	// The token confirms this draft only.
 	other := maps.Clone(form)
-	other["op"] = []string{"CriarPedidoAction"}
+	other["scope"] = []string{"orders:insert_edit"}
 	other.Set("confirm", token)
 	if code, _, body = f.post("/credentials/partner/permissions", other); code != http.StatusOK || len(f.store.changes) != 0 {
 		t.Fatalf("a token confirmed another draft: %d %v", code, f.store.changes)
 	}
-	mustContain(t, "new confirmation", body, "Removes 2 reads")
+	mustContain(t, "new confirmation", body, "Removes 1 module with read access")
 
 	form.Set("confirm", token)
 	code, location, _ := f.post("/credentials/partner/permissions", form)
-	if code != http.StatusSeeOther || location != "/operator/credentials/partner" || len(f.store.granted) != 4 {
+	if code != http.StatusSeeOther || location != "/operator/credentials/partner" || len(f.store.granted) != 3 {
 		t.Fatalf("confirmed save = %d %q %+v", code, location, f.store.granted)
 	}
 }
@@ -408,7 +415,9 @@ func (f credentialsFixture) datastar(path string, values url.Values) string {
 func grantable(level admin.Level) int {
 	var n int
 	for _, resource := range admin.Resources() {
-		n += len(resource.Grantable(level))
+		if len(resource.Grantable(level)) > 0 {
+			n++
+		}
 	}
 	return n
 }
@@ -417,10 +426,9 @@ func grantable(level admin.Level) int {
 // patch hold.
 func checkedOperations(body string) map[admin.Level][]string {
 	checked := map[admin.Level][]string{}
-	for _, found := range regexp.MustCompile(`name="op" value="([A-Za-z]+)" checked`).FindAllStringSubmatch(body, -1) {
-		if op, ok := catalog.ByID(found[1]); ok {
-			checked[admin.LevelOf(op)] = append(checked[admin.LevelOf(op)], op.ID)
-		}
+	for _, found := range regexp.MustCompile(`name="scope" value="([a-z_:]+)" checked`).FindAllStringSubmatch(body, -1) {
+		scope := catalog.ParseScope(found[1])
+		checked[scope.Capability] = append(checked[scope.Capability], scope.String())
 	}
 	return checked
 }
@@ -429,12 +437,11 @@ func TestCheckPermissionsPreviewsWithoutSaving(t *testing.T) {
 	f := newCredentialsFixture(t)
 	const check = "/credentials/partner/permissions/check"
 	body := f.datastar(check, url.Values{
-		"account": {"north"}, "op": {listReceivables, getReceivable}, admin.FilterField(listReceivables, "situacao"): {"atrasadas"},
+		"account": {"north"}, "scope": {receivablesRead}, admin.FilterField(listReceivables, "situacao"): {"atrasadas"},
 	})
-	mustContain(t, "preview", body, `id="save-summary"`, "On 1 account:", "2 reads", "1 fixed filter", "A fixed filter does not limit every route",
-		`id="count-read-`, `aria-checked="mixed"`)
+	mustContain(t, "preview", body, `id="save-summary"`, "On 1 account:", "1 module with read access", "1 fixed filter", "A fixed filter does not limit every route", `id="status-reads"`)
 	// A change by the operator replaces no control that holds a value.
-	mustNotContain(t, "preview", body, `name="op"`, `name="account"`, `id="permissions-form"`)
+	mustNotContain(t, "preview", body, `name="scope"`, `name="account"`, `id="permissions-form"`)
 	if len(f.store.changes) != 0 {
 		t.Fatalf("a preview changed the store: %v", f.store.changes)
 	}
@@ -450,18 +457,18 @@ func TestBulkChoicesChangeTheFormWithoutSaving(t *testing.T) {
 	// Each case posts the operations that the form holds with one button.
 	press := func(choice string, held ...string) map[admin.Level][]string {
 		t.Helper()
-		return checkedOperations(f.datastar(check, url.Values{"account": {"north"}, "op": held, "set": {choice}}))
+		return checkedOperations(f.datastar(check, url.Values{"account": {"north"}, "scope": held, "set": {choice}}))
 	}
 	for name, tc := range map[string]struct {
 		choice                 string
 		held                   []string
 		reads, writes, deletes int
 	}{
-		"all reads":    {zone(admin.BulkSelect, "", admin.LevelRead), []string{"CriarPedidoAction"}, reads, 1, 0},
-		"all writes":   {zone(admin.BulkSelect, "", admin.LevelWrite), []string{getReceivable}, 1, writes, 0},
+		"all reads":    {zone(admin.BulkSelect, "", admin.LevelRead), []string{"orders:insert_edit"}, reads, 1, 0},
+		"all writes":   {zone(admin.BulkSelect, "", admin.LevelWrite), []string{receivablesRead}, 1, writes, 0},
 		"all deletes":  {zone(admin.BulkSelect, "", admin.LevelDelete), nil, 0, 0, deletes},
-		"no changes":   {zone(admin.BulkClear, "", admin.LevelWrite, admin.LevelDelete), []string{getReceivable, "CriarPedidoAction", "ExcluirOrcamentoAction"}, 1, 0, 0},
-		"one resource": {zone(admin.BulkToggle, "Contas a receber", admin.LevelRead), []string{getReceivable}, 4, 0, 0},
+		"no changes":   {zone(admin.BulkClear, "", admin.LevelWrite, admin.LevelDelete), []string{receivablesRead, "orders:insert_edit", "quotes:delete"}, 1, 0, 0},
+		"one resource": {zone(admin.BulkToggle, "receivables", admin.LevelRead), nil, 1, 0, 0},
 	} {
 		got := press(tc.choice, tc.held...)
 		if len(got[admin.LevelRead]) != tc.reads || len(got[admin.LevelWrite]) != tc.writes || len(got[admin.LevelDelete]) != tc.deletes {
@@ -474,9 +481,9 @@ func TestBulkChoicesChangeTheFormWithoutSaving(t *testing.T) {
 
 	// A copy replaces the whole form with the operations and filters of the
 	// source, and keeps the chosen accounts.
-	body = f.datastar(check+"?set=copy", url.Values{"copy": {"north"}, "account": {"south"}, "op": {"CriarPedidoAction"}})
-	mustContain(t, "copy", body, `id="permissions-form"`, "data-dirty", `value="south" checked`, `<option value="atrasadas" selected`, "On 1 account:", "2 reads")
-	mustNotContain(t, "copy", body, `value="CriarPedidoAction" checked`, `value="north" checked`)
+	body = f.datastar(check+"?set=copy", url.Values{"copy": {"north"}, "account": {"south"}, "scope": {"orders:insert_edit"}})
+	mustContain(t, "copy", body, `id="permissions-form"`, "data-dirty", `value="south" checked`, `<option value="atrasadas" selected`, "On 1 account:", "1 module with read access")
+	mustNotContain(t, "copy", body, `value="orders:insert_edit" checked`, `value="north" checked`)
 
 	// Without scripts the buttons send the form to the save, which only shows
 	// it again.
@@ -535,9 +542,9 @@ func TestPermissionEditorLoadsAccountsWithEqualAccess(t *testing.T) {
 	f := newCredentialsFixture(t)
 	partner := &f.store.list[0]
 	partner.Accounts = []string{"north", "south"}
-	for _, grant := range slices.Clone(partner.Operations) {
+	for _, grant := range slices.Clone(partner.Grants) {
 		grant.AccountSlug = "south"
-		partner.Operations = append(partner.Operations, grant)
+		partner.Grants = append(partner.Grants, grant)
 	}
 	const path = "/credentials/partner/permissions?account=north&account=south"
 	body := f.get(path, http.StatusOK)
@@ -547,7 +554,7 @@ func TestPermissionEditorLoadsAccountsWithEqualAccess(t *testing.T) {
 	}
 	mustNotContain(t, "equal access", body, "Remove access to")
 
-	partner.Operations = partner.Operations[:3]
+	partner.Grants[1].FixedFilters = nil
 	body = f.get(path, http.StatusOK)
 	mustContain(t, "other access", body, "Edit access to North Store<", "Remove access to North Store?")
 	mustNotContain(t, "other access", body, `name="edit" value="south"`, `value="south" checked`)
@@ -585,15 +592,15 @@ func TestEditorInTheCredentialDialog(t *testing.T) {
 	mustContain(t, "editor page", page, "<!doctype html>", `id="permissions-form"`, "Edit access to North Store")
 	mustNotContain(t, "editor page", page, "X-Detail-Dialog", `id="detail-body"`)
 
-	saved := url.Values{"edit": {"north"}, "account": {"north"}, "op": {listReceivables}, admin.FilterField(listReceivables, "situacao"): {"atrasadas"}}
+	saved := url.Values{"edit": {"north"}, "account": {"north"}, "scope": {receivablesRead}, admin.FilterField(listReceivables, "situacao"): {"atrasadas"}}
 	body = send(http.MethodPost, "/credentials/partner/permissions", saved)
 	mustContain(t, "saved in the dialog", body, `id="detail-body"`, "Collection partner</h2>", "Access of ", " saved.", `id="credential-row-partner"`)
 	mustNotContain(t, "saved in the dialog", body, `"goto"`)
 
 	// A rejected save and a confirmation stay in the editor.
 	body = send(http.MethodPost, "/credentials/partner/permissions", url.Values{"account": {"north"}})
-	mustContain(t, "rejected in the dialog", body, `id="permissions-form"`, "Choose at least one operation.", "X-Detail-Dialog")
-	saved["op"] = []string{listReceivables, "CriarPedidoAction"}
+	mustContain(t, "rejected in the dialog", body, `id="permissions-form"`, "Choose at least one module capability.", "X-Detail-Dialog")
+	saved["scope"] = []string{listReceivables, "orders:insert_edit"}
 	body = send(http.MethodPost, "/credentials/partner/permissions", saved)
 	mustContain(t, "confirmation in the dialog", body, `id="permissions-confirm"`)
 	mustNotContain(t, "confirmation in the dialog", body, `id="detail-body"`)

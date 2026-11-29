@@ -12,11 +12,11 @@ func levelsOf(t *testing.T, ids []string) map[Level]int {
 	t.Helper()
 	count := map[Level]int{}
 	for _, id := range ids {
-		op, ok := catalog.ByID(id)
-		if !ok || Ungrantable(op) != "" {
+		scope := catalog.ParseScope(id)
+		if !canGrant(scope) {
 			t.Fatalf("%s cannot be granted", id)
 		}
-		count[LevelOf(op)]++
+		count[scope.Capability]++
 	}
 	return count
 }
@@ -29,15 +29,9 @@ func TestResourcesGroupTheCatalog(t *testing.T) {
 		if i > 0 && resource.Name == resources[i-1].Name {
 			t.Errorf("resource %q appears twice", resource.Name)
 		}
-		blocked := false
 		for _, op := range resource.Operations {
-			if op.Tag != resource.Name {
+			if op.Scope().Module != resource.ID {
 				t.Errorf("%s is under %q", op.ID, resource.Name)
-			}
-			if Ungrantable(op) != "" {
-				blocked = true
-			} else if blocked {
-				t.Errorf("%q lists %s after an operation that cannot be granted", resource.Name, op.ID)
 			}
 		}
 	}
@@ -52,7 +46,9 @@ func TestBulkChangeKeepsLevelsApart(t *testing.T) {
 	grantable := map[Level]int{}
 	for _, resource := range resources {
 		for _, level := range []Level{LevelRead, LevelWrite, LevelDelete} {
-			grantable[level] += len(resource.Grantable(level))
+			if len(resource.Grantable(level)) > 0 {
+				grantable[level]++
+			}
 		}
 	}
 	if grantable[LevelRead] == 0 || grantable[LevelWrite] == 0 || grantable[LevelDelete] == 0 {
@@ -73,22 +69,19 @@ func TestBulkChangeKeepsLevelsApart(t *testing.T) {
 
 func TestBulkChangeOfOneResource(t *testing.T) {
 	resources := Resources()
-	toggle := BulkChange{Mode: BulkToggle, Levels: []Level{LevelRead}, Resource: "Pedidos"}
-	other := "ListarProdutosAction"
-	partial := []string{other, "ObterPedidoAction"}
-	full := toggle.Apply(resources, partial)
-	want := []string{"ListarPedidosAction", other, "ObterMarcadoresPedidoAction", "ObterPedidoAction"}
-	slices.Sort(want)
-	if !slices.Equal(full, want) {
-		t.Fatalf("toggle of a partial resource = %v, want %v", full, want)
+	toggle := BulkChange{Mode: BulkToggle, Levels: []Level{LevelRead}, Resource: "orders"}
+	other := "products:read"
+	full := toggle.Apply(resources, []string{other})
+	if want := []string{"orders:read", other}; !slices.Equal(full, want) {
+		t.Fatalf("toggle adds the scope: %v, want %v", full, want)
 	}
 	if got := toggle.Apply(resources, full); !slices.Equal(got, []string{other}) {
-		t.Fatalf("toggle of a full resource = %v", got)
+		t.Fatalf("toggle removes the scope: %v", got)
 	}
 }
 
 func TestBulkChangeFormValue(t *testing.T) {
-	change := BulkChange{Mode: BulkClear, Levels: []Level{LevelWrite, LevelDelete}, Resource: "Contas a receber"}
+	change := BulkChange{Mode: BulkClear, Levels: []Level{LevelWrite, LevelDelete}, Resource: "receivables"}
 	got, ok := ParseBulkChange(change.String())
 	if !ok || got.Mode != change.Mode || got.Resource != change.Resource || !slices.Equal(got.Levels, change.Levels) {
 		t.Fatalf("parse %q = %+v %v", change.String(), got, ok)
@@ -101,9 +94,9 @@ func TestBulkChangeFormValue(t *testing.T) {
 }
 
 func TestAccessSummarizesByResource(t *testing.T) {
-	chosen := map[string]bool{"ObterPedidoAction": true, "CriarPedidoAction": true, "Gone": true}
+	chosen := map[string]bool{"orders:read": true, "orders:insert_edit": true, "gone:read": true}
 	reads := Access(Resources(), chosen, LevelRead)
-	if len(reads) != 1 || reads[0].Resource != "Pedidos" || len(reads[0].Granted) != 1 || reads[0].Total != 3 {
+	if len(reads) != 1 || reads[0].Resource != "Orders" || len(reads[0].Granted) != 3 {
 		t.Fatalf("reads = %+v", reads)
 	}
 	if deletes := Access(Resources(), chosen, LevelDelete); deletes != nil {
@@ -112,18 +105,18 @@ func TestAccessSummarizesByResource(t *testing.T) {
 }
 
 func TestSameAccess(t *testing.T) {
-	grant := func(id string, values ...string) storage.OperationGrant {
-		g := storage.OperationGrant{OperationID: id}
+	grant := func(id string, values ...string) storage.ModuleGrant {
+		g := storage.ModuleGrant{Scope: catalog.Scope{Module: id, Capability: catalog.Read}}
 		if len(values) > 0 {
-			g.FixedFilters = map[string][]string{"situacao": values}
+			g.FixedFilters = map[string]map[string][]string{receivables: {"situacao": values}}
 		}
 		return g
 	}
-	base := []storage.OperationGrant{grant("a", "pago"), grant("b")}
-	if !SameAccess(base, []storage.OperationGrant{grant("b"), grant("a", "pago")}) {
+	base := []storage.ModuleGrant{grant("a", "pago"), grant("b")}
+	if !SameAccess(base, []storage.ModuleGrant{grant("b"), grant("a", "pago")}) {
 		t.Error("the order of the grants changes the access")
 	}
-	for name, other := range map[string][]storage.OperationGrant{
+	for name, other := range map[string][]storage.ModuleGrant{
 		"fewer operations": {grant("a", "pago")},
 		"other operation":  {grant("a", "pago"), grant("c")},
 		"other filter":     {grant("a", "aberto"), grant("b")},

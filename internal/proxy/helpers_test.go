@@ -22,17 +22,17 @@ import (
 // defaultTestCredential grants all catalog GET JSON operations on the test
 // accounts, so existing proxy tests exercise routing, retries and budgets.
 var defaultTestCredential = func() *policy.Credential {
-	ops := make(map[string]policy.Grant)
+	ops := make(map[catalog.Scope]policy.Grant)
 	for _, op := range catalog.Operations() {
 		if op.Method == http.MethodGet && op.JSON {
-			ops[op.ID] = policy.Grant{Method: op.Method}
+			ops[op.Scope()] = nil
 		}
 	}
 	return &policy.Credential{
 		ID:          "test-cred",
 		Name:        "test",
 		TokenPrefix: "olgw_test1234",
-		Accounts: map[string]map[string]policy.Grant{
+		Accounts: map[string]map[catalog.Scope]policy.Grant{
 			"empresa_01": ops,
 			"empresa_02": ops,
 			"empresa_03": ops,

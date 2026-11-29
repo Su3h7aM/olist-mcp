@@ -61,8 +61,10 @@ func TestGatewayMCP(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.tokens = append(e.tokens, partner.Token)
-	grants := []storage.OperationGrant{{OperationID: replica.ListOrders, FixedFilters: map[string][]string{"situacao": {"3"}}},
-		{OperationID: "ListarProdutosAction", FixedFilters: map[string][]string{"idListaPreco": {"123"}}}}
+	grants := []storage.ModuleGrant{
+		filteredGrant("", replica.ListOrders, map[string][]string{"situacao": {"3"}}),
+		filteredGrant("", replica.ListProducts, map[string][]string{"idListaPreco": {"123"}}),
+	}
 	if err := e.creds.SetPermissions(t.Context(), actor, partner.Credential.ID, []string{first}, grants); err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +100,7 @@ func TestGatewayMCP(t *testing.T) {
 			t.Fatalf("tool list = %v, want %v", names, expected)
 		}
 	}
-	list(partner.Token, "count_products", "orders_for_customer", "search_orders", "search_products", "summarize_orders")
+	list(partner.Token, "count_products", "get_order", "get_product", "orders_for_customer", "orders_for_product", "search_orders", "search_products", "summarize_orders")
 	list(e.serviceToken, "count_contacts", "count_products", "get_contact", "get_order", "get_product", "orders_for_customer",
 		"orders_for_product", "search_contacts", "search_orders", "search_products", "summarize_orders")
 	call := func(token, tool, args string) response {

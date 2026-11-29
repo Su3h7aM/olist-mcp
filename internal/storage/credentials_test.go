@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -53,11 +54,10 @@ func TestCredentialsAndAccessLogPostgres(t *testing.T) {
 		t.Fatalf("unexpected credential: %+v", cred)
 	}
 
-	grants := []OperationGrant{{
+	grants := []ModuleGrant{{
 		AccountSlug:  slug,
-		OperationID:  "ListarContasReceberAction",
-		Method:       "GET",
-		FixedFilters: map[string][]string{"situacao": {"atrasadas"}},
+		Scope:        catalog.Scope{Module: "receivables", Capability: catalog.Read},
+		FixedFilters: map[string]map[string][]string{"ListarContasReceberAction": {"situacao": {"atrasadas"}}},
 	}}
 	if err := s.SetCredentialPermissions(ctx, cred.ID, []string{slug}, grants, AuditEvent{}); err != nil {
 		t.Fatal(err)
@@ -80,8 +80,8 @@ func TestCredentialsAndAccessLogPostgres(t *testing.T) {
 	if !reflect.DeepEqual(auth.Accounts, []string{slug}) {
 		t.Fatalf("accounts = %v, want [%s]", auth.Accounts, slug)
 	}
-	if !reflect.DeepEqual(auth.Operations, grants) {
-		t.Fatalf("operations = %+v, want %+v", auth.Operations, grants)
+	if !reflect.DeepEqual(auth.Grants, grants) {
+		t.Fatalf("operations = %+v, want %+v", auth.Grants, grants)
 	}
 
 	// Unknown account slug in SetCredentialPermissions fails cleanly.
@@ -180,33 +180,27 @@ func TestCredentialAccountPermissionsPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), "DELETE FROM credentials WHERE id=$1", cred.ID) })
-	grant := func(account, operation string) OperationGrant {
-		return OperationGrant{AccountSlug: account, OperationID: operation, Method: "GET"}
+	grant := func(account, module string) ModuleGrant {
+		return ModuleGrant{AccountSlug: account, Scope: catalog.Scope{Module: module, Capability: catalog.Read}}
 	}
-	set := func(slug string, operations ...OperationGrant) {
+	set := func(slug string, operations ...ModuleGrant) {
 		t.Helper()
 		if err := s.SetCredentialAccountPermissions(ctx, cred.ID, []string{slug}, operations, nil, AuditEvent{Action: "credential.permissions"}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	operations := func() []OperationGrant {
+	operations := func() []ModuleGrant {
 		t.Helper()
 		got, err := s.GetCredential(ctx, cred.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return got.Operations
+		return got.Grants
 	}
-	// A scoped save can discard unassigned operations without filters.
-	legacy := grant("", "ListarContasReceberAction")
-	legacy.FixedFilters = map[string][]string{"situacao": {"atrasadas"}}
-	if err := s.SetCredentialPermissions(ctx, cred.ID, nil, []OperationGrant{grant("", "ListarPedidosAction"), legacy}, AuditEvent{}); err != nil {
-		t.Fatal(err)
-	}
-	set(first, grant(first, "ListarPedidosAction"))
-	set(second, grant(second, "ListarProdutosAction"))
-	set(first, grant(first, "ListarContatosAction"))
-	want := []OperationGrant{grant(first, "ListarContatosAction"), grant(second, "ListarProdutosAction"), legacy}
+	set(first, grant(first, "orders"))
+	set(second, grant(second, "products"))
+	set(first, grant(first, "contacts"))
+	want := []ModuleGrant{grant(first, "contacts"), grant(second, "products")}
 	if got := operations(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("operations = %+v, want %+v", got, want)
 	}

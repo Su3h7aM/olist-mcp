@@ -29,18 +29,14 @@ type levelAccess struct {
 func accessAt(resources []admin.Resource, chosen map[string]bool, level admin.Level) levelAccess {
 	access := levelAccess{level: level, resources: admin.Access(resources, chosen, level)}
 	for _, resource := range resources {
-		access.total += len(resource.Grantable(level))
+		if len(resource.Grantable(level)) > 0 {
+			access.total++
+		}
 	}
 	return access
 }
 
-func (a levelAccess) granted() int {
-	var n int
-	for _, resource := range a.resources {
-		n += len(resource.Granted)
-	}
-	return n
-}
+func (a levelAccess) granted() int { return len(a.resources) }
 
 // complete tells whether the access covers every operation of its level.
 func (a levelAccess) complete() bool { return a.granted() == a.total }
@@ -56,7 +52,7 @@ func (a levelAccess) part() string {
 // where names the resources of the access, or counts them.
 func (a levelAccess) where() string {
 	if len(a.resources) > 2 {
-		return count(len(a.resources), "resource")
+		return count(len(a.resources), "module")
 	}
 	names := make([]string, len(a.resources))
 	for i, resource := range a.resources {
@@ -69,7 +65,7 @@ func (a levelAccess) where() string {
 func (a levelAccess) counts() string {
 	texts := make([]string, len(a.resources))
 	for i, resource := range a.resources {
-		texts[i] = resource.Resource + " " + strconv.Itoa(len(resource.Granted))
+		texts[i] = resource.Resource
 	}
 	return strings.Join(texts, " · ")
 }
@@ -103,15 +99,22 @@ func operationName(id string) string {
 
 // brokenGrant names a grant that no longer works, with the reason.
 func brokenGrant(id string) string {
-	op, ok := catalog.ByID(id)
-	if !ok {
-		return id + " (not in the Olist catalog)"
+	scope := catalog.ParseScope(id)
+	if name := catalog.ModuleLabel(scope.Module); name != "" {
+		return name + " · " + levelTitle(scope.Capability)
 	}
-	return op.Summary + " (" + admin.Ungrantable(op) + ")"
+	return id
 }
 
 func levelNoun(level admin.Level, n int) string {
-	return count(n, string(level))
+	switch level {
+	case admin.LevelWrite:
+		return count(n, "module") + " with insert/edit access"
+	case admin.LevelDelete:
+		return count(n, "module") + " with delete access"
+	default:
+		return count(n, "module") + " with read access"
+	}
 }
 
 // count writes a number with its noun.
@@ -146,7 +149,7 @@ func (d denialsByAccount) of(operation, slug, name string) (denial, bool) {
 // access is.
 type accessBlock struct {
 	accounts []accountAccess
-	grants   []storage.OperationGrant
+	grants   []storage.ModuleGrant
 	levels   []levelAccess
 	// filters are the grants with a fixed filter.
 	filters []grantLine
@@ -215,22 +218,25 @@ func accessBlocks(list []accountAccess, denials denialsByAccount) []accessBlock 
 	for i := range blocks {
 		block := &blocks[i]
 		chosen := map[string]bool{}
-		var filtered []storage.OperationGrant
 		for _, grant := range block.grants {
-			chosen[grant.OperationID] = true
-			if len(grant.FixedFilters) > 0 {
-				filtered = append(filtered, grant)
-			}
-			if op, ok := catalog.ByID(grant.OperationID); !ok || admin.Ungrantable(op) != "" {
-				block.broken = append(block.broken, grant.OperationID)
-			}
-			for _, account := range block.accounts {
-				if refused, ok := denials.of(grant.OperationID, account.slug, account.name); ok {
-					block.denials = append(block.denials, refused)
+			chosen[grant.Scope.String()] = true
+			served := false
+			for _, op := range catalog.ScopeOperations(grant.Scope) {
+				if admin.Ungrantable(op) != "" {
+					continue
+				}
+				served = true
+				for _, account := range block.accounts {
+					if refused, ok := denials.of(op.ID, account.slug, account.name); ok {
+						block.denials = append(block.denials, refused)
+					}
 				}
 			}
+			if !served {
+				block.broken = append(block.broken, grant.Scope.String())
+			}
 		}
-		block.filters = grantLines(filtered)
+		block.filters = grantLines(block.grants)
 		for _, level := range levels {
 			block.levels = append(block.levels, accessAt(resources, chosen, level))
 		}

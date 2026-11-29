@@ -32,11 +32,13 @@ func FixedFilterRevision(id, account, operation, parameter string, values []stri
 	return hex.EncodeToString(hash[:])
 }
 
-func filtersByKey(grants []OperationGrant) map[FixedFilterChange][]string {
+func filtersByKey(grants []ModuleGrant) map[FixedFilterChange][]string {
 	filters := make(map[FixedFilterChange][]string)
 	for _, grant := range grants {
-		for name, values := range grant.FixedFilters {
-			filters[FixedFilterChange{grant.AccountSlug, grant.OperationID, name}] = values
+		for operation, parameters := range grant.FixedFilters {
+			for name, values := range parameters {
+				filters[FixedFilterChange{grant.AccountSlug, operation, name}] = values
+			}
 		}
 	}
 	return filters
@@ -44,10 +46,11 @@ func filtersByKey(grants []OperationGrant) map[FixedFilterChange][]string {
 
 // checkFixedFilterChanges runs after the credential lock has been acquired.
 // A nil check permits an explicit replacement or removal of access.
-func checkFixedFilterChanges(ctx context.Context, tx pgx.Tx, id string, matches func(string) bool, next []OperationGrant, check func(FixedFilterChange, []string) bool, audit *AuditEvent) error {
-	rows, err := tx.Query(ctx, `SELECT COALESCE(a.slug, ''), op.operation_id, op.fixed_filters
-		FROM credential_operations op LEFT JOIN accounts a ON a.id = op.account_id
-		WHERE op.credential_id = $1 AND op.fixed_filters <> '{}'::jsonb`, id)
+func checkFixedFilterChanges(ctx context.Context, tx pgx.Tx, id string, matches func(string) bool, next []ModuleGrant, check func(FixedFilterChange, []string) bool, audit *AuditEvent) error {
+	rows, err := tx.Query(ctx, `SELECT a.slug, f.operation_id, f.parameters
+		FROM credential_module_grants g JOIN accounts a ON a.id = g.account_id
+		CROSS JOIN LATERAL jsonb_each(g.fixed_filters) AS f(operation_id, parameters)
+		WHERE g.credential_id = $1`, id)
 	if err != nil {
 		return fmt.Errorf("load stored fixed filters: %w", err)
 	}

@@ -15,16 +15,16 @@ func seedCredentials(ctx context.Context, env *demo.Env, operator admin.Actor) (
 	credentials := admin.NewCredentials(env.Store)
 	const receivables = "ListarContasReceberAction"
 	overdue := map[string]map[string][]string{receivables: {"situacao": {"atrasadas"}}}
-	partnerReads := []string{receivables, "ObterContaReceberAction", "ObterRecebimentosContaReceberAction"}
-	// Every read, some writes of two resources and one delete.
+	partnerReads := []string{"receivables:read"}
+	// Read in all modules and permit changes to orders and quotes.
 	allReads := admin.BulkChange{Mode: admin.BulkSelect, Levels: []admin.Level{admin.LevelRead}}.Apply(admin.Resources(), nil)
-	operations := append(allReads, "CriarPedidoAction", "AtualizarSituacaoPedidoAction", "CriarMarcadoresPedidoAction", "CriarOrcamentoAction", "ExcluirOrcamentoAction")
+	scopes := append(allReads, "orders:insert_edit", "quotes:insert_edit", "quotes:delete")
 	tokens := map[string]string{}
 	for _, example := range []struct {
-		name       string
-		accounts   []string
-		operations []string
-		filters    map[string]map[string][]string
+		name     string
+		accounts []string
+		scopes   []string
+		filters  map[string]map[string][]string
 		// also grants other accounts their own access.
 		also    []admin.PermissionDraft
 		rate    string
@@ -32,20 +32,20 @@ func seedCredentials(ctx context.Context, env *demo.Env, operator admin.Actor) (
 	}{
 		{
 			name: "Collection partner", accounts: []string{"central", "east", "riverside"}, rate: "30",
-			operations: partnerReads, filters: overdue,
+			scopes: partnerReads, filters: overdue,
 		},
 		{
-			name: "Operations agent", accounts: []string{"central", "east"}, operations: operations, filters: overdue,
-			also: []admin.PermissionDraft{{Accounts: []string{"riverside"}, Operations: partnerReads, Filters: overdue}},
+			name: "Operations agent", accounts: []string{"central", "east"}, scopes: scopes, filters: overdue,
+			also: []admin.PermissionDraft{{Accounts: []string{"riverside"}, Scopes: partnerReads, Filters: overdue}},
 		},
 		{
 			name: "Reporting agent", accounts: []string{"central"},
-			operations: []string{"ListarPedidosAction", "ObterPedidoAction", "ListarProdutosAction", "ListarContatosAction", "ObterInfoContaAction", "CriarPedidoAction", "ExcluirOrcamentoAction"},
+			scopes: []string{"orders:read", "products:read", "contacts:read", "account_information:read", "orders:insert_edit", "quotes:delete"},
 		},
-		{name: "Warehouse integration for the northern distribution centre", accounts: []string{"north"}, operations: []string{"ListarProdutosAction"}},
-		{name: "Sales agent", accounts: []string{"east"}, operations: []string{"ListarPedidosAction"}},
+		{name: "Warehouse integration for the northern distribution centre", accounts: []string{"north"}, scopes: []string{"products:read"}},
+		{name: "Sales agent", accounts: []string{"east"}, scopes: []string{"orders:read"}},
 		{name: "Sales agent"},
-		{name: "Old integration", accounts: []string{"central"}, operations: []string{"ListarPedidosAction"}, revoked: true},
+		{name: "Old integration", accounts: []string{"central"}, scopes: []string{"orders:read"}, revoked: true},
 	} {
 		created, err := credentials.Create(ctx, operator, example.name)
 		if err != nil {
@@ -54,7 +54,7 @@ func seedCredentials(ctx context.Context, env *demo.Env, operator admin.Actor) (
 		id := created.Credential.ID
 		tokens[example.name] = created.Token
 		if len(example.accounts) > 0 {
-			draft := admin.PermissionDraft{Accounts: example.accounts, Operations: example.operations, Filters: example.filters}
+			draft := admin.PermissionDraft{Accounts: example.accounts, Scopes: example.scopes, Filters: example.filters}
 			for _, draft := range append([]admin.PermissionDraft{draft}, example.also...) {
 				if err := grant(ctx, credentials, operator, id, draft); err != nil {
 					return nil, err
@@ -75,6 +75,11 @@ func seedCredentials(ctx context.Context, env *demo.Env, operator admin.Actor) (
 				return nil, err
 			}
 		}
+	}
+	if _, err := env.Pool().Exec(ctx, `UPDATE credentials SET grant_migration_losses =
+		'[{"account":"central","operation":"ListarPedidosAction","module":"orders","capability":"read","reason":"incomplete_scope"}]'::jsonb
+		WHERE name = 'Reporting agent'`); err != nil {
+		return nil, err
 	}
 	return tokens, nil
 }

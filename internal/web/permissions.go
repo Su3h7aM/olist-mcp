@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -106,18 +105,7 @@ type resourceChoice struct {
 type levelToggle struct {
 	level          admin.Level
 	granted, total int
-	value          string
-}
-
-// state is the toggle as aria-checked writes it.
-func (t levelToggle) state() string {
-	switch t.granted {
-	case 0:
-		return "false"
-	case t.total:
-		return "true"
-	}
-	return "mixed"
+	scope          string
 }
 
 type operationChoice struct {
@@ -174,11 +162,11 @@ func buildPermissionForm(credential storage.Credential, list []storage.AccountSu
 		}
 	}
 	resources := admin.Resources()
-	chosen := idSet(draft.Operations)
-	for index, resource := range resources {
+	chosen := idSet(draft.Scopes)
+	for _, resource := range resources {
 		var reads, changes []operationChoice
 		for _, op := range resource.Operations {
-			choice := buildOperationChoice(op, chosen[op.ID], values, problem)
+			choice := buildOperationChoice(op, chosen[op.Scope().String()], values, problem)
 			for _, account := range form.accounts {
 				if refused, ok := denials.of(op.ID, account.slug, account.name); ok && choice.blocked == "" {
 					choice.deniable = true
@@ -193,23 +181,24 @@ func buildPermissionForm(credential storage.Credential, list []storage.AccountSu
 				reads = append(reads, choice)
 			}
 		}
-		key := strconv.Itoa(index)
+		key := resource.ID
 		form.reads = append(form.reads, buildResourceChoice("read-"+key, resource, reads, admin.LevelRead))
 		if len(changes) > 0 {
 			form.changes = append(form.changes, buildResourceChoice("change-"+key, resource, changes, admin.LevelWrite, admin.LevelDelete))
 		}
 	}
 	// An operation that cannot be granted never counts, whatever the form says.
-	grants := slices.DeleteFunc(draft.Selected(), func(grant storage.OperationGrant) bool {
-		op, ok := catalog.ByID(grant.OperationID)
-		return !ok || admin.Ungrantable(op) != ""
+	grants := slices.DeleteFunc(draft.Selected(), func(grant storage.ModuleGrant) bool {
+		return len(catalog.ScopeOperations(grant.Scope)) == 0
 	})
 	form.selection = selection{accounts: selected, allAccounts: selected == len(form.accounts), exposures: exposureNotes(grants)}
 	for _, level := range levels {
 		form.selection.levels = append(form.selection.levels, accessAt(resources, chosen, level))
 	}
 	for _, grant := range grants {
-		form.selection.filters += len(grant.FixedFilters)
+		for _, parameters := range grant.FixedFilters {
+			form.selection.filters += len(parameters)
+		}
 	}
 	return form
 }
@@ -224,13 +213,14 @@ func buildResourceChoice(key string, resource admin.Resource, operations []opera
 		choice.filtered = choice.filtered || op.checked && slices.ContainsFunc(op.filters, func(filter filterChoice) bool { return filter.value != "" })
 	}
 	for _, level := range zone {
-		toggle := levelToggle{level: level, value: admin.BulkChange{Mode: admin.BulkToggle, Levels: []admin.Level{level}, Resource: resource.Name}.String()}
+		toggle := levelToggle{level: level, scope: (catalog.Scope{Module: resource.ID, Capability: level}).String()}
 		for _, op := range operations {
 			if op.level == level && op.blocked == "" {
-				toggle.total++
+				toggle.total = 1
 				if op.checked {
-					toggle.granted++
+					toggle.granted = 1
 				}
+				break
 			}
 		}
 		// A level that the resource does not have has no toggle, except the
@@ -279,7 +269,7 @@ func buildOperationChoice(op catalog.Operation, chosen bool, values url.Values, 
 // values separated by commas.
 func parseDraft(form url.Values) admin.PermissionDraft {
 	draft := admin.PermissionDraft{
-		Accounts: form["account"], Operations: form["op"], Filters: map[string]map[string][]string{},
+		Accounts: form["account"], Scopes: form["scope"], Filters: map[string]map[string][]string{},
 		Loaded: form[fieldLoaded], ReviewedFilters: form[fieldReviewed], Confirmed: form.Get("confirm"),
 	}
 	for field, values := range form {
@@ -306,7 +296,7 @@ func parseDraft(form url.Values) admin.PermissionDraft {
 // empty form.
 func storedValues(credential storage.Credential, requested []string) url.Values {
 	values := url.Values{}
-	var first []storage.OperationGrant
+	var first []storage.ModuleGrant
 	for _, slug := range requested {
 		if !slices.Contains(credential.Accounts, slug) || slices.Contains(values[fieldLoaded], slug) {
 			continue
@@ -328,39 +318,41 @@ func storedValues(credential storage.Credential, requested []string) url.Values 
 // setAccess puts the operations and fixed filters of grants into the form
 // values, in place of those that it holds. A grant that no longer works has no
 // field.
-func setAccess(values url.Values, grants []storage.OperationGrant) {
-	values.Del("op")
+func setAccess(values url.Values, grants []storage.ModuleGrant) {
+	values.Del("scope")
 	maps.DeleteFunc(values, func(field string, _ []string) bool {
 		_, _, filter := admin.ParseFilterField(field)
 		return filter
 	})
 	for _, grant := range grants {
-		if op, ok := catalog.ByID(grant.OperationID); !ok || admin.Ungrantable(op) != "" {
-			continue
-		}
-		values.Add("op", grant.OperationID)
-		for name, filter := range grant.FixedFilters {
-			values.Set(admin.FilterField(grant.OperationID, name), strings.Join(filter, ", "))
+		values.Add("scope", grant.Scope.String())
+		for operation, parameters := range grant.FixedFilters {
+			for name, filter := range parameters {
+				values.Set(admin.FilterField(operation, name), strings.Join(filter, ", "))
+			}
 		}
 	}
 }
 
-// shownRevisions names the stored filters of an account that the editor can
-// show and submit without changing.
-func shownRevisions(credentialID, slug string, grants []storage.OperationGrant) []string {
+// shownRevisions names the stored filters that the editor can show and submit
+// without changing their values.
+func shownRevisions(credentialID, slug string, grants []storage.ModuleGrant) []string {
 	var revisions []string
 	for _, grant := range grants {
-		op, ok := catalog.ByID(grant.OperationID)
-		if !ok || admin.Ungrantable(op) != "" {
-			continue
-		}
-		for _, name := range slices.Sorted(maps.Keys(grant.FixedFilters)) {
-			stored, value := grant.FixedFilters[name], strings.Join(grant.FixedFilters[name], ", ")
-			submitted := parseDraft(url.Values{"op": {op.ID}, admin.FilterField(op.ID, name): {value}}).Selected()
-			parameter, _ := op.QueryParameter(name)
-			options := filterOptions(parameter)
-			if slices.Equal(submitted[0].FixedFilters[name], stored) && (len(options) == 0 || slices.Contains(options, value)) {
-				revisions = append(revisions, storage.FixedFilterRevision(credentialID, slug, op.ID, name, stored))
+		for id, filters := range grant.FixedFilters {
+			op, ok := catalog.ByID(id)
+			if !ok || admin.Ungrantable(op) != "" {
+				continue
+			}
+			for _, name := range slices.Sorted(maps.Keys(filters)) {
+				stored, value := filters[name], strings.Join(filters[name], ", ")
+				field := admin.FilterField(op.ID, name)
+				submitted := parseDraft(url.Values{"scope": {grant.Scope.String()}, field: {value}}).Selected()
+				parameter, _ := op.QueryParameter(name)
+				options := filterOptions(parameter)
+				if slices.Equal(submitted[0].FixedFilters[id][name], stored) && (len(options) == 0 || slices.Contains(options, value)) {
+					revisions = append(revisions, storage.FixedFilterRevision(credentialID, slug, op.ID, name, stored))
+				}
 			}
 		}
 	}
@@ -381,7 +373,7 @@ func applyChoice(values url.Values, choice string, credential storage.Credential
 		}
 	default:
 		if change, ok := admin.ParseBulkChange(choice); ok {
-			values["op"] = change.Apply(admin.Resources(), values["op"])
+			values["scope"] = change.Apply(admin.Resources(), values["scope"])
 		}
 	}
 }

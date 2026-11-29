@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
+	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 )
 
@@ -21,9 +22,8 @@ func TestMirrorPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.tokens = append(e.tokens, credential.Token)
-	if err := e.creds.SetPermissions(t.Context(), admin.Actor{}, credential.Credential.ID, []string{first, second}, []storage.OperationGrant{
-		{OperationID: "ListarPedidosAction"},
-		{OperationID: "ObterPedidoAction"},
+	if err := e.creds.SetPermissions(t.Context(), admin.Actor{}, credential.Credential.ID, []string{first, second}, []storage.ModuleGrant{
+		{Scope: catalog.ParseScope("orders:read")},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -89,10 +89,10 @@ func TestMirrorAppliesEachAccountGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.tokens = append(e.tokens, credential.Token)
-	if err := e.creds.SetPermissions(t.Context(), admin.Actor{}, credential.Credential.ID, []string{first, second}, []storage.OperationGrant{
-		{AccountSlug: first, OperationID: "ListarContasReceberAction", FixedFilters: map[string][]string{"situacao": {"atrasadas"}, "limit": {"1"}}},
-		{AccountSlug: second, OperationID: "ListarContasReceberAction", FixedFilters: map[string][]string{"situacao": {"pago"}}},
-		{AccountSlug: first, OperationID: "ListarPedidosAction"},
+	if err := e.creds.SetPermissions(t.Context(), admin.Actor{}, credential.Credential.ID, []string{first, second}, []storage.ModuleGrant{
+		filteredGrant(first, "ListarContasReceberAction", map[string][]string{"situacao": {"atrasadas"}, "limit": {"1"}}),
+		filteredGrant(second, "ListarContasReceberAction", map[string][]string{"situacao": {"pago"}}),
+		{AccountSlug: first, Scope: catalog.ParseScope("orders:read")},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -141,8 +141,8 @@ func TestMirrorInvoiceDocumentAccessLog(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.tokens = append(e.tokens, credential.Token)
-	if err := e.creds.SetPermissions(t.Context(), admin.Actor{}, credential.Credential.ID, []string{account}, []storage.OperationGrant{
-		{OperationID: "ObterNotaFiscalAction"},
+	if err := e.creds.SetPermissions(t.Context(), admin.Actor{}, credential.Credential.ID, []string{account}, []storage.ModuleGrant{
+		{Scope: catalog.ParseScope("invoices:read")},
 	}); err != nil {
 		t.Fatal(err)
 	}

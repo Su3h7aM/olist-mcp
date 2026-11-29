@@ -25,9 +25,9 @@ func TestPayablesMirrorParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.tokens = append(e.tokens, cred.Token)
-	grants := []storage.OperationGrant{
-		{AccountSlug: first, OperationID: replica.ListPayables, FixedFilters: map[string][]string{"situacao": {"atrasadas"}}},
-		{AccountSlug: second, OperationID: replica.ListPayables, FixedFilters: map[string][]string{"idContato": {"2"}}},
+	grants := []storage.ModuleGrant{
+		filteredGrant(first, replica.ListPayables, map[string][]string{"situacao": {"atrasadas"}}),
+		filteredGrant(second, replica.ListPayables, map[string][]string{"idContato": {"2"}}),
 	}
 	if err := e.creds.SetPermissions(t.Context(), admin.Actor{}, cred.Credential.ID, []string{first, second}, grants); err != nil {
 		t.Fatal(err)

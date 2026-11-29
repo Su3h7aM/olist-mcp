@@ -192,13 +192,12 @@ func newEnv(t *testing.T, settings map[string]string) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var allReadOps []storage.OperationGrant
-	for _, op := range catalog.Operations() {
-		if op.Method == http.MethodGet && op.JSON {
-			allReadOps = append(allReadOps, storage.OperationGrant{OperationID: op.ID, Method: op.Method})
-		}
+	allReads := admin.BulkChange{Mode: admin.BulkSelect, Levels: []admin.Level{admin.LevelRead}}
+	var grants []storage.ModuleGrant
+	for _, scope := range allReads.Apply(admin.Resources(), nil) {
+		grants = append(grants, storage.ModuleGrant{Scope: catalog.ParseScope(scope)})
 	}
-	if err := e.creds.SetPermissions(ctx, admin.Actor{}, created.Credential.ID, companies, allReadOps); err != nil {
+	if err := e.creds.SetPermissions(ctx, admin.Actor{}, created.Credential.ID, companies, grants); err != nil {
 		t.Fatal(err)
 	}
 	// The audit trail of a test starts empty: the setup is not what it checks.
@@ -526,4 +525,16 @@ func (e *env) status(company string) string {
 // form of a bytea.
 func contains(dump, value string) bool {
 	return strings.Contains(dump, value) || strings.Contains(dump, hex.EncodeToString([]byte(value)))
+}
+
+func filteredGrant(account, operation string, filters map[string][]string) storage.ModuleGrant {
+	op, ok := catalog.ByID(operation)
+	if !ok {
+		panic("missing fixture operation: " + operation)
+	}
+	return storage.ModuleGrant{
+		AccountSlug:  account,
+		Scope:        op.Scope(),
+		FixedFilters: map[string]map[string][]string{operation: filters},
+	}
 }

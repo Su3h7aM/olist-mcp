@@ -2,6 +2,7 @@ package web
 
 import (
 	"errors"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
+	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/proxy"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 	"github.com/a-h/templ"
@@ -395,4 +397,16 @@ func (d dashboard) logStream(w http.ResponseWriter, r *http.Request, current ses
 		}
 		sent = time.Now()
 	}
+}
+
+func logOperationGroups() []admin.Resource {
+	byTag := map[string][]catalog.Operation{}
+	for _, op := range catalog.Operations() {
+		byTag[op.Tag] = append(byTag[op.Tag], op)
+	}
+	groups := make([]admin.Resource, 0, len(byTag))
+	for _, tag := range slices.Sorted(maps.Keys(byTag)) {
+		groups = append(groups, admin.Resource{Name: tag, Operations: byTag[tag]})
+	}
+	return groups
 }

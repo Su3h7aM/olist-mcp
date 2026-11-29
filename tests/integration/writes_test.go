@@ -19,7 +19,7 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 )
 
-func (e *env) writer(accounts []string, grants ...storage.OperationGrant) string {
+func (e *env) writer(accounts []string, grants ...storage.ModuleGrant) string {
 	e.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
@@ -34,12 +34,12 @@ func (e *env) writer(accounts []string, grants ...storage.OperationGrant) string
 	return credential.Token
 }
 
-func writeGrant(method, path, account string) storage.OperationGrant {
+func writeGrant(method, path, account string) storage.ModuleGrant {
 	op, ok := catalog.Find(method, path)
 	if !ok {
 		panic("missing fixture operation")
 	}
-	return storage.OperationGrant{AccountSlug: account, OperationID: op.ID, Method: op.Method}
+	return storage.ModuleGrant{AccountSlug: account, Scope: op.Scope()}
 }
 
 func (i *instance) writeRequest(token, account, method, route, key, body string) request {

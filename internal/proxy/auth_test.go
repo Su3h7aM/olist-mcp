@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/policy"
 )
 
@@ -27,12 +28,9 @@ func TestCredentialAuthorizationAndFixedFilters(t *testing.T) {
 		ID:          "cred-partner",
 		Name:        "partner",
 		TokenPrefix: "olgw_12345678",
-		Accounts: map[string]map[string]policy.Grant{"empresa_01": {
-			"ListarContasReceberAction": {
-				Method: http.MethodGet,
-				FixedFilters: map[string][]string{
-					"situacao": {"atrasadas"},
-				},
+		Accounts: map[string]map[catalog.Scope]policy.Grant{"empresa_01": {
+			{Module: "receivables", Capability: catalog.Read}: {
+				"ListarContasReceberAction": {"situacao": {"atrasadas"}},
 			},
 		}},
 	}
@@ -117,8 +115,8 @@ func TestPerCredentialRateLimit(t *testing.T) {
 		Name:          "slow",
 		TokenPrefix:   "olgw_slow1234",
 		RatePerMinute: 1, // 1 request per minute -> 60s wait on 2nd request
-		Accounts: map[string]map[string]policy.Grant{"empresa_01": {
-			"ListarPedidosAction": {Method: http.MethodGet},
+		Accounts: map[string]map[catalog.Scope]policy.Grant{"empresa_01": {
+			{Module: "orders", Capability: catalog.Read}: nil,
 		}},
 	}
 	other := &policy.Credential{

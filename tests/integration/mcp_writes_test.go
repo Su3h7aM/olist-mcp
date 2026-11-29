@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -17,7 +18,6 @@ func TestGatewayMCPWrites(t *testing.T) {
 	first, second := companies[0], companies[1]
 	token := e.writer([]string{first, second},
 		writeGrant(http.MethodPost, "/pedidos", first), writeGrant(http.MethodPost, "/pedidos", second),
-		writeGrant(http.MethodPut, "/pedidos/1/situacao", first),
 		writeGrant(http.MethodPost, "/orcamentos", first), writeGrant(http.MethodDelete, "/orcamentos/1", first),
 	)
 	g := e.start()
@@ -34,8 +34,21 @@ func TestGatewayMCPWrites(t *testing.T) {
 		}
 	}
 	listed := sendMCP(t, g, token, "tools/list", "", `{}`)
-	if listed.status != http.StatusOK || json.Unmarshal([]byte(listed.body), &listing) != nil || len(listing.Result.Tools) != 4 {
+	if listed.status != http.StatusOK || json.Unmarshal([]byte(listed.body), &listing) != nil {
 		t.Fatalf("unexpected write tool list: %s", listed.body)
+	}
+	wantTools := []string{
+		"add_order_markers", "add_quote_markers", "convert_quote_to_order", "create_order", "create_order_invoice",
+		"create_order_production", "create_quote", "delete_quote", "delete_quote_markers", "post_order_accounts",
+		"post_order_stock", "replace_order_items", "reverse_order_accounts", "reverse_order_stock", "set_order_status",
+		"set_quote_status", "update_order", "update_order_markers", "update_order_tracking", "update_quote",
+	}
+	var names []string
+	for _, tool := range listing.Result.Tools {
+		names = append(names, tool.Name)
+	}
+	if !slices.Equal(names, wantTools) {
+		t.Fatalf("write tools = %v, want %v", names, wantTools)
 	}
 	for _, tool := range listing.Result.Tools {
 		if _, present := tool.Annotations["readOnlyHint"]; present || !tool.Annotations["idempotentHint"] {

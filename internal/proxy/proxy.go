@@ -156,7 +156,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		report.Status = res.Status
-		if report.OperationID == invoiceDocumentOperation {
+		if report.OperationID == catalog.InvoiceDocument {
 			// Keep upstream HTML isolated from the Gateway origin.
 			w.Header().Set("Content-Security-Policy", "sandbox")
 		}
@@ -169,7 +169,7 @@ func (h *Handler) allowedMethods(path string) string {
 	var methods []string
 	for _, method := range [...]string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
 		op, ok := catalog.Find(method, path)
-		if ok && (mirrorRead(op) || h.writer != nil && op.MirrorWrite()) {
+		if ok && (op.MirrorRead() || h.writer != nil && op.MirrorWrite()) {
 			methods = append(methods, method)
 		}
 	}
@@ -195,7 +195,7 @@ func (h *Handler) serve(r *http.Request, report *Report) (*olist.Response, *fail
 		return nil, f
 	}
 	isWrite := target.op.Method != http.MethodGet
-	selections, err := target.authorize(cred)
+	selections, err := policy.Authorize(cred, policy.Request{OperationID: target.op.ID, Accounts: target.accounts, Parameters: target.parameters})
 	if isWrite && (h.writer == nil || !target.op.MirrorWrite()) && (err == nil || errors.Is(err, policy.DeniedOperation)) {
 		return nil, errMethodNotAllowed.because(nil)
 	}
@@ -226,11 +226,11 @@ func (h *Handler) serve(r *http.Request, report *Report) (*olist.Response, *fail
 		return h.merge(ctx, cred, target, accountIDs, selections, report)
 	}
 	selection := selections[0]
-	if target.op.ID == invoiceDocumentOperation {
-		return h.readDocument(ctx, cred, accountIDs[0], target.read, target.parameters, report)
-	}
 	if len(selection.FixedFilters) != 0 {
 		report.FixedFilters = selection.FixedFilters
+	}
+	if target.op.ID == catalog.InvoiceDocument {
+		return h.readDocument(ctx, cred, accountIDs[0], target.read, url.Values(selection.Parameters), report)
 	}
 	res, f := h.readAccount(ctx, cred, accountIDs[0], target, url.Values(selection.Parameters), report)
 	if f != nil || res.Status != http.StatusOK {

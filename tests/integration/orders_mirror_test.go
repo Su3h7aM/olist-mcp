@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
+	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/jobs"
 
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
@@ -28,7 +29,7 @@ func TestOrderMirrorReplicaParity(t *testing.T) {
 	e.olist.contractOrders = true
 	e.olist.mu.Unlock()
 	first, second := companies[0], companies[1]
-	issueToken := func(name string, grants []storage.OperationGrant) string {
+	issueToken := func(name string, grants []storage.ModuleGrant) string {
 		t.Helper()
 		cred, err := e.creds.Create(t.Context(), admin.Actor{}, name)
 		if err != nil {
@@ -40,10 +41,10 @@ func TestOrderMirrorReplicaParity(t *testing.T) {
 		}
 		return cred.Token
 	}
-	token := issueToken("order-reader", []storage.OperationGrant{{OperationID: replica.ListOrders}, {OperationID: replica.GetOrder}, {OperationID: replica.GetOrderMarkers}})
-	fixed := issueToken("order-filter", []storage.OperationGrant{
-		{AccountSlug: first, OperationID: replica.ListOrders, FixedFilters: map[string][]string{"situacao": {"3"}}},
-		{AccountSlug: second, OperationID: replica.ListOrders, FixedFilters: map[string][]string{"nomeCliente": {"Example"}}},
+	token := issueToken("order-reader", []storage.ModuleGrant{{Scope: catalog.ParseScope("orders:read")}})
+	fixed := issueToken("order-filter", []storage.ModuleGrant{
+		filteredGrant(first, replica.ListOrders, map[string][]string{"situacao": {"3"}}),
+		filteredGrant(second, replica.ListOrders, map[string][]string{"nomeCliente": {"Example"}}),
 	})
 	g := e.start()
 	g.authorize(first, second)

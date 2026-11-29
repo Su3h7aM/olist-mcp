@@ -69,9 +69,9 @@ func buildConfirmation(credential storage.Credential, accountList []storage.Acco
 // asks about writes and filters; many reads need no list there.
 func (a levelAccess) extent() string {
 	if a.complete() {
-		return "Every read, in every resource."
+		return "Read access in every module."
 	}
-	return "In " + count(len(a.resources), "resource") + "."
+	return "In " + count(len(a.resources), "module") + "."
 }
 
 // filterValues writes the values of a fixed filter.

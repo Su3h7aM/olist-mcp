@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
+	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/oauth"
 	"github.com/Su3h7aM/olist-mcp/internal/policy"
 	"github.com/Su3h7aM/olist-mcp/internal/proxy"
@@ -80,13 +81,13 @@ func (a credentialAuth) Authenticate(ctx context.Context, tokenHash [sha256.Size
 	if subtle.ConstantTimeCompare(stored.TokenHash[:], tokenHash[:]) != 1 || stored.Status != storage.CredentialStatusActive {
 		return nil, server.ErrCredentialNotFound
 	}
-	accs := make(map[string]map[string]policy.Grant, len(stored.Accounts))
+	accs := make(map[string]map[catalog.Scope]policy.Grant, len(stored.Accounts))
 	for _, slug := range stored.Accounts {
-		accs[slug] = make(map[string]policy.Grant)
+		accs[slug] = make(map[catalog.Scope]policy.Grant)
 	}
-	for _, op := range stored.Operations {
-		if grants := accs[op.AccountSlug]; grants != nil {
-			grants[op.OperationID] = policy.Grant{Method: op.Method, FixedFilters: op.FixedFilters}
+	for _, grant := range stored.Grants {
+		if grants := accs[grant.AccountSlug]; grants != nil {
+			grants[grant.Scope] = grant.FixedFilters
 		}
 	}
 	var ratePerMinute int

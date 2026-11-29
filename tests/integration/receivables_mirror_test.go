@@ -31,9 +31,9 @@ func TestReceivablesMirrorParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.tokens = append(e.tokens, cred.Token)
-	grants := []storage.OperationGrant{
-		{AccountSlug: first, OperationID: replica.ListReceivables, FixedFilters: map[string][]string{"situacao": {"atrasadas"}}},
-		{AccountSlug: second, OperationID: replica.ListReceivables, FixedFilters: map[string][]string{"situacao": {"pago"}}},
+	grants := []storage.ModuleGrant{
+		filteredGrant(first, replica.ListReceivables, map[string][]string{"situacao": {"atrasadas"}}),
+		filteredGrant(second, replica.ListReceivables, map[string][]string{"situacao": {"pago"}}),
 	}
 	if err := e.creds.SetPermissions(t.Context(), admin.Actor{}, cred.Credential.ID, []string{first, second}, grants); err != nil {
 		t.Fatal(err)
@@ -76,7 +76,8 @@ func TestReceivablesMirrorParity(t *testing.T) {
 	compare(cred.Token, second, list, list+"?situacao=pago", 0)
 	before := e.olist.callCount()
 	e.assertError(g.getAs(cred.Token, first, list+"?situacao=pago"), http.StatusForbidden, "filter_not_allowed")
-	e.assertError(g.getAs(cred.Token, first, detail), http.StatusForbidden, "operation_not_allowed")
+	compare(cred.Token, first, detail, detail, 0)
+	e.assertError(g.getAs(cred.Token, first, "/contas-pagar/1"), http.StatusForbidden, "operation_not_allowed")
 	got := g.get(second+","+first, list+"?limit=2&offset=1")
 	var merged struct {
 		Itens []struct {

@@ -73,6 +73,13 @@ func (o Operation) MirrorWrite() bool {
 	}
 }
 
+// MirrorRead reports whether the Gateway serves this catalog read.
+func (o Operation) MirrorRead() bool {
+	return o.Method == "GET" && (o.JSON || o.ID == InvoiceDocument)
+}
+
+const InvoiceDocument = "ObterComprovanteNotaFiscalAction"
+
 // QueryParameter finds a query parameter by name.
 func (o Operation) QueryParameter(name string) (Parameter, bool) {
 	for _, p := range o.Query {

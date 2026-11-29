@@ -28,6 +28,13 @@ timeout 30s podman compose ps
 
 The Gateway applies database migrations at startup. `/healthz` checks that the Gateway responds, and `/readyz` also checks PostgreSQL. After both probes pass, start sending traffic through the tunnel. To stop the stack and keep its PostgreSQL data volume, run `timeout 205s podman compose stop`.
 
+## Upgrade operation grants to module grants
+
+1. Stop the old Gateway before you start the release that uses module grants. Take a database backup with the [backup runbook](postgres-backup.md). Use that backup if you must run the old release again.
+2. Start the new Gateway. The migration retains a module capability for an account when the credential had every operation in that capability. It copies each retained route's fixed filters with their values. Partial access is removed. The migration adds no access.
+3. In **Credentials**, open each credential and review **Access removed when permissions moved to modules** if it appears. The report lists the account, route and reason for each loss. Check the client's needs before you select a new module capability. A module capability grants all supported routes of that capability. Add any necessary route filters when you save the grant.
+4. Check representative requests with limited credentials before you resume traffic.
+
 ## Upgrade an existing PostgreSQL 18 volume
 
 Use a maintenance window for this standalone Gateway cluster with one `gateway` database and no custom tablespaces. A logical dump and restore needs downtime and space for both volumes and the dump. It keeps the 18 volume available for rollback. Run `timeout 8m mise run postgres-upgrade-drill` first. For an installation with additional databases or tablespaces, include them in a separate upgrade plan.

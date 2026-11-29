@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
+	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 )
 
@@ -91,10 +92,10 @@ func TestDashboardCredentialWorkflow(t *testing.T) {
 	const createOrder = "CriarPedidoAction"
 	// A grant with a write waits for the operator.
 	grant := url.Values{
-		"account": {company}, "op": {receivables, "ObterContaReceberAction", createOrder},
+		"account": {company}, "scope": {"receivables:read", "orders:insert_edit"},
 		admin.FilterField(receivables, "situacao"): {"atrasadas"},
 	}
-	asked := page(http.MethodPost, path+"/permissions", grant, http.StatusOK, "change data in Olist?", "Adds 1 write")
+	asked := page(http.MethodPost, path+"/permissions", grant, http.StatusOK, "change data in Olist?", "Adds 1 module with insert/edit access")
 	e.assertError(g.getAs(token, company, "/contas-receber"), http.StatusNotFound, "account_not_found")
 	grant.Set("confirm", confirmToken(t, asked))
 	page(http.MethodPost, path+"/permissions", grant, http.StatusSeeOther)
@@ -118,7 +119,7 @@ func TestDashboardCredentialWorkflow(t *testing.T) {
 	e.assertError(g.getAs(token, company, "/pedidos"), http.StatusForbidden, "operation_not_allowed")
 	await("operation_not_allowed")
 
-	page(http.MethodPost, path+"/permissions", url.Values{"account": {otherCompany}, "op": {receivables}}, http.StatusSeeOther)
+	page(http.MethodPost, path+"/permissions", url.Values{"account": {otherCompany}, "scope": {"receivables:read"}}, http.StatusSeeOther)
 	listing := parseMCP(t, sendMCP(t, g, token, "tools/list", "", `{}`))
 	listedWrite := false
 	for _, tool := range listing.Tools {
@@ -175,7 +176,7 @@ func TestDashboardCredentialWorkflow(t *testing.T) {
 	stamp := waitForOlistDenial(t, e, company, createOrder)
 	const notice = "Olist denied this operation for"
 	page(http.MethodGet, path+"/permissions?account="+company, nil, http.StatusOK, notice, stamp,
-		`name="op" value="CriarPedidoAction" checked`)
+		`name="scope" value="orders:insert_edit" checked`)
 	page(http.MethodGet, path, nil, http.StatusOK, "Olist denied “Criar pedido” for", stamp)
 	otherEditor := page(http.MethodGet, path+"/permissions?account="+otherCompany, nil, http.StatusOK)
 	if strings.Contains(otherEditor, notice) {
@@ -223,9 +224,9 @@ func TestDashboardPermissionSaveKeepsUnseenFixedFilters(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := created.Credential.ID
-	if err := e.creds.SetPermissions(ctx, admin.Actor{}, id, []string{first, second}, []storage.OperationGrant{
-		{AccountSlug: first, OperationID: operation},
-		{AccountSlug: second, OperationID: operation, FixedFilters: map[string][]string{parameter: {"atrasadas"}}},
+	if err := e.creds.SetPermissions(ctx, admin.Actor{}, id, []string{first, second}, []storage.ModuleGrant{
+		{AccountSlug: first, Scope: catalog.ParseScope("receivables:read")},
+		{AccountSlug: second, Scope: catalog.ParseScope("receivables:read"), FixedFilters: map[string]map[string][]string{operation: {parameter: {"atrasadas"}}}},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -304,13 +305,13 @@ func TestDashboardPermissionSaveKeepsUnseenFixedFilters(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(stored.Operations) != 2 || len(stored.Operations[0].FixedFilters) != 0 || !maps.EqualFunc(stored.Operations[1].FixedFilters, want, slices.Equal) {
-			t.Fatalf("stored grants %+v: want unfiltered first account and second account filters %v", stored.Operations, want)
+		if len(stored.Grants) != 2 || len(stored.Grants[0].FixedFilters) != 0 || !maps.EqualFunc(stored.Grants[1].FixedFilters[operation], want, slices.Equal) {
+			t.Fatalf("stored grants %+v: want unfiltered first account and second account filters %v", stored.Grants, want)
 		}
 	}
 	// A save that would drop the filter of an account that the editor did not
 	// load changes nothing until the operator confirms it.
-	ask(url.Values{"edit": {first}, "account": {first, second}, "op": {operation}, field: {""}},
+	ask(url.Values{"edit": {first}, "account": {first, second}, "scope": {"receivables:read"}, field: {""}},
 		"Replaces the stored access", "Removes a fixed filter", "situacao=atrasadas")
 	assertFilters(map[string][]string{parameter: {"atrasadas"}})
 	if count := audit(parameter); count != initialAudit {
@@ -327,7 +328,7 @@ func TestDashboardPermissionSaveKeepsUnseenFixedFilters(t *testing.T) {
 		if status != http.StatusOK || !strings.Contains(body, `value="`+value+`" selected`) || match == nil {
 			t.Fatalf("second editor status %d, want the stored %q filter and its revision", status, value)
 		}
-		return url.Values{"edit": {second}, "account": {second}, "op": {operation}, field: {value}, reviewField: {match[1]}}
+		return url.Values{"edit": {second}, "account": {second}, "scope": {"receivables:read"}, field: {value}, reviewField: {match[1]}}
 	}
 	stale := openSecond("atrasadas")
 	fresh := openSecond("atrasadas")
@@ -404,21 +405,21 @@ func TestDashboardBulkGrant(t *testing.T) {
 	allReads := admin.BulkChange{Mode: admin.BulkSelect, Levels: []admin.Level{admin.LevelRead}}
 	shown := post(url.Values{"account": {first, second}, "set": {allReads.String()}}, http.StatusOK)
 	var operations []string
-	for _, found := range regexp.MustCompile(`name="op" value="([A-Za-z]+)" checked`).FindAllStringSubmatch(shown, -1) {
+	for _, found := range regexp.MustCompile(`name="scope" value="([a-z_:]+)" checked`).FindAllStringSubmatch(shown, -1) {
 		operations = append(operations, found[1])
 	}
-	post(url.Values{"account": {first, second}, "op": operations}, http.StatusSeeOther)
+	post(url.Values{"account": {first, second}, "scope": operations}, http.StatusSeeOther)
 	stored, err := e.creds.Get(t.Context(), created.Credential.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := len(allReads.Apply(admin.Resources(), nil))
-	if want == 0 || len(stored.Operations) != 2*want {
-		t.Fatalf("stored %d grants, want %d for each account", len(stored.Operations), want)
+	if want == 0 || len(stored.Grants) != 2*want {
+		t.Fatalf("stored %d grants, want %d for each account", len(stored.Grants), want)
 	}
-	for _, grant := range stored.Operations {
-		if grant.Method != http.MethodGet {
-			t.Fatalf("all reads granted %s %s", grant.Method, grant.OperationID)
+	for _, grant := range stored.Grants {
+		if grant.Capability != catalog.Read {
+			t.Fatalf("all reads granted %s", grant.Scope)
 		}
 	}
 	e.assertData(g.getAs(created.Token, second, "/contas-receber"), second, "/contas-receber")

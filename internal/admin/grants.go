@@ -2,7 +2,6 @@ package admin
 
 import (
 	"maps"
-	"net/http"
 	"slices"
 	"strings"
 
@@ -13,8 +12,8 @@ import (
 
 // Fields of the permission form. FilterField names the field of one filter.
 const (
-	FieldAccounts   = "accounts"
-	FieldOperations = "operations"
+	FieldAccounts = "accounts"
+	FieldScopes   = "scopes"
 )
 
 // maxFilterLength is the longest fixed filter value, in characters.
@@ -37,91 +36,94 @@ func ParseFilterField(field string) (operationID, parameter string, ok bool) {
 	return operationID, parameter, ok && operationID != "" && parameter != ""
 }
 
-// Ungrantable returns the reason an operation cannot be granted. JSON reads
-// and operations supported by the mirror write path are grantable.
+// Ungrantable reports why the Gateway cannot serve a catalog route.
 func Ungrantable(op catalog.Operation) string {
-	switch {
-	case op.MirrorWrite():
+	if op.MirrorRead() || op.MirrorWrite() {
 		return ""
-	case op.Method != http.MethodGet:
-		return "this write is not supported yet"
-	case !op.JSON:
-		return "the response is not JSON"
 	}
-	return ""
+	return "This route is not available"
 }
 
-// PermissionDraft is the permission form: operations, with their fixed
-// filters, to grant on accounts.
+func canGrant(scope catalog.Scope) bool {
+	for _, op := range catalog.ScopeOperations(scope) {
+		if Ungrantable(op) == "" {
+			return true
+		}
+	}
+	return false
+}
+
+// PermissionDraft holds selected module capabilities and route filters.
 type PermissionDraft struct {
-	Accounts   []string
-	Operations []string
-	// Filters holds the entered filter values by operation ID and parameter.
-	// Empty values set no filter.
-	Filters map[string]map[string][]string
-	// Loaded names the accounts whose stored access the editor showed, and
-	// ReviewedFilters holds the revisions of the fixed filters it showed.
+	Accounts        []string
+	Scopes          []string
+	Filters         map[string]map[string][]string
 	Loaded          []string
 	ReviewedFilters []string
-	// Confirmed is the token of the plan that the operator confirmed.
-	Confirmed string
+	Confirmed       string
 }
 
-// Selected returns one grant per chosen operation with the entered filters,
-// in operation ID order, without checking them. It previews a draft.
-func (d PermissionDraft) Selected() []storage.OperationGrant {
-	var grants []storage.OperationGrant
-	for _, id := range d.chosen() {
-		grants = append(grants, storage.OperationGrant{OperationID: id, FixedFilters: enteredFilters(d.Filters[id])})
+// Selected previews the module grants, with the filters of their routes.
+func (d PermissionDraft) Selected() []storage.ModuleGrant {
+	grants := make([]storage.ModuleGrant, 0, len(d.Scopes))
+	for _, value := range slices.Compact(slices.Sorted(slices.Values(d.Scopes))) {
+		grants = append(grants, storage.ModuleGrant{Scope: catalog.ParseScope(value)})
+	}
+	for operation, values := range d.Filters {
+		op, _ := catalog.ByID(operation)
+		if i := slices.IndexFunc(grants, func(grant storage.ModuleGrant) bool { return grant.Scope == op.Scope() }); i >= 0 {
+			if filters := enteredFilters(values); len(filters) > 0 {
+				if grants[i].FixedFilters == nil {
+					grants[i].FixedFilters = map[string]map[string][]string{}
+				}
+				grants[i].FixedFilters[operation] = filters
+			}
+		}
 	}
 	return grants
 }
 
-// chosen returns the operation IDs of the draft, sorted, each once.
-func (d PermissionDraft) chosen() []string {
-	return slices.Compact(slices.Sorted(slices.Values(d.Operations)))
-}
-
-// Grants checks the operations and filters of the draft and returns one grant
-// per operation, in operation ID order. The error is a FormError.
-func (d PermissionDraft) Grants() ([]storage.OperationGrant, error) {
-	chosen := d.chosen()
-	// A filter of an operation that is not chosen would be lost without a
-	// word, and the operator would believe that it restricts something.
+func (d PermissionDraft) Grants() ([]storage.ModuleGrant, error) {
 	for _, id := range slices.Sorted(maps.Keys(d.Filters)) {
-		if slices.Contains(chosen, id) {
-			continue
-		}
-		filters := enteredFilters(d.Filters[id])
-		if len(filters) > 0 {
-			name := slices.Sorted(maps.Keys(filters))[0]
-			return nil, FormError{FilterField(id, name), "Select this operation, or clear its filter."}
+		op, ok := catalog.ByID(id)
+		for _, name := range slices.Sorted(maps.Keys(enteredFilters(d.Filters[id]))) {
+			if !ok || !slices.Contains(d.Scopes, op.Scope().String()) {
+				return nil, FormError{FilterField(id, name), "Select the module capability or clear this filter."}
+			}
 		}
 	}
 	grants := d.Selected()
-	for index, id := range chosen {
+	for _, grant := range grants {
+		if err := validateGrant(grant); err != nil {
+			return nil, err
+		}
+	}
+	return grants, nil
+}
+
+func validateGrant(grant storage.ModuleGrant) error {
+	if !canGrant(grant.Scope) {
+		return FormError{FieldScopes, "A module capability is unavailable. Reload the page."}
+	}
+	for _, id := range slices.Sorted(maps.Keys(grant.FixedFilters)) {
 		op, ok := catalog.ByID(id)
-		if !ok {
-			return nil, FormError{FieldOperations, "An operation is not in the Olist catalog. Reload the page."}
+		if !ok || op.Scope() != grant.Scope {
+			return FormError{FieldScopes, "A filter belongs to a route outside the selected module capability."}
 		}
-		if reason := Ungrantable(op); reason != "" {
-			return nil, FormError{FieldOperations, op.Summary + " cannot be granted: " + reason + "."}
-		}
-		filters := enteredFilters(d.Filters[id])
+		filters := grant.FixedFilters[id]
 		for _, name := range slices.Sorted(maps.Keys(filters)) {
 			field := FilterField(id, name)
 			for _, value := range filters[name] {
 				if _, err := formText(field, value, maxFilterLength, ""); err != nil {
-					return nil, err
+					return err
 				}
 			}
 			if err := policy.ValidateParameters(op, map[string][]string{name: filters[name]}); err != nil {
-				return nil, FormError{field, filterRule(op, name)}
+				return FormError{field, filterRule(op, name)}
 			}
 		}
-		grants[index].Method = op.Method
 	}
-	return grants, nil
+	return nil
 }
 
 // enteredFilters trims the values and drops the empty ones. It returns nil
@@ -175,18 +177,22 @@ type Exposure struct {
 }
 
 // UnfilteredRoutes returns the exposures of the grants of one account.
-func UnfilteredRoutes(grants []storage.OperationGrant) []Exposure {
+func UnfilteredRoutes(grants []storage.ModuleGrant) []Exposure {
 	var lists, routes []catalog.Operation
 	for _, grant := range grants {
-		op, ok := catalog.ByID(grant.OperationID)
-		if !ok || op.Method != http.MethodGet {
+		if grant.Capability != catalog.Read {
 			continue
 		}
-		if op.List && len(grant.FixedFilters) > 0 {
-			lists = append(lists, op)
-		}
-		if len(op.PathParams) > 0 {
-			routes = append(routes, op)
+		for _, op := range catalog.ScopeOperations(grant.Scope) {
+			if !op.MirrorRead() {
+				continue
+			}
+			if op.List && len(grant.FixedFilters[op.ID]) > 0 {
+				lists = append(lists, op)
+			}
+			if len(op.PathParams) > 0 {
+				routes = append(routes, op)
+			}
 		}
 	}
 	var found []Exposure

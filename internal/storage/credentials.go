@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -19,28 +20,32 @@ const (
 	CredentialStatusRevoked = "revoked"
 )
 
-// OperationGrant is one catalog operation granted to a credential, with its
-// optional fixed query filters.
-type OperationGrant struct {
-	AccountSlug  string
-	OperationID  string
-	Method       string
-	FixedFilters map[string][]string
+// ModuleGrant gives one account access to a module capability. Fixed filters
+// are indexed by operation ID because routes can have different parameters.
+type ModuleGrant struct {
+	AccountSlug string
+	catalog.Scope
+	FixedFilters map[string]map[string][]string
 }
 
-// Credential is a caller credential with its granted accounts and operations.
+type GrantMigrationLoss struct {
+	Account, Operation, Module, Capability, Reason string
+}
+
+// Credential is a caller credential with its granted accounts and modules.
 // It never holds a plaintext token.
 type Credential struct {
-	ID            string
-	Name          string
-	TokenPrefix   string
-	Status        string
-	RatePerMinute *int
-	Accounts      []string
-	Operations    []OperationGrant
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
-	RevokedAt     *time.Time
+	ID              string
+	Name            string
+	TokenPrefix     string
+	Status          string
+	RatePerMinute   *int
+	Accounts        []string
+	Grants          []ModuleGrant
+	MigrationLosses []GrantMigrationLoss
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+	RevokedAt       *time.Time
 }
 
 // AuthenticatedCredential holds a credential and its stored SHA-256 digest for
@@ -77,7 +82,7 @@ func (s *Store) CreateCredential(ctx context.Context, name, tokenPrefix string, 
 }
 
 // CredentialByTokenHash returns the credential that matches tokenHash, along
-// with its granted accounts, granted operations, and stored hash digest. The
+// with its granted accounts, module grants, and stored hash digest. The
 // error is ErrNotFound when no credential matches.
 func (s *Store) CredentialByTokenHash(ctx context.Context, tokenHash [sha256.Size]byte) (AuthenticatedCredential, error) {
 	var out AuthenticatedCredential
@@ -104,10 +109,10 @@ func (s *Store) CredentialByTokenHash(ctx context.Context, tokenHash [sha256.Siz
 func (s *Store) GetCredential(ctx context.Context, id string) (Credential, error) {
 	var c Credential
 	row := s.pool.QueryRow(ctx,
-		"SELECT "+credentialColumns+" FROM credentials c WHERE id = $1",
+		"SELECT "+credentialColumns+", grant_migration_losses FROM credentials c WHERE id = $1",
 		id,
 	)
-	err := scanCredential(row, &c)
+	err := scanCredential(row, &c, &c.MigrationLosses)
 	if errors.Is(err, pgx.ErrNoRows) || isInvalidUUID(err) {
 		return Credential{}, ErrNotFound
 	}
@@ -118,10 +123,10 @@ func (s *Store) GetCredential(ctx context.Context, id string) (Credential, error
 }
 
 // ListCredentials returns all credentials ordered by creation time and name,
-// with their granted accounts and operations.
+// with their granted accounts and module grants.
 func (s *Store) ListCredentials(ctx context.Context) ([]Credential, error) {
 	rows, err := s.pool.Query(ctx,
-		"SELECT "+credentialColumns+" FROM credentials c ORDER BY created_at, name, id",
+		"SELECT "+credentialColumns+", grant_migration_losses FROM credentials c ORDER BY created_at, name, id",
 	)
 	if err != nil {
 		return nil, fmt.Errorf("list credentials: %w", err)
@@ -131,7 +136,7 @@ func (s *Store) ListCredentials(ctx context.Context) ([]Credential, error) {
 	var result []Credential
 	for rows.Next() {
 		var c Credential
-		if err := scanCredential(rows, &c); err != nil {
+		if err := scanCredential(rows, &c, &c.MigrationLosses); err != nil {
 			return nil, fmt.Errorf("scan credential: %w", err)
 		}
 		result = append(result, c)
@@ -147,17 +152,17 @@ const credentialColumns = `c.id::text, c.name, c.token_prefix, c.status, c.rate_
   FROM credential_accounts ca JOIN accounts a ON a.id = ca.account_id
   WHERE ca.credential_id = c.id),
  (SELECT jsonb_agg(jsonb_build_object(
-   'AccountSlug', COALESCE(a.slug, ''), 'OperationID', op.operation_id,
-   'Method', op.method, 'FixedFilters', NULLIF(op.fixed_filters, '{}'::jsonb)
-  ) ORDER BY a.slug, op.operation_id)
-  FROM credential_operations op LEFT JOIN accounts a ON a.id = op.account_id
-  WHERE op.credential_id = c.id)`
+   'AccountSlug', a.slug, 'Module', g.module, 'Capability', g.capability,
+   'FixedFilters', NULLIF(g.fixed_filters, '{}'::jsonb)
+  ) ORDER BY a.slug, g.module, g.capability)
+  FROM credential_module_grants g JOIN accounts a ON a.id = g.account_id
+  WHERE g.credential_id = c.id)`
 
 func scanCredential(row pgx.Row, credential *Credential, extra ...any) error {
 	columns := []any{
 		&credential.ID, &credential.Name, &credential.TokenPrefix, &credential.Status,
 		&credential.RatePerMinute, &credential.CreatedAt, &credential.UpdatedAt, &credential.RevokedAt,
-		&credential.Accounts, &credential.Operations,
+		&credential.Accounts, &credential.Grants,
 	}
 	return row.Scan(append(columns, extra...)...)
 }
@@ -182,19 +187,16 @@ func (s *Store) RevokeCredential(ctx context.Context, id string, event AuditEven
 	return nil
 }
 
-// SetCredentialPermissions replaces all granted accounts and operations of an
+// SetCredentialPermissions replaces all granted accounts and module grants of an
 // active credential.
-func (s *Store) SetCredentialPermissions(ctx context.Context, id string, accountSlugs []string, operations []OperationGrant, event AuditEvent) error {
+func (s *Store) SetCredentialPermissions(ctx context.Context, id string, accountSlugs []string, grants []ModuleGrant, event AuditEvent) error {
 	return s.changeCredential(ctx, id, event, func(tx pgx.Tx, audit *AuditEvent) error {
-		if err := checkFixedFilterChanges(ctx, tx, id, func(string) bool { return true }, operations, nil, audit); err != nil {
+		if err := checkFixedFilterChanges(ctx, tx, id, func(string) bool { return true }, grants, nil, audit); err != nil {
 			return err
 		}
 		accountIDs, err := accountIDsBySlug(ctx, tx, accountSlugs)
 		if err != nil {
 			return err
-		}
-		if _, err := tx.Exec(ctx, "DELETE FROM credential_operations WHERE credential_id = $1", id); err != nil {
-			return fmt.Errorf("clear credential operations: %w", err)
 		}
 		if _, err := tx.Exec(ctx, "DELETE FROM credential_accounts WHERE credential_id = $1", id); err != nil {
 			return fmt.Errorf("clear credential accounts: %w", err)
@@ -204,50 +206,46 @@ func (s *Store) SetCredentialPermissions(ctx context.Context, id string, account
 				return fmt.Errorf("insert credential account: %w", err)
 			}
 		}
-		return insertGrants(ctx, tx, id, accountIDs, operations)
+		return insertGrants(ctx, tx, id, accountIDs, grants)
 	})
 }
 
 // SetCredentialAccountPermissions grants the listed accounts to an active
-// credential and replaces the operations of those accounts only. The other
+// credential and replaces the grants of those accounts only. The other
 // accounts keep their grants. An existing filter can change only if reviewed
-// contains the revision that the editor showed. Unassigned legacy filters stay
-// stored because the editor cannot show them.
-func (s *Store) SetCredentialAccountPermissions(ctx context.Context, id string, accountSlugs []string, operations []OperationGrant, reviewed []string, event AuditEvent) error {
+// contains the revision that the editor showed.
+func (s *Store) SetCredentialAccountPermissions(ctx context.Context, id string, accountSlugs []string, grants []ModuleGrant, reviewed []string, event AuditEvent) error {
 	return s.changeCredential(ctx, id, event, func(tx pgx.Tx, audit *AuditEvent) error {
 		check := func(filter FixedFilterChange, values []string) bool {
 			return slices.Contains(reviewed, FixedFilterRevision(id, filter.Account, filter.Operation, filter.Parameter, values))
 		}
-		if err := checkFixedFilterChanges(ctx, tx, id, func(slug string) bool { return slices.Contains(accountSlugs, slug) }, operations, check, audit); err != nil {
+		if err := checkFixedFilterChanges(ctx, tx, id, func(slug string) bool { return slices.Contains(accountSlugs, slug) }, grants, check, audit); err != nil {
 			return err
 		}
 		accountIDs, err := accountIDsBySlug(ctx, tx, accountSlugs)
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, "DELETE FROM credential_operations WHERE credential_id = $1 AND account_id IS NULL AND fixed_filters = '{}'::jsonb", id); err != nil {
-			return fmt.Errorf("clear unassigned operations: %w", err)
-		}
 		for _, accountID := range accountIDs {
 			if _, err := tx.Exec(ctx, "INSERT INTO credential_accounts (credential_id, account_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", id, accountID); err != nil {
 				return fmt.Errorf("insert credential account: %w", err)
 			}
-			if _, err := tx.Exec(ctx, "DELETE FROM credential_operations WHERE credential_id = $1 AND account_id = $2", id, accountID); err != nil {
-				return fmt.Errorf("clear account operations: %w", err)
+			if _, err := tx.Exec(ctx, "DELETE FROM credential_module_grants WHERE credential_id = $1 AND account_id = $2", id, accountID); err != nil {
+				return fmt.Errorf("clear account grants: %w", err)
 			}
 		}
-		return insertGrants(ctx, tx, id, accountIDs, operations)
+		return insertGrants(ctx, tx, id, accountIDs, grants)
 	})
 }
 
-// RemoveCredentialAccount takes one account and its operations away from an
+// RemoveCredentialAccount takes one account and its grants away from an
 // active credential. The error is ErrNotFound when the account is not granted.
 func (s *Store) RemoveCredentialAccount(ctx context.Context, id, accountSlug string, event AuditEvent) error {
 	return s.changeCredential(ctx, id, event, func(tx pgx.Tx, audit *AuditEvent) error {
 		if err := checkFixedFilterChanges(ctx, tx, id, func(slug string) bool { return slug == accountSlug }, nil, nil, audit); err != nil {
 			return err
 		}
-		// The foreign key removes the operations of the account.
+		// The foreign key removes the grants of the account.
 		tag, err := tx.Exec(ctx, `DELETE FROM credential_accounts ca USING accounts a
 			WHERE ca.credential_id = $1 AND a.id = ca.account_id AND a.slug = $2`, id, accountSlug)
 		if err != nil {
@@ -312,27 +310,21 @@ func accountIDsBySlug(ctx context.Context, tx pgx.Tx, slugs []string) (map[strin
 	return ids, nil
 }
 
-// insertGrants inserts operation grants. Each names one of accountIDs, or no
-// account when there is none.
-func insertGrants(ctx context.Context, tx pgx.Tx, credentialID string, accountIDs map[string]string, operations []OperationGrant) error {
-	for _, op := range operations {
-		var accountID *string
-		if op.AccountSlug != "" || len(accountIDs) > 0 {
-			value, ok := accountIDs[op.AccountSlug]
-			if !ok {
-				return fmt.Errorf("operation grant account %q: %w", op.AccountSlug, ErrNotFound)
-			}
-			accountID = &value
+func insertGrants(ctx context.Context, tx pgx.Tx, credentialID string, accountIDs map[string]string, grants []ModuleGrant) error {
+	for _, grant := range grants {
+		accountID, ok := accountIDs[grant.AccountSlug]
+		if !ok {
+			return fmt.Errorf("module grant account %q: %w", grant.AccountSlug, ErrNotFound)
 		}
-		rawFilters, err := marshalFilters(op.FixedFilters)
-		if err != nil {
-			return err
+		filters := grant.FixedFilters
+		if filters == nil {
+			filters = map[string]map[string][]string{}
 		}
 		if _, err := tx.Exec(ctx,
-			"INSERT INTO credential_operations (credential_id, account_id, operation_id, method, fixed_filters) VALUES ($1, $2, $3, $4, $5)",
-			credentialID, accountID, op.OperationID, op.Method, rawFilters,
+			"INSERT INTO credential_module_grants (credential_id, account_id, module, capability, fixed_filters) VALUES ($1, $2, $3, $4, $5)",
+			credentialID, accountID, grant.Module, grant.Capability, filters,
 		); err != nil {
-			return fmt.Errorf("insert credential operation: %w", err)
+			return fmt.Errorf("insert credential module grant: %w", err)
 		}
 	}
 	return nil

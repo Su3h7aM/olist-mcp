@@ -94,8 +94,8 @@ func newZoneButton(id, label string, mode admin.BulkMode, idle bool, changed ...
 func readButtons(selected selection) []zoneButton {
 	reads := selected.level(admin.LevelRead)
 	return []zoneButton{
-		newZoneButton("choose-reads", "All reads", admin.BulkSelect, reads.granted() == reads.total, admin.LevelRead),
-		newZoneButton("clear-reads", "No reads", admin.BulkClear, reads.granted() == 0, admin.LevelRead),
+		newZoneButton("choose-reads", "Read all", admin.BulkSelect, reads.granted() == reads.total, admin.LevelRead),
+		newZoneButton("clear-reads", "Clear reads", admin.BulkClear, reads.granted() == 0, admin.LevelRead),
 	}
 }
 
@@ -110,7 +110,7 @@ func changeButtons(selected selection) []zoneButton {
 	// On a phone it takes the whole row under the two other buttons.
 	none.class = "col-span-2"
 	return []zoneButton{
-		newZoneButton("choose-writes", all("All writes", writes), admin.BulkSelect, writes.granted() == writes.total, admin.LevelWrite),
+		newZoneButton("choose-writes", all("All inserts and edits", writes), admin.BulkSelect, writes.granted() == writes.total, admin.LevelWrite),
 		allDeletes,
 		none,
 	}
@@ -165,7 +165,7 @@ func levelTitle(level admin.Level) string {
 	case admin.LevelDelete:
 		return "Delete"
 	case admin.LevelWrite:
-		return "Write"
+		return "Insert or edit"
 	}
 	return "Read"
 }

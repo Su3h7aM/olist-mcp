@@ -25,8 +25,8 @@ type CredentialStore interface {
 	GetCredential(ctx context.Context, id string) (storage.Credential, error)
 	ListCredentials(ctx context.Context) ([]storage.Credential, error)
 	RevokeCredential(ctx context.Context, id string, event storage.AuditEvent) error
-	SetCredentialPermissions(ctx context.Context, id string, accountSlugs []string, operations []storage.OperationGrant, event storage.AuditEvent) error
-	SetCredentialAccountPermissions(ctx context.Context, id string, accountSlugs []string, operations []storage.OperationGrant, reviewed []string, event storage.AuditEvent) error
+	SetCredentialPermissions(ctx context.Context, id string, accountSlugs []string, moduleGrants []storage.ModuleGrant, event storage.AuditEvent) error
+	SetCredentialAccountPermissions(ctx context.Context, id string, accountSlugs []string, moduleGrants []storage.ModuleGrant, reviewed []string, event storage.AuditEvent) error
 	RemoveCredentialAccount(ctx context.Context, id, accountSlug string, event storage.AuditEvent) error
 	SetCredentialRate(ctx context.Context, id string, ratePerMinute *int, event storage.AuditEvent) error
 }
@@ -103,10 +103,10 @@ func (c *Credentials) Revoke(ctx context.Context, actor Actor, id string) error 
 	return c.store.RevokeCredential(ctx, id, actor.audit("credential.revoke"))
 }
 
-// SetPermissions validates accounts, catalog operations, and fixed filters,
-// then replaces the credential's grants. An operation without AccountSlug
-// applies to all supplied accounts. Without accounts it is stored unassigned.
-func (c *Credentials) SetPermissions(ctx context.Context, actor Actor, id string, accountSlugs []string, operations []storage.OperationGrant) error {
+// SetPermissions validates accounts, module capabilities and fixed filters,
+// then replaces the credential's grants. A module grant without AccountSlug
+// applies to all supplied accounts.
+func (c *Credentials) SetPermissions(ctx context.Context, actor Actor, id string, accountSlugs []string, moduleGrants []storage.ModuleGrant) error {
 	if err := requireID(id); err != nil {
 		return err
 	}
@@ -114,15 +114,19 @@ func (c *Credentials) SetPermissions(ctx context.Context, actor Actor, id string
 	if err != nil {
 		return err
 	}
-	grants, err := validateOperations(slugs, operations)
+	for _, grant := range moduleGrants {
+		if err := validateGrant(grant); err != nil {
+			return err
+		}
+	}
+	grants, err := assignGrants(slugs, moduleGrants)
 	if err != nil {
 		return err
 	}
 	return c.store.SetCredentialPermissions(ctx, id, slugs, grants, actor.audit("credential.permissions"))
 }
 
-// Grant sets the operations of the drafted accounts to the drafted ones, with
-// their fixed filters. Other accounts keep their grants. An invalid draft is a
+// Grant sets the module capabilities and fixed filters for selected accounts. Other accounts keep their grants. An invalid draft is a
 // FormError. A sensitive change waits for the operator: the error is a
 // *ConfirmationError until the draft holds the token of its plan.
 func (c *Credentials) Grant(ctx context.Context, actor Actor, id string, draft PermissionDraft) error {
@@ -136,18 +140,18 @@ func (c *Credentials) Grant(ctx context.Context, actor Actor, id string, draft P
 	if len(slugs) == 0 {
 		return FormError{FieldAccounts, "Choose at least one account."}
 	}
-	operations, err := draft.Grants()
+	moduleGrants, err := draft.Grants()
 	if err != nil {
 		return err
 	}
-	if len(operations) == 0 {
-		return FormError{FieldOperations, "Choose at least one operation."}
+	if len(moduleGrants) == 0 {
+		return FormError{FieldScopes, "Choose at least one module capability."}
 	}
-	grants, err := validateOperations(slugs, operations)
+	grants, err := assignGrants(slugs, moduleGrants)
 	if err != nil {
 		return err
 	}
-	plan, err := c.plan(ctx, id, slugs, operations, draft.Loaded)
+	plan, err := c.plan(ctx, id, slugs, moduleGrants, draft.Loaded)
 	if err != nil {
 		return err
 	}
@@ -165,14 +169,14 @@ func (c *Credentials) Grant(ctx context.Context, actor Actor, id string, draft P
 	// The store found a change of a filter that nobody showed, for example one
 	// saved after the plan. The operator confirms the plan of the grants as they
 	// are now.
-	if plan, err = c.plan(ctx, id, slugs, operations, draft.Loaded); err != nil {
+	if plan, err = c.plan(ctx, id, slugs, moduleGrants, draft.Loaded); err != nil {
 		return err
 	}
 	return &ConfirmationError{plan}
 }
 
 // plan reads the credential and compares its grants with the drafted ones.
-func (c *Credentials) plan(ctx context.Context, id string, slugs []string, operations []storage.OperationGrant, loaded []string) (SavePlan, error) {
+func (c *Credentials) plan(ctx context.Context, id string, slugs []string, moduleGrants []storage.ModuleGrant, loaded []string) (SavePlan, error) {
 	credential, err := c.store.GetCredential(ctx, id)
 	switch {
 	case err != nil:
@@ -180,7 +184,7 @@ func (c *Credentials) plan(ctx context.Context, id string, slugs []string, opera
 	case credential.Status == storage.CredentialStatusRevoked:
 		return SavePlan{}, ErrCredentialRevoked
 	}
-	return planSave(credential, slugs, operations, loaded), nil
+	return planSave(credential, slugs, moduleGrants, loaded), nil
 }
 
 // RemoveAccount takes all access to one account away from a credential.
@@ -258,39 +262,31 @@ func normalizeSlugs(slugs []string) ([]string, error) {
 	return out, nil
 }
 
-func validateOperations(accounts []string, operations []storage.OperationGrant) ([]storage.OperationGrant, error) {
-	type scope struct{ account, operation string }
-	seen := make(map[scope]struct{}, len(operations))
-	var out []storage.OperationGrant
-	for _, grant := range operations {
-		op, ok := catalog.ByID(grant.OperationID)
-		if !ok {
-			return nil, fmt.Errorf("admin: unknown catalog operation %q", grant.OperationID)
-		}
-		if reason := Ungrantable(op); reason != "" {
-			return nil, fmt.Errorf("admin: operation %q (%s) cannot be granted: %s", op.ID, op.Method, reason)
-		}
-		if err := policy.ValidateParameters(op, grant.FixedFilters); err != nil {
-			return nil, fmt.Errorf("admin: invalid fixed filters: %w", err)
-		}
+func assignGrants(accounts []string, grants []storage.ModuleGrant) ([]storage.ModuleGrant, error) {
+	type scope struct {
+		account string
+		grant   catalog.Scope
+	}
+	seen := make(map[scope]struct{}, len(grants))
+	var out []storage.ModuleGrant
+	for _, grant := range grants {
 		slugs := accounts
 		if grant.AccountSlug != "" {
 			if _, ok := slices.BinarySearch(accounts, grant.AccountSlug); !ok {
-				return nil, fmt.Errorf("admin: operation grant account %q is not selected", grant.AccountSlug)
+				return nil, fmt.Errorf("admin: module grant account %q is not selected", grant.AccountSlug)
 			}
 			slugs = []string{grant.AccountSlug}
 		} else if len(slugs) == 0 {
-			slugs = []string{""}
+			return nil, errors.New("admin: a module grant requires an account")
 		}
 		for _, slug := range slugs {
-			key := scope{account: slug, operation: op.ID}
+			key := scope{account: slug, grant: grant.Scope}
 			if _, duplicate := seen[key]; duplicate {
-				return nil, fmt.Errorf("admin: duplicate grant for operation %q and account %q", op.ID, slug)
+				return nil, fmt.Errorf("admin: duplicate grant for %q and account %q", grant.Scope, slug)
 			}
 			seen[key] = struct{}{}
-			out = append(out, storage.OperationGrant{
-				AccountSlug: slug, OperationID: op.ID, Method: op.Method, FixedFilters: grant.FixedFilters,
-			})
+			grant.AccountSlug = slug
+			out = append(out, grant)
 		}
 	}
 	return out, nil

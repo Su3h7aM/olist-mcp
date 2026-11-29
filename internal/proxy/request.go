@@ -55,7 +55,7 @@ func parseRequest(r *http.Request) (t target, f *failure) {
 	if !ok && r.Method != http.MethodGet {
 		return refuse(errMethodNotAllowed)
 	}
-	if !ok || r.Method == http.MethodGet && !mirrorRead(op) {
+	if !ok || r.Method == http.MethodGet && !op.MirrorRead() {
 		return refuse(errRouteNotAllowed)
 	}
 	t.op = op

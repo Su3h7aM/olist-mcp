@@ -29,9 +29,9 @@ func TestContactProductMirrorParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.tokens = append(e.tokens, fixed.Token)
-	grants := []storage.OperationGrant{
-		{AccountSlug: first, OperationID: replica.ListContacts, FixedFilters: map[string][]string{"idVendedor": {"1"}}},
-		{AccountSlug: first, OperationID: replica.ListProducts, FixedFilters: map[string][]string{"idListaPreco": {"1"}}},
+	grants := []storage.ModuleGrant{
+		filteredGrant(first, replica.ListContacts, map[string][]string{"idVendedor": {"1"}}),
+		filteredGrant(first, replica.ListProducts, map[string][]string{"idListaPreco": {"1"}}),
 	}
 	if err := e.creds.SetPermissions(t.Context(), admin.Actor{}, fixed.Credential.ID, []string{first}, grants); err != nil {
 		t.Fatal(err)

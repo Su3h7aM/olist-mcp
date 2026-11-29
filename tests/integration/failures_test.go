@@ -111,7 +111,8 @@ func assertERPError(t *testing.T, res response, status int) {
 }
 
 func TestWaitForTheBudgetShowsInTheMetrics(t *testing.T) {
-	e := newEnv(t, map[string]string{"GATEWAY_BUDGET_PER_MINUTE": "1200", "GATEWAY_BUDGET_BURST": "2"})
+	// A one-second refill lets the burst run out even on a slow test host.
+	e := newEnv(t, map[string]string{"GATEWAY_BUDGET_PER_MINUTE": "60", "GATEWAY_BUDGET_BURST": "2"})
 	g := e.start()
 	g.authorize("empresa_01")
 	for range 3 {

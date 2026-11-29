@@ -128,23 +128,20 @@ templ accountBox(account accountChoice) {
 	</span>
 }
 
-templ operationBox(op operationChoice) {
-	<span id={ "box-op-" + op.id } class="inline-flex">
-		@components.Checkbox("op", op.id, op.checked, false)
+templ scopeBox(resource resourceChoice, toggle levelToggle) {
+	<span id={ "box-scope-" + resource.key + "-" + string(toggle.level) } class="inline-flex">
+		@components.Checkbox("scope", toggle.scope, toggle.granted > 0, toggle.total == 0)
 	</span>
 }
 
-// editorChecks are the checkboxes of the form, which a bulk change replaces.
 templ editorChecks(form permissionForm) {
 	for _, account := range form.accounts {
 		@accountBox(account)
 	}
 	for _, zone := range [][]resourceChoice{form.reads, form.changes} {
 		for _, resource := range zone {
-			for _, op := range resource.operations {
-				if op.blocked == "" {
-					@operationBox(op)
-				}
+			for _, toggle := range resource.toggles {
+				@scopeBox(resource, toggle)
 			}
 		}
 	}
@@ -170,16 +167,9 @@ templ editorStatus(path string, form permissionForm) {
 	}
 	for _, resource := range form.reads {
 		@resourceNotes(resource)
-		@resourceCount(resource)
-		for _, toggle := range resource.toggles {
-			@readToggle(path, form, resource, toggle)
-		}
 	}
 	for _, resource := range form.changes {
 		@resourceNotes(resource)
-		for _, toggle := range resource.toggles {
-			@changeToggle(path, form, resource, toggle)
-		}
 	}
 	@grantWarnings(form.selection)
 	@saveSummary(form.selection)
@@ -228,12 +218,12 @@ templ levelCounts(list []levelAccess) {
 
 templ readZone(path string, form permissionForm) {
 	{{ half := (len(form.reads) + 1) / 2 }}
-	<fieldset class={ components.Separated } aria-describedby="operations-note">
+	<fieldset class={ components.Separated } aria-describedby="scopes-note">
 		<legend class="sr-only">Read</legend>
 		<div class={ components.Section, "flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6" }>
 			<div class="min-w-0">
-				@zoneHead("Read", readZoneStatus(form.selection))
-				@groupProblem("operations-note", form.problem, admin.FieldOperations)
+				@zoneHead("Read modules", readZoneStatus(form.selection))
+				@groupProblem("scopes-note", form.problem, admin.FieldScopes)
 			</div>
 			<div class="grid grid-cols-2 gap-3 sm:flex sm:shrink-0">
 				for _, button := range readButtons(form.selection) {
@@ -263,7 +253,7 @@ templ readResource(path string, form permissionForm, resource resourceChoice) {
 	<li class="relative min-w-0">
 		<div class="absolute top-0.5 left-2 sm:left-4">
 			for _, toggle := range resource.toggles {
-				@readToggle(path, form, resource, toggle)
+				@readToggle(resource, toggle)
 			}
 		</div>
 		<details open?={ resource.open }>
@@ -272,8 +262,7 @@ templ readResource(path string, form permissionForm, resource resourceChoice) {
 					<span class="min-w-0 font-medium break-words">{ resource.name }</span>
 					@resourceNotes(resource)
 				</span>
-				@resourceCount(resource)
-				@chevron()
+								@chevron()
 			</summary>
 			<ul class="grid border-t bg-background/60 px-4 py-2 sm:px-6">
 				for _, op := range resource.operations {
@@ -319,26 +308,11 @@ templ resourceNotes(resource resourceChoice) {
 	</span>
 }
 
-templ resourceCount(resource resourceChoice) {
-	<span id={ "count-" + resource.key } class="text-xs whitespace-nowrap text-muted-foreground">
-		for _, toggle := range resource.toggles {
-			{ strconv.Itoa(toggle.granted) } of { strconv.Itoa(toggle.total) }
-		}
-	</span>
-}
-
-templ readToggle(path string, form permissionForm, resource resourceChoice, toggle levelToggle) {
-	<button
-		type="submit"
-		role="checkbox"
-		aria-checked={ toggle.state() }
-		aria-label={ "All reads of " + resource.name }
-		disabled?={ toggle.total == 0 }
-		class={ components.IconControl, "grid place-items-center rounded-md outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50" }
-		{ choiceAttributes(form, path, "toggle-"+resource.key, toggle.value)... }
-	>
-		@components.CheckMark(toggle.state())
-	</button>
+templ readToggle(resource resourceChoice, toggle levelToggle) {
+	<label class={ components.IconControl, "grid cursor-pointer place-items-center rounded-md hover:bg-accent" }>
+		@scopeBox(resource, toggle)
+		<span class="sr-only">Read { resource.name }</span>
+	</label>
 }
 
 templ changeZone(path string, form permissionForm) {
@@ -369,7 +343,7 @@ templ changeResource(path string, form permissionForm, resource resourceChoice) 
 			</div>
 			<div class="grid grid-cols-2 gap-3 sm:flex">
 				for _, toggle := range resource.toggles {
-					@changeToggle(path, form, resource, toggle)
+					@changeToggle(resource, toggle)
 				}
 			</div>
 		</div>
@@ -388,22 +362,12 @@ templ changeResource(path string, form permissionForm, resource resourceChoice) 
 	</li>
 }
 
-templ changeToggle(path string, form permissionForm, resource resourceChoice, toggle levelToggle) {
-	{{
-		class := components.Action + " justify-start"
-		if toggle.level == admin.LevelDelete {
-			class += " text-destructive hover:text-destructive"
-		}
-		attributes := choiceAttributes(form, path, "toggle-"+resource.key+"-"+string(toggle.level), toggle.value)
-		attributes["role"] = "checkbox"
-		attributes["aria-checked"] = toggle.state()
-	}}
-	@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: class, Attributes: attributes}) {
-		@components.CheckMark(toggle.state())
+templ changeToggle(resource resourceChoice, toggle levelToggle) {
+	<label class={ components.Action, "flex min-h-10 cursor-pointer items-center gap-2 text-sm", templ.KV("text-destructive", toggle.level == admin.LevelDelete) }>
+		@scopeBox(resource, toggle)
 		{ levelTitle(toggle.level) }
-		<span class="sr-only">of { resource.name }:</span>
-		<span class="ml-auto text-xs text-muted-foreground">{ strconv.Itoa(toggle.granted) } of { strconv.Itoa(toggle.total) }</span>
-	}
+		<span class="sr-only">{ resource.name }</span>
+	</label>
 }
 
 templ groupProblem(id string, problem admin.FormError, field string) {
@@ -419,15 +383,7 @@ templ chevron() {
 // operationRow is one operation that can be granted. Its route shows on hover.
 templ operationRow(op operationChoice, problem admin.FormError) {
 	<li class="group/op @container min-w-0">
-		<label class="flex min-h-11 items-center gap-3 py-1.5 text-sm" title={ op.route }>
-			@operationBox(op)
-			<span class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-				<span class="min-w-0 break-words">{ op.summary }</span>
-				if op.level == admin.LevelDelete {
-					<span class="text-xs font-medium text-destructive">{ levelTitle(op.level) }</span>
-				}
-			</span>
-		</label>
+		<p class="flex min-h-10 items-center py-1 text-sm break-words" title={ op.route }>{ op.summary }</p>
 		if op.deniable {
 			@operationDenials(op)
 		}
@@ -454,14 +410,14 @@ templ operationDenials(op operationChoice) {
 templ filterList(op operationChoice, problem admin.FormError) {
 	{{ set, empty := splitFilters(op.filters, problem) }}
 	if len(set) > 0 {
-		<div class="ml-8 grid gap-x-6 gap-y-5 pt-1 pb-3 @sm:grid-cols-2">
+		<div class="ml-4 grid gap-x-6 gap-y-5 pt-1 pb-3 @sm:grid-cols-2">
 			for _, filter := range set {
 				@filterInput(filter, problem)
 			}
 		</div>
 	}
 	if len(empty) > 0 {
-		<details class="ml-8 hidden group-has-[input[name=op]:checked]/op:block">
+		<details class="ml-4">
 			<summary class="flex min-h-10 w-fit cursor-pointer list-none items-center gap-2 rounded-sm text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
 				@chevron()
 				if len(set) > 0 {
@@ -553,7 +509,7 @@ templ saveSummary(selected selection) {
 				<span>{ count(selected.filters, "fixed filter") }</span>
 			}
 		} else {
-			<span class="text-muted-foreground">No operation selected</span>
+			<span class="text-muted-foreground">No module capability selected</span>
 		}
 	</div>
 }
@@ -566,7 +522,7 @@ templ removeAccessDialog(path, csrf string, form permissionForm) {
 	@components.Dialog(id, id+"-title", id+"-text", false) {
 		@components.DialogTitle(id + "-title") { Remove access to { account.name }? }
 		@components.DialogDescription(id + "-text") {
-			{ credential } loses access to { account.name }. The operations and fixed filters of this account are deleted.
+			{ credential } loses access to { account.name }. The module grants and fixed filters for this account are deleted.
 		}
 		@components.DialogFooter() {
 			@components.Button(components.ButtonArgs{Variant: "outline", Attributes: templ.Attributes{"data-on:click": components.DialogClose, "autofocus": true}}) { Cancel }

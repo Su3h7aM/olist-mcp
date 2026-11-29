@@ -12,13 +12,11 @@ import (
 type Credential struct {
 	ID, Name, TokenPrefix string
 	RatePerMinute         int
-	Accounts              map[string]map[string]Grant
+	Accounts              map[string]map[catalog.Scope]Grant
 }
 
-type Grant struct {
-	Method       string
-	FixedFilters map[string][]string
-}
+// Grant holds the fixed filters of a module capability, keyed by operation ID.
+type Grant map[string]map[string][]string
 
 type Request struct {
 	OperationID string
@@ -41,7 +39,7 @@ const (
 	DeniedOperation Refusal = "operation not granted"
 	InvalidParams   Refusal = "invalid parameters"
 	FixedOverride   Refusal = "fixed parameter supplied by caller"
-	InvalidGrant    Refusal = "invalid operation grant"
+	InvalidGrant    Refusal = "invalid module grant"
 )
 
 func (r Refusal) Error() string { return string(r) }
@@ -51,7 +49,8 @@ func Authorize(credential *Credential, request Request) ([]Selection, error) {
 		return nil, Unauthenticated
 	}
 	op, ok := catalog.ByID(request.OperationID)
-	if !ok {
+	scope := op.Scope()
+	if !ok || scope == (catalog.Scope{}) {
 		return nil, DeniedOperation
 	}
 	if err := ValidateParameters(op, request.Parameters); err != nil {
@@ -63,7 +62,7 @@ func Authorize(credential *Credential, request Request) ([]Selection, error) {
 		// Without contas the request covers every account where this
 		// operation is granted, not every account of the credential.
 		for slug, grants := range credential.Accounts {
-			if _, ok := grants[op.ID]; ok {
+			if _, ok := grants[scope]; ok {
 				slugs = append(slugs, slug)
 			}
 		}
@@ -91,19 +90,20 @@ func Authorize(credential *Credential, request Request) ([]Selection, error) {
 	slices.SortFunc(selected, func(left, right Selection) int { return strings.Compare(left.Account, right.Account) })
 	for index := range selected {
 		selection := &selected[index]
-		grant, ok := credential.Accounts[selection.Account][op.ID]
+		grant, ok := credential.Accounts[selection.Account][scope]
 		if !ok {
 			return nil, DeniedOperation
 		}
-		if grant.Method != op.Method || ValidateParameters(op, grant.FixedFilters) != nil {
+		fixed := grant[op.ID]
+		if ValidateParameters(op, fixed) != nil {
 			return nil, InvalidGrant
 		}
-		selection.Parameters = make(map[string][]string, len(request.Parameters)+len(grant.FixedFilters))
+		selection.Parameters = make(map[string][]string, len(request.Parameters)+len(fixed))
 		for name, values := range request.Parameters {
 			selection.Parameters[name] = slices.Clone(values)
 		}
-		selection.FixedFilters = make(map[string][]string, len(grant.FixedFilters))
-		for name, values := range grant.FixedFilters {
+		selection.FixedFilters = make(map[string][]string, len(fixed))
+		for name, values := range fixed {
 			if _, exists := request.Parameters[name]; exists {
 				return nil, FixedOverride
 			}
