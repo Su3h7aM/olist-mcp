@@ -14,24 +14,31 @@ import (
 templ syncView(base, csrf, title string, list []admin.AccountSync, now time.Time, detail templ.Component) {
 	@layout(page{base: base, title: title, csrf: csrf, section: sectionSync, interactive: true, detail: detail}) {
 		<section aria-labelledby="sync-title" class="rounded-xl border bg-card shadow-sm">
-			if len(list) == 0 {
-				@listHeader("sync-title", "Sync", "")
-				<div class={ components.Section, components.Separated, components.ActionRow }>
-					<p class="text-sm text-muted-foreground">No accounts yet. Add one to start the sync.</p>
-					@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(base + "/add"), Class: components.Action}) { Add account }
-				</div>
-			} else {
-				{{ shared := sharedNames(list, syncAccountName) }}
-				@listHeader("sync-title", "Sync", attentionSummary(list))
-				@listFilter("Filter accounts", "No account matches.")
-				<ul class={ components.Separated, "divide-y" }>
-					for _, account := range list {
-						@syncRow(base, account, shared)
-					}
-				</ul>
+			@listHeader("sync-title", "Sync", syncSummary(list)) {
+				@addAccountLink(base + "/add", syncAddQuery)
 			}
+			@syncList(base, list)
 		</section>
 	}
+}
+
+templ syncListUpdate(base string, list []admin.AccountSync) {
+	@listDescription("sync-title", syncSummary(list))
+	@syncList(base, list)
+}
+
+templ syncList(base string, list []admin.AccountSync) {
+	<div id="sync-list">
+		if len(list) > 0 {
+			{{ shared := sharedNames(list, syncAccountName) }}
+			@listFilter("Filter accounts", "No account matches.")
+			<ul class={ components.Separated, "divide-y" }>
+				for _, account := range list {
+					@syncRow(base, account, shared)
+				}
+			</ul>
+		}
+	</div>
 }
 
 // syncRow is one account: its name, status, one fact and the age of its data.

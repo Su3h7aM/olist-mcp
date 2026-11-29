@@ -60,6 +60,13 @@ func (d dashboard) loadSync(w http.ResponseWriter, r *http.Request) ([]admin.Acc
 
 func syncAccountName(account admin.AccountSync) string { return account.Account.Name }
 
+func syncSummary(list []admin.AccountSync) string {
+	if len(list) == 0 {
+		return "No accounts yet. Add one to start the sync."
+	}
+	return attentionSummary(list)
+}
+
 // attentionSummary counts the accounts that give the operator a reason to act,
 // and those that still load.
 func attentionSummary(list []admin.AccountSync) string {

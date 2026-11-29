@@ -52,7 +52,23 @@ func (d dashboard) showAddCredential(w http.ResponseWriter, r *http.Request, cur
 		serverError(w)
 		return
 	}
-	render(w, r, status, addCredentialPage(d.base, current.csrf, addCredentialForm(d.base, current.csrf, form, first)))
+	target := d.addCredentialTarget(r, first)
+	body := addCredentialForm(current.csrf, form, target)
+	if opensDetail(r) {
+		view := rowDetail{title: "Add credential", url: d.base + "/credentials/add", back: target.back, wide: true, body: body}
+		openDetailDialog(w, r, view)
+		return
+	}
+	render(w, r, status, addCredentialPage(d.base, current.csrf, body))
+}
+
+func (d dashboard) addCredentialTarget(r *http.Request, first bool) addFormTarget {
+	path := d.base + "/credentials"
+	target := addFormTarget{action: path, back: path, dialog: opensDetail(r) || inDialog(r)}
+	if first && !target.dialog {
+		target.back = ""
+	}
+	return target
 }
 
 // noCredential tells whether there is no list that Cancel could go back to.
@@ -68,11 +84,25 @@ func (d dashboard) createCredential(w http.ResponseWriter, r *http.Request, curr
 	if err != nil {
 		d.finishForm(w, r, err, d.credentialEnd("", ""), credentialSpec, func(form formState) (templ.Component, func()) {
 			first, err := d.noCredential(r)
-			return addCredentialForm(d.base, current.csrf, form, err == nil && first), func() { d.showAddCredential(w, r, current, http.StatusBadRequest, form) }
+			return addCredentialForm(current.csrf, form, d.addCredentialTarget(r, err == nil && first)), func() { d.showAddCredential(w, r, current, http.StatusBadRequest, form) }
 		})
 		return
 	}
-	panel := createdCredential(d.credentialPath(created.Credential.ID), created)
+	path := d.credentialPath(created.Credential.ID)
+	if inDialog(r) {
+		view := rowDetail{
+			title: created.Credential.Name + " created", url: path,
+			body: createdCredential(path, created, true),
+		}
+		stream := datastar.NewSSE(w, r)
+		if replaceDetail(stream, view) == nil {
+			if list, err := d.credentials.List(r.Context()); err == nil {
+				_ = stream.PatchElementTempl(credentialRows(d.base, list, time.Now()))
+			}
+		}
+		return
+	}
+	panel := createdCredential(path, created, false)
 	showAgain(w, r, panel, func() {
 		render(w, r, http.StatusOK, addCredentialPage(d.base, current.csrf, panel))
 	})

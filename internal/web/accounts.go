@@ -13,6 +13,7 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/server"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 	"github.com/a-h/templ"
+	"github.com/starfederation/datastar-go/datastar"
 )
 
 const pagePolicy = "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
@@ -52,6 +53,18 @@ func (d dashboard) showAccount(w http.ResponseWriter, r *http.Request, current s
 		d.notFound(w, r)
 		return
 	}
+	note := notice{}
+	if status == http.StatusOK {
+		note = d.takeNotice(w, r, accountNames(list))
+	}
+	now := time.Now()
+	view := d.accountView(current, account, forms, now, note)
+	d.showDetail(w, r, view, func(dialog templ.Component) {
+		render(w, r, status, accountsView(d.base, current.csrf, account.Name, list, now, notice{}, dialog))
+	})
+}
+
+func (d dashboard) accountView(current session, account storage.AccountSummary, forms accountForms, now time.Time, note notice) rowDetail {
 	forms.rename.id, forms.credentials.id, forms.budget.id = formRename, formCredentials, formBudget
 	if forms.rename.values == nil {
 		forms.rename.values = map[string]string{"name": account.Name}
@@ -64,18 +77,10 @@ func (d dashboard) showAccount(w http.ResponseWriter, r *http.Request, current s
 			admin.BudgetReadField: strconv.Itoa(account.BudgetShare.ReadPercent), admin.BudgetWriteField: strconv.Itoa(account.BudgetShare.WritePercent),
 		}
 	}
-	note := notice{}
-	if status == http.StatusOK {
-		note = d.takeNotice(w, r, accountNames(list))
-	}
-	now := time.Now()
-	view := rowDetail{
+	return rowDetail{
 		title: account.Name, url: d.accountPath(account.Slug), back: d.base + "/",
 		body: accountDetail(d.base, current.csrf, account, forms, now, note),
 	}
-	d.showDetail(w, r, view, func(dialog templ.Component) {
-		render(w, r, status, accountsView(d.base, current.csrf, account.Name, list, now, notice{}, dialog))
-	})
 }
 
 func (d dashboard) accountPath(slug string) string { return d.base + "/accounts/" + slug }
@@ -100,7 +105,28 @@ func (d dashboard) showAddPage(w http.ResponseWriter, r *http.Request, current s
 		serverError(w)
 		return
 	}
-	render(w, r, status, addAccountPage(d.base, current.csrf, len(list) == 0, form))
+	first := len(list) == 0
+	target := d.addAccountTarget(r, first)
+	body := addAccountForm(current.csrf, form, target)
+	if opensDetail(r) {
+		view := rowDetail{title: "Add account", url: d.base + "/add", back: target.back, wide: true, body: body}
+		openDetailDialog(w, r, view)
+		return
+	}
+	render(w, r, status, addAccountPage(d.base, current.csrf, first, body))
+}
+
+const syncAddQuery = "?from=sync"
+
+func (d dashboard) addAccountTarget(r *http.Request, first bool) addFormTarget {
+	target := addFormTarget{action: d.base + "/accounts", back: d.base + "/", dialog: opensDetail(r) || inDialog(r)}
+	if r.URL.Query().Get("from") == "sync" {
+		target.action += syncAddQuery
+		target.back = d.base + "/sync"
+	} else if first && !target.dialog {
+		target.back = ""
+	}
+	return target
 }
 
 // datastarPolicy lets a page run Datastar, which evaluates expressions, and
@@ -118,11 +144,42 @@ func (d dashboard) addAccount(w http.ResponseWriter, r *http.Request, current se
 	secret := []byte(r.PostForm.Get("client_secret"))
 	defer clear(secret)
 	err := d.accounts.Add(r.Context(), current.operator(r), slug, r.PostForm.Get("name"), r.PostForm.Get("client_id"), secret)
+	if err == nil && inDialog(r) {
+		d.finishAddAccount(w, r, current, slug)
+		return
+	}
 	d.finishForm(w, r, err, d.accountEnd(noticeAdded, slug), addSpec, func(form formState) (templ.Component, func()) {
 		list, err := d.accounts.List(r.Context())
 		first := err == nil && len(list) == 0
-		return addAccountForm(d.base, current.csrf, form, first), func() { d.showAddPage(w, r, current, http.StatusBadRequest, form) }
+		return addAccountForm(current.csrf, form, d.addAccountTarget(r, first)), func() { d.showAddPage(w, r, current, http.StatusBadRequest, form) }
 	})
+}
+
+func (d dashboard) finishAddAccount(w http.ResponseWriter, r *http.Request, current session, slug string) {
+	list, err := d.accounts.List(r.Context())
+	if err != nil {
+		serverError(w)
+		return
+	}
+	account, ok := findAccount(list, slug)
+	if !ok {
+		d.notFound(w, r)
+		return
+	}
+	now := time.Now()
+	var rows templ.Component = accountRows(d.base, list, now)
+	if r.URL.Query().Get("from") == "sync" {
+		sync, _, ok := d.loadSync(w, r)
+		if !ok {
+			return
+		}
+		rows = syncListUpdate(d.base, sync)
+	}
+	view := d.accountView(current, account, accountForms{}, now, noticeFor(noticeAdded, account.Name))
+	stream := datastar.NewSSE(w, r)
+	if replaceDetail(stream, view) == nil {
+		_ = stream.PatchElementTempl(rows)
+	}
 }
 
 func (d dashboard) renameAccount(w http.ResponseWriter, r *http.Request, current session) {

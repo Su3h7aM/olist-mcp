@@ -13,12 +13,16 @@ templ listHeader(titleID, title, text string) {
 			<div class="min-w-0">
 				<h1 id={ titleID } tabindex="-1" class="text-xl font-semibold tracking-tight outline-none">{ title }</h1>
 				if text != "" {
-					<p class="mt-2 text-sm text-muted-foreground">{ text }</p>
+					@listDescription(titleID, text)
 				}
 			</div>
 			{ children... }
 		</div>
 	</div>
+}
+
+templ listDescription(titleID, text string) {
+	<p id={ titleID + "-description" } class="mt-2 text-sm text-muted-foreground">{ text }</p>
 }
 
 // rowLink is a whole list row that opens its detail over the list. Without

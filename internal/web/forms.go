@@ -192,6 +192,26 @@ func post(path, options string) string {
 	return "@post(" + jsString(path) + ", {" + options + ", retry: 'never'})"
 }
 
+// addFormTarget keeps the action and cancel link of an add form together.
+type addFormTarget struct {
+	action, back string
+	dialog       bool
+}
+
+func (target addFormTarget) submit() string {
+	if target.dialog {
+		return dialogPost(target.action)
+	}
+	return postForm(target.action)
+}
+
+func (target addFormTarget) cancel() templ.Attributes {
+	if target.dialog {
+		return templ.Attributes{"data-leaves": true, "data-on:click__prevent": components.DialogClose}
+	}
+	return nil
+}
+
 func problemID(problem, id string) string {
 	if problem == "" {
 		return ""

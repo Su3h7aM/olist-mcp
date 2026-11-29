@@ -65,19 +65,30 @@ func (d dashboard) showDetail(w http.ResponseWriter, r *http.Request, view rowDe
 		_ = replaceDetail(datastar.NewSSE(w, r), view)
 		return
 	}
-	if datastarRequest(r) && r.Method == http.MethodGet && navigation(r) == "" {
-		stream := datastar.NewSSE(w, r)
-		if stream.PatchElementTempl(pageTitle(page{title: view.title})) == nil {
-			_ = stream.PatchElementTempl(detailOutlet(detailDialog(view, false)))
-		}
+	if opensDetail(r) {
+		openDetailDialog(w, r, view)
 		return
 	}
 	full(detailDialog(view, true))
 }
 
+func openDetailDialog(w http.ResponseWriter, r *http.Request, view rowDetail) {
+	stream := datastar.NewSSE(w, r)
+	if stream.PatchElementTempl(pageTitle(page{title: view.title})) == nil {
+		_ = stream.PatchElementTempl(detailOutlet(detailDialog(view, false)))
+	}
+}
+
+func opensDetail(r *http.Request) bool {
+	return datastarRequest(r) && r.Method == http.MethodGet && navigation(r) == ""
+}
+
 // replaceDetail puts another view in the open detail dialog.
 func replaceDetail(stream *datastar.ServerSentEventGenerator, view rowDetail) error {
-	return stream.PatchElementTempl(detailSwap(view), datastar.WithMode(datastar.ElementPatchModeReplace))
+	if err := stream.PatchElementTempl(detailSwap(view), datastar.WithMode(datastar.ElementPatchModeReplace)); err != nil {
+		return err
+	}
+	return stream.PatchElementTempl(pageTitle(page{title: view.title}))
 }
 
 // appendRows answers a Datastar request for the next page of a list: the rows

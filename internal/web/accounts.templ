@@ -30,19 +30,27 @@ templ accountsView(base, csrf, title string, list []storage.AccountSummary, now 
 		@toasts(note)
 		<section aria-labelledby="accounts-title" class="rounded-xl border bg-card shadow-sm">
 			@listHeader("accounts-title", "Accounts", "") {
-				@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(base + "/add"), Class: components.Action}) {
-					@plusIcon()
-					Add account
-				}
+				@addAccountLink(base + "/add", "")
 			}
 			@listFilter("Filter accounts", "No account matches.")
-			<ul class={ components.Separated, "divide-y" }>
-				for _, account := range sortedAccounts(list) {
-					@accountRow(base, account, now)
-				}
-			</ul>
+			@accountRows(base, list, now)
 		</section>
 	}
+}
+
+templ addAccountLink(path, query string) {
+	@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(path), Class: components.Action, Attributes: openDetail(path + query)}) {
+		@plusIcon()
+		Add account
+	}
+}
+
+templ accountRows(base string, list []storage.AccountSummary, now time.Time) {
+	<ul id="account-rows" class={ components.Separated, "divide-y" }>
+		for _, account := range sortedAccounts(list) {
+			@accountRow(base, account, now)
+		}
+	</ul>
 }
 
 templ accountRow(base string, account storage.AccountSummary, now time.Time) {
@@ -236,36 +244,39 @@ templ renameForm(path, csrf, name string, form formState) {
 
 // addAccountPage is the form of a new account. With no account yet it is the
 // first thing that the operator sees, and there is nothing to cancel to.
-templ addAccountPage(base, csrf string, first bool, form formState) {
+templ addAccountPage(base, csrf string, first bool, content templ.Component) {
 	@layout(page{base: base, title: "Add account", csrf: csrf, section: sectionAccounts, interactive: true}) {
 		<section aria-labelledby="add-account-title" class={ components.FormPage, "rounded-xl border bg-card shadow-sm" }>
 			<div class={ components.Section }>
 				if first {
 					<h1 id="add-account-title" tabindex="-1" class="text-xl font-semibold tracking-tight outline-none">Connect your first Olist company</h1>
-					<p class="mt-2 text-sm text-muted-foreground">Enter the client ID and secret of the app you created in the Olist developer area. You authorize the account in Olist next.</p>
+					<p class="mt-2 text-sm text-muted-foreground">Enter the client ID and secret of the app you created in the Olist developer area.</p>
 				} else {
 					<h1 id="add-account-title" tabindex="-1" class="text-xl font-semibold tracking-tight outline-none">Add account</h1>
-					<p class="mt-2 text-sm text-muted-foreground">You authorize the account in Olist next.</p>
-				}
+					}
 			</div>
-			@addAccountForm(base, csrf, form, first)
+			@content
 		</section>
 	}
 }
 
-templ addAccountForm(base, csrf string, form formState, first bool) {
+templ addAccountForm(csrf string, form formState, target addFormTarget) {
 	<form
 		id={ form.id + "-form" }
 		method="post"
-		action={ templ.SafeURL(base + "/accounts") }
+		action={ templ.SafeURL(target.action) }
 		novalidate
 		data-validate
 		data-warn-unsaved
-		class={ components.Section, components.Separated, "grid gap-5" }
+		if form.rejected() {
+			data-dirty
+		}
+		class={ components.Section, templ.KV(components.Separated, !target.dialog), "grid gap-5" }
 		autocomplete="off"
-		data-on:submit__prevent={ postForm(base + "/accounts") }
+		data-on:submit__prevent={ target.submit() }
 	>
 		@formToken(csrf)
+		<p class="text-sm text-muted-foreground">You authorize the account in Olist next.</p>
 		<div class="grid gap-5 sm:grid-cols-2 sm:gap-6">
 			@formField(form, "name", "Account name", "") {
 				@components.Input(form.input("name", "", components.InputArgs{Placeholder: "e.g. Riverside Store", Required: true, Attributes: templ.Attributes{"data-missing": admin.MissingName}}))
@@ -281,9 +292,9 @@ templ addAccountForm(base, csrf string, form formState, first bool) {
 			}
 		</div>
 		@credentialFields(form, clientSecretHint, true)
-		<div class="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
-			if !first {
-				@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(base + "/"), Variant: "outline", Class: components.Action}) { Cancel }
+		<div class="flex flex-col gap-3 sm:flex-row sm:justify-end">
+			if target.back != "" {
+				@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(target.back), Variant: "outline", Class: components.Action, Attributes: target.cancel()}) { Cancel }
 			}
 			@components.Button(components.ButtonArgs{Type: "submit", Class: components.Action, Attributes: templ.Attributes{"data-indicator:adding": true, "data-attr:disabled": "$adding"}}) { Add account }
 		</div>
