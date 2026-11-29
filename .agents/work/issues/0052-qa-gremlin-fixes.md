@@ -1,0 +1,34 @@
+# 0052: Fixes from the gremlin QA
+
+- status: open
+- agent: agent-1
+- branch: issue/0052-qa-fixes
+- depends-on: 0047, 0051
+- touches: internal/writes, internal/proxy (headers, 405, conta tagging), internal/server, internal/mcp/transport.go, internal/web (assets handler, form parsing), tests/integration
+- docs: docs/olist-api.md or README (MCP request size limit, if documented)
+
+## Goal
+A gremlin QA run (2026-11-29, fake Olist, fictional data) found no crash, auth bypass, cross-account read or leak. It found the problems below. Report with exact reproductions: `/home/su3h7am/Projects/olist-mcp/.agents/scratch/qa-gremlin/REPORT.md` (sections M1 to L7, I1). H1 (internal words in MCP answers) was fixed by 0047.
+
+## Acceptance criteria
+- [ ] M1: a write whose `Idempotency-Key` is already claimed or finished answers `409 idempotency_conflict` (or the stored result) without waiting for the Olist budget. Only the request that wins the key waits for the budget. Exactly one write still reaches Olist. Test with concurrent duplicates.
+- [ ] M2: every authenticated HTTP API and MCP response, errors included, carries `Cache-Control: no-store`.
+- [ ] M3: the MCP does not advertise a capability that the stateless transport cannot serve (`tools.listChanged`), in `initialize` and `server/discover`.
+- [ ] L1: a dashboard form posted as `multipart/form-data` gets a clear answer (parsed correctly, or `415` with a message), not "Invalid form token".
+- [ ] L2: a `405` from the mirror lists the methods the route really serves in `Allow`, from the catalog.
+- [ ] L3: `/assets/` and other asset directories give `404`; only named files are served.
+- [ ] L5: MCP write tools accept bodies that the mirror accepts (up to the same 2 MiB write limit); read tools keep a small limit. The limits are documented in the tool descriptions or the docs.
+- [ ] L6: coordinator decision: a detail response of the HTTP API carries `conta` like a list item (one rule: every item the mirror returns carries `conta`).
+- [ ] L7: an MCP POST with bytes after the JSON-RPC message gives `400`.
+- [ ] I1: `/v1` and other paths outside the mirror give the same JSON error shape as `/v1/...`.
+- [ ] Gate and integration green.
+
+## Notes
+- L4 (non-loopback listen address) stays as it is: Compose binds the listeners inside the container, and the host publishes them on loopback only (D0042, `docs/runbooks/gateway-compose.md`).
+- Clients never see Gateway internals (D0058): new error messages describe the request, not the Gateway.
+
+## Log
+
+## Follow-ups
+
+## Result
