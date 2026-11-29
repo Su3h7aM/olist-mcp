@@ -1,5 +1,7 @@
 package components
 
+import "github.com/Su3h7aM/olist-mcp/internal/web/components/solar"
+
 // Checkbox follows DatastarUI components/checkbox. It is a native checkbox
 // drawn with the same classes: the source is a button with inline styles,
 // which the CSP blocks, and a native one needs no script. Its border uses the
@@ -15,9 +17,9 @@ templ Checkbox(name, value string, checked, disabled bool) {
 			value={ value }
 			checked?={ checked }
 			disabled?={ disabled }
-			class="peer size-5 appearance-none rounded-sm border border-muted-foreground bg-background shadow-xs outline-none transition-shadow checked:border-primary checked:bg-primary focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:border-border disabled:bg-muted dark:bg-input/10"
+			class="peer size-5 appearance-none rounded-sm border border-muted-foreground bg-background shadow-xs outline-none motion-safe:transition-shadow checked:border-primary checked:bg-primary focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:border-border disabled:bg-muted dark:bg-input/10"
 		/>
-		<svg aria-hidden="true" class="pointer-events-none absolute hidden size-3.5 text-primary-foreground peer-checked:block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"></path></svg>
+		@solar.Check("pointer-events-none absolute hidden size-3.5 text-primary-foreground peer-checked:block")
 	</span>
 }
 
@@ -29,14 +31,10 @@ templ CheckMark(state string) {
 		aria-hidden="true"
 		class={ "grid size-5 shrink-0 place-items-center rounded-sm border", templ.KV("border-primary bg-primary text-primary-foreground", state != "false"), templ.KV("border-muted-foreground bg-background shadow-xs dark:bg-input/10", state == "false") }
 	>
-		if state != "false" {
-			<svg class="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-				if state == "true" {
-					<path d="M20 6 9 17l-5-5"></path>
-				} else {
-					<path d="M5 12h14"></path>
-				}
-			</svg>
+		if state == "true" {
+			@solar.Check("size-3.5")
+		} else if state == "mixed" {
+			@solar.Minus("size-3.5")
 		}
 	</span>
 }

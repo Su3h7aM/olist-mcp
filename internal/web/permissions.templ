@@ -6,6 +6,7 @@ import (
 
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/web/components"
+	"github.com/Su3h7aM/olist-mcp/internal/web/components/solar"
 )
 
 templ permissionsView(base, csrf string, form permissionForm) {
@@ -412,7 +413,7 @@ templ groupProblem(id string, problem admin.FormError, field string) {
 }
 
 templ chevron() {
-	<svg aria-hidden="true" class="size-4 shrink-0 text-muted-foreground transition-transform [details[open]>summary>&]:rotate-90" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"></path></svg>
+	@solar.ArrowRight("size-4 shrink-0 text-muted-foreground [details[open]>summary>&]:rotate-90")
 }
 
 // operationRow is one operation that can be granted. Its route shows on hover.

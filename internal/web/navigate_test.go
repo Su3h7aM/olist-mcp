@@ -57,6 +57,20 @@ func TestNavigationPatchesOnlyThePage(t *testing.T) {
 	}
 }
 
+func TestMainNavigationRendersBothLayouts(t *testing.T) {
+	fixture := newCredentialsFixture(t)
+	for name, body := range map[string]string{
+		"document": fixture.get("/credentials", http.StatusOK),
+		"patch":    navigate(fixture.handler, "/operator/credentials", navPage, fixture.session).Body.String(),
+	} {
+		mustContain(t, name, body, `class="main-tabs `, `<details class="main-menu">`, `<span>Credentials</span>`)
+		const active = `href="/operator/credentials" aria-current="page"`
+		if count := strings.Count(body, active); count != 2 {
+			t.Errorf("%s has %d current navigation links, want 2", name, count)
+		}
+	}
+}
+
 func TestNavigationToADetailBringsItsList(t *testing.T) {
 	f := newCredentialsFixture(t)
 	body := navigate(f.handler, "/operator/credentials/partner", navPage, f.session).Body.String()

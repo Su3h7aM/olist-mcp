@@ -20,9 +20,8 @@ const (
 	// the column.
 	WideFormPage = "mx-auto w-full max-w-5xl"
 	// WideDialog is the dialog of a detail that holds a long form: as wide as
-	// WideFormPage, and as high as its content, up to the window; then its
-	// content scrolls. On a phone it takes the whole width.
-	WideDialog = "sm:max-w-5xl max-sm:[&:modal]:w-full max-sm:[&:modal]:max-w-full [&:modal]:max-h-full sm:[&:modal]:max-h-[calc(100dvh-3rem)]"
+	// WideFormPage. Modal keeps it inside the window at every width.
+	WideDialog = "max-w-5xl"
 	// Section is the padding of each card section; sections after the first
 	// add Separated.
 	Section   = "px-4 py-5 sm:px-6"
@@ -44,7 +43,8 @@ const (
 	FilterAction = "w-full lg:w-40"
 	// IconControl is the size of a control that holds only an icon: square,
 	// and as high as every other control (controlHeight).
-	IconControl = "size-10"
+	IconControl       = "size-10"
+	NavigationControl = controlHeight
 )
 
 // Every control is 40 px high at every width, so that controls in a row line up.

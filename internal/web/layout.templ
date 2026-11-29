@@ -1,6 +1,9 @@
 package web
 
-import "github.com/Su3h7aM/olist-mcp/internal/web/components"
+import (
+	"github.com/Su3h7aM/olist-mcp/internal/web/components"
+	"github.com/Su3h7aM/olist-mcp/internal/web/components/solar"
+)
 
 // page holds what every page layout needs. csrf is set only for a signed-in
 // operator, and then the header shows Sign out and the dashboard navigates in
@@ -84,7 +87,7 @@ templ document(p page) {
 			<header class={ "border-b bg-card", components.Gutter }>
 				<div class={ components.Column, "flex h-16 items-center justify-between gap-3" }>
 					<a class="flex items-center gap-2 rounded-sm text-sm font-semibold tracking-tight outline-none focus-visible:ring-2 focus-visible:ring-ring" href={ templ.SafeURL(p.base + "/") }>
-						<img src={ assetURL(p.base, "favicon.svg") } alt="" class="size-6"/>
+						@solar.Server("size-6 shrink-0")
 						Olist Gateway
 					</a>
 					<div class="flex items-center gap-1 sm:gap-2">
@@ -114,6 +117,11 @@ templ document(p page) {
 					{ children... }
 				}
 			</main>
+			<footer class={ components.Gutter, "pb-4 text-xs text-muted-foreground" }>
+				<p class={ components.Column }>
+					Solar Icons by <a class="underline" href="https://www.figma.com/community/file/1166831539721848736">480 Design</a> (<a class="underline" href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>)
+				</p>
+			</footer>
 			if inPlace {
 				@problemDialog()
 			}
@@ -155,21 +163,38 @@ templ problemDialog() {
 	}
 }
 
-// mainNav is a row under the brand at every width, aligned with the page
-// column. The bottom corners of a tab are square, so that the line under the
-// current one is straight.
 templ mainNav(p page) {
-	<nav id="main-nav" aria-label="Main" class={ components.Column, "flex flex-wrap justify-center gap-x-3" }>
-		for _, entry := range sections {
-			<a
-				href={ templ.SafeURL(p.base + entry.path) }
-				if entry == p.section {
-					aria-current="page"
+	<nav id="main-nav" aria-label="Main" class={ components.Column }>
+		<div class="main-tabs justify-center gap-x-3">
+			@mainNavLinks(p, "-mb-px rounded-t-sm border-b-2 border-transparent aria-[current=page]:border-primary")
+		</div>
+		<details class="main-menu">
+			<summary class={ components.NavigationControl, "flex cursor-pointer list-none items-center justify-between gap-2 rounded-md px-3 text-sm font-medium outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset [&::-webkit-details-marker]:hidden" }>
+				<span class="sr-only">Main navigation: </span>
+				if p.section.label != "" {
+					<span>{ p.section.label }</span>
+				} else {
+					<span>Pages</span>
 				}
-				class="-mb-px inline-flex h-11 items-center rounded-t-sm border-b-2 border-transparent text-sm font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-[current=page]:border-primary aria-[current=page]:text-foreground"
-			>{ entry.label }</a>
-		}
+				@solar.ArrowDown("size-4 shrink-0 [details[open]>summary>&]:rotate-180")
+			</summary>
+			<div class="grid gap-1 pb-1">
+				@mainNavLinks(p, "rounded-md px-3 hover:bg-accent aria-[current=page]:bg-accent")
+			</div>
+		</details>
 	</nav>
+}
+
+templ mainNavLinks(p page, class string) {
+	for _, entry := range sections {
+		<a
+			href={ templ.SafeURL(p.base + entry.path) }
+			if entry == p.section {
+				aria-current="page"
+			}
+			class={ components.NavigationControl, "inline-flex items-center whitespace-nowrap text-sm font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-[current=page]:text-foreground", class }
+		>{ entry.label }</a>
+	}
 }
 
 templ formToken(csrf string) {

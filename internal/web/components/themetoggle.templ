@@ -1,6 +1,10 @@
 package components
 
-import "strconv"
+import (
+	"strconv"
+
+	"github.com/Su3h7aM/olist-mcp/internal/web/components/solar"
+)
 
 // ThemeToggle extends DatastarUI components/themetoggle to three choices:
 // Light, Dark and System. The server renders the pressed choice. On a page
@@ -26,56 +30,35 @@ templ ThemeToggle(current Theme, formID string) {
 // themeIcons are the three icons of the phone theme button; CSS shows the
 // one of the current choice.
 templ themeIcons() {
-	<svg aria-hidden="true" data-theme-icon="light" class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-		@lightIcon()
-	</svg>
-	<svg aria-hidden="true" data-theme-icon="dark" class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-		@darkIcon()
-	</svg>
-	<svg aria-hidden="true" data-theme-icon="system" class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-		@systemIcon()
-	</svg>
-}
-
-templ lightIcon() {
-	<circle cx="12" cy="12" r="4"></circle>
-	<path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"></path>
-}
-
-templ darkIcon() {
-	<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
-}
-
-templ systemIcon() {
-	<rect x="2" y="3" width="20" height="14" rx="2"></rect>
-	<path d="M8 21h8m-4-4v4"></path>
+	@solar.Sun("size-5", templ.Attributes{"data-theme-icon": string(ThemeLight)})
+	@solar.Moon("size-5", templ.Attributes{"data-theme-icon": string(ThemeDark)})
+	@solar.Monitor("size-5", templ.Attributes{"data-theme-icon": string(ThemeSystem)})
 }
 
 templ themeChoices(current Theme, class, formID string) {
+	{{ iconClass := "size-4 shrink-0" }}
 	@themeChoice(current, ThemeLight, "Light", class, formID) {
-		@lightIcon()
+		@solar.Sun(iconClass, nil)
 	}
 	@themeChoice(current, ThemeDark, "Dark", class, formID) {
-		@darkIcon()
+		@solar.Moon(iconClass, nil)
 	}
 	@themeChoice(current, ThemeSystem, "System", class, formID) {
-		@systemIcon()
+		@solar.Monitor(iconClass, nil)
 	}
 }
 
 // themeChoice shows the label next to the icon only in the phone menu; the
 // segmented control names it with aria-label and title.
 templ themeChoice(current, value Theme, label, class, formID string) {
-	<button data-theme-choice={ string(value) } aria-pressed={ strconv.FormatBool(value == current) } aria-label={ label + " theme" } title={ label + " theme" } class={ cn(class, "text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-accent aria-pressed:text-foreground") }
+	<button data-theme-choice={ string(value) } aria-pressed={ strconv.FormatBool(value == current) } aria-label={ label + " theme" } title={ label + " theme" } class={ cn(class, "text-muted-foreground motion-safe:transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-accent aria-pressed:text-foreground") }
 		if formID != "" {
 			type="submit" form={ formID } name="theme" value={ string(value) }
 		} else {
 			type="button" data-on:click={ changeTheme }
 		}
 	>
-		<svg aria-hidden="true" class="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-			{ children... }
-		</svg>
+		{ children... }
 		<span class="sm:hidden" aria-hidden="true">{ label }</span>
 	</button>
 }

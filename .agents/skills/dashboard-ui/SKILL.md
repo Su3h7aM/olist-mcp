@@ -46,6 +46,7 @@ The dashboard should stay usable on old browsers (for example an old iPad), with
 - Breakpoints change arrangement only (stack vs. row, columns). Sizes stay fixed across breakpoints: control height, header height, page padding. A value like `py-6 sm:py-8` or `h-11 sm:h-10` makes things jump when the window crosses 640 px; do not write it. The maximum widths above are the exception by page type, never by breakpoint.
 - Use horizontal space. Two short blocks that fit on one line sit side by side, also at 390 px (for example two token dates, a field and its button). Stack only when the content does not fit.
 - The row of main tabs is centred in the column (developer, 2026-11-28).
+- Main tabs stay on one row. Use the width inside the navigation container to switch to a native disclosure when the tabs do not fit. Its summary names the current page and its links work with the keyboard, without scripts, and with in-place navigation.
 - A line that marks the current entry (the main tabs) is straight from end to end: the element that draws it with a border has square corners on that side (`rounded-t-sm`, never `rounded-sm`). A corner radius bends the ends of a border. Check it in both themes at a large zoom.
 - One card per screen section, divided by `Separated` rules. No nested cards, no grid of identical cards as the page structure.
 - No horizontal scroll at 390 px. Long names wrap; nothing truncates text the operator needs.
@@ -53,6 +54,8 @@ The dashboard should stay usable on old browsers (for example an old iPad), with
 ## Controls
 
 - Height 40 px for every input, button, select trigger and theme control, at every width (`components.controlHeight`, `components.IconControl`). Controls in one row have the same height. The developer found 44 px too big (0044); do not make controls larger again, and do not add padding to a button beyond its size.
+- Apply transitions only to visual feedback such as colors, opacity and shadows, and respect `prefers-reduced-motion`. Width, position and other layout properties change immediately on resize.
+- Use Solar Linear icons from `components/solar` (D0061). Copy only used SVGs from the pinned source. Keep the attribution in the package and in the dashboard credits. Hide decorative icons from assistive technology and name icon-only controls.
 - Radius has one logic, not one value. `styles/theme.css` derives four steps from `--radius`, and a part takes the step of its role: `rounded-sm` for a small part (badge, checkbox, code chip, a choice inside a group, the focus ring of a text link, the top corners of a tab), `rounded-md` for a control, `rounded-lg` for a block inside a surface (note, notice, code block), `rounded-xl` for a surface (card, dialog), `rounded-full` for a round thing (dot, progress bar). A part inside another takes a smaller step than its parent. Never write a radius as a value (`rounded-[5px]`); `radius_test.go` fails on it.
 - One primary action per screen section, always in the same place (title row, right side; full-width row under the title on a phone). Never show the same action twice in one state.
 - Disabled looks quieter than enabled, in both themes. A button that would do nothing (Rename with an unchanged name) stays disabled.
@@ -115,6 +118,8 @@ Every list opens the detail of a row in a dialog over the list (`showDetail`, `r
 ## Dialogs
 
 Use `components.Dialog` only to protect a decision (destructive action) or a short focused edit, and `showDetail` for a row. Both are the native `<dialog>` shown with `showModal`, which makes the page inert, keeps focus inside, closes on Escape and returns focus to the trigger. Do not write a script for what the element does. A destructive dialog puts `autofocus` on Cancel; Cancel runs `components.DialogClose`. `styles/theme.css` locks the page scroll.
+
+- Keep at least `1rem` between a modal and each window edge, from 320 px wide and in short windows. The dialog scrolls inside this margin.
 
 ## Themes
 

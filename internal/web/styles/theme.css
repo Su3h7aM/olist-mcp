@@ -101,6 +101,38 @@
     overflow: hidden;
   }
 
+  .dashboard-dialog {
+    --dialog-margin: 1rem;
+    width: calc(100% - 2 * var(--dialog-margin));
+  }
+
+  .dashboard-dialog:modal {
+    max-height: calc(100vh - 2 * var(--dialog-margin));
+    overflow: auto;
+    overscroll-behavior: contain;
+
+    @supports (height: 100dvh) {
+      max-height: calc(100dvh - 2 * var(--dialog-margin));
+    }
+  }
+
+  #main-nav {
+    container-type: inline-size;
+  }
+
+  .main-tabs {
+    display: none;
+  }
+
+  @container (min-width: 23rem) {
+    .main-tabs {
+      display: flex;
+    }
+    .main-menu {
+      display: none;
+    }
+  }
+
   * {
     border-color: var(--border);
   }

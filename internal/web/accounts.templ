@@ -6,6 +6,7 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 	"github.com/Su3h7aM/olist-mcp/internal/web/components"
+	"github.com/Su3h7aM/olist-mcp/internal/web/components/solar"
 )
 
 templ toasts(note notice) {
@@ -39,7 +40,7 @@ templ accountsView(base, csrf, title string, list []storage.AccountSummary, now 
 
 templ addAccountLink(path, query string) {
 	@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(path), Class: components.Action, Attributes: openDetail(path + query)}) {
-		@plusIcon()
+		@solar.Add()
 		Add account
 	}
 }

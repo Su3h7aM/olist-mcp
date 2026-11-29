@@ -12,6 +12,7 @@ Rules:
 | directory | project | url | commit | purpose |
 | --- | --- | --- | --- | --- |
 | Bundle only | Datastar, tag `v1.0.5` | https://github.com/starfederation/datastar | `fb03989a5fbb5584d15198e1a4bac151a848ef08` | Browser bundle in `internal/web/assets/`. SHA-256 in the asset README. MIT. |
+| Used icons only | Solar Icons, Linear | https://github.com/saoudi-h/solar-icons | `93adbd26f653825f1193c258e1bdce084692e865` | Dashboard inline SVGs and favicon. CC BY 4.0, 480 Design. |
 | `datastarui/` | DatastarUI | https://github.com/CoreyCole/datastarui | `feb9af0c58ade31f8fefc1443b7e7e15ad413242` | Source of the dashboard components. No releases or tags. MIT. |
 | `impeccable/` | Impeccable, tag `skill-v4.11.1` | https://github.com/pbakaus/impeccable | `2fc5e1459efbbf06d92c7306517c286bf12490cf` | Source of the Operate-mode, layout, polish and copy guidance condensed into `.agents/skills/dashboard-ui*`. Apache-2.0. |
 | `olist-api-v3/` | Olist ERP API v3 OpenAPI (`swagger.json`, OpenAPI 3.0.0, API 3.1) | https://erp.tiny.com.br/public-api/v3/swagger/swagger.json | sha256 `5a2bc5456c4f1965e34c7caf1e5eb16a5ffe7f232fc8a7d3c78f6abd9ebefc66` (fetched 2026-11-28, same as `docs/olist-api.md`) | The API contract; source of `internal/catalog`. Not a git project, so the pin is the SHA-256. `operations/` and `schemas/` are a split copy for the XERJ index (`python3 -I ~/.config/xerj/tools/split-openapi.py swagger.json .`). No licence file: contract only, never commit it. |

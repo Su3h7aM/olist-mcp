@@ -105,7 +105,7 @@ func Modal(args ModalArgs) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var6 = []any{cn("static mx-auto mb-6 w-[calc(100%-2rem)] rounded-xl border bg-card text-foreground shadow-lg backdrop:bg-black/50 [&:modal]:fixed [&:modal]:m-auto", args.Class)}
+			var templ_7745c5c3_Var6 = []any{cn("dashboard-dialog static mx-auto mb-6 rounded-xl border bg-card text-foreground shadow-lg backdrop:bg-black/50 [&:modal]:fixed [&:modal]:m-auto", args.Class)}
 			templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var6...)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err

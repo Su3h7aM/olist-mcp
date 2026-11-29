@@ -15,7 +15,7 @@ templ Modal(args ModalArgs) {
 			data-init={ args.init() }
 		}
 		data-on:click="evt.target === el && el.close()"
-		class={ cn("static mx-auto mb-6 w-[calc(100%-2rem)] rounded-xl border bg-card text-foreground shadow-lg backdrop:bg-black/50 [&:modal]:fixed [&:modal]:m-auto", args.Class) }
+		class={ cn("dashboard-dialog static mx-auto mb-6 rounded-xl border bg-card text-foreground shadow-lg backdrop:bg-black/50 [&:modal]:fixed [&:modal]:m-auto", args.Class) }
 		{ args.Attributes... }
 	>
 		{ children... }
