@@ -1,7 +1,7 @@
 # 0060: Resource descriptors and the typed query surface
 
-- status: open
-- agent: -
+- status: in-progress
+- agent: agent-2
 - branch: issue/0060-query-surface
 - depends-on: 0059, 0065
 - touches: internal/query, internal/replica, internal/mcp, internal/policy, internal/vocabulary, internal/storage/migrations (access paths only), tests
@@ -37,6 +37,10 @@ First slice: orders, contacts, products. Cost history (0062), the database renam
 - If a case needs more than this slice, write it under Follow-ups; the coordinator decides.
 
 ## Log
+
+- 2026-11-29: Added query descriptors for orders, contacts, products and owned order items. Field, relation and module names come from `internal/vocabulary`. Known-ID demand takes its integer path parameter from the catalog. The descriptor derives the three foreign-key checks from the relation graph. Unit tests verify the English graph and refuse payload paths. The table lookup is an input so 0069 can supply it. Startup wiring and database checks wait for 0063 and 0069. This change has no migrations or replica edits.
+- 2026-11-29: P0060-1 proposes separate checks for typed ingestion and grant migration before the cutover. The current order detail loader does not fill `numero`, `situacao`, `origem`, `valor` or `data_criacao`. The list loader updates `synced_at` without refreshing the detail. A list timestamp cannot prove detail freshness. Current grants apply to operations, with fixed filters per operation and account. Check the renamed layout against the actual vocabulary. The old 0063 issue text gives `total_value` for an order, but the current review maps the list field to `amount` and the detail field to `order_total_amount`.
+- XERJ sources verified in the workspace at `554f19ad`: `olistmcp-src internal/replica/relation_schema.go:21`, `internal/vocabulary/vocabulary_test.go:44`, `internal/replica/orders.go:30`, `internal/gateway/gateway.go:49`. Contract: `olist-api olist-api-v3/operations/get_pedidos-idPedido.md:1`, `olist-api-v3/operations/get_contatos-idContato.md:1`, `olist-api-v3/operations/get_produtos-idProduto.md:1` (SHA-256 `5a2bc5456c4f1965e34c7caf1e5eb16a5ffe7f232fc8a7d3c78f6abd9ebefc66`). Compiler design reference: `deeporg docs/DESIGN-COMPILER.md:25` (`5cf7a98010c592dd2b926cf5209cac0b447c1c3f`).
 
 ## Follow-ups
 
