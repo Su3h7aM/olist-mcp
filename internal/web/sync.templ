@@ -47,7 +47,7 @@ templ syncRow(base string, account admin.AccountSync, shared map[string]bool) {
 		stop := syncRowStop(account)
 	}}
 	<li id={ "sync-row-" + summary.Slug } { filterRow(summary.Name, summary.Slug)... }>
-		@rowLink(base+"/sync/"+summary.Slug, "grid min-h-14 grid-cols-[minmax(0,1fr)_auto] content-center items-start gap-x-3 gap-y-1.5 lg:grid-cols-[minmax(0,2fr)_10rem_minmax(0,3fr)_minmax(0,2fr)_5rem] lg:gap-x-6") {
+		@rowLink(base+"/sync/"+summary.Slug, "grid min-h-14 grid-cols-[minmax(0,1fr)_auto] content-center items-center gap-x-3 gap-y-1.5 lg:grid-cols-[minmax(0,2fr)_10rem_minmax(0,3fr)_minmax(0,2fr)_5rem] lg:gap-x-6") {
 			<span class="flex min-w-0 flex-wrap items-baseline gap-x-2">
 				<span class="min-w-0 text-sm font-medium break-words">{ summary.Name }</span>
 				if shared[strings.ToLower(summary.Name)] {
@@ -98,7 +98,7 @@ templ syncRow(base string, account admin.AccountSync, shared map[string]bool) {
 
 templ syncCompletionBar(progress syncProgress) {
 	if progress.total > 0 {
-		@components.Progress(progress.complete, progress.total, "Resources complete")
+		@components.Progress(progress.current, progress.total, "Resources up to date")
 	}
 }
 

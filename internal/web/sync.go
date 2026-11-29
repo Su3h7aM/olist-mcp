@@ -64,7 +64,7 @@ func syncSummary(list []admin.AccountSync) string {
 	if len(list) == 0 {
 		return "No accounts yet. Add one to start the sync."
 	}
-	complete, loading, attention := 0, 0, 0
+	current, loading, attention := 0, 0, 0
 	for _, account := range list {
 		if account.NeedsAttention() {
 			attention++
@@ -74,9 +74,9 @@ func syncSummary(list []admin.AccountSync) string {
 		}
 		progress := initialSyncProgress(account)
 		switch {
-		case progress.total > 0 && progress.complete == progress.total:
-			complete++
-		case progress.started:
+		case progress.total > 0 && progress.current == progress.total:
+			current++
+		case progress.loading:
 			loading++
 		}
 	}
@@ -84,30 +84,32 @@ func syncSummary(list []admin.AccountSync) string {
 	if attention == 1 {
 		alert = " needs attention"
 	}
-	return strconv.Itoa(complete) + " complete · " + strconv.Itoa(loading) + " loading · " + strconv.Itoa(attention) + alert
+	return strconv.Itoa(current) + " up to date · " + strconv.Itoa(loading) + " loading · " + strconv.Itoa(attention) + alert
 }
 
+// syncProgress counts the resources that are up to date, the same ones that
+// show the Current badge, so that the count and the badges agree. A resource
+// that is behind is loaded but not up to date.
 type syncProgress struct {
-	complete, total int64
-	started         bool
+	current, total int64
+	loading        bool
 }
 
 func initialSyncProgress(account admin.AccountSync) syncProgress {
 	progress := syncProgress{total: int64(len(account.Resources))}
 	for _, resource := range account.Resources {
 		switch resource.State {
-		case admin.SyncCurrent, admin.SyncBehind:
-			progress.complete++
-			progress.started = true
+		case admin.SyncCurrent:
+			progress.current++
 		case admin.SyncIncomplete:
-			progress.started = true
+			progress.loading = true
 		}
 	}
 	return progress
 }
 
 func (p syncProgress) text() string {
-	return grouped(p.complete) + " of " + grouped(p.total) + " resources complete"
+	return grouped(p.current) + " of " + grouped(p.total) + " resources up to date"
 }
 
 // resourceLabel names a replica resource in words.

@@ -121,7 +121,7 @@ func TestSyncPageStates(t *testing.T) {
 	store.paused = []string{"id-reauth", "id-resuming"}
 
 	body := f.get("/sync", http.StatusOK)
-	mustContain(t, "page", body, `href="/operator/sync" aria-current="page"`, "4 complete · 1 loading · 5 need attention", "Filter accounts")
+	mustContain(t, "page", body, `href="/operator/sync" aria-current="page"`, "3 up to date · 1 loading · 5 need attention", "Filter accounts")
 	// The list holds one status and one fact; the rest is in the dialog.
 	mustNotContain(t, "page", body, "<form method=\"post\" action=\"/operator/accounts", "List incomplete", "A sync attempt failed")
 
@@ -130,11 +130,11 @@ func TestSyncPageStates(t *testing.T) {
 		row, detail []string
 		action      string
 	}{
-		"current":  {row: []string{">Current<", "5 of 5 resources complete", `max="5" value="5"`, "4 min old"}, detail: []string{"5 of 5 resources complete", `max="5" value="5"`, ">4 min ago<", "Data age 4 min"}},
-		"behind":   {row: []string{"Needs attention", "Behind: all resources", "5 of 5 resources complete", "3 h old"}, detail: []string{"5 of 5 resources complete", ">Behind<", ">3 h ago<"}},
-		"failed":   {row: []string{"Needs attention", "5 of 5 resources complete", "Last attempt failed: all resources"}, detail: []string{"5 of 5 resources complete", ">Current<", "A sync attempt failed: Orders, Receivables", "The sync retries by itself."}},
-		"loading":  {row: []string{">Loading<", "0 of 5 resources complete"}, detail: []string{"0 of 5 resources complete", ">Incomplete<", "List incomplete"}},
-		"fresh":    {row: []string{">Not started<", "0 of 5 resources complete"}, detail: []string{"0 of 5 resources complete", ">Not started<"}},
+		"current":  {row: []string{">Current<", "5 of 5 resources up to date", `max="5" value="5"`, "4 min old"}, detail: []string{"5 of 5 resources up to date", `max="5" value="5"`, ">4 min ago<", "Data age 4 min"}},
+		"behind":   {row: []string{"Needs attention", "Behind: all resources", "0 of 5 resources up to date", "3 h old"}, detail: []string{"0 of 5 resources up to date", ">Behind<", ">3 h ago<"}},
+		"failed":   {row: []string{"Needs attention", "5 of 5 resources up to date", "Last attempt failed: all resources"}, detail: []string{"5 of 5 resources up to date", ">Current<", "A sync attempt failed: Orders, Receivables", "The sync retries by itself."}},
+		"loading":  {row: []string{">Loading<", "0 of 5 resources up to date"}, detail: []string{"0 of 5 resources up to date", ">Incomplete<", "List incomplete"}},
+		"fresh":    {row: []string{">Not started<", "0 of 5 resources up to date"}, detail: []string{"0 of 5 resources up to date", ">Not started<"}},
 		"pending":  {row: []string{"Pending authorization", "Sync waits for authorization"}, detail: []string{">Not started<"}, action: "Authorize in Olist"},
 		"reauth":   {row: []string{"Reauthorization required", "Sync jobs paused"}, detail: []string{">Behind<", "Olist no longer accepts the tokens."}, action: "Reauthorize in Olist"},
 		"stopped":  {row: []string{"Disabled", "Sync stopped"}, detail: []string{"The account is disabled.", "A sync attempt failed", "clears after the next complete sync"}, action: "Enable account"},
@@ -147,8 +147,8 @@ func TestSyncPageStates(t *testing.T) {
 		detail := f.detail(slug)
 		mustContain(t, slug, detail, want.detail...)
 		if slug == "pending" || slug == "reauth" || slug == "stopped" || slug == "rejected" {
-			mustNotContain(t, slug, row, "resources complete", "<progress")
-			mustNotContain(t, slug, detail, "resources complete", "<progress")
+			mustNotContain(t, slug, row, "resources up to date", "<progress")
+			mustNotContain(t, slug, detail, "resources up to date", "<progress")
 		}
 		mustContain(t, slug, detail, `href="/operator/accounts/`+slug+`"`)
 		for _, action := range actions {
@@ -220,7 +220,7 @@ func TestSyncPageNeverShowsRecordedText(t *testing.T) {
 	const recorded = `status 500: {"access_token":"fake-upstream-secret","cliente":"Maria Teste"}`
 	store.add(summary("north", "North Store", accounts.StatusActive), synced(time.Minute, recorded))
 	body := f.get("/sync", http.StatusOK)
-	mustContain(t, "failure", body, "Last attempt failed", "1 complete · 0 loading · 1 needs attention")
+	mustContain(t, "failure", body, "Last attempt failed", "1 up to date · 0 loading · 1 needs attention")
 	for _, page := range []string{body, f.detail("north")} {
 		mustNotContain(t, "failure", page, "status 500", "fake-upstream-secret", "Maria Teste", "access_token")
 	}
@@ -236,7 +236,7 @@ func TestSyncPageOrderNamesAndEmpty(t *testing.T) {
 	store.add(summary("b_twin", "East Store", accounts.StatusActive), synced(0, ""))
 	store.add(summary("c_twin", "east store", accounts.StatusActive), synced(0, ""))
 	body := f.get("/sync", http.StatusOK)
-	mustContain(t, "healthy", body, "3 complete · 0 loading · 0 need attention")
+	mustContain(t, "healthy", body, "3 up to date · 0 loading · 0 need attention")
 	if first, last := strings.Index(body, "sync-row-b_twin"), strings.Index(body, "sync-row-a_west"); first > last {
 		t.Error("accounts are not in the order of their names")
 	}
@@ -291,7 +291,7 @@ func TestSyncPageShowsLoadProgress(t *testing.T) {
 
 	row := listRow(t, f.get("/sync", http.StatusOK), "north")
 	const load = "Orders · 35% of list · about 3 h left · 2 more loading"
-	mustContain(t, "row", row, ">Loading<", "0 of 5 resources complete", load, `max="3400"`, `value="1200"`, `aria-label="Orders initial load"`)
+	mustContain(t, "row", row, ">Loading<", "0 of 5 resources up to date", load, `max="3400"`, `value="1200"`, `aria-label="Orders initial load"`)
 	if got := strings.Count(row, "<progress"); got != 1 {
 		t.Errorf("%d bars in the row", got)
 	}
@@ -308,15 +308,15 @@ func TestSyncPageShowsLoadProgress(t *testing.T) {
 	store.cover(account, replica.Payables, synced(12*time.Hour, ""))
 	store.cover(account, replica.Products, synced(time.Minute, replica.CoverageSyncFailed))
 	body := f.get("/sync", http.StatusOK)
-	mustContain(t, "mixed summary", body, "0 complete · 1 loading · 1 needs attention")
+	mustContain(t, "mixed summary", body, "0 up to date · 1 loading · 1 needs attention")
 	row = listRow(t, body, "north")
-	mustContain(t, "mixed row", row, "Needs attention", "2 of 5 resources complete", load,
+	mustContain(t, "mixed row", row, "Needs attention", "1 of 5 resources up to date", load,
 		`max="3400" value="1200"`, `class="min-w-0 break-words">Behind: Payables`,
 		`class="break-words text-destructive">Last attempt failed: Products`)
 	if got := strings.Count(row, `data-slot="badge"`); got != 1 {
 		t.Errorf("%d badges in the mixed row", got)
 	}
-	mustContain(t, "mixed detail", f.detail("north"), "2 of 5 resources complete", `max="5" value="2"`,
+	mustContain(t, "mixed detail", f.detail("north"), "1 of 5 resources up to date", `max="5" value="1"`,
 		"List: 1,200 of 3,400 (35%) · about 3 h left", ">Behind<", "A sync attempt failed: Products")
 
 	// Without a recent load there is no estimate.

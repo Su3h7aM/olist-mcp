@@ -111,8 +111,8 @@ func TestDashboardShowsProgressWithStaleCoverage(t *testing.T) {
 	_, session := e.operator()
 	page, resource := syncDetail(t, g, session, mixed, replica.Contacts)
 	for slug, fragments := range map[string][]string{
-		mixed:    {"Needs attention", "4 of 5 resources complete", "Behind: Payables", `value="100" aria-label="Contacts initial load"`},
-		complete: {">Current<", "5 of 5 resources complete", `value="5" aria-label="Resources complete"`},
+		mixed:    {"Needs attention", "3 of 5 resources up to date", "Behind: Payables", `value="100" aria-label="Contacts initial load"`},
+		complete: {">Current<", "5 of 5 resources up to date", `value="5" aria-label="Resources up to date"`},
 	} {
 		_, row, found := strings.Cut(page, `<li id="sync-row-`+slug+`"`)
 		if !found {
@@ -125,14 +125,14 @@ func TestDashboardShowsProgressWithStaleCoverage(t *testing.T) {
 			}
 		}
 	}
-	if !strings.Contains(page, "1 complete · 1 loading · 5 need attention") {
+	if !strings.Contains(page, "1 up to date · 1 loading · 5 need attention") {
 		t.Error("sync summary does not count loading accounts with alerts")
 	}
 	if !strings.Contains(resource, "List: 100 of 400 (25%)") {
 		t.Error("Contacts detail does not show progress")
 	}
 	_, detail, _ := strings.Cut(page, `id="detail-dialog"`)
-	if !strings.Contains(detail, "4 of 5 resources complete") {
+	if !strings.Contains(detail, "3 of 5 resources up to date") {
 		t.Error("sync detail does not show account progress")
 	}
 }

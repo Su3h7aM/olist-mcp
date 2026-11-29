@@ -549,7 +549,7 @@ func syncRow(base string, account admin.AccountSync, shared map[string]bool) tem
 			}
 			return nil
 		})
-		templ_7745c5c3_Err = rowLink(base+"/sync/"+summary.Slug, "grid min-h-14 grid-cols-[minmax(0,1fr)_auto] content-center items-start gap-x-3 gap-y-1.5 lg:grid-cols-[minmax(0,2fr)_10rem_minmax(0,3fr)_minmax(0,2fr)_5rem] lg:gap-x-6").Render(templ.WithChildren(ctx, templ_7745c5c3_Var10), templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = rowLink(base+"/sync/"+summary.Slug, "grid min-h-14 grid-cols-[minmax(0,1fr)_auto] content-center items-center gap-x-3 gap-y-1.5 lg:grid-cols-[minmax(0,2fr)_10rem_minmax(0,3fr)_minmax(0,2fr)_5rem] lg:gap-x-6").Render(templ.WithChildren(ctx, templ_7745c5c3_Var10), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -579,7 +579,7 @@ func syncCompletionBar(progress syncProgress) templ.Component {
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
 		if progress.total > 0 {
-			templ_7745c5c3_Err = components.Progress(progress.complete, progress.total, "Resources complete").Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = components.Progress(progress.current, progress.total, "Resources up to date").Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
