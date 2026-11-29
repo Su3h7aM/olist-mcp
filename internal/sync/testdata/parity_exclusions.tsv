@@ -21,9 +21,6 @@ ListarMarcadoresOrcamentoAction	pending	parity backlog
 ListarOrdensCompraAction	pending	parity backlog
 ObterOrdemCompraAction	pending	parity backlog
 ObterMarcadoresOrdemCompraAction	pending	parity backlog
-ListarOrdemServicoAction	pending	parity backlog
-ObterOrdemServicoAction	pending	parity backlog
-ObterMarcadoresOrdemServicoAction	pending	parity backlog
 ObterAnexosProdutoAction	pending	parity backlog
 ListaCustosProdutoAction	pending	parity backlog
 ObterProdutoFabricadoAction	pending	parity backlog

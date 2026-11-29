@@ -193,6 +193,7 @@ func init() {
 	registry = append(registry, groupFResources()...)
 	registry = append(registry, groupCResources()...)
 	registry = append(registry, groupMResources()...)
+	registry = append(registry, parityGroupL()...)
 	registry = append(registry, catalogueLookups()...)
 	registry = append(registry, parityGroupB()...)
 	registry = append(registry, contactParitySpecs()...)

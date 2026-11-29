@@ -12,6 +12,7 @@ Do not add a fact here without a source. Facts that need a live test are marked 
 - Base URL: `https://api.tiny.com.br/public-api/v3` (OpenAPI `servers`).
 - Security scheme in the spec: HTTP bearer (`bearerAuth`). The token is the OAuth access token below.
 - Lists return `{"itens": [...], "paginacao": {"limit", "offset", "total"}}`. Query parameters `limit` (default 100) and `offset` (default 0). The maximum `limit` is not documented.
+- `GET /ordem-servico` documents `ListagemOrdemServicoResponseModel`, one record with no `itens` or `paginacao`, but the operation is a list and accepts `limit` and `offset`. The live shape is a page. The replica decoder accepts both shapes (D0069; `docs/replica-parity.md` section 5).
 - In the canonical OpenAPI, `GET /pedidos`, `GET /contatos` and `GET /produtos` do not document an ID cursor or guarantee ID order. The order list exposes a customer ID in `cliente.id`. It has no customer ID or product ID query parameter. `GET /pedidos/{idPedido}` exposes product IDs in `itens[].produto.id`. The contact and product lists accept partial `nome`. The product list accepts `codigo` for product code, and returns the SKU as `sku`.
 - The changelog is listed in `llms.txt` (latest entry: 3.1.20).
 

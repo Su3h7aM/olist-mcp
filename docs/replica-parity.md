@@ -106,9 +106,9 @@ Source column: file under `olist-api-v3/operations/` in the `olist-api` corpus. 
 | `ListarOrdensCompraAction` | `/ordem-compra` | list | none | `purchase_orders` | missing | get_ordem-compra.md:1 |
 | `ObterOrdemCompraAction` | `/ordem-compra/{idOrdemCompra}` | detail | none | `purchase_orders` + `purchase_order_items` | missing | get_ordem-compra-idOrdemCompra.md:1 |
 | `ObterMarcadoresOrdemCompraAction` | `/ordem-compra/{idOrdemCompra}/marcadores` | child list † | none | `purchase_orders.markers` | missing | get_ordem-compra-idOrdemCompra-marcadores.md:1 |
-| `ListarOrdemServicoAction` | `/ordem-servico` | list ‡ | none | `service_orders` | missing | get_ordem-servico.md:1 |
-| `ObterOrdemServicoAction` | `/ordem-servico/{idOrdemServico}` | detail | none | `service_orders` | missing | get_ordem-servico-idOrdemServico.md:1 |
-| `ObterMarcadoresOrdemServicoAction` | `/ordem-servico/{idOrdemServico}/marcadores` | child list † | none | `service_orders.markers` | missing | get_ordem-servico-idOrdemServico-marcadores.md:1 |
+| `ListarOrdemServicoAction` | `/ordem-servico` | list ‡ | `service_orders` | `service_orders` | replicated | get_ordem-servico.md:1 |
+| `ObterOrdemServicoAction` | `/ordem-servico/{idOrdemServico}` | detail | `service_orders` | `service_orders` | replicated | get_ordem-servico-idOrdemServico.md:1 |
+| `ObterMarcadoresOrdemServicoAction` | `/ordem-servico/{idOrdemServico}/marcadores` | child list † | `service_orders.markers` | `service_orders.markers` | replicated | get_ordem-servico-idOrdemServico-marcadores.md:1 |
 | `ListarPedidosAction` | `/pedidos` | list | `orders` | `orders` | replicated | get_pedidos.md:1 |
 | `ObterPedidoAction` | `/pedidos/{idPedido}` | detail | `orders` | `orders` + `order_items` + `order_installments` | partial: installments only in `detail` | get_pedidos-idPedido.md:1 |
 | `ObterMarcadoresPedidoAction` | `/pedidos/{idPedido}/marcadores` | child list † | `orders.markers` | `orders.markers` | replicated | get_pedidos-idPedido-marcadores.md:1 |
@@ -174,7 +174,7 @@ Migration 023 landed before this file (`internal/storage/migrations/023_english_
 | stock_items | none | `stock_items`, `stock_item_deposits`, `stock_movement_logs` | `ListarEstoqueAction` | `ObterProdutoEstoqueAction` | missing |
 | quotes | none | `quotes`, `quote_items`, `quote_templates` | `ListarOrcamentosAction` | `ObterOrcamentoAction` | missing |
 | purchase_orders | none | `purchase_orders`, `purchase_order_items` | `ListarOrdensCompraAction` | `ObterOrdemCompraAction` | missing |
-| service_orders | none | `service_orders` | `ListarOrdemServicoAction` ‡ | `ObterOrdemServicoAction` | missing |
+| service_orders | `service_orders` | `service_orders` | `ListarOrdemServicoAction` ‡ | `ObterOrdemServicoAction` | replicated |
 | picking_orders | none | `picking_orders`, `picking_order_items` | `ListarSeparacaoAction` | `ObterSeparacaoAction` | missing |
 | shipments | none | `shipments`, `shipment_packages` | `ListarAgrupamentosAction` | `ObterAgrupamentoAction` | missing |
 | cash_entries | `cash_entries`, `cash_entry_attachments` | `cash_entries`, `cash_entry_attachments` | `ListarLancamentosCaixaAction` | `ObterLancamentoCaixaAction` | replicated |
