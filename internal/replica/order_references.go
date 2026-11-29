@@ -19,7 +19,7 @@ func orderReferences(f fields, detail bool) []reference {
 	refs := []reference{
 		{"customer_id", "contato", f["cliente"]},
 		{"carrier_id", "transportador", f["transportador"]},
-		{"seller_id", "vendedor", f["vendedor"]},
+		{"seller_id", sellers.Name, f["vendedor"]},
 		{"ecommerce_id", "ecommerce", f["ecommerce"]},
 	}
 	if !detail {
@@ -31,7 +31,7 @@ func orderReferences(f fields, detail bool) []reference {
 		invoice, _ = json.Marshal(map[string]int64{"id": id})
 	}
 	return append(refs,
-		reference{"deposit_id", "deposito", f["deposito"]},
+		reference{"deposit_id", deposits.Name, f["deposito"]},
 		reference{"shipping_method_id", "forma_envio", freight["formaEnvio"]},
 		reference{"freight_method_id", "forma_frete", freight["formaFrete"]},
 		reference{"price_list_id", "lista_preco", f["listaPreco"]},
@@ -147,8 +147,12 @@ func StoreReference(ctx context.Context, tx OrderTx, account, resource string, r
 	if resource == Contacts.Name || resource == Products.Name {
 		columns += ",detail"
 		values += ",CASE WHEN $5 THEN r ELSE NULL END"
-		assignments += ",detail=excluded.detail,detail_pending=CASE WHEN $5 THEN false ELSE r0.detail_pending END,missed_scans=CASE WHEN $5 THEN 0 ELSE r0.missed_scans END"
+		assignments += ",detail=excluded.detail,detail_pending=CASE WHEN $5 THEN false ELSE r0.detail_pending END"
+	}
+	if spec.ListOperation != "" {
+		// A standalone list is stronger evidence than an order's embedded summary.
 		guard = " AND ($5 OR r0.deleted_at IS NULL AND r0.list_revision IS NULL)"
+		assignments += ",missed_scans=CASE WHEN $5 THEN 0 ELSE r0.missed_scans END"
 	}
 	table := spec.Table()
 	var id int64

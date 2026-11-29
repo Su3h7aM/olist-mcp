@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -104,6 +105,14 @@ func synced(ago time.Duration, lastError string) *storage.Coverage {
 	return &storage.Coverage{InitialLoadDone: true, LastSync: &last, Lag: &lag, LastError: lastError, ListReady: true, ListObservedAt: &last}
 }
 
+func resourceProgressText(current int) string {
+	return fmt.Sprintf("%d of %d resources up to date", current, len(replica.SyncedResources()))
+}
+
+func resourceProgressBar(current int) string {
+	return fmt.Sprintf(`max="%d" value="%d"`, len(replica.SyncedResources()), current)
+}
+
 func TestSyncPageStates(t *testing.T) {
 	f, store := newSyncFixture(t)
 	store.add(summary("current", "Current Store", accounts.StatusActive), synced(4*time.Minute, ""))
@@ -130,11 +139,11 @@ func TestSyncPageStates(t *testing.T) {
 		row, detail []string
 		action      string
 	}{
-		"current":  {row: []string{">Current<", "5 of 5 resources up to date", `max="5" value="5"`, "4 min old"}, detail: []string{"5 of 5 resources up to date", `max="5" value="5"`, ">4 min ago<", "Data age 4 min"}},
-		"behind":   {row: []string{"Needs attention", "Behind: all resources", "0 of 5 resources up to date", "3 h old"}, detail: []string{"0 of 5 resources up to date", ">Behind<", ">3 h ago<"}},
-		"failed":   {row: []string{"Needs attention", "5 of 5 resources up to date", "Last attempt failed: all resources"}, detail: []string{"5 of 5 resources up to date", ">Current<", "A sync attempt failed: Orders, Receivables", "The sync retries by itself."}},
-		"loading":  {row: []string{">Loading<", "0 of 5 resources up to date"}, detail: []string{"0 of 5 resources up to date", ">Incomplete<", "List incomplete"}},
-		"fresh":    {row: []string{">Not started<", "0 of 5 resources up to date"}, detail: []string{"0 of 5 resources up to date", ">Not started<"}},
+		"current":  {row: []string{">Current<", resourceProgressText(len(replica.SyncedResources())), resourceProgressBar(len(replica.SyncedResources())), "4 min old"}, detail: []string{resourceProgressText(len(replica.SyncedResources())), resourceProgressBar(len(replica.SyncedResources())), ">4 min ago<", "Data age 4 min"}},
+		"behind":   {row: []string{"Needs attention", "Behind: all resources", resourceProgressText(0), "3 h old"}, detail: []string{resourceProgressText(0), ">Behind<", ">3 h ago<"}},
+		"failed":   {row: []string{"Needs attention", resourceProgressText(len(replica.SyncedResources())), "Last attempt failed: all resources"}, detail: []string{resourceProgressText(len(replica.SyncedResources())), ">Current<", "A sync attempt failed: Orders, Receivables", "The sync retries by itself."}},
+		"loading":  {row: []string{">Loading<", resourceProgressText(0)}, detail: []string{resourceProgressText(0), ">Incomplete<", "List incomplete"}},
+		"fresh":    {row: []string{">Not started<", resourceProgressText(0)}, detail: []string{resourceProgressText(0), ">Not started<"}},
 		"pending":  {row: []string{"Pending authorization", "Sync waits for authorization"}, detail: []string{">Not started<"}, action: "Authorize in Olist"},
 		"reauth":   {row: []string{"Reauthorization required", "Sync jobs paused"}, detail: []string{">Behind<", "Olist no longer accepts the tokens."}, action: "Reauthorize in Olist"},
 		"stopped":  {row: []string{"Disabled", "Sync stopped"}, detail: []string{"The account is disabled.", "A sync attempt failed", "clears after the next complete sync"}, action: "Enable account"},
@@ -291,7 +300,7 @@ func TestSyncPageShowsLoadProgress(t *testing.T) {
 
 	row := listRow(t, f.get("/sync", http.StatusOK), "north")
 	const load = "Orders · 35% of list · about 3 h left · 2 more loading"
-	mustContain(t, "row", row, ">Loading<", "0 of 5 resources up to date", load, `max="3400"`, `value="1200"`, `aria-label="Orders initial load"`)
+	mustContain(t, "row", row, ">Loading<", resourceProgressText(0), load, `max="3400"`, `value="1200"`, `aria-label="Orders initial load"`)
 	if got := strings.Count(row, "<progress"); got != 1 {
 		t.Errorf("%d bars in the row", got)
 	}
@@ -310,13 +319,13 @@ func TestSyncPageShowsLoadProgress(t *testing.T) {
 	body := f.get("/sync", http.StatusOK)
 	mustContain(t, "mixed summary", body, "0 up to date · 1 loading · 1 needs attention")
 	row = listRow(t, body, "north")
-	mustContain(t, "mixed row", row, "Needs attention", "1 of 5 resources up to date", load,
+	mustContain(t, "mixed row", row, "Needs attention", resourceProgressText(1), load,
 		`max="3400" value="1200"`, `class="min-w-0 break-words">Behind: Payables`,
 		`class="break-words text-destructive">Last attempt failed: Products`)
 	if got := strings.Count(row, `data-slot="badge"`); got != 1 {
 		t.Errorf("%d badges in the mixed row", got)
 	}
-	mustContain(t, "mixed detail", f.detail("north"), "1 of 5 resources up to date", `max="5" value="1"`,
+	mustContain(t, "mixed detail", f.detail("north"), resourceProgressText(1), resourceProgressBar(1),
 		"List: 1,200 of 3,400 (35%) · about 3 h left", ">Behind<", "A sync attempt failed: Products")
 
 	// Without a recent load there is no estimate.

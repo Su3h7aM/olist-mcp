@@ -15,13 +15,7 @@ const (
 )
 
 func DecodeContactProductPage(body []byte, limit, offset int64) (ListPage, error) {
-	return decodeResourcePage(body, limit, offset, func(item []byte) (int64, error) {
-		id := ReferenceID(item)
-		if id <= 0 {
-			return 0, errors.New("invalid contact or product identity")
-		}
-		return id, nil
-	})
+	return decodeReferencePage(body, limit, offset)
 }
 
 // StoreReferencePage retains the exact upstream list shape separately from the

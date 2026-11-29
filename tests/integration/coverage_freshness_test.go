@@ -4,6 +4,7 @@ package integration
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -110,9 +111,12 @@ func TestDashboardShowsProgressWithStaleCoverage(t *testing.T) {
 	g.authorize(mixed, complete)
 	_, session := e.operator()
 	page, resource := syncDetail(t, g, session, mixed, replica.Contacts)
+	total := len(replica.SyncedResources())
+	mixedProgress := fmt.Sprintf("%d of %d resources up to date", total-2, total)
+	completeProgress := fmt.Sprintf("%d of %d resources up to date", total, total)
 	for slug, fragments := range map[string][]string{
-		mixed:    {"Needs attention", "3 of 5 resources up to date", "Behind: Payables", `value="100" aria-label="Contacts initial load"`},
-		complete: {">Current<", "5 of 5 resources up to date", `value="5" aria-label="Resources up to date"`},
+		mixed:    {"Needs attention", mixedProgress, "Behind: Payables", `value="100" aria-label="Contacts initial load"`},
+		complete: {">Current<", completeProgress, fmt.Sprintf(`value="%d" aria-label="Resources up to date"`, total)},
 	} {
 		_, row, found := strings.Cut(page, `<li id="sync-row-`+slug+`"`)
 		if !found {
@@ -132,7 +136,7 @@ func TestDashboardShowsProgressWithStaleCoverage(t *testing.T) {
 		t.Error("Contacts detail does not show progress")
 	}
 	_, detail, _ := strings.Cut(page, `id="detail-dialog"`)
-	if !strings.Contains(detail, "3 of 5 resources up to date") {
+	if !strings.Contains(detail, mixedProgress) {
 		t.Error("sync detail does not show account progress")
 	}
 }

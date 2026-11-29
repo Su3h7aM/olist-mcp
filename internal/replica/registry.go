@@ -77,9 +77,9 @@ var (
 
 var (
 	carriers                 = Resource{Name: "transportador", tableName: "carriers"}
-	sellers                  = Resource{Name: "vendedor", tableName: "sellers"}
+	sellers                  = Resource{Name: "seller", tableName: "sellers", Label: "Sellers", Interval: 15 * time.Minute}
 	ecommerce                = Resource{Name: "ecommerce", tableName: "ecommerce"}
-	deposits                 = Resource{Name: "deposito", tableName: "deposits"}
+	deposits                 = Resource{Name: "deposit", tableName: "deposits", Label: "Deposits", Interval: 15 * time.Minute}
 	shippingMethods          = Resource{Name: "forma_envio", tableName: "shipping_methods"}
 	freightMethods           = Resource{Name: "forma_frete", tableName: "freight_methods"}
 	priceLists               = Resource{Name: "lista_preco", tableName: "price_lists"}
@@ -143,9 +143,11 @@ func init() {
 		},
 		{Resource: orderItems, Parent: Orders, Relations: []ResourceRelation{{"order_id", Orders}, {"product_id", Products}}},
 		{Resource: carriers, Reference: true},
-		{Resource: sellers, Reference: true},
+		{Resource: sellers, Reference: true, ListOperation: "ListarVendedoresAction",
+			DecodePage: decodeReferencePage, StorePage: sellers.storeStandaloneReferencePage},
 		{Resource: ecommerce, Reference: true},
-		{Resource: deposits, Reference: true, Detail: DetailPolicy{Operation: "ObterDepositoAction"}},
+		{Resource: deposits, Reference: true, ListOperation: "ListarDepositosAction", Unpaginated: true,
+			DecodePage: decodeReferenceArray, StorePage: deposits.storeStandaloneReferencePage, Detail: DetailPolicy{Operation: "ObterDepositoAction"}},
 		{Resource: shippingMethods, Reference: true, Detail: DetailPolicy{Operation: "ObterFormaEnvioAction"}},
 		{Resource: freightMethods, Reference: true},
 		{Resource: priceLists, Reference: true, Detail: DetailPolicy{Operation: "ObterListaDePrecosAction"}},

@@ -40,10 +40,13 @@ func (r Resource) CompleteSweep(ctx context.Context, tx Tx, account string, revi
 		if misplaced {
 			return ErrSweepChanged
 		}
+		clearPending := ""
+		if r.HasDetailStage() {
+			clearPending = ",detail_pending=false"
+		}
 		if _, err := tx.Exec(ctx, `UPDATE `+r.Table()+` SET missed_scans=LEAST(missed_scans+1,2),
    deleted_at=CASE WHEN missed_scans>=1 THEN statement_timestamp() ELSE NULL END,
-   revision=CASE WHEN missed_scans>=1 THEN $2 ELSE revision END,
-   detail_pending=false
+   revision=CASE WHEN missed_scans>=1 THEN $2 ELSE revision END`+clearPending+`
    WHERE account_id=$1 AND scan_revision IS DISTINCT FROM $2 AND deleted_at IS NULL
    AND revision < $2 AND COALESCE(list_revision,0) < $2`, account, revision); err != nil {
 			return err

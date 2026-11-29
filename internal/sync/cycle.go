@@ -115,7 +115,11 @@ func (s *cycle) start(ctx context.Context, work *jobs.Work, previous Checkpoint,
 }
 
 func (s *cycle) list(ctx context.Context, work *jobs.Work, state Checkpoint, now time.Time) error {
-	params := url.Values{"limit": {strconv.Itoa(PageSize)}, "offset": {strconv.FormatInt(state.Offset, 10)}}
+	params := make(url.Values)
+	if !s.spec.Unpaginated {
+		params.Set("limit", strconv.Itoa(PageSize))
+		params.Set("offset", strconv.FormatInt(state.Offset, 10))
+	}
 	incremental := state.Sweep == 0
 	if incremental {
 		params.Set(s.spec.UpdateFilter, s.spec.FormatUpdate(state.Watermark.Add(-updateOverlap)))

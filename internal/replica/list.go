@@ -35,15 +35,19 @@ func decodeResourcePage(body []byte, limit, offset int64, identify func([]byte) 
 	if err != nil {
 		return p, err
 	}
-	ids := make(map[int64]bool, len(p.Items))
-	for _, item := range p.Items {
+	return p, validateListIDs(p.Items, identify)
+}
+
+func validateListIDs(items []json.RawMessage, identify func([]byte) (int64, error)) error {
+	ids := make(map[int64]bool, len(items))
+	for _, item := range items {
 		id, err := identify(item)
 		if err != nil || ids[id] {
-			return p, errors.New("invalid or duplicate list item")
+			return errors.New("invalid or duplicate list item")
 		}
 		ids[id] = true
 	}
-	return p, nil
+	return nil
 }
 
 // Tx is the database work needed to store one observation.

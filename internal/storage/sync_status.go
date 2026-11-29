@@ -91,8 +91,12 @@ func (s *Store) ReplicaCounts(ctx context.Context) ([]ReplicaCount, error) {
 	var queries []string
 	var names []any
 	for i, resource := range replica.SyncedResources() {
+		pending := "0::bigint"
+		if resource.HasDetailStage() {
+			pending = "count(*) FILTER (WHERE " + replica.PendingListDetail + ")"
+		}
 		queries = append(queries, fmt.Sprintf(`SELECT account_id::text,$%d::text,count(*),count(list_item),
- count(*) FILTER (WHERE `+replica.PendingListDetail+`) FROM %s WHERE deleted_at IS NULL AND missed_scans=0 GROUP BY account_id`, i+1, resource.Table()))
+ %s FROM %s WHERE deleted_at IS NULL AND missed_scans=0 GROUP BY account_id`, i+1, pending, resource.Table()))
 		names = append(names, resource.Name)
 	}
 	rows, err := s.pool.Query(ctx, strings.Join(queries, " UNION ALL "), names...)
@@ -106,9 +110,12 @@ func (s *Store) ReplicaCounts(ctx context.Context) ([]ReplicaCount, error) {
 // since a time: all of them, or only those whose detail is loaded.
 func (s *Store) ReplicaLoadedSince(ctx context.Context, accountID string, resource replica.Resource, detailed bool, since time.Time) (int64, error) {
 	var count int64
+	pending := ""
+	if detailed && resource.HasDetailStage() {
+		pending = " AND NOT detail_pending"
+	}
 	err := s.pool.QueryRow(ctx, `SELECT count(*) FROM `+resource.Table()+`
- WHERE account_id=$1 AND deleted_at IS NULL AND list_item IS NOT NULL AND synced_at>=$3 AND NOT (detail_pending AND $2)`,
-		accountID, detailed, since).Scan(&count)
+ WHERE account_id=$1 AND deleted_at IS NULL AND list_item IS NOT NULL AND synced_at>=$2`+pending, accountID, since).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("count loaded replica records: %w", err)
 	}

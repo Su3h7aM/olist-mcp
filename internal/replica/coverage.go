@@ -32,6 +32,12 @@ func SyncedResources() []Resource {
 	return resources
 }
 
+// HasDetailStage reports whether the scheduled list is followed by detail loads.
+func (r Resource) HasDetailStage() bool {
+	spec, ok := ResourceByName(r.Name)
+	return ok && spec.Detail.Store != nil
+}
+
 func (r Resource) SyncFailure() string {
 	if r.Name == Orders.Name {
 		return CoverageSyncFailed
@@ -72,6 +78,9 @@ const PendingListDetail = "list_item IS NOT NULL AND (detail IS NULL OR detail_p
 func (r Resource) DetailsReady(ctx context.Context, db interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }, account string) (bool, error) {
+	if !r.HasDetailStage() {
+		return true, nil
+	}
 	var ready bool
 	err := db.QueryRow(ctx, `SELECT NOT EXISTS (SELECT FROM `+r.Table()+`
  WHERE account_id=$1 AND deleted_at IS NULL AND missed_scans=0 AND `+PendingListDetail+`)`, account).Scan(&ready)

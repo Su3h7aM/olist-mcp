@@ -34,14 +34,13 @@ func (r *ReadThrough) Record(ctx context.Context, account, operation string, id,
 		for _, spec := range r.specs {
 			switch {
 			case operation == spec.ListOperation && spec.ListOperation != "":
-				store := spec.StorePage
 				if operation == replica.ListProducts && params.Has("idListaPreco") {
-					store = replica.StorePriceListReferences
+					spec.StorePage = replica.StorePriceListReferences
 				}
 				if operation == replica.ListPayables && len(params) != pagingParameters(params) {
 					return nil
 				}
-				return recordPage(ctx, tx, account, revision, params, body, spec.Resource, spec.DecodePage, store)
+				return recordPage(ctx, tx, account, revision, params, body, spec)
 			case operation == spec.Detail.Operation && spec.Detail.Store != nil && len(params) == 0:
 				return spec.Detail.Store(ctx, tx, account, id, revision, body)
 			case operation == spec.MarkerOperation && spec.StoreMarkers != nil && len(params) == 0:

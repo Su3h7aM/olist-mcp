@@ -36,6 +36,9 @@ This issue makes the registry, so that the parity issues after it are one regist
 - The worker lives in `internal/gateway/replica_sync.go`. This is the job wiring named in `touches`. It takes its handlers from the registry.
 - XERJ project sources at `b5e7dc59bc28`: `internal/sync/cycle.go:33`, `internal/sync/checkpoint.go:39`, `internal/sync/payable_details.go:16`, `internal/gateway/replica_sync.go:39`, and `internal/replica/coverage.go:12`.
 - `internal/replica/registry.go` exports `Registry`, `ResourceByName`, and `ResourceSpec`. Issue 0060 can use the embedded `Resource.TableName` and `Relations`. `Resource` retains its comparable identity and its existing fields. The five existing job keys and checkpoint encoding are the same.
+- XERJ `olist-api` confirmed the list contracts and the deposit detail route in `olist-api-v3/operations/get_vendedores.md:67`, `olist-api-v3/operations/get_depositos.md:13`, and `olist-api-v3/operations/get_depositos-idDeposito.md:37` (SHA-256 `5a2bc5456c4f1965e34c7caf1e5eb16a5ffe7f232fc8a7d3c78f6abd9ebefc66`). The seller name comes from `schemas/ListagemVendedoresModelResponse.md:16`, and the deposit name comes from `schemas/DetalheDepositoResponseModel.md:16` (same pin).
+- `internal/storage/sync_status.go` reads `Resource.HasDetailStage` so the existing status queries count list-only tables without detail columns. XERJ project sources at `e11e355d2097`: `internal/storage/sync_status.go:90`, `internal/replica/order_references.go:18`, and `internal/storage/migrations/006_replica_foundation.sql:45`.
+- The sync status tests in `internal/admin` use the registry job key. The rendered sync page tests in `internal/web` use the registry resource count so each later list entry can add a job without editing the dashboard fixtures.
 
 ## Follow-ups
 
