@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/vocabulary"
@@ -31,27 +32,42 @@ func observationEnum(raw json.RawMessage, scope string) (*string, error) {
 	return &slug, nil
 }
 
-func (r Resource) enumObservation(column, key, scope string) referenceObservation {
+func (field typedField) enumValue(item fields, detail bool) (*string, error) {
+	path, scope := field.detailPath, field.enum
+	if !detail && field.listEnum != "" {
+		scope = field.listEnum
+	}
+	for {
+		key, rest, nested := strings.Cut(path, ",")
+		if !nested {
+			return observationEnum(item[key], scope)
+		}
+		item = item.nested(key)
+		path = rest
+	}
+}
+
+func (r Resource) enumObservation(field typedField) referenceObservation {
 	return func(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
 		var item fields
 		if err := json.Unmarshal(body, &item); err != nil {
 			return err
 		}
-		value, err := observationEnum(item[key], scope)
+		value, err := field.enumValue(item, true)
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `UPDATE `+r.Table()+` SET `+column+`=$5
+		_, err = tx.Exec(ctx, `UPDATE `+r.Table()+` SET `+field.column+`=$5
  WHERE account_id=$1 AND olist_id=$2 AND revision=$3 AND raw=$4`, account, id, revision, body, value)
 		return err
 	}
 }
 
 var (
-	storeFinancialStatus  = financialAccounts.enumObservation("status", "situacao", schemaProperties+"ListagemContasFinanceirasResponseModel/properties/situacao")
-	storeUserType         = users.enumObservation("type", "tipo", schemaProperties+"UsuarioModelResponse/properties/tipo")
-	storeCompanyTaxRegime = companyDetails.enumObservation("tax_regime", "regimeTributario", schemaProperties+"ObterInfoContaModelResponse/properties/regimeTributario")
-	storeServiceStatus    = services.enumObservation("status", "situacao", "query/ListarServicosAction/situacao")
+	storeFinancialStatus  = financialAccounts.enumObservation(financialStatus)
+	storeUserType         = users.enumObservation(userType)
+	storeCompanyTaxRegime = companyDetails.enumObservation(companyTaxRegime)
+	storeServiceStatus    = services.enumObservation(serviceStatus)
 )
 
 func (r Resource) storeFinancialAccounts(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64, _ bool) error {
@@ -120,7 +136,7 @@ func storeCRMSubjectListFields(ctx context.Context, tx Tx, account string, id, r
 	if err != nil {
 		return err
 	}
-	kind, err := observationEnum(next["tipo"], schemaProperties+"CrmProximaAcaoModel/properties/tipo")
+	kind, err := crmNextActionType.enumValue(item, false)
 	if err != nil {
 		return err
 	}
@@ -157,13 +173,11 @@ func storeCRMSubjectFields(ctx context.Context, tx Tx, account string, id, revis
 	if err != nil {
 		return err
 	}
-	customer := item.nested("cliente")
-	const customerScope = schemaProperties + "CrmClienteResumoModel/properties/"
-	status, err := observationEnum(customer["statusCrm"], customerScope+"statusCrm")
+	status, err := crmCustomerStatus.enumValue(item, true)
 	if err != nil {
 		return err
 	}
-	person, err := observationEnum(customer["tipoPessoa"], customerScope+"tipoPessoa")
+	person, err := crmCustomerPersonType.enumValue(item, true)
 	if err != nil {
 		return err
 	}

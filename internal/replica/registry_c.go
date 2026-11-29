@@ -17,6 +17,16 @@ var (
 	crmSubjects       = groupCResource("crm_subjects", "CRM subjects")
 )
 
+var (
+	financialStatus       = typedField{column: "status", detailPath: "situacao", enum: schemaProperties + "ListagemContasFinanceirasResponseModel/properties/situacao", customEnum: true}
+	userType              = typedField{column: "type", detailPath: "tipo", enum: schemaProperties + "UsuarioModelResponse/properties/tipo", customEnum: true}
+	serviceStatus         = typedField{column: "status", detailPath: "situacao", enum: "query/ListarServicosAction/situacao", customEnum: true}
+	companyTaxRegime      = typedField{column: "tax_regime", detailPath: "regimeTributario", enum: schemaProperties + "ObterInfoContaModelResponse/properties/regimeTributario", customEnum: true}
+	crmNextActionType     = typedField{column: "next_action_type", detailPath: "proximaAcao,tipo", enum: schemaProperties + "CrmProximaAcaoModel/properties/tipo", customEnum: true, listOnly: true}
+	crmCustomerPersonType = typedField{column: "customer_person_type", detailPath: "cliente,tipoPessoa", enum: schemaProperties + "CrmClienteResumoModel/properties/tipoPessoa", customEnum: true}
+	crmCustomerStatus     = typedField{column: "customer_crm_status", detailPath: "cliente,statusCrm", enum: schemaProperties + "CrmClienteResumoModel/properties/statusCrm", customEnum: true}
+)
+
 func groupCResource(table, label string) Resource {
 	return Resource{Name: table, Label: label, Interval: 15 * time.Minute}
 }
@@ -38,14 +48,18 @@ func groupCResources() []ResourceSpec {
 		return spec
 	}
 	financial := list(financialAccounts, "ListarContasFinanceirasAction")
+	financial.typedFields = []typedField{financialStatus}
 	financial.StorePage = financialAccounts.storeFinancialAccounts
 	userList := list(users, "ListarUsuariosAction")
+	userList.typedFields = []typedField{userType}
 	userList.StorePage = users.storeUsers
 	stages := withDetail(crmStages, "ListarCrmEstagiosAction", "ObterCrmEstagioAction", "descricao")
 	stages.DecodePage = decodeCRMStagePage
 	service := withDetail(services, "ListarServicosAction", "ObterServicoAction", "nome")
+	service.typedFields = append(service.typedFields, serviceStatus)
 	service.StorePage, service.Detail.Store = storeServicePage, storeServiceDetail
 	subjects := withDetail(crmSubjects, "ListarCrmAssuntosAction", "ObterCrmAssuntoAction", "assunto")
+	subjects.typedFields = append(subjects.typedFields, crmNextActionType, crmCustomerPersonType, crmCustomerStatus)
 	subjects.StorePage, subjects.Detail.Store = storeCRMSubjectPage, storeCRMSubjectDetail
 	subjects.Relations = []ResourceRelation{{"contact_id", Contacts}, {"crm_stage_id", crmStages}}
 	return []ResourceSpec{
@@ -54,7 +68,7 @@ func groupCResources() []ResourceSpec {
 		withDetail(intermediaries, "ListarIntermediadoresAction", "ObterIntermediadorAction", "nome"),
 		userList, service,
 		{Resource: companyDetails, Singleton: true, ListOperation: "ObterInfoContaAction", Unpaginated: true,
-			DecodePage: decodeCompanyDetails, StorePage: storeCompanyDetails},
+			DecodePage: decodeCompanyDetails, StorePage: storeCompanyDetails, typedFields: []typedField{companyTaxRegime}},
 		stages, subjects,
 	}
 }

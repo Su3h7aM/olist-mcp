@@ -7,7 +7,11 @@ import "strings"
 type typedField struct {
 	column, cast, detailPath, listPath string
 	detailOnly, listOnly               bool
-	transform                          func(string) string
+	enum, listEnum                     string
+	// Custom enum writers apply their own observation guards.
+	customEnum bool
+	enumSQL    func(string) string
+	transform  func(string) string
 }
 
 type typedProjection struct {
@@ -17,7 +21,7 @@ type typedProjection struct {
 func projectFields(fields []typedField, detail bool, alias, payload string) typedProjection {
 	var p typedProjection
 	for _, field := range fields {
-		if detail && field.listOnly {
+		if field.customEnum || (detail && field.listOnly) {
 			continue
 		}
 		path := field.detailPath
@@ -51,6 +55,9 @@ func projectFields(fields []typedField, detail bool, alias, payload string) type
 func selectedAssignments(fields []typedField, alias string) string {
 	var assignments string
 	for _, field := range fields {
+		if field.customEnum {
+			continue
+		}
 		value := "excluded." + field.column
 		assignments += "," + field.column + "=CASE WHEN " + value + " IS NOT NULL AND " +
 			alias + ".revision <= excluded.revision THEN " + value + " ELSE " + alias + "." + field.column + " END"
@@ -63,6 +70,9 @@ func selectedAssignments(fields []typedField, alias string) string {
 func projectInsert(fields []typedField) typedProjection {
 	var p typedProjection
 	for _, field := range fields {
+		if field.customEnum {
+			continue
+		}
 		p.columns += "," + field.column
 		p.values += "," + payloadValue(field, field.detailPath)
 	}
@@ -81,6 +91,9 @@ func payloadValue(field typedField, path string) string {
 		value = olistTemporal(value) + "::" + field.cast
 	default:
 		value = "NULLIF(" + value + ",'')::" + field.cast
+	}
+	if field.enumSQL != nil {
+		return field.enumSQL(value)
 	}
 	if field.transform != nil {
 		return field.transform(value)

@@ -17,10 +17,16 @@ var (
 	cashAttachments    = Resource{Name: "cash_entry_attachments"}
 )
 
-const (
-	cashListType   = schemaProperties + "ListagemLancamentosCaixaResponseModel/properties/tipo"
-	cashDetailType = schemaProperties + "ObterLancamentoCaixaResponseModel/properties/tipo"
-	movementScope  = schemaProperties + "MovimentacaoExtratoBancarioResponseModel/properties/"
+const movementScope = schemaProperties + "MovimentacaoExtratoBancarioResponseModel/properties/"
+
+var (
+	cashEntryType = typedField{
+		column: "type", detailPath: "tipo", customEnum: true,
+		enum:     schemaProperties + "ObterLancamentoCaixaResponseModel/properties/tipo",
+		listEnum: schemaProperties + "ListagemLancamentosCaixaResponseModel/properties/tipo",
+	}
+	movementType   = typedField{column: "type", detailPath: "tipo", enum: movementScope + "tipo", customEnum: true}
+	movementStatus = typedField{column: "status", detailPath: "situacao", enum: movementScope + "situacao", customEnum: true}
 )
 
 type financeRelation struct {
@@ -46,14 +52,14 @@ func groupMResources() []ResourceSpec {
 			append(slices.Clone(financeHistoryFields),
 				typedField{column: "accrual_date", cast: "date", detailPath: "dataCompetencia"},
 				typedField{column: "markers", cast: "jsonb", detailPath: "marcadores", detailOnly: true}),
-			[]financeRelation{financeAccount, financeContact, financeCategory}, cashListType, cashDetailType, storeCashAttachments),
+			[]financeRelation{financeAccount, financeContact, financeCategory}, cashEntryType, storeCashAttachments),
 		financeResource(bankStatements, "ListarExtratosBancariosAction", "ObterExtratoBancarioAction", []typedField{
 			{column: "file", detailPath: "arquivo"},
 			{column: "date", cast: "date", detailPath: "data"},
 			{column: "entry_count", cast: "numeric", detailPath: "totalLancamentos", listOnly: true},
 			{column: "reconciled_entry_count", cast: "numeric", detailPath: "totalLancamentosConciliados", listOnly: true},
-		}, []financeRelation{financeAccount}, "", "", storeStatementMovements),
-		{Resource: statementMovements, Parent: bankStatements, typedFields: financeHistoryFields,
+		}, []financeRelation{financeAccount}, typedField{}, storeStatementMovements),
+		{Resource: statementMovements, Parent: bankStatements, typedFields: append(slices.Clone(financeHistoryFields), movementType, movementStatus),
 			Relations: []ResourceRelation{{"bank_statement_id", bankStatements}, financeCategory.ResourceRelation, financeContact.ResourceRelation, movementCashEntry.ResourceRelation}},
 		{Resource: cashAttachments, Parent: cashEntries, Relations: []ResourceRelation{{"cash_entry_id", cashEntries}}, typedFields: []typedField{
 			{column: "olist_id", cast: "bigint", detailPath: "id"},
@@ -65,17 +71,20 @@ func groupMResources() []ResourceSpec {
 
 type financeChildren func(context.Context, Tx, string, int64, int64, fields) error
 
-func financeResource(r Resource, list, detail string, typed []typedField, refs []financeRelation, listType, detailType string, children financeChildren) ResourceSpec {
+func financeResource(r Resource, list, detail string, typed []typedField, refs []financeRelation, entryType typedField, children financeChildren) ResourceSpec {
 	relations := make([]ResourceRelation, len(refs))
 	for i, ref := range refs {
 		relations[i] = ref.ResourceRelation
+	}
+	if entryType.enum != "" {
+		typed = append(typed, entryType)
 	}
 	return ResourceSpec{
 		Resource: r, Reference: true, ListOperation: list, typedFields: typed, Relations: relations, DecodePage: decodeReferencePage,
 		StorePage: func(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64, _ bool) error {
 			return r.storeReferenceSweep(ctx, tx, account, page, revision, scan, referenceListID,
 				func(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
-					return storeFinanceFields(ctx, tx, r, account, id, revision, body, refs, listType, nil)
+					return storeFinanceFields(ctx, tx, r, account, id, revision, body, refs, entryType, nil)
 				})
 		},
 		Detail: DetailPolicy{
@@ -84,13 +93,13 @@ func financeResource(r Resource, list, detail string, typed []typedField, refs [
 				if err := r.StoreReferenceDetail(ctx, tx, account, id, revision, body); err != nil {
 					return err
 				}
-				return storeFinanceFields(ctx, tx, r, account, id, revision, body, refs, detailType, children)
+				return storeFinanceFields(ctx, tx, r, account, id, revision, body, refs, entryType, children)
 			},
 		},
 	}
 }
 
-func storeFinanceFields(ctx context.Context, tx Tx, r Resource, account string, id, revision int64, body []byte, refs []financeRelation, typeScope string, children financeChildren) error {
+func storeFinanceFields(ctx context.Context, tx Tx, r Resource, account string, id, revision int64, body []byte, refs []financeRelation, entryType typedField, children financeChildren) error {
 	guard, assignments := "list_revision=$3 AND list_item=$4", r.typedProjection(false, "p", "list_item").observedAssignments
 	if children != nil {
 		guard, assignments = "revision=$3 AND detail=$4", ""
@@ -115,12 +124,12 @@ func storeFinanceFields(ctx context.Context, tx Tx, r Resource, account string, 
 		if err := storeFinanceLinks(ctx, tx, r, account, parentID, revision, item, refs); err != nil {
 			return err
 		}
-		if value := item["tipo"]; typeScope != "" && value != nil {
-			slug, err := observationEnum(value, typeScope)
+		if entryType.enum != "" && item[entryType.detailPath] != nil {
+			slug, err := entryType.enumValue(item, children != nil)
 			if err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, `UPDATE `+r.Table()+` SET type=$2 WHERE id=$1`, parentID, slug); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE `+r.Table()+` SET `+entryType.column+`=$2 WHERE id=$1`, parentID, slug); err != nil {
 				return err
 			}
 		}
@@ -184,11 +193,11 @@ func storeStatementMovements(ctx context.Context, tx Tx, account string, parentI
 		if err := json.Unmarshal(body, &movement); err != nil {
 			return err
 		}
-		kind, err := observationEnum(movement["tipo"], movementScope+"tipo")
+		kind, err := movementType.enumValue(movement, true)
 		if err != nil {
 			return err
 		}
-		status, err := observationEnum(movement["situacao"], movementScope+"situacao")
+		status, err := movementStatus.enumValue(movement, true)
 		if err != nil {
 			return err
 		}

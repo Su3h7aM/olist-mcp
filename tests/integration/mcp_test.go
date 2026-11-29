@@ -59,6 +59,7 @@ func TestGatewayMCP(t *testing.T) {
 	for _, token := range []string{partner.Token, e.serviceToken} {
 		res := sendMCP(t, g, token, "tools/list", "", `{}`)
 		tools := parseMCP(t, res).Tools
+		t.Logf("tools/list (%s): %d bytes", map[bool]string{true: "full", false: "orders"}[token == e.serviceToken], len(res.body))
 		if len(tools) != 1 || tools[0].Name != "read" || !tools[0].Annotations.ReadOnlyHint || res.header.Get("Mcp-Session-Id") != "" {
 			t.Fatalf("tool list = %s", res.body)
 		}

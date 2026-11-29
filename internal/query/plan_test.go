@@ -11,14 +11,11 @@ const (
 )
 
 func queryTestTable(name string) (string, bool) {
-	if name == "orders/items" {
-		return "order_items", true
-	}
 	return name, true
 }
 
 func TestPlanRead(t *testing.T) {
-	model, err := buildReadModel()
+	model, err := testReadModel()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +39,7 @@ func TestPlanRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	if plan.Root.Table != "orders" || plan.AccountIDs[0] != accountA || plan.EstRows != 27 ||
-		plan.Root.Observation != listObservation|detailObservation || plan.Root.Where[0].Values[0] != int64(9007199254740993) {
+		plan.Root.Observation != detailObservation || plan.Root.Where[0].Values[0] != int64(9007199254740993) {
 		t.Fatalf("wrong bound root: %+v", plan.Root)
 	}
 	if plan.Root.Fixed[accountA][0].Values[0] != int64(0) || len(plan.Root.Fixed[accountB]) != 0 {
@@ -59,7 +56,7 @@ func TestPlanRead(t *testing.T) {
 }
 
 func TestPlanReadRefusals(t *testing.T) {
-	model, err := buildReadModel()
+	model, err := testReadModel()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,6 +64,9 @@ func TestPlanReadRefusals(t *testing.T) {
 		name, code string
 		change     func(*readRequest, *readGrant, *readLimits)
 	}{
+		{"unindexed field", "invalid_arguments", func(q *readRequest, _ *readGrant, _ *readLimits) {
+			q.Where = []readPredicate{{"created_at", "eq", []json.RawMessage{json.RawMessage(`"2026-11-29"`)}}}
+		}},
 		{"payload", "invalid_arguments", func(q *readRequest, _ *readGrant, _ *readLimits) { q.Fields[0] = "raw" }},
 		{"unknown enum", "invalid_arguments", func(q *readRequest, _ *readGrant, _ *readLimits) {
 			q.Where = []readPredicate{{"status", "eq", []json.RawMessage{json.RawMessage(`"foreign_status"`)}}}

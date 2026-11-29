@@ -70,7 +70,7 @@ func (r *TypedReader) Read(ctx context.Context, credential *policy.Credential, r
 			}
 		}
 		for _, e := range r.model.entities {
-			if !grant.ReadModules[e.module] {
+			if e.module == "" || !grant.ReadModules[e.module] {
 				continue
 			}
 			grant.Fixed[e.name] = e.fixedPredicates(scopes[catalog.Scope{Module: e.module, Capability: catalog.Read}])
@@ -167,5 +167,5 @@ func (e entityDescriptor) fixedPredicates(grant policy.Grant) []readPredicate {
 
 func hasModule(scopes map[catalog.Scope]policy.Grant, module string) bool {
 	_, ok := scopes[catalog.Scope{Module: module, Capability: catalog.Read}]
-	return ok
+	return module == "" || ok
 }

@@ -509,3 +509,18 @@ Remove all three scripts. No new script of our own (D0060).
 **Recommendation.** Use shared durable staging for full sweeps. Save each page and its checkpoint together. At completion, apply the staged pages, reconcile the sweep, publish coverage, and remove staging in one transaction. Keep the existing complete generation until publication. Measure publication time with a representative large account before adoption.
 
 **Answer (decided by coordinator, recorded as D0072).** Keep full-sweep continuity in issue 0085. A row written by a running sweep is a newer valid observation, and tombstones need two complete sweeps. The last complete list and newer writes therefore still cover a read ordered by account and Olist ID. Keep the last complete generation and its observation time visible in coverage until the next complete list publishes them in one transaction. The typed MCP cursor keeps its generation until publication. The HTTP mirror may read through while upstream list positions are unavailable. Use the current replica tables and a generation in the coverage row.
+
+### P0091-1: Allow one read to select all invoice fields
+
+- Date: 2026-11-29
+- Issue: 0091
+- Author: agent-6
+- Status: refused (coordinator)
+
+**Context.** The merged invoice table exposes 90 fields. The D0066 limit counts one node for the root and one for each field, so one query can select at most 79 invoice fields. The parity test reads all 90 fields in two requests. A single request for all fields is an acceptance criterion of issue 0091.
+
+**Options.** Keep the 80-node budget and read wide entities in batches. Increase the budget to 128 nodes and keep the existing depth, row, time and output limits.
+
+**Recommendation.** Keep the existing budget until the coordinator measures the effect of a higher limit on wide relation queries. Permit more projection fields only if that change meets the same execution bounds.
+
+**Answer (coordinator).** Keep the 80-node budget in D0066. The integration test meets the all-fields criterion with two requests for invoices. Wide entities can use more than one request.

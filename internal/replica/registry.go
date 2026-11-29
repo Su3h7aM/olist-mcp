@@ -113,6 +113,8 @@ var (
 	orderItems               = Resource{Name: "order_items"}
 )
 
+const orderOriginPath = "origemPedido"
+
 var registry []ResourceSpec
 
 var standardDetailRefresh = DetailRefresh{Batch: detailSweepBatch, Interval: detailSweepInterval}
@@ -123,8 +125,8 @@ func init() {
 		{
 			Resource: Orders, typedFields: []typedField{
 				{column: "order_number", cast: "bigint", detailPath: "numeroPedido"},
-				{column: "status", cast: "bigint", detailPath: "situacao"},
-				{column: "origin", cast: "bigint", detailPath: "origemPedido"},
+				{column: "status", cast: "bigint", detailPath: "situacao", enum: schemaProperties + "ObterPedidoModelResponse/properties/situacao"},
+				{column: "origin", cast: "bigint", detailPath: orderOriginPath, enum: schemaProperties + "ListagemPedidoModelResponse/properties/" + orderOriginPath},
 				{column: "total_value", cast: "numeric", detailPath: "valorTotalPedido", listPath: "valor"},
 				{column: "created_at", detailPath: "data", listPath: "dataCriacao"},
 				{column: "ecommerce_order_number", detailPath: "ecommerce,numeroPedidoEcommerce"},
@@ -142,7 +144,7 @@ func init() {
 			},
 		},
 		{
-			Resource: Receivables, typedFields: append(slices.Clone(financialTypedFields), typedField{column: "bank_number", detailPath: "numeroBanco"}), ListOperation: ReceivableAccount.ListOperation, UpdateFilter: updateFilter, FormatUpdate: FormatReceivableUpdate,
+			Resource: Receivables, typedFields: append(financialTypedFields(schemaProperties+"ObterContaReceberResponseModel/properties/situacao"), typedField{column: "bank_number", detailPath: "numeroBanco"}), ListOperation: ReceivableAccount.ListOperation, UpdateFilter: updateFilter, FormatUpdate: FormatReceivableUpdate,
 			DecodePage: ReceivableAccount.DecodePage, StorePage: ReceivableAccount.StorePage,
 			MarkerOperation: ReceivableAccount.MarkerOperation, StoreMarkers: ReceivableAccount.StoreMarkers,
 			Detail: DetailPolicy{Operation: ReceivableAccount.DetailOperation, ActivePredicate: financialActive, PendingPredicate: detailPending,
@@ -162,8 +164,8 @@ func init() {
 			Resource: Products, Reference: true, typedFields: []typedField{
 				{column: "name", detailPath: "descricao"},
 				{column: "sku", detailPath: "sku"},
-				{column: "status", detailPath: "situacao"},
-				{column: "type", detailPath: "tipo"},
+				{column: "status", detailPath: "situacao", enum: schemaProperties + "ObterProdutoModelResponse/properties/situacao"},
+				{column: "type", detailPath: "tipo", enum: schemaProperties + "ObterProdutoModelResponse/properties/tipo"},
 				{column: "price", cast: "numeric", detailPath: "precos,preco"},
 				{column: "brand", detailPath: "marca,nome", detailOnly: true},
 			}, ListOperation: ListProducts, UpdateFilter: "dataAlteracao", FormatUpdate: dateTime,
@@ -173,7 +175,7 @@ func init() {
 			Relations: []ResourceRelation{{"brand_id", Brands}, {"product_category_id", ProductCategories}},
 		},
 		{
-			Resource: Payables, typedFields: financialTypedFields, ListOperation: PayableAccount.ListOperation, DecodePage: PayableAccount.DecodePage, StorePage: PayableAccount.StorePage,
+			Resource: Payables, typedFields: financialTypedFields(schemaProperties + "ObterContaPagarModelResponse/properties/situacao"), ListOperation: PayableAccount.ListOperation, DecodePage: PayableAccount.DecodePage, StorePage: PayableAccount.StorePage,
 			MarkerOperation: PayableAccount.MarkerOperation, StoreMarkers: PayableAccount.StoreMarkers,
 			Detail: DetailPolicy{Operation: PayableAccount.DetailOperation, ActivePredicate: financialActive, PendingPredicate: detailPending,
 				OrderBy: financialOrder, MissingFields: ",markers=CASE WHEN markers_revision>$4 THEN markers END",
@@ -205,18 +207,18 @@ var contactsTypedFields = []typedField{
 	{column: "state_registration", detailPath: "inscricaoEstadual"},
 	{column: "city_registration", detailPath: "inscricaoMunicipal", detailOnly: true},
 	{column: "rg", detailPath: "rg"},
-	{column: "status", detailPath: "situacao"},
-	{column: "person_type", detailPath: "tipoPessoa"},
-	{column: "crm_status", detailPath: "statusCrm"},
+	{column: "status", detailPath: "situacao", enum: schemaProperties + "ContatoModel/properties/situacao"},
+	{column: "person_type", detailPath: "tipoPessoa", enum: schemaProperties + "ContatoModel/properties/tipoPessoa"},
+	{column: "crm_status", detailPath: "statusCrm", enum: schemaProperties + "ObterContatoModelResponse/properties/statusCrm"},
 	{column: "email", detailPath: "email"},
 	{column: "phone", detailPath: "telefone"},
 	{column: "mobile_phone", detailPath: "celular"},
 	{column: "additional_phone", detailPath: "telefoneAdicional", detailOnly: true},
 	{column: "invoice_email", detailPath: "emailNfe", detailOnly: true},
 	{column: "site", detailPath: "site", detailOnly: true},
-	{column: "tax_regime", cast: "bigint", detailPath: "regimeTributario", detailOnly: true},
-	{column: "marital_status", cast: "bigint", detailPath: "estadoCivil", detailOnly: true},
-	{column: "sex", detailPath: "sexo", detailOnly: true},
+	{column: "tax_regime", cast: "bigint", detailPath: "regimeTributario", detailOnly: true, enum: schemaProperties + "ContatoModel/properties/regimeTributario"},
+	{column: "marital_status", cast: "bigint", detailPath: "estadoCivil", detailOnly: true, enum: schemaProperties + "ContatoModel/properties/estadoCivil"},
+	{column: "sex", detailPath: "sexo", detailOnly: true, enum: schemaProperties + "ContatoModel/properties/sexo"},
 	{column: "birth_date", cast: "date", detailPath: "dataNascimento", detailOnly: true},
 	{column: "profession", detailPath: "profissao", detailOnly: true},
 	{column: "nationality", detailPath: "naturalidade", detailOnly: true},
@@ -231,15 +233,17 @@ var contactsTypedFields = []typedField{
 	{column: "address", cast: "jsonb", detailPath: "endereco"},
 	{column: "billing_address", cast: "jsonb", detailPath: "enderecoCobranca", detailOnly: true}}
 
-var financialTypedFields = []typedField{
-	{column: "status", detailPath: "situacao"},
-	{column: "issue_date", cast: "date", detailPath: "data"},
-	{column: "due_date", cast: "date", detailPath: "dataVencimento"},
-	{column: "document_number", detailPath: "numeroDocumento"},
-	{column: "document_series", detailPath: "serieDocumento"},
-	{column: "value", cast: "numeric", detailPath: "valor"},
-	{column: "balance", cast: "numeric", detailPath: "saldo"},
-	{column: "paid_amount", cast: "numeric", detailPath: "valorPago", detailOnly: true},
+func financialTypedFields(statusScope string) []typedField {
+	return []typedField{
+		{column: "status", detailPath: "situacao", enum: statusScope},
+		{column: "issue_date", cast: "date", detailPath: "data"},
+		{column: "due_date", cast: "date", detailPath: "dataVencimento"},
+		{column: "document_number", detailPath: "numeroDocumento"},
+		{column: "document_series", detailPath: "serieDocumento"},
+		{column: "value", cast: "numeric", detailPath: "valor"},
+		{column: "balance", cast: "numeric", detailPath: "saldo"},
+		{column: "paid_amount", cast: "numeric", detailPath: "valorPago", detailOnly: true},
+	}
 }
 
 func dateOnly(t time.Time) string { return t.Format(time.DateOnly) }

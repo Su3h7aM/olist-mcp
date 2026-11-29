@@ -66,8 +66,8 @@ func groupFResources() []ResourceSpec {
 }
 
 // The dictionary supplies the SQL projection so list and detail use the same slugs.
-func invoiceEnum(scope string) func(string) string {
-	scope = schemaProperties + scope
+func invoiceEnum(field typedField) typedField {
+	scope := field.enum
 	codes := make(map[string]string)
 	for _, item := range vocabulary.Inventory() {
 		if item.Kind == vocabulary.Enum && item.Scope == scope {
@@ -83,10 +83,11 @@ func invoiceEnum(scope string) func(string) string {
 	}
 	body, _ := json.Marshal(codes)
 	lookup := "'" + strings.ReplaceAll(string(body), "'", "''") + "'::jsonb"
-	return func(value string) string {
+	field.enumSQL = func(value string) string {
 		// The column rejects the empty slug for unknown codes.
 		return "CASE WHEN " + value + " IS NOT NULL THEN COALESCE(" + lookup + "->>(" + value + "),'') END"
 	}
+	return field
 }
 
 func storeInvoicePage(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64, _ bool) error {

@@ -17,7 +17,6 @@ import (
 
 	"github.com/Su3h7aM/olist-mcp/internal/policy"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
-	"github.com/Su3h7aM/olist-mcp/internal/vocabulary"
 )
 
 const (
@@ -44,27 +43,28 @@ func NewTypedReader(ctx context.Context, pool *pgxpool.Pool) (*TypedReader, erro
 
 // NewTypedReaderWithClock sets the clock used to check list age and retry time.
 func NewTypedReaderWithClock(ctx context.Context, pool *pgxpool.Pool, now func() time.Time) (*TypedReader, error) {
-	model, err := buildReadModel()
+	specs := replica.Registry()
+	columns, err := replica.ReadColumns(ctx, pool, specs)
+	if err != nil {
+		return nil, err
+	}
+	model, err := buildReadModel(specs, columns)
 	if err != nil {
 		return nil, err
 	}
 	r := &TypedReader{pool: pool, model: model, now: now, resources: make(map[string]replica.ResourceSpec)}
 	for _, entity := range model.entities {
-		source, ok := vocabulary.Olist(vocabulary.Resource, "", entity.name)
-		if !ok {
-			return nil, fmt.Errorf("missing replica source for %s", entity.name)
-		}
-		table, ok := vocabulary.TableOf(source)
-		spec, registered := replica.ResourceByName(table)
-		if !ok || !registered || spec.ListOperation != entity.listOperation ||
-			entity.demand.operation != "" && spec.Detail.Operation != entity.demand.operation {
-			return nil, fmt.Errorf("missing or mismatched replica entry for %s", entity.name)
-		}
+		spec, _ := replica.ResourceByName(entity.resource)
 		r.resources[entity.name] = spec
 	}
 	checks, err := model.relationRequirements(r.tableFor)
 	if err != nil {
 		return nil, err
+	}
+	for _, check := range checks {
+		if !slices.ContainsFunc(columns[check.SourceTable], func(c replica.ReadColumn) bool { return c.Name == check.SourceColumn }) {
+			return nil, fmt.Errorf("replica reader cannot select %s.%s", check.SourceTable, check.SourceColumn)
+		}
 	}
 	if err := replica.CheckRelations(ctx, pool, checks); err != nil {
 		return nil, err

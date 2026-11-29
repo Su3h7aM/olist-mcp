@@ -40,6 +40,7 @@ Rules:
 - [P0007-1](PROPOSALS.md#p0007-1-retry-policy-for-uncertain-refresh-results) Retry policy for uncertain refresh results. Issue 0007. accepted (D0039).
 
 ## Refused
+- [P0091-1](PROPOSALS.md#p0091-1-allow-one-read-to-select-all-invoice-fields) Allow one read to select all invoice fields. Issue 0091. refused (coordinator).
 - [P0059-1](PROPOSALS.md#p0059-1-keep-current-mcp-labels-while-adding-english-labels) Keep current MCP labels while adding English labels. Issue 0059. refused.
 
 ## Withdrawn

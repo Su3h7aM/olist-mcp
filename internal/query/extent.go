@@ -29,7 +29,7 @@ func (r *TypedReader) proveExtent(ctx context.Context, tx pgx.Tx, plan readPlan,
 			conditions += " AND root.olist_id=$2"
 			gap.operation, gap.id = demand.Operation, demand.ID
 			var fresh bool
-			query := "SELECT EXISTS (SELECT FROM " + from + " WHERE " + conditions + " AND " + visibleRow(root, "root") + " AND " + detailFresh("root", 3, spec.HasDetailStage()) + ")"
+			query := "SELECT EXISTS (SELECT FROM " + from + " WHERE " + conditions + " AND " + visibleRow(root, "root") + " AND " + detailFresh(root.Entity, "root", 3, spec.HasDetailStage()) + ")"
 			interval := spec.Interval
 			if interval == 0 {
 				interval = 15 * time.Minute
@@ -113,6 +113,16 @@ func (r *TypedReader) relationGenerations(ctx context.Context, tx pgx.Tx, accoun
 // field could both hide a valid row and introduce an invalid row in the page.
 func (r *TypedReader) proveRelations(ctx context.Context, tx pgx.Tx, selector *selectorPlan, alias, from, conditions, account string, args []any, knownID, root bool) (*readGap, error) {
 	spec := r.resources[selector.Entity.name]
+	if selector.Observation&listObservation != 0 && spec.ListOperation != "" && (!root || knownID) {
+		// A known-ID load can prove the detail while leaving list-only fields empty.
+		coverage := "replica.read_coverage($1," + fmt.Sprintf("$%d)", len(args)+1)
+		predicate := "EXISTS (SELECT FROM " + coverage + " coverage WHERE coverage.list_observed_at >= statement_timestamp() - " +
+			fmt.Sprintf("$%d::interval", len(args)+2) + " AND " + listMembership(alias, "coverage.list_revision") + ")"
+		gap := readGap{account: account, resource: spec.Resource}
+		if missing, err := findStaleObservation(ctx, tx, gap, alias, from, conditions, predicate, append(args, spec.Name, spec.Interval)); err != nil || missing != nil {
+			return missing, err
+		}
+	}
 	requiresDetail := selector.Observation&detailObservation != 0
 	if !root {
 		// A fresh parent proves its reference identity, including a URL derived
@@ -122,19 +132,21 @@ func (r *TypedReader) proveRelations(ctx context.Context, tx pgx.Tx, selector *s
 			slices.ContainsFunc(selector.Where, func(p boundPredicate) bool { return usesTargetData(p.Field) }) ||
 			slices.ContainsFunc(selector.Fixed[account], func(p boundPredicate) bool { return usesTargetData(p.Field) })
 	}
-	if requiresDetail && spec.HasDetailStage() && !(root && knownID) {
-		predicate := detailFresh(alias, len(args)+1, true)
-		var id int64
-		query := "SELECT " + alias + ".olist_id FROM " + from + " WHERE " + conditions + " AND NOT COALESCE((" + predicate + "),false) LIMIT 1"
-		err := tx.QueryRow(ctx, query, append(args, spec.Interval)...).Scan(&id)
-		if err == nil {
-			return &readGap{account: account, operation: spec.Detail.Operation, resource: spec.Resource, id: id}, nil
-		}
-		if !errors.Is(err, pgx.ErrNoRows) {
-			return nil, err
+	if requiresDetail && spec.Parent.Name == "" && spec.HasDetailStage() && !(root && knownID) {
+		predicate := detailFresh(selector.Entity, alias, len(args)+1, true)
+		gap := readGap{account: account, operation: spec.Detail.Operation, resource: spec.Resource}
+		if missing, err := findStaleObservation(ctx, tx, gap, alias, from, conditions, predicate, append(args, spec.Interval)); err != nil || missing != nil {
+			return missing, err
 		}
 	}
 	for _, relation := range selector.Include {
+		if edge := relation.Edge; edge.checkedAt != "" {
+			predicate := alias + "." + ident(edge.checkedAt) + " >= statement_timestamp() - " + fmt.Sprintf("$%d::interval", len(args)+1)
+			gap := readGap{account: account, operation: edge.collectionOperation, resource: spec.Resource}
+			if missing, err := findStaleObservation(ctx, tx, gap, alias, from, conditions, predicate, append(args, spec.Interval)); err != nil || missing != nil {
+				return missing, err
+			}
+		}
 		child := relation.Child
 		next := alias + "_child"
 		joined := from + " JOIN " + replicaTable(child.Table) + " " + next + " ON " + joinOn(relation.Edge, alias, next)
@@ -146,6 +158,15 @@ func (r *TypedReader) proveRelations(ctx context.Context, tx pgx.Tx, selector *s
 	return nil, nil
 }
 
+func findStaleObservation(ctx context.Context, tx pgx.Tx, gap readGap, alias, from, conditions, predicate string, args []any) (*readGap, error) {
+	query := "SELECT " + alias + ".olist_id FROM " + from + " WHERE " + conditions + " AND NOT COALESCE((" + predicate + "),false) LIMIT 1"
+	err := tx.QueryRow(ctx, query, args...).Scan(&gap.id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return &gap, err
+}
+
 // Later full-sweep pages can move a row to a newer scan revision. A list
 // update can also discover a row before its upstream position is known.
 func listMembership(alias, revision string) string {
@@ -153,16 +174,19 @@ func listMembership(alias, revision string) string {
 }
 
 func visibleRow(selector *selectorPlan, alias string) string {
-	condition := alias + ".deleted_at IS NULL"
-	if selector.Entity.listOperation != "" {
-		condition += " AND " + alias + ".missed_scans=0"
+	conditions := []string{"true"}
+	if selector.Entity.softDelete {
+		conditions = append(conditions, alias+".deleted_at IS NULL")
 	}
-	return condition
+	if selector.Entity.missedScans {
+		conditions = append(conditions, alias+".missed_scans=0")
+	}
+	return strings.Join(conditions, " AND ")
 }
 
-func detailFresh(alias string, arg int, standalone bool) string {
+func detailFresh(entity entityDescriptor, alias string, arg int, standalone bool) string {
 	if !standalone {
 		return alias + ".detail_loaded AND " + alias + ".synced_at >= statement_timestamp() - " + fmt.Sprintf("$%d::interval", arg)
 	}
-	return strings.Join([]string{alias + ".detail IS NOT NULL", "NOT " + alias + ".detail_pending", alias + "." + fmt.Sprintf(detailCurrent, arg)}, " AND ")
+	return strings.Join([]string{alias + "." + entity.detailPresent, "NOT " + alias + ".detail_pending", alias + "." + fmt.Sprintf(detailCurrent, arg)}, " AND ")
 }

@@ -76,9 +76,9 @@ func (r Resource) storeReceiptCollection(ctx context.Context, tx Tx, account str
 	if err := lockResource(ctx, tx, account); err != nil {
 		return err
 	}
-	var parentLocalID, currentParentRevision int64
-	err = tx.QueryRow(ctx, `SELECT id,revision FROM `+spec.Parent.Table()+`
-  WHERE account_id=$1 AND olist_id=$2 AND deleted_at IS NULL`, account, upstreamID).Scan(&parentLocalID, &currentParentRevision)
+	var parentLocalID, currentParentRevision, currentReceiptsRevision int64
+	err = tx.QueryRow(ctx, `SELECT id,revision,COALESCE(receipts_revision,0) FROM `+spec.Parent.Table()+`
+  WHERE account_id=$1 AND olist_id=$2 AND deleted_at IS NULL`, account, upstreamID).Scan(&parentLocalID, &currentParentRevision, &currentReceiptsRevision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errors.New("receipt parent is not replicated")
 	}
@@ -89,7 +89,7 @@ func (r Resource) storeReceiptCollection(ctx context.Context, tx Tx, account str
 	if fence == 0 {
 		fence = revision - 1
 	}
-	if currentParentRevision > fence {
+	if currentParentRevision > fence || currentReceiptsRevision >= revision {
 		return nil
 	}
 
@@ -121,5 +121,9 @@ func (r Resource) storeReceiptCollection(ctx context.Context, tx Tx, account str
    revision=CASE WHEN missed_scans>=1 THEN $3 ELSE revision END
   WHERE account_id=$1 AND `+parentColumn+`=$2 AND deleted_at IS NULL AND revision<$3
    AND NOT (olist_id=ANY($4::bigint[]))`, account, parentLocalID, revision, ids)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `UPDATE `+spec.Parent.Table()+` SET receipts_checked_at=statement_timestamp(),receipts_revision=$2 WHERE id=$1`, parentLocalID, revision)
 	return err
 }

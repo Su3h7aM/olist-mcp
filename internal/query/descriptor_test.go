@@ -4,64 +4,78 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Su3h7aM/olist-mcp/internal/vocabulary"
+	"github.com/Su3h7aM/olist-mcp/internal/catalog/naming"
+	"github.com/Su3h7aM/olist-mcp/internal/replica"
 )
 
+// Compiler unit tests use a small column fixture. The MCP parity test uses the
+// current migrations and covers the full registry.
+func testReadModel() (readModel, error) {
+	specs := replica.Registry()
+	columns := make(map[string][]replica.ReadColumn)
+	for _, spec := range specs {
+		columns[spec.TableName()] = []replica.ReadColumn{{Name: "olist_id", Type: "bigint", Index: "fixture_index"}, {Name: "deleted_at", Type: "timestamp with time zone"}, {Name: "detail_loaded", Type: "boolean"}}
+	}
+	columns["orders"] = append(columns["orders"],
+		replica.ReadColumn{Name: "order_number", Type: "bigint", Index: "fixture_index"},
+		replica.ReadColumn{Name: "status", Type: "bigint", Index: "fixture_index"},
+		replica.ReadColumn{Name: "total_value", Type: "numeric"},
+		replica.ReadColumn{Name: "created_at", Type: "text"},
+	)
+	columns["order_items"] = []replica.ReadColumn{{Name: "ordinal", Type: "integer"}, {Name: "quantity", Type: "numeric"}}
+	columns["products"] = append(columns["products"], replica.ReadColumn{Name: "name", Type: "text", Index: "fixture_index"})
+	return buildReadModel(specs, columns)
+}
+
 func TestReadModel(t *testing.T) {
-	model, err := buildReadModel()
+	model, err := testReadModel()
 	if err != nil {
 		t.Fatal(err)
 	}
-	wants := map[string]string{"orders": "idPedido", "contacts": "idContato", "products": "idProduto", "orders/items": ""}
-	wants["invoices"] = "idNota"
-	enumScopes := make(map[string]bool)
-	for _, item := range vocabulary.Inventory() {
-		if item.Kind == vocabulary.Enum {
-			if _, ok := vocabulary.English(item.Kind, item.Scope, item.Olist); ok {
-				enumScopes[item.Scope] = true
-			}
-		}
+	wants := map[string]string{
+		"orders": "idPedido", "contacts": "idContato", "products": "idProduto", "order_items": "", "invoices": "idNota",
+		"crm_stages": "idEstagio", "crm_subjects": "idAssunto", "contact_types": "",
 	}
 	for _, entity := range model.entities {
-		if want, ok := wants[entity.name]; ok && entity.demand.pathParameter != want {
-			t.Errorf("%s maps record identity to %q, want %q", entity.name, entity.demand.pathParameter, want)
+		if !naming.Slug(entity.name) {
+			t.Errorf("invalid entity name %q", entity.name)
 		}
-		for _, field := range entity.fields {
-			if field.enumScope != "" && !enumScopes[field.enumScope] {
-				t.Errorf("%s.%s has no reviewed values in %s", entity.name, field.name, field.enumScope)
+		if want, ok := wants[entity.name]; ok {
+			if entity.demand.pathParameter != want {
+				t.Errorf("%s maps record identity to %q, want %q", entity.name, entity.demand.pathParameter, want)
 			}
+			delete(wants, entity.name)
 		}
 	}
-	tables := map[string]string{"orders": "orders", "contacts": "contacts", "products": "products", "orders/items": "order_items", "invoices": "invoices"}
-	checks, err := model.relationRequirements(func(entity string) (string, bool) {
-		table, exists := tables[entity]
-		return table, exists
-	})
+	if len(wants) != 0 {
+		t.Errorf("missing entities %v", wants)
+	}
+	checks, err := model.relationRequirements(queryTestTable)
 	if err != nil {
 		t.Fatal(err)
 	}
-	joins := map[[3]string]bool{
-		{"orders", "customer_id", "contacts"}:     true,
-		{"orders", "invoice_id", "invoices"}:      true,
-		{"order_items", "order_id", "orders"}:     true,
-		{"order_items", "product_id", "products"}: true,
-	}
+	joins := make(map[[3]string]bool)
 	for _, relation := range checks {
-		key := [3]string{relation.SourceTable, relation.SourceColumn, relation.TargetTable}
-		if !joins[key] {
-			t.Errorf("unexpected relation %v", key)
+		joins[[3]string{relation.SourceTable, relation.SourceColumn, relation.TargetTable}] = true
+	}
+	for _, spec := range replica.Registry() {
+		for _, ref := range spec.Relations {
+			key := [3]string{spec.TableName(), ref.Column, ref.Target.TableName()}
+			if !joins[key] {
+				t.Errorf("missing relation %v", key)
+			}
+			delete(joins, key)
 		}
-		delete(joins, key)
 	}
 	if len(joins) != 0 {
-		t.Errorf("missing relations %v", joins)
+		t.Errorf("relations absent from registry: %v", joins)
 	}
 }
 
 func TestReadModelRejectsPayloadPaths(t *testing.T) {
 	for _, path := range []string{"raw", "detail", "list_item", "raw->>'name'", `raw #>> '{customer,id}'`} {
 		t.Run(path, func(t *testing.T) {
-			model, err := buildReadModel()
+			model, err := testReadModel()
 			if err != nil {
 				t.Fatal(err)
 			}

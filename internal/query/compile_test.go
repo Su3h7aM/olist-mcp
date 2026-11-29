@@ -8,7 +8,7 @@ import (
 )
 
 func TestCompileReadSQL(t *testing.T) {
-	model, err := buildReadModel()
+	model, err := testReadModel()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestCompileReadSQL(t *testing.T) {
 }
 
 func TestCompileReadGroupAndKnownID(t *testing.T) {
-	model, err := buildReadModel()
+	model, err := testReadModel()
 	if err != nil {
 		t.Fatal(err)
 	}

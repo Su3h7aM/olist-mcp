@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/vocabulary"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -185,7 +186,7 @@ func (m readModel) planRead(tableFor func(string) (string, bool), request readRe
 func (p *planner) selector(index int, s readSelection, depth, parentRows int, toOne bool) (*selectorPlan, error) {
 	entity := p.model.entities[index]
 	for _, grant := range p.grants {
-		if !grant.ReadModules[entity.module] {
+		if entity.module != "" && !grant.ReadModules[entity.module] {
 			return nil, deniedReadModule
 		}
 	}
@@ -299,7 +300,7 @@ func queryField(entity entityDescriptor, name string) (fieldDescriptor, bool) {
 func (p *planner) predicate(entity entityDescriptor, input readPredicate) (boundPredicate, error) {
 	field, exists := queryField(entity, input.Field)
 	operator, known := vocabulary.Olist(vocabulary.Filter, "", input.Operator)
-	if !exists || field.documentPath != "" || !known || len(input.Values) == 0 {
+	if !exists || field.indexKey == "" || !known || len(input.Values) == 0 {
 		return boundPredicate{}, invalidReadSelection
 	}
 	switch operator {
@@ -346,6 +347,9 @@ func predicateValue(field fieldDescriptor, input json.RawMessage) (any, bool) {
 		if !ok {
 			return nil, false
 		}
+		if field.enumSlug {
+			return slug, true
+		}
 		if field.kind == integer {
 			input = json.RawMessage(code)
 		} else {
@@ -366,6 +370,21 @@ func predicateValue(field fieldDescriptor, input json.RawMessage) (any, bool) {
 			return nil, false
 		}
 		return number, true
+	case boolType:
+		var value bool
+		err := json.Unmarshal(input, &value)
+		return value, err == nil
+	case date, timestamp:
+		var value string
+		if json.Unmarshal(input, &value) != nil {
+			return nil, false
+		}
+		layout := time.DateOnly
+		if field.kind == timestamp {
+			layout = time.RFC3339
+		}
+		instant, err := time.Parse(layout, value)
+		return instant, err == nil
 	case text:
 		var value string
 		if json.Unmarshal(input, &value) != nil || strings.ContainsRune(value, 0) {

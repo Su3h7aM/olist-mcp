@@ -136,9 +136,9 @@ func (b *sqlRead) groupStatement(plan readPlan, alias string, predicates []strin
 			sum := "sum(" + alias + "." + ident(field.column) + ")"
 			sums = append(sums, b.arg(field.name, "text"), b.decimalValue(sum, field.unit))
 		}
-		metrics = append(metrics, "'sum'", "jsonb_build_object("+strings.Join(sums, ",")+")")
+		metrics = append(metrics, "'sum'", jsonObject(sums))
 	}
-	data := "jsonb_build_object('group'," + group + ",'metrics',jsonb_build_object(" + strings.Join(metrics, ",") + "))"
+	data := "jsonb_build_object('group'," + group + ",'metrics'," + jsonObject(metrics) + ")"
 	keys := strings.Join(groupColumns, ",")
 	statement := "SELECT " + groupColumns[0] + "::text,NULL::bigint," + data + "," + issue +
 		" FROM " + source + " GROUP BY " + keys + " ORDER BY " + keys + " LIMIT " + b.arg(limit, "bigint")
@@ -221,7 +221,7 @@ func (b *sqlRead) projection(plan *selectorPlan, alias string) (string, string, 
 		case field.documentPath != "":
 			value = "replace(" + b.arg(field.documentPath, "text") + ",'{id}'," + column + "::text)||'?contas='||(" + b.arg(b.slugs, "text[]") + ")[array_position(" + accountArray + "," + alias + ".account_id)]"
 		case field.enumScope != "":
-			value = b.enumValue(field.enumValues, column)
+			value = b.enumValue(field, column)
 			issues = append(issues, "CASE WHEN "+column+" IS NOT NULL AND "+value+" IS NULL THEN 'unknown_enum' END")
 		case field.kind == decimal:
 			value = b.decimalValue(column, field.unit)
@@ -254,7 +254,7 @@ func (b *sqlRead) projection(plan *selectorPlan, alias string) (string, string, 
 	if len(issues) != 0 {
 		issue = "COALESCE(" + strings.Join(issues, ",") + ")"
 	}
-	return "jsonb_build_object(" + strings.Join(pairs, ",") + ")", joins.String(), issue
+	return jsonObject(pairs), joins.String(), issue
 }
 
 func (b *sqlRead) decimalValue(value, unit string) string {
@@ -264,11 +264,27 @@ func (b *sqlRead) decimalValue(value, unit string) string {
 	return "CASE WHEN " + value + " IS NOT NULL THEN jsonb_build_object('amount'," + value + "::text,'currency'," + b.arg(unit, "text") + ") END"
 }
 
-func (b *sqlRead) enumValue(values []enumValue, column string) string {
+// jsonb_build_object accepts at most 100 arguments on default installations.
+func jsonObject(pairs []string) string {
+	var objects []string
+	for batch := range slices.Chunk(pairs, 100) {
+		objects = append(objects, "jsonb_build_object("+strings.Join(batch, ",")+")")
+	}
+	if len(objects) == 0 {
+		return "'{}'::jsonb"
+	}
+	return strings.Join(objects, "||")
+}
+
+func (b *sqlRead) enumValue(field fieldDescriptor, column string) string {
 	var result strings.Builder
 	result.WriteString("(CASE " + column + "::text")
-	for _, value := range values {
-		result.WriteString(" WHEN " + b.arg(value.code, "text") + " THEN " + b.arg(value.slug, "text"))
+	for _, value := range field.enumValues {
+		code := value.code
+		if field.enumSlug {
+			code = value.slug
+		}
+		result.WriteString(" WHEN " + b.arg(code, "text") + " THEN " + b.arg(value.slug, "text"))
 	}
 	result.WriteString(" END)")
 	return result.String()
