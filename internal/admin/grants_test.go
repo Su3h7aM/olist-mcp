@@ -16,7 +16,7 @@ import (
 const receivables = "ListarContasReceberAction"
 
 func TestGrantScopesAccountsAndCleansFilters(t *testing.T) {
-	store := &fakeCredentialStore{}
+	store := &fakeCredentialStore{list: []storage.Credential{{ID: "cred-1", Status: storage.CredentialStatusActive}}}
 	svc := NewCredentials(store)
 	err := svc.Grant(context.Background(), testActor, "cred-1", PermissionDraft{
 		Accounts:   []string{"empresa_02", "empresa_01"},

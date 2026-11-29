@@ -53,8 +53,13 @@ type exposureNote struct {
 }
 
 func exposureNotes(grants []storage.OperationGrant) []exposureNote {
+	return notesOf(admin.UnfilteredRoutes(grants))
+}
+
+// notesOf groups exposures by the filtered list.
+func notesOf(exposures []admin.Exposure) []exposureNote {
 	var notes []exposureNote
-	for _, exposure := range admin.UnfilteredRoutes(grants) {
+	for _, exposure := range exposures {
 		at := slices.IndexFunc(notes, func(note exposureNote) bool { return note.list == exposure.List.Summary })
 		if at < 0 {
 			at = len(notes)

@@ -123,7 +123,8 @@ func (c *Credentials) SetPermissions(ctx context.Context, actor Actor, id string
 
 // Grant sets the operations of the drafted accounts to the drafted ones, with
 // their fixed filters. Other accounts keep their grants. An invalid draft is a
-// FormError.
+// FormError. A sensitive change waits for the operator: the error is a
+// *ConfirmationError until the draft holds the token of its plan.
 func (c *Credentials) Grant(ctx context.Context, actor Actor, id string, draft PermissionDraft) error {
 	if err := requireID(id); err != nil {
 		return err
@@ -146,11 +147,40 @@ func (c *Credentials) Grant(ctx context.Context, actor Actor, id string, draft P
 	if err != nil {
 		return err
 	}
-	err = c.store.SetCredentialAccountPermissions(ctx, id, slugs, grants, draft.ReviewedFilters, actor.audit("credential.permissions"))
-	if errors.Is(err, storage.ErrUnreviewedFixedFilter) {
-		return FormError{FieldAccounts, "A fixed filter changed or was not shown. Open the account separately to review its filters before you save."}
+	plan, err := c.plan(ctx, id, slugs, operations, draft.Loaded)
+	if err != nil {
+		return err
 	}
-	return err
+	reviewed := draft.ReviewedFilters
+	switch {
+	case draft.Confirmed == plan.Token:
+		reviewed = append(slices.Clone(reviewed), plan.filterRevisions(id)...)
+	case plan.NeedsConfirmation():
+		return &ConfirmationError{plan}
+	}
+	err = c.store.SetCredentialAccountPermissions(ctx, id, slugs, grants, reviewed, actor.audit("credential.permissions"))
+	if !errors.Is(err, storage.ErrUnreviewedFixedFilter) {
+		return err
+	}
+	// The store found a change of a filter that nobody showed, for example one
+	// saved after the plan. The operator confirms the plan of the grants as they
+	// are now.
+	if plan, err = c.plan(ctx, id, slugs, operations, draft.Loaded); err != nil {
+		return err
+	}
+	return &ConfirmationError{plan}
+}
+
+// plan reads the credential and compares its grants with the drafted ones.
+func (c *Credentials) plan(ctx context.Context, id string, slugs []string, operations []storage.OperationGrant, loaded []string) (SavePlan, error) {
+	credential, err := c.store.GetCredential(ctx, id)
+	switch {
+	case err != nil:
+		return SavePlan{}, err
+	case credential.Status == storage.CredentialStatusRevoked:
+		return SavePlan{}, ErrCredentialRevoked
+	}
+	return planSave(credential, slugs, operations, loaded), nil
 }
 
 // RemoveAccount takes all access to one account away from a credential.

@@ -1,0 +1,140 @@
+package web
+
+import (
+	"github.com/Su3h7aM/olist-mcp/internal/admin"
+	"github.com/Su3h7aM/olist-mcp/internal/web/components"
+)
+
+// confirmationOutlet is where the editor shows the confirmation. It is always
+// in the form, so a Datastar patch finds it, and the buttons of the dialog
+// send the form. Without scripts the dialog stands in the page.
+templ confirmationOutlet(view *confirmation) {
+	<div id="permissions-confirm">
+		if view != nil {
+			@confirmationDialog(view)
+		}
+	</div>
+}
+
+templ confirmationDialog(view *confirmation) {
+	{{
+		// A new plan is a new dialog, which opens again.
+		id := "confirm-" + view.token[:12]
+		variant := "default"
+		if view.widens {
+			variant = "destructive"
+		}
+	}}
+	@components.Modal(components.ModalArgs{
+		ID:          id,
+		LabelledBy:  id + "-title",
+		DescribedBy: id + "-text",
+		Class:       "max-w-md",
+		Open:        true,
+		// Nothing is saved yet, so leaving the page still asks first.
+		OnShow:     "el.closest('form').toggleAttribute('data-dirty', true)",
+		Attributes: templ.Attributes{"data-on:close": "el.remove()"},
+	}) {
+		<div class="p-6">
+			@components.DialogTitle(id + "-title") { { view.title } }
+			@components.DialogDescription(id + "-text") { Check what this save changes. Nothing is saved yet. }
+			<div class="mt-4 grid gap-3">
+				for _, group := range view.groups {
+					@changeBlock(group)
+				}
+			</div>
+			@components.DialogFooter() {
+				@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Attributes: templ.Attributes{"name": "set", "value": choiceCancel, "data-on:click__prevent": components.DialogClose, "autofocus": true}}) { Cancel }
+				@components.Button(components.ButtonArgs{Type: "submit", Variant: variant, Attributes: templ.Attributes{"name": "confirm", "value": view.token}}) { Save access }
+			}
+		</div>
+	}
+}
+
+templ changeBlock(group changeGroup) {
+	<section class="grid gap-3 rounded-lg border px-4 py-3 text-sm">
+		<h3 class="font-semibold break-words">{ joinNames(group.accounts) }</h3>
+		if group.replaced {
+			<div>
+				@components.Badge("info") { Replaces the stored access }
+				<p class="mt-1 text-muted-foreground">The editor did not load the access that this save replaces.</p>
+			</div>
+		}
+		for _, added := range group.added {
+			<div class="min-w-0">
+				@components.Badge(levelTone(added.level)) { Adds { levelNoun(added.level, added.granted()) } }
+				@operationLines(added)
+			</div>
+		}
+		for _, removed := range group.removed {
+			<div class="min-w-0">
+				@components.Badge("muted") { Removes { levelNoun(removed.level, removed.granted()) } }
+				@operationLines(removed)
+			</div>
+		}
+		for _, filter := range group.filters {
+			<div class="min-w-0">
+				@components.Badge(filterTone(filter)) { { filterChangeTitle(filter) } }
+				<p class="mt-1 break-words">
+					{ operationName(filter.Operation) }
+					if len(filter.Before) > 0 {
+						@filterCode(filterValues(filter.Parameter, filter.Before))
+					}
+					if len(filter.Before) > 0 && len(filter.After) > 0 {
+						{ " becomes " }
+					}
+					if len(filter.After) > 0 {
+						@filterCode(filterValues(filter.Parameter, filter.After))
+					}
+				</p>
+				if filter.Changes() && len(filter.After) == 0 {
+					<p class="mt-1 text-muted-foreground">The client can then read the records that this filter hides.</p>
+				}
+			</div>
+		}
+		if len(group.invalid) > 0 {
+			<div class="min-w-0">
+				@components.Badge("muted") { Removes grants that no longer work }
+				for _, id := range group.invalid {
+					<p class="mt-1 break-words">{ brokenGrant(id) }</p>
+				}
+			</div>
+		}
+		if len(group.exposures) > 0 {
+			@exposureWarnings(group.exposures)
+		}
+	</section>
+}
+
+// operationLines names the operations of an access by resource, or counts them
+// when there are too many to name.
+templ operationLines(access levelAccess) {
+	if access.summarized() {
+		<p class="mt-1 break-words text-muted-foreground">{ access.counts() }</p>
+	} else {
+		for _, resource := range access.resources {
+			<p class="mt-1 break-words"><span class="font-medium">{ resource.Resource }:</span> { operationNames(resource) }</p>
+		}
+	}
+}
+
+templ filterCode(text string) {
+	<code class="ml-1 inline-block max-w-full rounded-sm border bg-muted px-1.5 py-0.5 font-mono text-xs break-all">{ text }</code>
+}
+
+func levelTone(level admin.Level) string {
+	switch level {
+	case admin.LevelDelete:
+		return "destructive"
+	case admin.LevelWrite:
+		return "warning"
+	}
+	return "muted"
+}
+
+func filterTone(change admin.FilterChange) string {
+	if change.Changes() {
+		return "warning"
+	}
+	return "muted"
+}

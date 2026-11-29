@@ -59,8 +59,12 @@ type PermissionDraft struct {
 	// Filters holds the entered filter values by operation ID and parameter.
 	// Empty values set no filter.
 	Filters map[string]map[string][]string
-	// ReviewedFilters holds the revisions of the fixed filters loaded by the editor.
+	// Loaded names the accounts whose stored access the editor showed, and
+	// ReviewedFilters holds the revisions of the fixed filters it showed.
+	Loaded          []string
 	ReviewedFilters []string
+	// Confirmed is the token of the plan that the operator confirmed.
+	Confirmed string
 }
 
 // Selected returns one grant per chosen operation with the entered filters,

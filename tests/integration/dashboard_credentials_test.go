@@ -89,10 +89,15 @@ func TestDashboardCredentialWorkflow(t *testing.T) {
 	// Nothing is granted by default.
 	e.assertError(g.getAs(token, company, "/contas-receber"), http.StatusNotFound, "account_not_found")
 	const createOrder = "CriarPedidoAction"
-	page(http.MethodPost, path+"/permissions", url.Values{
+	// A grant with a write waits for the operator.
+	grant := url.Values{
 		"account": {company}, "op": {receivables, "ObterContaReceberAction", createOrder},
 		admin.FilterField(receivables, "situacao"): {"atrasadas"},
-	}, http.StatusSeeOther)
+	}
+	asked := page(http.MethodPost, path+"/permissions", grant, http.StatusOK, "change data in Olist?", "Adds 1 write")
+	e.assertError(g.getAs(token, company, "/contas-receber"), http.StatusNotFound, "account_not_found")
+	grant.Set("confirm", confirmToken(t, asked))
+	page(http.MethodPost, path+"/permissions", grant, http.StatusSeeOther)
 	page(http.MethodGet, path, nil, http.StatusOK, "situacao=atrasadas", "A fixed filter does not limit every route")
 	e.assertData(g.getAs(token, company, "/contas-receber"), company, "/contas-receber")
 
@@ -270,9 +275,28 @@ func TestDashboardPermissionSaveKeepsUnseenFixedFilters(t *testing.T) {
 		return count
 	}
 	initialAudit := audit(parameter)
-	status, body := request(http.MethodPost, "", url.Values{
-		"edit": {first}, "account": {first, second}, "op": {operation}, field: {""},
-	})
+	// ask posts a form that must wait for the operator and returns the answer.
+	ask := func(form url.Values, fragments ...string) string {
+		t.Helper()
+		status, body := request(http.MethodPost, "", form)
+		if status != http.StatusOK {
+			t.Fatalf("save status %d, want a confirmation", status)
+		}
+		for _, fragment := range append(fragments, "Nothing is saved yet.") {
+			if !strings.Contains(body, fragment) {
+				t.Errorf("confirmation: missing %q", fragment)
+			}
+		}
+		return confirmToken(t, body)
+	}
+	confirm := func(form url.Values, token string) {
+		t.Helper()
+		confirmed := maps.Clone(form)
+		confirmed.Set("confirm", token)
+		if status, _ := request(http.MethodPost, "", confirmed); status != http.StatusSeeOther {
+			t.Fatalf("confirmed save = %d", status)
+		}
+	}
 	assertFilters := func(want map[string][]string) {
 		t.Helper()
 		stored, err := e.creds.Get(ctx, id)
@@ -280,22 +304,19 @@ func TestDashboardPermissionSaveKeepsUnseenFixedFilters(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(stored.Operations) != 2 || len(stored.Operations[0].FixedFilters) != 0 || !maps.EqualFunc(stored.Operations[1].FixedFilters, want, slices.Equal) {
-			t.Fatalf("save status %d, stored grants %+v: want unfiltered first account and second account filters %v", status, stored.Operations, want)
+			t.Fatalf("stored grants %+v: want unfiltered first account and second account filters %v", stored.Operations, want)
 		}
 	}
+	// A save that would drop the filter of an account that the editor did not
+	// load changes nothing until the operator confirms it.
+	ask(url.Values{"edit": {first}, "account": {first, second}, "op": {operation}, field: {""}},
+		"Replaces the stored access", "Removes a fixed filter", "situacao=atrasadas")
 	assertFilters(map[string][]string{parameter: {"atrasadas"}})
-	assertRejected := func(status int, body string) {
-		t.Helper()
-		if status != http.StatusBadRequest || !strings.Contains(body, `role="alert"`) || !strings.Contains(body, "Open the account separately") {
-			t.Fatalf("save status %d, want an inline form error with a recovery step", status)
-		}
-	}
-	assertRejected(status, body)
 	if count := audit(parameter); count != initialAudit {
-		t.Fatalf("rejected save wrote an audit row: %d, want %d", count, initialAudit)
+		t.Fatalf("an unconfirmed save wrote an audit row: %d, want %d", count, initialAudit)
 	}
 
-	// A form for the second account can change a filter that it loaded.
+	// A change of a filter that the editor loaded waits too.
 	reviewField := "reviewed." + field
 	revision := regexp.MustCompile(`name="` + regexp.QuoteMeta(reviewField) + `" value="([a-f0-9]+)"`)
 	openSecond := func(value string) url.Values {
@@ -310,38 +331,47 @@ func TestDashboardPermissionSaveKeepsUnseenFixedFilters(t *testing.T) {
 	stale := openSecond("atrasadas")
 	fresh := openSecond("atrasadas")
 	fresh.Set(field, "pago")
-	if status, _ := request(http.MethodPost, "", fresh); status != http.StatusSeeOther {
-		t.Fatalf("reviewed filter change = %d", status)
-	}
+	token := ask(fresh, "Changes a fixed filter", "situacao=atrasadas", "situacao=pago")
+	assertFilters(map[string][]string{parameter: {"atrasadas"}})
+	confirm(fresh, token)
 	assertFilters(map[string][]string{parameter: {"pago"}})
 
+	// A confirmation holds for the filters that it showed: after another save,
+	// it shows the stored ones again.
 	stale.Set(field, "")
-	status, body = request(http.MethodPost, "", stale)
-	assertRejected(status, body)
-	match := revision.FindStringSubmatch(body)
-	if match == nil || match[1] != stale.Get(reviewField) {
-		t.Fatal("the rejected form did not keep the original revision")
-	}
-	assertRejected(request(http.MethodPost, "", stale))
-	assertFilters(map[string][]string{parameter: {"pago"}})
-	if count := audit(parameter); count != initialAudit+1 {
-		t.Fatalf("stale saves wrote audit rows: %d, want %d", count, initialAudit+1)
+	staleToken := ask(stale, "Removes a fixed filter", "situacao=pago")
+	fresh = openSecond("pago")
+	fresh.Set(field, "aberto")
+	confirm(fresh, ask(fresh, "Changes a fixed filter"))
+	stale.Set("confirm", staleToken)
+	ask(stale, "Removes a fixed filter", "situacao=aberto")
+	assertFilters(map[string][]string{parameter: {"aberto"}})
+	if count := audit(parameter); count != initialAudit+2 {
+		t.Fatalf("stale saves wrote audit rows: %d, want %d", count, initialAudit+2)
 	}
 
-	fresh = openSecond("pago")
+	fresh = openSecond("aberto")
 	fresh.Del(field)
-	assertRejected(request(http.MethodPost, "", fresh))
-	assertFilters(map[string][]string{parameter: {"pago"}})
+	ask(fresh, "Removes a fixed filter")
+	assertFilters(map[string][]string{parameter: {"aberto"}})
 	const added = "idVenda"
 	fresh.Set(field, "")
 	fresh.Set(admin.FilterField(operation, added), "42")
-	if status, _ := request(http.MethodPost, "", fresh); status != http.StatusSeeOther {
-		t.Fatalf("reviewed filter removal = %d", status)
-	}
+	confirm(fresh, ask(fresh, "Removes a fixed filter", "Adds a fixed filter"))
 	assertFilters(map[string][]string{added: {"42"}})
-	if count := audit(added, parameter); count != initialAudit+2 {
-		t.Fatalf("audit row count = %d, want %d", count, initialAudit+2)
+	if count := audit(added, parameter); count != initialAudit+3 {
+		t.Fatalf("audit row count = %d, want %d", count, initialAudit+3)
 	}
+}
+
+// confirmToken reads the token of the confirmation that a page shows.
+func confirmToken(t *testing.T, body string) string {
+	t.Helper()
+	found := regexp.MustCompile(`name="confirm" value="([a-f0-9]{64})"`).FindStringSubmatch(body)
+	if found == nil {
+		t.Fatal("no confirmation in the answer")
+	}
+	return found[1]
 }
 
 func waitForOlistDenial(t *testing.T, e *env, account, operation string) string {

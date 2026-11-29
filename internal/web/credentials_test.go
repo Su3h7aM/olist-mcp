@@ -3,8 +3,10 @@ package web
 import (
 	"context"
 	"crypto/sha256"
+	"maps"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -303,6 +305,12 @@ func TestSavePermissions(t *testing.T) {
 	}
 
 	form.Set(field, "")
+	// The form did not load the access of north, so the save waits.
+	code, _, body = f.post("/credentials/partner/permissions", form)
+	if code != http.StatusOK || len(f.store.changes) != 0 {
+		t.Fatalf("replacing save = %d, changes %v", code, f.store.changes)
+	}
+	form.Set("confirm", confirmToken(t, body))
 	code, location, _ := f.post("/credentials/partner/permissions", form)
 	if code != http.StatusSeeOther || location != "/operator/credentials/partner" || len(f.store.granted) != 2 {
 		t.Fatalf("save = %d %q %+v", code, location, f.store.granted)
@@ -319,7 +327,60 @@ func TestSavePermissions(t *testing.T) {
 		return serve(f.handler, req).Body.String()
 	}
 	mustContain(t, "datastar rejection", send(url.Values{"op": {listReceivables}}), "datastar-patch-elements", `id="permissions-form"`, "Choose at least one account.")
-	mustContain(t, "datastar save", send(url.Values{"account": {"north"}, "op": {listReceivables}}), "datastar-patch-signals", `"goto":"/operator/credentials/partner"`)
+	mustContain(t, "datastar save", send(url.Values{"edit": {"north"}, "account": {"north"}, "op": {listReceivables, getReceivable}, admin.FilterField(listReceivables, "situacao"): {"atrasadas"}}), "datastar-patch-signals", `"goto":"/operator/credentials/partner"`)
+}
+
+// confirmToken reads the token of the confirmation that a page shows.
+func confirmToken(t *testing.T, body string) string {
+	t.Helper()
+	found := regexp.MustCompile(`name="confirm" value="([a-f0-9]{64})"`).FindStringSubmatch(body)
+	if found == nil {
+		t.Fatal("no confirmation in the answer")
+	}
+	return found[1]
+}
+
+func TestSavePermissionsAsksBeforeASensitiveChange(t *testing.T) {
+	f := newCredentialsFixture(t)
+	// A new write and delete, and the stored filter goes away.
+	form := url.Values{"edit": {"north"}, "account": {"north"}, "op": {listReceivables, getReceivable, "CriarPedidoAction", "ExcluirOrcamentoAction"}}
+	code, _, body := f.post("/credentials/partner/permissions", form)
+	if code != http.StatusOK || len(f.store.changes) != 0 {
+		t.Fatalf("sensitive save = %d, changes %v", code, f.store.changes)
+	}
+	mustContain(t, "confirmation", body,
+		"Let Collection partner change data in Olist?", "North Store", "Adds 1 write", "Criar pedido", "Adds 1 delete", "Excluir orçamento",
+		"Removes a fixed filter", "situacao=atrasadas", "can then read the records that this filter hides", `name="op" value="CriarPedidoAction" checked`)
+	mustNotContain(t, "confirmation", body, "Replaces the stored access")
+	token := confirmToken(t, body)
+
+	// Cancel shows the form again and saves nothing.
+	form.Set("set", "cancel")
+	code, _, body = f.post("/credentials/partner/permissions", form)
+	if code != http.StatusOK || len(f.store.changes) != 0 || strings.Contains(body, `name="confirm"`) {
+		t.Fatalf("cancel = %d, changes %v", code, f.store.changes)
+	}
+	form.Del("set")
+
+	form.Set("csrf", f.csrf)
+	req := newFormRequest(http.MethodPost, "/operator/credentials/partner/permissions", form, f.session)
+	req.Header.Set("Datastar-Request", "true")
+	mustContain(t, "datastar confirmation", serve(f.handler, req).Body.String(), "datastar-patch-elements", `id="permissions-confirm"`, `value="`+token+`"`)
+
+	// The token confirms this draft only.
+	other := maps.Clone(form)
+	other["op"] = []string{"CriarPedidoAction"}
+	other.Set("confirm", token)
+	if code, _, body = f.post("/credentials/partner/permissions", other); code != http.StatusOK || len(f.store.changes) != 0 {
+		t.Fatalf("a token confirmed another draft: %d %v", code, f.store.changes)
+	}
+	mustContain(t, "new confirmation", body, "Removes 2 reads")
+
+	form.Set("confirm", token)
+	code, location, _ := f.post("/credentials/partner/permissions", form)
+	if code != http.StatusSeeOther || location != "/operator/credentials/partner" || len(f.store.granted) != 4 {
+		t.Fatalf("confirmed save = %d %q %+v", code, location, f.store.granted)
+	}
 }
 
 func TestCheckPermissionsPreviewsWithoutSaving(t *testing.T) {

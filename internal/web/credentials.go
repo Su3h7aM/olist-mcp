@@ -212,17 +212,7 @@ func credentialAccess(credential storage.Credential, list []storage.AccountSumma
 		if !slices.Contains(credential.Accounts, account.Slug) {
 			continue
 		}
-		result = append(result, accountAccess{slug: account.Slug, name: account.Name, status: account.Status, grants: grantsOf(credential, account.Slug)})
+		result = append(result, accountAccess{slug: account.Slug, name: account.Name, status: account.Status, grants: admin.GrantsOf(credential, account.Slug)})
 	}
 	return result
-}
-
-func grantsOf(credential storage.Credential, slug string) []storage.OperationGrant {
-	var grants []storage.OperationGrant
-	for _, grant := range credential.Operations {
-		if grant.AccountSlug == slug {
-			grants = append(grants, grant)
-		}
-	}
-	return grants
 }

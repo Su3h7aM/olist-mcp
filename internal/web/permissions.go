@@ -28,6 +28,8 @@ type permissionForm struct {
 	// selected are the grants that the form would save on each account.
 	selected []storage.OperationGrant
 	problem  admin.FormError
+	// confirm is set while a save waits for the operator.
+	confirm *confirmation
 }
 
 type accountChoice struct {
@@ -73,7 +75,7 @@ func buildPermissionForm(credential storage.Credential, list []storage.AccountSu
 		choice := accountChoice{
 			slug: account.Slug, name: account.Name, status: account.Status,
 			checked:    slices.Contains(draft.Accounts, account.Slug),
-			operations: len(grantsOf(credential, account.Slug)),
+			operations: len(admin.GrantsOf(credential, account.Slug)),
 		}
 		form.accounts = append(form.accounts, choice)
 		if values.Get("edit") == account.Slug && slices.Contains(credential.Accounts, account.Slug) {
@@ -134,7 +136,10 @@ func reviewedFilterField(field string) string { return "reviewed." + field }
 // parseDraft reads the permission form. A filter on a list parameter holds its
 // values separated by commas.
 func parseDraft(form url.Values) admin.PermissionDraft {
-	draft := admin.PermissionDraft{Accounts: form["account"], Operations: form["op"], Filters: map[string]map[string][]string{}}
+	draft := admin.PermissionDraft{
+		Accounts: form["account"], Operations: form["op"], Filters: map[string]map[string][]string{},
+		Loaded: form["edit"], Confirmed: form.Get("confirm"),
+	}
 	for field, values := range form {
 		operationID, name, ok := admin.ParseFilterField(field)
 		if !ok {
@@ -166,7 +171,7 @@ func storedValues(credential storage.Credential, slug string) url.Values {
 	values.Set("edit", slug)
 	values.Set("account", slug)
 	stored := make(map[string]map[string][]string)
-	for _, grant := range grantsOf(credential, slug) {
+	for _, grant := range admin.GrantsOf(credential, slug) {
 		values.Add("op", grant.OperationID)
 		stored[grant.OperationID] = grant.FixedFilters
 		for name, filter := range grant.FixedFilters {
@@ -214,23 +219,29 @@ func (d dashboard) editable(w http.ResponseWriter, r *http.Request) (storage.Cre
 	return storage.Credential{}, false
 }
 
+// editorForm reads what the editor shows beside the form values.
+func (d dashboard) editorForm(r *http.Request, credential storage.Credential, values url.Values, problem admin.FormError) (permissionForm, []storage.AccountSummary, error) {
+	list, err := d.accounts.List(r.Context())
+	if err != nil {
+		return permissionForm{}, nil, err
+	}
+	var denials map[string]time.Time
+	if slug := values.Get("edit"); d.activity != nil && slices.Contains(credential.Accounts, slug) {
+		if denials, err = d.activity.OlistDenials(r.Context(), slug); err != nil {
+			return permissionForm{}, nil, err
+		}
+	}
+	return buildPermissionForm(credential, list, values, problem, denials), list, nil
+}
+
 // showPermissions renders the editor: the page, or after a rejection the form
 // for Datastar.
 func (d dashboard) showPermissions(w http.ResponseWriter, r *http.Request, current session, credential storage.Credential, values url.Values, problem admin.FormError) {
-	list, err := d.accounts.List(r.Context())
+	form, _, err := d.editorForm(r, credential, values, problem)
 	if err != nil {
 		serverError(w)
 		return
 	}
-	var denials map[string]time.Time
-	if slug := values.Get("edit"); d.activity != nil && slices.Contains(credential.Accounts, slug) {
-		denials, err = d.activity.OlistDenials(r.Context(), slug)
-		if err != nil {
-			serverError(w)
-			return
-		}
-	}
-	form := buildPermissionForm(credential, list, values, problem, denials)
 	status := http.StatusOK
 	if problem.Field != "" {
 		status = http.StatusBadRequest
@@ -246,17 +257,50 @@ func (d dashboard) showPermissions(w http.ResponseWriter, r *http.Request, curre
 	showAgain(w, r, permissionsFields(d.credentialPath(credential.ID), current.csrf, form), page)
 }
 
+// choiceCancel is the button that leaves a confirmation. With scripts it only
+// closes the dialog; without them it shows the form again.
+const choiceCancel = "cancel"
+
 func (d dashboard) savePermissions(w http.ResponseWriter, r *http.Request, current session) {
-	id := r.PathValue("id")
-	err := d.credentials.Grant(r.Context(), current.operator(r), id, parseDraft(r.PostForm))
-	var invalid admin.FormError
-	if errors.As(err, &invalid) {
+	if r.PostForm.Get("set") != "" {
 		if credential, ok := d.editable(w, r); ok {
-			d.showPermissions(w, r, current, credential, r.PostForm, invalid)
+			d.showPermissions(w, r, current, credential, r.PostForm, admin.FormError{})
 		}
 		return
 	}
-	d.finishChange(w, r, err, d.credentialEnd(noticePermissions, id))
+	id := r.PathValue("id")
+	err := d.credentials.Grant(r.Context(), current.operator(r), id, parseDraft(r.PostForm))
+	var invalid admin.FormError
+	var pending *admin.ConfirmationError
+	switch {
+	case errors.As(err, &invalid):
+		if credential, ok := d.editable(w, r); ok {
+			d.showPermissions(w, r, current, credential, r.PostForm, invalid)
+		}
+	case errors.As(err, &pending):
+		if credential, ok := d.editable(w, r); ok {
+			d.askConfirmation(w, r, current, credential, pending.Plan)
+		}
+	default:
+		d.finishChange(w, r, err, d.credentialEnd(noticePermissions, id))
+	}
+}
+
+// askConfirmation shows what the posted form would change: Datastar gets the
+// dialog, a plain POST the form with it.
+func (d dashboard) askConfirmation(w http.ResponseWriter, r *http.Request, current session, credential storage.Credential, plan admin.SavePlan) {
+	form, list, err := d.editorForm(r, credential, r.PostForm, admin.FormError{})
+	if err != nil {
+		serverError(w)
+		return
+	}
+	form.confirm = buildConfirmation(credential, list, plan)
+	if datastarRequest(r) {
+		_ = datastar.NewSSE(w, r).PatchElementTempl(confirmationOutlet(form.confirm))
+		return
+	}
+	d.datastarPolicy(w)
+	render(w, r, http.StatusOK, permissionsView(d.base, current.csrf, form))
 }
 
 // checkPermissions shows what the form would grant, with its warnings, while

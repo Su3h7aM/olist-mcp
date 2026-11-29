@@ -58,6 +58,10 @@ templ permissionsFields(path, csrf string, form permissionForm) {
 			if form.edit != nil {
 				<input type="hidden" name="edit" value={ form.edit.slug }/>
 			}
+			// The first submit button is the one that Enter in a field
+			// presses, so it saves: no other button of the form.
+			<button type="submit" hidden></button>
+			@confirmationOutlet(form.confirm)
 			<fieldset class={ components.Section, components.Separated } aria-describedby="accounts-note">
 				<legend class="float-left mb-1 w-full text-sm font-semibold">Accounts</legend>
 				<div class="clear-left grid sm:grid-cols-2 sm:gap-x-6 lg:grid-cols-3">

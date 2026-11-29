@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/tests/demo"
@@ -44,7 +45,7 @@ func seedCredentials(ctx context.Context, env *demo.Env, operator admin.Actor) (
 		tokens[example.name] = created.Token
 		if len(example.accounts) > 0 {
 			draft := admin.PermissionDraft{Accounts: example.accounts, Operations: example.operations, Filters: example.filters}
-			if err := credentials.Grant(ctx, operator, id, draft); err != nil {
+			if err := grant(ctx, credentials, operator, id, draft); err != nil {
 				return nil, err
 			}
 		}
@@ -64,4 +65,16 @@ func seedCredentials(ctx context.Context, env *demo.Env, operator admin.Actor) (
 		}
 	}
 	return tokens, nil
+}
+
+// grant saves a draft and confirms it when the use case asks, as the operator
+// does in the dashboard.
+func grant(ctx context.Context, credentials *admin.Credentials, operator admin.Actor, id string, draft admin.PermissionDraft) error {
+	err := credentials.Grant(ctx, operator, id, draft)
+	var pending *admin.ConfirmationError
+	if errors.As(err, &pending) {
+		draft.Confirmed = pending.Plan.Token
+		return credentials.Grant(ctx, operator, id, draft)
+	}
+	return err
 }
