@@ -14,6 +14,7 @@ Rules:
 
 ## Accepted
 
+- [P0054-1](PROPOSALS.md#p0054-1-replace-dashboard-scripts-with-datastar-and-native-forms) Replace dashboard scripts with Datastar and native forms. Issue 0054. accepted (coordinator answer).
 - [P0049-1](PROPOSALS.md#p0049-1-show-and-grant-permissions-by-level-and-resource) Show and grant permissions by level and resource. Issue 0049. accepted (developer and coordinator).
 - [P0045-1](PROPOSALS.md#p0045-1-reserve-client-capacity-when-sync-runs) Reserve client capacity when sync runs. Issue 0045. accepted (coordinator answer).
 - [P0044-1](PROPOSALS.md#p0044-1-name-the-contact-resource-the-same-in-the-mcp-and-the-dashboard) Name the contact resource the same in the MCP and the dashboard. Issue 0044. accepted (coordinator answer).
