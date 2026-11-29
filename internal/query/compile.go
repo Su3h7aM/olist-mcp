@@ -71,7 +71,7 @@ func appendReadDemands(out []readDemand, selector *selectorPlan, path []string) 
 }
 
 func (p readPlan) statement() readStatement {
-	b := sqlRead{args: []any{p.AccountIDs}, accounts: p.AccountIDs}
+	b := sqlRead{args: []any{p.AccountIDs}, accounts: p.AccountIDs, slugs: p.AccountSlugs}
 	const alias = "root"
 	predicates := b.conditions(p.Root, alias)
 	generation := 0
@@ -153,6 +153,7 @@ type sqlRead struct {
 	args     []any
 	accounts []string
 	aliases  int
+	slugs    []string
 }
 
 func (b *sqlRead) arg(value any, kind string) string {
@@ -216,6 +217,8 @@ func (b *sqlRead) projection(plan *selectorPlan, alias string) (string, string, 
 		column := alias + "." + ident(field.column)
 		value := column
 		switch {
+		case field.documentPath != "":
+			value = "replace(" + b.arg(field.documentPath, "text") + ",'{id}'," + column + "::text)||'?contas='||(" + b.arg(b.slugs, "text[]") + ")[array_position(" + accountArray + "," + alias + ".account_id)]"
 		case field.enumScope != "":
 			value = b.enumValue(field.enumValues, column)
 			issues = append(issues, "CASE WHEN "+column+" IS NOT NULL AND "+value+" IS NULL THEN 'unknown_enum' END")

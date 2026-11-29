@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"time"
 
@@ -43,6 +44,12 @@ func (r *ReadThrough) Record(ctx context.Context, account, operation string, id,
 				return recordPage(ctx, tx, account, revision, params, body, spec)
 			case operation == spec.Detail.Operation && spec.Detail.Store != nil && len(params) == 0:
 				return spec.Detail.Store(ctx, tx, account, id, revision, body)
+			case operation == spec.Detail.Operation && operation != "" && spec.Reference && len(params) == 0:
+				if replica.ReferenceID(body) != id {
+					return errors.New("replica reference ID does not match request")
+				}
+				_, err := replica.StoreReference(ctx, tx, account, spec.Name, revision, body, true)
+				return err
 			case operation == spec.MarkerOperation && spec.StoreMarkers != nil && len(params) == 0:
 				return spec.StoreMarkers(ctx, tx, account, id, revision, body)
 			}

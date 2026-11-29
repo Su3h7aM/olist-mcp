@@ -31,6 +31,7 @@ type fieldDescriptor struct {
 	name, column, module string
 	kind                 fieldType
 	unit                 string
+	documentPath         string
 	enumScope            string
 	enumValues           []enumValue
 	observed             observation
@@ -86,7 +87,9 @@ func (m readModel) relationRequirements(tableFor func(string) (string, bool)) ([
 		}
 		fields := make(map[string]string, len(target.fields))
 		for _, field := range target.fields {
-			fields[field.column] = string(field.kind)
+			if field.documentPath == "" {
+				fields[field.column] = string(field.kind)
+			}
 		}
 		checks = append(checks, replica.Relation{
 			SourceTable: sourceTable, SourceColumn: edge.foreignKey,
@@ -130,25 +133,33 @@ func columnName(name string) bool {
 }
 
 func rootDescriptor(list, detail string, fields []fieldDescriptor) (entityDescriptor, error) {
-	get, exists := catalog.ByID(detail)
-	if !exists || get.Method != "GET" || get.List || !get.JSON || len(get.PathParams) != 1 || get.PathParams[0].Type != "integer" {
-		return entityDescriptor{}, fmt.Errorf("invalid detail demand for %s", detail)
+	var op catalog.Operation
+	var demand recordDemand
+	if detail != "" {
+		get, exists := catalog.ByID(detail)
+		if !exists || get.Method != "GET" || get.List || !get.JSON || len(get.PathParams) != 1 || get.PathParams[0].Type != "integer" {
+			return entityDescriptor{}, fmt.Errorf("invalid detail demand for %s", detail)
+		}
+		op = get
+		demand = recordDemand{operation: detail, pathParameter: get.PathParams[0].Name}
 	}
-	all, exists := catalog.ByID(list)
-	if !exists || all.Method != "GET" || !all.List || !all.JSON || len(all.PathParams) != 0 || all.Tag != get.Tag {
-		return entityDescriptor{}, fmt.Errorf("invalid list demand for %s", detail)
+	if list != "" {
+		all, exists := catalog.ByID(list)
+		if !exists || all.Method != "GET" || !all.List || !all.JSON || len(all.PathParams) != 0 || detail != "" && all.Scope() != op.Scope() {
+			return entityDescriptor{}, fmt.Errorf("invalid list demand for %s", list)
+		}
+		op = all
 	}
-	name, found := vocabulary.English(vocabulary.Resource, "", strings.TrimPrefix(all.Path, "/"))
-	scope := get.Scope()
-	module := scope.Module
-	if !found || scope.Capability != catalog.Read || all.Scope() != scope {
-		return entityDescriptor{}, fmt.Errorf("missing entity or module name for %s", detail)
+	source, _, _ := strings.Cut(strings.TrimPrefix(op.Path, "/"), "/{")
+	name, found := vocabulary.English(vocabulary.Resource, "", source)
+	scope := op.Scope()
+	if !found || scope.Capability != catalog.Read {
+		return entityDescriptor{}, fmt.Errorf("missing entity or module name for %s", op.ID)
 	}
 	for i := range fields {
-		fields[i].module = module
+		fields[i].module = scope.Module
 	}
 	return entityDescriptor{
-		name: name, module: module, orderKey: "olist_id",
-		listOperation: list, demand: recordDemand{operation: detail, pathParameter: get.PathParams[0].Name}, fields: fields,
+		name: name, module: scope.Module, orderKey: "olist_id", listOperation: list, demand: demand, fields: fields,
 	}, nil
 }

@@ -55,6 +55,19 @@ func (t *tools) runTypedRead(ctx context.Context, raw json.RawMessage) *sdk.Call
 	selected := make(map[string]string)
 	var slugs []string
 	page, err := t.typed.Reader.Read(ctx, cred, raw, query.ReadActions{
+		Authorize: func(operation string, selections []policy.Selection) {
+			report.OperationID = operation
+			report.FixedFilters = make(map[string][]string)
+			for _, selection := range selections {
+				for name, values := range selection.FixedFilters {
+					if len(selections) > 1 {
+						name = selection.Account + "." + name
+					}
+					report.FixedFilters[name] = values
+				}
+			}
+		},
+		Plan: func(estimated int) { report.ReadEstimatedRows = estimated },
 		Resolve: func(ctx context.Context, slug string) (string, error) {
 			account, err := t.accounts.BySlug(ctx, slug)
 			if err != nil {
@@ -77,7 +90,17 @@ func (t *tools) runTypedRead(ctx context.Context, raw json.RawMessage) *sdk.Call
 				report.AccountAttempts[selected[account]] += report.Attempts - before
 			}
 			if failure != nil {
-				return false, query.ReadError{Code: failure.Code, Message: "Try again or select a different record.", RetryAfter: int(math.Ceil(failure.RetryAfter.Seconds()))}
+				code := "query_unavailable"
+				message := "Try again or select a different record."
+				switch failure.Code {
+				case "query_limit":
+					code, message = failure.Code, "Select fewer related records."
+				case "rate_limited", "permission_denied":
+					code = failure.Code
+				case "upstream_timeout":
+					code = "query_timeout"
+				}
+				return false, query.ReadError{Code: code, Message: message, RetryAfter: int(math.Ceil(failure.RetryAfter.Seconds()))}
 			}
 			return found, nil
 		},
@@ -92,9 +115,10 @@ func (t *tools) runTypedRead(ctx context.Context, raw json.RawMessage) *sdk.Call
 		report.RecordRead(proxy.SourceReplica)
 	}
 	result, size, err := encodeResult(page, false)
-	if err != nil || size > query.MaxReadBytes {
+	if err != nil || size > maxResultBytes {
 		return typedReadError(&report, query.ReadError{Code: "response_too_large", Message: "Use fewer fields or a smaller limit."})
 	}
+	report.ReadReturnedRows = len(page.Rows)
 	return result
 }
 

@@ -304,7 +304,7 @@ func seedMCP(t *testing.T, e *env, slug string, number int, name string) {
 				return err
 			}
 		}
-		detail := fmt.Sprintf(`{"id":42,"numeroPedido":%d,"situacao":3,"cliente":{"id":7,"nome":%q},"itens":[{"produto":{"id":3,"tipo":"P"},"quantidade":2}]}`, number, name+" customer")
+		detail := fmt.Sprintf(`{"id":42,"numeroPedido":%d,"situacao":3,"cliente":{"id":7,"nome":%q},"idNotaFiscal":9,"itens":[{"produto":{"id":3,"tipo":"P"},"quantidade":2},{"produto":{"id":3,"tipo":"P"},"quantidade":3}]}`, number, name+" customer")
 		if err := replica.StoreOrderDetail(ctx, tx, account, 42, detailRevision, []byte(detail)); err != nil {
 			return err
 		}

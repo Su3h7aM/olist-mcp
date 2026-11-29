@@ -188,6 +188,9 @@ func (o *Observer) record(ctx context.Context, rt route, id string, status int, 
 		slog.Float64("duration_ms", float64(elapsed.Microseconds())/1000),
 		slog.String("code", report.Code),
 	}
+	if report.ReadEstimatedRows != 0 {
+		attrs = append(attrs, slog.Int("read_estimated_rows", report.ReadEstimatedRows), slog.Int("read_returned_rows", report.ReadReturnedRows))
+	}
 	if report.Cause != nil {
 		attrs = append(attrs, slog.String("cause", telemetry.Describe(report.Cause)))
 	}

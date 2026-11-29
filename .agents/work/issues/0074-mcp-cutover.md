@@ -31,6 +31,10 @@ Taken from the original 0060 criteria that 0060 did not cover (P0060-1). 0060 de
 - XERJ references: `olistmcp-src internal/query/compile.go:34` (63db0a70), `internal/replica/coverage.go:27` (63db0a70), `internal/storage/migrations/020_list_coverage.sql:21` (63db0a70), `internal/proxy/replica.go:24` (63db0a70), and `internal/jobs/queue.go:300` (63db0a70). Read the source in the issue workspace before use.
 - The proxy and queue changes are outside the original path list. They cap the upstream attempts and register demand through the existing retry and sync job paths.
 
+- Added registry-backed root identity descriptors for list resources and a descriptor for invoices. `document_url` comes from the mirror document route and includes the selected account. `TestTypedMCPInvoiceURL` checked the URL on a covered order with no upstream calls. The contract reference is `olist-api olist-api-v3/operations/get_notas-idNota-comprovante.md:1` (canonical SHA-256 `5a2bc5456c4f1965e34c7caf1e5eb16a5ffe7f232fc8a7d3c78f6abd9ebefc66`).
+- `TestTypedMCPRead` checked the child limit and encoded size cap. `TestTypedMCPStatementTimeout` blocked the orders table and confirmed refusal before the whole-request timeout. The compiler records its estimate and returned row count in the structured request log.
+- Read-through ingestion now handles detail-only registry references. This small change in `internal/sync` uses the existing `StoreReference` path.
+
 ## Follow-ups
 
 ## Result

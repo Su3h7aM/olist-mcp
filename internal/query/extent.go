@@ -2,30 +2,41 @@ package query
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/Su3h7aM/olist-mcp/internal/replica"
 )
 
-func (r *TypedReader) proveExtent(ctx context.Context, tx pgx.Tx, plan readPlan) ([]readGeneration, *readGap, error) {
+func (r *TypedReader) proveExtent(ctx context.Context, tx pgx.Tx, plan readPlan, demand readDemand) ([]readGeneration, *readGap, error) {
 	generations := make([]readGeneration, 0, len(plan.AccountIDs))
 	for _, account := range plan.AccountIDs {
-		spec := r.resources[plan.Root.Entity.name]
+		spec := r.resources[demand.Entity]
 		gap := &readGap{account: account, resource: spec.Resource}
 		args := []any{account}
 		root := plan.Root
 		from := spec.Table() + " AS root"
 		conditions := "root.account_id=$1"
-		if plan.ID > 0 {
+		if !demand.Whole {
 			args = append(args, plan.ID)
 			conditions += " AND root.olist_id=$2"
-			gap.operation, gap.id = spec.Detail.Operation, plan.ID
+			gap.operation, gap.id = demand.Operation, demand.ID
 			var fresh bool
-			query := "SELECT EXISTS (SELECT FROM " + from + " WHERE " + conditions + " AND " + visibleRow(root, "root") + " AND " + detailFresh("root", 3) + ")"
-			if err := tx.QueryRow(ctx, query, account, plan.ID, spec.Interval).Scan(&fresh); err != nil || !fresh {
+			query := "SELECT EXISTS (SELECT FROM " + from + " WHERE " + conditions + " AND " + visibleRow(root, "root") + " AND " + detailFresh("root", 3, spec.HasDetailStage()) + ")"
+			interval := spec.Interval
+			if interval == 0 {
+				interval = 15 * time.Minute
+			}
+			if err := tx.QueryRow(ctx, query, account, plan.ID, interval).Scan(&fresh); err != nil || !fresh {
 				return nil, gap, err
 			}
 		} else {
@@ -48,6 +59,10 @@ func (r *TypedReader) proveExtent(ctx context.Context, tx pgx.Tx, plan readPlan)
 				return nil, gap, nil
 			}
 			generation.Observed = observed.UnixMicro()
+			generation.Related, err = r.relationGenerations(ctx, tx, account, root)
+			if err != nil {
+				return nil, nil, err
+			}
 			generations = append(generations, generation)
 			conditions += " AND root.scan_revision=$2"
 			args = append(args, generation.Revision)
@@ -60,13 +75,59 @@ func (r *TypedReader) proveExtent(ctx context.Context, tx pgx.Tx, plan readPlan)
 	return generations, nil, nil
 }
 
+func (r *TypedReader) relationGenerations(ctx context.Context, tx pgx.Tx, account string, root *selectorPlan) (string, error) {
+	resources := make(map[string]replica.ResourceSpec)
+	var visit func(*selectorPlan)
+	visit = func(parent *selectorPlan) {
+		for _, include := range parent.Include {
+			child := include.Child
+			spec := r.resources[child.Entity.name]
+			if spec.ListOperation != "" {
+				resources[spec.Name] = spec
+			}
+			visit(child)
+		}
+	}
+	visit(root)
+	if len(resources) == 0 {
+		return "", nil
+	}
+	observations := make([]readGeneration, 0, len(resources))
+	for _, name := range slices.Sorted(maps.Keys(resources)) {
+		spec := resources[name]
+		var generation readGeneration
+		var observed *time.Time
+		sql := `SELECT s.revision, (SELECT list_observed_at FROM replica.read_coverage($1,$2))
+ FROM ` + spec.ScanTable() + ` s WHERE s.account_id=$1 AND s.ready`
+		err := tx.QueryRow(ctx, sql, account, name).Scan(&generation.Revision, &observed)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return "", err
+		}
+		if observed != nil {
+			generation.Observed = observed.UnixMicro()
+		}
+		observations = append(observations, generation)
+	}
+	body, _ := json.Marshal(observations)
+	digest := sha256.Sum256(body)
+	return base64.RawURLEncoding.EncodeToString(digest[:]), nil
+}
+
 // Check the full extent before applying caller predicates or paging. A stale
 // field could both hide a valid row and introduce an invalid row in the page.
 func (r *TypedReader) proveRelations(ctx context.Context, tx pgx.Tx, selector *selectorPlan, alias, from, conditions, account string, args []any, knownID, root bool) (*readGap, error) {
 	spec := r.resources[selector.Entity.name]
-	requiresDetail := selector.Observation&detailObservation != 0 || !root
+	requiresDetail := selector.Observation&detailObservation != 0
+	if !root {
+		// A fresh parent proves its reference identity, including a URL derived
+		// from that identity. Other target fields need a fresh target observation.
+		usesTargetData := func(f fieldDescriptor) bool { return f.column != "olist_id" }
+		requiresDetail = requiresDetail || slices.ContainsFunc(selector.Fields, usesTargetData) ||
+			slices.ContainsFunc(selector.Where, func(p boundPredicate) bool { return usesTargetData(p.Field) }) ||
+			slices.ContainsFunc(selector.Fixed[account], func(p boundPredicate) bool { return usesTargetData(p.Field) })
+	}
 	if requiresDetail && spec.HasDetailStage() && !(root && knownID) {
-		predicate := detailFresh(alias, len(args)+1)
+		predicate := detailFresh(alias, len(args)+1, true)
 		var id int64
 		query := "SELECT " + alias + ".olist_id FROM " + from + " WHERE " + conditions + " AND NOT COALESCE((" + predicate + "),false) LIMIT 1"
 		err := tx.QueryRow(ctx, query, append(args, spec.Interval)...).Scan(&id)
@@ -97,6 +158,9 @@ func visibleRow(selector *selectorPlan, alias string) string {
 	return condition
 }
 
-func detailFresh(alias string, arg int) string {
+func detailFresh(alias string, arg int, standalone bool) string {
+	if !standalone {
+		return alias + ".detail_loaded AND " + alias + ".synced_at >= statement_timestamp() - " + fmt.Sprintf("$%d::interval", arg)
+	}
 	return strings.Join([]string{alias + ".detail IS NOT NULL", "NOT " + alias + ".detail_pending", alias + "." + fmt.Sprintf(detailCurrent, arg)}, " AND ")
 }

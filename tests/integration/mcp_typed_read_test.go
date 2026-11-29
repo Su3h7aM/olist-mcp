@@ -9,6 +9,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/query"
@@ -78,11 +81,24 @@ func TestTypedMCPRead(t *testing.T) {
 			t.Fatalf("cursor scope = %+v", result)
 		}
 	}
+	if result := readMCP(t, g, partner.Token, fmt.Sprintf(`%s,"cursor":%q}`, base, page.Cursor)); result.Error == nil || result.Error.Code != "invalid_cursor" {
+		t.Fatalf("cursor credential = %+v", result)
+	}
 	if _, err := e.pool.Exec(t.Context(), `UPDATE replica_coverage SET list_observed_at=statement_timestamp() WHERE account_id=$1 AND resource=$2`, e.ids[first], replica.Orders.Name); err != nil {
 		t.Fatal(err)
 	}
 	if result := call(fmt.Sprintf(`%s,"cursor":%q}`, base, page.Cursor)); result.Error == nil || result.Error.Code != "invalid_cursor" {
 		t.Fatalf("cursor generation = %+v", result)
+	}
+	page = call(base + `}`)
+	if page.Error != nil || page.Cursor == "" {
+		t.Fatalf("new cursor = %+v", page)
+	}
+	if _, err := e.pool.Exec(t.Context(), `UPDATE replica_coverage SET list_observed_at=statement_timestamp() WHERE account_id=$1 AND resource=$2`, e.ids[first], replica.Products.Name); err != nil {
+		t.Fatal(err)
+	}
+	if result := call(fmt.Sprintf(`%s,"cursor":%q}`, base, page.Cursor)); result.Error == nil || result.Error.Code != "invalid_cursor" {
+		t.Fatalf("related coverage generation = %+v", result)
 	}
 	if denied := readMCP(t, g, partner.Token, base+`}`); denied.Error == nil || denied.Error.Code != "permission_denied" {
 		t.Fatalf("related module = %+v", denied)
@@ -114,6 +130,15 @@ func TestTypedMCPRead(t *testing.T) {
 	if !strings.Contains(string(discovered), `"orders"`) || strings.Contains(string(discovered), `"product"`) || strings.Contains(string(discovered), `"contacts"`) || !strings.Contains(string(discovered), `"items"`) {
 		t.Fatalf("discovery grants = %s", discovered)
 	}
+	if limited := call(strings.Replace(base+`}`, `"limit":2`, `"limit":1`, 1)); limited.Error == nil || limited.Error.Code != "query_limit" || len(limited.Rows) != 0 {
+		t.Fatalf("child limit = %+v", limited)
+	}
+	if _, err := e.pool.Exec(t.Context(), `UPDATE replica.contacts SET name=repeat('x',70000) WHERE account_id=$1 AND olist_id=7`, e.ids[first]); err != nil {
+		t.Fatal(err)
+	}
+	if large := call(`{"entity":"contacts","accounts":["empresa_01"],"id":7,"fields":["name"]}`); large.Error == nil || large.Error.Code != "response_too_large" || len(large.Rows) != 0 {
+		t.Fatalf("encoded response limit = %+v", large)
+	}
 	if got := e.olist.callCount(); got != before {
 		t.Fatalf("warm reads made %d upstream calls", got-before)
 	}
@@ -136,8 +161,9 @@ func TestTypedMCPReadThrough(t *testing.T) {
 	if err := e.pool.QueryRow(t.Context(), `SELECT count(*) FROM jobs WHERE account_id=$1 AND kind='sync-orders'`, e.ids[slug]).Scan(&jobs); err != nil || jobs != 1 {
 		t.Fatalf("expected durable order demand, count %d: %v", jobs, err)
 	}
-	for _, entity := range []string{"orders", "contacts", "products"} {
-		args := fmt.Sprintf(`{"entity":%q,"accounts":["empresa_01"],"id":1,"fields":["id"]}`, entity)
+	for _, test := range []struct{ entity, field string }{{"orders", "order_number"}, {"contacts", "name"}, {"products", "description"}} {
+		entity := test.entity
+		args := fmt.Sprintf(`{"entity":%q,"accounts":["empresa_01"],"id":1,"fields":["id",%q]}`, entity, test.field)
 		before = e.olist.callCount()
 		cold := call(args)
 		if cold.Error != nil || len(cold.Rows) != 1 || e.olist.callCount() != before+1 {
@@ -147,5 +173,88 @@ func TestTypedMCPReadThrough(t *testing.T) {
 		if !reflect.DeepEqual(warm, cold) || e.olist.callCount() != before+1 {
 			t.Fatalf("warm %s = %+v, cold = %+v, calls = %d", entity, warm, cold, e.olist.callCount()-before)
 		}
+	}
+}
+
+func TestTypedMCPInvoiceURL(t *testing.T) {
+	e := newEnv(t, map[string]string{"GATEWAY_MCP_ORIGIN": mcpTestOrigin})
+	e.database.MaxConns = 1
+	slug := companies[0]
+	seedMCP(t, e, slug, 100, "North")
+	actor := admin.Actor{}
+	client, err := e.creds.Create(t.Context(), actor, "Invoice reader")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.tokens = append(e.tokens, client.Token)
+	grants := []storage.ModuleGrant{{Scope: catalog.ParseScope("orders:read")}, {Scope: catalog.ParseScope("invoices:read")}}
+	if err := e.creds.SetPermissions(t.Context(), actor, client.Credential.ID, []string{slug}, grants); err != nil {
+		t.Fatal(err)
+	}
+	g := e.start()
+	g.authorize(slug)
+	before := e.olist.callCount()
+	got := readMCP(t, g, client.Token, `{"entity":"orders","accounts":["empresa_01"],"id":42,"fields":["id"],"include":[{"relation":"invoice","fields":["document_url"]}]}`)
+	if got.Error != nil || len(got.Rows) != 1 || !strings.Contains(string(got.Rows[0].Data), `/v1/notas/9/comprovante?contas=empresa_01`) || e.olist.callCount() != before {
+		t.Fatalf("invoice relation = %+v", got)
+	}
+}
+
+func TestTypedMCPStatementTimeout(t *testing.T) {
+	e := newEnv(t, map[string]string{"GATEWAY_MCP_ORIGIN": mcpTestOrigin})
+	slug := companies[0]
+	seedMCP(t, e, slug, 100, "North")
+	g := e.start()
+	g.authorize(slug)
+	tx, err := e.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(t.Context())
+	if _, err := tx.Exec(t.Context(), `LOCK TABLE replica.orders IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	got := readMCP(t, g, e.serviceToken, `{"entity":"orders","accounts":["empresa_01"],"id":42,"fields":["id"]}`)
+	if got.Error == nil || got.Error.Code != "query_limit" || len(got.Rows) != 0 || time.Since(started) >= query.ReadTimeout {
+		t.Fatalf("statement timeout = %+v after %s", got, time.Since(started))
+	}
+}
+
+func TestTypedMCPUpstreamAttemptCap(t *testing.T) {
+	e := newEnv(t, map[string]string{
+		"GATEWAY_MCP_ORIGIN": mcpTestOrigin, "GATEWAY_RETRY_ATTEMPTS": "8",
+		"GATEWAY_RETRY_BASE_DELAY": "5ms", "GATEWAY_RETRY_MAX_DELAY": "10ms",
+		"GATEWAY_BUDGET_BURST": "4",
+	})
+	e.database.MaxConns = 1
+	slug := companies[0]
+	g := e.start()
+	g.authorize(slug)
+	faults := make([]fault, query.MaxReadLoads+1)
+	for i := range faults {
+		faults[i].status = http.StatusServiceUnavailable
+	}
+	e.olist.script(slug, faults...)
+	before := e.olist.callCount()
+	result := readMCP(t, g, e.serviceToken, `{"entity":"orders","accounts":["empresa_01"],"id":42,"fields":["id"]}`)
+	if result.Error == nil || result.Error.Code != "query_limit" || len(result.Rows) != 0 || e.olist.callCount()-before != query.MaxReadLoads {
+		t.Fatalf("attempt cap = %+v, calls = %d", result, e.olist.callCount()-before)
+	}
+}
+
+func TestTypedMCPRequestDeadline(t *testing.T) {
+	e := newEnv(t, map[string]string{"GATEWAY_MCP_ORIGIN": mcpTestOrigin})
+	e.database.MaxConns = 1
+	slug := companies[0]
+	g := e.start()
+	g.authorize(slug)
+	e.olist.script(slug, fault{hang: true})
+	before := e.olist.callCount()
+	started := time.Now()
+	result := readMCP(t, g, e.serviceToken, `{"entity":"orders","accounts":["empresa_01"],"id":42,"fields":["id"]}`)
+	if result.Error == nil || result.Error.Code != "query_timeout" || len(result.Rows) != 0 ||
+		e.olist.callCount()-before != 1 || time.Since(started) >= query.ReadTimeout+3*time.Second {
+		t.Fatalf("request deadline = %+v, calls = %d, elapsed = %s", result, e.olist.callCount()-before, time.Since(started))
 	}
 }

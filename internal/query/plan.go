@@ -50,6 +50,7 @@ type readKey struct {
 // translates fixed filters into mandatory predicates before calling the compiler.
 type readGrant struct {
 	AccountID   string
+	AccountSlug string
 	ReadModules map[string]bool
 	Fixed       map[string][]readPredicate
 }
@@ -72,14 +73,15 @@ var (
 )
 
 type readPlan struct {
-	Root       *selectorPlan
-	AccountIDs []string
-	ID         int64
-	Offset     int
-	After      *readKey
-	EstRows    int
-	Count      bool
-	Sum        []fieldDescriptor
+	Root         *selectorPlan
+	AccountIDs   []string
+	AccountSlugs []string
+	ID           int64
+	Offset       int
+	After        *readKey
+	EstRows      int
+	Count        bool
+	Sum          []fieldDescriptor
 }
 
 type selectorPlan struct {
@@ -147,12 +149,13 @@ func (m readModel) planRead(tableFor func(string) (string, bool), request readRe
 			return readPlan{}, deniedReadModule
 		}
 		plan.AccountIDs = append(plan.AccountIDs, grant.AccountID)
+		plan.AccountSlugs = append(plan.AccountSlugs, grant.AccountSlug)
 	}
 	if request.After != nil && (request.After.OlistID < 1 || !slices.Contains(plan.AccountIDs, request.After.AccountID)) {
 		return readPlan{}, invalidReadSelection
 	}
 	entity := slices.IndexFunc(m.entities, func(entity entityDescriptor) bool { return entity.name == request.Entity })
-	if entity == -1 || m.entities[entity].demand.operation == "" {
+	if entity == -1 || request.ID == 0 && m.entities[entity].listOperation == "" || request.ID != 0 && m.entities[entity].demand.operation == "" {
 		return readPlan{}, invalidReadSelection
 	}
 	p := planner{model: m, tableFor: tableFor, grants: grants, limits: limits}
@@ -170,6 +173,9 @@ func (m readModel) planRead(tableFor func(string) (string, bool), request readRe
 		}
 		root.require(field.observed)
 		plan.Sum = append(plan.Sum, field)
+	}
+	if aggregate && slices.ContainsFunc(root.Fields, func(f fieldDescriptor) bool { return f.documentPath != "" }) {
+		return readPlan{}, invalidReadSelection
 	}
 	plan.Root, plan.ID, plan.Offset, plan.After, plan.EstRows = root, request.ID, request.Offset, request.After, p.rows
 	plan.Count = request.Count
@@ -293,7 +299,7 @@ func queryField(entity entityDescriptor, name string) (fieldDescriptor, bool) {
 func (p *planner) predicate(entity entityDescriptor, input readPredicate) (boundPredicate, error) {
 	field, exists := queryField(entity, input.Field)
 	operator, known := vocabulary.Olist(vocabulary.Filter, "", input.Operator)
-	if !exists || !known || len(input.Values) == 0 {
+	if !exists || field.documentPath != "" || !known || len(input.Values) == 0 {
 		return boundPredicate{}, invalidReadSelection
 	}
 	switch operator {

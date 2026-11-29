@@ -2,6 +2,10 @@ package query
 
 import (
 	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
 	"github.com/Su3h7aM/olist-mcp/internal/vocabulary"
@@ -126,5 +130,61 @@ func buildReadModel() (readModel, error) {
 	if nameError != nil {
 		return readModel{}, nameError
 	}
+	if err := model.addRegistryRoots(orderEntity); err != nil {
+		return readModel{}, err
+	}
 	return model, model.validate()
+}
+
+const documentURL = "document_url"
+
+func (m *readModel) addRegistryRoots(orderEntity int) error {
+	for _, resource := range replica.Registry() {
+		operation, _ := catalog.ByID(resource.ListOperation)
+		if resource.Parent.Name != "" || !operation.List && resource.Name != "invoices" {
+			continue
+		}
+		if slices.ContainsFunc(m.entities, func(e entityDescriptor) bool {
+			return e.listOperation != "" && e.listOperation == resource.ListOperation
+		}) {
+			continue
+		}
+		fields := []fieldDescriptor{{name: "id", column: "olist_id", kind: integer, observed: eitherObservation, rangeKey: "olist_id", indexKey: "olist_id"}}
+		detail := resource.Detail.Operation
+		if resource.Detail.Store == nil && resource.Name != "invoices" {
+			detail = ""
+		}
+		if resource.Name == "invoices" {
+			operation, ok := catalog.ByID(catalog.InvoiceDocument)
+			if !ok || len(operation.PathParams) != 1 {
+				return fmt.Errorf("missing invoice document operation")
+			}
+			path := "/v1" + strings.Replace(operation.Path, "{"+operation.PathParams[0].Name+"}", "{id}", 1)
+			fields = append(fields, fieldDescriptor{name: documentURL, column: "olist_id", kind: text, observed: eitherObservation, documentPath: path})
+		}
+		entity, err := rootDescriptor(resource.ListOperation, detail, fields)
+		if err != nil {
+			return err
+		}
+		if resource.Name == "invoices" {
+			edge, found := invoiceRelation()
+			if !found {
+				return fmt.Errorf("missing order invoice relation")
+			}
+			m.relations = append(m.relations, relationDescriptor{name: "invoice", module: entity.module, from: orderEntity,
+				to: len(m.entities), foreignKey: edge.Column, observed: detailObservation})
+		}
+		m.entities = append(m.entities, entity)
+	}
+	return nil
+}
+
+func invoiceRelation() (replica.ResourceRelation, bool) {
+	orders, _ := replica.ResourceByName(replica.OrdersName)
+	for _, relation := range orders.Relations {
+		if relation.Target.Name == "invoices" {
+			return relation, true
+		}
+	}
+	return replica.ResourceRelation{}, false
 }

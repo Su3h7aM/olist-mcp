@@ -19,7 +19,7 @@ func (r *TypedReader) ReadSchema(credential *policy.Credential) map[string]any {
 	}
 	var roots []schema
 	for index, entity := range r.model.entities {
-		if entity.demand.operation == "" {
+		if entity.demand.operation == "" && entity.listOperation == "" {
 			continue
 		}
 		accounts := filterSchemaAccounts(credential.Accounts, entity.module)
@@ -30,12 +30,20 @@ func (r *TypedReader) ReadSchema(credential *policy.Credential) map[string]any {
 		props := root["properties"].(schema)
 		props["entity"] = enumSchema([]string{entity.name})
 		props["accounts"] = arraySchema(enumSchema(slices.Sorted(maps.Keys(accounts))), runtimeReadLimits.Accounts)
-		props["id"] = schema{"type": "integer", "minimum": 1, "description": "Read one ID. Select one account."}
+		if entity.demand.operation != "" {
+			props["id"] = schema{"type": "integer", "minimum": 1, "description": "Read one ID. Select one account."}
+		}
 		if entity.listOperation != "" {
 			props["cursor"] = schema{"type": "string", "maxLength": 2048, "description": "Resume the same query using the returned cursor."}
 			props["offset"] = schema{"type": "integer", "minimum": 0, "maximum": runtimeReadLimits.Offset}
 			props["count"] = schema{"type": "boolean"}
-			props["group_by"] = props["fields"]
+			var groupFields []string
+			for _, f := range entity.fields {
+				if f.documentPath == "" {
+					groupFields = append(groupFields, f.name)
+				}
+			}
+			props["group_by"] = arraySchema(enumSchema(groupFields), len(groupFields))
 			var measures []string
 			for _, f := range entity.fields {
 				if f.kind == decimal {
@@ -71,6 +79,9 @@ func (m readModel) selectorSchema(index int, accounts map[string]map[catalog.Sco
 	var predicates []schema
 	for _, field := range entity.fields {
 		fields = append(fields, field.name)
+		if field.documentPath != "" {
+			continue
+		}
 		values := schema{"type": "string", "maxLength": 256}
 		switch {
 		case field.enumScope != "":

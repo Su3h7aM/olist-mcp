@@ -50,6 +50,9 @@ func (r *TypedReader) Read(ctx context.Context, credential *policy.Credential, r
 	if len(selected) > runtimeReadLimits.Accounts {
 		return ReadPage{}, limitedRead
 	}
+	if actions.Authorize != nil {
+		actions.Authorize(operation, selected)
+	}
 	grants := make([]readGrant, 0, len(selected))
 	slugs := make(map[string]string, len(selected))
 	accountScopes := make([]string, 0, len(selected))
@@ -59,7 +62,7 @@ func (r *TypedReader) Read(ctx context.Context, credential *policy.Credential, r
 			return ReadPage{}, err
 		}
 		slugs[id] = account.Account
-		grant := readGrant{AccountID: id, ReadModules: make(map[string]bool), Fixed: make(map[string][]readPredicate)}
+		grant := readGrant{AccountID: id, AccountSlug: account.Account, ReadModules: make(map[string]bool), Fixed: make(map[string][]readPredicate)}
 		scopes := credential.Accounts[account.Account]
 		for scope := range scopes {
 			if scope.Capability == catalog.Read {
@@ -78,23 +81,34 @@ func (r *TypedReader) Read(ctx context.Context, credential *policy.Credential, r
 	input.Accounts = accountScopes
 	cursorValue := input.Cursor
 	input.Cursor = ""
-	scope := cursorScope(credential.ID, input, grants)
+	scope := cursorScope(credential, input, grants)
 	cursor, err := r.parseCursor(cursorValue, scope)
 	if err != nil {
 		return ReadPage{}, err
 	}
 	if cursorValue != "" {
 		input.After = &cursor.Key
+		input.Offset = 0
 	}
 	return r.execute(ctx, input.readRequest, grants, slugs, cursor, scope, actions)
 }
 
-func cursorScope(credential string, input readInput, grants []readGrant) [32]byte {
+func cursorScope(credential *policy.Credential, input readInput, grants []readGrant) [32]byte {
+	filters := make(map[string]map[string]policy.Grant, len(input.Accounts))
+	for _, account := range input.Accounts {
+		filters[account] = make(map[string]policy.Grant)
+		for scope, grant := range credential.Accounts[account] {
+			if scope.Capability == catalog.Read {
+				filters[account][scope.String()] = grant
+			}
+		}
+	}
 	data, _ := json.Marshal(struct {
 		Credential string
 		Input      readInput
 		Grants     []readGrant
-	}{credential, input, grants})
+		Filters    map[string]map[string]policy.Grant
+	}{credential.ID, input, grants, filters})
 	return sha256.Sum256(data)
 }
 

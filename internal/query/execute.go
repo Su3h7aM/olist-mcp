@@ -2,6 +2,7 @@ package query
 
 import (
 	"context"
+	"crypto/cipher"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/Su3h7aM/olist-mcp/internal/policy"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
 	"github.com/Su3h7aM/olist-mcp/internal/vocabulary"
 )
@@ -20,7 +22,7 @@ import (
 const (
 	ReadTimeout      = 5 * time.Second
 	statementTimeout = "2s"
-	MaxReadBytes     = 128 << 10
+	MaxResultBytes   = 128 << 10
 	MaxReadLoads     = 4
 )
 
@@ -31,7 +33,7 @@ type TypedReader struct {
 	pool      *pgxpool.Pool
 	model     readModel
 	resources map[string]replica.ResourceSpec
-	cursorKey [32]byte
+	cursor    cipher.AEAD
 }
 
 func NewTypedReader(ctx context.Context, pool *pgxpool.Pool) (*TypedReader, error) {
@@ -60,8 +62,10 @@ func NewTypedReader(ctx context.Context, pool *pgxpool.Pool) (*TypedReader, erro
 	if err := replica.CheckRelations(ctx, pool, checks); err != nil {
 		return nil, err
 	}
-	rand.Read(r.cursorKey[:])
-	return r, nil
+	var key [32]byte
+	rand.Read(key[:])
+	r.cursor, err = newCursorCipher(key[:])
+	return r, err
 }
 
 func (r *TypedReader) tableFor(entity string) (string, bool) {
@@ -114,9 +118,11 @@ func notReady(resource replica.Resource) ReadError {
 // ReadActions are the authorized effects of a demand. Load returns false for a
 // missing record. It must complete ingestion before it returns.
 type ReadActions struct {
-	Resolve func(context.Context, string) (string, error)
-	Load    func(context.Context, string, string, int64) (bool, error)
-	Demand  func(context.Context, string, replica.Resource) error
+	Authorize func(string, []policy.Selection)
+	Resolve   func(context.Context, string) (string, error)
+	Load      func(context.Context, string, string, int64) (bool, error)
+	Demand    func(context.Context, string, replica.Resource) error
+	Plan      func(int)
 }
 
 type readGap struct {
@@ -126,13 +132,16 @@ type readGap struct {
 }
 
 func (r *TypedReader) execute(ctx context.Context, request readRequest, grants []readGrant, slugs map[string]string, cursor pageCursor, scope [32]byte, actions ReadActions) (ReadPage, error) {
-	statement, _, plan, err := r.model.compileRead(r.tableFor, request, grants, runtimeReadLimits)
+	statement, demands, plan, err := r.model.compileRead(r.tableFor, request, grants, runtimeReadLimits)
 	if err != nil {
 		return ReadPage{}, err
 	}
+	if actions.Plan != nil {
+		actions.Plan(plan.EstRows)
+	}
 	loaded := make(map[readGap]bool)
 	for {
-		page, gap, err := r.snapshot(ctx, plan, statement, slugs, cursor, scope)
+		page, gap, err := r.snapshot(ctx, plan, demands[0], statement, slugs, cursor, scope)
 		if err != nil || gap == nil {
 			return page, err
 		}
@@ -156,7 +165,7 @@ func (r *TypedReader) execute(ctx context.Context, request readRequest, grants [
 	}
 }
 
-func (r *TypedReader) snapshot(ctx context.Context, plan readPlan, statement readStatement, slugs map[string]string, cursor pageCursor, scope [32]byte) (ReadPage, *readGap, error) {
+func (r *TypedReader) snapshot(ctx context.Context, plan readPlan, demand readDemand, statement readStatement, slugs map[string]string, cursor pageCursor, scope [32]byte) (ReadPage, *readGap, error) {
 	tx, err := replica.BeginSnapshotRead(ctx, r.pool, plan.AccountIDs)
 	if err != nil {
 		return ReadPage{}, nil, err
@@ -165,7 +174,7 @@ func (r *TypedReader) snapshot(ctx context.Context, plan readPlan, statement rea
 	if _, err := tx.Exec(ctx, `SET LOCAL statement_timeout = '`+statementTimeout+`'`); err != nil {
 		return ReadPage{}, nil, err
 	}
-	generations, gap, err := r.proveExtent(ctx, tx, plan)
+	generations, gap, err := r.proveExtent(ctx, tx, plan, demand)
 	if err != nil {
 		return ReadPage{}, nil, err
 	}
@@ -206,7 +215,7 @@ func (r *TypedReader) collect(ctx context.Context, tx pgx.Tx, plan readPlan, sta
 			if last.OlistID == 0 {
 				return ReadPage{}, limitedRead
 			}
-			page.Cursor = r.signCursor(pageCursor{Key: last, Scope: scope, Generations: generations})
+			page.Cursor = r.signCursor(pageCursor{Key: last, Generations: generations}, scope)
 			break
 		}
 		var account string
@@ -230,11 +239,12 @@ func (r *TypedReader) collect(ctx context.Context, tx pgx.Tx, plan readPlan, sta
 			last = readKey{AccountID: account, OlistID: *id}
 		}
 		bytes += len(data)
-		if bytes > MaxReadBytes {
+		if bytes > MaxResultBytes {
 			return ReadPage{}, oversizedRead
 		}
 		page.Rows = append(page.Rows, ReadRow{Account: slugs[account], Data: data})
 	}
+	rows.Close()
 	if err := rows.Err(); err != nil {
 		return ReadPage{}, err
 	}

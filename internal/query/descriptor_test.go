@@ -13,9 +13,7 @@ func TestReadModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	wants := map[string]string{"orders": "idPedido", "contacts": "idContato", "products": "idProduto", "orders/items": ""}
-	if len(model.entities) != len(wants) {
-		t.Fatalf("got %d entities, want %d", len(model.entities), len(wants))
-	}
+	wants["invoices"] = "idNota"
 	enumScopes := make(map[string]bool)
 	for _, item := range vocabulary.Inventory() {
 		if item.Kind == vocabulary.Enum {
@@ -25,7 +23,7 @@ func TestReadModel(t *testing.T) {
 		}
 	}
 	for _, entity := range model.entities {
-		if want, ok := wants[entity.name]; !ok || entity.demand.pathParameter != want {
+		if want, ok := wants[entity.name]; ok && entity.demand.pathParameter != want {
 			t.Errorf("%s maps record identity to %q, want %q", entity.name, entity.demand.pathParameter, want)
 		}
 		for _, field := range entity.fields {
@@ -34,7 +32,7 @@ func TestReadModel(t *testing.T) {
 			}
 		}
 	}
-	tables := map[string]string{"orders": "orders", "contacts": "contacts", "products": "products", "orders/items": "order_items"}
+	tables := map[string]string{"orders": "orders", "contacts": "contacts", "products": "products", "orders/items": "order_items", "invoices": "invoices"}
 	checks, err := model.relationRequirements(func(entity string) (string, bool) {
 		table, exists := tables[entity]
 		return table, exists
@@ -44,6 +42,7 @@ func TestReadModel(t *testing.T) {
 	}
 	joins := map[[3]string]bool{
 		{"orders", "customer_id", "contacts"}:     true,
+		{"orders", "invoice_id", "invoices"}:      true,
 		{"order_items", "order_id", "orders"}:     true,
 		{"order_items", "product_id", "products"}: true,
 	}

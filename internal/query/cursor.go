@@ -1,28 +1,34 @@
 package query
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
+	"crypto/aes"
+	"crypto/cipher"
 	"encoding/base64"
 	"encoding/json"
-	"strings"
 )
 
 type readGeneration struct {
 	Revision int64
 	Observed int64
+	Related  string
 }
 
 type pageCursor struct {
 	Key         readKey
-	Scope       [32]byte
 	Generations []readGeneration
 }
 
-func (r *TypedReader) signCursor(cursor pageCursor) string {
+func newCursorCipher(key []byte) (cipher.AEAD, error) {
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCMWithRandomNonce(block)
+}
+
+func (r *TypedReader) signCursor(cursor pageCursor, scope [32]byte) string {
 	body, _ := json.Marshal(cursor)
-	signature := cursorHMAC(r.cursorKey[:], body)
-	return base64.RawURLEncoding.EncodeToString(body) + "." + base64.RawURLEncoding.EncodeToString(signature)
+	return base64.RawURLEncoding.EncodeToString(r.cursor.Seal(nil, nil, body, scope[:]))
 }
 
 func (r *TypedReader) parseCursor(value string, scope [32]byte) (pageCursor, error) {
@@ -30,21 +36,16 @@ func (r *TypedReader) parseCursor(value string, scope [32]byte) (pageCursor, err
 	if value == "" {
 		return cursor, nil
 	}
-	body, signature, found := strings.Cut(value, ".")
-	if !found || len(value) > 2048 {
+	if len(value) > 2048 {
 		return cursor, invalidCursor
 	}
-	data, err := base64.RawURLEncoding.DecodeString(body)
-	mac, macErr := base64.RawURLEncoding.DecodeString(signature)
-	if err != nil || macErr != nil || !hmac.Equal(mac, cursorHMAC(r.cursorKey[:], data)) ||
-		json.Unmarshal(data, &cursor) != nil || cursor.Scope != scope || cursor.Key.OlistID < 1 {
+	data, err := base64.RawURLEncoding.DecodeString(value)
+	if err != nil {
+		return cursor, invalidCursor
+	}
+	body, err := r.cursor.Open(nil, nil, data, scope[:])
+	if err != nil || json.Unmarshal(body, &cursor) != nil || cursor.Key.OlistID < 1 {
 		return pageCursor{}, invalidCursor
 	}
 	return cursor, nil
-}
-
-func cursorHMAC(key, data []byte) []byte {
-	h := hmac.New(sha256.New, key)
-	h.Write(data)
-	return h.Sum(nil)
 }
