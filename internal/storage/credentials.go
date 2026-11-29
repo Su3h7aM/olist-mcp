@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -184,7 +185,10 @@ func (s *Store) RevokeCredential(ctx context.Context, id string, event AuditEven
 // SetCredentialPermissions replaces all granted accounts and operations of an
 // active credential.
 func (s *Store) SetCredentialPermissions(ctx context.Context, id string, accountSlugs []string, operations []OperationGrant, event AuditEvent) error {
-	return s.changeCredential(ctx, id, event, func(tx pgx.Tx) error {
+	return s.changeCredential(ctx, id, event, func(tx pgx.Tx, audit *AuditEvent) error {
+		if err := checkFixedFilterChanges(ctx, tx, id, func(string) bool { return true }, operations, nil, audit); err != nil {
+			return err
+		}
 		accountIDs, err := accountIDsBySlug(ctx, tx, accountSlugs)
 		if err != nil {
 			return err
@@ -206,15 +210,22 @@ func (s *Store) SetCredentialPermissions(ctx context.Context, id string, account
 
 // SetCredentialAccountPermissions grants the listed accounts to an active
 // credential and replaces the operations of those accounts only. The other
-// accounts keep their grants. Operations stored without an account have no
-// effect once the credential has accounts, so they are removed.
-func (s *Store) SetCredentialAccountPermissions(ctx context.Context, id string, accountSlugs []string, operations []OperationGrant, event AuditEvent) error {
-	return s.changeCredential(ctx, id, event, func(tx pgx.Tx) error {
+// accounts keep their grants. An existing filter can change only if reviewed
+// contains the revision that the editor showed. Unassigned legacy filters stay
+// stored because the editor cannot show them.
+func (s *Store) SetCredentialAccountPermissions(ctx context.Context, id string, accountSlugs []string, operations []OperationGrant, reviewed []string, event AuditEvent) error {
+	return s.changeCredential(ctx, id, event, func(tx pgx.Tx, audit *AuditEvent) error {
+		check := func(filter FixedFilterChange, values []string) bool {
+			return slices.Contains(reviewed, FixedFilterRevision(id, filter.Account, filter.Operation, filter.Parameter, values))
+		}
+		if err := checkFixedFilterChanges(ctx, tx, id, func(slug string) bool { return slices.Contains(accountSlugs, slug) }, operations, check, audit); err != nil {
+			return err
+		}
 		accountIDs, err := accountIDsBySlug(ctx, tx, accountSlugs)
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, "DELETE FROM credential_operations WHERE credential_id = $1 AND account_id IS NULL", id); err != nil {
+		if _, err := tx.Exec(ctx, "DELETE FROM credential_operations WHERE credential_id = $1 AND account_id IS NULL AND fixed_filters = '{}'::jsonb", id); err != nil {
 			return fmt.Errorf("clear unassigned operations: %w", err)
 		}
 		for _, accountID := range accountIDs {
@@ -232,7 +243,10 @@ func (s *Store) SetCredentialAccountPermissions(ctx context.Context, id string, 
 // RemoveCredentialAccount takes one account and its operations away from an
 // active credential. The error is ErrNotFound when the account is not granted.
 func (s *Store) RemoveCredentialAccount(ctx context.Context, id, accountSlug string, event AuditEvent) error {
-	return s.changeCredential(ctx, id, event, func(tx pgx.Tx) error {
+	return s.changeCredential(ctx, id, event, func(tx pgx.Tx, audit *AuditEvent) error {
+		if err := checkFixedFilterChanges(ctx, tx, id, func(slug string) bool { return slug == accountSlug }, nil, nil, audit); err != nil {
+			return err
+		}
 		// The foreign key removes the operations of the account.
 		tag, err := tx.Exec(ctx, `DELETE FROM credential_accounts ca USING accounts a
 			WHERE ca.credential_id = $1 AND a.id = ca.account_id AND a.slug = $2`, id, accountSlug)
@@ -252,7 +266,7 @@ func (s *Store) SetCredentialRate(ctx context.Context, id string, ratePerMinute 
 	if ratePerMinute != nil && *ratePerMinute < 1 {
 		return errors.New("storage: rate per minute must be at least 1")
 	}
-	return s.changeCredential(ctx, id, event, func(tx pgx.Tx) error {
+	return s.changeCredential(ctx, id, event, func(tx pgx.Tx, _ *AuditEvent) error {
 		if _, err := tx.Exec(ctx, "UPDATE credentials SET rate_per_minute = $2 WHERE id = $1", id, ratePerMinute); err != nil {
 			return fmt.Errorf("set credential rate: %w", err)
 		}
@@ -263,7 +277,7 @@ func (s *Store) SetCredentialRate(ctx context.Context, id string, ratePerMinute 
 // changeCredential locks an active credential, applies change and writes the
 // audit event in one transaction. The error is ErrNotFound for an unknown
 // credential and ErrCredentialRevoked for a revoked one.
-func (s *Store) changeCredential(ctx context.Context, id string, event AuditEvent, change func(pgx.Tx) error) error {
+func (s *Store) changeCredential(ctx context.Context, id string, event AuditEvent, change func(pgx.Tx, *AuditEvent) error) error {
 	return s.audited(ctx, event, func(tx pgx.Tx, audit *AuditEvent) error {
 		var status string
 		err := noRows(tx.QueryRow(ctx, "SELECT id::text, status FROM credentials WHERE id = $1 FOR UPDATE", id).Scan(&audit.Target, &status))
@@ -275,7 +289,7 @@ func (s *Store) changeCredential(ctx context.Context, id string, event AuditEven
 		case status != CredentialStatusActive:
 			return ErrCredentialRevoked
 		}
-		if err := change(tx); err != nil {
+		if err := change(tx, audit); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, "UPDATE credentials SET updated_at = now() WHERE id = $1", id); err != nil {

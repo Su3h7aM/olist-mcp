@@ -59,6 +59,8 @@ type PermissionDraft struct {
 	// Filters holds the entered filter values by operation ID and parameter.
 	// Empty values set no filter.
 	Filters map[string]map[string][]string
+	// ReviewedFilters holds the revisions of the fixed filters loaded by the editor.
+	ReviewedFilters []string
 }
 
 // Selected returns one grant per chosen operation with the entered filters,

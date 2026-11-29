@@ -180,6 +180,9 @@ templ filterInput(filter filterChoice, problem admin.FormError) {
 	}}
 	<div class={ components.Field, "min-w-0" }>
 		@components.Label(filter.field, "font-mono break-all") { { filter.name } }
+		if filter.reviewed != "" {
+			<input type="hidden" name={ reviewedFilterField(filter.field) } value={ filter.reviewed }/>
+		}
 		if len(filter.options) > 0 {
 			@components.Select(args) {
 				@components.Option("", filter.value, "Any")

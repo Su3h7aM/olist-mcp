@@ -10,10 +10,11 @@ import (
 )
 
 type AuditEvent struct {
-	ActorID  string
-	Action   string
-	Target   string
-	ClientIP netip.Addr
+	ActorID             string
+	Action              string
+	Target              string
+	ClientIP            netip.Addr
+	fixedFiltersChanged string
 }
 
 func (s *Store) Audit(ctx context.Context, event AuditEvent) error {
@@ -22,8 +23,8 @@ func (s *Store) Audit(ctx context.Context, event AuditEvent) error {
 
 func writeAudit(ctx context.Context, db rowQuerier, event AuditEvent) error {
 	var id int64
-	return db.QueryRow(ctx, `INSERT INTO admin_audit(actor_id,action,target,client_ip)
- VALUES(NULLIF($1,'')::uuid,$2,$3,$4) RETURNING id`, event.ActorID, event.Action, event.Target, event.ClientIP).Scan(&id)
+	return db.QueryRow(ctx, `INSERT INTO admin_audit(actor_id,action,target,client_ip,fixed_filters_changed)
+ VALUES(NULLIF($1,'')::uuid,$2,$3,$4,NULLIF($5,'')::jsonb) RETURNING id`, event.ActorID, event.Action, event.Target, event.ClientIP, event.fixedFiltersChanged).Scan(&id)
 }
 
 func (s *Store) audited(ctx context.Context, event AuditEvent, change func(pgx.Tx, *AuditEvent) error) error {

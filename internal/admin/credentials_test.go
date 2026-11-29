@@ -69,7 +69,7 @@ func (f *fakeCredentialStore) SetCredentialPermissions(_ context.Context, id str
 	return nil
 }
 
-func (f *fakeCredentialStore) SetCredentialAccountPermissions(_ context.Context, id string, accountSlugs []string, operations []storage.OperationGrant, event storage.AuditEvent) error {
+func (f *fakeCredentialStore) SetCredentialAccountPermissions(_ context.Context, id string, accountSlugs []string, operations []storage.OperationGrant, _ []string, event storage.AuditEvent) error {
 	f.permID, f.permAccounts, f.permOps, f.scoped = id, accountSlugs, operations, true
 	f.events = append(f.events, event)
 	return nil

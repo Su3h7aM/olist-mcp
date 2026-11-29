@@ -67,7 +67,7 @@ func (s *credentialStore) SetCredentialPermissions(_ context.Context, id string,
 	return s.change(id, event)
 }
 
-func (s *credentialStore) SetCredentialAccountPermissions(_ context.Context, id string, _ []string, grants []storage.OperationGrant, event storage.AuditEvent) error {
+func (s *credentialStore) SetCredentialAccountPermissions(_ context.Context, id string, _ []string, grants []storage.OperationGrant, _ []string, event storage.AuditEvent) error {
 	s.granted = grants
 	return s.change(id, event)
 }

@@ -26,7 +26,7 @@ type CredentialStore interface {
 	ListCredentials(ctx context.Context) ([]storage.Credential, error)
 	RevokeCredential(ctx context.Context, id string, event storage.AuditEvent) error
 	SetCredentialPermissions(ctx context.Context, id string, accountSlugs []string, operations []storage.OperationGrant, event storage.AuditEvent) error
-	SetCredentialAccountPermissions(ctx context.Context, id string, accountSlugs []string, operations []storage.OperationGrant, event storage.AuditEvent) error
+	SetCredentialAccountPermissions(ctx context.Context, id string, accountSlugs []string, operations []storage.OperationGrant, reviewed []string, event storage.AuditEvent) error
 	RemoveCredentialAccount(ctx context.Context, id, accountSlug string, event storage.AuditEvent) error
 	SetCredentialRate(ctx context.Context, id string, ratePerMinute *int, event storage.AuditEvent) error
 }
@@ -146,7 +146,11 @@ func (c *Credentials) Grant(ctx context.Context, actor Actor, id string, draft P
 	if err != nil {
 		return err
 	}
-	return c.store.SetCredentialAccountPermissions(ctx, id, slugs, grants, actor.audit("credential.permissions"))
+	err = c.store.SetCredentialAccountPermissions(ctx, id, slugs, grants, draft.ReviewedFilters, actor.audit("credential.permissions"))
+	if errors.Is(err, storage.ErrUnreviewedFixedFilter) {
+		return FormError{FieldAccounts, "A fixed filter changed or was not shown. Open the account separately to review its filters before you save."}
+	}
+	return err
 }
 
 // RemoveAccount takes all access to one account away from a credential.

@@ -185,7 +185,7 @@ func TestCredentialAccountPermissionsPostgres(t *testing.T) {
 	}
 	set := func(slug string, operations ...OperationGrant) {
 		t.Helper()
-		if err := s.SetCredentialAccountPermissions(ctx, cred.ID, []string{slug}, operations, AuditEvent{Action: "credential.permissions"}); err != nil {
+		if err := s.SetCredentialAccountPermissions(ctx, cred.ID, []string{slug}, operations, nil, AuditEvent{Action: "credential.permissions"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -197,14 +197,16 @@ func TestCredentialAccountPermissionsPostgres(t *testing.T) {
 		}
 		return got.Operations
 	}
-	// An operation stored without an account goes away with the first account.
-	if err := s.SetCredentialPermissions(ctx, cred.ID, nil, []OperationGrant{grant("", "ListarPedidosAction")}, AuditEvent{}); err != nil {
+	// A scoped save can discard unassigned operations without filters.
+	legacy := grant("", "ListarContasReceberAction")
+	legacy.FixedFilters = map[string][]string{"situacao": {"atrasadas"}}
+	if err := s.SetCredentialPermissions(ctx, cred.ID, nil, []OperationGrant{grant("", "ListarPedidosAction"), legacy}, AuditEvent{}); err != nil {
 		t.Fatal(err)
 	}
 	set(first, grant(first, "ListarPedidosAction"))
 	set(second, grant(second, "ListarProdutosAction"))
 	set(first, grant(first, "ListarContatosAction"))
-	want := []OperationGrant{grant(first, "ListarContatosAction"), grant(second, "ListarProdutosAction")}
+	want := []OperationGrant{grant(first, "ListarContatosAction"), grant(second, "ListarProdutosAction"), legacy}
 	if got := operations(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("operations = %+v, want %+v", got, want)
 	}
@@ -223,7 +225,7 @@ func TestCredentialAccountPermissionsPostgres(t *testing.T) {
 	rate := 5
 	for name, change := range map[string]error{
 		"rate":   s.SetCredentialRate(ctx, cred.ID, &rate, AuditEvent{Action: "credential.rate"}),
-		"grant":  s.SetCredentialAccountPermissions(ctx, cred.ID, []string{first}, nil, AuditEvent{Action: "credential.permissions"}),
+		"grant":  s.SetCredentialAccountPermissions(ctx, cred.ID, []string{first}, nil, nil, AuditEvent{Action: "credential.permissions"}),
 		"remove": s.RemoveCredentialAccount(ctx, cred.ID, second, AuditEvent{Action: "credential.account_remove"}),
 	} {
 		if !errors.Is(change, ErrCredentialRevoked) {

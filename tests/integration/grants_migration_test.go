@@ -47,17 +47,22 @@ func TestCredentialGrantsMigration(t *testing.T) {
 	}
 	for _, name := range []string{"assigned", "unassigned"} {
 		hash := policy.HashToken("test-" + name)
-		credential, err := store.CreateCredential(ctx, name, "test", hash, storage.AuditEvent{})
-		if err != nil {
+		// Seed the pre-migration schema with the columns it supported.
+		var id string
+		if err := pool.QueryRow(ctx, `INSERT INTO credentials (name, token_prefix, token_hash)
+			VALUES ($1, 'test', $2) RETURNING id::text`, name, hash[:]).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, "INSERT INTO admin_audit (action, target) VALUES ('credential.create', $1)", id); err != nil {
 			t.Fatal(err)
 		}
 		if name == "assigned" {
-			if _, err := pool.Exec(ctx, "INSERT INTO credential_accounts (credential_id, account_id) SELECT $1, id FROM accounts", credential.ID); err != nil {
+			if _, err := pool.Exec(ctx, "INSERT INTO credential_accounts (credential_id, account_id) SELECT $1, id FROM accounts", id); err != nil {
 				t.Fatal(err)
 			}
 		}
 		if _, err := pool.Exec(ctx, `INSERT INTO credential_operations (credential_id, operation_id, method, fixed_filters)
-		 VALUES ($1, 'ListarContasReceberAction', 'GET', '{"situacao":["atrasadas"]}')`, credential.ID); err != nil {
+		 VALUES ($1, 'ListarContasReceberAction', 'GET', '{"situacao":["atrasadas"]}')`, id); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -66,6 +71,13 @@ func TestCredentialGrantsMigration(t *testing.T) {
 		if err := storage.Migrate(ctx, pool); err != nil {
 			t.Fatal(err)
 		}
+	}
+	var oldAuditRows int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM admin_audit WHERE action = 'credential.create' AND fixed_filters_changed IS NULL`).Scan(&oldAuditRows); err != nil {
+		t.Fatal(err)
+	}
+	if oldAuditRows != 2 {
+		t.Fatalf("old audit rows = %d, want 2", oldAuditRows)
 	}
 	for name, slugs := range map[string][]string{"assigned": {"a", "b"}, "unassigned": {""}} {
 		stored, err := store.CredentialByTokenHash(ctx, policy.HashToken("test-"+name))

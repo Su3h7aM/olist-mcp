@@ -58,7 +58,7 @@ type operationChoice struct {
 
 // filterChoice is the fixed filter on one query parameter.
 type filterChoice struct {
-	field, name, help, value string
+	field, name, help, value, reviewed string
 	// options are the allowed values; empty for a free value.
 	options []string
 	list    bool
@@ -107,7 +107,7 @@ func buildOperationChoice(op catalog.Operation, chosen bool, values url.Values, 
 	}
 	for _, parameter := range policy.Filterable(op) {
 		field := admin.FilterField(op.ID, parameter.Name)
-		filter := filterChoice{field: field, name: parameter.Name, help: parameter.Description, value: values.Get(field), options: parameter.Enum, list: parameter.Array}
+		filter := filterChoice{field: field, name: parameter.Name, help: parameter.Description, value: values.Get(field), reviewed: values.Get(reviewedFilterField(field)), options: parameter.Enum, list: parameter.Array}
 		if len(filter.options) == 0 && parameter.Type == "boolean" {
 			filter.options = []string{"true", "false"}
 		}
@@ -117,16 +117,19 @@ func buildOperationChoice(op catalog.Operation, chosen bool, values url.Values, 
 	// so the operator sees the restriction and removes it knowingly.
 	for _, field := range slices.Sorted(maps.Keys(values)) {
 		operationID, name, ok := admin.ParseFilterField(field)
-		if !ok || operationID != op.ID || values.Get(field) == "" || slices.ContainsFunc(choice.filters, func(filter filterChoice) bool { return filter.field == field }) {
+		value, reviewed := values.Get(field), values.Get(reviewedFilterField(field))
+		if !ok || operationID != op.ID || (value == "" && reviewed == "") || slices.ContainsFunc(choice.filters, func(filter filterChoice) bool { return filter.field == field }) {
 			continue
 		}
-		choice.filters = append(choice.filters, filterChoice{field: field, name: name, help: admin.UnknownFilter, value: values.Get(field)})
+		choice.filters = append(choice.filters, filterChoice{field: field, name: name, help: admin.UnknownFilter, value: value, reviewed: reviewed})
 	}
 	choice.filtersOpen = slices.ContainsFunc(choice.filters, func(filter filterChoice) bool {
 		return filter.value != "" || problem.Field == filter.field
 	})
 	return choice
 }
+
+func reviewedFilterField(field string) string { return "reviewed." + field }
 
 // parseDraft reads the permission form. A filter on a list parameter holds its
 // values separated by commas.
@@ -146,6 +149,9 @@ func parseDraft(form url.Values) admin.PermissionDraft {
 			draft.Filters[operationID] = map[string][]string{}
 		}
 		draft.Filters[operationID][name] = values
+		if reviewed := form.Get(reviewedFilterField(field)); reviewed != "" {
+			draft.ReviewedFilters = append(draft.ReviewedFilters, reviewed)
+		}
 	}
 	return draft
 }
@@ -159,10 +165,25 @@ func storedValues(credential storage.Credential, slug string) url.Values {
 	}
 	values.Set("edit", slug)
 	values.Set("account", slug)
+	stored := make(map[string]map[string][]string)
 	for _, grant := range grantsOf(credential, slug) {
 		values.Add("op", grant.OperationID)
+		stored[grant.OperationID] = grant.FixedFilters
 		for name, filter := range grant.FixedFilters {
 			values.Set(admin.FilterField(grant.OperationID, name), strings.Join(filter, ", "))
+		}
+	}
+	// Mark only filters the editor can show and submit without changing.
+	for _, grant := range parseDraft(values).Selected() {
+		op, ok := catalog.ByID(grant.OperationID)
+		if !ok || len(grant.FixedFilters) == 0 {
+			continue
+		}
+		for _, filter := range buildOperationChoice(op, true, values, admin.FormError{}).filters {
+			old, shown := stored[op.ID][filter.name]
+			if shown && slices.Equal(old, grant.FixedFilters[filter.name]) && (len(filter.options) == 0 || slices.Contains(filter.options, filter.value)) {
+				values.Set(reviewedFilterField(filter.field), storage.FixedFilterRevision(credential.ID, slug, op.ID, filter.name, old))
+			}
 		}
 	}
 	return values

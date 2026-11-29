@@ -7,14 +7,17 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
+	"github.com/Su3h7aM/olist-mcp/internal/storage"
 )
 
 // TestDashboardCredentialWorkflow manages a credential in the dashboard, uses
@@ -198,6 +201,146 @@ func TestDashboardCredentialWorkflow(t *testing.T) {
 	}
 	if err := live.Err(); err != nil {
 		t.Errorf("the live view did not end cleanly: %v", err)
+	}
+}
+
+func TestDashboardPermissionSaveKeepsUnseenFixedFilters(t *testing.T) {
+	e := newEnv(t, nil)
+	g := e.start()
+	const first, second, operation = "empresa_01", "empresa_02", "ListarContasReceberAction"
+	const parameter = "situacao"
+	g.authorize(first, second)
+	_, session := e.operator()
+	ctx := t.Context()
+	created, err := e.creds.Create(ctx, admin.Actor{}, "Fictional filter partner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.Credential.ID
+	if err := e.creds.SetPermissions(ctx, admin.Actor{}, id, []string{first, second}, []storage.OperationGrant{
+		{AccountSlug: first, OperationID: operation},
+		{AccountSlug: second, OperationID: operation, FixedFilters: map[string][]string{parameter: {"atrasadas"}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	request := func(method, query string, form url.Values) (int, string) {
+		t.Helper()
+		if form != nil {
+			form.Set("csrf", admin.SessionCSRF(session))
+		}
+		req, err := http.NewRequestWithContext(ctx, method, g.callback+"/credentials/"+id+"/permissions"+query, strings.NewReader(form.Encode()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(&http.Cookie{Name: "gateway_session", Value: session})
+		res, err := client.Transport.RoundTrip(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		body, err := io.ReadAll(res.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.StatusCode, string(body)
+	}
+	if status, body := request(http.MethodGet, "?account="+first, nil); status != http.StatusOK || strings.Contains(body, `value="atrasadas" selected`) {
+		t.Fatal("the first editor must not load the second account's filter")
+	}
+	field := admin.FilterField(operation, parameter)
+	audit := func(want ...string) int {
+		t.Helper()
+		var count int
+		var changed []storage.FixedFilterChange
+		if err := e.pool.QueryRow(ctx, `SELECT count(*) OVER (), fixed_filters_changed FROM admin_audit
+			WHERE target = $1 AND action = 'credential.permissions' ORDER BY id DESC LIMIT 1`, id).Scan(&count, &changed); err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, filter := range changed {
+			if filter.Account != second || filter.Operation != operation {
+				t.Fatalf("unexpected audit filter: %+v", filter)
+			}
+			names = append(names, filter.Parameter)
+		}
+		if !slices.Equal(names, want) {
+			t.Fatalf("audit filters = %v, want %v", names, want)
+		}
+		return count
+	}
+	initialAudit := audit(parameter)
+	status, body := request(http.MethodPost, "", url.Values{
+		"edit": {first}, "account": {first, second}, "op": {operation}, field: {""},
+	})
+	assertFilters := func(want map[string][]string) {
+		t.Helper()
+		stored, err := e.creds.Get(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(stored.Operations) != 2 || len(stored.Operations[0].FixedFilters) != 0 || !maps.EqualFunc(stored.Operations[1].FixedFilters, want, slices.Equal) {
+			t.Fatalf("save status %d, stored grants %+v: want unfiltered first account and second account filters %v", status, stored.Operations, want)
+		}
+	}
+	assertFilters(map[string][]string{parameter: {"atrasadas"}})
+	assertRejected := func(status int, body string) {
+		t.Helper()
+		if status != http.StatusBadRequest || !strings.Contains(body, `role="alert"`) || !strings.Contains(body, "Open the account separately") {
+			t.Fatalf("save status %d, want an inline form error with a recovery step", status)
+		}
+	}
+	assertRejected(status, body)
+	if count := audit(parameter); count != initialAudit {
+		t.Fatalf("rejected save wrote an audit row: %d, want %d", count, initialAudit)
+	}
+
+	// A form for the second account can change a filter that it loaded.
+	reviewField := "reviewed." + field
+	revision := regexp.MustCompile(`name="` + regexp.QuoteMeta(reviewField) + `" value="([a-f0-9]+)"`)
+	openSecond := func(value string) url.Values {
+		t.Helper()
+		status, body := request(http.MethodGet, "?account="+second, nil)
+		match := revision.FindStringSubmatch(body)
+		if status != http.StatusOK || !strings.Contains(body, `value="`+value+`" selected`) || match == nil {
+			t.Fatalf("second editor status %d, want the stored %q filter and its revision", status, value)
+		}
+		return url.Values{"edit": {second}, "account": {second}, "op": {operation}, field: {value}, reviewField: {match[1]}}
+	}
+	stale := openSecond("atrasadas")
+	fresh := openSecond("atrasadas")
+	fresh.Set(field, "pago")
+	if status, _ := request(http.MethodPost, "", fresh); status != http.StatusSeeOther {
+		t.Fatalf("reviewed filter change = %d", status)
+	}
+	assertFilters(map[string][]string{parameter: {"pago"}})
+
+	stale.Set(field, "")
+	status, body = request(http.MethodPost, "", stale)
+	assertRejected(status, body)
+	match := revision.FindStringSubmatch(body)
+	if match == nil || match[1] != stale.Get(reviewField) {
+		t.Fatal("the rejected form did not keep the original revision")
+	}
+	assertRejected(request(http.MethodPost, "", stale))
+	assertFilters(map[string][]string{parameter: {"pago"}})
+	if count := audit(parameter); count != initialAudit+1 {
+		t.Fatalf("stale saves wrote audit rows: %d, want %d", count, initialAudit+1)
+	}
+
+	fresh = openSecond("pago")
+	fresh.Del(field)
+	assertRejected(request(http.MethodPost, "", fresh))
+	assertFilters(map[string][]string{parameter: {"pago"}})
+	const added = "idVenda"
+	fresh.Set(field, "")
+	fresh.Set(admin.FilterField(operation, added), "42")
+	if status, _ := request(http.MethodPost, "", fresh); status != http.StatusSeeOther {
+		t.Fatalf("reviewed filter removal = %d", status)
+	}
+	assertFilters(map[string][]string{added: {"42"}})
+	if count := audit(added, parameter); count != initialAudit+2 {
+		t.Fatalf("audit row count = %d, want %d", count, initialAudit+2)
 	}
 }
 
