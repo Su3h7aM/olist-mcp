@@ -177,7 +177,9 @@ func init() {
 			}, ListOperation: ListProducts, UpdateFilter: "dataAlteracao", FormatUpdate: dateTime,
 			DecodePage: DecodeContactProductPage, StorePage: Products.StoreReferencePage,
 			Detail: DetailPolicy{Operation: GetProduct, ActivePredicate: "(list_item->>'situacao' = 'A')", PendingPredicate: detailPending,
-				OrderBy: referenceOrder, MissingFields: ",detail_loaded=false", Store: Products.StoreReferenceDetail, Refresh: standardDetailRefresh},
+				OrderBy: referenceOrder, MissingFields: ",detail_loaded=false", Store: storeProductDetail, Refresh: standardDetailRefresh,
+				Children: []string{productCosts.Name, productChangeLogs.Name},
+				Related:  productRelatedReads, StoreRelated: storeProductRelated},
 			Relations: []ResourceRelation{{"brand_id", Brands}, {"product_category_id", ProductCategories}},
 		},
 		{
@@ -205,6 +207,7 @@ func init() {
 	registry = append(registry, contactParitySpecs()...)
 	registry = append(registry, registryG()...)
 	registry = append(registry, parityGroupO()...)
+	registry = append(registry, parityGroupE()...)
 }
 
 var contactsTypedFields = []typedField{

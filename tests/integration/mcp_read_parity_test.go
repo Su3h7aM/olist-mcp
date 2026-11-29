@@ -120,6 +120,23 @@ func TestMCPReadParity(t *testing.T) {
 			t.Errorf("%s id = %v, want 1", name, got)
 		}
 	}
+	// A table that names products twice exposes both references: the kit line owns
+	// a collection of products from its parent and names its component product.
+	// The two forward edges are told apart by their columns (D0073).
+	page = readMCP(t, g, e.serviceToken, `{"entity":"products","accounts":["empresa_01"],"id":1,"fields":["id"],"include":[{"relation":"kit_items","fields":["quantity"],"limit":1,"include":[{"relation":"parent_product","fields":["id"]},{"relation":"product","fields":["id"]}]}]}`)
+	if page.Error != nil || len(page.Rows) != 1 {
+		t.Fatalf("kit line read returned %+v", page)
+	}
+	var products map[string]any
+	if err := json.Unmarshal(page.Rows[0].Data, &products); err != nil {
+		t.Fatal(err)
+	}
+	kit := parityRelation(t, products, "kit_items")
+	for _, name := range []string{"parent_product", "product"} {
+		if got := parityRelation(t, kit, name)["id"]; got != float64(1) {
+			t.Errorf("kit %s id = %v, want 1", name, got)
+		}
+	}
 	if e.olist.callCount() != before {
 		t.Fatal("warm parity reads made upstream calls")
 	}

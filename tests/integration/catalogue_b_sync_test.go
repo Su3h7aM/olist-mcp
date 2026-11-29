@@ -37,6 +37,12 @@ func TestProductCatalogueSync(t *testing.T) {
 			body = `{"itens":[{"id":100,"descricao":"Product","sku":"SKU","situacao":"A"}],"paginacao":{"limit":100,"offset":0,"total":1}}`
 		case "/produtos/100":
 			body = `{"id":100,"descricao":"Product","sku":"SKU","situacao":"A","marca":{"id":7,"nome":"Embedded brand"},"categoria":{"id":9,"nome":"Embedded category","caminhoCompleto":"Root/Child"},"tags":[{"id":11,"nome":"Embedded tag","idGrupoTag":3,"nomeGrupoTag":"Embedded group"}]}`
+		case "/produtos/100/custos", "/produtos/100/logs-alteracao":
+			params, _ := url.ParseQuery(req.RawQuery)
+			if params.Get("limit") != "100" || params.Get("offset") != "0" {
+				return nil, fmt.Errorf("unexpected child paging %q", req.RawQuery)
+			}
+			body = `{"itens":[],"paginacao":{"limit":100,"offset":0,"total":0}}`
 		case "/marcas":
 			params, _ := url.ParseQuery(req.RawQuery)
 			if params.Get("limit") != "100" || params.Get("offset") != "0" {

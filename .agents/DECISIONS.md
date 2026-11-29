@@ -765,3 +765,20 @@ A retry after an uncertain result is safe because its worst outcome (`invalid_gr
 - `data_not_ready.retry_after` is the expected time until the list is observed (1 to 60 s), not the interval.
 
 **Consequences.** List call volume grows only by the early-start share (fixture: 4.000 to 4.114 calls per hour). An account whose scan was incomplete at upgrade needs one complete sweep before typed list coverage exists.
+
+### D0073: Only the parent column owns a child collection
+
+- Date: 2026-11-30
+- Issue: 0087 (P0087-1)
+- Category: Architecture
+- Status: accepted (coordinator)
+
+**Context.** D0067 declares every foreign key of a replica table as a relation, and the 0091 read model turned every relation from a child to its parent's table into a collection edge of the parent. A kit line and a production line name two products: the product that carries the list and the component. Both are foreign keys to `replica.products`, so the parent got two collection edges with one name, and both direct edges got the one reviewed relation name of the pair.
+
+**Decision.**
+
+- A relation forms the parent's owned collection edge only when its column is the child's parent column (`ResourceSpec.ParentColumn`). Any other relation to the same target is a plain reference: a forward edge and no collection edge, also no inverse edge.
+- When a table has two or more relations to the same target, each forward edge is named from its column (`parent_product`, `product`). A table with one relation per target keeps its reviewed name.
+- The parent relation comes first in `Relations`; the registry tests lock `ParentColumn` per child.
+
+**Consequences.** Both foreign keys and both joins stay. No per-table branch in `internal/query`.

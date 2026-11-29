@@ -22,6 +22,7 @@ Rules:
 - [D0064](DECISIONS.md#d0064-mcp-reads-are-typed-queries-over-the-replica-the-olist-api-only-loads-data) MCP reads are typed queries over the replica; the Olist API only loads data. accepted.
 - [D0072](DECISIONS.md#d0072-a-list-read-stays-answerable-while-its-resource-syncs) A list read stays answerable while its resource syncs. accepted.
 - [D0067](DECISIONS.md#d0067-a-relation-exists-only-when-the-database-can-prove-it-and-the-compiler-uses-it) A relation exists only when the database can prove it, and the compiler uses it. accepted.
+- [D0073](DECISIONS.md#d0073-only-the-parent-column-owns-a-child-collection) Only the parent column owns a child collection. accepted.
 - [D0066](DECISIONS.md#d0066-every-read-has-a-hard-budget-depth-nodes-rows-and-time) Every read has a hard budget: depth, nodes, rows and time. accepted.
 
 ## Build and tooling

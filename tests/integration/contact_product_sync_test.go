@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -98,6 +99,11 @@ func TestContactProductSync(t *testing.T) {
 					details = append(details, "3")
 					body = detail(3, "inactive detail")
 				default:
+					// A product detail also reads the child routes it does not embed.
+					if test.resource == replica.Products && (strings.HasSuffix(req.Path, "/custos") || strings.HasSuffix(req.Path, "/logs-alteracao")) {
+						body = []byte(`{"itens":[],"paginacao":{"limit":100,"offset":0,"total":0}}`)
+						break
+					}
 					return nil, errors.New("unexpected sync path")
 				}
 				return &olist.Response{Status: http.StatusOK, Body: body}, nil

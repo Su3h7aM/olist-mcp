@@ -2,6 +2,7 @@ package replica
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -46,42 +47,17 @@ func (r Resource) storeChildPage(ctx context.Context, tx Tx, account string, par
 	if !ok || spec.Parent.Name == "" {
 		return telemetry.NewCause("child resource has no registered parent")
 	}
-	column := ""
-	for _, relation := range spec.Relations {
-		if relation.Target == spec.Parent {
-			column = relation.Column
-			break
-		}
-	}
-	if column == "" {
+	column, ok := spec.ParentColumn()
+	if !ok {
 		return telemetry.NewCause("child resource has no registered parent relation")
 	}
 	if collection.pending && !collection.listed {
 		// The pending flag compares the list item of two collections.
 		return telemetry.NewCause("child collection tracks a detail without its list item")
 	}
-	if err := lockResource(ctx, tx, account); err != nil {
+	localID, ok, err := resolveChildParent(ctx, tx, spec, account, parentID, parentRevision, revision, collection.parentCheck)
+	if err != nil || !ok {
 		return err
-	}
-	var localID, currentRevision, checkedRevision int64
-	checkColumn := "0::bigint"
-	if collection.parentCheck != "" {
-		checkColumn = "COALESCE(" + collection.parentCheck + "_revision,0)"
-	}
-	err := tx.QueryRow(ctx, `SELECT id,revision,`+checkColumn+` FROM `+spec.Parent.Table()+`
-  WHERE account_id=$1 AND olist_id=$2 AND deleted_at IS NULL`, account, parentID).Scan(&localID, &currentRevision, &checkedRevision)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return telemetry.NewCause("child parent is not replicated")
-	}
-	if err != nil {
-		return err
-	}
-	fence := parentRevision
-	if fence == 0 {
-		fence = revision - 1
-	}
-	if currentRevision > fence || checkedRevision >= revision {
-		return nil
 	}
 
 	typed := r.typedProjection(collection.detail, "c", "raw")
@@ -129,15 +105,97 @@ func (r Resource) storeChildPage(ctx context.Context, tx Tx, account string, par
 	if !complete {
 		return nil
 	}
-	_, err = tx.Exec(ctx, `UPDATE `+r.Table()+` SET missed_scans=missed_scans+1,
-   deleted_at=CASE WHEN missed_scans>=1 THEN statement_timestamp() ELSE NULL END,
-   revision=CASE WHEN missed_scans>=1 THEN $3 ELSE revision END
-  WHERE account_id=$1 AND `+column+`=$2 AND deleted_at IS NULL AND revision<$3
-   AND NOT (olist_id=ANY($4::bigint[]))`, account, localID, revision, ids)
-	if err != nil || collection.parentCheck == "" {
+	if err := retireChildren(ctx, tx, r, column, "olist_id", account, localID, revision, ids); err != nil {
 		return err
+	}
+	if collection.parentCheck == "" {
+		return nil
 	}
 	_, err = tx.Exec(ctx, `UPDATE `+spec.Parent.Table()+` SET `+collection.parentCheck+`_checked_at=statement_timestamp(),
   `+collection.parentCheck+`_revision=$2 WHERE id=$1`, localID, revision)
 	return err
+}
+
+// childItems returns the rows of an optional child array of a response. A nil
+// result means the response carries no array, because the field is absent or
+// null, which is not an empty collection.
+func childItems(item fields, path string) ([]json.RawMessage, error) {
+	if item[path] == nil {
+		return nil, nil
+	}
+	var children []json.RawMessage
+	if json.Unmarshal(item[path], &children) != nil {
+		return nil, telemetry.NewCause("expected an array in a child field")
+	}
+	return children, nil
+}
+
+// replaceChildLinks replaces the rows of one child collection whose records have
+// no Olist identity: the position in the parent is the key. It applies the same
+// parent fence and the same two-collection tombstone as storeChildPage. write
+// upserts one row, keyed by (account_id, parent, ordinal).
+func (r Resource) replaceChildLinks(ctx context.Context, tx Tx, account string, parentID, parentRevision, revision int64,
+	rows []json.RawMessage, write func(context.Context, Tx, string, int64, int64, int64, []byte) error) error {
+	spec, ok := ResourceByName(r.Name)
+	if !ok || spec.Parent.Name == "" {
+		return telemetry.NewCause("child resource has no registered parent")
+	}
+	column, ok := spec.ParentColumn()
+	if !ok {
+		return telemetry.NewCause("child resource has no registered parent relation")
+	}
+	localID, keep, err := resolveChildParent(ctx, tx, spec, account, parentID, parentRevision, revision, "")
+	if err != nil || !keep {
+		return err
+	}
+	keys := make([]int64, len(rows))
+	for ordinal, body := range rows {
+		keys[ordinal] = int64(ordinal)
+		if err := write(ctx, tx, account, localID, int64(ordinal), revision, body); err != nil {
+			return err
+		}
+	}
+	return retireChildren(ctx, tx, r, column, "ordinal", account, localID, revision, keys)
+}
+
+// retireChildren counts one complete collection. A child that two complete
+// collections in a row do not carry is deleted.
+func retireChildren(ctx context.Context, tx Tx, child Resource, parentColumn, keyColumn, account string, parentID, revision int64, keys []int64) error {
+	_, err := tx.Exec(ctx, `UPDATE `+child.Table()+` SET missed_scans=missed_scans+1,
+ deleted_at=CASE WHEN missed_scans>=1 THEN statement_timestamp() ELSE NULL END,
+ revision=CASE WHEN missed_scans>=1 THEN $3 ELSE revision END
+ WHERE account_id=$1 AND `+parentColumn+`=$2 AND deleted_at IS NULL AND revision<$3
+ AND NOT (`+keyColumn+`=ANY($4::bigint[]))`, account, parentID, revision, keys)
+	return err
+}
+
+// resolveChildParent returns the local key of the parent row that a collection
+// describes. A false result means a newer observation owns the parent, so the
+// collection is skipped.
+func resolveChildParent(ctx context.Context, tx Tx, spec ResourceSpec, account string, parentID, parentRevision, revision int64,
+	parentCheck string) (int64, bool, error) {
+	if err := lockResource(ctx, tx, account); err != nil {
+		return 0, false, err
+	}
+	var localID, currentRevision, checkedRevision int64
+	checkColumn := "0::bigint"
+	if parentCheck != "" {
+		checkColumn = "COALESCE(" + parentCheck + "_revision,0)"
+	}
+	err := tx.QueryRow(ctx, `SELECT id,revision,`+checkColumn+` FROM `+spec.Parent.Table()+`
+  WHERE account_id=$1 AND olist_id=$2 AND deleted_at IS NULL`, account, parentID).Scan(&localID, &currentRevision, &checkedRevision)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, false, telemetry.NewCause("child parent is not replicated")
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	fence := parentRevision
+	if fence == 0 {
+		fence = revision - 1
+	}
+	if currentRevision > fence || checkedRevision >= revision {
+		return 0, false, nil
+	}
+	return localID, true, nil
 }

@@ -102,6 +102,7 @@ Fields: issue, harness/model/effort, kind, result (gate first pass y/n), coordin
 | 0093 | codex sol medium | sync failure causes (204 receipts, service-order status partitions, ATIVO, CRM date-times, category tree array) + declared failure fields | y | none | none (coordinator decided partitions) | one run, many steers | Asked for live shapes at the right moments and corrected the coordinator's `conta` misread. Caught its own request-log privacy leak (record_id) via the security test. Good. |
 | 0094 | codex sol medium | partitioned sweeps accept overlapping partitions (Olist situacao filter overlaps); sweep restart warn line | y | none | none | one run | Coordinator's 0093 partition decision assumed disjoint values; pilot showed 72/100 overlap. Fast, small, revert-checked. Good. |
 | 0095 | coordinator | integration suite time limit 300 s to 600 s | y | none | - | one commit | Suite reached 290 s under -race; reported by agent-3. |
+| 0087 | pi deepseek-v4.1-flash high | replica group E: eight product child tables; shared paging helper with StageChildren; parent-column ownership (D0073) | y | rework onto 0090 store + P0087-1 edge fix | P0087-1 (accepted, D0073) | three runs | Dropped its own parallel mechanism when dev moved; found the PathParams order bug in invoice items. Good. |
 | 0075 (1st) | codex terra high | naming data | n/a | none | none | short | Stopped on a partial-scope question with a clear answer (2nd terra stop of this kind). Prefer sol or deepseek for scoped work. |
 
 ## Parallelism

@@ -157,23 +157,34 @@ func (m *readModel) addRelations(specs []replica.ResourceSpec, index map[string]
 		names[pair] = append(names[pair], name)
 	}
 	for from, spec := range specs {
+		parentColumn, hasParent := spec.ParentColumn()
 		for _, ref := range spec.Relations {
 			to, ok := index[ref.Target.Name]
 			if !ok {
 				return fmt.Errorf("missing replica relation target %s", ref.Target.Name)
 			}
 			source, target := m.entities[from], m.entities[to]
+			// A table that names one target twice tells the two references apart by
+			// their column, not by the one reviewed name of the pair.
+			duplicated := 0
+			for _, other := range spec.Relations {
+				if other.Target == ref.Target {
+					duplicated++
+				}
+			}
 			name := strings.TrimSuffix(ref.Column, "_id")
-			if choices := names[relationNames{sources[source.name], target.name}]; len(choices) == 1 {
+			if choices := names[relationNames{sources[source.name], target.name}]; len(choices) == 1 && duplicated == 1 {
 				name = choices[0]
 			}
 			edge := relationDescriptor{name: name, module: target.module, from: from, to: to, foreignKey: ref.Column, observed: detailObservation}
 			m.relations = append(m.relations, edge)
 
-			// Owned rows and explicitly named inverse links form collections.
+			// Owned rows and explicitly named inverse links form collections. Only
+			// the relation that names the parent owns the collection: a second
+			// relation to the same target is a plain reference (D0073).
 			choices := names[relationNames{sources[target.name], source.name}]
-			owned := spec.Parent.Name == ref.Target.Name
-			inverse := len(choices) == 1 && !slices.ContainsFunc(specs[to].Relations, func(r replica.ResourceRelation) bool {
+			owned := hasParent && ref.Column == parentColumn
+			inverse := !owned && duplicated == 1 && len(choices) == 1 && !slices.ContainsFunc(specs[to].Relations, func(r replica.ResourceRelation) bool {
 				return r.Target.Name == spec.Name
 			})
 			if owned || inverse {
