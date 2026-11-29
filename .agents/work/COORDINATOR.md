@@ -35,6 +35,40 @@ Notes for the coordinator (the main agent).
 - Before you remove a container that looks left over, check that no running unit uses it (`systemctl --user status olist-dashboard-demo`): the dashboard demo starts the PostgreSQL container `olist-dashboard-demo-postgres-<port>`.
 - Look at the agent's commits since `dev` and its uncommitted changes. An agent with no commits for a long time needs a nudge ("commit often").
 
+## Model routing
+
+Choose the harness, model and effort for each task by its kind (developer rule, 2026-11-29). Record each run below and refine the routing with the evidence. Allowed set (developer, 2026-11-29):
+- codex (magpie-codex): gpt-6.2-sol [low, medium], gpt-6.1-terra [medium, high]
+- pi: deepseek-v4.1-flash [high]
+- opencode: hungerg-free [any]
+
+## Developer feedback
+
+- 2026-11-29: gpt-6.2-sol is better than gpt-6.1-terra. Default implementation model is now sol (medium; low for small work). Terra only on evidence that sol fails a task.
+
+## Current routing (hypothesis, refine with evidence below)
+
+| task kind | first choice | why |
+| --- | --- | --- |
+| design-heavy code: schema, migrations, query compiler, policy, concurrency | codex gpt-6.2-sol medium (was terra high) | most judgment needed; costly errors |
+| well-specified feature slice with clear acceptance criteria | codex gpt-6.2-sol medium | spec carries the design |
+| small fix, review finding, rename, wiring | codex gpt-6.2-sol low | little judgment |
+| bulk data or text work (translation tables, override files, fixtures, docs) | pi deepseek-v4.1-flash high | volume, low cost; output is checked by tests |
+| read-only research, triage, second-opinion review | opencode hungerg-free (effort by depth) | free; no write risk |
+
+Split an issue when its parts differ in kind (for example 0059: generator code to terra, the 291-label and name override file to deepseek).
+
+## Record per run
+
+Fields: issue, harness/model/effort, kind, result (gate first pass y/n), coordinator rework, rule violations, time, note.
+
+| issue | harness/model/effort | kind | gate 1st | rework | violations | time | note |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 0065 | codex terra high | schema/migration | n/a | none | none | short | Stopped on a real ordering problem (D0067 startup check needs the 0060 descriptor). Correct, but asked instead of proposing the obvious split. |
+| 0059 | codex terra high | generator + bulk translation (not split: coordinator mistake) | n/a | none | none | short | Stopped on a real conflict (labels feed MCP output) but recommended a duplicate catalog, against AGENTS.md. |
+| 0064 | codex terra medium | feature slice (sol medium was a better fit) | n/a | none | none | short | Good: found the issue premise was wrong (no Go S3 client; backup is pgBackRest), found the `layout` parameter, stopped with proposal P0064-1 instead of adding a dependency. |
+| 0065 | codex sol medium | schema/migration, after coordinator answer | y | none (nit: new columns mix English `phone`/`brand` with Portuguese `preco`; 0063 renames) | none reported | one run | Data-driven index loop over `pg_constraint`, catalog check without a Go relation list, measured index plans. Good. |
+
 ## Parallelism
 - Parallel only when `touches:` are disjoint or the overlap is small, additive and announced to both agents.
 - List the shared hot files of the project here, with how to treat each (regenerate, coordinate, append-only).

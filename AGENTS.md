@@ -68,10 +68,10 @@ The node is a systemd user service with a live reindex per prefix, so a new sess
 Order of tools for a question about the code:
 
 1. XERJ first: `xerj_search` or `xerj_def` on `olistmcp-src` for code, `olistmcp-agents` for decisions, issues and skills, `xerj_code_search` for a corpus. Follow `.agents/skills/xerj-code/SKILL.md`.
-2. A file you already know, or one symbol in an open package: read that file, or use LSP or grep on it.
-3. A file you cannot name: use the file finder, then read the result.
+2. A file you already know: read it, or use LSP on one symbol in it.
+3. A file you cannot name: search XERJ by its words or its symbols, then read the result.
 
-A blind search of the whole tree with `find`/`grep` is the last resort, not the first move.
+Do not search code with `grep`, `rg`, `find` or other shell search tools (developer rule, 2026-11-29). When XERJ does not find something it should index, report it to the coordinator.
 
 - Prefixes: `olistmcp-src` (code, tests, docs, scripts) and `olistmcp-agents` (`.agents/`: decisions, proposals, issues, skills).
 - Corpora: `olist-api` (the contract), `olist-erp` (mcp-dir/olist-mcp and DataCore), `mcp-go` (the MCP SDK), `dashboard-ui`, `go-vulndb`, and `deeporg` (a typed query surface compiled to one SQL statement, the reference behind D0064 to D0066).
