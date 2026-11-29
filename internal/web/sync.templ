@@ -41,14 +41,13 @@ templ syncList(base string, list []admin.AccountSync) {
 	</div>
 }
 
-// syncRow is one account: its name, status, one fact and the age of its data.
 templ syncRow(base string, account admin.AccountSync, shared map[string]bool) {
 	{{
 		summary := account.Account
-		headline := syncHeadline(account)
+		stop := syncRowStop(account)
 	}}
 	<li id={ "sync-row-" + summary.Slug } { filterRow(summary.Name, summary.Slug)... }>
-		@rowLink(base+"/sync/"+summary.Slug, "grid min-h-14 grid-cols-[minmax(0,1fr)_auto] content-center items-center gap-x-3 gap-y-1.5 lg:grid-cols-[minmax(0,2fr)_12rem_minmax(0,3fr)_7rem] lg:gap-x-6") {
+		@rowLink(base+"/sync/"+summary.Slug, "grid min-h-14 grid-cols-[minmax(0,1fr)_auto] content-center items-start gap-x-3 gap-y-1.5 lg:grid-cols-[minmax(0,2fr)_10rem_minmax(0,3fr)_minmax(0,2fr)_5rem] lg:gap-x-6") {
 			<span class="flex min-w-0 flex-wrap items-baseline gap-x-2">
 				<span class="min-w-0 text-sm font-medium break-words">{ summary.Name }</span>
 				if shared[strings.ToLower(summary.Name)] {
@@ -58,23 +57,49 @@ templ syncRow(base string, account admin.AccountSync, shared map[string]bool) {
 			<span class="justify-self-end lg:justify-self-start">
 				@syncBadge(account)
 			</span>
-			<span class="col-start-1 grid min-w-0 gap-1.5 text-sm break-words text-muted-foreground empty:hidden lg:col-start-3 lg:empty:block">
-				if headline != "" {
-					<span>{ headline }</span>
-				}
-				if row, ok := rowLoad(account); ok {
-					<span class="block max-w-md">
+			<span class={ "grid min-w-0 gap-1.5 text-sm break-words text-muted-foreground", templ.KV("col-span-2 lg:col-span-1", summary.Status == accounts.StatusActive) }>
+				if summary.Status == accounts.StatusActive {
+					{{ progress := initialSyncProgress(account) }}
+					<span class="text-foreground">{ progress.text() }</span>
+					{{ row, loading := rowLoad(account) }}
+					if loading {
+						<span>{ row.text() }</span>
+					}
+					if row.load.Of > 0 {
 						@components.Progress(row.load.Done, row.load.Of, row.resource+" initial load")
-					</span>
+					} else {
+						@syncCompletionBar(progress)
+					}
+				} else {
+					<span>{ stop }</span>
 				}
 			</span>
-			<span class="col-start-2 self-end justify-self-end text-xs whitespace-nowrap text-muted-foreground tabular-nums lg:col-start-4 lg:self-center">
+			<span class="grid min-w-0 gap-1.5 text-sm text-muted-foreground empty:hidden lg:col-start-4 lg:empty:block">
+				if summary.Status == accounts.StatusActive {
+					if stop != "" {
+						<span>{ stop }</span>
+					}
+					if behind := resourceList(account, syncBehind); behind != "" {
+						@components.Notice("") { Behind: { behind } }
+					}
+					if failed := resourceList(account, syncFailed); failed != "" {
+						<span class="break-words text-destructive">Last attempt failed: { failed }</span>
+					}
+				}
+			</span>
+			<span class="col-start-2 justify-self-end text-xs whitespace-nowrap text-muted-foreground tabular-nums empty:hidden lg:col-start-5">
 				if age, ok := account.DataAge(); ok {
 					{ span(age) } old
 				}
 			</span>
 		}
 	</li>
+}
+
+templ syncCompletionBar(progress syncProgress) {
+	if progress.total > 0 {
+		@components.Progress(progress.complete, progress.total, "Resources complete")
+	}
 }
 
 templ syncBadge(account admin.AccountSync) {
@@ -97,9 +122,18 @@ templ syncDetail(base, csrf string, account admin.AccountSync, now time.Time) {
 		path := base + "/accounts/" + summary.Slug
 		title, text := syncStop(account)
 	}}
-	<div class={ components.Section, "flex flex-wrap items-center gap-x-3 gap-y-1.5" }>
-		@syncBadge(account)
-		<code class="font-mono text-xs break-all text-muted-foreground">{ summary.Slug }</code>
+	<div class={ components.Section, "flex flex-wrap items-start justify-between gap-3" }>
+		<div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+			@syncBadge(account)
+			<code class="font-mono text-xs break-all text-muted-foreground">{ summary.Slug }</code>
+		</div>
+		if summary.Status == accounts.StatusActive {
+			{{ progress := initialSyncProgress(account) }}
+			<div class="grid w-full gap-1.5 text-sm sm:max-w-xs">
+				<span>{ progress.text() }</span>
+				@syncCompletionBar(progress)
+			</div>
+		}
 	</div>
 	if title != "" {
 		<div class={ components.Section, components.Separated, components.ActionRow }>

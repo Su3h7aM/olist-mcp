@@ -64,35 +64,50 @@ func syncSummary(list []admin.AccountSync) string {
 	if len(list) == 0 {
 		return "No accounts yet. Add one to start the sync."
 	}
-	return attentionSummary(list)
-}
-
-// attentionSummary counts the accounts that give the operator a reason to act,
-// and those that still load.
-func attentionSummary(list []admin.AccountSync) string {
-	attention, loading := 0, 0
+	complete, loading, attention := 0, 0, 0
 	for _, account := range list {
 		if account.NeedsAttention() {
 			attention++
 		}
-		if account.Health() == admin.HealthLoading {
+		if account.Account.Status != accounts.StatusActive {
+			continue
+		}
+		progress := initialSyncProgress(account)
+		switch {
+		case progress.total > 0 && progress.complete == progress.total:
+			complete++
+		case progress.started:
 			loading++
 		}
 	}
-	summary := strconv.Itoa(attention) + " accounts need attention."
-	switch attention {
-	case 0:
-		summary = "No account needs attention."
-	case 1:
-		summary = "1 account needs attention."
+	alert := " need attention"
+	if attention == 1 {
+		alert = " needs attention"
 	}
-	switch loading {
-	case 0:
-		return summary
-	case 1:
-		return summary + " 1 account is loading."
+	return strconv.Itoa(complete) + " complete · " + strconv.Itoa(loading) + " loading · " + strconv.Itoa(attention) + alert
+}
+
+type syncProgress struct {
+	complete, total int64
+	started         bool
+}
+
+func initialSyncProgress(account admin.AccountSync) syncProgress {
+	progress := syncProgress{total: int64(len(account.Resources))}
+	for _, resource := range account.Resources {
+		switch resource.State {
+		case admin.SyncCurrent, admin.SyncBehind:
+			progress.complete++
+			progress.started = true
+		case admin.SyncIncomplete:
+			progress.started = true
+		}
 	}
-	return summary + " " + strconv.Itoa(loading) + " accounts are loading."
+	return progress
+}
+
+func (p syncProgress) text() string {
+	return grouped(p.complete) + " of " + grouped(p.total) + " resources complete"
 }
 
 // resourceLabel names a replica resource in words.
@@ -106,45 +121,28 @@ func resourceList(account admin.AccountSync, match func(admin.ResourceSync) bool
 			labels = append(labels, resourceLabel(resource.Resource))
 		}
 	}
-	if len(labels) == len(account.Resources) {
+	if len(labels) > 0 && len(labels) == len(account.Resources) {
 		return "all resources"
 	}
 	return strings.Join(labels, ", ")
 }
 
-// syncHeadline is the one fact that the row of an account shows beside its
-// status. It is empty when the status says it all.
-func syncHeadline(account admin.AccountSync) string {
+func syncRowStop(account admin.AccountSync) string {
 	if needsNewCredentials(account.Account) {
 		return "Olist rejected the client ID or secret"
 	}
-	if title, _ := syncStop(account); title != "" {
-		return title
-	}
-	switch account.Health() {
-	case admin.HealthFailing:
-		behind := func(r admin.ResourceSync) bool { return r.State == admin.SyncBehind }
-		if slices.ContainsFunc(account.Resources, behind) {
-			return "Behind: " + resourceList(account, behind)
-		}
-		return "Last attempt failed: " + resourceList(account, admin.ResourceSync.Failing)
-	case admin.HealthLoading:
-		if load, ok := rowLoad(account); ok {
-			return load.text()
-		}
-		loaded := 0
-		for _, resource := range account.Resources {
-			if resource.State == admin.SyncCurrent {
-				loaded++
-			}
-		}
-		return strconv.Itoa(loaded) + " of " + strconv.Itoa(len(account.Resources)) + " resources loaded"
-	}
-	return ""
+	title, _ := syncStop(account)
+	return title
 }
 
-// accountLoad is the load that the row of an account shows, of all its loads
-// with a known size.
+func syncBehind(resource admin.ResourceSync) bool {
+	return resource.State == admin.SyncBehind
+}
+
+func syncFailed(resource admin.ResourceSync) bool {
+	return resource.Failure == admin.SyncFailed
+}
+
 type accountLoad struct {
 	resource string
 	load     admin.Load
@@ -153,19 +151,16 @@ type accountLoad struct {
 
 // rowLoad picks the load that ends last by its estimate, so that the row
 // answers when the account is ready; without estimates, the first one. ok is
-// false when the account does not load, or no load has a known size.
+// false when there is no load.
 func rowLoad(account admin.AccountSync) (row accountLoad, ok bool) {
-	if account.Health() != admin.HealthLoading {
-		return row, false
-	}
 	for _, resource := range account.Resources {
-		if resource.Load == nil || resource.Load.Of == 0 {
+		if resource.Load == nil {
 			continue
 		}
 		if ok {
 			row.others++
 		}
-		if !ok || resource.Load.Left > row.load.Left {
+		if !ok || (row.load.Of == 0 && resource.Load.Of > 0) || resource.Load.Left > row.load.Left {
 			row.resource, row.load, ok = resourceLabel(resource.Resource), *resource.Load, true
 		}
 	}
@@ -173,7 +168,12 @@ func rowLoad(account admin.AccountSync) (row accountLoad, ok bool) {
 }
 
 func (a accountLoad) text() string {
-	text := a.resource + ": " + percent(a.load) + " of " + loadStage(a.load.Stage, false) + timeLeft(a.load.Left)
+	text := a.resource + " · "
+	if a.load.Of == 0 {
+		text += "starting " + loadStage(a.load.Stage, false)
+	} else {
+		text += percent(a.load) + " of " + loadStage(a.load.Stage, false) + timeLeft(a.load.Left)
+	}
 	if a.others > 0 {
 		text += " · " + strconv.Itoa(a.others) + " more loading"
 	}

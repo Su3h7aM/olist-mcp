@@ -3,12 +3,15 @@
 package integration
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/Su3h7aM/olist-mcp/internal/jobs"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
+	replicasync "github.com/Su3h7aM/olist-mcp/internal/sync"
 )
 
 func TestDashboardAndMCPUseInternalCoverage(t *testing.T) {
@@ -60,6 +63,77 @@ func TestDashboardAndMCPUseInternalCoverage(t *testing.T) {
 		if readThrough := e.olist.callCount() > before; readThrough == test.fresh {
 			t.Fatalf("MCP: upstream called=%v, fresh=%v", readThrough, test.fresh)
 		}
+	}
+}
+
+func TestDashboardShowsProgressWithStaleCoverage(t *testing.T) {
+	e := newEnv(t, nil)
+	mixed, complete := companies[0], companies[1]
+	ctx := t.Context()
+	now := time.Now()
+	for _, company := range []string{mixed, complete} {
+		for _, resource := range replica.SyncedResources() {
+			var observed *time.Time
+			switch {
+			case company == mixed && resource == replica.Contacts:
+			case company == mixed && resource == replica.Payables:
+				stale := now.Add(-3 * resource.Interval)
+				observed = &stale
+			default:
+				observed = &now
+			}
+			if _, err := e.pool.Exec(ctx, `INSERT INTO replica_coverage (account_id,resource,initial_load_done,last_sync,list_observed_at)
+ VALUES ($1,$2,$3,$4,$4)`, e.ids[company], resource.Name, observed != nil, observed); err != nil {
+				t.Fatal(err)
+			}
+			if observed != nil {
+				if _, err := e.pool.Exec(ctx, `INSERT INTO `+resource.ScanTable()+` (account_id,revision,ready) VALUES ($1,1,true)`, e.ids[company]); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	checkpoint, err := json.Marshal(replicasync.Checkpoint{Stage: replicasync.StageList, Sweep: 1, Offset: 100, Total: 400, Started: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kind := replicasync.JobKind(replica.Contacts)
+	job, err := jobs.NewQueue(e.pool).Enqueue(ctx, jobs.Request{Kind: kind, AccountID: e.ids[mixed], IdempotencyKey: kind, NextRun: now.Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.pool.Exec(ctx, `UPDATE jobs SET checkpoint=$2 WHERE id=$1`, job, checkpoint); err != nil {
+		t.Fatal(err)
+	}
+
+	g := e.start()
+	g.authorize(mixed, complete)
+	_, session := e.operator()
+	page, resource := syncDetail(t, g, session, mixed, replica.Contacts)
+	for slug, fragments := range map[string][]string{
+		mixed:    {"Needs attention", "4 of 5 resources complete", "Behind: Payables", `value="100" aria-label="Contacts initial load"`},
+		complete: {">Current<", "5 of 5 resources complete", `value="5" aria-label="Resources complete"`},
+	} {
+		_, row, found := strings.Cut(page, `<li id="sync-row-`+slug+`"`)
+		if !found {
+			t.Fatalf("missing account %s", slug)
+		}
+		row, _, _ = strings.Cut(row, "</li>")
+		for _, fragment := range fragments {
+			if !strings.Contains(row, fragment) {
+				t.Errorf("%s row missing %q", slug, fragment)
+			}
+		}
+	}
+	if !strings.Contains(page, "1 complete · 1 loading · 5 need attention") {
+		t.Error("sync summary does not count loading accounts with alerts")
+	}
+	if !strings.Contains(resource, "List: 100 of 400 (25%)") {
+		t.Error("Contacts detail does not show progress")
+	}
+	_, detail, _ := strings.Cut(page, `id="detail-dialog"`)
+	if !strings.Contains(detail, "4 of 5 resources complete") {
+		t.Error("sync detail does not show account progress")
 	}
 }
 

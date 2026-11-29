@@ -13,11 +13,10 @@ import (
 	ordersync "github.com/Su3h7aM/olist-mcp/internal/sync"
 )
 
-// currentAccount is the account whose demo sync stays healthy, and
-// loadingAccount the one whose initial load runs.
 const (
 	currentAccount = "central"
 	loadingAccount = "valley"
+	mixedAccount   = "east"
 )
 
 // demoSync is the sync state of one resource of one account.
@@ -66,12 +65,12 @@ func seedSync(ctx context.Context, pool *pgxpool.Pool, ids map[string]string) er
 	}
 	for slug, states := range map[string]map[replica.Resource]demoSync{
 		currentAccount: everyResource(demoSync{age: 3 * time.Minute}),
-		"east": {
+		mixedAccount: {
 			replica.Orders:      {age: 5 * time.Hour, failed: true, records: 4210},
 			replica.Receivables: {age: 7 * time.Minute, records: 980},
-			replica.Contacts:    {age: 3 * time.Hour, failed: true, records: 655},
+			replica.Contacts:    {stage: ordersync.StageDetail, records: 655, total: 655, loaded: 270, recent: 55},
 			replica.Products:    {age: 9 * time.Minute, records: 312},
-			replica.Payables:    {failed: true, stage: ordersync.StageDetail, records: 90, total: 90, loaded: 40},
+			replica.Payables:    {age: 12 * time.Hour, records: 90},
 		},
 		loadingAccount: {
 			replica.Orders:      {stage: ordersync.StageList, records: 1200, total: 3400, recent: 400},
@@ -146,9 +145,8 @@ func seedResource(ctx context.Context, pool *pgxpool.Pool, account string, resou
 	return err
 }
 
-// keepCurrent keeps the demo states as time passes, until ctx ends: one account
-// stays current, and one load keeps its recent records, so that it keeps its
-// estimate.
+// keepCurrent keeps the healthy account current and preserves the estimates of
+// the demo loads.
 func keepCurrent(ctx context.Context, pool *pgxpool.Pool) {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
@@ -162,7 +160,7 @@ func keepCurrent(ctx context.Context, pool *pgxpool.Pool) {
  WHERE a.id=c.account_id AND a.slug=$1 AND c.last_sync<statement_timestamp()-interval '10 minutes'`, currentAccount)
 			for _, resource := range replica.SyncedResources() {
 				_, _ = pool.Exec(ctx, `UPDATE `+resource.Table()+` r SET synced_at=synced_at+interval '1 minute' FROM accounts a
- WHERE a.id=r.account_id AND a.slug=$1 AND synced_at>statement_timestamp()-interval '12 minutes'`, loadingAccount)
+ WHERE a.id=r.account_id AND a.slug IN ($1,$2) AND synced_at>statement_timestamp()-interval '12 minutes'`, loadingAccount, mixedAccount)
 			}
 		}
 	}
