@@ -1,293 +1,293 @@
 # OpenAPI label (quoted)	English slug
 "Aberta"	open
 "Aberto"	open
-"Adicionado Ao Caixa"	-
-"Agendada"	-
-"Aguardando"	-
-"Ali Envios"	-
-"Amazon Dba"	-
-"Anual"	-
+"Adicionado Ao Caixa"	added_to_cash
+"Agendada"	scheduled
+"Aguardando"	waiting
+"Ali Envios"	ali_shipping
+"Amazon Dba"	amazon_dba
+"Anual"	annual
 "Aprovada"	approved
-"Aprovado"	-
-"Atendido"	-
-"Ativa"	-
+"Aprovado"	approved
+"Atendido"	fulfilled
+"Ativa"	active
 "Ativo"	active
 "Ativo Com Acesso Sistema"	active_with_access
-"Ativo Imobilizado"	-
+"Ativo Imobilizado"	fixed_asset
 "Atrasadas"	overdue
-"Autorizada"	-
-"Ações com data prevista (tipo D)"	-
-"Ações para esperar (tipo E)"	-
-"Ações quanto antes (tipo Q)"	-
-"B2w Entrega"	-
-"Balanco"	-
-"Banco"	-
+"Autorizada"	authorized
+"Ações com data prevista (tipo D)"	actions_with_expected_date
+"Ações para esperar (tipo E)"	actions_to_wait
+"Ações quanto antes (tipo Q)"	actions_as_soon_as_possible
+"B2w Entrega"	b2w_delivery
+"Balanco"	balance
+"Banco"	bank
 "Banco Brasil"	bank_of_brazil
-"Banco Inter"	-
-"Banco Nordeste"	-
-"Banco Safra"	-
-"Banrisul"	-
-"Beleza Envios"	-
-"Boleto"	-
-"Bradesco"	-
-"Caixa"	-
-"Caixa Sicob"	-
-"Caixa Sigcb"	-
+"Banco Inter"	bank_of_inter
+"Banco Nordeste"	bank_of_nordeste
+"Banco Safra"	safra_bank
+"Banrisul"	banrisul
+"Beleza Envios"	beleza_shipping
+"Boleto"	bank_slip
+"Bradesco"	bradesco
+"Caixa"	cash
+"Caixa Sicob"	caixa_sicob
+"Caixa Sigcb"	caixa_sigcb
 "Cancelada"	cancelled
-"Cancelado"	-
-"Cartao Credito"	-
-"Cartao Debito"	-
-"Casado"	-
-"Cashback Gerenciado"	-
-"Cheque"	-
-"Cilindro"	-
-"Cliente"	-
-"Cobranca"	-
-"Com Variacoes"	-
+"Cancelado"	cancelled
+"Cartao Credito"	credit_card
+"Cartao Debito"	debit_card
+"Casado"	married
+"Cashback Gerenciado"	managed_cashback
+"Cheque"	check
+"Cilindro"	cylinder
+"Cliente"	customer
+"Cobranca"	collection
+"Com Variacoes"	with_variations
 "Com ações pendentes"	pending_actions
-"Concluido"	-
-"Conecta La Etiquetas"	-
-"Conta Receber"	-
-"Contador"	-
-"Correios"	-
-"Correios Ff"	-
-"Crediario"	-
-"Credito"	-
-"Credito Loja"	-
+"Concluido"	completed
+"Conecta La Etiquetas"	conecta_la_labels
+"Conta Receber"	receivable
+"Contador"	accountant
+"Correios"	correios
+"Correios Ff"	correios_ff
+"Crediario"	store_credit
+"Credito"	credit
+"Credito Loja"	store_credit
 "Crescente"	ascending
-"Customizado"	-
-"Dados Incompletos"	-
-"Data"	-
-"Data de criação da ação"	-
-"Debito"	-
-"Denegada"	-
-"Deposito"	-
-"Deposito Bancario"	-
+"Customizado"	custom
+"Dados Incompletos"	incomplete_data
+"Data"	date
+"Data de criação da ação"	action_created_date
+"Debito"	debit
+"Denegada"	denied
+"Deposito"	deposit
+"Deposito Bancario"	bank_deposit
 "Desabilitada"	disabled
-"Desabilitado"	-
-"Descrescente"	-
-"Desquitado"	-
-"Destinatario"	-
-"Devolucao"	-
-"Devolucao Retorno"	-
-"Devolucao Retorno Sem Nfe"	-
-"Dinheiro"	-
-"Domingo"	-
-"Duplicata Mercantil"	-
-"Economica"	-
-"Em Aberto"	-
-"Em Andamento"	-
-"Em Devolucao"	-
-"Embalagem"	-
-"Emissao"	-
-"Emitida"	-
-"Emitida Danfe"	-
-"Entrada"	-
-"Entregue"	-
-"Envelope"	-
-"Enviada"	-
-"Enviada Aguardando Protocolo"	-
-"Enviada Aguardando Recibo"	-
-"Enviali"	-
-"Esperar"	-
-"Estrangeira Adquirida Mercado Interno"	-
-"Estrangeira Adquirida Mercado Interno Sem Similar"	-
-"Estrangeira Importacao Direta Exceto Codigo 6"	-
-"Estrangeira Importacao Direta Sem Similar"	-
-"Estrangeiro"	-
-"Estrangeiro No Brasil"	-
-"Etiqueta"	-
+"Desabilitado"	disabled
+"Descrescente"	descending
+"Desquitado"	divorced
+"Destinatario"	recipient
+"Devolucao"	return
+"Devolucao Retorno"	return_shipment
+"Devolucao Retorno Sem Nfe"	return_shipment_without_invoice
+"Dinheiro"	cash
+"Domingo"	sunday
+"Duplicata Mercantil"	trade_receivable
+"Economica"	economy
+"Em Aberto"	open
+"Em Andamento"	in_progress
+"Em Devolucao"	in_return
+"Embalagem"	packaging
+"Emissao"	issuance
+"Emitida"	issued
+"Emitida Danfe"	issued_with_danfe
+"Entrada"	incoming
+"Entregue"	delivered
+"Envelope"	envelope
+"Enviada"	sent
+"Enviada Aguardando Protocolo"	sent_awaiting_protocol
+"Enviada Aguardando Recibo"	sent_awaiting_receipt
+"Enviali"	enviali
+"Esperar"	wait
+"Estrangeira Adquirida Mercado Interno"	foreign_goods_acquired_domestic_market
+"Estrangeira Adquirida Mercado Interno Sem Similar"	foreign_goods_acquired_domestic_market_without_similar
+"Estrangeira Importacao Direta Exceto Codigo 6"	foreign_goods_direct_import_except_code_6
+"Estrangeira Importacao Direta Sem Similar"	foreign_goods_direct_import_without_similar
+"Estrangeiro"	foreign
+"Estrangeiro No Brasil"	foreign_in_brazil
+"Etiqueta"	label
 "Excluido"	deleted
-"Expressa"	-
-"Fabricado"	-
-"Faturada"	-
-"Feminino"	-
-"Fidelidade Cashback Credito Virtual"	-
-"Finalizada"	-
-"Fisica"	-
-"Forma Teste"	-
-"Fornecedor"	-
-"Funcionario"	-
-"Gateway"	-
+"Expressa"	express
+"Fabricado"	manufactured
+"Faturada"	invoiced
+"Feminino"	female
+"Fidelidade Cashback Credito Virtual"	loyalty_cashback_virtual_credit
+"Finalizada"	completed
+"Fisica"	individual
+"Forma Teste"	test_method
+"Fornecedor"	supplier
+"Funcionario"	employee
+"Gateway"	gateway
 "Habilitada"	enabled
-"Habilitado"	-
-"Hsbc"	-
-"Hub Envios"	-
-"Ignorado"	-
-"Inativa"	-
+"Habilitado"	enabled
+"Hsbc"	hsbc
+"Hub Envios"	hub_shipping
+"Ignorado"	ignored
+"Inativa"	inactive
 "Inativo"	inactive
-"Itau"	-
-"Jadlog"	-
+"Itau"	itau
+"Jadlog"	jadlog
 "Juridica"	legal_entity
-"Kabum Magalu Entregas"	-
+"Kabum Magalu Entregas"	kabum_magalu_delivery
 "Kit"	kit
-"Kwai Envios"	-
-"Lead"	-
-"Link Pagamento"	-
-"Loggi"	-
-"Madeira Envios"	-
-"Magalu Entregas"	-
-"Magalu Fulfillment"	-
-"Mandae"	-
-"Masculino"	-
-"Materia Prima"	-
-"Material Uso Consumo"	-
-"Mei"	-
-"Mensal"	-
-"Mercado Envios"	-
-"Mercadoria Para Revenda"	-
-"Modelo"	-
-"Moip"	-
-"Multiplas"	-
-"NFCe"	-
-"NFe"	-
-"Nacional Conteudo Importacao Inferior 40"	-
-"Nacional Conteudo Importacao Superior 40"	-
-"Nacional Conteudo Importacao Superior 70"	-
-"Nacional Exceto Codigo 3 A 5"	-
-"Nacional Producao Conforme Ajustes"	-
-"Nao Aprovada"	-
-"Nao Aprovado"	-
-"Nao Definida"	-
-"Nao Definido"	-
-"Nao Entregue"	-
-"Nfe Ajuste"	-
-"Nfe Chave Acesso Referenciada"	-
-"Nfe Complementar"	-
-"Nfe Cupom Referenciado"	-
-"Nfe Normal"	-
-"Nfe Normal Pag Antecipado"	-
-"Normal"	-
-"Nota Fiscal"	-
-"Ns Entregas"	-
-"Ns Magalu Entregas"	-
-"Nuvem Envio"	-
-"Não"	-
-"Olist"	-
-"Olist Bank"	-
-"Olist Bank Convidado"	-
-"Olist Envios"	-
-"Olistpay"	-
-"Orcada"	-
-"Ordem Servico"	-
-"Outra"	-
-"Outras"	-
+"Kwai Envios"	kwai_shipping
+"Lead"	lead
+"Link Pagamento"	payment_link
+"Loggi"	loggi
+"Madeira Envios"	madeira_shipping
+"Magalu Entregas"	magalu_delivery
+"Magalu Fulfillment"	magalu_fulfillment
+"Mandae"	mandae
+"Masculino"	male
+"Materia Prima"	raw_material
+"Material Uso Consumo"	consumable_material
+"Mei"	mei
+"Mensal"	monthly
+"Mercado Envios"	mercado_shipping
+"Mercadoria Para Revenda"	resale_goods
+"Modelo"	model
+"Moip"	moip
+"Multiplas"	multiple
+"NFCe"	nfce
+"NFe"	nfe
+"Nacional Conteudo Importacao Inferior 40"	national_goods_import_content_below_40
+"Nacional Conteudo Importacao Superior 40"	national_goods_import_content_above_40
+"Nacional Conteudo Importacao Superior 70"	national_goods_import_content_above_70
+"Nacional Exceto Codigo 3 A 5"	national_goods_except_codes_3_to_5
+"Nacional Producao Conforme Ajustes"	national_goods_production_per_adjustments
+"Nao Aprovada"	not_approved
+"Nao Aprovado"	not_approved
+"Nao Definida"	not_defined
+"Nao Definido"	not_defined
+"Nao Entregue"	not_delivered
+"Nfe Ajuste"	nfe_adjustment
+"Nfe Chave Acesso Referenciada"	nfe_referenced_access_key
+"Nfe Complementar"	nfe_complementary
+"Nfe Cupom Referenciado"	nfe_referenced_receipt
+"Nfe Normal"	nfe_normal
+"Nfe Normal Pag Antecipado"	nfe_normal_advance_payment
+"Normal"	normal
+"Nota Fiscal"	invoice
+"Ns Entregas"	ns_delivery
+"Ns Magalu Entregas"	ns_magalu_delivery
+"Nuvem Envio"	nuvem_shipping
+"Não"	no
+"Olist"	olist
+"Olist Bank"	olist_bank
+"Olist Bank Convidado"	olist_bank_guest
+"Olist Envios"	olist_shipping
+"Olistpay"	olistpay
+"Orcada"	quoted
+"Ordem Servico"	service_order
+"Outra"	other
+"Outras"	others
 "Outro"	other
-"Outros"	-
-"Outros Insumos"	-
+"Outros"	others
+"Outros Insumos"	other_inputs
 "PDV"	point_of_sale
 "Padrão"	standard
-"Pagarme"	-
-"Pagarme V2"	-
-"Pago"	-
-"Pai"	-
-"Parcelada"	-
+"Pagarme"	pagarme
+"Pagarme V2"	pagarme_v2
+"Pago"	paid
+"Pai"	father
+"Parcelada"	installment
 "Parcial"	partially_paid
-"Paypal"	-
+"Paypal"	paypal
 "Pdv"	point_of_sale
-"Pedido Compra"	-
+"Pedido Compra"	purchase_order
 "Pedido Venda"	sales_order
 "Pedido de Venda"	sales_order
-"Pendente"	-
-"Personalizada"	-
-"Pix"	-
-"Pix Estatico"	-
-"Posta Ja"	-
-"Preparando Envio"	-
-"Prevista"	-
+"Pendente"	pending
+"Personalizada"	custom
+"Pix"	pix
+"Pix Estatico"	static_pix
+"Posta Ja"	posta_ja
+"Preparando Envio"	preparing_shipment
+"Prevista"	expected
 "Produto"	product
-"Produto Acabado"	-
-"Produto Em Processo"	-
-"Produto Intermediario"	-
-"Pronto Envio"	-
-"Proprio Destinatario"	-
-"Proprio Remetente"	-
-"Prospect"	-
-"Quanto Antes"	-
-"Quarta"	-
-"Quinta"	-
-"Quinzenal"	-
-"Rascunho"	-
-"Regime Normal"	-
-"Registrada"	-
-"Rejeitada"	-
-"Remetente"	-
-"Retirada"	-
-"Sabado"	-
+"Produto Acabado"	finished_product
+"Produto Em Processo"	product_in_process
+"Produto Intermediario"	intermediate_product
+"Pronto Envio"	ready_to_ship
+"Proprio Destinatario"	own_recipient
+"Proprio Remetente"	own_sender
+"Prospect"	prospect
+"Quanto Antes"	as_soon_as_possible
+"Quarta"	wednesday
+"Quinta"	thursday
+"Quinzenal"	biweekly
+"Rascunho"	draft
+"Regime Normal"	normal_tax_regime
+"Registrada"	registered
+"Rejeitada"	rejected
+"Remetente"	sender
+"Retirada"	pickup
+"Sabado"	saturday
 "Saida"	outgoing
-"Saldo"	-
-"Santander"	-
-"Segunda"	-
-"Sem Data"	-
-"Sem Frete"	-
-"Sem Pagamento"	-
-"Sem Transporte"	-
-"Sem ações pendentes/todas concluídas"	-
-"Semanal"	-
-"Semestral"	-
-"Separado"	-
-"Serv Concluido"	-
+"Saldo"	balance
+"Santander"	santander
+"Segunda"	monday
+"Sem Data"	undated
+"Sem Frete"	no_shipping
+"Sem Pagamento"	no_payment
+"Sem Transporte"	no_transport
+"Sem ações pendentes/todas concluídas"	no_pending_actions_all_completed
+"Semanal"	weekly
+"Semestral"	semiannual
+"Separado"	separated
+"Serv Concluido"	service_completed
 "Servico"	service
-"Servicos"	-
-"Sexta"	-
-"Shein Envios"	-
-"Shopee Envios"	-
-"Sicoob"	-
-"Sicredi"	-
-"Sim"	-
+"Servicos"	services
+"Sexta"	friday
+"Shein Envios"	shein_shipping
+"Shopee Envios"	shopee_shipping
+"Sicoob"	sicoob
+"Sicredi"	sicredi
+"Sim"	yes
 "Simples"	simple
-"Simples Nacional"	-
-"Simples Nacional Excesso Receita"	-
-"Simplificado"	-
-"Sit Aguardando Separacao"	-
-"Sit Checkout Bloqueado"	-
-"Sit Checkout Disponivel"	-
-"Sit Em Separacao"	-
-"Sit Embalada"	-
-"Sit Separada"	-
-"Smart Connect"	-
-"Smarttef Bin"	-
-"Smarttef Caixa"	-
-"Smarttef Cielo"	-
-"Smarttef Getnet"	-
-"Smarttef Pagbank"	-
-"Smarttef Picpay"	-
-"Smarttef Rede"	-
-"Smarttef Redeflex"	-
-"Smarttef Safrapay"	-
-"Smarttef Sicredi"	-
-"Smarttef Sipag"	-
-"Smarttef Vero"	-
-"Solteiro"	-
-"Stone"	-
-"Stonepos"	-
-"Subproduto"	-
-"Super Expressa"	-
-"Temu Envios"	-
-"Terca"	-
-"Terceiros"	-
-"Tiktok Envios"	-
-"Totalexpress"	-
-"Transferencia Bancaria Carteira Digital"	-
-"Transportador"	-
-"Transportadora"	-
-"Trimestral"	-
-"Unica"	-
-"Unicred"	-
-"Unicred Brasil"	-
+"Simples Nacional"	simples_nacional
+"Simples Nacional Excesso Receita"	simples_nacional_excess_revenue
+"Simplificado"	simplified
+"Sit Aguardando Separacao"	awaiting_picking
+"Sit Checkout Bloqueado"	checkout_blocked
+"Sit Checkout Disponivel"	checkout_available
+"Sit Em Separacao"	in_picking
+"Sit Embalada"	packed
+"Sit Separada"	picked
+"Smart Connect"	smart_connect
+"Smarttef Bin"	smarttef_bin
+"Smarttef Caixa"	smarttef_caixa
+"Smarttef Cielo"	smarttef_cielo
+"Smarttef Getnet"	smarttef_getnet
+"Smarttef Pagbank"	smarttef_pagbank
+"Smarttef Picpay"	smarttef_picpay
+"Smarttef Rede"	smarttef_rede
+"Smarttef Redeflex"	smarttef_redeflex
+"Smarttef Safrapay"	smarttef_safrapay
+"Smarttef Sicredi"	smarttef_sicredi
+"Smarttef Sipag"	smarttef_sipag
+"Smarttef Vero"	smarttef_vero
+"Solteiro"	single
+"Stone"	stone
+"Stonepos"	stonepos
+"Subproduto"	subproduct
+"Super Expressa"	super_express
+"Temu Envios"	temu_shipping
+"Terca"	tuesday
+"Terceiros"	third_party
+"Tiktok Envios"	tiktok_shipping
+"Totalexpress"	totalexpress
+"Transferencia Bancaria Carteira Digital"	bank_transfer_digital_wallet
+"Transportador"	carrier
+"Transportadora"	carrier
+"Trimestral"	quarterly
+"Unica"	single
+"Unicred"	unicred
+"Unicred Brasil"	unicred_brazil
 "Usuário padrão"	standard_user
-"Vale"	-
-"Vale Alimentacao"	-
-"Vale Combustivel"	-
-"Vale Presente"	-
-"Vale Refeicao"	-
-"Variacao"	-
-"Venda"	-
-"Vendedor"	salesperson
-"Viavarejo Envvias"	-
-"Vinculado A Duplicata"	-
-"Viuvo"	-
-"Zumpost"	-
-"balanço"	-
+"Vale"	voucher
+"Vale Alimentacao"	meal_allowance
+"Vale Combustivel"	fuel_voucher
+"Vale Presente"	gift_voucher
+"Vale Refeicao"	meal_voucher
+"Variacao"	variant
+"Venda"	sale
+"Vendedor"	seller
+"Viavarejo Envvias"	viavarejo_envvias
+"Vinculado A Duplicata"	linked_to_duplicate
+"Viuvo"	widowed
+"Zumpost"	zumpost
+"balanço"	balance
 "entrada"	incoming
-"saída"	-
+"saída"	outgoing

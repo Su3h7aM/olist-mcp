@@ -72,6 +72,7 @@ Fields: issue, harness/model/effort, kind, result (gate first pass y/n), coordin
 | 0064 | codex sol low | feature slice after coordinator rewrite | y | none (accepted: operation-ID special case in 3 places until module grants, 0060) | none reported | one run | Reused the mirror route instead of a new one, added CSP sandbox for upstream HTML unasked. Good for low effort. |
 | 0059 step 1 | codex sol medium | generator + tests + review files | n/a (red by design: 1151 pending rows) | none | none reported | one run | Clean handoff: TSV review files, `--list-missing`, found a 292nd label the old lookup hid. |
 | 0066 | pi deepseek high | tooling feature slice | y | none (accepted `internal/tooling/outdated` outside `touches:`, announced) | none reported | one run | Careful version-identity rule, offline tests, real findings (PostgreSQL 19.0 released; the issue note was wrong). Large for a tool (~1050 Go lines without tests). |
+| 0059 step 2 | opencode hungerg-free | 1150 reviewed translations | y | 2 label slugs wrong by meaning (`Sem Pagamento` -> `unpaid`, `Sem Frete` -> `free_shipping`); coordinator fixed | none reported | one run | Glossary kept concepts consistent; found a missing resource row. Spot-check translations against the contract before merge. |
 
 ## Parallelism
 - Parallel only when `touches:` are disjoint or the overlap is small, additive and announced to both agents.

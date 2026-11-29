@@ -54,7 +54,7 @@ func TestDefaultLookupKnownCodes(t *testing.T) {
 		{"pedidos", "origemPedido", "0", "sales_order", labels.SourceEnumDescription},
 		{"pedidos", "origemPedido", "1", "point_of_sale", labels.SourceEnumDescription},
 		{"usuarios", "tipo", "", "standard_user", labels.SourceDescription},
-		{"usuarios", "tipo", "vendedor", "salesperson", labels.SourceDescription},
+		{"usuarios", "tipo", "vendedor", "seller", labels.SourceDescription},
 		{"estoque/logs-movimentacao", "tipo", "E", "incoming", labels.SourceDescription},
 		{"notas/comprovante", "layout", "P", "standard", labels.SourceDescription},
 		{"crm/assuntos", "situacao", "pendente", "pending_actions", labels.SourceDescription},
