@@ -69,6 +69,7 @@ func handleReads(mux *http.ServeMux) {
 		mux.HandleFunc("GET "+path, handler)
 		mux.HandleFunc("GET "+path+"/{id}", handler)
 		mux.HandleFunc("GET "+path+"/{id}/marcadores", handler)
+		mux.HandleFunc("GET "+path+"/{id}/recebimentos", handler)
 	}
 	mux.HandleFunc("GET /estoque/{id}", authorized(detail(stock)))
 }

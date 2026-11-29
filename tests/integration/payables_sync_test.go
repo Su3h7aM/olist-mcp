@@ -55,6 +55,8 @@ func TestPayablesSync(t *testing.T) {
 				paid = "1.34"
 			}
 			body = fmt.Sprintf(`{"id":%s,"contato":{"id":7},"categoria":{"id":8},"formaPagamento":{"id":9},"valorPago":%s}`, id, paid)
+		case "/contas-pagar/1/recebimentos", "/contas-pagar/2/recebimentos":
+			body = `[]`
 		case "/contatos/7":
 			body = fmt.Sprintf(`{"id":7,"nome":%q}`, account)
 		case "/formas-pagamento/9":

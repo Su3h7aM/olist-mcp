@@ -166,6 +166,9 @@ func TestPayablesListLagWith1551Records(t *testing.T) {
 		if !ok {
 			return nil, fmt.Errorf("unexpected path %q", req.Path)
 		}
+		if strings.HasSuffix(id, "/recebimentos") {
+			return &olist.Response{Status: http.StatusOK, Body: []byte(`[]`)}, nil
+		}
 		checks.Add(1)
 		return &olist.Response{Status: http.StatusOK, Body: fmt.Appendf(nil, `{"id":%s}`, id)}, nil
 	})

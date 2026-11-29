@@ -40,6 +40,15 @@ func decodeResourcePage(body []byte, limit, offset int64, identify func([]byte) 
 	return p, validateListIDs(p.Items, identify)
 }
 
+func decodeResourceArray(body []byte, offset int64, identify func([]byte) (int64, error)) (ListPage, error) {
+	var page ListPage
+	if offset != 0 || json.Unmarshal(body, &page.Items) != nil || page.Items == nil {
+		return page, errors.New("invalid unpaginated list")
+	}
+	page.Page.Total = int64(len(page.Items))
+	return page, validateListIDs(page.Items, identify)
+}
+
 func validateListIDs(items []json.RawMessage, identify func([]byte) (int64, error)) error {
 	ids := make(map[int64]bool, len(items))
 	for _, item := range items {

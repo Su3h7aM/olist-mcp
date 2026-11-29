@@ -28,21 +28,19 @@ const undocumentedReason = "shape not documented, D0069"
 // route that gains or loses a schema must edit the list instead of silently
 // changing the coverage of the naming pass.
 var undocumentedShapes = map[string]string{
-	"ListarCrmAssuntoMarcadoresAction":    undocumentedReason,
-	"ListarCrmEstagiosAction":             undocumentedReason,
-	"ListarDepositosAction":               undocumentedReason,
-	"ListarMarcadoresOrcamentoAction":     undocumentedReason,
-	"ListarModelosOrcamentoAction":        undocumentedReason,
-	"ObterAnexosProdutoAction":            undocumentedReason,
-	"ObterMarcadoresContaPagarAction":     undocumentedReason,
-	"ObterMarcadoresContaReceberAction":   undocumentedReason,
-	"ObterMarcadoresNotaFiscalAction":     undocumentedReason,
-	"ObterMarcadoresOrdemCompraAction":    undocumentedReason,
-	"ObterMarcadoresOrdemServicoAction":   undocumentedReason,
-	"ObterMarcadoresPedidoAction":         undocumentedReason,
-	"ObterProdutoKitAction":               undocumentedReason,
-	"ObterRecebimentosContaPagarAction":   undocumentedReason,
-	"ObterRecebimentosContaReceberAction": undocumentedReason,
+	"ListarCrmAssuntoMarcadoresAction":  undocumentedReason,
+	"ListarCrmEstagiosAction":           undocumentedReason,
+	"ListarDepositosAction":             undocumentedReason,
+	"ListarMarcadoresOrcamentoAction":   undocumentedReason,
+	"ListarModelosOrcamentoAction":      undocumentedReason,
+	"ObterAnexosProdutoAction":          undocumentedReason,
+	"ObterMarcadoresContaPagarAction":   undocumentedReason,
+	"ObterMarcadoresContaReceberAction": undocumentedReason,
+	"ObterMarcadoresNotaFiscalAction":   undocumentedReason,
+	"ObterMarcadoresOrdemCompraAction":  undocumentedReason,
+	"ObterMarcadoresOrdemServicoAction": undocumentedReason,
+	"ObterMarcadoresPedidoAction":       undocumentedReason,
+	"ObterProdutoKitAction":             undocumentedReason,
 }
 
 // childShapeExceptions lists the child tables outside the

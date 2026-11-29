@@ -82,6 +82,10 @@ func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoin
 			return err
 		}
 	}
+	children, err := s.loadChildren(ctx, work.AccountID, id, revision, policy.Children)
+	if err != nil {
+		return err
+	}
 	return save(work, state, now, func(ctx context.Context, tx jobs.Tx) error {
 		for _, dep := range deps {
 			if _, err := replica.StoreReference(ctx, tx, work.AccountID, dep.resource, dep.revision, dep.body, true); err != nil {
@@ -90,6 +94,15 @@ func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoin
 		}
 		if err := policy.Store(ctx, tx, work.AccountID, id, revision, res.Body); err != nil {
 			return err
+		}
+		for _, child := range children {
+			spec, ok := replica.ResourceByName(child.resource)
+			if !ok || spec.Detail.StoreChild == nil {
+				return errors.New("unknown child observation")
+			}
+			if err := spec.Detail.StoreChild(ctx, tx, work.AccountID, child.id, child.parentRevision, child.revision, child.body); err != nil {
+				return err
+			}
 		}
 		if rolling && policy.Refresh.InvalidateMarkers {
 			// Marker representations are fetched on demand. Preserve a newer read.

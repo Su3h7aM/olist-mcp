@@ -1,6 +1,4 @@
 # operation ID	status	reason
-ObterRecebimentosContaPagarAction	pending	parity backlog
-ObterRecebimentosContaReceberAction	pending	parity backlog
 ListarCrmAssuntoAcoesAction	pending	parity backlog
 ObterCrmAssuntoAcaoAction	pending	parity backlog
 ListarCrmAssuntoAnotacoesAction	pending	parity backlog

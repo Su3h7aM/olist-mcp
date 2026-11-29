@@ -41,6 +41,8 @@ func serveFinancialAccount(w http.ResponseWriter, r *http.Request, client, path,
 		writeJSON(w, item)
 	case "marcadores":
 		writeJSON(w, []object{{"descricao": label(marker, client, id)}})
+	case "recebimentos":
+		writeJSON(w, []object{})
 	default:
 		return false
 	}

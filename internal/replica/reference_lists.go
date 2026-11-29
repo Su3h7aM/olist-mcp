@@ -2,7 +2,6 @@ package replica
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"slices"
 )
@@ -20,12 +19,7 @@ func decodeReferencePage(body []byte, limit, offset int64) (ListPage, error) {
 }
 
 func decodeReferenceArray(body []byte, _, offset int64) (ListPage, error) {
-	var page ListPage
-	if offset != 0 || json.Unmarshal(body, &page.Items) != nil || page.Items == nil {
-		return page, errors.New("invalid unpaginated list")
-	}
-	page.Page.Total = int64(len(page.Items))
-	return page, validateListIDs(page.Items, referenceListID)
+	return decodeResourceArray(body, offset, referenceListID)
 }
 
 func (r Resource) storeStandaloneReferencePage(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64, _ bool) error {

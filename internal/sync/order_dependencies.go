@@ -9,9 +9,11 @@ import (
 )
 
 type observation struct {
-	resource string
-	revision int64
-	body     []byte
+	resource       string
+	id             int64
+	revision       int64
+	body           []byte
+	parentRevision int64
 }
 
 func (s *cycle) loadDependencies(ctx context.Context, account string, dependencies []replica.Dependency) ([]observation, error) {
@@ -57,7 +59,7 @@ func (s *cycle) reference(ctx context.Context, account string, dep replica.Depen
 		if replica.ReferenceID(res.Body) != dep.ID {
 			return nil, fmt.Errorf("%s detail has the wrong ID", dep.Resource)
 		}
-		return &observation{dep.Resource, revision, res.Body}, nil
+		return &observation{resource: dep.Resource, id: dep.ID, revision: revision, body: res.Body}, nil
 	default:
 		return nil, fmt.Errorf("%s detail status %d", dep.Resource, res.Status)
 	}

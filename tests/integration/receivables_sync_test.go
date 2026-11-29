@@ -49,6 +49,8 @@ func TestReceivablesSync(t *testing.T) {
 			body = fmt.Sprintf(`{"itens":[{"id":42,"cliente":{"id":7},"situacao":"parcial","saldo":%s,"dataAtualizacao":%q}],"paginacao":{"limit":100,"offset":0,"total":1}}`, balance, updated)
 		case "/contas-receber/42":
 			body = `{"id":42,"cliente":{"id":7},"situacao":"parcial","valorPago":1.12,"categoria":{"id":10},"formaRecebimento":{"id":11}}`
+		case "/contas-receber/42/recebimentos":
+			body = `[]`
 		case "/contatos/7":
 			body = fmt.Sprintf(`{"id":7,"nome":%q}`, account)
 		case "/formas-recebimento/11":

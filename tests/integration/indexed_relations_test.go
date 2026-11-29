@@ -203,6 +203,8 @@ ORDER BY child.relname, a.attname`)
 			maps.Copy(relation.TargetFields, map[string]string{"name": "text", "sku": "text", "status": "text", "price": "numeric", "brand": "text"})
 		case "orders":
 			relation.TargetFields["total_value"] = "numeric"
+		case "receivables", "payables":
+			maps.Copy(relation.TargetFields, map[string]string{"status": "text", "value": "numeric"})
 		case "crm_stages":
 			maps.Copy(relation.TargetFields, map[string]string{"description": "text", "order": "bigint"})
 		default:

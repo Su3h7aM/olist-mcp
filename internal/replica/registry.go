@@ -37,6 +37,10 @@ type ResourceRelation struct {
 	Target Resource
 }
 
+// ChildStore replaces a complete child collection under one parent. The parent
+// revision fences a child observation that started before a newer parent write.
+type ChildStore func(ctx context.Context, tx Tx, account string, parentID, parentRevision, revision int64, body []byte) error
+
 // DetailPolicy describes which detail to fetch and how to apply its observation.
 // A detail operation without a store function is fetched only as a dependency.
 type DetailPolicy struct {
@@ -47,7 +51,9 @@ type DetailPolicy struct {
 	OrderBy                     string
 	MissingFields, MissingGuard string
 	Dependencies                func([]byte) ([]Dependency, error)
+	Children                    []string
 	Store                       func(context.Context, Tx, string, int64, int64, []byte) error
+	StoreChild                  ChildStore
 	Refresh                     DetailRefresh
 }
 
@@ -132,7 +138,8 @@ func init() {
 			DecodePage: ReceivableAccount.DecodePage, StorePage: ReceivableAccount.StorePage,
 			MarkerOperation: ReceivableAccount.MarkerOperation, StoreMarkers: ReceivableAccount.StoreMarkers,
 			Detail: DetailPolicy{Operation: ReceivableAccount.DetailOperation, ActivePredicate: financialActive, PendingPredicate: detailPending,
-				OrderBy: financialOrder, MissingFields: ",markers=CASE WHEN markers_revision>$4 THEN markers END", Dependencies: ReceivableAccount.Dependencies, Store: ReceivableAccount.StoreDetail, Refresh: standardDetailRefresh},
+				OrderBy: financialOrder, MissingFields: ",markers=CASE WHEN markers_revision>$4 THEN markers END", Dependencies: ReceivableAccount.Dependencies,
+				Children: []string{ReceivableReceipts.Name}, Store: ReceivableAccount.StoreDetail, Refresh: standardDetailRefresh},
 			Relations: []ResourceRelation{{"contact_id", Contacts}, {"revenue_expense_category_id", revenueExpenseCategories}, {ReceivableAccount.methodColumn, receivingMethods}},
 		},
 		{
@@ -162,7 +169,7 @@ func init() {
 			MarkerOperation: PayableAccount.MarkerOperation, StoreMarkers: PayableAccount.StoreMarkers,
 			Detail: DetailPolicy{Operation: PayableAccount.DetailOperation, ActivePredicate: financialActive, PendingPredicate: detailPending,
 				OrderBy: financialOrder, MissingFields: ",markers=CASE WHEN markers_revision>$4 THEN markers END",
-				Dependencies: PayableAccount.Dependencies, Store: PayableAccount.StoreDetail,
+				Dependencies: PayableAccount.Dependencies, Children: []string{PayableReceipts.Name}, Store: PayableAccount.StoreDetail,
 				Refresh: DetailRefresh{Batch: detailSweepBatch, Interval: detailSweepInterval, InvalidateMarkers: true}},
 			Relations: []ResourceRelation{{"contact_id", Contacts}, {"revenue_expense_category_id", revenueExpenseCategories}, {PayableAccount.methodColumn, paymentTypes}},
 		},
@@ -179,6 +186,7 @@ func init() {
 	registry = append(registry, catalogueLookups()...)
 	registry = append(registry, parityGroupB()...)
 	registry = append(registry, contactParitySpecs()...)
+	registry = append(registry, registryG()...)
 }
 
 var contactsTypedFields = []typedField{
@@ -213,8 +221,7 @@ var contactsTypedFields = []typedField{
 	{column: "contact_notes", detailPath: "observacoesDoContato", detailOnly: true},
 	{column: "created_at", cast: "timestamptz", detailPath: "dataCriacao"},
 	{column: "address", cast: "jsonb", detailPath: "endereco"},
-	{column: "billing_address", cast: "jsonb", detailPath: "enderecoCobranca", detailOnly: true},
-}
+	{column: "billing_address", cast: "jsonb", detailPath: "enderecoCobranca", detailOnly: true}}
 
 var financialTypedFields = []typedField{
 	{column: "status", detailPath: "situacao"},
