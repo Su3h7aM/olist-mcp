@@ -14,6 +14,7 @@ import (
 
 	"github.com/Su3h7aM/olist-mcp/internal/jobs"
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
+	"github.com/Su3h7aM/olist-mcp/internal/replica"
 	ordersync "github.com/Su3h7aM/olist-mcp/internal/sync"
 )
 
@@ -21,14 +22,14 @@ func TestOrderSync(t *testing.T) {
 	pool := newOrderReplicaPool(t)
 	ctx := t.Context()
 	queue := jobs.NewQueue(pool)
-	jobID, err := queue.Enqueue(ctx, jobs.Request{Kind: ordersync.OrdersJob, AccountID: firstReplicaAccount, IdempotencyKey: "orders"})
+	jobID, err := queue.Enqueue(ctx, jobs.Request{Kind: ordersync.JobKind(replica.Orders), AccountID: firstReplicaAccount, IdempotencyKey: "orders"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var mu sync.Mutex
 	var calls []string
 	var window string
-	service := ordersync.NewOrders(pool, func(_ context.Context, account string, req olist.Request) (*olist.Response, error) {
+	handlers := ordersync.Handlers(pool, func(_ context.Context, account string, req olist.Request) (*olist.Response, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		if account != firstReplicaAccount {
@@ -58,7 +59,7 @@ func TestOrderSync(t *testing.T) {
 	})
 	config := jobs.DefaultConfig()
 	config.PollInterval = 5 * time.Millisecond
-	runner, err := jobs.NewRunner(queue, config, map[string]jobs.Handler{ordersync.OrdersJob: service.Run})
+	runner, err := jobs.NewRunner(queue, config, handlers)
 	if err != nil {
 		t.Fatal(err)
 	}

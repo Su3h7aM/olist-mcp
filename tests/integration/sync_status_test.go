@@ -13,6 +13,7 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/jobs"
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
+	"github.com/Su3h7aM/olist-mcp/internal/replica"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 	ordersync "github.com/Su3h7aM/olist-mcp/internal/sync"
 )
@@ -24,12 +25,12 @@ func TestSyncStatusFollowsOrderSync(t *testing.T) {
 	ctx := t.Context()
 	queue := jobs.NewQueue(pool)
 	for _, account := range []string{firstReplicaAccount, secondReplicaAccount} {
-		if _, err := queue.Enqueue(ctx, jobs.Request{Kind: ordersync.OrdersJob, AccountID: account, IdempotencyKey: "orders"}); err != nil {
+		if _, err := queue.Enqueue(ctx, jobs.Request{Kind: ordersync.JobKind(replica.Orders), AccountID: account, IdempotencyKey: "orders"}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	var recovered atomic.Bool
-	service := ordersync.NewOrders(pool, func(_ context.Context, account string, _ olist.Request) (*olist.Response, error) {
+	handlers := ordersync.Handlers(pool, func(_ context.Context, account string, _ olist.Request) (*olist.Response, error) {
 		switch {
 		case account == firstReplicaAccount:
 			return nil, jobs.ErrPauseAccount
@@ -40,7 +41,7 @@ func TestSyncStatusFollowsOrderSync(t *testing.T) {
 	})
 	config := jobs.DefaultConfig()
 	config.PollInterval, config.RetryBase, config.RetryMax, config.MaxAttempts = 5*time.Millisecond, 20*time.Millisecond, 20*time.Millisecond, 1000
-	runner, err := jobs.NewRunner(queue, config, map[string]jobs.Handler{ordersync.OrdersJob: service.Run})
+	runner, err := jobs.NewRunner(queue, config, handlers)
 	if err != nil {
 		t.Fatal(err)
 	}

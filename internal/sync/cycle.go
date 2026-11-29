@@ -31,21 +31,13 @@ const (
 type Fetch func(context.Context, string, olist.Request) (*olist.Response, error)
 
 type cycle struct {
-	oldestDetail    func(context.Context, jobs.Tx, string, int64) (*time.Time, error)
-	pool            *pgxpool.Pool
-	fetch           Fetch
-	resource        replica.Resource
-	listOperation   string
-	updateFilter    string
-	updateParameter func(time.Time) string
-	decodePage      func([]byte, int64, int64) (replica.ListPage, error)
-	storePage       func(context.Context, replica.Tx, string, replica.ListPage, int64, int64, bool) error
+	pool  *pgxpool.Pool
+	fetch Fetch
+	spec  replica.ResourceSpec
 }
 
-type runStage func(context.Context, *jobs.Work, Checkpoint, time.Time) error
-
 // run commits one page or detail per lease so another account can make progress.
-func (s *cycle) run(ctx context.Context, work *jobs.Work, detail runStage) error {
+func (s *cycle) run(ctx context.Context, work *jobs.Work) error {
 	var state Checkpoint
 	if work.Checkpoint != nil {
 		if err := json.Unmarshal(work.Checkpoint, &state); err != nil {
@@ -60,10 +52,10 @@ func (s *cycle) run(ctx context.Context, work *jobs.Work, detail runStage) error
 	case StageList:
 		err = s.list(ctx, work, state, now)
 	case StageDetail:
-		err = detail(ctx, work, state, now)
+		err = s.detail(ctx, work, state, now)
 	case "reference":
 		// Older order checkpoints refreshed contacts and products in this stage.
-		if s.resource != replica.Orders {
+		if s.spec.Resource != replica.Orders {
 			return errors.New("unexpected sync reference stage")
 		}
 		err = s.finish(ctx, work, state, now)
@@ -75,13 +67,13 @@ func (s *cycle) run(ctx context.Context, work *jobs.Work, detail runStage) error
 		return save(work, state, now.Add(time.Minute), nil)
 	}
 	if err != nil && ctx.Err() == nil {
-		message := s.resource.SyncFailure()
+		message := s.spec.Resource.SyncFailure()
 		if errors.Is(err, jobs.ErrPauseAccount) {
 			message = replica.CoverageAuthorizationRequired
 		}
 		_ = work.Save(jobs.Progress{}, func(ctx context.Context, tx jobs.Tx) error {
 			_, e := tx.Exec(ctx, `INSERT INTO replica_coverage (account_id,resource,last_error) VALUES ($1,$2,$3)
-   ON CONFLICT (account_id,resource) DO UPDATE SET last_error=excluded.last_error`, work.AccountID, s.resource.Name, message)
+   ON CONFLICT (account_id,resource) DO UPDATE SET last_error=excluded.last_error`, work.AccountID, s.spec.Resource.Name, message)
 			return e
 		})
 	}
@@ -100,7 +92,7 @@ func (s *cycle) start(ctx context.Context, work *jobs.Work, previous Checkpoint,
 	state := previous
 	state.Stage, state.Started = StageList, now
 	state.Offset, state.Total, state.Sweep, state.Refreshed = 0, 0, 0, 0
-	if s.updateFilter == "" || now.Sub(state.LastFull) >= fullInterval {
+	if s.spec.UpdateFilter == "" || now.Sub(state.LastFull) >= fullInterval {
 		revision, err := replica.ReserveRevision(ctx, s.pool)
 		if err != nil {
 			return err
@@ -109,7 +101,7 @@ func (s *cycle) start(ctx context.Context, work *jobs.Work, previous Checkpoint,
 	}
 	return save(work, state, now, func(ctx context.Context, tx jobs.Tx) error {
 		if state.Sweep != 0 {
-			started, err := s.resource.StartSweep(ctx, tx, work.AccountID, state.Sweep, true)
+			started, err := s.spec.Resource.StartSweep(ctx, tx, work.AccountID, state.Sweep, true)
 			if err != nil {
 				return err
 			}
@@ -117,7 +109,7 @@ func (s *cycle) start(ctx context.Context, work *jobs.Work, previous Checkpoint,
 				return replica.ErrSweepChanged
 			}
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO replica_coverage (account_id,resource) VALUES ($1,$2) ON CONFLICT DO NOTHING`, work.AccountID, s.resource.Name)
+		_, err := tx.Exec(ctx, `INSERT INTO replica_coverage (account_id,resource) VALUES ($1,$2) ON CONFLICT DO NOTHING`, work.AccountID, s.spec.Resource.Name)
 		return err
 	})
 }
@@ -126,20 +118,20 @@ func (s *cycle) list(ctx context.Context, work *jobs.Work, state Checkpoint, now
 	params := url.Values{"limit": {strconv.Itoa(PageSize)}, "offset": {strconv.FormatInt(state.Offset, 10)}}
 	incremental := state.Sweep == 0
 	if incremental {
-		params.Set(s.updateFilter, s.updateParameter(state.Watermark.Add(-updateOverlap)))
+		params.Set(s.spec.UpdateFilter, s.spec.FormatUpdate(state.Watermark.Add(-updateOverlap)))
 	}
 	revision, err := replica.ReserveRevision(ctx, s.pool)
 	if err != nil {
 		return err
 	}
-	res, err := s.read(ctx, work.AccountID, s.listOperation, 0, params)
+	res, err := s.read(ctx, work.AccountID, s.spec.ListOperation, 0, params)
 	if err != nil {
 		return err
 	}
 	if res.Status != http.StatusOK {
-		return fmt.Errorf("%s list status %d", s.resource.Name, res.Status)
+		return fmt.Errorf("%s list status %d", s.spec.Resource.Name, res.Status)
 	}
-	page, err := s.decodePage(res.Body, PageSize, state.Offset)
+	page, err := s.spec.DecodePage(res.Body, PageSize, state.Offset)
 	if err != nil {
 		return err
 	}
@@ -153,18 +145,18 @@ func (s *cycle) list(ctx context.Context, work *jobs.Work, state Checkpoint, now
 		state.Stage = StageDetail
 	}
 	return save(work, state, now, func(ctx context.Context, tx jobs.Tx) error {
-		if err := s.storePage(ctx, tx, work.AccountID, page, revision, state.Sweep, incremental); err != nil {
+		if err := s.spec.StorePage(ctx, tx, work.AccountID, page, revision, state.Sweep, incremental); err != nil {
 			return err
 		}
 		if !done {
 			return nil
 		}
 		if !incremental {
-			if err := s.resource.CompleteSweep(ctx, tx, work.AccountID, state.Sweep, state.Total, true); err != nil {
+			if err := s.spec.Resource.CompleteSweep(ctx, tx, work.AccountID, state.Sweep, state.Total, true); err != nil {
 				return err
 			}
 		}
-		return s.resource.ObserveList(ctx, tx, work.AccountID, state.Started)
+		return s.spec.Resource.ObserveList(ctx, tx, work.AccountID, state.Started)
 	})
 }
 
@@ -173,11 +165,11 @@ func (s *cycle) finish(ctx context.Context, work *jobs.Work, state Checkpoint, n
 	if state.Sweep != 0 {
 		state.LastFull = state.Started
 	}
-	ready, err := s.resource.SweepReady(ctx, s.pool, work.AccountID)
+	ready, err := s.spec.Resource.SweepReady(ctx, s.pool, work.AccountID)
 	if err != nil {
 		return err
 	}
-	next := now.Add(s.resource.Interval)
+	next := now.Add(s.spec.Resource.Interval)
 	// A changed incremental item can need a new upstream position.
 	if !ready {
 		state.LastFull = time.Time{}
@@ -185,8 +177,8 @@ func (s *cycle) finish(ctx context.Context, work *jobs.Work, state Checkpoint, n
 	}
 	return save(work, state, next, func(ctx context.Context, tx jobs.Tx) error {
 		coveredSince := state.Watermark
-		if s.oldestDetail != nil {
-			oldest, err := s.oldestDetail(ctx, tx, work.AccountID, state.Sweep)
+		if s.spec.Detail.Refresh.Batch > 0 {
+			oldest, err := oldestDetail(ctx, tx, s.spec.Resource, work.AccountID, state.Sweep)
 			if err != nil {
 				return err
 			}
@@ -195,7 +187,7 @@ func (s *cycle) finish(ctx context.Context, work *jobs.Work, state Checkpoint, n
 			}
 		}
 		_, err := tx.Exec(ctx, `UPDATE replica_coverage SET initial_load_done=true,last_sync=statement_timestamp(),
-   lag=GREATEST(statement_timestamp()-$2::timestamptz,interval '0'),last_error=NULL WHERE account_id=$1 AND resource=$3`, work.AccountID, coveredSince, s.resource.Name)
+   lag=GREATEST(statement_timestamp()-$2::timestamptz,interval '0'),last_error=NULL WHERE account_id=$1 AND resource=$3`, work.AccountID, coveredSince, s.spec.Resource.Name)
 		return err
 	})
 }

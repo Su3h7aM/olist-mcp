@@ -93,7 +93,7 @@ func TestOrderMirrorReplicaParity(t *testing.T) {
 		t.Fatalf("invalid page: %d %s", res.status, res.body)
 	}
 	queue := jobs.NewQueue(e.pool)
-	if _, err := queue.Enqueue(t.Context(), jobs.Request{Kind: ordersync.OrdersJob, IdempotencyKey: ordersync.OrdersJob, AccountID: e.ids[first]}); err != nil {
+	if _, err := queue.Enqueue(t.Context(), jobs.Request{Kind: ordersync.JobKind(replica.Orders), IdempotencyKey: ordersync.JobKind(replica.Orders), AccountID: e.ids[first]}); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)

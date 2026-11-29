@@ -35,13 +35,7 @@ func newReplicaWorker(pool *pgxpool.Pool, store *storage.Store, logger *slog.Log
 		return nil, nil
 	}
 	queue := jobs.NewQueue(pool)
-	handlers := map[string]jobs.Handler{
-		replicasync.OrdersJob:      replicasync.NewOrders(pool, fetch).Run,
-		replicasync.ReceivablesJob: replicasync.NewReceivables(pool, fetch).Run,
-		replicasync.PayablesJob:    replicasync.NewPayables(pool, fetch).Run,
-		replicasync.ContactsJob:    replicasync.NewContacts(pool, fetch).Run,
-		replicasync.ProductsJob:    replicasync.NewProducts(pool, fetch).Run,
-	}
+	handlers := replicasync.Handlers(pool, fetch)
 	runner, err := jobs.NewRunner(queue, jobs.DefaultConfig(), handlers)
 	if err != nil {
 		return nil, err

@@ -91,7 +91,7 @@ func TestReceivablesMirrorParity(t *testing.T) {
 	}
 	compare(e.serviceToken, first, list+"/999", list+"/999", 1)
 	queue := jobs.NewQueue(e.pool)
-	if _, err := queue.Enqueue(t.Context(), jobs.Request{Kind: replicasync.ReceivablesJob, IdempotencyKey: replicasync.ReceivablesJob, AccountID: e.ids[first]}); err != nil {
+	if _, err := queue.Enqueue(t.Context(), jobs.Request{Kind: replicasync.JobKind(replica.Receivables), IdempotencyKey: replicasync.JobKind(replica.Receivables), AccountID: e.ids[first]}); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)

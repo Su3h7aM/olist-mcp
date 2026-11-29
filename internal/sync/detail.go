@@ -13,29 +13,38 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
 )
 
-type detailSource struct {
-	operation, priority, missingFields, missingGuard string
-	load                                             func(context.Context, string, []byte) ([]observation, error)
-	store                                            func(context.Context, replica.Tx, string, int64, int64, []byte) error
-	done                                             runStage
-	rolling                                          bool
+func (s *cycle) detail(ctx context.Context, work *jobs.Work, state Checkpoint, now time.Time) error {
+	if s.spec.Detail.Store == nil {
+		return s.finish(ctx, work, state, now)
+	}
+	return s.loadDetail(ctx, work, state, now, false)
 }
 
-func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoint, now time.Time, source detailSource) error {
+func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoint, now time.Time, rolling bool) error {
+	policy := s.spec.Detail
 	var id int64
 	var listRevision *int64
-	table := s.resource.Table()
-	condition := "detail_pending"
+	table := s.spec.Resource.Table()
+	condition := policy.PendingPredicate
 	args := []any{work.AccountID}
-	if source.rolling {
-		condition = "NOT detail_pending AND detail_checked_at < $2 AND scan_revision=$3"
+	if rolling {
+		condition = policy.Refresh.Predicate
 		args = append(args, state.RefreshBefore, state.Sweep)
+	}
+	orderBy := policy.OrderBy
+	if policy.ActivePredicate != "" {
+		orderBy = policy.ActivePredicate + " DESC NULLS LAST," + orderBy
 	}
 	err := s.pool.QueryRow(ctx, `SELECT olist_id,list_revision FROM `+table+`
  WHERE account_id=$1 AND `+condition+` AND deleted_at IS NULL
- ORDER BY `+source.priority+` LIMIT 1`, args...).Scan(&id, &listRevision)
+ ORDER BY `+orderBy+` LIMIT 1`, args...).Scan(&id, &listRevision)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return source.done(ctx, work, state, now)
+		if rolling {
+			state.LastRefresh, state.RefreshBefore = state.RefreshBefore, time.Time{}
+		} else if policy.Refresh.Batch > 0 {
+			return s.refreshDetails(ctx, work, state, now)
+		}
+		return s.finish(ctx, work, state, now)
 	}
 	if err != nil {
 		return err
@@ -44,27 +53,31 @@ func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoin
 	if err != nil {
 		return err
 	}
-	res, err := s.read(ctx, work.AccountID, source.operation, id, nil)
+	res, err := s.read(ctx, work.AccountID, policy.Operation, id, nil)
 	if err != nil {
 		return err
 	}
-	if source.rolling {
+	if rolling {
 		state.Refreshed++
 	}
 	if res.Status == http.StatusNotFound {
 		// Only complete sweeps count a missing record toward a tombstone.
 		return save(work, state, now, func(ctx context.Context, tx jobs.Tx) error {
-			_, err := tx.Exec(ctx, `UPDATE `+table+` SET detail=NULL,detail_pending=false,revision=$4`+source.missingFields+`
-    WHERE account_id=$1 AND olist_id=$2 AND list_revision IS NOT DISTINCT FROM $3 AND revision < $4`+source.missingGuard, work.AccountID, id, listRevision, revision)
+			_, err := tx.Exec(ctx, `UPDATE `+table+` SET detail=NULL,detail_pending=false,revision=$4`+policy.MissingFields+`
+    WHERE account_id=$1 AND olist_id=$2 AND list_revision IS NOT DISTINCT FROM $3 AND revision < $4`+policy.MissingGuard, work.AccountID, id, listRevision, revision)
 			return err
 		})
 	}
 	if res.Status != http.StatusOK {
-		return fmt.Errorf("%s detail status %d", s.resource.Name, res.Status)
+		return fmt.Errorf("%s detail status %d", s.spec.Resource.Name, res.Status)
 	}
 	var deps []observation
-	if source.load != nil {
-		deps, err = source.load(ctx, work.AccountID, res.Body)
+	if policy.Dependencies != nil {
+		dependencies, err := policy.Dependencies(res.Body)
+		if err != nil {
+			return err
+		}
+		deps, err = s.loadDependencies(ctx, work.AccountID, dependencies)
 		if err != nil {
 			return err
 		}
@@ -75,6 +88,15 @@ func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoin
 				return err
 			}
 		}
-		return source.store(ctx, tx, work.AccountID, id, revision, res.Body)
+		if err := policy.Store(ctx, tx, work.AccountID, id, revision, res.Body); err != nil {
+			return err
+		}
+		if rolling && policy.Refresh.InvalidateMarkers {
+			// Marker representations are fetched on demand. Preserve a newer read.
+			_, err := tx.Exec(ctx, `UPDATE `+table+` SET markers=NULL
+ WHERE account_id=$1 AND olist_id=$2 AND revision=$3 AND markers_revision<$3`, work.AccountID, id, revision)
+			return err
+		}
+		return nil
 	})
 }

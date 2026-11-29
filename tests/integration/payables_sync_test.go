@@ -27,7 +27,7 @@ func TestPayablesSync(t *testing.T) {
 	queue := jobs.NewQueue(pool)
 	var phase atomic.Int32
 	details := make(chan string, 10)
-	service := replicasync.NewPayables(pool, func(_ context.Context, account string, req olist.Request) (*olist.Response, error) {
+	handlers := replicasync.Handlers(pool, func(_ context.Context, account string, req olist.Request) (*olist.Response, error) {
 		var body string
 		switch req.Path {
 		case "/contas-pagar":
@@ -65,7 +65,7 @@ func TestPayablesSync(t *testing.T) {
 	})
 	ids := make(map[string]int64)
 	for _, account := range []string{firstReplicaAccount, secondReplicaAccount} {
-		id, err := queue.Enqueue(ctx, jobs.Request{Kind: replicasync.PayablesJob, AccountID: account, IdempotencyKey: replicasync.PayablesJob})
+		id, err := queue.Enqueue(ctx, jobs.Request{Kind: replicasync.JobKind(replica.Payables), AccountID: account, IdempotencyKey: replicasync.JobKind(replica.Payables)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -73,7 +73,7 @@ func TestPayablesSync(t *testing.T) {
 	}
 	config := jobs.DefaultConfig()
 	config.PollInterval = 5 * time.Millisecond
-	runner, err := jobs.NewRunner(queue, config, map[string]jobs.Handler{replicasync.PayablesJob: service.Run})
+	runner, err := jobs.NewRunner(queue, config, handlers)
 	if err != nil {
 		t.Fatal(err)
 	}

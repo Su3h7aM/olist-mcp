@@ -23,14 +23,14 @@ func TestReceivablesSync(t *testing.T) {
 	queue := jobs.NewQueue(pool)
 	ids := make(map[string]int64)
 	for _, account := range []string{firstReplicaAccount, secondReplicaAccount} {
-		id, err := queue.Enqueue(ctx, jobs.Request{Kind: replicasync.ReceivablesJob, AccountID: account, IdempotencyKey: replicasync.ReceivablesJob})
+		id, err := queue.Enqueue(ctx, jobs.Request{Kind: replicasync.JobKind(replica.Receivables), AccountID: account, IdempotencyKey: replicasync.JobKind(replica.Receivables)})
 		if err != nil {
 			t.Fatal(err)
 		}
 		ids[account] = id
 	}
 	window := make(chan string, 1)
-	service := replicasync.NewReceivables(pool, func(_ context.Context, account string, req olist.Request) (*olist.Response, error) {
+	handlers := replicasync.Handlers(pool, func(_ context.Context, account string, req olist.Request) (*olist.Response, error) {
 		var body string
 		switch req.Path {
 		case "/contas-receber":
@@ -60,7 +60,7 @@ func TestReceivablesSync(t *testing.T) {
 	})
 	config := jobs.DefaultConfig()
 	config.PollInterval = 5 * time.Millisecond
-	runner, err := jobs.NewRunner(queue, config, map[string]jobs.Handler{replicasync.ReceivablesJob: service.Run})
+	runner, err := jobs.NewRunner(queue, config, handlers)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -12,9 +12,14 @@ import (
 )
 
 // ReadThrough saves successful Olist responses on the caller path.
-type ReadThrough struct{ pool *pgxpool.Pool }
+type ReadThrough struct {
+	pool  *pgxpool.Pool
+	specs []replica.ResourceSpec
+}
 
-func NewReadThrough(pool *pgxpool.Pool) *ReadThrough { return &ReadThrough{pool: pool} }
+func NewReadThrough(pool *pgxpool.Pool) *ReadThrough {
+	return &ReadThrough{pool: pool, specs: replica.Registry()}
+}
 
 func (r *ReadThrough) Reserve(ctx context.Context) (int64, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
@@ -26,54 +31,23 @@ func (r *ReadThrough) Record(ctx context.Context, account, operation string, id,
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
 	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
-		switch operation {
-		case replica.GetContact:
-			if len(params) == 0 {
-				return replica.Contacts.StoreReferenceDetail(ctx, tx, account, id, revision, body)
-			}
-		case replica.GetProduct:
-			if len(params) == 0 {
-				return replica.Products.StoreReferenceDetail(ctx, tx, account, id, revision, body)
-			}
-		case replica.ListContacts, replica.ListProducts:
-			if operation == replica.ListProducts {
-				if params.Has("idListaPreco") {
-					return recordPage(ctx, tx, account, revision, params, body, replica.Products, replica.DecodeContactProductPage, replica.StorePriceListReferences)
+		for _, spec := range r.specs {
+			switch {
+			case operation == spec.ListOperation && spec.ListOperation != "":
+				store := spec.StorePage
+				if operation == replica.ListProducts && params.Has("idListaPreco") {
+					store = replica.StorePriceListReferences
 				}
-				return recordPage(ctx, tx, account, revision, params, body, replica.Products, replica.DecodeContactProductPage, replica.Products.StoreReferencePage)
+				if operation == replica.ListPayables && len(params) != pagingParameters(params) {
+					return nil
+				}
+				return recordPage(ctx, tx, account, revision, params, body, spec.Resource, spec.DecodePage, store)
+			case operation == spec.Detail.Operation && spec.Detail.Store != nil && len(params) == 0:
+				return spec.Detail.Store(ctx, tx, account, id, revision, body)
+			case operation == spec.MarkerOperation && spec.StoreMarkers != nil && len(params) == 0:
+				return spec.StoreMarkers(ctx, tx, account, id, revision, body)
 			}
-			return recordPage(ctx, tx, account, revision, params, body, replica.Contacts, replica.DecodeContactProductPage, replica.Contacts.StoreReferencePage)
-		case replica.GetOrder:
-			if len(params) == 0 {
-				return replica.StoreOrderDetail(ctx, tx, account, id, revision, body)
-			}
-		case replica.GetOrderMarkers:
-			if len(params) == 0 {
-				return replica.StoreMarkers(ctx, tx, account, id, revision, body)
-			}
-		case replica.GetReceivable, replica.GetReceivableMarkers, replica.ListReceivables:
-			return recordFinancialAccount(ctx, tx, account, operation, id, revision, params, body, replica.ReceivableAccount)
-		case replica.GetPayable, replica.GetPayableMarkers, replica.ListPayables:
-			if operation == replica.ListPayables && len(params) != pagingParameters(params) {
-				return nil
-			}
-			return recordFinancialAccount(ctx, tx, account, operation, id, revision, params, body, replica.PayableAccount)
-		case replica.ListOrders:
-			return recordPage(ctx, tx, account, revision, params, body, replica.Orders, replica.DecodeOrderPage, replica.StoreOrderPage)
 		}
 		return nil
 	})
-}
-
-func recordFinancialAccount(ctx context.Context, tx pgx.Tx, account, operation string, id, revision int64, params url.Values, body []byte, resource replica.FinancialAccount) error {
-	if operation == resource.ListOperation {
-		return recordPage(ctx, tx, account, revision, params, body, resource.Resource, resource.DecodePage, resource.StorePage)
-	}
-	if len(params) != 0 {
-		return nil
-	}
-	if operation == resource.DetailOperation {
-		return resource.StoreDetail(ctx, tx, account, id, revision, body)
-	}
-	return resource.StoreMarkers(ctx, tx, account, id, revision, body)
 }

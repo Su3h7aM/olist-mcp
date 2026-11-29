@@ -104,8 +104,8 @@ func TestContactProductMCPCoverage(t *testing.T) {
 	for _, test := range []struct {
 		kind, resource, tool, field, label string
 	}{
-		{replicasync.ContactsJob, replica.Contacts.Name, "contacts", "nome", "Contact"},
-		{replicasync.ProductsJob, replica.Products.Name, "products", "nome", "Product"},
+		{replicasync.JobKind(replica.Contacts), replica.Contacts.Name, "contacts", "nome", "Contact"},
+		{replicasync.JobKind(replica.Products), replica.Products.Name, "products", "nome", "Product"},
 	} {
 		args := `{"accounts":["` + companies[0] + `","` + companies[1] + `"]}`
 		query := func(tool, args string) mcpResponse {

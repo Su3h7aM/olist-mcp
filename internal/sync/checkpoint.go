@@ -2,8 +2,6 @@ package sync
 
 import (
 	"time"
-
-	"github.com/Su3h7aM/olist-mcp/internal/replica"
 )
 
 // The stages of a cycle that a checkpoint records. Between two cycles the stage
@@ -34,15 +32,3 @@ func (c Checkpoint) ReportedTotal() (int64, bool) {
 	read := c.Offset > 0 || c.Stage == StageDetail || c.Stage == "" && !c.LastFull.IsZero()
 	return c.Total, c.Sweep != 0 && read
 }
-
-var jobKinds = map[replica.Resource]string{
-	replica.Orders:      OrdersJob,
-	replica.Receivables: ReceivablesJob,
-	replica.Payables:    PayablesJob,
-	replica.Contacts:    ContactsJob,
-	replica.Products:    ProductsJob,
-}
-
-// JobKind is the kind of the job that syncs a resource. The scheduler also uses
-// it as the idempotency key, so each account has one such job.
-func JobKind(resource replica.Resource) string { return jobKinds[resource] }

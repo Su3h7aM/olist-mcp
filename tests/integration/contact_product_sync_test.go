@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Su3h7aM/olist-mcp/internal/jobs"
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
@@ -24,15 +23,15 @@ import (
 
 func TestContactProductSync(t *testing.T) {
 	for _, test := range []struct {
-		resource                 replica.Resource
-		kind, path, filter, name string
-		newSync                  func(*pgxpool.Pool, replicasync.Fetch) *replicasync.References
+		resource           replica.Resource
+		path, filter, name string
 	}{
-		{replica.Contacts, replicasync.ContactsJob, "/contatos", "dataAtualizacao", "nome", replicasync.NewContacts},
-		{replica.Products, replicasync.ProductsJob, "/produtos", "dataAlteracao", "descricao", replicasync.NewProducts},
+		{replica.Contacts, "/contatos", "dataAtualizacao", "nome"},
+		{replica.Products, "/produtos", "dataAlteracao", "descricao"},
 	} {
 		t.Run(test.resource.Name, func(t *testing.T) {
 			ctx := t.Context()
+			kind := replicasync.JobKind(test.resource)
 			pool := newOrderReplicaPool(t)
 			account := firstReplicaAccount
 			detail := func(id int64, name string) []byte {
@@ -55,7 +54,7 @@ func TestContactProductSync(t *testing.T) {
 			stale := seed(account, "order detail")
 			seed(secondReplicaAccount, "other account")
 			queue := jobs.NewQueue(pool)
-			id, err := queue.Enqueue(ctx, jobs.Request{Kind: test.kind, AccountID: account, IdempotencyKey: test.kind})
+			id, err := queue.Enqueue(ctx, jobs.Request{Kind: kind, AccountID: account, IdempotencyKey: kind})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -63,7 +62,7 @@ func TestContactProductSync(t *testing.T) {
 			var details []string
 			var window string
 			var cycle int
-			service := test.newSync(pool, func(_ context.Context, selected string, req olist.Request) (*olist.Response, error) {
+			handlers := replicasync.Handlers(pool, func(_ context.Context, selected string, req olist.Request) (*olist.Response, error) {
 				mu.Lock()
 				defer mu.Unlock()
 				if selected != account {
@@ -105,7 +104,7 @@ func TestContactProductSync(t *testing.T) {
 			})
 			config := jobs.DefaultConfig()
 			config.PollInterval = 5 * time.Millisecond
-			runner, err := jobs.NewRunner(queue, config, map[string]jobs.Handler{test.kind: service.Run})
+			runner, err := jobs.NewRunner(queue, config, handlers)
 			if err != nil {
 				t.Fatal(err)
 			}

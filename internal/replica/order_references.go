@@ -94,25 +94,6 @@ func OrderDependencies(body []byte) ([]Dependency, error) {
 	return deps, nil
 }
 
-var referenceTables = map[string]string{
-	Contacts.Name:               Contacts.tableName,
-	Products.Name:               Products.tableName,
-	"transportador":             "carriers",
-	"vendedor":                  "sellers",
-	"ecommerce":                 "ecommerce",
-	"deposito":                  "deposits",
-	"forma_envio":               "shipping_methods",
-	"forma_frete":               "freight_methods",
-	"lista_preco":               "price_lists",
-	"natureza_operacao":         "transaction_types",
-	"intermediador":             "intermediaries",
-	"forma_recebimento":         "receiving_methods",
-	"forma_pagamento":           "payment_types",
-	"meio_pagamento":            "payment_methods",
-	"categoria_receita_despesa": "revenue_expense_categories",
-	"nota_fiscal":               "invoices",
-}
-
 // ReferenceID extracts the upstream identity from a referenced record.
 func ReferenceID(body []byte) int64 {
 	var f fields
@@ -122,8 +103,8 @@ func ReferenceID(body []byte) int64 {
 
 // ReferenceLoaded reports whether an order dependency has a standalone detail.
 func ReferenceLoaded(ctx context.Context, db OrderTx, account string, dep Dependency) (bool, error) {
-	table, ok := referenceTables[dep.Resource]
-	if !ok {
+	spec, ok := ResourceByName(dep.Resource)
+	if !ok || !spec.Reference {
 		return false, errors.New("unknown order reference resource")
 	}
 	var loaded bool
@@ -131,15 +112,15 @@ func ReferenceLoaded(ctx context.Context, db OrderTx, account string, dep Depend
 	if dep.Resource == Contacts.Name || dep.Resource == Products.Name {
 		guard = " AND NOT detail_pending AND missed_scans=0"
 	}
-	err := db.QueryRow(ctx, "SELECT EXISTS (SELECT FROM replica."+table+" WHERE account_id=$1 AND olist_id=$2 AND detail_loaded AND deleted_at IS NULL"+guard+")", account, dep.ID).Scan(&loaded)
+	err := db.QueryRow(ctx, "SELECT EXISTS (SELECT FROM "+spec.Table()+" WHERE account_id=$1 AND olist_id=$2 AND detail_loaded AND deleted_at IS NULL"+guard+")", account, dep.ID).Scan(&loaded)
 	return loaded, err
 }
 
 // StoreReference can fill an identity from an order or store a standalone
 // record. An embedded observation cannot replace a standalone record.
 func StoreReference(ctx context.Context, tx OrderTx, account, resource string, revision int64, body []byte, detail bool) (*int64, error) {
-	tableName, ok := referenceTables[resource]
-	if !ok {
+	spec, ok := ResourceByName(resource)
+	if !ok || !spec.Reference {
 		return nil, errors.New("unknown order reference resource")
 	}
 	var f fields
@@ -169,7 +150,7 @@ func StoreReference(ctx context.Context, tx OrderTx, account, resource string, r
 		assignments += ",detail=excluded.detail,detail_pending=CASE WHEN $5 THEN false ELSE r0.detail_pending END,missed_scans=CASE WHEN $5 THEN 0 ELSE r0.missed_scans END"
 		guard = " AND ($5 OR r0.deleted_at IS NULL AND r0.list_revision IS NULL)"
 	}
-	table := "replica." + tableName
+	table := spec.Table()
 	var id int64
 	err := tx.QueryRow(ctx, fmt.Sprintf(`INSERT INTO %s AS r0 (account_id,olist_id,raw,revision,detail_loaded,name,olist_updated_at%s)
  SELECT $1,$2,$3,$4,$5,COALESCE(r->>'nome',r->>'descricao'),$6%s FROM (SELECT $3::jsonb r) s

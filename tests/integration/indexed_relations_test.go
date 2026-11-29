@@ -79,6 +79,7 @@ func TestIndexedRelations(t *testing.T) {
 	requireReplicaSQLState(t, err, "23514")
 
 	relations := replicaRelations(t, pool)
+	checkRegistryRelations(t, relations)
 	if err := replica.CheckRelations(ctx, pool, relations); err != nil {
 		t.Fatal(err)
 	}
@@ -203,6 +204,27 @@ ORDER BY child.relname, a.attname`)
 		t.Fatalf("replica foreign keys = %d, want 22", len(relations))
 	}
 	return relations
+}
+
+func checkRegistryRelations(t *testing.T, relations []replica.Relation) {
+	t.Helper()
+	type edge struct{ source, column, target string }
+	actual := make(map[edge]bool, len(relations))
+	for _, relation := range relations {
+		actual[edge{relation.SourceTable, relation.SourceColumn, relation.TargetTable}] = true
+	}
+	for _, spec := range replica.Registry() {
+		for _, relation := range spec.Relations {
+			key := edge{spec.TableName(), relation.Column, relation.Target.TableName()}
+			if !actual[key] {
+				t.Errorf("registry relation has no matching foreign key: %+v", key)
+			}
+			delete(actual, key)
+		}
+	}
+	for key := range actual {
+		t.Errorf("foreign key is missing from the registry: %+v", key)
+	}
 }
 
 func testRelationCheckFailures(t *testing.T, pool *pgxpool.Pool) {

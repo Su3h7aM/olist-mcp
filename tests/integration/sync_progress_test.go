@@ -27,10 +27,10 @@ func TestSyncStatusProgress(t *testing.T) {
 		t.Fatal(err)
 	}
 	queue := jobs.NewQueue(pool)
-	if _, err := queue.Enqueue(ctx, jobs.Request{Kind: replicasync.OrdersJob, AccountID: firstReplicaAccount, IdempotencyKey: replicasync.JobKind(replica.Orders)}); err != nil {
+	if _, err := queue.Enqueue(ctx, jobs.Request{Kind: replicasync.JobKind(replica.Orders), AccountID: firstReplicaAccount, IdempotencyKey: replicasync.JobKind(replica.Orders)}); err != nil {
 		t.Fatal(err)
 	}
-	service := replicasync.NewOrders(pool, func(_ context.Context, _ string, req olist.Request) (*olist.Response, error) {
+	handlers := replicasync.Handlers(pool, func(_ context.Context, _ string, req olist.Request) (*olist.Response, error) {
 		switch req.Path {
 		case "/pedidos":
 			return &olist.Response{Status: http.StatusOK, Body: []byte(`{"itens":[{"id":1,"numeroPedido":1},{"id":2,"numeroPedido":2},{"id":3,"numeroPedido":3}],"paginacao":{"limit":100,"offset":0,"total":3}}`)}, nil
@@ -41,7 +41,7 @@ func TestSyncStatusProgress(t *testing.T) {
 	})
 	config := jobs.DefaultConfig()
 	config.PollInterval = 5 * time.Millisecond
-	runner, err := jobs.NewRunner(queue, config, map[string]jobs.Handler{replicasync.OrdersJob: service.Run})
+	runner, err := jobs.NewRunner(queue, config, handlers)
 	if err != nil {
 		t.Fatal(err)
 	}

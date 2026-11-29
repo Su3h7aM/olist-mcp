@@ -191,7 +191,7 @@ func TestSyncStatusLoadProgress(t *testing.T) {
 		store := syncStore{
 			accounts:    []storage.AccountSummary{{ID: "one", Status: status}},
 			coverage:    []storage.Coverage{row},
-			checkpoints: []storage.SyncCheckpoint{{AccountID: "one", Kind: replicasync.OrdersJob, Checkpoint: saved}},
+			checkpoints: []storage.SyncCheckpoint{{AccountID: "one", Kind: replicasync.JobKind(replica.Orders), Checkpoint: saved}},
 			counts:      []storage.ReplicaCount{count},
 			loaded:      test.loaded, since: &since,
 		}
@@ -219,7 +219,7 @@ func TestSyncStatusIgnoresACheckpointItCannotRead(t *testing.T) {
 	store := syncStore{
 		accounts:    []storage.AccountSummary{{ID: "one", Status: accounts.StatusActive}},
 		coverage:    []storage.Coverage{{AccountID: "one", Resource: replica.Orders.Name}},
-		checkpoints: []storage.SyncCheckpoint{{AccountID: "one", Kind: replicasync.OrdersJob, Checkpoint: []byte(`[1]`)}},
+		checkpoints: []storage.SyncCheckpoint{{AccountID: "one", Kind: replicasync.JobKind(replica.Orders), Checkpoint: []byte(`[1]`)}},
 	}
 	list, err := NewSync(store).Status(t.Context(), time.Now())
 	if err != nil || list[0].Resources[0].Load != nil || list[0].Resources[0].OlistTotal != nil {

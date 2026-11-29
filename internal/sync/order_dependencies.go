@@ -8,18 +8,6 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
 )
 
-var dependencyDetails = map[string]string{
-	replica.Contacts.Name: replica.GetContact,
-	replica.Products.Name: replica.GetProduct,
-	"deposito":            "ObterDepositoAction",
-	"forma_envio":         "ObterFormaEnvioAction",
-	"forma_recebimento":   "ObterFormaRecebimentoAction",
-	"forma_pagamento":     "ObterFormaPagamentoAction",
-	"intermediador":       "ObterIntermediadorAction",
-	"lista_preco":         "ObterListaDePrecosAction",
-	"nota_fiscal":         "ObterNotaFiscalAction",
-}
-
 type observation struct {
 	resource string
 	revision int64
@@ -29,8 +17,8 @@ type observation struct {
 func (s *cycle) loadDependencies(ctx context.Context, account string, dependencies []replica.Dependency) ([]observation, error) {
 	var records []observation
 	for _, dep := range dependencies {
-		operation := dependencyDetails[dep.Resource]
-		if operation == "" {
+		spec, ok := replica.ResourceByName(dep.Resource)
+		if !ok || spec.Detail.Operation == "" {
 			continue
 		}
 		loaded, err := replica.ReferenceLoaded(ctx, s.pool, account, dep)
@@ -40,7 +28,7 @@ func (s *cycle) loadDependencies(ctx context.Context, account string, dependenci
 		if loaded {
 			continue
 		}
-		record, err := s.reference(ctx, account, dep, operation)
+		record, err := s.reference(ctx, account, dep, spec.Detail.Operation)
 		if err != nil {
 			return nil, err
 		}
