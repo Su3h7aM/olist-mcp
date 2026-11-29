@@ -50,6 +50,8 @@ type permissionForm struct {
 	reads, changes []resourceChoice
 	selection      selection
 	problem        admin.FormError
+	// dialog is set when the editor is in the dialog of the credential.
+	dialog bool
 	// confirm is set while a save waits for the operator.
 	confirm *confirmation
 	// dirty marks values that differ from the page that the operator opened.
@@ -426,7 +428,17 @@ func (d dashboard) editorForm(r *http.Request, credential storage.Credential, li
 	if err != nil {
 		return permissionForm{}, err
 	}
-	return buildPermissionForm(credential, list, values, problem, denials), nil
+	form := buildPermissionForm(credential, list, values, problem, denials)
+	form.dialog = inDialog(r)
+	return form, nil
+}
+
+// post is the action that sends the editor to an address.
+func (f permissionForm) post(path string) string {
+	if f.dialog {
+		return dialogPost(path)
+	}
+	return postForm(path)
 }
 
 // showPermissions renders the editor: the page, or after a rejection the form
@@ -447,6 +459,14 @@ func (d dashboard) showPermissions(w http.ResponseWriter, r *http.Request, curre
 	status := http.StatusOK
 	if problem.Field != "" {
 		status = http.StatusBadRequest
+	}
+	// A link in the dialog of the credential opens the editor in its place.
+	if form.dialog && r.Method == http.MethodGet {
+		path := d.credentialPath(credential.ID)
+		// The query of the request also holds the Datastar signals.
+		address := editorAddress(path, r.URL.Query()["account"]...)
+		d.showDetail(w, r, rowDetail{title: editorAction(form.loaded), url: address, back: d.base + "/credentials", wide: true, body: dialogEditor(path, current.csrf, form)}, nil)
+		return
 	}
 	page := func() {
 		d.datastarPolicy(w)
@@ -475,8 +495,7 @@ func (d dashboard) savePermissions(w http.ResponseWriter, r *http.Request, curre
 		d.showPermissions(w, r, current, credential, r.PostForm, admin.FormError{})
 		return
 	}
-	id := r.PathValue("id")
-	err := d.credentials.Grant(r.Context(), current.operator(r), id, parseDraft(r.PostForm))
+	err := d.credentials.Grant(r.Context(), current.operator(r), r.PathValue("id"), parseDraft(r.PostForm))
 	var invalid admin.FormError
 	var pending *admin.ConfirmationError
 	switch {
@@ -489,7 +508,7 @@ func (d dashboard) savePermissions(w http.ResponseWriter, r *http.Request, curre
 			d.askConfirmation(w, r, current, credential, pending.Plan)
 		}
 	default:
-		d.finishChange(w, r, err, d.credentialEnd(noticePermissions, id))
+		d.finishAccess(w, r, current, err, noticePermissions)
 	}
 }
 

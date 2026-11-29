@@ -10,11 +10,19 @@ import (
 // denialRecovery says what the operator can do about a denial by Olist.
 const denialRecovery = "Check the application permissions in Olist and authorize the account again."
 
+// editorAction names what the operator does in the editor.
+func editorAction(loaded []accountChoice) string {
+	if len(loaded) == 0 {
+		return "Add access"
+	}
+	return "Edit access"
+}
+
 // editorTitle names what the editor changes.
 func editorTitle(loaded []accountChoice) string {
 	switch len(loaded) {
 	case 0:
-		return "Add access"
+		return editorAction(loaded)
 	case 1, 2:
 		names := make([]string, len(loaded))
 		for i, account := range loaded {
@@ -36,13 +44,24 @@ func copySources(list []accountChoice) []accountChoice {
 	return sources
 }
 
+// cancelAttributes leave the editor. In the dialog, Cancel shows the
+// credential in its place; the form guard asks before changes are lost.
+func cancelAttributes(form permissionForm, path string) templ.Attributes {
+	attributes := templ.Attributes{}
+	if form.dialog {
+		attributes = openInDialog(path)
+		attributes["data-leaves"] = true
+	}
+	return attributes
+}
+
 // choiceAttributes make a button change the form: Datastar sends the form with
 // it to the check, and without scripts it submits the form. The form then holds
 // values that are not saved.
-func choiceAttributes(path, id, choice string) templ.Attributes {
+func choiceAttributes(form permissionForm, path, id, choice string) templ.Attributes {
 	return templ.Attributes{
 		"id": id, "name": fieldChoice, "value": choice,
-		"data-on:click__prevent": "el.form.toggleAttribute('data-dirty', true); " + postForm(path+"/permissions/check"),
+		"data-on:click__prevent": "el.form.toggleAttribute('data-dirty', true); " + form.post(path+"/permissions/check"),
 	}
 }
 

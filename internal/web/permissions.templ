@@ -17,17 +17,26 @@ templ permissionsView(base, csrf string, form permissionForm) {
 					Credential <span class="font-medium text-foreground">{ form.credential.Name }</span>. Saving replaces the access of every selected account. Other accounts keep theirs.
 				</p>
 			</div>
-			@permissionsFields(path, csrf, form)
-			if len(form.loaded) == 1 {
-				<div class={ components.Section, components.Separated, components.ActionRow }>
-					<p class="text-sm text-muted-foreground break-words">Removing hides { form.loaded[0].name } from this credential.</p>
-					@components.Button(components.ButtonArgs{Variant: "outline", Class: components.Action + " text-destructive hover:text-destructive", Attributes: templ.Attributes{"data-on:click": components.DialogOpen("remove")}}) { Remove access… }
-				</div>
-			}
+			@permissionEditor(path, csrf, form)
 		</section>
-		if len(form.loaded) == 1 {
-			@removeAccessDialog(path, csrf, form.credential.Name, form.loaded[0])
-		}
+	}
+}
+
+// dialogEditor is the editor in the dialog of the credential.
+templ dialogEditor(path, csrf string, form permissionForm) {
+	<p class="px-4 pt-4 text-sm text-muted-foreground break-words sm:px-6">{ editorTitle(form.loaded) } · { form.credential.Name }</p>
+	@permissionEditor(path, csrf, form)
+}
+
+// permissionEditor is the editor itself, on its page and in the dialog.
+templ permissionEditor(path, csrf string, form permissionForm) {
+	@permissionsFields(path, csrf, form)
+	if len(form.loaded) == 1 {
+		<div class={ components.Section, components.Separated, components.ActionRow }>
+			<p class="text-sm text-muted-foreground break-words">Removing hides { form.loaded[0].name } from this credential.</p>
+			@components.Button(components.ButtonArgs{Variant: "outline", Class: components.Action + " text-destructive hover:text-destructive", Attributes: templ.Attributes{"data-on:click": components.DialogOpen("remove")}}) { Remove access… }
+		</div>
+		@removeAccessDialog(path, csrf, form)
 	}
 }
 
@@ -41,10 +50,10 @@ templ permissionsFields(path, csrf string, form permissionForm) {
 		action={ templ.SafeURL(path + "/permissions") }
 		novalidate
 		autocomplete="off"
-		class="sm:[&_:focus-visible]:scroll-mb-40"
+		class="[&_:focus-visible]:scroll-mt-20 sm:[&_:focus-visible]:scroll-mb-40"
 		data-warn-unsaved
 		data-dirty?={ form.dirty }
-		data-on:submit__prevent={ postForm(path + "/permissions") }
+		data-on:submit__prevent={ form.post(path + "/permissions") }
 	>
 		@formToken(csrf)
 		for _, account := range form.loaded {
@@ -57,7 +66,7 @@ templ permissionsFields(path, csrf string, form permissionForm) {
 		// it saves: no other button of the form.
 		<button type="submit" hidden></button>
 		@confirmationOutlet(form.confirm)
-		<div data-on:change={ postForm(path + "/permissions/check") }>
+		<div data-on:change={ form.post(path + "/permissions/check") }>
 			@accountFields(path, form)
 			@readZone(path, form)
 			@changeZone(path, form)
@@ -66,7 +75,7 @@ templ permissionsFields(path, csrf string, form permissionForm) {
 		<div class={ components.Section, components.Separated, "flex flex-col gap-3 bg-card sm:sticky sm:bottom-0 sm:z-10 lg:flex-row lg:items-center lg:justify-between lg:gap-6", templ.KV("rounded-b-xl", len(form.loaded) != 1) }>
 			@saveSummary(form.selection)
 			<div class="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end lg:shrink-0">
-				@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(path), Variant: "outline", Class: components.Action}) { Cancel }
+				@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(path), Variant: "outline", Class: components.Action, Attributes: cancelAttributes(form, path)}) { Cancel }
 				@components.Button(components.ButtonArgs{Type: "submit", Class: components.Action, Attributes: templ.Attributes{"data-indicator:granting": true, "data-attr:disabled": "$granting"}}) { Save access }
 			</div>
 		</div>
@@ -80,10 +89,10 @@ templ accountFields(path string, form permissionForm) {
 		<div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
 			<h2 aria-hidden="true" class="text-sm font-semibold">Accounts</h2>
 			<div class="flex flex-col gap-3 sm:flex-row">
-				@selectAccountsButton(path, form.selection)
+				@selectAccountsButton(path, form)
 				if sources := copySources(form.accounts); len(sources) > 0 {
 					<label for="copy-access" class="sr-only">Copy access from an account</label>
-					@components.Select(components.InputArgs{ID: "copy-access", Name: fieldCopy, Class: "sm:w-64", Attributes: templ.Attributes{"data-on:change__stop": "el.value && " + postForm(copyPath)}}) {
+					@components.Select(components.InputArgs{ID: "copy-access", Name: fieldCopy, Class: "sm:w-64", Attributes: templ.Attributes{"data-on:change__stop": "el.value && " + form.post(copyPath)}}) {
 						@components.Option("", "", "Copy access from…")
 						for _, account := range sources {
 							@components.Option(account.slug, "", account.name+" ("+account.slug+")")
@@ -152,11 +161,11 @@ templ editorChecks(form permissionForm) {
 // editorStatus is every part of the editor that follows from the chosen
 // values, except the controls that the operator sets.
 templ editorStatus(path string, form permissionForm) {
-	@selectAccountsButton(path, form.selection)
+	@selectAccountsButton(path, form)
 	@readZoneStatus(form.selection)
 	@changeZoneStatus(form.selection)
 	for _, button := range append(readButtons(form.selection), changeButtons(form.selection)...) {
-		@bulkButton(path, button)
+		@bulkButton(path, form, button)
 	}
 	for _, zone := range [][]resourceChoice{form.reads, form.changes} {
 		for _, resource := range zone {
@@ -171,25 +180,25 @@ templ editorStatus(path string, form permissionForm) {
 		@resourceBadges(resource)
 		@resourceCount(resource)
 		for _, toggle := range resource.toggles {
-			@readToggle(path, resource, toggle)
+			@readToggle(path, form, resource, toggle)
 		}
 	}
 	for _, resource := range form.changes {
 		@resourceBadges(resource)
 		for _, toggle := range resource.toggles {
-			@changeToggle(path, resource, toggle)
+			@changeToggle(path, form, resource, toggle)
 		}
 	}
 	@grantWarnings(form.selection)
 	@saveSummary(form.selection)
 }
 
-templ selectAccountsButton(path string, selected selection) {
-	@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: idleChoice, Attributes: idleAttributes(choiceAttributes(path, "choose-accounts", choiceAccounts), selected.allAccounts)}) { Select all accounts }
+templ selectAccountsButton(path string, form permissionForm) {
+	@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: idleChoice, Attributes: idleAttributes(choiceAttributes(form, path, "choose-accounts", choiceAccounts), form.selection.allAccounts)}) { Select all accounts }
 }
 
-templ bulkButton(path string, button zoneButton) {
-	@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: idleChoice + " " + button.class, Attributes: idleAttributes(choiceAttributes(path, button.id, button.change.String()), button.idle)}) { { button.label } }
+templ bulkButton(path string, form permissionForm, button zoneButton) {
+	@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: idleChoice + " " + button.class, Attributes: idleAttributes(choiceAttributes(form, path, button.id, button.change.String()), button.idle)}) { { button.label } }
 }
 
 templ zoneHead(title, text string, status templ.Component) {
@@ -233,7 +242,7 @@ templ readZone(path string, form permissionForm) {
 			</div>
 			<div class="grid grid-cols-2 gap-3 sm:flex sm:shrink-0">
 				for _, button := range readButtons(form.selection) {
-					@bulkButton(path, button)
+					@bulkButton(path, form, button)
 				}
 			</div>
 		</div>
@@ -241,12 +250,12 @@ templ readZone(path string, form permissionForm) {
 		<div class="grid border-t lg:grid-cols-2 lg:items-start lg:gap-x-6">
 			<ul class="min-w-0 divide-y">
 				for _, resource := range form.reads[:half] {
-					@readResource(path, resource, form.problem)
+					@readResource(path, form, resource)
 				}
 			</ul>
 			<ul class="min-w-0 divide-y border-t lg:border-t-0">
 				for _, resource := range form.reads[half:] {
-					@readResource(path, resource, form.problem)
+					@readResource(path, form, resource)
 				}
 			</ul>
 		</div>
@@ -255,11 +264,11 @@ templ readZone(path string, form permissionForm) {
 
 // readResource is one resource of the read zone: its toggle, and the reads and
 // unsupported operations behind a disclosure.
-templ readResource(path string, resource resourceChoice, problem admin.FormError) {
+templ readResource(path string, form permissionForm, resource resourceChoice) {
 	<li class="relative min-w-0">
 		<div class="absolute top-0.5 left-2 sm:left-4">
 			for _, toggle := range resource.toggles {
-				@readToggle(path, resource, toggle)
+				@readToggle(path, form, resource, toggle)
 			}
 		</div>
 		<details open?={ resource.open }>
@@ -273,7 +282,7 @@ templ readResource(path string, resource resourceChoice, problem admin.FormError
 			</summary>
 			<ul class="grid border-t bg-background/60 px-4 py-2 sm:px-6">
 				for _, op := range resource.operations {
-					@operationRow(op, problem)
+					@operationRow(op, form.problem)
 				}
 			</ul>
 		</details>
@@ -299,7 +308,7 @@ templ resourceCount(resource resourceChoice) {
 	</span>
 }
 
-templ readToggle(path string, resource resourceChoice, toggle levelToggle) {
+templ readToggle(path string, form permissionForm, resource resourceChoice, toggle levelToggle) {
 	<button
 		type="submit"
 		role="checkbox"
@@ -307,7 +316,7 @@ templ readToggle(path string, resource resourceChoice, toggle levelToggle) {
 		aria-label={ "All reads of " + resource.name }
 		disabled?={ toggle.total == 0 }
 		class={ components.IconControl, "grid place-items-center rounded-md outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50" }
-		{ choiceAttributes(path, "toggle-"+resource.key, toggle.value)... }
+		{ choiceAttributes(form, path, "toggle-"+resource.key, toggle.value)... }
 	>
 		@components.CheckMark(toggle.state())
 	</button>
@@ -320,13 +329,13 @@ templ changeZone(path string, form permissionForm) {
 			@zoneHead("Change data", "Create, change and delete records in Olist.", changeZoneStatus(form.selection))
 			<div class="grid grid-cols-2 gap-3 sm:flex sm:shrink-0">
 				for _, button := range changeButtons(form.selection) {
-					@bulkButton(path, button)
+					@bulkButton(path, form, button)
 				}
 			</div>
 		</div>
 		<ul class="divide-y border-t">
 			for _, resource := range form.changes {
-				@changeResource(path, resource, form.problem)
+				@changeResource(path, form, resource)
 			}
 		</ul>
 		if note := unsupportedNote(form); note != "" {
@@ -335,7 +344,7 @@ templ changeZone(path string, form permissionForm) {
 	</fieldset>
 }
 
-templ changeResource(path string, resource resourceChoice, problem admin.FormError) {
+templ changeResource(path string, form permissionForm, resource resourceChoice) {
 	<li class="min-w-0">
 		<div class="flex flex-col gap-2 px-4 pt-2 sm:flex-row sm:items-center sm:gap-6 sm:px-6">
 			<div class="flex min-h-10 min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
@@ -344,7 +353,7 @@ templ changeResource(path string, resource resourceChoice, problem admin.FormErr
 			</div>
 			<div class="grid grid-cols-2 gap-3 sm:flex">
 				for _, toggle := range resource.toggles {
-					@changeToggle(path, resource, toggle)
+					@changeToggle(path, form, resource, toggle)
 				}
 			</div>
 		</div>
@@ -356,20 +365,20 @@ templ changeResource(path string, resource resourceChoice, problem admin.FormErr
 			</summary>
 			<ul class="grid border-t bg-background/60 px-4 py-2 sm:px-6 lg:grid-cols-2 lg:items-start lg:gap-x-6">
 				for _, op := range resource.operations {
-					@operationRow(op, problem)
+					@operationRow(op, form.problem)
 				}
 			</ul>
 		</details>
 	</li>
 }
 
-templ changeToggle(path string, resource resourceChoice, toggle levelToggle) {
+templ changeToggle(path string, form permissionForm, resource resourceChoice, toggle levelToggle) {
 	{{
 		class := components.Action + " justify-start"
 		if toggle.level == admin.LevelDelete {
 			class += " text-destructive hover:text-destructive"
 		}
-		attributes := choiceAttributes(path, "toggle-"+resource.key+"-"+string(toggle.level), toggle.value)
+		attributes := choiceAttributes(form, path, "toggle-"+resource.key+"-"+string(toggle.level), toggle.value)
 		attributes["role"] = "checkbox"
 		attributes["aria-checked"] = toggle.state()
 	}}
@@ -510,8 +519,11 @@ templ saveSummary(selected selection) {
 	</div>
 }
 
-templ removeAccessDialog(path, csrf, credential string, account accountChoice) {
-	{{ id := "remove" }}
+templ removeAccessDialog(path, csrf string, form permissionForm) {
+	{{
+		id, account, credential := "remove", form.loaded[0], form.credential.Name
+		action := path + "/accounts/" + account.slug + "/remove"
+	}}
 	@components.Dialog(id, id+"-title", id+"-text", false) {
 		@components.DialogTitle(id + "-title") { Remove access to { account.name }? }
 		@components.DialogDescription(id + "-text") {
@@ -519,7 +531,13 @@ templ removeAccessDialog(path, csrf, credential string, account accountChoice) {
 		}
 		@components.DialogFooter() {
 			@components.Button(components.ButtonArgs{Variant: "outline", Attributes: templ.Attributes{"data-on:click": components.DialogClose, "autofocus": true}}) { Cancel }
-			<form method="post" action={ templ.SafeURL(path + "/accounts/" + account.slug + "/remove") }>
+			<form
+				method="post"
+				action={ templ.SafeURL(action) }
+				if form.dialog {
+					data-on:submit__prevent={ form.post(action) }
+				}
+			>
 				@formToken(csrf)
 				@components.Button(components.ButtonArgs{Type: "submit", Variant: "destructive", Class: "w-full"}) { Remove access }
 			</form>

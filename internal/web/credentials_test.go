@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"maps"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"regexp"
 	"slices"
@@ -548,6 +549,55 @@ func TestPermissionEditorLoadsAccountsWithEqualAccess(t *testing.T) {
 	body = f.get(path, http.StatusOK)
 	mustContain(t, "other access", body, "Edit access to North Store<", "Remove access to North Store?")
 	mustNotContain(t, "other access", body, `name="edit" value="south"`, `value="south" checked`)
+}
+
+// From the dialog of a credential, the editor opens in the dialog, and a save
+// or a removal shows the credential there again.
+func TestEditorInTheCredentialDialog(t *testing.T) {
+	f := newCredentialsFixture(t)
+	send := func(method, path string, values url.Values) string {
+		t.Helper()
+		var req *http.Request
+		if values == nil {
+			req = httptest.NewRequest(method, "/operator"+path, nil)
+			req.AddCookie(f.session)
+		} else {
+			values.Set("csrf", f.csrf)
+			req = newFormRequest(method, "/operator"+path, values, f.session)
+		}
+		req.Header.Set("Datastar-Request", "true")
+		req.Header.Set(dialogHeader, "1")
+		res := serve(f.handler, req)
+		if res.Code != http.StatusOK {
+			t.Fatalf("%s %s = %d", method, path, res.Code)
+		}
+		return res.Body.String()
+	}
+	body := send(http.MethodGet, "/credentials/partner/permissions?account=north&datastar=%7B%7D", nil)
+	mustContain(t, "editor in the dialog", body, "datastar-patch-elements", `id="detail-title"`, ">Edit access<", `id="detail-body"`, `id="permissions-form"`,
+		"history.replaceState(null, &#39;&#39;, &#34;/operator/credentials/partner/permissions?account=north&#34;)", "X-Detail-Dialog", "data-leaves", `id="remove"`)
+	mustNotContain(t, "editor in the dialog", body, "<!doctype html>", `id="detail-dialog"`, "datastar=")
+
+	// The same address without the dialog is a page of its own.
+	page := f.get("/credentials/partner/permissions?account=north", http.StatusOK)
+	mustContain(t, "editor page", page, "<!doctype html>", `id="permissions-form"`, "Edit access to North Store")
+	mustNotContain(t, "editor page", page, "X-Detail-Dialog", `id="detail-body"`)
+
+	saved := url.Values{"edit": {"north"}, "account": {"north"}, "op": {listReceivables}, admin.FilterField(listReceivables, "situacao"): {"atrasadas"}}
+	body = send(http.MethodPost, "/credentials/partner/permissions", saved)
+	mustContain(t, "saved in the dialog", body, `id="detail-body"`, "Collection partner</h2>", "Access of ", " saved.", `id="credential-row-partner"`)
+	mustNotContain(t, "saved in the dialog", body, `"goto"`)
+
+	// A rejected save and a confirmation stay in the editor.
+	body = send(http.MethodPost, "/credentials/partner/permissions", url.Values{"account": {"north"}})
+	mustContain(t, "rejected in the dialog", body, `id="permissions-form"`, "Choose at least one operation.", "X-Detail-Dialog")
+	saved["op"] = []string{listReceivables, "CriarPedidoAction"}
+	body = send(http.MethodPost, "/credentials/partner/permissions", saved)
+	mustContain(t, "confirmation in the dialog", body, `id="permissions-confirm"`)
+	mustNotContain(t, "confirmation in the dialog", body, `id="detail-body"`)
+
+	body = send(http.MethodPost, "/credentials/partner/accounts/north/remove", url.Values{})
+	mustContain(t, "removed in the dialog", body, `id="detail-body"`, "Access removed.", `id="credential-row-partner"`)
 }
 
 func TestRemoveAccess(t *testing.T) {

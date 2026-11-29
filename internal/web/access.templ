@@ -31,7 +31,7 @@ templ accessSection(path string, block accessBlock, editable bool) {
 						label = "Edit all"
 					}
 				}}
-				@components.LinkButton(components.LinkButtonArgs{Href: editorAddress(path, block.accounts...), Variant: "outline", Class: "w-20 sm:w-40", Attributes: templ.Attributes{"aria-label": "Edit access to " + joinNames(block.names())}}) { { label } }
+				@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(editorAddress(path, block.slugs()...)), Variant: "outline", Class: "w-20 sm:w-40", Attributes: editAttributes(editorAddress(path, block.slugs()...), "Edit access to "+joinNames(block.names()))}) { { label } }
 			}
 		</div>
 		if len(block.accounts) > 1 {
@@ -43,7 +43,7 @@ templ accessSection(path string, block accessBlock, editable bool) {
 							@accountFacts(account)
 						</span>
 						if editable {
-							<a class="ml-auto rounded-sm text-xs font-medium text-primary underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring" href={ editorAddress(path, account) } aria-label={ "Edit only " + account.name }>Edit only this</a>
+							<a class="ml-auto rounded-sm text-xs font-medium text-primary underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring" href={ templ.SafeURL(editorAddress(path, account.slug)) } { editAttributes(editorAddress(path, account.slug), "Edit only "+account.name)... }>Edit only this</a>
 						}
 					</li>
 				}

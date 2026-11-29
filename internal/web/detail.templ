@@ -62,30 +62,53 @@ templ detailDialog(view rowDetail, loaded bool) {
 			attributes["data-back"] = view.back
 		}
 	}}
+	{{
+		class := "max-w-2xl"
+		if view.wide {
+			class = components.WideDialog
+		}
+	}}
 	@components.Modal(components.ModalArgs{
 		ID:         "detail-dialog",
 		LabelledBy: "detail-title",
-		Class:      "max-w-2xl",
+		Class:      class,
 		Open:       true,
 		OnShow:     "el.dataset.back = el.dataset.back || location.pathname + location.search; history.replaceState(null, '', " + jsString(view.url) + ")",
 		Attributes: attributes,
 	}) {
 		<div>
-			<div class="sticky top-0 z-10 flex items-start gap-3 border-b bg-card py-2 pr-2 pl-4 sm:pl-6">
-				<h2 id="detail-title" class="min-w-0 flex-1 py-2 text-xl font-semibold tracking-tight break-words">{ view.title }</h2>
+			<div class="sticky top-0 z-20 flex items-start gap-3 border-b bg-card py-2 pr-2 pl-4 sm:pl-6">
+				@detailTitle(view.title)
 				<a
 					href={ templ.SafeURL(view.back) }
 					aria-label="Close"
 					title="Close"
+					data-leaves
 					data-on:click__prevent={ components.DialogClose }
 					class={ components.IconControl, "inline-flex shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" }
 				>
 					<svg aria-hidden="true" class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
 				</a>
 			</div>
-			@view.body
+			<div id="detail-body">
+				@view.body
+			</div>
 		</div>
 	}
+}
+
+// detailTitle receives the focus when the content of the dialog changes.
+templ detailTitle(title string) {
+	<h2 id="detail-title" tabindex="-1" class="min-w-0 flex-1 py-2 text-xl font-semibold tracking-tight break-words outline-none">{ title }</h2>
+}
+
+// detailSwap is the new content of an open dialog: its title and body replace
+// the ones there. The address and the focus follow it.
+templ detailSwap(view rowDetail) {
+	@detailTitle(view.title)
+	<div id="detail-body" data-init={ "history.replaceState(null, '', " + jsString(view.url) + "); el.closest('dialog').scrollTop = 0; document.getElementById('detail-title').focus()" }>
+		@view.body
+	</div>
 }
 
 // filterActions ends the row of a filter form: the one control that sets every

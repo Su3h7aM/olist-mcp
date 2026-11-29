@@ -8,10 +8,32 @@ import (
 )
 
 // rowDetail is one row of a list, shown in a dialog over it. url is the address of
-// the detail and back is the address of its list.
+// the detail and back is the address of its list. wide marks a detail with a
+// long form in it.
 type rowDetail struct {
 	title, url, back string
+	wide             bool
 	body             templ.Component
+}
+
+// dialogHeader marks a request from inside the detail dialog. Its answer
+// replaces the content of the open dialog.
+const dialogHeader = "X-Detail-Dialog"
+
+const dialogHeaders = "headers: {'" + dialogHeader + "': '1'}"
+
+func inDialog(r *http.Request) bool { return datastarRequest(r) && r.Header.Get(dialogHeader) != "" }
+
+// openInDialog makes a link inside the detail dialog show its page in the same
+// dialog.
+func openInDialog(href string) templ.Attributes {
+	return templ.Attributes{"data-on:click": onPlainClick("@get(" + jsString(href) + ", {" + dialogHeaders + "})")}
+}
+
+// dialogPost is the Datastar action that sends the closest form from inside the
+// detail dialog.
+func dialogPost(path string) string {
+	return "@post(" + jsString(path) + ", {contentType: 'form', " + dialogHeaders + "})"
 }
 
 // openDetail makes a link fetch its detail into the page, so the list, its
@@ -36,13 +58,23 @@ func listAddress(address string) string {
 
 // showDetail answers the address of a detail: a click in a list gets the dialog
 // alone, a page load gets the list that holds the dialog, which page writes.
+// A request from inside the dialog gets its new content.
 func (d dashboard) showDetail(w http.ResponseWriter, r *http.Request, view rowDetail, page func(dialog templ.Component)) {
 	d.datastarPolicy(w)
+	if inDialog(r) {
+		_ = replaceDetail(datastar.NewSSE(w, r), view)
+		return
+	}
 	if datastarRequest(r) && r.Method == http.MethodGet {
 		_ = datastar.NewSSE(w, r).PatchElementTempl(detailOutlet(detailDialog(view, false)))
 		return
 	}
 	page(detailDialog(view, true))
+}
+
+// replaceDetail puts another view in the open detail dialog.
+func replaceDetail(stream *datastar.ServerSentEventGenerator, view rowDetail) error {
+	return stream.PatchElementTempl(detailSwap(view), datastar.WithMode(datastar.ElementPatchModeReplace))
 }
 
 // appendRows answers a Datastar request for the next page of a list: the rows

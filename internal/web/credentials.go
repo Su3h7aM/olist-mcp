@@ -11,6 +11,7 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 	"github.com/a-h/templ"
+	"github.com/starfederation/datastar-go/datastar"
 )
 
 // credentialEnd is the end of a change of one credential: its page, with a
@@ -85,42 +86,84 @@ func (d dashboard) credentialPage(w http.ResponseWriter, r *http.Request, curren
 }
 
 func (d dashboard) showCredential(w http.ResponseWriter, r *http.Request, current session, status int, rate formState) {
-	list, err := d.credentials.List(r.Context())
-	if err != nil {
-		serverError(w)
-		return
-	}
-	credential, ok := findCredential(list, r.PathValue("id"))
+	data, ok := d.readCredential(w, r)
 	if !ok {
-		d.notFound(w, r)
-		return
-	}
-	accountList, err := d.accounts.List(r.Context())
-	if err != nil {
-		serverError(w)
-		return
-	}
-	denials, err := d.olistDenials(r, credential.Accounts)
-	if err != nil {
-		serverError(w)
 		return
 	}
 	rate.id = formRate
 	if rate.values == nil {
-		rate.values = map[string]string{"rate": rateText(credential)}
+		rate.values = map[string]string{"rate": rateText(data.credential)}
 	}
 	note := notice{}
 	if status == http.StatusOK {
-		note = d.takeNotice(w, r, credentialNames(list))
+		note = d.takeNotice(w, r, credentialNames(data.list))
 	}
 	now := time.Now()
-	view := rowDetail{
-		title: credential.Name, url: d.credentialPath(credential.ID), back: d.base + "/credentials",
-		body: credentialDetail(d.base, current.csrf, credential, accountList, denials, rate, now, note),
-	}
-	d.showDetail(w, r, view, func(dialog templ.Component) {
-		render(w, r, status, credentialsView(d.base, current.csrf, credential.Name, list, now, notice{}, dialog))
+	d.showDetail(w, r, d.credentialView(current, data, rate, now, note), func(dialog templ.Component) {
+		render(w, r, status, credentialsView(d.base, current.csrf, data.credential.Name, data.list, now, notice{}, dialog))
 	})
+}
+
+// credentialData is what the detail of one credential shows, with the list that
+// holds its row.
+type credentialData struct {
+	credential storage.Credential
+	list       []storage.Credential
+	accounts   []storage.AccountSummary
+	denials    denialsByAccount
+}
+
+// readCredential reads the credential of the path; else it answers the request.
+func (d dashboard) readCredential(w http.ResponseWriter, r *http.Request) (credentialData, bool) {
+	var data credentialData
+	var found bool
+	var err error
+	if data.list, err = d.credentials.List(r.Context()); err != nil {
+		serverError(w)
+		return data, false
+	}
+	if data.credential, found = findCredential(data.list, r.PathValue("id")); !found {
+		d.notFound(w, r)
+		return data, false
+	}
+	if data.accounts, err = d.accounts.List(r.Context()); err == nil {
+		data.denials, err = d.olistDenials(r, data.credential.Accounts)
+	}
+	if err != nil {
+		serverError(w)
+		return data, false
+	}
+	return data, true
+}
+
+func (d dashboard) credentialView(current session, data credentialData, rate formState, now time.Time, note notice) rowDetail {
+	return rowDetail{
+		title: data.credential.Name, url: d.credentialPath(data.credential.ID), back: d.base + "/credentials", wide: true,
+		body: credentialDetail(d.base, current.csrf, data.credential, data.accounts, data.denials, rate, now, note),
+	}
+}
+
+// finishAccess ends a change of access. From the dialog of the credential, the
+// dialog shows the credential as it is saved, with the notice, and the row in
+// the list follows. Everything else ends like finishChange.
+func (d dashboard) finishAccess(w http.ResponseWriter, r *http.Request, current session, err error, done noticeKind) {
+	id := r.PathValue("id")
+	if err != nil || !inDialog(r) {
+		d.finishChange(w, r, err, d.credentialEnd(done, id))
+		return
+	}
+	data, ok := d.readCredential(w, r)
+	if !ok {
+		return
+	}
+	rate := formState{id: formRate, values: map[string]string{"rate": rateText(data.credential)}}
+	now := time.Now()
+	stream := datastar.NewSSE(w, r)
+	if replaceDetail(stream, d.credentialView(current, data, rate, now, noticeFor(done, data.credential.Name))) != nil {
+		return
+	}
+	shared := sharedNames(data.list, credentialName)
+	_ = stream.PatchElementTempl(credentialRow(d.base, data.credential, shared[strings.ToLower(data.credential.Name)], now))
 }
 
 func (d dashboard) setRate(w http.ResponseWriter, r *http.Request, current session) {
@@ -144,9 +187,8 @@ func (d dashboard) revokeCredential(w http.ResponseWriter, r *http.Request, curr
 }
 
 func (d dashboard) removeAccess(w http.ResponseWriter, r *http.Request, current session) {
-	id := r.PathValue("id")
-	err := d.credentials.RemoveAccount(r.Context(), current.operator(r), id, r.PathValue("slug"))
-	d.finishChange(w, r, err, d.credentialEnd(noticeAccessRemoved, id))
+	err := d.credentials.RemoveAccount(r.Context(), current.operator(r), r.PathValue("id"), r.PathValue("slug"))
+	d.finishAccess(w, r, current, err, noticeAccessRemoved)
 }
 
 func findCredential(list []storage.Credential, id string) (storage.Credential, bool) {

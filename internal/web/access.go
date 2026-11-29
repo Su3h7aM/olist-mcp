@@ -149,6 +149,14 @@ type accessBlock struct {
 	denials []denial
 }
 
+func (b accessBlock) slugs() []string {
+	slugs := make([]string, len(b.accounts))
+	for i, account := range b.accounts {
+		slugs[i] = account.slug
+	}
+	return slugs
+}
+
 func (b accessBlock) names() []string {
 	names := make([]string, len(b.accounts))
 	for i, account := range b.accounts {
@@ -230,11 +238,17 @@ func byResource(access []levelAccess) []resourceOperations {
 	return joined
 }
 
-// editorAddress opens the editor with the accounts.
-func editorAddress(path string, list ...accountAccess) templ.SafeURL {
-	query := url.Values{}
-	for _, account := range list {
-		query.Add("account", account.slug)
+// editorAddress opens the editor of the credential at path with the accounts.
+func editorAddress(path string, slugs ...string) string {
+	if len(slugs) == 0 {
+		return path + "/permissions"
 	}
-	return templ.SafeURL(path + "/permissions?" + query.Encode())
+	return path + "/permissions?" + url.Values{"account": slugs}.Encode()
+}
+
+// editAttributes name a link to the editor and open it in the dialog.
+func editAttributes(address, label string) templ.Attributes {
+	attributes := openInDialog(address)
+	attributes["aria-label"] = label
+	return attributes
 }
