@@ -249,7 +249,7 @@ func TestSyncPageOrderNamesAndEmpty(t *testing.T) {
 func TestSyncPageAccess(t *testing.T) {
 	f, store := newSyncFixture(t)
 	res := sendForm(f.handler, http.MethodGet, "/operator/sync", nil)
-	if res.Code != http.StatusSeeOther || res.Header().Get("Location") != "/operator/login" {
+	if res.Code != http.StatusSeeOther || res.Header().Get("Location") != "/operator/login?next=%2Foperator%2Fsync" {
 		t.Fatalf("signed out: %d %q", res.Code, res.Header().Get("Location"))
 	}
 	// The authorize forms of the page lead to the Olist consent page.

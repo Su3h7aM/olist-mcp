@@ -213,8 +213,14 @@ func TestUnauthenticatedRefusalOnAllProtectedRoutes(t *testing.T) {
 	}
 	for _, rt := range routes {
 		res := sendForm(handler, rt.method, rt.path, url.Values{"slug": {"empresa_02"}, "name": {"Other"}})
-		if res.Code != http.StatusSeeOther || res.Header().Get("Location") != "/operator/login" {
-			t.Errorf("%s %s without session = %d location=%q, want 303 /operator/login", rt.method, rt.path, res.Code, res.Header().Get("Location"))
+		// A page that was asked for comes back after the sign-in; the first
+		// page needs no mention.
+		want := "/operator/login"
+		if rt.method == http.MethodGet && rt.path != "/operator/" {
+			want += "?" + url.Values{returnField: {rt.path}}.Encode()
+		}
+		if res.Code != http.StatusSeeOther || res.Header().Get("Location") != want {
+			t.Errorf("%s %s without session = %d location=%q, want 303 %s", rt.method, rt.path, res.Code, res.Header().Get("Location"), want)
 		}
 	}
 	if store.mutations != 0 {

@@ -119,7 +119,7 @@ func (d dashboard) authenticated(next func(http.ResponseWriter, *http.Request, s
 	return func(w http.ResponseWriter, r *http.Request) {
 		current, err := d.authenticate(r)
 		if errors.Is(err, admin.ErrSession) {
-			goTo(w, r, d.base+"/login")
+			d.signInFirst(w, r)
 			return
 		}
 		if err != nil {

@@ -99,6 +99,7 @@ The signed-in dashboard changes in place, and every address stays a page of its 
 - The title follows what the operator sees: `page.title`, also for the dialog of a row.
 - Content arrives after the load, so behaviour sits on the body or is a Datastar attribute of the content (`data-init`), never in a script that ran at the load.
 - No dead end and no silence: a navigation without an answer loads the address as a document, and a failed action opens the `problem` dialog. A changed form (`data-dirty`) asks before the page goes. The body counts the requests of each element and tells a request that ended without any answer (`answers`).
+- An ended session leads to the sign-in page and then back to the page (`signInFirst`). Only a path of this dashboard passes `returnPath`.
 - The only motion between pages is one 120 ms fade of the view transition, and none with `prefers-reduced-motion`. The header and the tabs are equal in both pages, so they do not move.
 
 ## Row detail

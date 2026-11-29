@@ -3,6 +3,7 @@ package web
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -88,10 +89,61 @@ func TestNavigationFiltersAndMissingPages(t *testing.T) {
 	mustContain(t, "missing request", res.Body.String(), "Page not found", `<div id="page"`)
 }
 
-func TestNavigationWithoutASessionAsksToSignIn(t *testing.T) {
+func TestSessionEndAndReturn(t *testing.T) {
 	f := newCredentialsFixture(t)
+	// A navigation without a session asks the browser to sign in; the body adds
+	// the page that it shows.
 	body := navigate(f.handler, "/operator/credentials", navPage, nil).Body.String()
 	mustContain(t, "expired navigation", body, "datastar-patch-signals", `"goto":"/operator/login"`)
+
+	res := sendForm(f.handler, http.MethodGet, "/operator/log?account=north&period=7d", nil)
+	login := res.Header().Get("Location")
+	if want := "/operator/login?next=" + url.QueryEscape("/operator/log?account=north&period=7d"); login != want {
+		t.Fatalf("sign-in address = %q, want %q", login, want)
+	}
+	page := sendForm(f.handler, http.MethodGet, login, nil).Body.String()
+	mustContain(t, "sign-in", page, `name="next" value="/operator/log?account=north&amp;period=7d"`)
+	// A signed-in operator goes straight there.
+	res = sendForm(f.handler, http.MethodGet, login, nil, f.session)
+	if res.Header().Get("Location") != "/operator/log?account=north&period=7d" {
+		t.Fatalf("signed in = %q", res.Header().Get("Location"))
+	}
+}
+
+func TestReturnPathStaysInTheDashboard(t *testing.T) {
+	for base, cases := range map[string]map[string]string{
+		"/operator": {
+			"/operator/credentials/x?account=a": "/operator/credentials/x?account=a",
+			"":                                  "/operator/",
+			"https://example.com/operator/":     "/operator/",
+			"//example.com/operator/":           "/operator/",
+			"/elsewhere":                        "/operator/",
+			"/operator/login?next=/operator/":   "/operator/",
+			"/operator/logout":                  "/operator/",
+			"/operator/log/stream":              "/operator/",
+			"/operator/\\example.com":           "/operator/",
+			"/operator/\n//example.com":         "/operator/",
+			"/operator/../elsewhere":            "/operator/",
+			"/operator/%2e%2e/elsewhere":        "/operator/",
+			"/operator/%2E%2E%2Felsewhere":      "/operator/",
+		},
+		"": {
+			"/usage":              "/usage",
+			"//example.com":       "/",
+			"/\\example.com":      "/",
+			"https://example.com": "/",
+			"javascript:alert(1)": "/",
+			"/\t/example.com":     "/",
+			"/x/../login":         "/",
+		},
+	} {
+		d := dashboard{base: base}
+		for address, want := range cases {
+			if got := d.returnPath(address); got != want {
+				t.Errorf("base %q: returnPath(%q) = %q, want %q", base, address, got, want)
+			}
+		}
+	}
 }
 
 // A Datastar action that changes state never retries (D0060).
