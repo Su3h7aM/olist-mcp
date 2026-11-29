@@ -1,7 +1,7 @@
 # 0073: Credential grants move from operations to modules
 
-- status: open
-- agent: -
+- status: in-progress
+- agent: agent-5
 - branch: issue/0073-module-grants
 - depends-on: -
 - touches: internal/policy, internal/admin, internal/storage/migrations, internal/catalog (module map data), internal/web (credential screens), internal/proxy/document.go (remove the invoice-document special case), tests
@@ -21,6 +21,8 @@ D0065: the unit of permission is the module plus the capability (read, insert/ed
 - [ ] `mise run gate` and `mise run integration` green.
 
 ## Log
+
+- P0073-1 records seven proposed tag assignments that the published contract does not confirm. I checked `olist-api olist-api-v3/operations/get_categorias-receita-despesa.md:1`, `get_grupos-tags.md:1`, `get_contas-financeiras.md:1`, and `get_notas-idNota-comprovante.md:1` (all SHA-256 `5a2bc5456c4f1965e34c7caf1e5eb16a5ffe7f232fc8a7d3c78f6abd9ebefc66`) and `olistmcp-src docs/olist-api.md:49` (`e11e355d`).
 
 ## Follow-ups
 

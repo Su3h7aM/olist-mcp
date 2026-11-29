@@ -1,0 +1,39 @@
+{
+  "modules": [
+    {"id":"account_information","label":"Account information","tags":["Dados da empresa"]},
+    {"id":"ads","label":"Ads","tags":[]},
+    {"id":"bank_statements","label":"Bank statements","tags":["Extrato Bancário","Contas Bancárias"]},
+    {"id":"brands","label":"Brands","tags":["Marcas"]},
+    {"id":"cash","label":"Cash","tags":["Caixa","Contas Financeiras","Categorias de receita e despesa"]},
+    {"id":"categories","label":"Categories","tags":["Categorias"]},
+    {"id":"contacts","label":"Contacts","tags":["Contatos"]},
+    {"id":"crm","label":"CRM","tags":["CRM"]},
+    {"id":"deposits","label":"Deposits","tags":["Depósitos"]},
+    {"id":"intermediaries","label":"Intermediaries","tags":["Intermediadores"]},
+    {"id":"invoices","label":"Invoices","tags":["Notas"]},
+    {"id":"orders","label":"Orders","tags":["Pedidos"]},
+    {"id":"payables","label":"Payables","tags":["Contas a pagar"]},
+    {"id":"payment_methods","label":"Payment methods","tags":["Formas de pagamento"]},
+    {"id":"picking","label":"Picking","tags":["Separação"]},
+    {"id":"price_lists","label":"Price lists","tags":["Lista de Preços"]},
+    {"id":"products","label":"Products","tags":["Produtos","Tags de Produtos","Grupos de Tags"]},
+    {"id":"purchase_orders","label":"Purchase orders","tags":["Ordem de Compra"]},
+    {"id":"quotes","label":"Quotes","tags":["Orcamentos"]},
+    {"id":"receivables","label":"Receivables","tags":["Contas a receber"]},
+    {"id":"receiving_methods","label":"Receiving methods","tags":["Formas de recebimento","Meios de recebimento"]},
+    {"id":"service_orders","label":"Service orders","tags":["Ordem de Serviço"]},
+    {"id":"services","label":"Services","tags":["Serviços"]},
+    {"id":"shipping","label":"Shipping","tags":["Expedição"]},
+    {"id":"shipping_methods","label":"Shipping methods","tags":["Logistica"]},
+    {"id":"stock","label":"Stock","tags":["Estoque"]},
+    {"id":"triggers","label":"Triggers","tags":[]},
+    {"id":"users","label":"Users","tags":["Usuarios","Vendedores"]}
+  ],
+  "unverified_tags": ["Categorias de receita e despesa", "Contas Financeiras", "Contas Bancárias", "Grupos de Tags", "Meios de recebimento", "Tags de Produtos", "Vendedores"],
+  "capabilities": {
+    "GET":"read",
+    "POST":"insert_edit",
+    "PUT":"insert_edit",
+    "DELETE":"delete"
+  }
+}

@@ -466,3 +466,16 @@ Remove all three scripts. No new script of our own (D0060).
 **Recommendation.** Use 0063 and 0069 first. Add a replica step that proves typed parity after list and known-ID loads, records detail freshness independently of list updates, and verifies the required access paths. Add a grant step that proves migration preserves or reduces old rights, including fixed filters. Continue the pure compiler against the descriptor interface. Publish the tool and remove the legacy evaluators after the runner passes parity and isolation tests.
 
 **Answer.** Accepted, as recommended. 0060 ends at the descriptors and the pure compiler (no cutover): finish them, the issue status `done` with this scope, and report. The two prerequisites become their own issues: 0071 (typed parity and detail freshness for every replicated resource, after the sync registry 0069) and 0073 (operation grants and fixed filters migrate to module grants, D0065). The MCP tool, the cutover and the removal of the old evaluators are issue 0074, after 0060, 0071 and 0073.
+
+### P0073-1: Confirm the module for contract tags without a matching permission name
+
+- Date: 2026-11-29
+- Issue: 0073
+- Author: agent-5
+- Status: accepted with a change (coordinator, 2026-11-29)
+
+**Context.** D0065 lists 28 permissions. The pinned OpenAPI contract has 33 tags and declares only bearer authentication. The Olist help page confirms module permissions but does not map operations to modules. These sources do not confirm which permission covers seven tags with different names or overlapping meanings.
+
+**Recommendation.** Review these assignments before merge. Map `Categorias de receita e despesa` and `Contas Financeiras` to Cash, `Contas Bancárias` to Bank statements, `Grupos de Tags` to CRM, `Meios de recebimento` to Receiving methods, `Tags de Produtos` to Products, and `Vendedores` to Users. A pilot application with one enabled module at a time can confirm the uncertain assignments. Use the pinned paths and an authorized account for that check.
+
+**Answer.** Accepted with one change: `Grupos de Tags` goes to Products, the same module as `Tags de Produtos` (a tag group exists only to group those tags). The other six stay as proposed. Mark these seven assignments `unverified` in the reviewed module map, so a later live check can find them, and list them in `docs/status.md` as a manual step: confirm each with a pilot application that has one module enabled (developer, authorized account). Until then the map is used as written; a wrong assignment is fixed in data only.
