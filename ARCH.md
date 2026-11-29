@@ -79,7 +79,7 @@ All in one module, `github.com/Su3h7aM/olist-mcp`, one binary (`cmd/gateway`).
 | `internal/sync` (new) | Initial load, incremental sync, reconciliation, read-through fetches. Durable jobs with leases and checkpoints in PostgreSQL. |
 | `internal/query` (new) | The query layer over the replica: own SQL with `pgx` behind a narrow interface. Runs Gateway-built queries only. Nobody sends SQL. |
 | `internal/mirror` (new; today `internal/proxy`) | The HTTP API: routes, parameters and shapes from the catalog and the vocabulary, served from the replica or read-through, writes through the write path. |
-| `internal/mcp` (new) | Own MCP server (Streamable HTTP on the api listener, Gateway credential). Agent tools, labels, annotations, size limits. |
+| `internal/mcp` (new) | Own MCP server (Streamable HTTP on the api listener, Gateway credential). One typed `read` tool whose input schema is cut per credential by its module grants and runs on the `internal/query` compiler (D0064, D0065), the write tools, labels, annotations, size limits. |
 | `internal/writes` (new) | Write path and durable write log (intent and Olist result). |
 | `internal/labels` (new) | Label catalog for codes: generated from the OpenAPI (`x-enumDescriptions`, descriptions) plus a reviewed override file. Labels are English (D0063). |
 | `internal/vocabulary` (new) | The one map between a documented Olist name (path, parameter, field, enum value) and ours: generated from the OpenAPI plus a reviewed override file, checked by a coverage test. The only place where an Olist name appears (D0062). |

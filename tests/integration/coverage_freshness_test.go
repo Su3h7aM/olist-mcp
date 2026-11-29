@@ -17,6 +17,7 @@ import (
 
 func TestDashboardAndMCPUseInternalCoverage(t *testing.T) {
 	e := newEnv(t, map[string]string{"GATEWAY_MCP_ORIGIN": mcpTestOrigin})
+	e.database.MaxConns = 1
 	e.olist.contractOrders = true
 	company := companies[0]
 	seedMCP(t, e, company, 100, "North")
@@ -55,14 +56,13 @@ func TestDashboardAndMCPUseInternalCoverage(t *testing.T) {
 			t.Fatalf("dashboard: expected %s, failed=%v, got %s", test.state, test.failed, row)
 		}
 		before := e.olist.callCount()
-		res := sendMCP(t, g, e.serviceToken, "tools/call", "search_orders", `{"accounts":["`+company+`"]}`)
-		result := parseMCP(t, res)
-		if result.IsError || len(result.Data.Accounts) != 1 ||
-			!result.Data.Complete || !result.Data.Accounts[0].Complete || strings.Contains(res.body, `"coverage"`) {
-			t.Fatalf("MCP: expected a complete page, got %s", res.body)
+		result := readMCP(t, g, e.serviceToken, `{"entity":"orders","accounts":["`+company+`"],"fields":["id"]}`)
+		if test.fresh && (result.Error != nil || len(result.Rows) != 2) || !test.fresh &&
+			(result.Error == nil || result.Error.Code != "data_not_ready" || len(result.Rows) != 0) {
+			t.Fatalf("MCP result for %s = %+v", test.state, result)
 		}
-		if readThrough := e.olist.callCount() > before; readThrough == test.fresh {
-			t.Fatalf("MCP: upstream called=%v, fresh=%v", readThrough, test.fresh)
+		if e.olist.callCount() != before {
+			t.Fatal("MCP list called Olist")
 		}
 	}
 }

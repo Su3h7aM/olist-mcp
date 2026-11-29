@@ -79,7 +79,7 @@ func TestJSONTransport(t *testing.T) {
 }
 
 func TestStatelessCapabilities(t *testing.T) {
-	handler, err := New(nil, nil, nil, nil, "")
+	handler, err := New(TypedRead{}, nil, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}

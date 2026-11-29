@@ -5,6 +5,7 @@ package integration
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -104,16 +105,12 @@ func TestContactProductMCPCoverage(t *testing.T) {
 	for _, test := range []struct {
 		kind, resource, tool, field, label string
 	}{
-		{replicasync.JobKind(replica.Contacts), replica.Contacts.Name, "contacts", "nome", "Contact"},
-		{replicasync.JobKind(replica.Products), replica.Products.Name, "products", "nome", "Product"},
+		{replicasync.JobKind(replica.Contacts), replica.Contacts.Name, "contacts", "name", "Contact"},
+		{replicasync.JobKind(replica.Products), replica.Products.Name, "products", "description", "Product"},
 	} {
-		args := `{"accounts":["` + companies[0] + `","` + companies[1] + `"]}`
-		query := func(tool, args string) mcpResponse {
-			t.Helper()
-			return parseMCP(t, sendMCP(t, g, e.serviceToken, "tools/call", tool, args))
-		}
-		before := query("search_"+test.tool, args)
-		if before.IsError || !before.Data.Complete || len(before.Data.Accounts) != 2 || len(before.Data.Accounts[0].Rows) != 2 {
+		args := fmt.Sprintf(`{"entity":%q,"accounts":[%q,%q],"fields":[%q]}`, test.tool, companies[0], companies[1], test.field)
+		before := readMCP(t, g, e.serviceToken, args)
+		if before.Error == nil || before.Error.Code != "data_not_ready" || len(before.Rows) != 0 {
 			t.Fatalf("%s before sync = %+v", test.tool, before)
 		}
 		queue := jobs.NewQueue(e.pool)
@@ -136,30 +133,29 @@ func TestContactProductMCPCoverage(t *testing.T) {
 			time.Sleep(10 * time.Millisecond)
 		}
 		cancel()
-		for _, tool := range []string{"search_" + test.tool, "count_" + test.tool} {
-			got := query(tool, args)
-			if got.IsError || !got.Data.Complete || len(got.Data.Accounts) != 2 {
-				t.Fatalf("%s after sync = %+v", tool, got)
-			}
-			for i, account := range got.Data.Accounts {
-				if account.Account != companies[i] || !account.Complete {
-					t.Fatalf("%s account %d = %+v", tool, i, account)
-				}
-				if strings.HasPrefix(tool, "count_") {
-					if len(account.Rows) != 1 || account.Rows[0]["count"] != float64(2) {
-						t.Fatalf("%s count = %+v", tool, account.Rows)
-					}
-				} else if len(account.Rows) != 2 || account.Rows[0][test.field] != test.label+" 1 of "+companies[i] || account.Rows[0]["id"] != float64(1) {
-					t.Fatalf("%s returned mixed rows: %+v", tool, account.Rows)
-				}
+		list := readMCP(t, g, e.serviceToken, args)
+		count := readMCP(t, g, e.serviceToken, fmt.Sprintf(`{"entity":%q,"accounts":[%q,%q],"count":true}`, test.tool, companies[0], companies[1]))
+		if list.Error != nil || len(list.Rows) != 4 || count.Error != nil || len(count.Rows) != 2 {
+			t.Fatalf("%s after sync: list = %+v, count = %+v", test.tool, list, count)
+		}
+		for _, row := range count.Rows {
+			if !strings.Contains(string(row.Data), `"count":2`) {
+				t.Fatalf("wrong count: %s", row.Data)
 			}
 		}
-		singular := strings.TrimSuffix(test.tool, "s")
-		for i, company := range companies[:2] {
-			got := query("get_"+singular, `{"account":"`+company+`","id":1}`)
-			if got.IsError || !got.Data.Complete || len(got.Data.Accounts) != 1 || len(got.Data.Accounts[0].Rows) != 1 ||
-				got.Data.Accounts[0].Rows[0][test.field] != test.label+" 1 of "+companies[i] {
-				t.Fatalf("get_%s after sync in %s = %+v", singular, company, got)
+		for _, company := range companies[:2] {
+			found := false
+			for _, row := range list.Rows {
+				if row.Account == company && strings.Contains(string(row.Data), test.label+" 1 of "+company) {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("%s missing %s in %+v", test.tool, company, list)
+			}
+			got := readMCP(t, g, e.serviceToken, fmt.Sprintf(`{"entity":%q,"accounts":[%q],"id":1,"fields":[%q]}`, test.tool, company, test.field))
+			if got.Error != nil || len(got.Rows) != 1 || !strings.Contains(string(got.Rows[0].Data), test.label+" 1 of "+company) {
+				t.Fatalf("%s detail in %s = %+v", test.tool, company, got)
 			}
 		}
 		view, err := admin.NewSync(e.store).Status(t.Context(), time.Now())

@@ -128,7 +128,7 @@ func New(c config.Config, d Dependencies) (*Gateway, error) {
 		}
 		return queue.RequestRun(ctx, jobs.Request{Kind: kind, AccountID: account, IdempotencyKey: kind})
 	}
-	agent, err := mcp.New(query.NewAgent(d.Pool), accountLookup{d.Store}, reads, reads, c.MCPOrigin, mcp.TypedRead{Reader: typedReader, Loader: reads, Demand: demand})
+	agent, err := mcp.New(mcp.TypedRead{Reader: typedReader, Loader: reads, Demand: demand}, accountLookup{d.Store}, reads, c.MCPOrigin)
 	if err != nil {
 		return nil, err
 	}
