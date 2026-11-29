@@ -157,6 +157,7 @@ func init() {
 			DecodePage: DecodeContactProductPage, StorePage: Products.StoreReferencePage,
 			Detail: DetailPolicy{Operation: GetProduct, ActivePredicate: "(list_item->>'situacao' = 'A')", PendingPredicate: detailPending,
 				OrderBy: referenceOrder, MissingFields: ",detail_loaded=false", Store: Products.StoreReferenceDetail, Refresh: standardDetailRefresh},
+			Relations: []ResourceRelation{{"brand_id", Brands}, {"product_category_id", ProductCategories}},
 		},
 		{
 			Resource: Payables, typedFields: financialTypedFields, ListOperation: PayableAccount.ListOperation, DecodePage: PayableAccount.DecodePage, StorePage: PayableAccount.StorePage,
@@ -178,6 +179,7 @@ func init() {
 	registry = append(registry, groupCResources()...)
 	registry = append(registry, groupMResources()...)
 	registry = append(registry, catalogueLookups()...)
+	registry = append(registry, parityGroupB()...)
 }
 
 var financialTypedFields = []typedField{

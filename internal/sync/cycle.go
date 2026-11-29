@@ -147,7 +147,7 @@ func (s *cycle) list(ctx context.Context, work *jobs.Work, state Checkpoint, now
 	if page.TotalUnknown {
 		state.Total = -1
 	}
-	done := !page.TotalUnknown && state.Offset >= state.Total
+	done := !page.TotalUnknown && (s.spec.Unpaginated || state.Offset >= state.Total)
 	if done {
 		state.Stage = StageDetail
 	}

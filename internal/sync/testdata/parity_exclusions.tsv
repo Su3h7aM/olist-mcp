@@ -1,6 +1,4 @@
 # operation ID	status	reason
-ListarArvoreCategoriasAction	pending	parity backlog
-ObterCategoriaAction	pending	parity backlog
 ObterRecebimentosContaPagarAction	pending	parity backlog
 ObterRecebimentosContaReceberAction	pending	parity backlog
 ListarContatosContatoAction	pending	parity backlog
@@ -16,9 +14,7 @@ ListarAgrupamentosAction	pending	parity backlog
 ObterAgrupamentoAction	pending	parity backlog
 ObterEtiquetasAgrupamentoAction	excluded	expiring shipping label URLs
 ObterEtiquetasExpedicaoAgrupamentoAction	excluded	expiring shipping label URLs
-ListarGruposTagsAction	pending	parity backlog
 ListarListasDePrecosAction	pending	parity backlog
-ListarMarcasAction	pending	parity backlog
 ListarNotasFiscaisAction	pending	parity backlog
 ObterComprovanteNotaFiscalAction	excluded	invoice proof document fetched on demand under D0068
 ObterItemNotaFiscalAction	pending	parity backlog
@@ -44,4 +40,3 @@ ObterTagsProdutoAction	pending	parity backlog
 ListarProdutoVariacaoCustosAction	pending	parity backlog
 ListarSeparacaoAction	pending	parity backlog
 ObterSeparacaoAction	pending	parity backlog
-ListarTagsAction	pending	parity backlog

@@ -86,6 +86,10 @@ Fields: issue, harness/model/effort, kind, result (gate first pass y/n), coordin
 | 0079 | codex sol medium | replica parity group (9 tables, 13 ops) | y | none | none reported | one run, no question | Generic array-page decoder; one per-resource branch (CRM subject update date) left in StoreReference. Good. |
 | 0080 | codex sol low | catalog data + policy + migration + dashboard | y | none | one finding (5 DELETE routes), reported, not guessed | one run + one steer | Low effort was enough for a well-specified issue. Good. |
 | 0074 | codex sol medium | MCP cutover: typed read tool, executor, cursor, delete legacy | y | none | none reported | one run, 3 clean commits | Large and correct. Gap found at review: list reads refuse with data_not_ready during each sync scan (freshness bound = interval), retry_after = whole interval; fixed in 0085. Good. |
+| 0084 | codex sol low | test: demo seed in integration | y | none | none reported | one run | Shared seed function, regression proven by revert. Good. |
+| 0082 | codex sol medium | replica parity group M (4 tables) | y | none | none reported | one run | Clean. Good. |
+| 0077 | pi deepseek-v4.1-flash high | replica parity group A (9 tables, rename ecommerce) | y | none | 2 coordinator choices logged, not guessed | one run, two self-rebases | Thorough; admitted two shell searches (rule slip). Good. |
+| 0078 | opencode hungerg-free | replica parity group B (4 tables) | y | none | none reported | one run | Took migration 028 already used on dev; one per-resource branch (brands) moved to registry data by coordinator at merge. Acceptable. |
 | 0075 (1st) | codex terra high | naming data | n/a | none | none | short | Stopped on a partial-scope question with a clear answer (2nd terra stop of this kind). Prefer sol or deepseek for scoped work. |
 
 ## Parallelism

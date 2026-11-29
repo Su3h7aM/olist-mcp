@@ -49,8 +49,8 @@ Source column: file under `olist-api-v3/operations/` in the `olist-api` corpus. 
 | `ObterCrmEstagioAction` | `/crm/estagios/{idEstagio}` | detail | `crm_stages` | `crm_stages` | replicated | get_crm-estagios-idEstagio.md:1 |
 | `ListarLancamentosCaixaAction` | `/caixa` | list | `cash_entries` | `cash_entries` | replicated | get_caixa.md:1 |
 | `ObterLancamentoCaixaAction` | `/caixa/{idLancamento}` | detail | `cash_entries` + `cash_entry_attachments` | `cash_entries` + `cash_entry_attachments` | replicated | get_caixa-idLancamento.md:1 |
-| `ListarArvoreCategoriasAction` | `/categorias/todas` | singleton | none | `product_categories` | missing | get_categorias-todas.md:1 |
-| `ObterCategoriaAction` | `/categorias/{idCategoria}` | detail | none | `product_categories` | missing | get_categorias-idCategoria.md:1 |
+| `ListarArvoreCategoriasAction` | `/categorias/todas` | singleton | none | `product_categories` | replicated | get_categorias-todas.md:1 |
+| `ObterCategoriaAction` | `/categorias/{idCategoria}` | detail | none | `product_categories` | replicated | get_categorias-idCategoria.md:1 |
 | `ListarCategoriasReceitaDespesaAction` | `/categorias-receita-despesa` | list | `revenue_expense_categories` | `revenue_expense_categories` | replicated | get_categorias-receita-despesa.md:1 |
 | `ListarContasBancariasAction` | `/contas-bancarias` | list | `bank_accounts` | `bank_accounts` | replicated | get_contas-bancarias.md:1 |
 | `ListarContasFinanceirasAction` | `/contas-financeiras` | list | `financial_accounts` | `financial_accounts` | replicated | get_contas-financeiras.md:1 |
@@ -83,14 +83,14 @@ Source column: file under `olist-api-v3/operations/` in the `olist-api` corpus. 
 | `ObterFormaPagamentoAction` | `/formas-pagamento/{idFormaPagamento}` | detail | `payment_types` | `payment_types` | partial: reference row only; no list sync | get_formas-pagamento-idFormaPagamento.md:1 |
 | `ListarFormasRecebimentoAction` | `/formas-recebimento` | list | `receiving_methods` | `receiving_methods` | partial: reference row only; no list sync | get_formas-recebimento.md:1 |
 | `ObterFormaRecebimentoAction` | `/formas-recebimento/{idFormaRecebimento}` | detail | `receiving_methods` | `receiving_methods` | partial: reference row only; no list sync | get_formas-recebimento-idFormaRecebimento.md:1 |
-| `ListarGruposTagsAction` | `/grupos-tags` | list | none | `tag_groups` | missing | get_grupos-tags.md:1 |
+| `ListarGruposTagsAction` | `/grupos-tags` | list | none | `tag_groups` | replicated | get_grupos-tags.md:1 |
 | `ListarIntermediadoresAction` | `/intermediadores` | list | `intermediaries` | `intermediaries` | replicated | get_intermediadores.md:1 |
 | `ObterIntermediadorAction` | `/intermediadores/{idIntermediador}` | detail | `intermediaries` | `intermediaries` | replicated | get_intermediadores-idIntermediador.md:1 |
 | `ListarListasDePrecosAction` | `/listas-precos` | list | `price_lists` | `price_lists` | partial: reference row only; no list sync | get_listas-precos.md:1 |
 | `ObterListaDePrecosAction` | `/listas-precos/{idListaDePreco}` | detail | `price_lists` | `price_lists` + `price_list_exceptions` | partial: reference row only; no list sync | get_listas-precos-idListaDePreco.md:1 |
 | `ListarFormasEnvioAction` | `/formas-envio` | list | `shipping_methods` | `shipping_methods` | partial: reference row only; no list sync | get_formas-envio.md:1 |
 | `ObterFormaEnvioAction` | `/formas-envio/{idFormaEnvio}` | detail | `shipping_methods` | `shipping_methods` + `freight_methods` | partial: reference row only; no list sync | get_formas-envio-idFormaEnvio.md:1 |
-| `ListarMarcasAction` | `/marcas` | list | none | `brands` | missing | get_marcas.md:1 |
+| `ListarMarcasAction` | `/marcas` | list | none | `brands` | replicated | get_marcas.md:1 |
 | `ListarMeiosRecebimentoAction` | `/meios-recebimento` | list | `payment_methods` | `payment_methods` | partial: reference row only; no list sync | get_meios-recebimento.md:1 |
 | `ListarNotasFiscaisAction` | `/notas` | list | `invoices` | `invoices` | partial: reference row only (id, name, `raw`) | get_notas.md:1 |
 | `ObterNotaFiscalAction` | `/notas/{idNota}` | detail | `invoices` | `invoices` + `invoice_items` | partial: reference row only; no items, no typed columns | get_notas-idNota.md:1 |
@@ -125,7 +125,7 @@ Source column: file under `olist-api-v3/operations/` in the `olist-api` corpus. 
 | `ObterSeparacaoAction` | `/separacao/{idSeparacao}` | detail | none | `picking_orders` + `picking_order_items` | missing | get_separacao-idSeparacao.md:1 |
 | `ListarServicosAction` | `/servicos` | list | `services` | `services` | replicated | get_servicos.md:1 |
 | `ObterServicoAction` | `/servicos/{idServico}` | detail | `services` | `services` | replicated | get_servicos-idServico.md:1 |
-| `ListarTagsAction` | `/tags` | list | none | `tags` | missing | get_tags.md:1 |
+| `ListarTagsAction` | `/tags` | list | none | `tags` | replicated | get_tags.md:1 |
 | `ListarUsuariosAction` | `/usuarios` | list | `users` | `users` | replicated | get_usuarios.md:1 |
 | `ListarVendedoresAction` | `/vendedores` | list | `sellers` | `sellers` | partial: reference row only; no list sync | get_vendedores.md:1 |
 ## 2. Resources to replicate
@@ -154,10 +154,10 @@ Migration 023 landed before this file (`internal/storage/migrations/023_english_
 | contacts | `contacts`, `contacts_scan` | `contacts`, `contact_people`, `contacts_scan` | `ListarContatosAction` | `ObterContatoAction` | partial |
 | products | `products`, `products_scan` | `products`, `product_variants`, `product_variant_costs`, `product_costs`, `product_tags`, `product_kit_items`, `product_attachments`, `product_change_logs`, `product_manufacturing`, `products_scan` | `ListarProdutosAction` | `ObterProdutoAction` | partial |
 | invoices | `invoices` | `invoices`, `invoice_items` | `ListarNotasFiscaisAction` | `ObterNotaFiscalAction` | partial |
-| product_categories | none | `product_categories` | `ListarArvoreCategoriasAction` (tree, no page) | `ObterCategoriaAction` | missing |
-| brands | none | `brands` | `ListarMarcasAction` | — (the only other route is `PUT`) | missing |
-| tags | none | `tags` | `ListarTagsAction` | — | missing |
-| tag_groups | none | `tag_groups` | `ListarGruposTagsAction` | — | missing |
+| product_categories | none | `product_categories` | `ListarArvoreCategoriasAction` (tree, no page) | `ObterCategoriaAction` | replicated |
+| brands | none | `brands` | `ListarMarcasAction` | — (the only other route is `PUT`) | replicated |
+| tags | none | `tags` | `ListarTagsAction` | — | replicated |
+| tag_groups | none | `tag_groups` | `ListarGruposTagsAction` | — | replicated |
 | price_lists | `price_lists` | `price_lists`, `price_list_exceptions` | `ListarListasDePrecosAction` | `ObterListaDePrecosAction` | partial |
 | sellers | `sellers` | `sellers` | `ListarVendedoresAction` | — | partial |
 | carriers | `carriers` | `carriers` | — | — | replicated |

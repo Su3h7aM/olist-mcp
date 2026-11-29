@@ -169,6 +169,7 @@ func StoreReference(ctx context.Context, tx OrderTx, account, resource string, r
 	}
 	table := spec.Table()
 	var id int64
+	var applied bool
 	err := tx.QueryRow(ctx, fmt.Sprintf(`INSERT INTO %s AS r0 (account_id,olist_id,raw,revision,detail_loaded,olist_updated_at%s)
  SELECT $1,$2,$3,$4,$5,$6%s FROM (SELECT $3::jsonb r) s
  ON CONFLICT (account_id,olist_id) DO UPDATE SET raw=excluded.raw,revision=excluded.revision,
@@ -176,9 +177,32 @@ func StoreReference(ctx context.Context, tx OrderTx, account, resource string, r
  olist_updated_at=COALESCE(excluded.olist_updated_at,r0.olist_updated_at)%s
  WHERE (NOT r0.detail_loaded OR excluded.detail_loaded)
  AND replica.observation_is_current(r0.revision, excluded.revision, r0.olist_updated_at, excluded.olist_updated_at)%s
- RETURNING id`, table, columns, values, assignments, guard), account, f.id("id"), body, revision, detail, updated).Scan(&id)
+ RETURNING id,revision=$4`, table, columns, values, assignments, guard), account, f.id("id"), body, revision, detail, updated).Scan(&id, &applied)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = tx.QueryRow(ctx, "SELECT id FROM "+table+" WHERE account_id=$1 AND olist_id=$2", account, f.id("id")).Scan(&id)
 	}
-	return &id, err
+	if err != nil {
+		return &id, err
+	}
+	if applied {
+		switch resource {
+		case Tags.Name:
+			if err := storeTagFields(ctx, tx, account, f.id("id"), revision, body, "revision"); err != nil {
+				return &id, err
+			}
+		case Products.Name:
+			if detail {
+				if err := storeProductCatalogueReferences(ctx, tx, account, revision, body); err != nil {
+					return &id, err
+				}
+			}
+		case ProductCategories.Name:
+			if detail {
+				if err := storeCategoryDetailReferences(ctx, tx, account, f.id("id"), revision, body); err != nil {
+					return &id, err
+				}
+			}
+		}
+	}
+	return &id, nil
 }
