@@ -1,0 +1,90 @@
+operation	path	kind	tag	item_model	query_parameters
+ListarCrmAssuntosAction	/crm/assuntos	list	CRM	CrmAssuntoResponseModel	situacao,estrela,arquivado,idContato,idPessoaContato,nomeCliente,statusCrm,idEstagio,assunto,filtrarPor,dataInicial,dataFinal,marcadores,descricaoAcao,idUsuario,idUsuarioResponsavel,limit,offset
+ObterCrmAssuntoAction	/crm/assuntos/{idAssunto}	detail	CRM	CrmAssuntoDetalheResponseModel	-
+ListarCrmAssuntoAcoesAction	/crm/assuntos/{idAssunto}/acoes	child list	CRM	ListagemCrmAssuntoAcoesResponseModel	idUsuario,idUsuarioResponsavel,dataInicial,dataFinal,acaoConcluida,dataConcluidaInicial,dataConcluidaFinal,tipoData,limit,offset
+ObterCrmAssuntoAcaoAction	/crm/assuntos/{idAssunto}/acoes/{idAcao}	child detail	CRM	ObterActionModelResponse	-
+ListarCrmAssuntoAnotacoesAction	/crm/assuntos/{idAssunto}/anotacoes	child list	CRM	CrmAnotacaoResponseModel	dataInicial,dataFinal,idUsuario,orderBy,limit,offset
+ListarCrmAssuntoMarcadoresAction	/crm/assuntos/{idAssunto}/marcadores	child list	CRM	-	-
+ListarCrmEstagiosAction	/crm/estagios	list	CRM	-	descricao,limit,offset
+ObterCrmEstagioAction	/crm/estagios/{idEstagio}	detail	CRM	CrmEstagioResponseModel	-
+ListarLancamentosCaixaAction	/caixa	list	Caixa	ListagemLancamentosCaixaResponseModel	nomeCliente,historico,dataInicial,dataFinal,idContaFinanceira,idCategoria,tipo,orderBy,limit,offset
+ObterLancamentoCaixaAction	/caixa/{idLancamento}	detail	Caixa	ObterLancamentoCaixaResponseModel	-
+ListarArvoreCategoriasAction	/categorias/todas	singleton	Categorias	ListarArvoreCategoriasModelResponse	-
+ObterCategoriaAction	/categorias/{idCategoria}	detail	Categorias	ObterCategoriaResponseModel	-
+ListarCategoriasReceitaDespesaAction	/categorias-receita-despesa	list	Categorias de receita e despesa	ListagemCategoriasReceitaDespesaResponseModel	descricao,grupo,orderBy,limit,offset
+ListarContasBancariasAction	/contas-bancarias	list	Contas Bancárias	ListagemContasBancariasResponseModel	descricao,banco,orderBy,limit,offset
+ListarContasFinanceirasAction	/contas-financeiras	list	Contas Financeiras	ListagemContasFinanceirasResponseModel	descricao,situacao,orderBy,limit,offset
+ListarContasPagarAction	/contas-pagar	list	Contas a pagar	ListagemContasPagarResponseModel	nomeCliente,cpfCnpj,situacao,dataInicialEmissao,dataFinalEmissao,dataInicialVencimento,dataFinalVencimento,numeroDocumento,marcadores,idContato,orderBy,limit,offset
+ObterContaPagarAction	/contas-pagar/{idContaPagar}	detail	Contas a pagar	ObterContaPagarModelResponse	-
+ObterMarcadoresContaPagarAction	/contas-pagar/{idContaPagar}/marcadores	child list	Contas a pagar	-	-
+ObterRecebimentosContaPagarAction	/contas-pagar/{idContaPagar}/recebimentos	child list	Contas a pagar	-	-
+ListarContasReceberAction	/contas-receber	list	Contas a receber	ListagemContasReceberResponseModel	nomeCliente,cpfCnpj,situacao,dataInicialEmissao,dataFinalEmissao,dataInicialVencimento,dataFinalVencimento,numeroDocumento,numeroBanco,idNota,idVenda,marcadores,dataAtualizacao,orderBy,limit,offset
+ObterContaReceberAction	/contas-receber/{idContaReceber}	detail	Contas a receber	ObterContaReceberResponseModel	-
+ObterMarcadoresContaReceberAction	/contas-receber/{idContaReceber}/marcadores	child list	Contas a receber	-	-
+ObterRecebimentosContaReceberAction	/contas-receber/{idContaReceber}/recebimentos	child list	Contas a receber	-	-
+ListarContatosAction	/contatos	list	Contatos	ListagemContatoModelResponse	nome,codigo,situacao,idVendedor,cpfCnpj,celular,email,dataCriacao,dataAtualizacao,orderBy,limit,offset
+ListarTiposDeContatosAction	/contatos/tipos	list	Contatos	ListarTiposDeContatosModelResponse	nome,limit,offset
+ObterContatoAction	/contatos/{idContato}	detail	Contatos	ObterContatoModelResponse	-
+ListarContatosContatoAction	/contatos/{idContato}/pessoas	child list	Contatos	ListagemContatosContatoModelResponse	limit,offset
+ObterContatoContatoAction	/contatos/{idContato}/pessoas/{idPessoa}	child detail	Contatos	ObterContatoContatoModelResponse	-
+ObterInfoContaAction	/info	singleton	Dados da empresa	ObterInfoContaModelResponse	-
+ListarDepositosAction	/depositos	list	Depósitos	-	-
+ObterDepositoAction	/depositos/{idDeposito}	detail	Depósitos	DetalheDepositoResponseModel	-
+ListarEstoqueAction	/estoque	list	Estoque	ListagemEstoqueItemResponseModel	dataAlteracao,limit,offset
+ObterProdutoEstoqueAction	/estoque/{idProduto}	detail	Estoque	ObterEstoqueProdutoModelResponse	-
+ListarLogsMovimentacaoEstoqueAction	/estoque/{idProduto}/logs-movimentacao	child list	Estoque	PaginatedResultModel	dataInicio,dataFim,tipo,idDeposito,limit,offset
+ListarAgrupamentosAction	/expedicao	list	Expedição	ListagemAgrupamentosModel	idFormaEnvio,dataInicial,dataFinal,idPedido,idNota,orderBy,limit,offset
+ObterAgrupamentoAction	/expedicao/{idAgrupamento}	detail	Expedição	ObterAgrupamentoResponseModel	-
+ObterEtiquetasAgrupamentoAction	/expedicao/{idAgrupamento}/etiquetas	other	Expedição	ObterEtiquetasResponseModel	-
+ObterEtiquetasExpedicaoAgrupamentoAction	/expedicao/{idAgrupamento}/expedicao/{idExpedicao}/etiquetas	other	Expedição	ObterEtiquetasResponseModel	-
+ListarExtratosBancariosAction	/extratos-bancarios	list	Extrato Bancário	ListagemExtratosBancariosResponseModel	arquivo,dataInicial,dataFinal,idContaFinanceira,orderBy,limit,offset
+ObterExtratoBancarioAction	/extratos-bancarios/{idExtratoBancario}	detail	Extrato Bancário	ObterExtratoBancarioResponseModel	-
+ListarFormasPagamentoAction	/formas-pagamento	list	Formas de pagamento	ListagemFormasPagamentoResponseModel	nome,situacao,limit,offset
+ObterFormaPagamentoAction	/formas-pagamento/{idFormaPagamento}	detail	Formas de pagamento	ObterFormaPagamentoResponseModel	-
+ListarFormasRecebimentoAction	/formas-recebimento	list	Formas de recebimento	ListagemFormasRecebimentoResponseModel	nome,situacao,limit,offset
+ObterFormaRecebimentoAction	/formas-recebimento/{idFormaRecebimento}	detail	Formas de recebimento	ObterFormaRecebimentoResponseModel	-
+ListarGruposTagsAction	/grupos-tags	list	Grupos de Tags	ListagemGruposTagsResponseModel	pesquisa,limit,offset
+ListarIntermediadoresAction	/intermediadores	list	Intermediadores	ListagemIntermediadoresResponseModel	nome,cnpj,limit,offset
+ObterIntermediadorAction	/intermediadores/{idIntermediador}	detail	Intermediadores	ObterIntermediadorResponseModel	-
+ListarListasDePrecosAction	/listas-precos	list	Lista de Preços	ListagemListaDePrecosModelResponse	nome,limit,offset
+ObterListaDePrecosAction	/listas-precos/{idListaDePreco}	detail	Lista de Preços	ObterListaDePrecosModelResponse	idProduto,incluirExcecoes
+ListarFormasEnvioAction	/formas-envio	list	Logistica	ListagemFormasEnvioResponseModel	nome,tipo,situacao,limit,offset
+ObterFormaEnvioAction	/formas-envio/{idFormaEnvio}	detail	Logistica	ObterFormaEnvioResponseModel	-
+ListarMarcasAction	/marcas	list	Marcas	ListagemMarcasResponseModel	descricao,limit,offset
+ListarMeiosRecebimentoAction	/meios-recebimento	list	Meios de recebimento	-	tipo,banco,gateway,situacao
+ListarNotasFiscaisAction	/notas	list	Notas	ListagemNotaFiscalModelResponse	tipo,numero,cpfCnpj,dataInicial,dataFinal,situacao,numeroPedidoEcommerce,idVendedor,idFormaEnvio,idVenda,marcadores,orderBy,limit,offset
+ObterNotaFiscalAction	/notas/{idNota}	detail	Notas	ObterNotaFiscalModelResponse	-
+ObterComprovanteNotaFiscalAction	/notas/{idNota}/comprovante	binary	Notas	-	format,layout
+ObterItemNotaFiscalAction	/notas/{idNota}/itens/{idItem}	child detail	Notas	ObterItemNotaFiscalModelResponse	-
+ObterLinkNotaFiscalAction	/notas/{idNota}/link	other	Notas	ObterLinkNotaFiscalModelResponse	-
+ObterMarcadoresNotaFiscalAction	/notas/{idNota}/marcadores	child list	Notas	-	-
+ObterXmlNotaFiscalAction	/notas/{idNota}/xml	other	Notas	ObterXmlNotaFiscalModelResponse	-
+ListarOrcamentosAction	/orcamentos	list	Orcamentos	ListarOrcamentoItemModelResponse	situacao,dataInicio,dataFim,consulta,idVendedor,limit,offset
+ListarModelosOrcamentoAction	/orcamentos/modelos	list	Orcamentos	-	-
+ObterOrcamentoAction	/orcamentos/{idOrcamento}	detail	Orcamentos	ObterOrcamentoModelResponse	-
+ListarMarcadoresOrcamentoAction	/orcamentos/{idOrcamento}/marcadores	child list	Orcamentos	-	-
+ListarOrdensCompraAction	/ordem-compra	list	Ordem de Compra	ListarOrdemCompraModelResponse	numero,dataInicial,dataFinal,marcadores,nomeFornecedor,codigoFornecedor,situacao,orderBy,limit,offset
+ObterOrdemCompraAction	/ordem-compra/{idOrdemCompra}	detail	Ordem de Compra	ObterOrdemCompraModelResponse	-
+ObterMarcadoresOrdemCompraAction	/ordem-compra/{idOrdemCompra}/marcadores	child list	Ordem de Compra	-	-
+ListarOrdemServicoAction	/ordem-servico	list	Ordem de Serviço	ListagemOrdemServicoResponseModel	nomeCliente,situacao,dataInicialEmissao,dataFinalEmissao,numeroOrdemServico,marcadores,idContato,orderBy,limit,offset
+ObterOrdemServicoAction	/ordem-servico/{idOrdemServico}	detail	Ordem de Serviço	ObterOrdemServicoModelResponse	-
+ObterMarcadoresOrdemServicoAction	/ordem-servico/{idOrdemServico}/marcadores	child list	Ordem de Serviço	-	-
+ListarPedidosAction	/pedidos	list	Pedidos	ListagemPedidoModelResponse	numero,nomeCliente,codigoCliente,cpfCnpj,dataInicial,dataFinal,dataAtualizacao,situacao,numeroPedidoEcommerce,idVendedor,marcadores,origemPedido,orderBy,limit,offset
+ObterPedidoAction	/pedidos/{idPedido}	detail	Pedidos	ObterPedidoModelResponse	-
+ObterMarcadoresPedidoAction	/pedidos/{idPedido}/marcadores	child list	Pedidos	-	-
+ListarProdutosAction	/produtos	list	Produtos	ListagemProdutosResponseModel	nome,codigo,gtin,situacao,dataCriacao,dataAlteracao,idListaPreco,limit,offset
+ObterProdutoAction	/produtos/{idProduto}	detail	Produtos	ObterProdutoModelResponse	-
+ObterAnexosProdutoAction	/produtos/{idProduto}/anexos	child list	Produtos	-	-
+ListaCustosProdutoAction	/produtos/{idProduto}/custos	child list	Produtos	ListagemProdutoCustosResponseModel	dataInicial,dataFinal,limit,offset
+ObterProdutoFabricadoAction	/produtos/{idProduto}/fabricado	child list	Produtos	ProducaoProdutoResponseModel	-
+ObterProdutoKitAction	/produtos/{idProduto}/kit	child list	Produtos	-	-
+ListarLogsAlteracaoProdutoAction	/produtos/{idProduto}/logs-alteracao	child list	Produtos	PaginatedResultModel	limit,offset
+ObterTagsProdutoAction	/produtos/{idProduto}/tags	child list	Produtos	ObterTagsProdutoModelResponse	-
+ListarProdutoVariacaoCustosAction	/produtos/{idProduto}/variacoes/{idVariacao}/custos	child list	Produtos	ListagemProdutoCustosResponseModel	dataInicial,dataFinal,limit,offset
+ListarSeparacaoAction	/separacao	list	Separação	ListagemSeparacaoResponseModel	situacao,idFormaEnvio,dataInicial,dataFinal,orderBy,limit,offset
+ObterSeparacaoAction	/separacao/{idSeparacao}	detail	Separação	ObterSeparacaoResponseModel	-
+ListarServicosAction	/servicos	list	Serviços	ServicosModelResponse	nome,codigo,situacao,orderBy,limit,offset
+ObterServicoAction	/servicos/{idServico}	detail	Serviços	ServicosModelResponse	-
+ListarTagsAction	/tags	list	Tags de Produtos	ListagemTagsResponseModel	pesquisa,idGrupo,limit,offset
+ListarUsuariosAction	/usuarios	list	Usuarios	UsuarioModelResponse	id,nome,tipo,limit,offset
+ListarVendedoresAction	/vendedores	list	Vendedores	ListagemVendedoresModelResponse	nome,codigo,limit,offset

@@ -13,6 +13,7 @@ Rules:
 
 ## Architecture
 
+- [D0069](DECISIONS.md#d0069-replica-parity-is-parity-of-the-data-built-by-tier-on-one-sync-registry) Replica parity is parity of the data, built by tier on one sync registry (answers P0070-1). accepted.
 - [D0051](DECISIONS.md#d0051-api-mirror-agent-mcp-read-through-replica-policy-layer-and-durable-writes) API mirror of Olist with `contas`, agent MCP, read-through replica, one policy layer, durable writes, RLS and surrogate keys. accepted. (partly superseded by D0062)
 - [D0058](DECISIONS.md#d0058-every-api-and-mcp-read-answers-clients-never-see-the-replica-or-the-gateway-internals) Every API and MCP read answers; clients never see the replica or the Gateway internals. accepted. (partly superseded by D0064)
 - [D0050](DECISIONS.md#d0050-the-gateway-is-the-core-replica-own-api-and-mcp) The Gateway is the core: replica in PostgreSQL, own API and MCP with own SQL, one copy per account (no multiempresa merge). accepted.

@@ -1,0 +1,440 @@
+# Replica parity: inventory and dependency tiers
+
+Developer priority on 2026-11-29: replica parity. This file is the map the coordinator needs to split the work: which upstream data we must replicate, what each record depends on, and in which order the tables can be built.
+
+It is documentation only. It changes no code, no schema and no behaviour.
+
+## Sources and method
+
+- Contract: the pinned OpenAPI document, `.refs/olist-api-v3/swagger.json` (148 paths, 232 operations, 89 `GET`; SHA-256 `5a2bc545…efc66`). The counts and the hash are recorded in `docs/olist-api.md:9`; the operation files cited below come from the `olist-api` corpus, split one file per operation under `olist-api-v3/operations/`.
+- Current replica: `internal/storage/migrations/` and `internal/replica/` in this repository.
+- Names: `internal/vocabulary` (D0063; `.agents/DECISIONS-INDEX.md:20`). A proposed table name is the vocabulary resource name for the upstream path; where the vocabulary has no row for the upstream name, this file says so.
+- Every row cites its source. A citation is `corpus path:line` (the `olist-api` corpus) or a repository path with a line. Nothing here is inferred from a live call: no live call was made.
+- The extraction behind section 1 and section 2.2 is in `.agents/work/research/0070/` (`operations.tsv`, one row per `GET` operation, and its `README.md`).
+
+### Kind of a `GET` operation
+
+The kind comes from the route shape, not from the response model, because several documented models disagree with their operation:
+
+- `list`: no path parameter (`/pedidos`).
+- `detail`: the path parameter is the last segment (`/pedidos/{idPedido}`).
+- `child list`: a literal collection after a path parameter (`/pedidos/{idPedido}/marcadores`, `/produtos/{idProduto}/custos`).
+- `child detail`: a path parameter after a literal collection (`/notas/{idNota}/itens/{idItem}`).
+- `singleton`: one object for the account, with no identifier (`/info`, `/categorias/todas`).
+- `binary`: a document body (`/notas/{idNota}/comprovante`, PDF, PNG or HTML).
+- `other`: a document, a link, or a response whose shape the contract does not describe.
+
+Markers: `†` the contract documents no response schema for the operation; `‡` the contract documents a single-record model for a list operation (see Open questions).
+
+### Status
+
+- `replicated`: the response is stored with typed columns for the fields that filters, joins and aggregates need, and the sync keeps it current.
+- `partial`: a replica row exists, but part of the response is not stored as typed data. Section 2.4 says what is missing.
+- `missing`: no replica row.
+- `exclude`: never stored, by decision. Documents are fetched from Olist on each request (D0068, `.agents/DECISIONS-INDEX.md:42`); label URLs expire.
+
+## 1. Every documented `GET` operation
+
+Source column: file under `olist-api-v3/operations/` in the `olist-api` corpus. The file line 1 is the operation heading; the parameter and response details start a few lines below.
+
+| operation ID | path | kind | table today | proposed table | status | source |
+| --- | --- | --- | --- | --- | --- | --- |
+| `ListarCrmAssuntosAction` | `/crm/assuntos` | list | none | `crm_subjects` | missing | get_crm-assuntos.md:1 |
+| `ObterCrmAssuntoAction` | `/crm/assuntos/{idAssunto}` | detail | none | `crm_subjects` | missing | get_crm-assuntos-idAssunto.md:1 |
+| `ListarCrmAssuntoAcoesAction` | `/crm/assuntos/{idAssunto}/acoes` | child list | none | `crm_actions` | missing | get_crm-assuntos-idAssunto-acoes.md:1 |
+| `ObterCrmAssuntoAcaoAction` | `/crm/assuntos/{idAssunto}/acoes/{idAcao}` | child detail | none | `crm_actions` | missing | get_crm-assuntos-idAssunto-acoes-idAcao.md:1 |
+| `ListarCrmAssuntoAnotacoesAction` | `/crm/assuntos/{idAssunto}/anotacoes` | child list | none | `crm_annotations` | missing | get_crm-assuntos-idAssunto-anotacoes.md:1 |
+| `ListarCrmAssuntoMarcadoresAction` | `/crm/assuntos/{idAssunto}/marcadores` | child list † | none | `crm_subjects.markers` | missing | get_crm-assuntos-idAssunto-marcadores.md:1 |
+| `ListarCrmEstagiosAction` | `/crm/estagios` | list † | none | `crm_stages` | missing | get_crm-estagios.md:1 |
+| `ObterCrmEstagioAction` | `/crm/estagios/{idEstagio}` | detail | none | `crm_stages` | missing | get_crm-estagios-idEstagio.md:1 |
+| `ListarLancamentosCaixaAction` | `/caixa` | list | none | `cash_entries` | missing | get_caixa.md:1 |
+| `ObterLancamentoCaixaAction` | `/caixa/{idLancamento}` | detail | none | `cash_entries` | missing | get_caixa-idLancamento.md:1 |
+| `ListarArvoreCategoriasAction` | `/categorias/todas` | singleton | none | `product_categories` | missing | get_categorias-todas.md:1 |
+| `ObterCategoriaAction` | `/categorias/{idCategoria}` | detail | none | `product_categories` | missing | get_categorias-idCategoria.md:1 |
+| `ListarCategoriasReceitaDespesaAction` | `/categorias-receita-despesa` | list | `revenue_expense_categories` | `revenue_expense_categories` | partial: reference row only; no list sync | get_categorias-receita-despesa.md:1 |
+| `ListarContasBancariasAction` | `/contas-bancarias` | list | none | `bank_accounts` | missing | get_contas-bancarias.md:1 |
+| `ListarContasFinanceirasAction` | `/contas-financeiras` | list | none | `financial_accounts` | missing | get_contas-financeiras.md:1 |
+| `ListarContasPagarAction` | `/contas-pagar` | list ‡ | `payables` | `payables` | replicated | get_contas-pagar.md:1 |
+| `ObterContaPagarAction` | `/contas-pagar/{idContaPagar}` | detail | `payables` | `payables` | replicated | get_contas-pagar-idContaPagar.md:1 |
+| `ObterMarcadoresContaPagarAction` | `/contas-pagar/{idContaPagar}/marcadores` | child list † | `payables.markers` | `payables.markers` | replicated | get_contas-pagar-idContaPagar-marcadores.md:1 |
+| `ObterRecebimentosContaPagarAction` | `/contas-pagar/{idContaPagar}/recebimentos` | child list † | none | `payable_receipts` | missing | get_contas-pagar-idContaPagar-recebimentos.md:1 |
+| `ListarContasReceberAction` | `/contas-receber` | list | `receivables` | `receivables` | replicated | get_contas-receber.md:1 |
+| `ObterContaReceberAction` | `/contas-receber/{idContaReceber}` | detail | `receivables` | `receivables` | replicated | get_contas-receber-idContaReceber.md:1 |
+| `ObterMarcadoresContaReceberAction` | `/contas-receber/{idContaReceber}/marcadores` | child list † | `receivables.markers` | `receivables.markers` | replicated | get_contas-receber-idContaReceber-marcadores.md:1 |
+| `ObterRecebimentosContaReceberAction` | `/contas-receber/{idContaReceber}/recebimentos` | child list † | none | `receivable_receipts` | missing | get_contas-receber-idContaReceber-recebimentos.md:1 |
+| `ListarContatosAction` | `/contatos` | list | `contacts` | `contacts` | replicated | get_contatos.md:1 |
+| `ListarTiposDeContatosAction` | `/contatos/tipos` | list | none | `contact_types` | missing | get_contatos-tipos.md:1 |
+| `ObterContatoAction` | `/contatos/{idContato}` | detail | `contacts` | `contacts` | partial: people and types only in `raw` | get_contatos-idContato.md:1 |
+| `ListarContatosContatoAction` | `/contatos/{idContato}/pessoas` | child list | none | `contact_people` | missing | get_contatos-idContato-pessoas.md:1 |
+| `ObterContatoContatoAction` | `/contatos/{idContato}/pessoas/{idPessoa}` | child detail | none | `contact_people` | missing | get_contatos-idContato-pessoas-idPessoa.md:1 |
+| `ObterInfoContaAction` | `/info` | singleton | none | `company_details` | missing | get_info.md:1 |
+| `ListarDepositosAction` | `/depositos` | list † | `deposits` | `deposits` | partial: reference row only; no list sync | get_depositos.md:1 |
+| `ObterDepositoAction` | `/depositos/{idDeposito}` | detail | `deposits` | `deposits` | partial: reference row only; no list sync | get_depositos-idDeposito.md:1 |
+| `ListarEstoqueAction` | `/estoque` | list | none | `stock_items` | missing | get_estoque.md:1 |
+| `ObterProdutoEstoqueAction` | `/estoque/{idProduto}` | detail | none | `stock_items` + `stock_item_deposits` | missing | get_estoque-idProduto.md:1 |
+| `ListarLogsMovimentacaoEstoqueAction` | `/estoque/{idProduto}/logs-movimentacao` | child list | none | `stock_movement_logs` | missing | get_estoque-idProduto-logs-movimentacao.md:1 |
+| `ListarAgrupamentosAction` | `/expedicao` | list | none | `shipments` | missing | get_expedicao.md:1 |
+| `ObterAgrupamentoAction` | `/expedicao/{idAgrupamento}` | detail | none | `shipments` + `shipment_packages` | missing | get_expedicao-idAgrupamento.md:1 |
+| `ObterEtiquetasAgrupamentoAction` | `/expedicao/{idAgrupamento}/etiquetas` | other | none | none | exclude: label URLs, expire | get_expedicao-idAgrupamento-etiquetas.md:1 |
+| `ObterEtiquetasExpedicaoAgrupamentoAction` | `/expedicao/{idAgrupamento}/expedicao/{idExpedicao}/etiquetas` | other | none | none | exclude: label URLs, expire | get_expedicao-idAgrupamento-expedicao-idExpedicao-etiquetas.md:1 |
+| `ListarExtratosBancariosAction` | `/extratos-bancarios` | list | none | `bank_statements` | missing | get_extratos-bancarios.md:1 |
+| `ObterExtratoBancarioAction` | `/extratos-bancarios/{idExtratoBancario}` | detail | none | `bank_statements` + `bank_statement_movements` | missing | get_extratos-bancarios-idExtratoBancario.md:1 |
+| `ListarFormasPagamentoAction` | `/formas-pagamento` | list | `payment_types` | `payment_types` | partial: reference row only; no list sync | get_formas-pagamento.md:1 |
+| `ObterFormaPagamentoAction` | `/formas-pagamento/{idFormaPagamento}` | detail | `payment_types` | `payment_types` | partial: reference row only; no list sync | get_formas-pagamento-idFormaPagamento.md:1 |
+| `ListarFormasRecebimentoAction` | `/formas-recebimento` | list | `receiving_methods` | `receiving_methods` | partial: reference row only; no list sync | get_formas-recebimento.md:1 |
+| `ObterFormaRecebimentoAction` | `/formas-recebimento/{idFormaRecebimento}` | detail | `receiving_methods` | `receiving_methods` | partial: reference row only; no list sync | get_formas-recebimento-idFormaRecebimento.md:1 |
+| `ListarGruposTagsAction` | `/grupos-tags` | list | none | `tag_groups` | missing | get_grupos-tags.md:1 |
+| `ListarIntermediadoresAction` | `/intermediadores` | list | `intermediaries` | `intermediaries` | partial: reference row only; no list sync | get_intermediadores.md:1 |
+| `ObterIntermediadorAction` | `/intermediadores/{idIntermediador}` | detail | `intermediaries` | `intermediaries` | partial: reference row only; no list sync | get_intermediadores-idIntermediador.md:1 |
+| `ListarListasDePrecosAction` | `/listas-precos` | list | `price_lists` | `price_lists` | partial: reference row only; no list sync | get_listas-precos.md:1 |
+| `ObterListaDePrecosAction` | `/listas-precos/{idListaDePreco}` | detail | `price_lists` | `price_lists` + `price_list_exceptions` | partial: reference row only; no list sync | get_listas-precos-idListaDePreco.md:1 |
+| `ListarFormasEnvioAction` | `/formas-envio` | list | `shipping_methods` | `shipping_methods` | partial: reference row only; no list sync | get_formas-envio.md:1 |
+| `ObterFormaEnvioAction` | `/formas-envio/{idFormaEnvio}` | detail | `shipping_methods` | `shipping_methods` + `freight_methods` | partial: reference row only; no list sync | get_formas-envio-idFormaEnvio.md:1 |
+| `ListarMarcasAction` | `/marcas` | list | none | `brands` | missing | get_marcas.md:1 |
+| `ListarMeiosRecebimentoAction` | `/meios-recebimento` | list | `payment_methods` | `payment_methods` | partial: reference row only; no list sync | get_meios-recebimento.md:1 |
+| `ListarNotasFiscaisAction` | `/notas` | list | `invoices` | `invoices` | partial: reference row only (id, name, `raw`) | get_notas.md:1 |
+| `ObterNotaFiscalAction` | `/notas/{idNota}` | detail | `invoices` | `invoices` + `invoice_items` | partial: reference row only; no items, no typed columns | get_notas-idNota.md:1 |
+| `ObterComprovanteNotaFiscalAction` | `/notas/{idNota}/comprovante` | binary | none | none | exclude: document, fetched live (D0068) | get_notas-idNota-comprovante.md:1 |
+| `ObterItemNotaFiscalAction` | `/notas/{idNota}/itens/{idItem}` | child detail | none | `invoice_items` | missing | get_notas-idNota-itens-idItem.md:1 |
+| `ObterLinkNotaFiscalAction` | `/notas/{idNota}/link` | other | none | none | exclude: link, fetched live (D0068) | get_notas-idNota-link.md:1 |
+| `ObterMarcadoresNotaFiscalAction` | `/notas/{idNota}/marcadores` | child list † | none | `invoices.markers` | missing | get_notas-idNota-marcadores.md:1 |
+| `ObterXmlNotaFiscalAction` | `/notas/{idNota}/xml` | other | none | none | exclude: document body, fetched live (D0068) | get_notas-idNota-xml.md:1 |
+| `ListarOrcamentosAction` | `/orcamentos` | list | none | `quotes` | missing | get_orcamentos.md:1 |
+| `ListarModelosOrcamentoAction` | `/orcamentos/modelos` | list † | none | `quote_templates` | missing | get_orcamentos-modelos.md:1 |
+| `ObterOrcamentoAction` | `/orcamentos/{idOrcamento}` | detail | none | `quotes` + `quote_items` | missing | get_orcamentos-idOrcamento.md:1 |
+| `ListarMarcadoresOrcamentoAction` | `/orcamentos/{idOrcamento}/marcadores` | child list † | none | `quotes.markers` | missing | get_orcamentos-idOrcamento-marcadores.md:1 |
+| `ListarOrdensCompraAction` | `/ordem-compra` | list | none | `purchase_orders` | missing | get_ordem-compra.md:1 |
+| `ObterOrdemCompraAction` | `/ordem-compra/{idOrdemCompra}` | detail | none | `purchase_orders` + `purchase_order_items` | missing | get_ordem-compra-idOrdemCompra.md:1 |
+| `ObterMarcadoresOrdemCompraAction` | `/ordem-compra/{idOrdemCompra}/marcadores` | child list † | none | `purchase_orders.markers` | missing | get_ordem-compra-idOrdemCompra-marcadores.md:1 |
+| `ListarOrdemServicoAction` | `/ordem-servico` | list ‡ | none | `service_orders` | missing | get_ordem-servico.md:1 |
+| `ObterOrdemServicoAction` | `/ordem-servico/{idOrdemServico}` | detail | none | `service_orders` | missing | get_ordem-servico-idOrdemServico.md:1 |
+| `ObterMarcadoresOrdemServicoAction` | `/ordem-servico/{idOrdemServico}/marcadores` | child list † | none | `service_orders.markers` | missing | get_ordem-servico-idOrdemServico-marcadores.md:1 |
+| `ListarPedidosAction` | `/pedidos` | list | `orders` | `orders` | replicated | get_pedidos.md:1 |
+| `ObterPedidoAction` | `/pedidos/{idPedido}` | detail | `orders` | `orders` + `order_items` + `order_installments` | partial: installments only in `detail` | get_pedidos-idPedido.md:1 |
+| `ObterMarcadoresPedidoAction` | `/pedidos/{idPedido}/marcadores` | child list † | `orders.markers` | `orders.markers` | replicated | get_pedidos-idPedido-marcadores.md:1 |
+| `ListarProdutosAction` | `/produtos` | list | `products` | `products` | replicated | get_produtos.md:1 |
+| `ObterProdutoAction` | `/produtos/{idProduto}` | detail | `products` | `products` + `product_variants` + `product_costs` + `product_tags` + `product_kit_items` | partial: children only in `detail` | get_produtos-idProduto.md:1 |
+| `ObterAnexosProdutoAction` | `/produtos/{idProduto}/anexos` | child list † | none | `product_attachments` | missing | get_produtos-idProduto-anexos.md:1 |
+| `ListaCustosProdutoAction` | `/produtos/{idProduto}/custos` | child list | none | `product_costs` | missing | get_produtos-idProduto-custos.md:1 |
+| `ObterProdutoFabricadoAction` | `/produtos/{idProduto}/fabricado` | child detail | none | `product_manufacturing` | missing | get_produtos-idProduto-fabricado.md:1 |
+| `ObterProdutoKitAction` | `/produtos/{idProduto}/kit` | child list † | none | `product_kit_items` | missing | get_produtos-idProduto-kit.md:1 |
+| `ListarLogsAlteracaoProdutoAction` | `/produtos/{idProduto}/logs-alteracao` | child list | none | `product_change_logs` | missing | get_produtos-idProduto-logs-alteracao.md:1 |
+| `ObterTagsProdutoAction` | `/produtos/{idProduto}/tags` | child list | none | `product_tags` | missing | get_produtos-idProduto-tags.md:1 |
+| `ListarProdutoVariacaoCustosAction` | `/produtos/{idProduto}/variacoes/{idVariacao}/custos` | child list | none | `product_variant_costs` | missing | get_produtos-idProduto-variacoes-idVariacao-custos.md:1 |
+| `ListarSeparacaoAction` | `/separacao` | list | none | `picking_orders` | missing | get_separacao.md:1 |
+| `ObterSeparacaoAction` | `/separacao/{idSeparacao}` | detail | none | `picking_orders` + `picking_order_items` | missing | get_separacao-idSeparacao.md:1 |
+| `ListarServicosAction` | `/servicos` | list | none | `services` | missing | get_servicos.md:1 |
+| `ObterServicoAction` | `/servicos/{idServico}` | detail | none | `services` | missing | get_servicos-idServico.md:1 |
+| `ListarTagsAction` | `/tags` | list | none | `tags` | missing | get_tags.md:1 |
+| `ListarUsuariosAction` | `/usuarios` | list | none | `users` | missing | get_usuarios.md:1 |
+| `ListarVendedoresAction` | `/vendedores` | list | `sellers` | `sellers` | partial: reference row only; no list sync | get_vendedores.md:1 |
+## 2. Resources to replicate
+
+### 2.0 What the replica does today
+
+The sync keeps five resources. The coverage key of each is the upstream entity name (`pedido`, `conta_receber`, `conta_pagar`, `contato`, `produto`), which is a stored value and not an identifier; the table of each is English (`internal/replica/coverage.go:23`, `internal/replica/coverage.go:26`, `internal/replica/coverage.go:29`, `internal/replica/coverage.go:33`, `internal/replica/coverage.go:34`, listed by `internal/replica/coverage.go:38`). Each has a list sweep, a detail phase and a `*_scan` table for the two-scan deletion rule (`internal/storage/migrations/008_orders.sql:109`, `internal/storage/migrations/012_receivables.sql:40`, `internal/storage/migrations/016_payables.sql:55`, `internal/storage/migrations/015_contact_product_slices.sql:17`, renamed at `internal/storage/migrations/023_english_replica_identifiers.sql:21`).
+
+Next to those, fourteen tables hold reference rows and nothing else: an Olist ID, a name, the full response in `raw` and a `detail_loaded` flag. They come from one array of upstream names in `internal/storage/migrations/008_orders.sql:5`, one table per name (`internal/storage/migrations/008_orders.sql:10`), plus `forma_pagamento` (`internal/storage/migrations/016_payables.sql:1`). D0063 renamed them: `carriers`, `sellers`, `deposits`, `shipping_methods`, `freight_methods`, `price_lists`, `transaction_types`, `intermediaries`, `receiving_methods`, `payment_methods`, `revenue_expense_categories`, `invoices`, `payment_types` (`internal/storage/migrations/023_english_replica_identifiers.sql:2` to `:20`), with `ecommerce` left as it is. The same array also gave `contato` and `produto` that shape; both became full resources with a typed list and detail later (`contacts`, `products`). A reference row is filled on demand from the parent detail through nine detail operations (`internal/sync/order_dependencies.go:11`), and the sync skips it when the row already has `detail_loaded` (`internal/replica/order_references.go:112`).
+
+The order detail writes those references in one pass (`internal/replica/order_references.go:18`). The order items have their own table with a typed product key (`internal/storage/migrations/008_orders.sql:90`).
+
+Everything else in section 1 has no replica row. The mirror still answers those routes by read-through, so a client does not notice; the replica, and the typed query surface (D0064, `.agents/DECISIONS-INDEX.md:21`), does not cover them.
+
+### 2.1 Resource registry
+
+A proposed table name is the vocabulary resource name for the upstream path (`internal/vocabulary/overrides.tsv:858` onwards, one row per resource). `—` means the contract has no such operation. Where the vocabulary has no resource row, the name has no review yet and this file marks it.
+
+Migration 023 landed before this file (`internal/storage/migrations/023_english_replica_identifiers.sql:2`), so today's table already carries the proposed name for the five synced resources and the fourteen reference tables. Where the two columns are equal, the work is to give that table typed columns and a sync, not to rename it. The proposed column adds only the child tables that do not exist yet.
+
+| resource | tables today | proposed tables | list operation | detail operation | status |
+| --- | --- | --- | --- | --- | --- |
+| orders | `orders`, `order_items`, `orders_scan` | `orders`, `order_items`, `order_installments`, `orders_scan` | `ListarPedidosAction` | `ObterPedidoAction` | partial |
+| receivables | `receivables`, `receivables_scan` | `receivables`, `receivable_receipts`, `receivables_scan` | `ListarContasReceberAction` | `ObterContaReceberAction` | partial |
+| payables | `payables`, `payables_scan` | `payables`, `payable_receipts`, `payables_scan` | `ListarContasPagarAction` | `ObterContaPagarAction` | partial |
+| contacts | `contacts`, `contacts_scan` | `contacts`, `contact_people`, `contacts_scan` | `ListarContatosAction` | `ObterContatoAction` | partial |
+| products | `products`, `products_scan` | `products`, `product_variants`, `product_variant_costs`, `product_costs`, `product_tags`, `product_kit_items`, `product_attachments`, `product_change_logs`, `products_scan` | `ListarProdutosAction` | `ObterProdutoAction` | partial |
+| invoices | `invoices` | `invoices`, `invoice_items` | `ListarNotasFiscaisAction` | `ObterNotaFiscalAction` | partial |
+| product_categories | none | `product_categories` | `ListarArvoreCategoriasAction` (tree, no page) | `ObterCategoriaAction` | missing |
+| brands | none | `brands` | `ListarMarcasAction` | — (the only other route is `PUT`) | missing |
+| tags | none | `tags` | `ListarTagsAction` | — | missing |
+| tag_groups | none | `tag_groups` | `ListarGruposTagsAction` | — | missing |
+| price_lists | `price_lists` | `price_lists`, `price_list_exceptions` | `ListarListasDePrecosAction` | `ObterListaDePrecosAction` | partial |
+| sellers | `sellers` | `sellers` | `ListarVendedoresAction` | — | partial |
+| carriers | `carriers` | `carriers` | — | — | partial |
+| deposits | `deposits` | `deposits` | `ListarDepositosAction` † | `ObterDepositoAction` | partial |
+| shipping_methods | `shipping_methods` | `shipping_methods` | `ListarFormasEnvioAction` | `ObterFormaEnvioAction` | partial |
+| freight_methods | `freight_methods` | `freight_methods` | — | — | partial |
+| transaction_types | `transaction_types` | `transaction_types` | — | — | partial |
+| ecommerce | `ecommerce` | `ecommerce` (no vocabulary resource row) | — | — | partial |
+| payment_types | `payment_types` | `payment_types` | `ListarFormasPagamentoAction` | `ObterFormaPagamentoAction` | partial |
+| receiving_methods | `receiving_methods` | `receiving_methods` | `ListarFormasRecebimentoAction` | `ObterFormaRecebimentoAction` | partial |
+| payment_methods | `payment_methods` | `payment_methods` | `ListarMeiosRecebimentoAction` (no page) | — | partial |
+| intermediaries | `intermediaries` | `intermediaries` | `ListarIntermediadoresAction` | `ObterIntermediadorAction` | partial |
+| revenue_expense_categories | `revenue_expense_categories` | `revenue_expense_categories` | `ListarCategoriasReceitaDespesaAction` | — | partial |
+| stock_items | none | `stock_items`, `stock_item_deposits`, `stock_movement_logs` | `ListarEstoqueAction` | `ObterProdutoEstoqueAction` | missing |
+| quotes | none | `quotes`, `quote_items`, `quote_templates` | `ListarOrcamentosAction` | `ObterOrcamentoAction` | missing |
+| purchase_orders | none | `purchase_orders`, `purchase_order_items` | `ListarOrdensCompraAction` | `ObterOrdemCompraAction` | missing |
+| service_orders | none | `service_orders` | `ListarOrdemServicoAction` ‡ | `ObterOrdemServicoAction` | missing |
+| picking_orders | none | `picking_orders`, `picking_order_items` | `ListarSeparacaoAction` | `ObterSeparacaoAction` | missing |
+| shipments | none | `shipments`, `shipment_packages` | `ListarAgrupamentosAction` | `ObterAgrupamentoAction` | missing |
+| cash_entries | none | `cash_entries` | `ListarLancamentosCaixaAction` | `ObterLancamentoCaixaAction` | missing |
+| bank_statements | none | `bank_statements`, `bank_statement_movements` | `ListarExtratosBancariosAction` | `ObterExtratoBancarioAction` | missing |
+| financial_accounts | none | `financial_accounts` | `ListarContasFinanceirasAction` | — | missing |
+| bank_accounts | none | `bank_accounts` | `ListarContasBancariasAction` | — | missing |
+| users | none | `users` | `ListarUsuariosAction` | — | missing |
+| services | none | `services` | `ListarServicosAction` | `ObterServicoAction` | missing |
+| company_details | none | `company_details` | — | `ObterInfoContaAction` | missing |
+| contact_types | none | `contact_types` | `ListarTiposDeContatosAction` | — | missing |
+| crm_subjects | none | `crm_subjects` | `ListarCrmAssuntosAction` | `ObterCrmAssuntoAction` | missing |
+| crm_stages | none | `crm_stages` | `ListarCrmEstagiosAction` † | `ObterCrmEstagioAction` | missing |
+| crm_actions | none | `crm_actions` | `ListarCrmAssuntoAcoesAction` | `ObterCrmAssuntoAcaoAction` | missing |
+| crm_annotations | none | `crm_annotations` | `ListarCrmAssuntoAnotacoesAction` | — (the item route documents `PUT` and `DELETE` only) | missing |
+
+Remarks on the registry:
+
+- A child table name is a proposal, not a vocabulary row. The vocabulary names upstream paths (`orders/items`, `products/variants`); it does not name tables. The only precedent in the schema is `order_items` (`internal/storage/migrations/023_english_replica_identifiers.sql:17`), and the naming test of 0063 enforces English `snake_case` but not a shape. P0070-1 asks for one pass that fixes every name before the data issues start.
+- `crm_subjects`, `crm_stages`, `crm_actions` and `crm_annotations` come from the vocabulary route names `crm_records/subjects`, `crm_records/stages`, `crm_records/subjects/actions` and `crm_records/subjects/annotations` (`internal/vocabulary/overrides.tsv:878`, `internal/vocabulary/overrides.tsv:879`, `internal/vocabulary/overrides.tsv:880`, `internal/vocabulary/overrides.tsv:884`). A route name is not a table name; the four table names above need one vocabulary decision.
+- Product variants have no `GET` route of their own: the only routes are `POST`, `PUT` and `DELETE` (`olist-api-v3/swagger.json`, paths `/produtos/{idProduto}/variacoes` and `/produtos/{idProduto}/variacoes/{idVariacao}`). Variants exist only inside the product detail, so `product_variants` fills from `ObterProdutoAction` and never from a list of its own.
+- The same holds for `carriers`, `freight_methods`, `transaction_types` and `ecommerce`: no route returns them, and only a parent response carries them.
+- `brands` has no detail route: `/marcas/{idMarca}` documents `PUT` only (`olist-api-v3/swagger.json`).
+- `product_categories` has no paged list: `/categorias/todas` returns the whole tree and `/categorias/{idCategoria}` one node; `/categorias` documents `POST` only.
+- `payment_methods` returns `itens` with no pagination object (`ListagemMeioRecebimento` has no `paginacao`; the 200 schema of `get_meios-recebimento.md` has a single property `itens`).
+- `company_details` is one row per account, from a route with no identifier (`ObterInfoContaAction`, `/info`).
+
+### 2.2 References
+
+A reference is a field in a response that names another resource. Two facts hold for the whole table and come from the contract itself:
+
+- No reference field is marked `required` in its model. Of 234 reference-bearing fields across the 89 operations, 1 is marked `required`: `itens` of the payment-method response (`olist-api-v3/operations/get_meios-recebimento.md:167`); inside each item, `id` is required too (`olist-api-v3/schemas/MeioRecebimentoResponseModel.md:11`). A sync must accept a response without the reference, and a reference that appears once can be absent the next time.
+- The column "always present" reads `no` when the property is documented but not required, and `no, null` when it is also `nullable`.
+
+| resource | field in the response | target | always present | target has a list endpoint | source |
+| --- | --- | --- | --- | --- | --- |
+| orders | `cliente` | contacts | no | yes | `ObterPedidoModelResponse.md:41` |
+| orders | `transportador` | carriers | no | no | `ObterPedidoModelResponse.md:50` |
+| orders | `transportador.formaEnvio` | shipping_methods | no | yes | `ObterPedidoModelResponse.md:50` |
+| orders | `transportador.formaFrete` | freight_methods | no | no | `ObterPedidoModelResponse.md:50` |
+| orders | `vendedor` | sellers | no | yes | `ObterPedidoModelResponse.md:56` |
+| orders | `deposito` | deposits | no | yes | `ObterPedidoModelResponse.md:53` |
+| orders | `listaPreco` | price_lists | no | yes | `ObterPedidoModelResponse.md:38` |
+| orders | `naturezaOperacao` | transaction_types | no | no | `ObterPedidoModelResponse.md:59` |
+| orders | `intermediador` | intermediaries | no | yes | `ObterPedidoModelResponse.md:62` |
+| orders | `ecommerce` | ecommerce | no | no | `ObterPedidoModelResponse.md:47` |
+| orders | `pagamento.formaRecebimento` | receiving_methods | no | yes | `ObterPedidoModelResponse.md:65` |
+| orders | `pagamento.meioPagamento` | payment_methods | no | yes (no page) | `ObterPedidoModelResponse.md:65` |
+| orders | `pagamento.categoria` | revenue_expense_categories | no | yes | `ObterPedidoModelResponse.md:65` |
+| orders | `itens[].produto` | products | no | yes | `ObterPedidoModelResponse.md:68` |
+| orders | `notaFiscal`, `idNotaFiscal` | invoices | no, null | yes | `ObterPedidoModelResponse.md:20` |
+| orders | `pagamento.parcelas[].formaRecebimento` | receiving_methods | no | yes | `PagamentoResponseModel.md:25` |
+| orders | `pagamento.parcelas[].meioPagamento` | payment_methods | no | yes (no page) | `PagamentoResponseModel.md:25` |
+| receivables | `cliente` | contacts | no | yes | `ObterContaReceberResponseModel.md:156` |
+| receivables | `categoria` | revenue_expense_categories | no | yes | `ObterContaReceberResponseModel.md:159` |
+| receivables | `formaRecebimento` | receiving_methods | no | yes | `ObterContaReceberResponseModel.md:162` |
+| payables | `contato` (`cliente` in the list) | contacts | no | yes | `ObterContaPagarModelResponse.md:139` |
+| payables | `categoria` | revenue_expense_categories | no | yes | `ObterContaPagarModelResponse.md:142` |
+| payables | `formaPagamento` | payment_types | no | yes | `ObterContaPagarModelResponse.md:145` |
+| contacts | `tipos[]` | contact_types | no, null | yes | `ObterContatoModelResponse.md:62` |
+| contacts | `contatos[]` | contact_people (child of this row) | no, null | yes (`/contatos/{idContato}/pessoas`) | `ObterContatoModelResponse.md:69` |
+| products | `produtoPai` | products (same table) | no | yes | `ObterProdutoModelResponse.md:56` |
+| products | `categoria` | product_categories | no | yes (tree) | `ObterProdutoModelResponse.md:109` |
+| products | `marca` | brands | no | yes | `ObterProdutoModelResponse.md:112` |
+| products | `variacoes[]` | product_variants (child of this row) | no | no | `ObterProdutoModelResponse.md:143` |
+| products | `kit[]`, `kit[].produto` | products, product_kit_items | no | yes | `ObterProdutoModelResponse.md:149` |
+| products | `producao.produtos[].produto` | products | no | yes | `ObterProdutoModelResponse.md:149` |
+| products | `tags[]`, `tags[].idGrupoTag` | tags, tag_groups | no, null | yes | `ObterProdutoModelResponse.md:177` |
+| products | `custos[]` | product_costs | no, null | yes | `ObterProdutoModelResponse.md:185` |
+| products | `fornecedores[]` | unclear: `id` of a supplier, no route to read it | no, null | unclear | `ObterProdutoModelResponse.md:124` |
+| invoices | `cliente` | contacts | no | yes | `BaseNotaFiscalModel.md:77` |
+| invoices | `vendedor` | sellers | no | yes | `BaseNotaFiscalModel.md:98` |
+| invoices | `idFormaEnvio` | shipping_methods | no, null | yes | `BaseNotaFiscalModel.md:101` |
+| invoices | `idFormaFrete` | freight_methods | no, null | no | `BaseNotaFiscalModel.md:105` |
+| invoices | `idIntermediador` | intermediaries | no, null | yes | `ObterNotaFiscalModelResponse.md:131` |
+| invoices | `idNaturezaOperacao` | transaction_types | no, null | no | `ObterNotaFiscalModelResponse.md:135` |
+| invoices | `idFormaPagamento` | payment_types | no, null | yes | `ObterNotaFiscalModelResponse.md:139` |
+| invoices | `idMeioPagamento` | payment_methods | no, null | yes (no page) | `ObterNotaFiscalModelResponse.md:143` |
+| invoices | `itens[].idProduto` | products | no, null | yes | `ObterNotaFiscalModelResponse.md:202` |
+| invoices | `ecommerce` | ecommerce | no | no | `ObterNotaFiscalModelResponse.md:202` |
+| invoices | `origem` (`tipo` + `id`) | orders, purchase_orders, invoices, service_orders, receivables, invoices again (polymorphic) | no, null | see target | `ObterNotaFiscalModelResponse.md:233`, `NotaFiscalOrigemModelResponse.md:19` |
+| price_lists | `excecoes[].idProduto` | products | no, null | yes | `ObterListaDePrecosModelResponse.md:18` |
+| sellers | `contato` | contacts | no | yes | `ListagemVendedoresModelResponse.md:18` |
+| shipping_methods | `formasFrete[]` | freight_methods | no, null | no | `ObterFormaEnvioResponseModel.md:24` |
+| tags | `idGrupoTag` | tag_groups | no | yes | `ListagemTagsResponseModel.md:21` |
+| stock_items | `idProduto` (the stock row is keyed by the product) | products | no | yes | `ListagemEstoqueItemResponseModel.md:15` |
+| stock_items | `depositos[]` | deposits | no | yes | `ListagemEstoqueItemResponseModel.md:15` |
+| quotes | `contato` | contacts | no | yes | `ObterOrcamentoModelResponse.md:31` |
+| quotes | `listaPreco` | price_lists | no | yes | `ObterOrcamentoModelResponse.md:55` |
+| quotes | `naturezaOperacao` | transaction_types | no | no | `ObterOrcamentoModelResponse.md:58` |
+| quotes | `vendedor` | sellers | no | yes | `ObterOrcamentoModelResponse.md:61` |
+| quotes | `transportador`, `transportador.idFormaEnvio`, `transportador.idFormaFrete` | carriers, shipping_methods, freight_methods | no, null | no, yes, no | `ObterOrcamentoModelResponse.md:67` |
+| quotes | `itens[].produto` | products | no | yes | `ObterOrcamentoModelResponse.md:76` |
+| purchase_orders | `contato` | contacts | no | yes | `ObterOrdemCompraModelResponse.md:69` |
+| purchase_orders | `categoria` | product_categories | no | yes (tree) | `ObterOrdemCompraModelResponse.md:72` |
+| purchase_orders | `notaFiscal` | invoices | no | yes | `ObterOrdemCompraModelResponse.md:75` |
+| purchase_orders | `itens[].produto` | products | no | yes | `ObterOrdemCompraModelResponse.md:63` |
+| purchase_orders | `parcelas[].contaContabil` | unclear: a ledger account, no route to read it | no, null | unclear | `ObterOrdemCompraModelResponse.md` |
+| service_orders | `contato`, `vendedor` in the detail, `cliente` in the list | contacts | no | yes | `ObterOrdemServicoModelResponse.md:114`, `ObterOrdemServicoModelResponse.md:117`, `ListagemOrdemServicoResponseModel.md:60` |
+| service_orders | `categoria` | revenue_expense_categories | no | yes | `ObterOrdemServicoModelResponse.md:123` |
+| service_orders | `formaRecebimento` | receiving_methods | no | yes | `ObterOrdemServicoModelResponse.md:126` |
+| service_orders | `idForma` | unclear: shipping method or service type, the model gives no name | no | unclear | `ObterOrdemServicoModelResponse.md:91` |
+| service_orders | `idContaContabil` | unclear: a ledger account, no route to read it | no | unclear | `ObterOrdemServicoModelResponse.md:94` |
+| service_orders | `idListaPreco`, `idDeposito` | price_lists, deposits | no | yes | `ObterOrdemServicoModelResponse.md:100` |
+| picking_orders | `cliente` | contacts | no | yes | `ObterSeparacaoResponseModel.md` |
+| picking_orders | `venda` | orders | no | yes | `ObterSeparacaoResponseModel.md:80` |
+| picking_orders | `notaFiscal` | invoices | no | yes | `ObterSeparacaoResponseModel.md:83` |
+| picking_orders | `formaEnvio` | shipping_methods | no | yes | `ObterSeparacaoResponseModel.md:96` |
+| picking_orders | `ecommerce` | ecommerce | no | no | `ObterSeparacaoResponseModel.md` |
+| picking_orders | `itens[].produto` | products | no | yes | `ObterSeparacaoResponseModel.md` |
+| picking_orders | `idUsuarioEmbalador` | users | no, null | yes | `ObterSeparacaoResponseModel.md:49` |
+| picking_orders | `idOrigemVinc` | unclear: no type or name in the model | no, null | unclear | `ListagemSeparacaoResponseModel.md:38` |
+| shipments | `formaEnvio` | shipping_methods | no | yes | `ObterAgrupamentoResponseModel.md:21` |
+| shipments | `expedicoes[].venda` | orders | no | yes | `ObterAgrupamentoResponseModel.md:24` |
+| shipments | `expedicoes[].notaFiscal` | invoices | no | yes | `ObterAgrupamentoResponseModel.md:24` |
+| shipments | `expedicoes[].destinatario` | contacts | no | yes | `ObterAgrupamentoResponseModel.md:24` |
+| shipments | `expedicoes[].logistica.formaFrete` | freight_methods | no | no | `ObterAgrupamentoResponseModel.md:24` |
+| shipments | `expedicoes[].logistica.transportador` | carriers | no | no | `ObterAgrupamentoResponseModel.md:24` |
+| shipments | `expedicoes[].idObjeto` | unclear: an object identifier of the carrier, not an Olist resource | no | unclear | `ExpedicaoResponseModel.md:24` |
+| cash_entries | `conta` | financial_accounts | no | yes | `ObterLancamentoCaixaResponseModel.md:45` |
+| cash_entries | `contato` | contacts | no | yes | `ObterLancamentoCaixaResponseModel.md` |
+| cash_entries | `categoria` | revenue_expense_categories | no | yes | `ObterLancamentoCaixaResponseModel.md:42` |
+| bank_statements | `conta` | financial_accounts | no | yes | `ObterExtratoBancarioResponseModel.md:23` |
+| bank_statements | `movimentacoes[].categoria` | revenue_expense_categories | no | yes | `ObterExtratoBancarioResponseModel.md:26` |
+| bank_statements | `movimentacoes[].contato` | contacts | no | yes | `ObterExtratoBancarioResponseModel.md:26` |
+| bank_statements | `movimentacoes[].lancamentoCaixa` | cash_entries | no | yes | `ObterExtratoBancarioResponseModel.md:26` |
+| crm_actions | `idUsuario`, `idUsuarioResponsavel` | users | no | yes | `ObterActionModelResponse.md:51` |
+| crm_actions | `idContato` | contacts | no, null | yes | `ObterActionModelResponse.md:51` |
+| crm_actions | `idAssunto` | crm_subjects | no, null | yes | `ObterActionModelResponse.md:51` |
+| bank_accounts | `banco` | no: an embedded bank code (`BancoResponseModel`), not an Olist resource | – | – | `ListagemContasBancariasResponseModel.md:18` |
+
+Cite note: `olist-api-v3/schemas/` prefixes every schema citation in this table and in section 3.1; `olist-api-v3/operations/` prefixes every operation citation.
+
+### 2.3 Incremental sync filters
+
+The contract gives an update-date filter on five list operations, and only those five. The other list operations accept creation-date, issue-date or due-date filters, or none; a date filter on creation does not show a later edit. A resource without an update filter needs periodic full scans (as ARCH.md "Sync" already states, and as P0042-1 accepts for payables, `.agents/PROPOSALS-INDEX.md:23`).
+
+| resource | parameter | value format the Gateway sends | source |
+| --- | --- | --- | --- |
+| orders | `dataAtualizacao` | `YYYY-MM-DD` (`time.DateOnly`) | `get_pedidos.md:84`, `internal/sync/orders.go:20` |
+| contacts | `dataAtualizacao` | `YYYY-MM-DD HH:MM:SS` (`time.DateTime`) | `get_contatos.md:116`, `internal/sync/references.go:24`, `internal/sync/references.go:36` |
+| products | `dataAlteracao` | `YYYY-MM-DD HH:MM:SS` (`time.DateTime`) | `get_produtos.md:84`, `internal/sync/references.go:29`, `internal/sync/references.go:36` |
+| receivables | `dataAtualizacao` | `YYYY-MM-DD HH:MM:SS` in `America/Sao_Paulo` | `get_contas-receber.md:168`, `internal/replica/financial_accounts.go:18`, `internal/replica/financial_accounts.go:49` |
+| stock_items | `dataAlteracao` | unclear: the description gives no format and the Gateway does not use it | `get_estoque.md:24` |
+
+Shared rules for the five resources that already sync, which the new resources must follow or replace with a stated reason:
+
+- The sync sends the filter with a 48 hour overlap and forces a full scan every 24 hours (`internal/sync/cycle.go:25`, `internal/sync/cycle.go:26`, `internal/sync/cycle.go:129`).
+- The page size is 100, the documented maximum (`internal/sync/cycle.go:24`).
+- A deletion needs two complete scans in a row without the record; an incremental response never proves a deletion.
+- The contract does not state the boundary rule of any of these filters (inclusive or exclusive, in which time zone for orders, contacts, products and stock). This is a known gap: P0026-1 covered the predicates of the order list only (`.agents/PROPOSALS-INDEX.md:30`).
+
+List operations with a creation-date filter only, therefore full scan for parity: `/notas` (`dataInicial`, `dataFinal`), `/orcamentos` (`dataInicio`, `dataFim`), `/ordem-compra` (`dataInicial`, `dataFinal`), `/ordem-servico` (`dataInicialEmissao`, `dataFinalEmissao`), `/separacao` (`dataInicial`, `dataFinal`), `/expedicao` (`dataInicial`, `dataFinal`), `/caixa` (`dataInicial`, `dataFinal`), `/extratos-bancarios` (`dataInicial`, `dataFinal`), `/crm/assuntos` (`filtrarPor` + `dataInicial` + `dataFinal`), `/crm/assuntos/{idAssunto}/acoes` (`dataInicial`, `dataFinal`), `/crm/assuntos/{idAssunto}/anotacoes` (`dataInicial`, `dataFinal`) (`olist-api-v3/operations/`, the same files as section 1).
+
+### 2.4 What a partial row lacks
+
+| resource | what is missing | source |
+| --- | --- | --- |
+| orders | installments: `pagamento.parcelas[]` (receiving method, payment method, value, due date, transaction) exist only in the `detail` payload; there is no child table | `internal/storage/migrations/008_orders.sql:32`, `internal/replica/order_references.go:18` |
+| orders | no typed column for the items' money or the totals; `created_at` is still text and `total_value` is one number | `internal/storage/migrations/008_orders.sql:32`, `internal/storage/migrations/023_english_replica_identifiers.sql:69`, `internal/storage/migrations/023_english_replica_identifiers.sql:84` |
+| contacts | people (`contatos[]`) and contact types (`tipos[]`) exist only in `raw`; the typed columns are `name`, `code`, `tax_id`, `status`, `person_type`, and the virtual `email` and `phone` | `internal/storage/migrations/008_orders.sql:5`, `internal/storage/migrations/011_agent_reference_fields.sql:1`, `internal/storage/migrations/022_indexed_relations.sql:20`, `internal/storage/migrations/023_english_replica_identifiers.sql:51` |
+| products | variants, variant prices and stock, costs, tags, kit, manufactured items, attachments, change logs and SEO exist only in `detail`; the typed columns are `name`, `sku`, `status`, `type`, and the virtual `price` and `brand` | `internal/storage/migrations/008_orders.sql:10`, `internal/storage/migrations/022_indexed_relations.sql:25`, `internal/storage/migrations/023_english_replica_identifiers.sql:90` |
+| products | no list of variants exists upstream, so a variant change appears only through the product update filter `dataAlteracao` | section 2.1 remark |
+| invoices | a reference row only: `id`, `name`, `raw`, `detail_loaded`; no typed columns, no items, no markers, no own list sweep | `internal/storage/migrations/008_orders.sql:5`, `internal/storage/migrations/023_english_replica_identifiers.sql:66` |
+| receivables | receipts (`recebimentos`) have no table; the marker list is a `markers` column, not rows | `internal/storage/migrations/012_receivables.sql:1` |
+| payables | receipts have no table; the marker list is a `markers` column; the resource has no update filter, so it relies on full scans and a detail-check sweep | `internal/storage/migrations/016_payables.sql:16`, `.agents/PROPOSALS-INDEX.md:23` |
+| the fourteen reference-only resources | id, name, `raw`, `detail_loaded`; no typed columns, no own list sync; a row appears only when a parent detail names it, and the sync does not refresh it after the first load | `internal/storage/migrations/008_orders.sql:10`, `internal/sync/order_dependencies.go:11`, `internal/replica/order_references.go:112` |
+| price_lists, deposits, shipping_methods, payment_types, receiving_methods, payment_methods, intermediaries, revenue_expense_categories, sellers, carriers, freight_methods, transaction_types, ecommerce | as the previous row, and no `dataAtualizacao` or `dataAlteracao` filter exists for them, so a change to a name or a status is found only by a full scan | section 2.3 |
+
+## 3. Dependency graph and tiers
+
+### 3.1 Edges
+
+An edge goes from the resource that carries the reference to the resource it names. An edge exists only where the contract documents the field; a filter is not an edge: `/contas-receber` filters on `idVenda` and `idNota` (`get_contas-receber.md:71`), but neither the list nor the detail model returns a sale or an invoice identifier (`ObterContaReceberResponseModel.md`).
+
+| from | to | how many fields |
+| --- | --- | --- |
+| tags | tag_groups | 1 |
+| contacts | contact_types | 1 |
+| shipping_methods | freight_methods | 1 |
+| products | brands, product_categories, tags, products | 4 |
+| sellers | contacts | 1 |
+| receivables | contacts, revenue_expense_categories, receiving_methods | 3 |
+| payables | contacts, revenue_expense_categories, payment_types | 3 |
+| cash_entries | financial_accounts, contacts, revenue_expense_categories | 3 |
+| crm_actions | users, contacts, crm_subjects | 3 |
+| crm_annotations | crm_subjects | 1 |
+| price_lists | products | 1 |
+| invoices | contacts, sellers, products, shipping_methods, freight_methods, intermediaries, transaction_types, payment_types, payment_methods, ecommerce, and six targets through `origem` | 10 + 1 polymorphic |
+| stock_items | products, deposits | 2 |
+| bank_statements | financial_accounts, contacts, revenue_expense_categories, cash_entries | 4 |
+| orders | contacts, sellers, carriers, deposits, shipping_methods, freight_methods, price_lists, transaction_types, intermediaries, receiving_methods, payment_methods, revenue_expense_categories, invoices, ecommerce, products | 15 |
+| quotes | contacts, price_lists, transaction_types, sellers, carriers, shipping_methods, freight_methods, products | 8 |
+| purchase_orders | contacts, product_categories, invoices, products | 4 |
+| service_orders | contacts, revenue_expense_categories, receiving_methods, shipping_methods (unclear), price_lists, deposits | 6 |
+| picking_orders | contacts, orders, invoices, shipping_methods, ecommerce, products, users | 7 |
+| shipments | shipping_methods, orders, invoices, contacts, freight_methods, carriers | 6 |
+
+### 3.2 Tiers
+
+Tier 0 has no reference to another replicated resource. Tier N references only resources in tiers below N. This order is the build order for tables: a table in tier N can be filled after every table in the tiers below it exists.
+
+| tier | resources | why the tier |
+| --- | --- | --- |
+| 0 | company_details, contact_types, payment_types, receiving_methods, payment_methods, freight_methods, carriers, transaction_types, ecommerce, brands, product_categories, tag_groups, revenue_expense_categories, deposits, financial_accounts, bank_accounts, users, services, intermediaries, crm_stages, crm_subjects | no reference to another resource; the only values they carry are embedded ones (a bank code, an address, a gateway identifier) |
+| 1 | contacts, tags, shipping_methods, crm_annotations | contact_types; tag_groups; freight_methods; crm_subjects |
+| 2 | products, sellers, receivables, payables, cash_entries, crm_actions | products: brands, product_categories, tags (1) + itself; sellers: contacts; receivables: contacts; payables: contacts; cash_entries: contacts; crm_actions: contacts |
+| 3 | price_lists, invoices, stock_items, bank_statements | price_lists: products (2); invoices: sellers and products (2); stock_items: products (2); bank_statements: cash_entries (2) |
+| 4 | orders, quotes, purchase_orders, service_orders | orders: price_lists and invoices (3); quotes: price_lists (3); purchase_orders: invoices (3); service_orders: price_lists (3) |
+| 5 | picking_orders, shipments | orders (4) |
+
+`orders` sits in tier 4 only because of `listaPreco` and `notaFiscal`. A build can take the separate route that the current sync already takes: insert the order row with a null reference, load references afterwards, and keep the foreign key nullable. Then the order table itself can be filled at tier 3, and only the join is late. The dependency is about filled references, not about empty tables.
+
+### 3.3 Cycles
+
+Three cycles exist. Each one needs a named edge to break, and the break must be written in the issue that builds it.
+
+1. `orders` ⇄ `invoices`: `orders` names the invoice (`ObterPedidoModelResponse.md:20`, `ObterPedidoModelResponse.md:177`) and `invoices` names the source of the invoice in `origem`, whose `tipo` can be `venda`, `pedido_compra`, `notafiscal` or `ordemservico` with a string `id` (`ObterNotaFiscalModelResponse.md:233`, `NotaFiscalOrigemModelResponse.md:19`). **Break the edge `invoices` → `orders`** and store `origem` as data (tipo + id text), not as a foreign key: one column would target five tables, and D0067 needs a typed target with a proven foreign key (`.agents/DECISIONS-INDEX.md:22`). The invoice of an order stays a real reference, from the order side.
+2. `products` → `products`, through `produtoPai` and `kit[].produto` (`ObterProdutoModelResponse.md:56`, `ObterProdutoModelResponse.md:149`). **Break it by order of write**: insert the product row with a null parent and no kit, then set the links in the same sync pass, after the whole page is stored. A self reference cannot be resolved inside one insert.
+3. `product_categories` → `product_categories`, the recursive tree `filhas[]` (`ListarArvoreCategoriasModelResponse.md:25`). **Break it the same way**: insert every node of the tree first with a null parent, then set the parent links, level by order.
+
+No other cycle exists: `picking_orders` and `shipments` reference `orders` and `invoices`, and neither references them back.
+
+## 4. Proposed issue split
+
+The groups below touch disjoint tables, so agents can work on them at the same time. A group appears after the groups it depends on. File overlap is the limit of the parallelism: every group adds rows to `internal/vocabulary/overrides.tsv`, a migration under `internal/storage/migrations/`, and a switch case or a descriptor in `internal/replica`, `internal/sync` and `internal/query`. Proposals P0070-1 (naming) and the existing rule that a change is one reviewable step handle that overlap.
+
+| group | resources and tables | depends on | can run next to |
+| --- | --- | --- | --- |
+| A. Catalogue lookups | contact_types, payment_types, receiving_methods, payment_methods, shipping_methods, freight_methods, carriers, transaction_types, ecommerce: list sync where a route exists, typed columns for the name and status, and a refresh rule for the four embedded-only resources | – | B, C, D, E |
+| B. Product catalogue | brands, product_categories, tag_groups, tags | – | A, C, D, E |
+| C. Financial foundations | financial_accounts, bank_accounts, revenue_expense_categories, deposits, users, services, intermediaries, company_details, crm_stages, crm_subjects | – | A, B, D, E |
+| D. Contacts completion | contact_people, `contacts` typed columns | – (contacts exists) | A, B, C |
+| E. Products completion | product_variants, product_variant_costs, product_costs, product_tags, product_kit_items, product_manufacturing, product_attachments, product_change_logs | B (brands, categories, tags) | A, C, D |
+| F. Invoices | invoices, invoice_items, invoice markers, markers column | A, B, C (sellers, products, methods) | E |
+| G. Receivables and payables receipts | receivable_receipts, payable_receipts | – (the parents exist) | H |
+| H. Stock | stock_items, stock_item_deposits, stock_movement_logs | C (deposits), E (products) | G |
+| I. Orders completion | order_installments, typed order columns | F (invoices) | H |
+| J. Quotes | quotes, quote_items, quote_templates | A, B, C, F | K, L, M |
+| K. Purchase orders | purchase_orders, purchase_order_items | B, F | J, L, M |
+| L. Service orders | service_orders | A, C | J, K, M |
+| M. Cash and statements | cash_entries, bank_statements, bank_statement_movements | C | J, K, L |
+| N. Picking and shipments | picking_orders, picking_order_items, shipments, shipment_packages | I (orders), F (invoices) | each other (two agents) |
+| O. CRM detail | crm_actions, crm_annotations, `crm_subjects` markers | C (users, subjects) | N |
+
+Two notes for the split:
+
+- Group A is the natural first change: it replaces eight reference-only tables with typed tables and it unblocks four other groups. It is also the only group that improves an existing replicated resource (orders, payables, receivables) without touching a parent table.
+- Groups J, K, L and M are independent of each other but all add new files in `internal/replica` and `internal/sync` and one line each in the resource switch of `internal/query`. Four agents in parallel there will conflict in those switches; two at a time is safer.
+
+## 5. Open questions
+
+Each item needs an answer before or during the issue that builds it. None of them is decided here.
+
+1. **`/contas-pagar` and `/ordem-servico` document a single record for a list operation.** `get_contas-pagar.md` and `get_ordem-servico.md` return `ListagemContasPagarResponseModel` and `ListagemOrdemServicoResponseModel` with no `itens` and no `paginacao`, while the operation lists. The Gateway already decodes a page (`internal/replica/financial_accounts.go:81`), so the live shape is a page. Question: keep the list behaviour and record the contract gap in `docs/olist-api.md`, or read the two routes as they are documented? `‡`.
+2. **Fifteen operations document no response schema** for their `200` with `application/json` (the `†` rows of section 1, including all markers, both receipts routes, `/depositos`, `/crm/estagios`, `/orcamentos/modelos`, `/produtos/{idProduto}/anexos` and `/kit`). The shape of those responses is unverified. Question: is a live read of each route authorized for the pilot account, so that the shape is known before a table is designed? No live call was made for this file.
+3. **The format of five update filters is only partly known.** The contract gives no format for `dataAtualizacao`, `dataAlteracao` or their boundary rule. The Gateway sends a date for orders and a timestamp for contacts, products and receivables, in three different layouts (section 2.3). Question: is that difference a fact found live, or an inheritance of the order path? The stock filter `dataAlteracao` has no format at all.
+4. **`origem` of an invoice is polymorphic** (`NotaFiscalOrigemModelResponse.md:19`): one string `id` for five target types. Question: does the replica store it as data only, and does the query surface expose it as a filterable text pair (`origem_type`, `origem_id`)? That is the edge this file breaks in 3.3.
+5. **Four resources have no route of their own**: carriers, freight_methods, transaction_types, ecommerce. Question: is the embedded value enough (a name and a status that the parent supplies), so these tables never get their own sync, or must the sync refresh them from every parent response it sees?
+6. **Four reference fields name something the API cannot read**: `fornecedores[].id` of a product, `parcelas[].contaContabil` of a purchase order, `idContaContabil` of a service order, and `idOrigemVinc` of a picking order. Question: are these kept as plain numbers (no foreign key, no join), or dropped from the query surface?
+7. **The table names of the CRM group** come from route names (`crm_records/subjects` and the rest). Question: does the vocabulary add resource rows for them, or does the replica use `crm_subjects`, `crm_actions`, `crm_annotations`, `crm_stages` without a vocabulary row? D0063 wants one reviewed name per upstream name.
+8. **`ecommerce` has no reviewed resource row.** Question: `ecommerce` or `marketplaces`?
+9. **Marker lists are a `markers jsonb` column, not rows**, in the five resources that have them today. Question: does every resource with a marker route keep the column (no filter on a marker), or does a `markers` child table exist where a filter is needed?
+10. **No list operation for variants** and **no detail route for brands, payment methods, revenue and expense categories** limit some tables to the parent response. Question: is that accepted as the parity target for those resources (parity of the data, not of the routes)?

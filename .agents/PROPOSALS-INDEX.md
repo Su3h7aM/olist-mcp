@@ -14,6 +14,7 @@ Rules:
 
 
 ## Accepted
+- [P0070-1](PROPOSALS.md#p0070-1-one-naming-pass-before-the-replica-parity-issues) One naming pass before the replica parity issues. Issue 0070. accepted (D0069, issue 0075).
 - [P0064-1](PROPOSALS.md#p0064-1-document-storage-and-freshness) Document storage and freshness. Issue 0064. accepted (D0068, changed: no cache, developer).
 
 - [P0054-1](PROPOSALS.md#p0054-1-replace-dashboard-scripts-with-datastar-and-native-forms) Replace dashboard scripts with Datastar and native forms. Issue 0054. accepted (coordinator answer).

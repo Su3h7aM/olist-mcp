@@ -436,3 +436,18 @@ Remove all three scripts. No new script of our own (D0060).
 **Recommendation.** Keep the current MCP output until the surface migration. Add a separate, reviewed English catalog with an explicit API, then remove the old catalog when the MCP moves to the new surface. This preserves the current contract but temporarily retains two representations.
 
 **Answer.** Refused. A second catalog duplicates the label data (AGENTS.md: no duplicate definitions). Translate the existing catalog in place and add the four missing enum labels. The MCP label output changes to English: this is D0063 applied, and the only consumer is `internal/mcp/result.go`. Accept that change and update `internal/mcp` tests that assert a Portuguese label. The rest of the no-behaviour-change criterion holds: the vocabulary is not consumed yet, and field names, routes and the replica do not change.
+
+### P0070-1: One naming pass before the replica parity issues
+
+- Date: 2026-11-30
+- Issue: 0070
+- Author: agent-3
+- Status: accepted (coordinator, 2026-11-29)
+
+**Context.** `docs/replica-parity.md` lists 41 resources, about 25 of them with no replica table today. Every issue that builds one must add reviewed rows to `internal/vocabulary/overrides.tsv` (a field row, a relation row, a resource row) and must choose a table name. The vocabulary names upstream paths, not tables: it has `orders/items` and `products/variants`, and no row that says `order_items` or `product_variants`. 0063 has now renamed the existing tables to English (`internal/storage/migrations/023_english_replica_identifiers.sql:2`), so a child table created next would take a name that only its own migration records: `order_items` is the single precedent (`internal/storage/migrations/023_english_replica_identifiers.sql:17`). Ten agents editing one 970-line override file at the same time produce a conflict on every rebase.
+
+**Options.** Let each data issue add its own vocabulary rows and choose its own table names; or do one naming pass first (the coordinator or one agent), which adds every resource, relation and field row the parity work needs and writes the table-name convention down (plural, English, `_items` and `_scan` suffixes), and let the data issues only use those names.
+
+**Recommendation.** The one naming pass, as its own issue before group A of section 4. It is one file, one review, and it makes every later issue a mechanical use of a decided name. It also answers open questions 7 and 8 of `docs/replica-parity.md` (the CRM table names and `ecommerce`) in one place instead of four.
+
+**Answer.** Accepted (coordinator, 2026-11-29). One naming pass runs now as issue 0075, before the data groups. The open questions of `docs/replica-parity.md` section 5 are answered in D0069.

@@ -694,3 +694,25 @@ A retry after an uncertain result is safe because its worst outcome (`invalid_gr
 **Decision.** The mirror serves `GET /v1/notas/{idNota}/comprovante` by a fetch from Olist on each request. `format` and `layout` pass through. Only `application/pdf`, `text/html` and `image/png` are accepted, under the standard upstream size and time limits, and the complete response is checked before it is sent. The response carries `Content-Security-Policy: sandbox`. The route uses the read policy of the parent invoice operation and writes one access-log row per request. Document bytes never enter the replica, the read compiler or an MCP tool result; the MCP gives the route URL in the invoice descriptor (0060). No S3 client is added.
 
 **Consequences.** Each document read costs one Olist call. A cache is a later issue, only if the Olist rate limit makes it necessary, and it needs its own decision for storage and freshness.
+
+### D0069: Replica parity is parity of the data, built by tier on one sync registry
+
+- Date: 2026-11-29
+- Issue: 0070
+- Category: Architecture
+- Status: accepted (coordinator, on the developer's priority)
+
+**Context.** The developer, 2026-11-29: replica parity comes first. Everything the Olist API exposes must be in the replica, with correct relations, before the MCP and the API grow; production target Monday 2026-12-01. Issue 0070 mapped 89 GET operations, 41 resources, 20 relation edges, six tiers, three cycles and ten open questions (`docs/replica-parity.md`, P0070-1).
+
+**Decision.**
+
+- The target is parity of the data, not of the routes: every documented record and field is in a typed table with its relations. A resource with no route of its own (carriers, freight methods, transaction types, ecommerce channels) or no detail route is filled from the parent responses that embed it.
+- Tables are built in tier order on the sync registry (0069): one registry entry, one migration and tests per resource. Names come from one naming pass (0075): plural English `snake_case`, child tables `<parent singular>_<child plural>`, scan tables `<table>_scan`, foreign keys `<target singular>_id`.
+- A polymorphic reference (invoice `origem`) is stored as data (`origin_type`, `origin_id`), never as a foreign key; the reference from the other side (order to invoice) is the relation. A self-reference (product parent, kit item) is a nullable foreign key filled after the parent row exists.
+- A reference to something the API cannot read (`fornecedores[].id`, `contaContabil`, `idContaContabil`, `idOrigemVinc`) is a plain number with no foreign key and no join.
+- `/contas-pagar` and `/ordem-servico` keep their list behaviour (the live shape is a page); the contract gap goes to `docs/olist-api.md`.
+- Marker lists stay a `markers jsonb` column; a child table is added only when a query needs to filter on a marker.
+- A response shape the contract does not document is captured by the coordinator with one read through the pilot Gateway, recorded as key structure only (no values), before the table is designed. Agents never call the live API.
+- An update filter keeps the format the code sends today unless a live read proves another; the registry records the format per resource.
+
+**Consequences.** The parity backlog is visible as the registry coverage test (0069). The groups of section 4 of `docs/replica-parity.md` become issues after 0069 and 0075 merge, two to four in parallel.

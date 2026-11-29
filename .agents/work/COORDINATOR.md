@@ -76,6 +76,7 @@ Fields: issue, harness/model/effort, kind, result (gate first pass y/n), coordin
 | 0067 | codex sol medium | major upgrade with data path | y | none | none reported | one run | Moved every PostgreSQL pin to one source (`compose.yaml`), upgrade drill with rollback, PITR drill on 19. Good. |
 | 0068 | pi deepseek high | dependency and reference upgrades | y | none | none reported | one run | Checked go-vulndb, read both changelogs against our rules, found a broken object in the shared jj store. Good. |
 | 0063 | codex sol medium | mechanical schema rename, 24 tables, 69 columns | y | 1 name: `orders.transaction_category_id` vs `revenue_expense_category_id` elsewhere for the same target; coordinator unified | none reported | one run | Catalog check in the gate, upgrade test kept heaps and relations. Review cross-table name consistency. |
+| 0070 | pi deepseek high | research, contract inventory | n/a (docs) | none | none reported | one run | Thorough: 89 operations, tiers, cycles with breaks, 10 precise open questions, all cited. Good research model. |
 
 ## Parallelism
 - Parallel only when `touches:` are disjoint or the overlap is small, additive and announced to both agents.
