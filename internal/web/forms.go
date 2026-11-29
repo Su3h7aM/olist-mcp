@@ -14,14 +14,14 @@ import (
 )
 
 // formState is the state of a short form (for example add or rename) after the
-// server rejected it: the entered values and the field at fault.
-// It never holds the client secret: the operator types it again, and again
-// is the line under the secret field when a typed secret was cleared.
+// server rejected it. Only a full page response restores submitted values.
 type formState struct {
-	id             string
-	values         map[string]string
-	field, problem string
-	again          string
+	formSpec
+	values   map[string]string
+	problems map[string]string
+	first    string
+	inPlace  bool
+	reenter  bool
 }
 
 // IDs of the short forms. The prefix is the ID of the form element
@@ -35,64 +35,90 @@ const (
 	formBudget      = "budget"
 )
 
-func (f formState) rejected() bool { return f.field != "" }
+func (f formState) rejected() bool { return f.first != "" }
 
 func (f formState) fieldID(name string) string { return f.id + "-" + name }
 
 // note is the line under a field: its error, a request to type a cleared
 // secret again, or the hint. problem tells the error style.
-func (f formState) note(name, hint string) (text string, problem bool) {
+func (f formState) note(name string) (text string, problem bool) {
 	switch {
-	case f.field == name:
-		return f.problem, true
-	case name == "client_secret" && f.again != "":
+	case f.problems[name] != "":
+		return f.problems[name], true
+	case name == "client_secret" && f.reenter:
 		return f.again, true
 	}
-	return hint, false
+	for _, field := range f.fields {
+		if field.name == name {
+			return field.hint, false
+		}
+	}
+	return "", false
 }
 
-func (f formState) input(name, hint string, args components.InputArgs) components.InputArgs {
+func (f formState) input(name string, args components.InputArgs) components.InputArgs {
 	args.ID, args.Name, args.Value = f.fieldID(name), name, f.values[name]
-	if text, _ := f.note(name, hint); text != "" {
+	if text, _ := f.note(name); text != "" {
 		args.DescribedBy = f.fieldID(name) + "-note"
 	}
-	if f.field == name {
-		args.Invalid, args.Focus = true, true
-	}
+	args.Invalid, args.Focus = f.problems[name] != "", f.first == name
 	return args
 }
 
-// formSpec names a form and the fields it shows again after a rejection.
-// again is set for a form with a client secret field, which is never shown
-// again: it asks the operator to type a cleared secret once more.
+// formSpec names the fields and their hints. A secret is never copied from
+// the request into formState.
 type formSpec struct {
-	id    string
-	keep  []string
-	again string
+	id, again string
+	fields    []formFieldSpec
 }
 
+type formFieldSpec struct{ name, hint string }
+
 var (
-	addSpec         = formSpec{id: formAdd, keep: []string{"slug", "name", "client_id"}, again: "Enter the client secret again."}
-	renameSpec      = formSpec{id: formRename, keep: []string{"name"}}
-	credentialsSpec = formSpec{id: formCredentials, keep: []string{"client_id"}, again: "Type the new client secret again, or leave it empty to keep the stored one."}
-	credentialSpec  = formSpec{id: formCredential, keep: []string{"name"}}
-	rateSpec        = formSpec{id: formRate, keep: []string{"rate"}}
-	budgetSpec      = formSpec{id: formBudget, keep: []string{admin.BudgetReadField, admin.BudgetWriteField}}
+	addSpec = formSpec{id: formAdd, again: "Enter the client secret again.", fields: []formFieldSpec{
+		{"name", ""}, {"slug", admin.SlugRule}, {"client_id", clientIDHint},
+		{"client_secret", "Shown with the client ID in the Olist developer area. It is stored encrypted."},
+	}}
+	renameSpec      = formSpec{id: formRename, fields: []formFieldSpec{{"name", ""}}}
+	credentialsSpec = formSpec{id: formCredentials, again: "Type the new client secret again, or leave it empty to keep the stored one.", fields: []formFieldSpec{
+		{"client_id", clientIDHint}, {"client_secret", "A secret is stored. Type a new one to replace it."},
+	}}
+	credentialSpec = formSpec{id: formCredential, fields: []formFieldSpec{{"name", "The client that uses it. It shows in the access log."}}}
+	rateSpec       = formSpec{id: formRate, fields: []formFieldSpec{{"rate", "Empty: only the limit of each account applies."}}}
+	budgetSpec     = formSpec{id: formBudget, fields: []formFieldSpec{{admin.BudgetReadField, ""}, {admin.BudgetWriteField, ""}}}
 )
 
-// rejected returns the form state after a FormError, and false when the
-// error is not about a field of this form (for example a bad slug in the
-// URL of a rename).
-func (spec formSpec) rejected(r *http.Request, invalid admin.FormError) (formState, bool) {
-	if !slices.Contains(spec.keep, invalid.Field) && !(spec.again != "" && invalid.Field == "client_secret") {
+const clientIDHint = "From the app you created in the Olist developer area."
+
+func (spec formSpec) rejected(r *http.Request, err error) (formState, bool) {
+	var invalid admin.FormErrors
+	if !errors.As(err, &invalid) {
+		var field admin.FormError
+		if !errors.As(err, &field) {
+			return formState{}, false
+		}
+		invalid = admin.FormErrors{field}
+	}
+	if len(invalid) == 0 {
 		return formState{}, false
 	}
-	form := formState{id: spec.id, values: map[string]string{}, field: invalid.Field, problem: invalid.Message}
-	if spec.again != "" && r.PostForm.Get("client_secret") != "" {
-		form.again = spec.again
+	form := formState{formSpec: spec, problems: make(map[string]string, len(invalid)), inPlace: datastarRequest(r)}
+	for _, field := range invalid {
+		if !slices.ContainsFunc(spec.fields, func(item formFieldSpec) bool { return item.name == field.Field }) {
+			return formState{}, false
+		}
+		form.problems[field.Field] = field.Message
 	}
-	for _, name := range spec.keep {
-		form.values[name] = r.PostForm.Get(name)
+	form.first = invalid[0].Field
+	if form.inPlace {
+		return form, true
+	}
+	form.reenter = spec.again != "" && r.PostForm.Get("client_secret") != ""
+	form.values = make(map[string]string, len(spec.fields))
+	for _, field := range spec.fields {
+		if field.name != "client_secret" {
+			form.values[field.name] = r.PostForm.Get(field.name)
+		}
 	}
 	return form, true
 }
@@ -142,22 +168,25 @@ func goTo(w http.ResponseWriter, r *http.Request, target string) {
 	http.Redirect(w, r, target, http.StatusSeeOther)
 }
 
-// finishForm ends a POST of a short form. A FormError for a field of the form
-// shows the form again with the error under the field: Datastar replaces the
-// form element (replace, not morph: a morph keeps a typed client secret), a
-// plain POST gets the whole page with status 400. rejected builds both from
-// the form state. Everything else ends like finishChange.
-func (d dashboard) finishForm(w http.ResponseWriter, r *http.Request, err error, end changeEnd, spec formSpec, rejected func(formState) (templ.Component, func())) {
-	var invalid admin.FormError
-	if errors.As(err, &invalid) {
-		if form, ok := spec.rejected(r, invalid); ok {
-			fragment, page := rejected(form)
-			showAgain(w, r, fragment, page)
-			return
-		}
+// finishForm patches the notes of a rejected Datastar form. A plain POST
+// gets the full page. Errors outside the form go through finishChange.
+func (d dashboard) finishForm(w http.ResponseWriter, r *http.Request, err error, end changeEnd, spec formSpec, page func(formState)) {
+	form, ok := spec.rejected(r, err)
+	if !ok {
+		d.finishChange(w, r, err, end)
+		return
 	}
-	d.finishChange(w, r, err, end)
+	if form.inPlace {
+		_ = datastar.NewSSE(w, r).PatchElementTempl(validationNotes(form), datastar.WithMode(datastar.ElementPatchModeReplace))
+		return
+	}
+	page(form)
 }
+
+const syncFieldNote = "const field = document.getElementById(el.id.slice(0, -5)); if (!field) return; " +
+	"if (el.hasAttribute('data-field-error')) field.setAttribute('aria-invalid', 'true'); else field.removeAttribute('aria-invalid'); " +
+	"if (el.hidden) field.removeAttribute('aria-describedby'); else field.setAttribute('aria-describedby', el.id); " +
+	"if (el.hasAttribute('data-field-focus')) { if (field.form.matches('[data-warn-unsaved]')) field.form.setAttribute('data-dirty', ''); field.focus() }"
 
 // showAgain answers a form POST with new content: a Datastar request replaces
 // the element of the fragment, a plain POST runs page.

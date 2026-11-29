@@ -70,7 +70,10 @@ func TestDashboardAddDialogs(t *testing.T) {
 			"client_id": {clientID(slug)}, "client_secret": {secret},
 		}
 		rejected := request(http.MethodPost, "/accounts"+tc.query, form, "inside",
-			`id="add-form"`, `data-dirty`, "An account already uses this ID.", `value="Fictional `+tc.name+`"`)
+			"mode replace", `id="add-slug-note"`, `data-field-error data-field-focus`, "An account already uses this ID.")
+		if strings.Contains(rejected, "<form") || strings.Contains(rejected, "<input") || strings.Contains(rejected, form.Get("name")) {
+			t.Error("the rejected Add account dialog replaced an input or returned a submitted value")
+		}
 		e.assertNoSecretsIn("rejected Add account dialog", rejected, session, secret)
 		form.Set("slug", slug)
 		created := request(http.MethodPost, "/accounts"+tc.query, form, "inside",
@@ -79,8 +82,11 @@ func TestDashboardAddDialogs(t *testing.T) {
 	}
 
 	request(http.MethodGet, "/credentials/add", nil, "open", `id="detail-dialog"`, `id="credential-form"`)
-	request(http.MethodPost, "/credentials", url.Values{"name": {" "}}, "inside",
-		`id="credential-form"`, `data-dirty`, admin.MissingCredentialName)
+	rejected := request(http.MethodPost, "/credentials", url.Values{"name": {" "}}, "inside",
+		"mode replace", `id="credential-name-note"`, `data-field-error data-field-focus`, admin.MissingCredentialName)
+	if strings.Contains(rejected, "<form") || strings.Contains(rejected, "<input") {
+		t.Error("the rejected Add credential dialog replaced an input")
+	}
 	created := request(http.MethodPost, "/credentials", url.Values{"name": {"Fictional dialog client"}}, "inside",
 		`id="detail-body"`, `id="new-token"`, "Continue", `id="credential-rows"`)
 	token := regexp.MustCompile(`>(olgw_[A-Za-z0-9_-]+)</code>`).FindStringSubmatch(created)

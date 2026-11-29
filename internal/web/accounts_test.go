@@ -127,7 +127,7 @@ func TestAccountPageStates(t *testing.T) {
 func TestAddPage(t *testing.T) {
 	handler, _, session, _ := accountsHandler(t, summary("north", "North", accounts.StatusActive))
 	body := sendForm(handler, http.MethodGet, "/operator/add", nil, session).Body.String()
-	mustContain(t, "add page", body, "data-warn-unsaved", "data-validate", `pattern="`+accounts.SlugPattern+`"`, `data-missing="`+admin.MissingSecret+`"`, `href="/operator/"`)
+	mustContain(t, "add page", body, "data-warn-unsaved", "novalidate", `pattern="`+accounts.SlugPattern+`"`, `href="/operator/"`)
 	mustNotContain(t, "add page", body, "account-row-", ">Add account </a>")
 }
 
@@ -171,6 +171,30 @@ func TestAccountFormsShowErrorsInline(t *testing.T) {
 	}
 	_, body = post("/operator/accounts/north/credentials", url.Values{"client_id": {" "}, "client_secret": {secret}})
 	mustContain(t, "rejected credentials", body, "Type the new client secret again", ">"+admin.MissingClientID+"</p>")
+}
+
+func TestRejectedAddAccountPatchesNotesWithoutValues(t *testing.T) {
+	handler, store, session, csrf := accountsHandler(t, summary("north", "North", accounts.StatusPendingAuthorization))
+	const secret = "fictional form secret"
+	values := url.Values{"csrf": {csrf}, "slug": {"Invalid Slug"}, "client_secret": {secret}}
+	req := newFormRequest(http.MethodPost, "/operator/accounts", values, session)
+	req.Header.Set("Datastar-Request", "true")
+	req.Header.Set(dialogHeader, "true")
+	res := serve(handler, req)
+	if res.Code != http.StatusOK || res.Header().Get("Content-Type") != "text/event-stream" {
+		t.Fatalf("rejected Datastar response: %d %q", res.Code, res.Header().Get("Content-Type"))
+	}
+	body := res.Body.String()
+	mustContain(t, "Datastar errors", body, "mode replace", `id="add-name-note" class="text-xs text-destructive" data-field-error data-field-focus`,
+		admin.MissingName, admin.SlugRule, admin.MissingClientID, `id="add-client_secret-note"`, "field.focus()")
+	mustNotContain(t, "Datastar errors", body, "<form", "<input", "<dialog", secret, values.Get("slug"), "Enter the client secret again.")
+
+	page := sendForm(handler, http.MethodPost, "/operator/accounts", values, session)
+	if page.Code != http.StatusBadRequest || store.mutations != 0 {
+		t.Fatalf("rejected forms: plain POST status %d, storage writes %d", page.Code, store.mutations)
+	}
+	mustContain(t, "plain errors", page.Body.String(), `value="Invalid Slug"`, admin.MissingName, admin.SlugRule, admin.MissingClientID, "Enter the client secret again.")
+	mustNotContain(t, "plain errors", page.Body.String(), secret)
 }
 
 func TestDeleteAccountOnlyBeforeAuthorization(t *testing.T) {

@@ -22,7 +22,6 @@ templ budgetForm(path, csrf string, share accounts.BudgetShare, form formState) 
 		method="post"
 		action={ templ.SafeURL(path + "/budget") }
 		novalidate
-		data-validate
 		data-warn-unsaved
 		if form.rejected() {
 			data-dirty
@@ -47,14 +46,12 @@ templ budgetForm(path, csrf string, share accounts.BudgetShare, form formState) 
 templ budgetPercentField(form formState, name, label, signal, stored string) {
 	<div class={ components.Field }>
 		@components.Label(form.fieldID(name), "") { { label } }
-		@components.Input(form.input(name, "", components.InputArgs{Required: true, Autocomplete: "off", Attributes: templ.Attributes{
+		@components.Input(form.input(name, components.InputArgs{Required: true, Autocomplete: "off", Attributes: templ.Attributes{
 			"inputmode":     "numeric",
 			"pattern":       admin.BudgetPercentPattern,
-			"data-missing":  admin.BudgetPercentRule,
-			"data-mismatch": admin.BudgetPercentRule,
 			"data-on:input": signal + " = el.value !== " + jsString(stored),
 		}}))
-		@fieldNote(form, name, "")
+		@fieldNote(form, name)
 	</div>
 }
 

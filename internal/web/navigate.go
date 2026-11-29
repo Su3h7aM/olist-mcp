@@ -43,7 +43,11 @@ func navigation(r *http.Request) string {
 
 // askLeave is true when the operator wants to stay on a page with a changed
 // form.
-const askLeave = "document.querySelector('form[data-warn-unsaved][data-dirty]') && !confirm('Leave without saving the changes?')"
+const dirtyForm = "querySelector('form[data-warn-unsaved][data-dirty]')"
+const askLeave = "document." + dirtyForm + " && !confirm('Leave without saving the changes?')"
+const askLeaveDialog = "dialog?." + dirtyForm + " && !confirm('Leave without saving the changes?')"
+const leaveClick = "const dialog = evt.target.closest?.('dialog'); " +
+	"if ((evt.target === dialog || evt.target.closest?.('[data-leaves]')) && " + askLeaveDialog + ") { evt.preventDefault(); evt.stopImmediatePropagation() }"
 
 // visit asks the server for the part of the page at the address in url, as the
 // mode says. A newer visit ends the earlier one. A failed visit is not tried
@@ -108,13 +112,17 @@ func navigationAttributes(inPlace bool, base string) templ.Attributes {
 		return nil
 	}
 	return templ.Attributes{
-		"data-signals":             "{goto: '', _here: ''}",
-		"data-init":                "history.scrollRestoration = 'manual'; $_here = location.href",
-		"data-effect":              followGoto(base),
-		"data-on:click":            clickLink(base),
-		"data-on:input":            "$_here = location.href",
-		"data-on:popstate__window": backOrForward,
-		"data-on:datastar-fetch":   answers,
+		"data-signals":                 "{goto: '', _here: ''}",
+		"data-init":                    "history.scrollRestoration = 'manual'; $_here = location.href",
+		"data-effect":                  followGoto(base),
+		"data-on:click":                clickLink(base),
+		"data-on:input":                "$_here = location.href; evt.target.form?.matches('[data-warn-unsaved]') && evt.target.form.setAttribute('data-dirty', '')",
+		"data-on:submit__capture":      "evt.target.removeAttribute('data-dirty')",
+		"data-on:click__capture":       leaveClick,
+		"data-on:cancel__capture":      "const dialog = evt.target; if (" + askLeaveDialog + ") evt.preventDefault()",
+		"data-on:beforeunload__window": "if (document." + dirtyForm + ") { evt.preventDefault(); evt.returnValue = ' ' }",
+		"data-on:popstate__window":     backOrForward,
+		"data-on:datastar-fetch":       answers,
 	}
 }
 

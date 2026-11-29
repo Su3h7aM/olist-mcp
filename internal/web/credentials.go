@@ -43,7 +43,7 @@ func (d dashboard) credentialsHome(w http.ResponseWriter, r *http.Request, curre
 }
 
 func (d dashboard) addCredentialPage(w http.ResponseWriter, r *http.Request, current session) {
-	d.showAddCredential(w, r, current, http.StatusOK, formState{id: formCredential})
+	d.showAddCredential(w, r, current, http.StatusOK, formState{formSpec: credentialSpec})
 }
 
 func (d dashboard) showAddCredential(w http.ResponseWriter, r *http.Request, current session, status int, form formState) {
@@ -82,9 +82,8 @@ func (d dashboard) noCredential(r *http.Request) (bool, error) {
 func (d dashboard) createCredential(w http.ResponseWriter, r *http.Request, current session) {
 	created, err := d.credentials.Create(r.Context(), current.operator(r), r.PostForm.Get("name"))
 	if err != nil {
-		d.finishForm(w, r, err, d.credentialEnd("", ""), credentialSpec, func(form formState) (templ.Component, func()) {
-			first, err := d.noCredential(r)
-			return addCredentialForm(current.csrf, form, d.addCredentialTarget(r, err == nil && first)), func() { d.showAddCredential(w, r, current, http.StatusBadRequest, form) }
+		d.finishForm(w, r, err, d.credentialEnd("", ""), credentialSpec, func(form formState) {
+			d.showAddCredential(w, r, current, http.StatusBadRequest, form)
 		})
 		return
 	}
@@ -117,7 +116,7 @@ func (d dashboard) showCredential(w http.ResponseWriter, r *http.Request, curren
 	if !ok {
 		return
 	}
-	rate.id = formRate
+	rate.formSpec = rateSpec
 	if rate.values == nil {
 		rate.values = map[string]string{"rate": rateText(data.credential)}
 	}
@@ -183,7 +182,7 @@ func (d dashboard) finishAccess(w http.ResponseWriter, r *http.Request, current 
 	if !ok {
 		return
 	}
-	rate := formState{id: formRate, values: map[string]string{"rate": rateText(data.credential)}}
+	rate := formState{formSpec: rateSpec, values: map[string]string{"rate": rateText(data.credential)}}
 	now := time.Now()
 	stream := datastar.NewSSE(w, r)
 	if replaceDetail(stream, d.credentialView(current, data, rate, now, noticeFor(done, data.credential.Name))) != nil {
@@ -199,12 +198,8 @@ func (d dashboard) setRate(w http.ResponseWriter, r *http.Request, current sessi
 	if err == nil {
 		err = d.credentials.SetRate(r.Context(), current.operator(r), id, rate)
 	}
-	d.finishForm(w, r, err, d.credentialEnd(noticeRate, id), rateSpec, func(form formState) (templ.Component, func()) {
-		stored := ""
-		if credential, err := d.credentials.Get(r.Context(), id); err == nil {
-			stored = rateText(credential)
-		}
-		return rateForm(d.credentialPath(id), current.csrf, stored, form), func() { d.showCredential(w, r, current, http.StatusBadRequest, form) }
+	d.finishForm(w, r, err, d.credentialEnd(noticeRate, id), rateSpec, func(form formState) {
+		d.showCredential(w, r, current, http.StatusBadRequest, form)
 	})
 }
 

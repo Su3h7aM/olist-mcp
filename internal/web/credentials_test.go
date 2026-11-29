@@ -165,7 +165,7 @@ func TestCredentialsHomeAndPages(t *testing.T) {
 
 	f.get("/credentials/missing", http.StatusNotFound)
 	body = f.get("/credentials/add", http.StatusOK)
-	mustContain(t, "add page", body, `href="/operator/credentials"`, `data-missing="`+admin.MissingCredentialName+`"`)
+	mustContain(t, "add page", body, `href="/operator/credentials"`, `name="name"`, "required", "novalidate")
 
 	f.store.list = nil
 	res := sendForm(f.handler, http.MethodGet, "/operator/credentials", nil, f.session)

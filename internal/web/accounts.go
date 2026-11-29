@@ -65,7 +65,7 @@ func (d dashboard) showAccount(w http.ResponseWriter, r *http.Request, current s
 }
 
 func (d dashboard) accountView(current session, account storage.AccountSummary, forms accountForms, now time.Time, note notice) rowDetail {
-	forms.rename.id, forms.credentials.id, forms.budget.id = formRename, formCredentials, formBudget
+	forms.rename.formSpec, forms.credentials.formSpec, forms.budget.formSpec = renameSpec, credentialsSpec, budgetSpec
 	if forms.rename.values == nil {
 		forms.rename.values = map[string]string{"name": account.Name}
 	}
@@ -96,7 +96,7 @@ func findAccount(list []storage.AccountSummary, slug string) (storage.AccountSum
 
 // addPage serves the Add account form.
 func (d dashboard) addPage(w http.ResponseWriter, r *http.Request, current session) {
-	d.showAddPage(w, r, current, http.StatusOK, formState{id: formAdd})
+	d.showAddPage(w, r, current, http.StatusOK, formState{formSpec: addSpec})
 }
 
 func (d dashboard) showAddPage(w http.ResponseWriter, r *http.Request, current session, status int, form formState) {
@@ -148,10 +148,8 @@ func (d dashboard) addAccount(w http.ResponseWriter, r *http.Request, current se
 		d.finishAddAccount(w, r, current, slug)
 		return
 	}
-	d.finishForm(w, r, err, d.accountEnd(noticeAdded, slug), addSpec, func(form formState) (templ.Component, func()) {
-		list, err := d.accounts.List(r.Context())
-		first := err == nil && len(list) == 0
-		return addAccountForm(current.csrf, form, d.addAccountTarget(r, first)), func() { d.showAddPage(w, r, current, http.StatusBadRequest, form) }
+	d.finishForm(w, r, err, d.accountEnd(noticeAdded, slug), addSpec, func(form formState) {
+		d.showAddPage(w, r, current, http.StatusBadRequest, form)
 	})
 }
 
@@ -185,22 +183,16 @@ func (d dashboard) finishAddAccount(w http.ResponseWriter, r *http.Request, curr
 func (d dashboard) renameAccount(w http.ResponseWriter, r *http.Request, current session) {
 	slug := r.PathValue("slug")
 	err := d.accounts.Rename(r.Context(), current.operator(r), slug, r.PostForm.Get("name"))
-	d.finishForm(w, r, err, d.accountEnd(noticeRenamed, slug), renameSpec, func(form formState) (templ.Component, func()) {
-		return d.renameFragment(r, current, slug, form), func() { d.showAccount(w, r, current, http.StatusBadRequest, accountForms{rename: form}) }
+	d.finishForm(w, r, err, d.accountEnd(noticeRenamed, slug), renameSpec, func(form formState) {
+		d.showAccount(w, r, current, http.StatusBadRequest, accountForms{rename: form})
 	})
 }
 
 func (d dashboard) editBudget(w http.ResponseWriter, r *http.Request, current session) {
 	slug := r.PathValue("slug")
 	err := d.accounts.EditBudget(r.Context(), current.operator(r), slug, r.PostForm.Get(admin.BudgetReadField), r.PostForm.Get(admin.BudgetWriteField))
-	d.finishForm(w, r, err, d.accountEnd(noticeBudget, slug), budgetSpec, func(form formState) (templ.Component, func()) {
-		var stored accounts.BudgetShare
-		if list, err := d.accounts.List(r.Context()); err == nil {
-			if account, ok := findAccount(list, slug); ok {
-				stored = account.BudgetShare
-			}
-		}
-		return budgetForm(d.accountPath(slug), current.csrf, stored, form), func() { d.showAccount(w, r, current, http.StatusBadRequest, accountForms{budget: form}) }
+	d.finishForm(w, r, err, d.accountEnd(noticeBudget, slug), budgetSpec, func(form formState) {
+		d.showAccount(w, r, current, http.StatusBadRequest, accountForms{budget: form})
 	})
 }
 
@@ -209,20 +201,9 @@ func (d dashboard) editCredentials(w http.ResponseWriter, r *http.Request, curre
 	secret := []byte(r.PostForm.Get("client_secret"))
 	defer clear(secret)
 	err := d.accounts.EditCredentials(r.Context(), current.operator(r), slug, r.PostForm.Get("client_id"), secret)
-	d.finishForm(w, r, err, d.accountEnd(noticeCredentials, slug), credentialsSpec, func(form formState) (templ.Component, func()) {
-		return credentialsForm(d.accountPath(slug), current.csrf, form), func() { d.showAccount(w, r, current, http.StatusBadRequest, accountForms{credentials: form}) }
+	d.finishForm(w, r, err, d.accountEnd(noticeCredentials, slug), credentialsSpec, func(form formState) {
+		d.showAccount(w, r, current, http.StatusBadRequest, accountForms{credentials: form})
 	})
-}
-
-// renameFragment is the rename form with an error, for a Datastar patch.
-func (d dashboard) renameFragment(r *http.Request, current session, slug string, form formState) templ.Component {
-	name := ""
-	if list, err := d.accounts.List(r.Context()); err == nil {
-		if account, ok := findAccount(list, slug); ok {
-			name = account.Name
-		}
-	}
-	return renameForm(d.accountPath(slug), current.csrf, name, form)
 }
 
 func (d dashboard) deleteAccount(w http.ResponseWriter, r *http.Request, current session) {

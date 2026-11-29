@@ -4,7 +4,6 @@ import (
 	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
-	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 	"github.com/Su3h7aM/olist-mcp/internal/web/components"
 )
@@ -224,7 +223,6 @@ templ renameForm(path, csrf, name string, form formState) {
 		method="post"
 		action={ templ.SafeURL(path + "/rename") }
 		novalidate
-		data-validate
 		class={ components.Section, components.Separated, components.Field }
 		data-signals={ "{renamed: " + changed + "}" }
 		data-on:submit__prevent={ postForm(path + "/rename") }
@@ -232,13 +230,12 @@ templ renameForm(path, csrf, name string, form formState) {
 		@formToken(csrf)
 		@components.Label(form.fieldID("name"), "") { Account name }
 		<div class="flex gap-3 sm:gap-6">
-			@components.Input(form.input("name", "", components.InputArgs{Required: true, Autocomplete: "off", Attributes: templ.Attributes{
-				"data-missing":  admin.MissingName,
+			@components.Input(form.input("name", components.InputArgs{Required: true, Autocomplete: "off", Attributes: templ.Attributes{
 				"data-on:input": "$renamed = el.value.trim() !== " + jsString(name),
 			}}))
 			@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: "sm:w-40", Attributes: templ.Attributes{"data-attr:disabled": "!$renamed"}}) { Rename }
 		</div>
-		@fieldNote(form, "name", "")
+		@fieldNote(form, "name")
 	</form>
 }
 
@@ -266,7 +263,6 @@ templ addAccountForm(csrf string, form formState, target addFormTarget) {
 		method="post"
 		action={ templ.SafeURL(target.action) }
 		novalidate
-		data-validate
 		data-warn-unsaved
 		if form.rejected() {
 			data-dirty
@@ -278,20 +274,18 @@ templ addAccountForm(csrf string, form formState, target addFormTarget) {
 		@formToken(csrf)
 		<p class="text-sm text-muted-foreground">You authorize the account in Olist next.</p>
 		<div class="grid gap-5 sm:grid-cols-2 sm:gap-6">
-			@formField(form, "name", "Account name", "") {
-				@components.Input(form.input("name", "", components.InputArgs{Placeholder: "e.g. Riverside Store", Required: true, Attributes: templ.Attributes{"data-missing": admin.MissingName}}))
+			@formField(form, "name", "Account name") {
+				@components.Input(form.input("name", components.InputArgs{Placeholder: "e.g. Riverside Store", Required: true}))
 			}
-			@formField(form, "slug", "Account ID (slug)", admin.SlugRule) {
-				@components.Input(form.input("slug", admin.SlugRule, components.InputArgs{Placeholder: "e.g. riverside_store", Required: true, Class: "font-mono", Attributes: templ.Attributes{
+			@formField(form, "slug", "Account ID (slug)") {
+				@components.Input(form.input("slug", components.InputArgs{Placeholder: "e.g. riverside_store", Required: true, Class: "font-mono", Attributes: templ.Attributes{
 					"maxlength":     "40",
 					"spellcheck":    "false",
 					"pattern":       accounts.SlugPattern,
-					"data-missing":  admin.SlugRule,
-					"data-mismatch": admin.SlugRule,
 				}}))
 			}
 		</div>
-		@credentialFields(form, clientSecretHint, true)
+		@credentialFields(form, true)
 		<div class="flex flex-col gap-3 sm:flex-row sm:justify-end">
 			if target.back != "" {
 				@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(target.back), Variant: "outline", Class: components.Action, Attributes: target.cancel()}) { Cancel }
@@ -301,15 +295,11 @@ templ addAccountForm(csrf string, form formState, target addFormTarget) {
 	</form>
 }
 
-const clientIDHint = "From the app you created in the Olist developer area."
-const clientSecretHint = "Shown with the client ID in the Olist developer area. It is stored encrypted."
-const storedSecretHint = "A secret is stored. Type a new one to replace it."
-
 // credentialFields are the client ID and secret, shared by Add account and
 // Edit credentials. The secret is never sent back; required is false when a
 // secret is stored and an empty field keeps it. Show appears once the field
 // has content.
-templ credentialFields(form formState, secretHint string, required bool) {
+templ credentialFields(form formState, required bool) {
 	{{
 		reveal := "$" + form.id + "_reveal"
 		filled := "$" + form.id + "_filled"
@@ -318,16 +308,13 @@ templ credentialFields(form formState, secretHint string, required bool) {
 			"data-attr:type": reveal + " ? 'text' : 'password'",
 			"data-on:input":  filled + " = el.value !== ''",
 		}
-		if required {
-			secret["data-missing"] = admin.MissingSecret
-		}
 	}}
-	@formField(form, "client_id", "Client ID", clientIDHint) {
-		@components.Input(form.input("client_id", clientIDHint, components.InputArgs{Required: true, Class: "font-mono", Attributes: templ.Attributes{"spellcheck": "false", "data-missing": admin.MissingClientID}}))
+	@formField(form, "client_id", "Client ID") {
+		@components.Input(form.input("client_id", components.InputArgs{Required: true, Class: "font-mono", Attributes: templ.Attributes{"spellcheck": "false"}}))
 	}
-	@formField(form, "client_secret", "Client secret", secretHint) {
+	@formField(form, "client_secret", "Client secret") {
 		<div class="relative" data-signals={ "{" + form.id + "_reveal: false, " + form.id + "_filled: false}" }>
-			@components.Input(form.input("client_secret", secretHint, components.InputArgs{Type: "password", Autocomplete: "new-password", Required: required, Class: "pr-20 font-mono", Attributes: secret}))
+			@components.Input(form.input("client_secret", components.InputArgs{Type: "password", Autocomplete: "new-password", Required: required, Class: "pr-20 font-mono", Attributes: secret}))
 			<button
 				type="button"
 				class="absolute inset-y-0 right-0 hidden min-w-16 items-center justify-center rounded-r-md px-3 text-sm font-medium text-muted-foreground outline-none not-[.hidden]:inline-flex hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
@@ -343,26 +330,31 @@ templ credentialFields(form formState, secretHint string, required bool) {
 	}
 }
 
-templ formField(form formState, name, label, hint string) {
+templ formField(form formState, name, label string) {
 	<div class={ components.Field }>
 		@components.Label(form.fieldID(name), "") { { label } }
 		{ children... }
-		@fieldNote(form, name, hint)
+		@fieldNote(form, name)
 	</div>
 }
 
-// fieldNote is the line under a field. It is always in the page, hidden when
-// empty, so the browser check in assets/form.js can show an error in it with
-// the same classes.
-templ fieldNote(form formState, name, hint string) {
-	{{ text, problem := form.note(name, hint) }}
+templ validationNotes(form formState) {
+	for _, field := range form.fields {
+		@fieldNote(form, field.name)
+	}
+}
+
+templ fieldNote(form formState, name string) {
+	{{ text, problem := form.note(name) }}
 	<p
 		id={ form.fieldID(name) + "-note" }
 		class={ templ.KV(components.Problem, problem), templ.KV(components.Hint, !problem) }
-		data-hint-class={ components.Hint }
-		data-problem-class={ components.Problem }
-		data-hint={ hint }
 		hidden?={ text == "" }
+		if form.inPlace {
+			data-field-error?={ problem }
+			data-field-focus?={ form.first == name }
+			data-init={ syncFieldNote }
+		}
 	>{ text }</p>
 }
 
@@ -391,12 +383,11 @@ templ credentialsForm(path, csrf string, form formState) {
 		novalidate
 		autocomplete="off"
 		class="mt-5"
-		data-validate
 		data-on:submit__prevent={ postForm(path + "/credentials") }
 	>
 		@formToken(csrf)
 		<div class="grid gap-5">
-			@credentialFields(form, storedSecretHint, false)
+			@credentialFields(form, false)
 		</div>
 		@components.DialogFooter() {
 			@components.Button(components.ButtonArgs{Variant: "outline", Attributes: templ.Attributes{"data-on:click": components.DialogClose}}) { Cancel }
