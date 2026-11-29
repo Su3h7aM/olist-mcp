@@ -35,6 +35,8 @@ type AccessLogEntry struct {
 	Status         int
 	ErrorCode      string
 	Attempts       int
+	ReadSource     string
+	ReadThroughs   int
 	DurationMs     float64
 	ResponseBytes  int64
 }

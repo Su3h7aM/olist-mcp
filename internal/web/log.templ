@@ -293,6 +293,16 @@ templ requestDetail(base string, entry storage.AccessLogEntry, accountName func(
 		@detail("Calls to Olist") {
 			{ strconv.Itoa(entry.Attempts) }
 		}
+		if entry.ReadSource != "" {
+			@detail("Read source") {
+				{ readSourceText(entry.ReadSource) }
+			}
+			if entry.ReadThroughs > 0 {
+				@detail("Read-through requests") {
+					{ strconv.Itoa(entry.ReadThroughs) }
+				}
+			}
+		}
 		@detail("Request ID") {
 			<code class="font-mono">{ entry.RequestID }</code>
 		}

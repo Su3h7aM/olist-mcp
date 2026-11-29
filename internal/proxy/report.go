@@ -25,9 +25,29 @@ type Report struct {
 	// Attempts is the number of requests sent to Olist.
 	Attempts        int
 	AccountAttempts map[string]int
+	ReadSource      string
+	ReadThroughs    int
 	// Cause is the error behind a failure, if there is one. Its text can hold
 	// data of a request or of a response: never write that text to a log.
 	Cause error
+}
+
+const (
+	SourceReplica     = "replica"
+	SourceReadThrough = "read_through"
+	SourceLive        = "live"
+	SourceMixed       = "mixed"
+)
+
+func (r *Report) RecordRead(source string) {
+	if r.ReadSource == "" {
+		r.ReadSource = source
+	} else if r.ReadSource != source {
+		r.ReadSource = SourceMixed
+	}
+	if source == SourceReadThrough {
+		r.ReadThroughs++
+	}
 }
 
 // WriteUnauthorized answers a caller that gave no valid service credential.

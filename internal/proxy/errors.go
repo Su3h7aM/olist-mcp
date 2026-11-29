@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strconv"
 	"time"
+
+	"github.com/Su3h7aM/olist-mcp/internal/olist"
 )
 
 // failure is an error that the caller of the proxy receives. Its text is fixed,
@@ -21,7 +23,8 @@ type failure struct {
 	retryAfter time.Duration
 	// cause is the internal error behind the failure. It goes to the Report
 	// only, never to the caller.
-	cause error
+	cause    error
+	upstream *olist.Response
 }
 
 func (f *failure) Error() string { return f.message }
@@ -55,7 +58,7 @@ var (
 	errTooLarge         = failure{status: http.StatusBadGateway, code: "response_too_large", message: "the response of Olist is too large"}
 	errTimeout          = failure{status: http.StatusGatewayTimeout, code: "upstream_timeout", message: "the request timed out"}
 	errCanceled         = failure{status: http.StatusServiceUnavailable, code: "request_canceled", message: "the request was canceled"}
-	errInternal         = failure{status: http.StatusInternalServerError, code: "internal_error", message: "the gateway cannot send the request"}
+	errInternal         = failure{status: http.StatusInternalServerError, code: "internal_error", message: "the request could not be completed"}
 )
 
 // contextFailure describes why the context of a request ended.

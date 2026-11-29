@@ -142,8 +142,13 @@ func New(o Options) (*Handler, error) {
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var report Report
 	if res, f := h.serve(r, &report); f != nil {
-		answer := f.answer(w)
-		report.Status, report.Code, report.Cause = answer.Status, answer.Code, answer.Cause
+		report.Status, report.Code, report.Cause = f.status, f.code, f.cause
+		if r.Method == http.MethodGet && f.upstream != nil {
+			report.Status = f.upstream.Status
+			forward(w, f.upstream)
+		} else {
+			f.write(w)
+		}
 	} else {
 		report.Status = res.Status
 		forward(w, res)

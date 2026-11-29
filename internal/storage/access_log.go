@@ -27,6 +27,8 @@ type AccessLogEntry struct {
 	Status         int
 	ErrorCode      string
 	Attempts       int
+	ReadSource     string
+	ReadThroughs   int
 	DurationMs     float64
 	ResponseBytes  int64
 }
@@ -67,6 +69,8 @@ var accessLogColumns = []string{
 	"status",
 	"error_code",
 	"attempts",
+	"read_source",
+	"read_throughs",
 	"duration_ms",
 	"response_bytes",
 }
@@ -102,6 +106,8 @@ func (s *Store) InsertAccessLogs(ctx context.Context, entries []AccessLogEntry) 
 			e.Status,
 			e.ErrorCode,
 			e.Attempts,
+			e.ReadSource,
+			e.ReadThroughs,
 			e.DurationMs,
 			e.ResponseBytes,
 		}
@@ -124,7 +130,7 @@ func (s *Store) PurgeAccessLogs(ctx context.Context, before time.Time) (int64, e
 
 const selectAccessLogs = `SELECT id, occurred_at, request_id, credential_id::text, credential_name, token_prefix,
 	client_ip, account_slug, operation_id, method, path, query_string, fixed_filters,
-	status, error_code, attempts, duration_ms, response_bytes
+	status, error_code, attempts, read_source, read_throughs, duration_ms, response_bytes
 	FROM access_log`
 
 // ListAccessLogs returns access log rows matching filter, newest first. With
@@ -252,7 +258,7 @@ func scanAccessLog(row pgx.CollectableRow) (AccessLogEntry, error) {
 	if err := row.Scan(
 		&e.ID, &e.OccurredAt, &e.RequestID, &e.CredentialID, &e.CredentialName, &e.TokenPrefix,
 		&e.ClientIP, &e.AccountSlug, &e.OperationID, &e.Method, &e.Path, &e.QueryString, &rawFilters,
-		&e.Status, &e.ErrorCode, &e.Attempts, &e.DurationMs, &e.ResponseBytes,
+		&e.Status, &e.ErrorCode, &e.Attempts, &e.ReadSource, &e.ReadThroughs, &e.DurationMs, &e.ResponseBytes,
 	); err != nil {
 		return AccessLogEntry{}, err
 	}

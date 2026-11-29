@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/Su3h7aM/olist-mcp/internal/proxy"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 	"github.com/Su3h7aM/olist-mcp/tests/demo"
 )
@@ -54,6 +55,7 @@ func seedAccessLog(ctx context.Context, env *demo.Env) error {
 			entry.CredentialID, entry.CredentialName, entry.TokenPrefix = &credential.ID, credential.Name, credential.TokenPrefix
 			if example.status == http.StatusOK {
 				entry.Attempts = 1
+				entry.ReadSource, entry.ReadThroughs = proxy.SourceReadThrough, 1
 			}
 		} else if ok {
 			entry.TokenPrefix = credential.TokenPrefix

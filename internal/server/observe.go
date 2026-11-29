@@ -223,6 +223,8 @@ func buildAccessLogEntry(occurredAt time.Time, id string, r *http.Request, statu
 		Status:         status,
 		ErrorCode:      state.report.Code,
 		Attempts:       state.report.Attempts,
+		ReadSource:     state.report.ReadSource,
+		ReadThroughs:   state.report.ReadThroughs,
 		DurationMs:     float64(elapsed.Microseconds()) / 1000,
 		ResponseBytes:  responseBytes,
 	}

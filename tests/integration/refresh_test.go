@@ -91,7 +91,7 @@ func TestSecondUnauthorizedResponse(t *testing.T) {
 	g.authorize("empresa_01")
 	e.olist.script("empresa_01", fault{status: 401}, fault{status: 401})
 	res := g.get("empresa_01", "/pedidos")
-	e.assertError(res, http.StatusBadGateway, "credential_rejected")
+	assertERPError(t, res, http.StatusUnauthorized)
 	if got := e.provider.refreshCount(); got != 1 {
 		t.Errorf("refresh calls = %d, want 1", got)
 	}

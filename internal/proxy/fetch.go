@@ -38,16 +38,24 @@ func (h *Handler) fetch(ctx context.Context, cred *policy.Credential, accountID 
 		return nil, f
 	}
 	renewed := false
+	var limitedResponse *olist.Response
 	for failures := 0; ; {
 		request.Token = token
 		res, limited, err := h.attempt(ctx, cred, accountID, budget, request, lane, report)
 
 		if res != nil && res.Status == http.StatusUnauthorized && !limited {
 			if renewed {
-				return nil, errCredential.because(nil)
+				failure := errCredential.because(nil)
+				if err == nil && !res.EchoesToken(token) {
+					failure.upstream = res
+				}
+				return nil, failure
 			}
 			renewed = true
 			if token, f = h.renew(ctx, accountID, token); f != nil {
+				if err == nil && !res.EchoesToken(request.Token) {
+					f.upstream = res
+				}
 				return nil, f
 			}
 			continue
@@ -59,6 +67,14 @@ func (h *Handler) fetch(ctx context.Context, cred *policy.Credential, accountID 
 				return nil, errBadResponse.because(nil)
 			}
 			return res, nil
+		}
+		if err == nil && res != nil && res.Status >= http.StatusBadRequest && !res.EchoesToken(token) {
+			f.upstream = res
+		}
+		if limited {
+			limitedResponse = f.upstream
+		} else if f.code == errRateLimited.code && res == nil {
+			f.upstream = limitedResponse
 		}
 		failures++
 		if !transient || failures >= h.retry.Attempts {

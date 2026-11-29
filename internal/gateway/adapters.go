@@ -128,6 +128,8 @@ func (a accessLogStore) InsertAccessLogs(ctx context.Context, entries []server.A
 			Status:         e.Status,
 			ErrorCode:      e.ErrorCode,
 			Attempts:       e.Attempts,
+			ReadSource:     e.ReadSource,
+			ReadThroughs:   e.ReadThroughs,
 			DurationMs:     e.DurationMs,
 			ResponseBytes:  e.ResponseBytes,
 		}

@@ -30,10 +30,10 @@ func TestUpstreamFailures(t *testing.T) {
 		code    string // empty for success
 		calls   int
 	}{
-		"403":              {"empresa_01", []fault{status(403)}, 403, "permission_denied", 1},
+		"403":              {"empresa_01", []fault{status(403)}, 403, "erp", 1},
 		"429 then success": {"empresa_02", []fault{{status: 429, headers: map[string]string{"Retry-After": "0"}}}, 200, "", 2},
 		"500 then success": {"empresa_03", []fault{status(500)}, 200, "", 2},
-		"503 always":       {"empresa_04", []fault{status(503), status(503), status(503)}, 502, "upstream_unavailable", 3},
+		"503 always":       {"empresa_04", []fault{status(503), status(503), status(503)}, 503, "erp", 3},
 		"timeout":          {"empresa_05", []fault{{hang: true}, {hang: true}, {hang: true}}, 504, "upstream_timeout", 3},
 		"redirect": {"empresa_06", []fault{{status: 302, headers: map[string]string{"Location": trap.URL + "/pedidos"}}},
 			502, "upstream_invalid_response", 1},
@@ -44,6 +44,8 @@ func TestUpstreamFailures(t *testing.T) {
 			res := g.get(tc.company, "/pedidos")
 			if tc.code == "" {
 				e.assertData(res, tc.company, "/pedidos")
+			} else if tc.code == "erp" {
+				assertERPError(t, res, tc.status)
 			} else {
 				e.assertError(res, tc.status, tc.code)
 			}
@@ -79,9 +81,13 @@ func TestALimitedAccountDoesNotBlockTheOthers(t *testing.T) {
 
 	// The wait is longer than the request, so the gateway answers at once.
 	e.olist.script("empresa_01", fault{status: 429, headers: map[string]string{"Retry-After": "60"}})
-	for range 2 {
+	for index := range 2 {
 		res := g.get("empresa_01", "/pedidos")
-		e.assertError(res, http.StatusTooManyRequests, "rate_limited")
+		if index == 0 {
+			assertERPError(t, res, http.StatusTooManyRequests)
+		} else {
+			e.assertError(res, http.StatusTooManyRequests, "rate_limited")
+		}
 		if res.header.Get("Retry-After") == "" {
 			t.Error("no Retry-After")
 		}
@@ -95,6 +101,13 @@ func TestALimitedAccountDoesNotBlockTheOthers(t *testing.T) {
 		`gateway_upstream_limit_responses_total{account="empresa_02"} 0`,
 		`gateway_upstream_attempts_total{account="empresa_01"} 1`,
 	)
+}
+
+func assertERPError(t *testing.T, res response, status int) {
+	t.Helper()
+	if res.status != status || strings.TrimSpace(res.body) != `{"mensagem":"`+privateData+`"}` {
+		t.Fatalf("ERP error = %d %s, want HTTP %d and the original body", res.status, res.body, status)
+	}
 }
 
 func TestWaitForTheBudgetShowsInTheMetrics(t *testing.T) {

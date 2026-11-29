@@ -100,21 +100,22 @@ func TestUpstreamOutcomes(t *testing.T) {
 		rejected   int
 		elapsed    time.Duration // with no jitter, the backoffs are 0.5 s and 1 s
 		retryAfter string
+		passStatus int
 	}{
 		"success":                  {replies: []reply{ok}, calls: 1},
 		"401 then success":         {replies: []reply{unauthorized, ok}, calls: 2, rejected: 1},
-		"401 twice":                {replies: []reply{unauthorized}, want: &errCredential, calls: 2, rejected: 1},
+		"401 twice":                {replies: []reply{unauthorized}, passStatus: 401, calls: 2, rejected: 1},
 		"401 is no failed attempt": {replies: []reply{status(500), unauthorized, status(500), ok}, calls: 4, rejected: 1, elapsed: 1500 * time.Millisecond},
-		"403":                      {replies: []reply{status(403)}, want: &errPermission, calls: 1},
+		"403":                      {replies: []reply{status(403)}, passStatus: 403, calls: 1},
 		"403 at the limit":         {replies: []reply{status(403, "X-RateLimit-Remaining", "0", "X-RateLimit-Reset", "7"), ok}, calls: 2, elapsed: 7 * time.Second},
 		"429 with Retry-After":     {replies: []reply{status(429, "Retry-After", "5"), ok}, calls: 2, elapsed: 5 * time.Second},
 		"429 with reset":           {replies: []reply{status(429, "X-RateLimit-Reset", "9"), ok}, calls: 2, elapsed: 9 * time.Second},
-		"429 always":               {replies: []reply{status(429, "Retry-After", "2")}, want: &errRateLimited, calls: 3, elapsed: 4 * time.Second, retryAfter: "2"},
-		"429 past the deadline":    {replies: []reply{status(429, "Retry-After", "3600")}, want: &errRateLimited, calls: 1, retryAfter: "3600"},
+		"429 always":               {replies: []reply{status(429, "Retry-After", "2")}, passStatus: 429, calls: 3, elapsed: 4 * time.Second, retryAfter: "2"},
+		"429 past the deadline":    {replies: []reply{status(429, "Retry-After", "3600")}, passStatus: 429, calls: 1, retryAfter: "3600"},
 		"500 then success":         {replies: []reply{status(500), status(502), ok}, calls: 3, elapsed: 1500 * time.Millisecond},
-		"503 always":               {replies: []reply{status(503)}, want: &errUnavailable, calls: 3, elapsed: 1500 * time.Millisecond},
+		"503 always":               {replies: []reply{status(503)}, passStatus: 503, calls: 3, elapsed: 1500 * time.Millisecond},
 		"503 with Retry-After":     {replies: []reply{status(503, "Retry-After", "30"), ok}, calls: 2, elapsed: 30 * time.Second},
-		"503 past the deadline":    {replies: []reply{status(503, "Retry-After", "60")}, want: &errUnavailable, calls: 1, retryAfter: "60"},
+		"503 past the deadline":    {replies: []reply{status(503, "Retry-After", "60")}, passStatus: 503, calls: 1, retryAfter: "60"},
 		"transport then success":   {replies: []reply{{err: reset}, ok}, calls: 2, elapsed: 500 * time.Millisecond},
 		"transport always":         {replies: []reply{{err: reset}}, want: &errUnavailable, calls: 3, elapsed: 1500 * time.Millisecond},
 		"timeout then success":     {replies: []reply{{hang: true}, ok}, calls: 2, elapsed: 5500 * time.Millisecond},
@@ -133,7 +134,11 @@ func TestUpstreamOutcomes(t *testing.T) {
 				start := time.Now()
 				w := get(t, handler, orderURL)
 
-				if tc.want != nil {
+				if tc.passStatus != 0 {
+					if w.Code != tc.passStatus || w.Body.String() != tc.replies[0].body {
+						t.Errorf("response = %d %q, want ERP response %d", w.Code, w.Body, tc.passStatus)
+					}
+				} else if tc.want != nil {
 					assertError(t, w, *tc.want)
 				} else if w.Code != http.StatusOK || w.Body.String() != "{}" {
 					t.Errorf("response = %d %q, want success", w.Code, w.Body)
@@ -182,9 +187,15 @@ func TestTokenFailures(t *testing.T) {
 		"rejection cannot refresh now":  {rejectedErr: ErrTemporary, want: errUnavailable, calls: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
-			h := newHarness(reply{status: 401})
+			const rejectedBody = `{"mensagem":"authorization rejected"}`
+			h := newHarness(reply{status: 401, body: rejectedBody})
 			h.tokens.tokenErr, h.tokens.rejectedErr = tc.tokenErr, tc.rejectedErr
-			assertError(t, get(t, h.handler(t), ordersURL), tc.want)
+			res := get(t, h.handler(t), ordersURL)
+			if tc.rejectedErr == nil {
+				assertError(t, res, tc.want)
+			} else if res.Code != http.StatusUnauthorized || res.Body.String() != rejectedBody {
+				t.Fatalf("ERP authorization error = %d %s", res.Code, res.Body)
+			}
 			if got := h.upstream.calls(); got != tc.calls {
 				t.Errorf("calls = %d, want %d", got, tc.calls)
 			}
@@ -218,7 +229,9 @@ func TestBlockedAccountDoesNotBlockOthers(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newHarness(reply{status: 429, headers: []string{"Retry-After", "90"}}, reply{status: 200})
 		handler := h.handler(t)
-		assertError(t, get(t, handler, ordersURL), errRateLimited)
+		if res := get(t, handler, ordersURL); res.Code != http.StatusTooManyRequests || res.Header().Get("Retry-After") != "90" {
+			t.Fatalf("ERP response = %d with Retry-After %q", res.Code, res.Header().Get("Retry-After"))
+		}
 
 		// The next request fails at once, with no upstream call.
 		assertError(t, get(t, handler, ordersURL), errRateLimited)

@@ -9,10 +9,26 @@ import (
 	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
+	"github.com/Su3h7aM/olist-mcp/internal/proxy"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 	"github.com/a-h/templ"
 	"github.com/starfederation/datastar-go/datastar"
 )
+
+func readSourceText(source string) string {
+	switch source {
+	case proxy.SourceReplica:
+		return "Replica"
+	case proxy.SourceReadThrough:
+		return "Read-through"
+	case proxy.SourceLive:
+		return "Live request"
+	case proxy.SourceMixed:
+		return "Mixed"
+	default:
+		return "Unknown"
+	}
+}
 
 // period is a choice of how far back the log and usage pages look.
 type period struct {

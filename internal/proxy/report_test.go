@@ -93,6 +93,9 @@ func TestReport(t *testing.T) {
 					method = http.MethodGet
 				}
 				got := reportOf(t, h, httptest.NewRequest(method, tc.target, nil))
+				if tc.want.Attempts > 0 || name == "token failure" {
+					tc.want.ReadSource = SourceLive
+				}
 				if !errors.Is(got.Cause, tc.want.Cause) && tc.want.Cause != nil {
 					t.Errorf("cause = %v, want %v", got.Cause, tc.want.Cause)
 				}
@@ -112,8 +115,8 @@ func TestRetryAfterDateUsesTheClock(t *testing.T) {
 		h.options.Now = func() time.Time { return date.Add(-90 * time.Second) }
 		w := get(t, h.handler(t), ordersURL)
 		// The wait passes the request deadline, so the caller gets it.
-		if got := w.Header().Get("Retry-After"); got != "90" {
-			t.Errorf("Retry-After = %q, want 90", got)
+		if got := w.Header().Get("Retry-After"); got != date.Format(http.TimeFormat) {
+			t.Errorf("Retry-After = %q, want %s", got, date.Format(http.TimeFormat))
 		}
 	})
 }
