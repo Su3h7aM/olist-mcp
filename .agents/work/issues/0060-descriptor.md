@@ -1,33 +1,34 @@
-# 0060: One evaluator and one resource descriptor
+# 0060: Resource descriptors, one evaluator and demand planning
 
 - status: open
 - agent: -
 - branch: issue/0060-descriptor
 - depends-on: 0059
-- touches: internal/query, internal/replica, internal/sync (interfaces only), tests/integration, tests/mockolist
-- docs: ARCH.md (replica, query layer)
+- touches: internal/query, internal/replica, internal/vocabulary, internal/sync (demand entry point only), internal/storage/migrations (indexes), tests/integration, tests/mockolist
+- docs: ARCH.md (replica, query layer, read path)
 
 ## Goal
 
-An agent question is answered from the replica, and the gap is filled from Olist. Today each of those two paths implements the same contract again: filters (`internal/query/agent.go:66`, `internal/mcp/erp_read.go:143`), paging (`agent.go:225`, `erp_read.go:143-172`), size limits (`agent.go:225` on the raw row, `erp_read.go:190` on the projected row), aggregates (`agent.go:155` in SQL `numeric`, `erp_read.go:225` with `big.Rat`). They already disagree. Adding the next 28 resources doubles that code.
-
-This issue replaces both with a resource descriptor and one set of rules, so that "add a resource" becomes a data change, and so that the replica answer and the read-through answer are the same answer.
+Today a query is answered by two evaluators that already disagree (`internal/query/agent.go` against `internal/mcp/erp_read.go`: different size bounds, different arithmetic, different paging), and each of them is written per resource. D0064 replaces both with one model: a descriptor per entity, a compiler that produces one SQL statement plus a demand plan, and one evaluator — our SQL on the replica. The upstream never decides a row, a value or a total; it only loads data.
 
 ## Acceptance criteria
 
-- [ ] Each resource is a descriptor: name (from 0059), list operation, detail operation, replica table, the field set with types and names, the sort key, and for each documented filter a predicate (column or declared unsupported). Filters with no declared predicate go to read-through; a filter is never dropped and never widened.
-- [ ] One implementation of each rule: projection, ordering, paging, size bound, aggregate, and the "ready or read-through" decision. The size bound applies to the same representation on both paths.
-- [ ] The read-through path builds its request from the same descriptor (official parameters via the vocabulary), so a new resource needs no new code on either path.
-- [ ] A differential test asserts that the replica answer and the read-through answer are equal after canonicalisation, for a fixed query corpus per resource, with the replica filled and then emptied. It fails today; it must pass.
-- [ ] A cost test bounds upstream calls for one page: at most `1 + ceil(n/100)` list calls, and zero per-row detail calls. No scan of the whole list to return the first page.
-- [ ] Adding a resource is one descriptor entry: the test suite has a fixture that adds a test-only resource and asserts that no file outside the descriptor changes.
-- [ ] Existing replica, sync and read-through tests pass; no behaviour change visible to the mirror or the MCP.
+- [ ] One descriptor per entity: table, fields (name, type, unit), relations (name, target, cardinality, join expression), sort key, allowed predicates per field, coverage gate, and a demand expression (the documented operation and the parameter mapping used to load an extent).
+- [ ] One pure function compiles a request into `(sql, demand[], plan)` where `plan` lists the tables, columns and predicates the statement touches. It touches no database.
+- [ ] One evaluator: every answer is computed by that SQL. No code path computes a filter, a projection, a sum or a page from an upstream response.
+- [ ] Demand plan: a fetch must be a superset of the demanded extent, bounded, and refused with an actionable error when the estimate exceeds one call. A partially loaded list is never treated as complete.
+- [ ] Coverage gate: a statement that touches a table that is not verified for the demanded extent does not run; the caller gets an actionable error with a delay, not a shorter answer.
+- [ ] Every field that can be filtered or aggregated has an index; an integration test reads `pg_indexes` and fails for a descriptor field without one.
+- [ ] Differential test: the same request against a warm replica and against a cold one (demand path) returns the same rows and values after canonicalisation.
+- [ ] A fixture adds a test-only entity with one descriptor entry and asserts that no file outside the descriptor changes.
+- [ ] The HTTP API and the dashboard keep working; no visible behaviour change for them.
 
 ## Notes
 
-- Read `.agents/scratch/review-2026-11-29/REVIEW.md` (findings 2 and 3) and `A2.md` before you start.
-- Keep the policy layer out of this issue: the descriptor says what can be filtered, not who may filter.
-- Do not add a query language, GraphQL or a generic expression parser. The filter set is the documented one, typed.
+- Read `.agents/scratch/review-2026-11-29/REVIEW.md` (findings 2, 3) and `A2.md` before you start.
+- Do not add a query language, GraphQL, a parser or a generic expression evaluator. The request type is ours and typed.
+- Keep policy out: the descriptor says what can be filtered; D0065 says who may filter it.
+- The cost model is a decision (D0066): refuse before executing, never after.
 
 ## Log
 

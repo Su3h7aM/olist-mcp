@@ -18,10 +18,13 @@ Rules:
 - [D0050](DECISIONS.md#d0050-the-gateway-is-the-core-replica-own-api-and-mcp) The Gateway is the core: replica in PostgreSQL, own API and MCP with own SQL, one copy per account (no multiempresa merge). accepted.
 - [D0062](DECISIONS.md#d0062-our-api-has-the-capabilities-of-the-olist-api-under-our-own-names) Our API has the capabilities of the Olist API, under our own names. accepted.
 - [D0063](DECISIONS.md#d0063-identifiers-are-english-in-snake_case-account-values-stay-as-they-are) Identifiers are English in `snake_case`; account values stay as they are. accepted.
+- [D0064](DECISIONS.md#d0064-mcp-reads-are-typed-queries-over-the-replica-the-olist-api-only-loads-data) MCP reads are typed queries over the replica; the Olist API only loads data. accepted.
+- [D0066](DECISIONS.md#d0066-every-read-has-a-hard-budget-depth-nodes-rows-and-time) Every read has a hard budget: depth, nodes, rows and time. accepted.
 
 ## Build and tooling
 
 - [D0056](DECISIONS.md#d0056-gitleaks-scans-the-change-for-secrets-in-the-gate) Gitleaks scans the change for secrets in the gate, offline, with exact reviewed exceptions. accepted.
+- [D0065](DECISIONS.md#d0065-a-grant-is-a-slice-of-the-query-surface-proven-statically-on-the-compiled-plan) A grant is a slice of the query surface, proven statically on the compiled plan. accepted.
 - [D0053](DECISIONS.md#d0053-the-mcp-server-uses-the-official-go-mcp-sdk) The MCP server uses the official Go MCP SDK (`v1.8.0`), only in `internal/mcp`. accepted.
 - [D0048](DECISIONS.md#d0048-always-use-the-latest-stable-release-of-every-dependency) Always use the latest stable release of Go, modules, tools and references. accepted.
 - [D0001](DECISIONS.md#d0001-go-toolchain-module-and-checks) Go 1.27.4 pinned, module path, gofmt and go vet as checks. accepted.

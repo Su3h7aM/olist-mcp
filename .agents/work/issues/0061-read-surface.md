@@ -1,34 +1,32 @@
-# 0061: The MCP read surface is derived from the resource descriptors
+# 0061: The MCP read surface is one typed query over the replica
 
 - status: open
 - agent: -
 - branch: issue/0061-read-surface
 - depends-on: 0059, 0060
-- touches: internal/mcp, internal/query, internal/labels, tests, .agents/skills (if a rule is needed)
-- docs: ARCH.md (MCP), .agents/DECISIONS.md (D0062, D0063)
+- touches: internal/mcp, internal/query, internal/policy, tests
+- docs: ARCH.md (MCP), .agents/DECISIONS.md (D0064, D0065, D0066)
 
 ## Goal
 
-The MCP read surface is the front door for agents and it covers 3 of 31 resources: 11 hand-written tools (search, count, get, and two relation tools) for orders, contacts and products, out of 232 documented operations and a replica that already holds receivables and payables. It duplicates each rule twice (replica and read-through), requires Olist codes as input, returns raw Portuguese bodies for a detail, renames fields only in list rows, and asks the caller to keep a cursor per account.
-
-The resource descriptor (0060) and the vocabulary (0059) make the surface generable. This issue replaces the hand-written tools with the generated ones.
+The MCP read surface is 11 hand-written tools over 3 of 31 entities, with filters copied from the Olist query parameters, two evaluators, raw Portuguese bodies on detail and a cursor per account. D0064 makes it a typed query over our model: joins, relations and long time ranges in one call, answered from the replica; D0065 cuts the schema by the grant; D0066 bounds it.
 
 ## Acceptance criteria
 
-- [ ] Tool registration comes from the descriptors: adding a resource registers its tool, and no file outside the descriptor and the vocabulary changes. The 11 hand-written read tools and the two relation tools are deleted.
-- [ ] One read tool per top-level documented resource (31 today), named \`read_<resource>\`; \`id\` reads one full record; \`group_by\` and \`metrics\` return aggregate rows; the description states these three uses.
-- [ ] Every filter property is a documented filter of that resource, typed, with the enum from the vocabulary. A filter that does not belong to the resource cannot be expressed. Ranges are \`*_from\`/\`*_to\`.
-- [ ] One result envelope for every tool: \`shape\` (\`rows\`, \`record\`, \`aggregate\`), \`accounts[]\` with \`rows\`, \`complete\`, \`error\`, one opaque \`cursor\` for the whole call, and \`total\` where the replica knows it. No Olist code, table name, replica state or Gateway term reaches the client (D0058, D0063).
-- [ ] The tool list shows only what the credential grants, and the discovery check stays separate from the execution decision (see the review, finding 11).
-- [ ] The 20-question corpus exists as a test fixture (overdue receivables, orders of a customer in a period, low stock, invoice by number, payables due next week, contact types, aggregate per seller, one record by id, a filter that does not exist, a cross-account aggregate). It runs against the surface and records: one obvious tool per question, schema bytes loaded, wrong-filter attempts. The same corpus runs against the per-family rendering.
-- [ ] The chosen surface (per resource or per family) is recorded with those numbers in the issue log and in the decision file, before the surface is frozen.
-- [ ] Tests: schema snapshot per resource, validation rejects an unknown filter and an out-of-enum value, cursor round trip across pages and accounts, every tool answers with an empty replica and with a full one.
+- [ ] One read tool whose input is a typed query: root entity, `where` with typed predicates, `include` with relations (each with its own `where` and `fields`, depth at most 5), `group_by`, `metrics`, `limit`, `cursor`. Nodes and depth are counted against the budget.
+- [ ] The input schema is generated from the descriptors and cut by the credential's grant: an entity, field or relation outside the slice does not appear; a name outside the slice is a validation error, not an empty result.
+- [ ] An unknown field, an out-of-enum value and a type mismatch are rejected by validation, before any SQL exists. Test per case.
+- [ ] One result envelope: `shape` (`rows`, `record`, `aggregate`), `accounts[]` with rows, `cursor`, `total` where known, and a structured `error` with a stable `snake_case` code and an action. No table, replica, sync or upstream term (D0058, D0063).
+- [ ] Limits per D0066 are enforced and tested per credential: depth, nodes, rows per selector, response bytes, `statement_timeout`. An over-budget query is refused with the limit it reached.
+- [ ] Static proof tests, without a database: for a finance-only credential and a CRM-only credential, no ungranted table or column appears in the compiled SQL, the account predicate is present, and an ungranted relation is an error.
+- [ ] The 20-question corpus exists as a fixture, including a 12-month aggregate and a 4-level question (customers -> orders -> items -> product -> cost history). It records: answers in one call, schema bytes loaded, wrong attempts before a valid call. The same corpus runs with one global tool and with one tool per domain; the choice is recorded with those numbers.
+- [ ] The 11 read tools, the two relation tools and the second evaluator in `internal/mcp/erp_read.go` are deleted.
+- [ ] A warm-replica read makes zero upstream calls; a cold read loads through the demand plan and returns the same answer.
 
 ## Notes
 
-- Read \`.agents/scratch/review-2026-11-29/REVIEW.md\` and \`SURFACE-A-vs-C.md\` before you start.
-- The per-family rendering is a projection of the same descriptors (one \`oneOf\` branch per resource, \`resource\` as \`const\`). Do not write it twice.
-- Do not add a tool that lists or searches tools.
+- Reads `.agents/scratch/review-2026-11-29/A4-deeporg.md` for the two properties to keep: static proof on the plan, and a refusal instead of an empty result.
+- Do not add a tool that lists, searches or describes tools.
 
 ## Log
 

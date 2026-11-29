@@ -588,3 +588,60 @@ A retry after an uncertain result is safe because its worst outcome (`invalid_gr
 - A test scans every exposed schema and fails on an identifier that is not ASCII `snake_case` English.
 
 **Consequences.** `contas` and `conta` become `accounts` and `account`; the 291 labels are translated in the reviewed file; `internal/labels` keeps the code-to-slug map; `internal/vocabulary` holds the names; the MCP input stays as it is today because it is already `snake_case`. This decision sets the format of every later surface change.
+
+### D0064: MCP reads are typed queries over the replica; the Olist API only loads data
+
+- Date: 2026-11-29
+- Issue: 0061
+- Category: Architecture
+- Status: accepted (developer)
+
+**Context.** The MCP was designed as "tools per agent task over the replica", but its filters were derived from the documented Olist query parameters, so the upstream contract set the ceiling of what an agent could ask. The developer, 2026-11-29: the Gateway runs 24/7 and keeps the replica current, so a normal read is answered from the replica; the upstream is consulted only when the data is not loaded yet, and then the query is decomposed into the upstream requests that fill the gap, the data is stored, and the query runs. "The client does not need to know, and must not know, that a replica or an upstream call exists. It made a request and wants an answer." Long ranges (a year of a customer's orders, the cost history of a product) are the reason the replica exists: the upstream would need hundreds of rate-limited calls.
+
+**Decision.**
+
+- The MCP exposes a **typed query** over our model: a root entity, typed predicates, declared relations with their own predicates, grouping and metrics, a row limit and a cursor. The Gateway compiles it to one SQL statement against the replica.
+- Field, relation, operator and enum names come from the generated schema. No free-text name is accepted; an unknown name or an out-of-enum value is a validation error, before any SQL exists.
+- **The answer is always computed by our SQL on the replica.** An upstream filter is only a fetch optimisation: it reduces what must be loaded. It never decides a row, a value or a total. One evaluator, not two.
+- When the replica cannot answer yet, the compiler produces a **demand plan**: the extents that must exist, with the upstream request for each. The Gateway loads them through the normal ingestion path and then runs the query. A fetch must be a **superset** of the demand; a partial list in the replica is never treated as complete.
+- A call ends in an **answer** or in an **error that says what to do**. Never in a short answer. No replica, sync, upstream or Gateway state appears in the response (D0058), so a replica read and a read that required loading look the same to the client.
+- The HTTP API keeps its simple 1:1 conversion per route. The demand planner is the MCP path.
+
+**Consequences.** The read-through code (a second evaluator in `internal/mcp/erp_read.go`) is deleted. The resource descriptor gains relations, per-field predicates, demand expressions, index obligations and a coverage gate. Coverage is checked per table the statement touches; a table that is not verified for the demanded extent stops the query before execution. The exception path (new account, initial load) returns a retryable error with a concrete delay instead of attempting a long fetch.
+
+### D0065: A grant is a slice of the query surface, proven statically on the compiled plan
+
+- Date: 2026-11-29
+- Issue: 0061
+- Category: Security
+- Status: accepted (developer)
+
+**Context.** Several agents will connect to the same Gateway, each with a slice of the domain: one sees finance, another CRM. Today the tool list is filtered by grant, but the schema is global and the grant is per operation. The study of deeporg (A4) shows the property to keep: authorization rules are compiled into the statement, so an ungranted table cannot be reached through a join, and the proof needs no database (`ExplainQuery`, `AuditRolePermissions`). It also shows the failure to avoid: the catalog was not per role, so a finance-only credential could enumerate the CRM schema (A4 F7).
+
+**Decision.**
+
+- A grant defines the entities, fields, relations and row predicates a credential may use. **The exposed schema is cut by the same grant**: a branch or field outside the slice does not appear in the tool input, and a name outside the slice is an error, not an empty result.
+- One pure function compiles a request: `(credential, query) -> (sql, tables, columns, predicates | error)`. Nothing in it touches a database.
+- Tests assert, statically and per credential: no ungranted table or column appears in the SQL; the account predicate is present on every table; an ungranted name is an error; a refusal returns a refusal code, never empty rows or null.
+- PostgreSQL row-level security stays as the second layer, unchanged.
+- Discovery (which tools and branches are visible) is a projection of the same grant, never an authorization decision.
+
+**Consequences.** The policy layer gains entity, field and relation scopes; the compiler refuses anything outside them; the tool list and every generated schema derive from the same slice. A credential sees a smaller surface than another, and `tools/list` stays a one-page filtered list (D0053).
+
+### D0066: Every read has a hard budget: depth, nodes, rows and time
+
+- Date: 2026-11-29
+- Issue: 0061
+- Category: Architecture
+- Status: accepted (developer)
+
+**Context.** A composed query can join for six levels and multiply rows at each level. deeporg's counterexample shows the failure (A4 F4): its limit applies only when the caller omits one, `first: 100000` compiles, and there is no statement timeout. Several agents share one replica and one connection pool.
+
+**Decision.**
+
+- Fixed maxima, never defaults: relation depth 5 (the root is depth 1), a total node budget for a query, rows per selector, total response bytes, and a per-credential `statement_timeout` set with `SET LOCAL` inside the read transaction.
+- The compiler estimates cost before execution (tables, joins, pages to load) and refuses a query over budget, stating the limit reached and how to narrow it. An over-budget query is never started.
+- Depth 5 is the design maximum for a business question (customer -> orders -> items -> product -> cost history). A deeper query is not a business question; it is rejected and the agent is told to split it.
+- The access log records the estimate, the statement time and the rows scanned.
+
+**Consequences.** The descriptor carries the relation graph, so the compiler can compute depth and nodes. Limits are tested per credential. A limit change is a decision, not a constant edited in place.
