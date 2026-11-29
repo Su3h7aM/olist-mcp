@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
+
+	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 )
 
 type schema struct {
@@ -121,4 +124,58 @@ func inferEnumType(s schema) (string, error) {
 	default:
 		return "", errors.New("unsupported enum type")
 	}
+}
+
+var httpMethods = []string{"delete", "get", "head", "options", "patch", "post", "put", "trace"}
+
+func (d document) resolveParameter(p parameter) (parameter, error) {
+	if p.Ref == "" {
+		return p, nil
+	}
+	name, ok := strings.CutPrefix(p.Ref, "#/components/parameters/")
+	if !ok {
+		return parameter{}, fmt.Errorf("unsupported parameter reference %q", p.Ref)
+	}
+	p, ok = d.Components.Parameters[name]
+	if !ok || p.Ref != "" {
+		return parameter{}, fmt.Errorf("unresolved parameter reference %q", name)
+	}
+	return p, nil
+}
+
+func (d document) resolveSchema(ref string) (string, schema, error) {
+	name, ok := strings.CutPrefix(ref, "#/components/schemas/")
+	if !ok {
+		return "", schema{}, fmt.Errorf("unsupported schema reference %q", ref)
+	}
+	target, ok := d.Components.Schemas[name]
+	if !ok {
+		return "", schema{}, fmt.Errorf("unresolved schema reference %q", ref)
+	}
+	return name, target, nil
+}
+
+func checkSpecHash(name, hash, docsPath string) error {
+	if hash == "" || hash != catalog.SpecSHA256 {
+		return fmt.Errorf("%s spec hash %q != catalog spec hash %q", name, hash, catalog.SpecSHA256)
+	}
+	if docsPath == "" {
+		return nil
+	}
+	doc, err := os.ReadFile(docsPath)
+	if err != nil {
+		return err
+	}
+	if !strings.Contains(string(doc), "`"+hash+"`") {
+		return fmt.Errorf("%s does not record %s spec hash %s", docsPath, name, hash)
+	}
+	return nil
+}
+
+func isListSchema(s *schema) bool {
+	if s == nil {
+		return false
+	}
+	_, items := s.Properties["itens"]
+	return items || s.Type == "array"
 }

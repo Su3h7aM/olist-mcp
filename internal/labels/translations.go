@@ -70,3 +70,55 @@ func ReviewCoverage() ([]string, error) {
 	}
 	return missing, nil
 }
+
+// CodeScope identifies the field for an enum code without a documented label.
+type CodeScope struct {
+	Resource string
+	Schema   string
+	Field    string
+}
+
+var reviewedOverrides = sync.OnceValues(func() ([]Override, error) {
+	return ParseOverrides(embeddedOverridesJSON)
+})
+
+// ReviewedCode returns the reviewed label for an undocumented code, if any.
+func ReviewedCode(scope CodeScope, code string) (string, error) {
+	overrides, err := reviewedOverrides()
+	if err != nil {
+		return "", err
+	}
+	for _, o := range overrides {
+		if o.Field == scope.Field && o.Code == code &&
+			((o.Schema != "" && o.Schema == scope.Schema) || (o.Resource != "" && o.Resource == scope.Resource)) {
+			return o.Label, nil
+		}
+	}
+	return "", nil
+}
+
+// ReviewCodeCoverage checks the reviewed slugs for codes without a documented label.
+func ReviewCodeCoverage() ([]UnlabeledEnum, error) {
+	overrides, err := reviewedOverrides()
+	if err != nil {
+		return nil, err
+	}
+	for _, o := range overrides {
+		if !naming.Slug(o.Label) {
+			return nil, fmt.Errorf("label override for %q code %q has invalid English slug %q", o.Field, o.Code, o.Label)
+		}
+		match := func(scope string, schema bool) bool {
+			return slices.ContainsFunc(auditEntries, func(a AuditEntry) bool {
+				name := a.Resource
+				if schema {
+					name = a.Schema
+				}
+				return name == scope && a.Field == o.Field && slices.Contains(a.UnlabeledCodes, o.Code)
+			})
+		}
+		if (o.Resource != "" && !match(o.Resource, false)) || (o.Schema != "" && !match(o.Schema, true)) {
+			return nil, fmt.Errorf("stale label override for resource %q schema %q field %q code %q", o.Resource, o.Schema, o.Field, o.Code)
+		}
+	}
+	return computeUnlabeled(auditEntries, overrides), nil
+}

@@ -12,9 +12,9 @@
 "Atendido"	-
 "Ativa"	-
 "Ativo"	active
-"Ativo Com Acesso Sistema"	-
+"Ativo Com Acesso Sistema"	active_with_access
 "Ativo Imobilizado"	-
-"Atrasadas"	-
+"Atrasadas"	overdue
 "Autorizada"	-
 "Ações com data prevista (tipo D)"	-
 "Ações para esperar (tipo E)"	-
@@ -182,7 +182,7 @@
 "Pago"	-
 "Pai"	-
 "Parcelada"	-
-"Parcial"	-
+"Parcial"	partially_paid
 "Paypal"	-
 "Pdv"	point_of_sale
 "Pedido Compra"	-

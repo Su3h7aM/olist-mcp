@@ -40,10 +40,22 @@ P0059-1 refused: translate the existing label catalog in place, add the four mis
 
 ## Log
 
-- 2026-11-29: Proposed P0059-1. `internal/mcp/result.go:89` and `:107` consume the existing label catalog. Translating it changes MCP output, which conflicts with the no-behavior-change criterion. Waiting for the coordinator to choose the catalog boundary. XERJ project hits: `internal/mcp/result.go:89`, `internal/labels/labels_test.go:66` (base commit `ef26fa53`).
+- 2026-11-29: Proposed P0059-1. `internal/mcp/result.go:89` and `:107` consume the existing label catalog. Translating it changes MCP output, which conflicts with the no-behavior-change criterion. The coordinator refused it and approved the label output change described above. XERJ project hits: `internal/mcp/result.go:89`, `internal/labels/labels_test.go:66` (base commit `ef26fa53`).
 
 - 2026-11-29: Added the shared label review table and all eight codes from the four unlabeled enum nodes. The pinned spec yields 292 distinct source strings when the audit includes query labels hidden by response precedence (`PDV` and `Pedido de Venda`). The old runtime tables contain 290. Updated the MCP result test for the translated product label. XERJ project hits: `internal/catalog/cataloggen/labels.go:753`, `internal/labels/labels.go:482`, `internal/mcp/result_test.go:17` (`ef26fa53`).
+
+- 2026-11-29: Generated a scoped inventory for all 148 paths and 232 operations. Direct enumeration of `properties` in the pinned file gives 465 distinct names. The generator covers all 465 and all 72 distinct query names. Contact status codes come from `olist-api olist-api-v3/operations/get_contatos.md:1` (spec SHA-256 `5a2bc5456c4f1965e34c7caf1e5eb16a5ffe7f232fc8a7d3c78f6abd9ebefc66`). Relation names follow `internal/replica/order_references.go:18` and `internal/storage/migrations/008_orders.sql:36` and `:93` (XERJ project, `ef26fa53`). The relation name table does not register a join. Issue 0060 proves each join before it exposes a relation.
+
+- 2026-11-29: Verified the PostgreSQL 18 integration suite after updating the MCP label assertions. The repository race tests pass when they skip the pending-translation test. The strict offline check and the pending-translation test both report 1,151 rows. Lint, build, Compose validation, and the secret scan pass. Regeneration from the pinned file reproduces both generated catalogs.
 
 ## Follow-ups
 
 ## Result
+
+Code handoff. The translation review is in progress. `scripts/labels --list-missing` prints each pending row with its file path. It uses the committed inventory and does not need the OpenAPI file.
+
+- `internal/vocabulary/overrides.tsv` uses four tab-separated columns. They are kind, scope (`-` for an unscoped name), quoted Olist name, and English name. The last column is `-` for pending names. A scoped field, query parameter, or path parameter row overrides its unscoped row. Use the operation ID for query parameters, the Olist path for path parameters, and the generated schema pointer for fields. Use a scoped `enum` row only if a code needs a distinct slug. The generated inventory gives the scope for that code. Resource names are slash-separated literal route segments. Keep a translated parent prefix when you name a child resource. Module rows map Olist tags to permission module names in one direction so related tags can share a module.
+- `internal/labels/translations.tsv` uses two tab-separated columns. They are the quoted OpenAPI label and its English slug. Replace `-` in the slug column after review. This table supplies the enum vocabulary and the MCP labels.
+- `internal/labels/overrides.json` uses an `entries` array with `resource` or `schema`, `field`, `code`, `label`, and `source`. All eight codes are filled. `internal/labels/unlabeled.md` is empty.
+
+At handoff, 889 vocabulary rows and 262 label rows need review. The strict check is `mise run labels --check`. The coverage test is `go test ./internal/vocabulary -run '^TestReviewedCoverage$'`. Both report the pending names. Use `scripts/labels -spec ../../.refs/olist-api-v3/swagger.json` to regenerate from the pin in this workspace. Edits to English names take effect from the embedded tables.

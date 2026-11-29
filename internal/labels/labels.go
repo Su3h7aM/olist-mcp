@@ -13,7 +13,7 @@ import (
 	"sync"
 )
 
-//go:generate go run ../catalog/cataloggen -mode labels -spec $OLIST_SPEC -overrides overrides.json -out labels_gen.go -report unlabeled.md
+//go:generate go run ../catalog/cataloggen -mode labels -spec $OLIST_SPEC -overrides overrides.json -out labels_gen.go -report unlabeled.md -docs ../../docs/olist-api.md
 
 //go:embed overrides.json
 var embeddedOverridesJSON []byte
@@ -188,7 +188,7 @@ type Catalog struct {
 var defaultCatalog = sync.OnceValue(mustDefault)
 
 func mustDefault() *Catalog {
-	overrides, err := ParseOverrides(embeddedOverridesJSON)
+	overrides, err := reviewedOverrides()
 	if err != nil {
 		panic("labels: invalid embedded overrides.json: " + err.Error())
 	}

@@ -15,10 +15,12 @@ import (
 )
 
 func main() {
-	mode := flag.String("mode", "catalog", "generation mode: catalog or labels")
+	mode := flag.String("mode", "catalog", "generation mode: catalog, labels, or vocabulary")
 	spec := flag.String("spec", "", "OpenAPI JSON document")
 	out := flag.String("out", "catalog_gen.go", "output file")
 	overrides := flag.String("overrides", "internal/labels/overrides.json", "reviewed label overrides JSON (labels mode)")
+	review := flag.String("review", "internal/vocabulary/overrides.tsv", "reviewed vocabulary TSV")
+	listMissing := flag.Bool("list-missing", false, "list pending vocabulary and label review rows")
 	report := flag.String("report", "internal/labels/unlabeled.md", "unlabeled enums report path (labels mode)")
 	docs := flag.String("docs", "docs/olist-api.md", "Olist API docs path for hash check (labels mode)")
 	check := flag.Bool("check", false, "check committed files without writing (labels mode)")
@@ -30,6 +32,8 @@ func main() {
 		err = run(*spec, *out)
 	case "labels":
 		err = runLabels(*spec, *overrides, *out, *report, *docs, *check)
+	case "vocabulary":
+		err = runVocabulary(*spec, *out, *review, *docs, *check, *listMissing)
 	default:
 		err = fmt.Errorf("unknown mode %q", *mode)
 	}
@@ -79,7 +83,7 @@ func generate(data []byte) ([]byte, error) {
 				return nil, err
 			}
 		}
-		for _, method := range []string{"delete", "get", "patch", "post", "put"} {
+		for _, method := range httpMethods {
 			raw, ok := item[method]
 			if !ok {
 				continue
@@ -107,16 +111,10 @@ func generate(data []byte) ([]byte, error) {
 			}
 			fmt.Fprintf(&b, "{ID:%q, Method:%q, Path:%q, Tag:%q, Summary:%q, JSON:%t,", op.ID, strings.ToUpper(method), path, tag, op.Summary, isJSON)
 			params := map[string]parameter{}
-			for _, p := range append(slices.Clone(common), op.Parameters...) {
-				if p.Ref != "" {
-					name, ok := strings.CutPrefix(p.Ref, "#/components/parameters/")
-					if !ok {
-						return nil, fmt.Errorf("unsupported parameter reference %q", p.Ref)
-					}
-					p, ok = doc.Components.Parameters[name]
-					if !ok || p.Ref != "" {
-						return nil, fmt.Errorf("unresolved parameter reference %q", name)
-					}
+			for _, input := range append(slices.Clone(common), op.Parameters...) {
+				p, err := doc.resolveParameter(input)
+				if err != nil {
+					return nil, err
 				}
 				if p.In == "query" || p.In == "path" {
 					params[p.In+"\x00"+p.Name] = p
@@ -135,12 +133,7 @@ func generate(data []byte) ([]byte, error) {
 				}
 				_, limit := params["query\x00limit"]
 				_, offset := params["query\x00offset"]
-				isList := limit && offset
-				if body.Schema != nil {
-					_, hasItems := body.Schema.Properties["itens"]
-					isList = isList || hasItems || body.Schema.Type == "array"
-				}
-				if isList {
+				if (limit && offset) || isListSchema(body.Schema) {
 					fmt.Fprint(&b, "List:true,")
 				}
 			}

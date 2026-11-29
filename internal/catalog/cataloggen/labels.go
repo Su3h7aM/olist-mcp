@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"go/format"
 	"maps"
@@ -12,7 +11,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/labels"
 )
 
@@ -54,9 +52,14 @@ func runLabels(specPath, overridesPath, outPath, reportPath, docsPath string, ch
 		return checkLabelsOffline(overrides, reportPath, docsPath)
 	}
 
-	data, _, _, err := loadDocument(specPath)
+	data, _, hash, err := loadDocument(specPath)
 	if err != nil {
 		return err
+	}
+	if docsPath != "" {
+		if err := checkSpecHash("labels", hash, docsPath); err != nil {
+			return err
+		}
 	}
 	generated, audit, hash, err := generateLabels(data)
 	if err != nil {
@@ -79,20 +82,8 @@ func runLabels(specPath, overridesPath, outPath, reportPath, docsPath string, ch
 }
 
 func checkLabelsOffline(overrides []labels.Override, reportPath, docsPath string) error {
-	if labels.SpecSHA256 == "" {
-		return errors.New("labels.SpecSHA256 is empty")
-	}
-	if labels.SpecSHA256 != catalog.SpecSHA256 {
-		return fmt.Errorf("labels.SpecSHA256 (%s) != catalog.SpecSHA256 (%s)", labels.SpecSHA256, catalog.SpecSHA256)
-	}
-	if docsPath != "" {
-		doc, err := os.ReadFile(docsPath)
-		if err != nil {
-			return err
-		}
-		if !strings.Contains(string(doc), "`"+labels.SpecSHA256+"`") {
-			return fmt.Errorf("%s does not record labels.SpecSHA256 %s", docsPath, labels.SpecSHA256)
-		}
+	if err := checkSpecHash("labels", labels.SpecSHA256, docsPath); err != nil {
+		return err
 	}
 	if _, err := labels.New(overrides); err != nil {
 		return err
@@ -200,7 +191,7 @@ func generateLabels(data []byte) ([]byte, []labels.AuditEntry, string, error) {
 				return nil, nil, "", err
 			}
 		}
-		for _, method := range []string{"delete", "get", "patch", "post", "put"} {
+		for _, method := range httpMethods {
 			raw, ok := item[method]
 			if !ok {
 				continue
@@ -232,16 +223,10 @@ func generateLabels(data []byte) ([]byte, []labels.AuditEntry, string, error) {
 			}
 
 			// Collect parameters (including common and $ref) as priority 3.
-			for _, p := range append(slices.Clone(common), op.Parameters...) {
-				if p.Ref != "" {
-					name, ok := strings.CutPrefix(p.Ref, "#/components/parameters/")
-					if !ok {
-						return nil, nil, "", fmt.Errorf("unsupported parameter reference %q", p.Ref)
-					}
-					p, ok = doc.Components.Parameters[name]
-					if !ok || p.Ref != "" {
-						return nil, nil, "", fmt.Errorf("unresolved parameter reference %q", name)
-					}
+			for _, input := range append(slices.Clone(common), op.Parameters...) {
+				p, err := doc.resolveParameter(input)
+				if err != nil {
+					return nil, nil, "", err
 				}
 				if len(p.Schema.Enum) == 0 {
 					continue
@@ -417,7 +402,7 @@ func inferSchemaResources(doc document) map[string]string {
 	for _, path := range slices.Sorted(maps.Keys(doc.Paths)) {
 		res := resourceOfPath(path)
 		item := doc.Paths[path]
-		for _, method := range []string{"delete", "get", "patch", "post", "put"} {
+		for _, method := range httpMethods {
 			raw, ok := item[method]
 			if !ok {
 				continue
