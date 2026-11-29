@@ -47,13 +47,9 @@ func decodeList(body []byte, slug string) (listResponse, *failure) {
 	result.items = make([]json.RawMessage, 0, len(records))
 	account, _ := json.Marshal(slug)
 	for _, record := range records {
-		if record == nil {
-			return listResponse{}, errBadResponse.because(nil)
-		}
-		record["conta"] = account
-		item, err := json.Marshal(record)
-		if err != nil {
-			return listResponse{}, errBadResponse.because(nil)
+		item, failure := tagRecord(record, account)
+		if failure != nil {
+			return listResponse{}, failure
 		}
 		result.items = append(result.items, item)
 	}
@@ -79,6 +75,29 @@ func tagList(res *olist.Response, slug string) (*olist.Response, *failure) {
 	}
 	res.Body, failure = list.body()
 	return res, failure
+}
+
+func tagDetail(res *olist.Response, slug string) (*olist.Response, *failure) {
+	var record map[string]json.RawMessage
+	if err := json.Unmarshal(res.Body, &record); err != nil {
+		return nil, errBadResponse.because(err)
+	}
+	account, _ := json.Marshal(slug)
+	body, failure := tagRecord(record, account)
+	res.Body = body
+	return res, failure
+}
+
+func tagRecord(record map[string]json.RawMessage, account json.RawMessage) (json.RawMessage, *failure) {
+	if record == nil {
+		return nil, errBadResponse.because(nil)
+	}
+	record["conta"] = account
+	body, err := json.Marshal(record)
+	if err != nil {
+		return nil, errBadResponse.because(err)
+	}
+	return body, nil
 }
 
 func (h *Handler) merge(ctx context.Context, cred *policy.Credential, target target, accountIDs []string, selections []policy.Selection, report *Report) (*olist.Response, *failure) {

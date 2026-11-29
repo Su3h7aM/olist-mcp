@@ -64,6 +64,10 @@ func WriteInternalError(w http.ResponseWriter) Report {
 	return errInternal.answer(w)
 }
 
+func WriteRouteNotAllowed(w http.ResponseWriter) {
+	errRouteNotAllowed.write(w)
+}
+
 // answer writes the failure and returns the part of the report that it fills.
 func (f failure) answer(w http.ResponseWriter) Report {
 	f.write(w)

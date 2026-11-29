@@ -158,6 +158,15 @@ func TestMirrorQuoteCreateAndDelete(t *testing.T) {
 	token := e.writer([]string{account}, writeGrant(http.MethodPost, "/orcamentos", account), writeGrant(http.MethodDelete, "/orcamentos/1", account))
 	g := e.start()
 	g.authorize(account)
+	for _, path := range []string{"/pedidos", "/orcamentos"} {
+		request := g.readAs(token, account, path)
+		request.method = http.MethodOptions
+		result := g.send(request)
+		e.assertError(result, http.StatusMethodNotAllowed, "method_not_allowed")
+		if got := result.header.Get("Allow"); got != "GET, POST" {
+			t.Errorf("%s: Allow = %q, want GET, POST", path, got)
+		}
+	}
 	res := g.send(g.writeRequest(token, account, http.MethodPost, "/orcamentos", "quote-fixture", `{"observacao":"fictional"}`))
 	var quote struct {
 		ID     int64

@@ -83,6 +83,7 @@ func requireBearer(b *Bearer, next http.Handler) http.Handler {
 // context (D0041). Unknown or revoked tokens receive 401.
 func requireCredential(auth Authenticator, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
 		token, ok := extractBearer(r.Header)
 		if !ok {
 			Report(r.Context(), proxy.WriteUnauthorized(w))

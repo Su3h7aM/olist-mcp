@@ -30,6 +30,7 @@ A gremlin QA run (2026-11-29, fake Olist, fictional data) found no crash, auth b
 ## Log
 
 - M1: XERJ found `internal/writes/service.go:98` and `internal/writes/log.go:1`. The request claims the durable key before it waits for a token or budget. A confirmed pre-send failure releases the claim so the same request can retry. Exact replays and uncertain results follow D0055. The concurrent regression failed before the fix and passed with the mirror write tests under `-race`.
+- M2, L2, L6, I1: XERJ found the shared response code in `internal/proxy/errors.go:45`. The API sets `no-store`, calculates `Allow` from the served catalog operations, adds `conta` to detail records, and gives unknown paths the mirror JSON error. The new HTTP assertions failed before the fix. Proxy and server unit tests, mirror parity tests, and the quote write test passed under `-race`.
 
 ## Follow-ups
 

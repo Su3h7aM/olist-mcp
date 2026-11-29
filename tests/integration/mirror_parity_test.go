@@ -35,6 +35,8 @@ func mirrorParity(t *testing.T, e *env, g *instance, listPath string, serve func
 				for _, item := range items {
 					item.(map[string]any)["conta"] = account
 				}
+			} else {
+				result["conta"] = account
 			}
 		}
 		return reply.Code, body
@@ -46,6 +48,9 @@ func mirrorParity(t *testing.T, e *env, g *instance, listPath string, serve func
 		got := g.getAs(token, account, path)
 		if got.status != status {
 			t.Fatalf("%s status %d, want %d", path, got.status, status)
+		}
+		if cache := got.header.Get("Cache-Control"); cache != "no-store" {
+			t.Errorf("%s: Cache-Control = %q", path, cache)
 		}
 		if used := e.olist.callCount() - before; used != calls {
 			t.Fatalf("%s used %d upstream reads, want %d", path, used, calls)

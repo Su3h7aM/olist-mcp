@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
+	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
 	"github.com/Su3h7aM/olist-mcp/internal/policy"
 	"github.com/Su3h7aM/olist-mcp/internal/ratelimit"
@@ -147,6 +148,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			report.Status = f.upstream.Status
 			forward(w, f.upstream)
 		} else {
+			if f.status == http.StatusMethodNotAllowed {
+				rest, _ := strings.CutPrefix(r.URL.EscapedPath(), PathPrefix)
+				w.Header().Set("Allow", h.allowedMethods("/"+rest))
+			}
 			f.write(w)
 		}
 	} else {
@@ -154,6 +159,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		forward(w, res)
 	}
 	h.report(r.Context(), report)
+}
+
+func (h *Handler) allowedMethods(path string) string {
+	var methods []string
+	for _, method := range [...]string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
+		op, ok := catalog.Find(method, path)
+		if ok && (method == http.MethodGet && op.JSON || h.writer != nil && op.MirrorWrite()) {
+			methods = append(methods, method)
+		}
+	}
+	return strings.Join(methods, ", ")
 }
 
 func (h *Handler) serve(r *http.Request, report *Report) (*olist.Response, *failure) {
@@ -212,10 +228,13 @@ func (h *Handler) serve(r *http.Request, report *Report) (*olist.Response, *fail
 		report.FixedFilters = selection.FixedFilters
 	}
 	res, f := h.readAccount(ctx, cred, accountIDs[0], target, url.Values(selection.Parameters), report)
-	if f != nil || !target.op.List || res.Status != http.StatusOK {
+	if f != nil || res.Status != http.StatusOK {
 		return res, f
 	}
-	return tagList(res, selection.Account)
+	if target.op.List {
+		return tagList(res, selection.Account)
+	}
+	return tagDetail(res, selection.Account)
 }
 
 func policyFailure(err error) *failure {

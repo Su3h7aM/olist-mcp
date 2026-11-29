@@ -82,7 +82,8 @@ func NewAPI(observer *Observer, api API) (http.Handler, error) {
 		} else if probe, ok := probes[r.URL.EscapedPath()]; ok {
 			probe.ServeHTTP(w, r)
 		} else {
-			http.NotFound(w, r)
+			w.Header().Set("Cache-Control", "no-store")
+			proxy.WriteRouteNotAllowed(w)
 		}
 	}), nil
 }

@@ -55,8 +55,12 @@ func TestPassThrough(t *testing.T) {
 			"Server", "upstream",
 		}})
 		w := get(t, h.handler(t), orderURL)
-		if w.Code != status || w.Body.String() != body {
-			t.Errorf("response = %d %q, want %d %q", w.Code, w.Body, status, body)
+		wantBody := body
+		if status == http.StatusOK {
+			wantBody = `{"conta":"empresa_01","itens":[]}`
+		}
+		if w.Code != status || w.Body.String() != wantBody {
+			t.Errorf("response = %d %q, want %d %q", w.Code, w.Body, status, wantBody)
 		}
 		want := http.Header{
 			"Content-Type":           {"application/json;charset=utf-8"},
@@ -81,7 +85,7 @@ func TestPassThrough(t *testing.T) {
 }
 
 func TestNoGuessedContentType(t *testing.T) {
-	h := newHarness(reply{status: http.StatusOK, body: "<html>"})
+	h := newHarness(reply{status: http.StatusOK, body: "{}"})
 	if got := get(t, h.handler(t), orderURL).Result().Header.Get("Content-Type"); got != "" {
 		t.Errorf("Content-Type = %q, want none", got)
 	}
@@ -140,7 +144,7 @@ func TestUpstreamOutcomes(t *testing.T) {
 					}
 				} else if tc.want != nil {
 					assertError(t, w, *tc.want)
-				} else if w.Code != http.StatusOK || w.Body.String() != "{}" {
+				} else if w.Code != http.StatusOK || w.Body.String() != `{"conta":"empresa_01"}` {
 					t.Errorf("response = %d %q, want success", w.Code, w.Body)
 				}
 				if got := h.upstream.calls(); got != tc.calls {
@@ -244,7 +248,8 @@ func TestBlockedAccountDoesNotBlockOthers(t *testing.T) {
 func TestNoSlotInUseDuringBackoff(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		backoff := reply{status: 503, headers: []string{"Retry-After", "10"}}
-		h := newHarness(backoff, backoff, reply{status: 200})
+		ok := reply{status: http.StatusOK, body: "{}"}
+		h := newHarness(backoff, backoff, ok, ok, ok)
 		h.budget.MaxConcurrent = 2
 		handler := h.handler(t)
 		start := time.Now()
@@ -349,7 +354,7 @@ func TestOverHTTP(t *testing.T) {
 		if err != nil || res.StatusCode != want {
 			t.Errorf("%s: response = %d %q, %v, want %d", path, res.StatusCode, body, err, want)
 		}
-		if want == http.StatusOK && string(body) != `{"path":"/estoque/5"}` {
+		if want == http.StatusOK && string(body) != `{"conta":"empresa_01","path":"/estoque/5"}` {
 			t.Errorf("%s: body = %q", path, body)
 		}
 		if res.Header.Get("Location") != "" {

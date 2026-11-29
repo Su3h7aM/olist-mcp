@@ -299,8 +299,8 @@ func TestHealthAndReadiness(t *testing.T) {
 func TestOtherRoutes(t *testing.T) {
 	h := newFixture(t).handler(t)
 	for _, target := range []string{"/", "/oauth/callback", "/v1", "/v2/pedidos", "//healthz", "/healthz/", "/x/../healthz"} {
-		if w := send(h, http.MethodGet, target); w.Code != http.StatusNotFound {
-			t.Errorf("GET %s = %d, want 404", target, w.Code)
+		if w := send(h, http.MethodGet, target, "Bearer "+serviceToken); w.Code != http.StatusNotFound || errorCode(t, w) != "route_not_allowed" {
+			t.Errorf("GET %s = %d %s, want 404 route_not_allowed", target, w.Code, w.Body)
 		}
 	}
 	for _, path := range []string{"/healthz", "/readyz", "/metrics"} {
@@ -314,6 +314,24 @@ func TestOtherRoutes(t *testing.T) {
 	// Other methods get the authentication and then the typed error of the proxy.
 	if w := send(h, http.MethodPost, ordersURL); w.Code != http.StatusUnauthorized {
 		t.Errorf("POST without a token = %d", w.Code)
+	}
+}
+
+func TestCredentialResponsesAreNotStored(t *testing.T) {
+	f := newFixture(t)
+	f.api.MCP = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+	h := f.handler(t)
+	for _, route := range []struct{ method, path string }{{http.MethodGet, ordersURL}, {http.MethodGet, "/v1"}, {http.MethodGet, mcpPath}, {http.MethodPost, mcpPath}} {
+		w := send(h, route.method, route.path, "Bearer "+serviceToken)
+		if got := w.Header().Get("Cache-Control"); got != "no-store" {
+			t.Errorf("%s %s: Cache-Control = %q", route.method, route.path, got)
+		}
 	}
 }
 

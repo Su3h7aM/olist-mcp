@@ -10,7 +10,7 @@ Status: in development. The replica covers orders and stores the customers and p
 
 Send a Gateway bearer credential in the `Authorization` header. For example, use `GET /v1/pedidos?contas=a,b&limit=20&offset=0` to list orders from accounts `a` and `b`. Omit `contas` to use all accounts granted to the credential. Every selected account must grant the operation. An unknown or ungranted account gives the same `404` response. Detail and write routes require one account. For example, use `GET /v1/pedidos/123?contas=a` for order `123` in account `a`. Live writes are planned for a later phase.
 
-Lists use the Olist response format and add `conta` to each item. The Gateway combines lists in slug order and keeps the Olist order within each account. `limit`, `offset` and `paginacao.total` apply to the combined list. Each combined page costs one Olist call per selected account before retries, even if an earlier account fills the page. If any account fails or returns an incomplete page, the Gateway returns an error for the whole request.
+Lists use the Olist response format and add `conta` to each item. The Gateway adds the same field to a detail record. The Gateway combines lists in slug order and keeps the Olist order within each account. `limit`, `offset` and `paginacao.total` apply to the combined list. Each combined page costs one Olist call per selected account before retries, even if an earlier account fills the page. If any account fails or returns an incomplete page, the Gateway returns an error for the whole request.
 
 A grant can fix an official query parameter for one account and operation. The Gateway refuses a request that supplies that parameter. A fixed `limit` or `offset` limits that account's contribution to a combined list.
 

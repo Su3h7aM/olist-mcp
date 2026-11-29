@@ -79,9 +79,6 @@ func (f failure) write(w http.ResponseWriter) {
 	header := w.Header()
 	header.Set("Content-Type", "application/json")
 	header.Set("X-Content-Type-Options", "nosniff")
-	if f.status == http.StatusMethodNotAllowed {
-		header.Set("Allow", http.MethodGet)
-	}
 	if f.retryAfter > 0 {
 		// Round up: an early retry finds the limit still active.
 		seconds := int64(math.Ceil(f.retryAfter.Seconds()))
