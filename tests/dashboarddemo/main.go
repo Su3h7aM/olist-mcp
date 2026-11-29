@@ -13,8 +13,10 @@ import (
 )
 
 const (
-	demoUsername   = "operator"
-	demoPassphrase = "local-demo-passphrase"
+	demoUsername = "admin"
+	demoPassword = "admin"
+	// This fixture lets the demo use a short password with the normal login verifier.
+	demoPasswordHash = "$argon2id$v=19$m=19456,t=2,p=1$b2xpc3QtZGVtby1sb2dpbg$Ile3Szow/zYdoJdxM5MZHgvfHpWitCqwPuUbCi1UOT8"
 )
 
 func main() { demo.Main("Dashboard demo", run) }
@@ -43,7 +45,7 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Dashboard: %s\nTest username: %s\nTest password: %s\n", env.PublicURL, demoUsername, demoPassphrase)
+	fmt.Printf("Dashboard: %s\nTest username: %s\nTest password: %s\n", env.PublicURL, demoUsername, demoPassword)
 	go traffic(ctx, "http://"+instance.APIAddr().String(), tokens)
 	go keepCurrent(ctx, env.Pool())
 	return instance.Serve(ctx)
@@ -52,7 +54,7 @@ func run(ctx context.Context) error {
 // seed fills the database and returns the credential tokens by name.
 func seed(ctx context.Context, env *demo.Env) (map[string]string, error) {
 	store := env.Store
-	if err := admin.NewUsers(store).Create(ctx, demoUsername, []byte(demoPassphrase)); err != nil {
+	if err := store.CreateUser(ctx, demoUsername, demoPasswordHash, storage.AuditEvent{Action: "user.create"}); err != nil {
 		return nil, err
 	}
 	ids := map[string]string{}
