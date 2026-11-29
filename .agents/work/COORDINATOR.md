@@ -74,6 +74,7 @@ Fields: issue, harness/model/effort, kind, result (gate first pass y/n), coordin
 | 0066 | pi deepseek high | tooling feature slice | y | none (accepted `internal/tooling/outdated` outside `touches:`, announced) | none reported | one run | Careful version-identity rule, offline tests, real findings (PostgreSQL 19.0 released; the issue note was wrong). Large for a tool (~1050 Go lines without tests). |
 | 0059 step 2 | opencode hungerg-free | 1150 reviewed translations | y | 2 label slugs wrong by meaning (`Sem Pagamento` -> `unpaid`, `Sem Frete` -> `free_shipping`); coordinator fixed | none reported | one run | Glossary kept concepts consistent; found a missing resource row. Spot-check translations against the contract before merge. |
 | 0067 | codex sol medium | major upgrade with data path | y | none | none reported | one run | Moved every PostgreSQL pin to one source (`compose.yaml`), upgrade drill with rollback, PITR drill on 19. Good. |
+| 0068 | pi deepseek high | dependency and reference upgrades | y | none | none reported | one run | Checked go-vulndb, read both changelogs against our rules, found a broken object in the shared jj store. Good. |
 
 ## Parallelism
 - Parallel only when `touches:` are disjoint or the overlap is small, additive and announced to both agents.
