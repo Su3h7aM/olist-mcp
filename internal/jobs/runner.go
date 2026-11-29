@@ -27,6 +27,9 @@ type Config struct {
 	// MaxAttempts counts handler failures. Pauses and interrupted runs do not count.
 	MaxAttempts int
 	StopTimeout time.Duration
+	// OnFailure receives every handler failure, before the runner records it.
+	// Report it with telemetry.Describe: the text of an error can hold data.
+	OnFailure func(Job, error)
 }
 
 func DefaultConfig() Config {
@@ -192,6 +195,10 @@ func (r *Runner) runLease(parent context.Context, lease *lease) error {
 	}
 	if result == errStartCanceled {
 		return lease.release(finishCtx, r.queue.pool)
+	}
+	if result != nil && r.config.OnFailure != nil {
+		// One line for each attempt that failed, before the job is rescheduled.
+		r.config.OnFailure(lease.job, result)
 	}
 	return lease.finish(finishCtx, result, r.config)
 }

@@ -50,6 +50,7 @@ type fakeOlist struct {
 
 	mu                                                                              sync.Mutex
 	faults                                                                          map[string][]fault
+	replies                                                                         map[string]string
 	calls                                                                           []call
 	contractOrders, contractReceivables, contractContactsProducts, contractPayables bool
 	writes                                                                          mockolist.Writes
@@ -79,6 +80,17 @@ func (o *fakeOlist) script(company string, faults ...fault) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.faults[company] = append(o.faults[company], faults...)
+}
+
+// reply makes the data responses of one path carry this JSON body, so that a test
+// can show a shape that the gateway must report.
+func (o *fakeOlist) reply(path, body string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.replies == nil {
+		o.replies = map[string]string{}
+	}
+	o.replies[path] = body
 }
 
 func (o *fakeOlist) callsOf(company string) []call {
@@ -134,6 +146,7 @@ func (o *fakeOlist) serve(w http.ResponseWriter, r *http.Request, stop <-chan st
 	if queue := o.faults[company]; len(queue) > 0 {
 		next, o.faults[company] = &queue[0], queue[1:]
 	}
+	reply, replied := o.replies[path]
 	o.mu.Unlock()
 	o.arrived <- c
 
@@ -165,6 +178,11 @@ func (o *fakeOlist) serve(w http.ResponseWriter, r *http.Request, stop <-chan st
 		}
 	}
 	if o.serveWrites(w, r, company, path) {
+		return
+	}
+	if replied {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, reply)
 		return
 	}
 	if contractOrders || contractReceivables || contractContactsProducts || contractPayables {

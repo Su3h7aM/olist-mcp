@@ -15,6 +15,7 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/retry"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 	replicasync "github.com/Su3h7aM/olist-mcp/internal/sync"
+	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
 const replicaScheduleInterval = 30 * time.Second
@@ -36,7 +37,14 @@ func newReplicaWorker(pool *pgxpool.Pool, store *storage.Store, logger *slog.Log
 	}
 	queue := jobs.NewQueue(pool)
 	handlers := replicasync.Handlers(pool, fetch)
-	runner, err := jobs.NewRunner(queue, jobs.DefaultConfig(), handlers)
+	config := jobs.DefaultConfig()
+	config.OnFailure = func(job jobs.Job, err error) {
+		// One line for each attempt that failed. Describe keeps the text of the
+		// error out, so this line holds no response body, value or token.
+		logger.Error("replica sync job failed",
+			"kind", job.Kind, "account_id", job.AccountID, "stage", telemetry.StageOf(err), "error", telemetry.Describe(err))
+	}
+	runner, err := jobs.NewRunner(queue, config, handlers)
 	if err != nil {
 		return nil, err
 	}

@@ -18,12 +18,20 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/jobs"
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
+	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
 const (
 	PageSize      = 100
 	fullInterval  = 24 * time.Hour
 	updateOverlap = 48 * time.Hour
+
+	// The stage words of a failure, for the log line of the worker. They are fixed
+	// words, so a log line can hold them.
+	stageStart      = "start"
+	stageReference  = "reference"
+	stageCheckpoint = "checkpoint"
+	stageUnknown    = "unknown"
 )
 
 // Fetch performs an Olist read on the sync lane. A reauthorization error must
@@ -42,7 +50,7 @@ func (s *cycle) run(ctx context.Context, work *jobs.Work) error {
 	var state Checkpoint
 	if work.Checkpoint != nil {
 		if err := json.Unmarshal(work.Checkpoint, &state); err != nil {
-			return err
+			return stageFailure(stageCheckpoint, err)
 		}
 	}
 	now := s.now().UTC()
@@ -54,14 +62,18 @@ func (s *cycle) run(ctx context.Context, work *jobs.Work) error {
 		err = s.list(ctx, work, state, now)
 	case StageDetail:
 		err = s.detail(ctx, work, state, now)
-	case "reference":
+	case stageReference:
 		// Older order checkpoints refreshed contacts and products in this stage.
 		if s.spec.Resource != replica.Orders {
-			return errors.New("unexpected sync reference stage")
+			err = errors.New("unexpected sync reference stage")
+			break
 		}
 		err = s.finish(ctx, work, state)
 	default:
 		err = errors.New("unknown sync checkpoint")
+	}
+	if err != nil {
+		err = stageFailure(stageWord(state.Stage), err)
 	}
 	if errors.Is(err, replica.ErrSweepChanged) {
 		state.Stage, state.LastFull = "", time.Time{}
@@ -79,6 +91,24 @@ func (s *cycle) run(ctx context.Context, work *jobs.Work) error {
 		})
 	}
 	return err
+}
+
+// stageFailure says which step failed, so that the worker can log it. The step
+// is a fixed word, and the cause keeps every test of the failure working.
+func stageFailure(stage string, err error) error {
+	return &telemetry.Failure{Stage: stage, Cause: err}
+}
+
+// stageWord names the step that a checkpoint stage runs.
+func stageWord(stage string) string {
+	switch stage {
+	case "":
+		return stageStart
+	case StageList, StageDetail, stageReference:
+		return stage
+	default:
+		return stageUnknown
+	}
 }
 
 func save(work *jobs.Work, state Checkpoint, next time.Time, write func(context.Context, jobs.Tx) error) error {
