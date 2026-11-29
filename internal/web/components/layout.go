@@ -14,8 +14,8 @@ const (
 	Gutter = "px-4 sm:px-6"
 	Column = "mx-auto w-full max-w-[90rem]"
 	// FormPage narrows a page that is one form, so that fields and their text
-	// stay easy to read. It starts at the left edge of the column.
-	FormPage = "w-full max-w-3xl"
+	// stay easy to read, in the middle of the column.
+	FormPage = "mx-auto w-full max-w-3xl"
 	// WideFormPage is a long form with choices side by side, in the middle of
 	// the column.
 	WideFormPage = "mx-auto w-full max-w-5xl"
