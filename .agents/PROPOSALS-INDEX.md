@@ -11,7 +11,7 @@ Rules:
 
 ## Open
 
-
+- [P0049-1](PROPOSALS.md#p0049-1-show-and-grant-permissions-by-level-and-resource) Show and grant permissions by level and resource. Issue 0049. open.
 
 ## Accepted
 

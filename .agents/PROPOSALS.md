@@ -253,3 +253,116 @@ Source references from the spike include `mcp-go go-sdk/mcp/streamable.go:288`, 
 **Recommendation.** Keep the configured limits. Require two burst tokens and two slots for background sync, with one of each reserved for clients. Show a clear configuration error when sync is active with either value set to one. Use the configured minute ceilings as the rates until Olist reports a limit. After that, take the minimum of the ceiling, the selected share of the reported limit, and the limit less the header reserve, with the current one-request probe floor.
 
 **Answer.** Accepted as recommended. Background sync needs a burst of at least two and at least two slots; one token and one slot stay reserved for clients, and a configuration with either value at one is an error while sync is active. Before Olist reports a limit, the rate is `max(1, floor(ceiling × share))`. After a valid header, it is `max(1, min(ceiling, floor(limit × share), limit − reserve))`. Both rules live in one place in `internal/ratelimit`. Implemented in issue 0045 under D0057.
+
+### P0049-1: Show and grant permissions by level and resource
+
+- Date: 2026-11-28
+- Issue: 0049
+- Author: agent-4
+- Status: open
+
+**Context.**
+
+The catalog has 232 operations in 33 Olist tags ("resources"). A credential can get 88 reads, 18 writes and 3 deletes. 123 operations cannot be granted. Only `Pedidos` and `Orcamentos` have writes or deletes that can be granted.
+
+Problems, measured on the demo with all 109 grantable operations on one account:
+
+- The editor is 20,845 px high at 1440 px and 24,317 px at 390 px. A new empty editor is 2,189 px and 2,549 px.
+- The credential dialog prints 109 lines (3,308 px at 1440 px). It marks no write and no delete, and it shows no Olist `403`.
+- All reads need 88 clicks, plus the clicks that open the 33 groups.
+
+Problems found in the code (read, not run):
+
+- A save with several accounts replaces the grants of each one (`internal/storage/credentials.go`, `SetCredentialAccountPermissions`). It can remove a fixed filter of an account that the editor did not load, and thus widen the access. No message says so.
+- A stored grant that is not in the catalog, or that cannot be granted any more, has no checkbox. A save removes it with no message.
+
+Mockups are in `.agents/scratch/0049/mock/` of workspace `agent-4` (HTML in this directory, screenshots in `shots/`, file name `<option>-<width>-<theme>.png`). They use the real catalog, theme and component classes, with fictional data. They are static: they do not show behavior. Screens of today are in `.agents/scratch/0049/before/`. Heights below are for the mockup scenario: two accounts with all reads, 4 writes, 1 delete and 1 fixed filter, and one account with 3 reads.
+
+**Options: (a) read view in the credential dialog.**
+
+| | R1 matrix (`read-1-matrix`) | R2 summary first (`read-2-summary`) | R3 resources by accounts (`read-3-grid`) |
+| --- | --- | --- | --- |
+| Shape | One table for each set of equal access: resource by Read, Write, Delete, with counts | One block for each set of equal access: rows Read, Write, Delete, Filters | One table: resources are rows, accounts are columns |
+| Height at 1440 / 390 px | 2,098 / 2,488 px | 1,272 / 1,552 px | 1,777 / 1,979 px |
+| Good | Shows the level of each resource | Answers "what can it change?" first, with the operation names. Short for broad access | Compares accounts |
+| Bad | Up to 33 rows for each block. Does not name writes. Most Write and Delete cells are empty | The detail of reads is one click away | Many accounts scroll sideways, also on a phone, which breaks a dashboard rule. Needs a wider dialog. Does not name writes |
+
+**Options: (b) grant flow in the editor.**
+
+| | G1 two zones (`grant-1-zones`) | G2 one matrix (`grant-2-matrix`) | G3 presets and levels (`grant-3-levels`) |
+| --- | --- | --- | --- |
+| Shape | Zone "Read": one row for each resource. Zone "Change data": only resources with writes, Write and Delete apart | Resource by Read, Write, Delete. "All" button on each column | Three presets, then None, Read, Write or Custom for each resource, Delete apart |
+| Height at 1440 / 390 px, all rows closed | 1,644 / 3,073 px | 2,105 / 2,530 px | 2,562 / 4,815 px |
+| Clicks for all reads | 1, then Save | 1, then Save | 1, then Save |
+| Good | Writes are physically apart from reads. No empty cells. Two columns of reads from 1024 px | Compact on a phone. One place for each resource | Fast for the three common cases |
+| Bad | `Pedidos` and `Orcamentos` appear in both zones. The write zone is below the reads | 62 of 99 cells are empty. The "All" buttons of Write and Delete are side by side with the same label. Small targets at 390 px | "Custom" hides what is granted. Presets are a second concept that must follow the catalog. New segmented component |
+
+**Recommendation: R2 with G1, and one confirmation (`grant-confirm`).**
+
+Read view (R2):
+
+```text
+Central Warehouse, East Depot            [Edit]
+ Read    Everything · 88 of 88 reads
+ Write   4 of 18   Pedidos: Criar pedido · ...
+ Delete  1 of 3    Orcamentos: Excluir orçamento
+ Filters Listar contas a receber  situacao=atrasadas
+ Olist denied "Criar pedido" on East Depot on 2026-11-27 ...
+ > All granted operations, by resource
+```
+
+- Accounts with equal operations and filters share one block.
+- Writes and deletes always show by name. A resource with all its writes (more than 3) shows "all N".
+- A partial read grant shows the operation names up to 8 operations. Above 8, it shows each resource with its count (not in the mockup).
+- Fixed filters, the filter warning, Olist denials (for each account) and grants that are not in the catalog are always visible. Equal filter warnings show once (the mockup repeats one).
+- `Edit` opens the editor with the accounts of the block selected. The editor of one account keeps "Remove access". Phase 2 keeps a way from each account of a block to that editor.
+
+Grant flow (G1):
+
+```text
+Accounts  [Select all] [Copy access from v]   [x] Central  [x] East  [ ] Riverside
+Read 88 of 88                              [All reads] [No reads]
+ [x] Caixa 2 of 2 >            [-] Contas a receber 3 of 4 >
+Change data              [All writes (18)] [All deletes (3)] [No changes]
+ > Orcamentos            [-] Write 1 of 5     [-] Delete 1 of 2
+ > Pedidos  Denied       [-] Write 3 of 13    [ ] Delete 0 of 1
+On 2 accounts: 88 reads · 4 writes · 1 delete · 1 filter     [Cancel] [Save access]
+```
+
+- Bulk: all reads, all writes, all deletes, one resource (the box in its row: a mixed box selects all, a full box selects none), and several accounts (checkboxes, "Select all accounts", "Copy access from", which loads the operations and filters of one account into the form). "All reads" never selects a write or a delete. "All writes" never selects a delete.
+- "Select all accounts" selects the accounts of today. A later account gets nothing.
+- An open row shows the operations as today, with routes, fixed filters, Olist denials, and each unsupported operation with its reason. A resource with a denial, a filter error or a fixed filter value starts open, as today.
+- Delete controls use the destructive tone.
+- Bulk actions never change a filter value. If a row is cleared and keeps a filter value, the present error stops the save.
+- Nothing saves before "Save access". Auto-save is not safe for permissions.
+- The save bar stays at the bottom from 640 px up. On a phone it is at the end of the form.
+
+Confirmation. The save opens a dialog, with focus on Cancel, that lists for each account what the save does, when it does one of these:
+
+1. adds a write or a delete;
+2. removes or changes a fixed filter of an operation that stays granted;
+3. replaces the grants of an account that the editor did not load;
+4. removes a stored grant that is not in the catalog or cannot be granted any more.
+
+The list includes removed grants and new routes that a filter does not limit. All other saves are immediate, for example a save that only adds reads. The live filter warning of the editor stays. Rule 1 comes from the issue; rules 2 to 4 are new.
+
+New operations in a later Olist contract. A grant stays a list of operation IDs, and the policy refuses all others. Thus a new operation is never granted by itself. "Everything" becomes "88 of 90 reads", the resource box becomes mixed, and "All reads" adds the new reads. The Gateway cannot say "new" or "left out": it does not store the catalog of the save. A removed operation shows in the read view, and rule 4 lists it before a save removes it. Rejected: a stored rule "all reads, also later ones". It changes D0041 and the policy, and grants access that no operator saw.
+
+Layouts. The dialog is 672 px at most and one column from 390 px; the fact labels stay in a 4 rem column. The editor stays a `WideFormPage` (1024 px, from the left edge): one column of resources on a phone, two from 1024 px. Mockups at 390, 1440 and 2560 px have no horizontal page scroll.
+
+Implementation, inside the decided design. No change to storage, schema, `internal/policy` or `internal/catalog`.
+
+- `internal/admin`: the level of an operation, the summary by resource, the bulk selection of a draft, and the plan of a save (difference from the stored grants). `Grant` refuses a plan that needs confirmation and does not carry the digest of that plan. If the grants change, the digest changes and the dialog opens again. The check runs before the storage transaction, so it does not detect a change in that short window; to close it needs a storage change.
+- `internal/web`: server-rendered tri-state buttons (`role="checkbox"`, `aria-checked="mixed"`), which submit the form with the chosen bulk action. The server patches the form with Datastar; without scripts it renders the page again, and does not save. No new client script. Open rows stay open (`data-preserve-attr`).
+- The demo seed, tests and the README line on grants change with it.
+
+Design references: `dashboard-ui impeccable/skill/reference/critique-rubric.md:349-350` (batch where natural, no confirmation for low-risk actions), `:66` (group long choices) and `clarify.md:65` (progressive disclosure), all at `2fc5e145`.
+
+Choose:
+
+1. R2 with G1, or another pair.
+2. Confirmation rules 2 to 4, beyond rule 1. Recommended: yes.
+3. "All writes" without deletes, and a separate "All deletes". Recommended: yes.
+4. "Copy access from" in this issue. Recommended: yes. It can be left out with no effect on the rest.
+
+**Answer.**
