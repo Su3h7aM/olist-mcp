@@ -1,0 +1,319 @@
+package query
+
+import (
+	"errors"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+)
+
+type readStatement struct {
+	SQL  string
+	Args []any
+	// The runner must bind the proved scan revisions in plan account order.
+	// This is a one-based SQL argument number. A known-ID read uses zero.
+	ScanRevisions int
+}
+
+// The driver cannot encode this value as bigint[]. A list cannot execute
+// before the runner replaces it with verified revisions.
+type pendingScanRevisions struct{}
+
+func (s readStatement) bindRevisions(revisions []int64) (readStatement, error) {
+	if s.ScanRevisions == 0 || len(revisions) != len(s.Args[0].([]string)) || slices.ContainsFunc(revisions, func(revision int64) bool { return revision < 1 }) {
+		return readStatement{}, errors.New("invalid scan revisions for read statement")
+	}
+	s.Args = slices.Clone(s.Args)
+	s.Args[s.ScanRevisions-1] = slices.Clone(revisions)
+	s.ScanRevisions = 0
+	return s, nil
+}
+
+func (m readModel) compileRead(tableFor func(string) (string, bool), request readRequest, grants []readGrant, limits readLimits) (readStatement, []readDemand, readPlan, error) {
+	plan, err := m.planRead(tableFor, request, grants, limits)
+	if err != nil {
+		return readStatement{}, nil, readPlan{}, err
+	}
+	return plan.statement(), plan.demands(), plan, nil
+}
+
+type readDemand struct {
+	Entity      string
+	Relation    []string
+	Whole       bool
+	Observation observation
+	Operation   string
+	IDParameter string
+	ID          int64
+}
+
+func (p readPlan) demands() []readDemand {
+	root := readDemand{Entity: p.Root.Entity.name, Whole: p.ID == 0, Observation: p.Root.Observation, Operation: p.Root.Entity.listOperation}
+	if p.ID > 0 {
+		root.Operation, root.IDParameter, root.ID = p.Root.Entity.demand.operation, p.Root.Entity.demand.pathParameter, p.ID
+	}
+	return appendReadDemands([]readDemand{root}, p.Root, nil)
+}
+
+func appendReadDemands(out []readDemand, selector *selectorPlan, path []string) []readDemand {
+	for _, include := range selector.Include {
+		child := include.Child
+		childPath := append(slices.Clone(path), include.Edge.name)
+		out = append(out, readDemand{
+			Entity: child.Entity.name, Relation: childPath, Observation: child.Observation,
+			Operation: child.Entity.demand.operation, IDParameter: child.Entity.demand.pathParameter,
+		})
+		out = appendReadDemands(out, child, childPath)
+	}
+	return out
+}
+
+func (p readPlan) statement() readStatement {
+	b := sqlRead{args: []any{p.AccountIDs}, accounts: p.AccountIDs}
+	const alias = "root"
+	predicates := b.conditions(p.Root, alias)
+	generation := 0
+	if p.ID > 0 {
+		predicates = append(predicates, alias+".olist_id="+b.arg(p.ID, "bigint"))
+	} else {
+		revisions := b.arg(pendingScanRevisions{}, "bigint[]")
+		generation = len(b.args)
+		predicates = append(predicates, alias+".scan_revision=("+revisions+")[array_position("+accountArray+","+alias+".account_id)]")
+	}
+	if p.After != nil {
+		account := b.arg(p.After.AccountID, "text") + "::uuid"
+		id := b.arg(p.After.OlistID, "bigint")
+		predicates = append(predicates, "("+alias+".account_id,"+alias+".olist_id)>("+account+","+id+")")
+	}
+	limit := p.Root.Limit
+	if p.ID == 0 {
+		limit++
+	}
+	if p.Count || len(p.Sum) != 0 {
+		statement := b.groupStatement(p, alias, predicates, limit)
+		return readStatement{SQL: statement, Args: b.args, ScanRevisions: generation}
+	}
+	columns := scanColumns(p.Root)
+	var page strings.Builder
+	page.WriteString("WITH root_page AS MATERIALIZED (SELECT " + columnList(columns, alias))
+	page.WriteString(" FROM " + replicaTable(p.Root.Table) + " " + alias + where(predicates))
+	page.WriteString(" ORDER BY " + alias + ".account_id," + alias + ".olist_id LIMIT " + b.arg(limit, "bigint"))
+	if p.Offset > 0 {
+		page.WriteString(" OFFSET " + b.arg(p.Offset, "bigint"))
+	}
+	page.WriteString(") ")
+	projection, joins, issue := b.projection(p.Root, alias)
+	page.WriteString("SELECT " + alias + ".account_id::text," + alias + ".olist_id," + projection + "," + issue)
+	page.WriteString(" FROM root_page " + alias + joins + " ORDER BY " + alias + ".account_id," + alias + ".olist_id")
+	return readStatement{SQL: page.String(), Args: b.args, ScanRevisions: generation}
+}
+
+func (b *sqlRead) groupStatement(plan readPlan, alias string, predicates []string, limit int) string {
+	source := replicaTable(plan.Root.Table) + " " + alias
+	groupColumns := []string{alias + ".account_id"}
+	for _, field := range plan.Root.Fields {
+		groupColumns = append(groupColumns, alias+"."+ident(field.column))
+	}
+	if len(plan.Root.Fields) == 0 {
+		groupColumns[0] = "selected.account_id"
+		// One row per authorized account also when its matching count is zero.
+		source = "unnest(" + accountArray + ") AS selected(account_id) LEFT JOIN " + source +
+			" ON " + alias + ".account_id=selected.account_id AND " + strings.Join(predicates, " AND ")
+	} else {
+		source += where(predicates)
+	}
+	group, _, issue := b.projection(plan.Root, alias)
+	var metrics []string
+	if plan.Count {
+		metrics = append(metrics, "'count'", "count("+alias+".olist_id)")
+	}
+	if len(plan.Sum) != 0 {
+		var sums []string
+		for _, field := range plan.Sum {
+			sum := "sum(" + alias + "." + ident(field.column) + ")"
+			sums = append(sums, b.arg(field.name, "text"), b.decimalValue(sum, field.unit))
+		}
+		metrics = append(metrics, "'sum'", "jsonb_build_object("+strings.Join(sums, ",")+")")
+	}
+	data := "jsonb_build_object('group'," + group + ",'metrics',jsonb_build_object(" + strings.Join(metrics, ",") + "))"
+	keys := strings.Join(groupColumns, ",")
+	statement := "SELECT " + groupColumns[0] + "::text,NULL::bigint," + data + "," + issue +
+		" FROM " + source + " GROUP BY " + keys + " ORDER BY " + keys + " LIMIT " + b.arg(limit, "bigint")
+	if plan.Offset > 0 {
+		statement += " OFFSET " + b.arg(plan.Offset, "bigint")
+	}
+	return statement
+}
+
+const accountArray = "($1::text[])::uuid[]"
+
+type sqlRead struct {
+	args     []any
+	accounts []string
+	aliases  int
+}
+
+func (b *sqlRead) arg(value any, kind string) string {
+	b.args = append(b.args, value)
+	return "$" + strconv.Itoa(len(b.args)) + "::" + kind
+}
+
+func (b *sqlRead) alias() string {
+	b.aliases++
+	return "q" + strconv.Itoa(b.aliases)
+}
+
+func (b *sqlRead) conditions(plan *selectorPlan, alias string) []string {
+	predicates := []string{alias + ".account_id=ANY(" + accountArray + ")", alias + ".deleted_at IS NULL"}
+	if plan.Entity.demand.operation != "" {
+		predicates = append(predicates, alias+".missed_scans=0")
+	}
+	for _, filter := range plan.Where {
+		predicates = append(predicates, b.filter(alias, filter))
+	}
+	for _, account := range b.accounts {
+		if filters := plan.Fixed[account]; len(filters) > 0 {
+			scope := alias + ".account_id<>" + b.arg(account, "text") + "::uuid"
+			var fixed []string
+			for _, filter := range filters {
+				fixed = append(fixed, b.filter(alias, filter))
+			}
+			predicates = append(predicates, "("+scope+" OR ("+strings.Join(fixed, " AND ")+"))")
+		}
+	}
+	for _, include := range plan.Include {
+		if include.Match {
+			child := b.alias()
+			conditions := append(b.conditions(include.Child, child), joinOn(include.Edge, alias, child))
+			predicates = append(predicates, "EXISTS (SELECT FROM "+replicaTable(include.Child.Table)+" "+child+where(conditions)+")")
+		}
+	}
+	return predicates
+}
+
+func (b *sqlRead) filter(alias string, filter boundPredicate) string {
+	column := alias + "." + ident(filter.Field.column)
+	kind := string(filter.Field.kind)
+	switch filter.Operator {
+	case "in":
+		values := make([]string, 0, len(filter.Values))
+		for _, value := range filter.Values {
+			values = append(values, b.arg(value, kind))
+		}
+		return column + " IN (" + strings.Join(values, ",") + ")"
+	case "gte":
+		return column + ">=" + b.arg(filter.Values[0], kind)
+	case "lte":
+		return column + "<=" + b.arg(filter.Values[0], kind)
+	default:
+		return column + "=" + b.arg(filter.Values[0], kind)
+	}
+}
+
+func (b *sqlRead) projection(plan *selectorPlan, alias string) (string, string, string) {
+	var pairs, issues []string
+	var joins strings.Builder
+	for _, field := range plan.Fields {
+		column := alias + "." + ident(field.column)
+		value := column
+		switch {
+		case field.enumScope != "":
+			value = b.enumValue(field.enumValues, column)
+			issues = append(issues, "CASE WHEN "+column+" IS NOT NULL AND "+value+" IS NULL THEN 'unknown_enum' END")
+		case field.kind == decimal:
+			value = b.decimalValue(column, field.unit)
+		}
+		pairs = append(pairs, b.arg(field.name, "text"), value)
+	}
+	for _, include := range plan.Include {
+		edge, child := include.Edge, include.Child
+		source, nested, result := b.alias(), b.alias(), b.alias()
+		conditions := append(b.conditions(child, source), joinOn(edge, alias, source))
+		key := ident(child.Entity.orderKey)
+		limit := child.Limit
+		if edge.collection {
+			limit++
+		}
+		rows := "SELECT " + columnList(scanColumns(child), source) + " FROM " + replicaTable(child.Table) + " " + source +
+			where(conditions) + " ORDER BY " + source + "." + key + " LIMIT " + b.arg(limit, "bigint")
+		data, descendants, issue := b.projection(child, nested)
+		projection := "SELECT " + nested + "." + key + " AS position," + data + " AS data," + issue + " AS issue FROM (" + rows + ") " + nested + descendants
+		if edge.collection {
+			ordered := b.alias()
+			projection = "SELECT COALESCE(jsonb_agg(data ORDER BY position),'[]'::jsonb) AS data," +
+				"CASE WHEN count(*)>" + b.arg(child.Limit, "bigint") + " THEN 'query_limit' ELSE min(issue) END AS issue FROM (" + projection + ") " + ordered
+		}
+		joins.WriteString(" LEFT JOIN LATERAL (" + projection + ") " + result + " ON true")
+		pairs = append(pairs, b.arg(edge.name, "text"), result+".data")
+		issues = append(issues, result+".issue")
+	}
+	issue := "NULL::text"
+	if len(issues) != 0 {
+		issue = "COALESCE(" + strings.Join(issues, ",") + ")"
+	}
+	return "jsonb_build_object(" + strings.Join(pairs, ",") + ")", joins.String(), issue
+}
+
+func (b *sqlRead) decimalValue(value, unit string) string {
+	if unit == "" {
+		return value + "::text"
+	}
+	return "CASE WHEN " + value + " IS NOT NULL THEN jsonb_build_object('amount'," + value + "::text,'currency'," + b.arg(unit, "text") + ") END"
+}
+
+func (b *sqlRead) enumValue(values []enumValue, column string) string {
+	var result strings.Builder
+	result.WriteString("(CASE " + column + "::text")
+	for _, value := range values {
+		result.WriteString(" WHEN " + b.arg(value.code, "text") + " THEN " + b.arg(value.slug, "text"))
+	}
+	result.WriteString(" END)")
+	return result.String()
+}
+
+// scanColumns includes join keys needed after paging, along with the projection.
+func scanColumns(plan *selectorPlan) []string {
+	columns := []string{"account_id", plan.Entity.orderKey}
+	seen := map[string]bool{"account_id": true, plan.Entity.orderKey: true}
+	add := func(column string) {
+		if !seen[column] {
+			columns = append(columns, column)
+			seen[column] = true
+		}
+	}
+	for _, field := range plan.Fields {
+		add(field.column)
+	}
+	for _, include := range plan.Include {
+		if include.Edge.collection {
+			add("id")
+		} else {
+			add(include.Edge.foreignKey)
+		}
+	}
+	return columns
+}
+
+func joinOn(edge relationDescriptor, parent, child string) string {
+	parentKey, childKey := edge.foreignKey, "id"
+	if edge.collection {
+		parentKey, childKey = childKey, parentKey
+	}
+	return child + ".account_id=" + parent + ".account_id AND " + child + "." + ident(childKey) + "=" + parent + "." + ident(parentKey)
+}
+
+func columnList(columns []string, alias string) string {
+	qualified := make([]string, len(columns))
+	for i, column := range columns {
+		qualified[i] = alias + "." + ident(column)
+	}
+	return strings.Join(qualified, ",")
+}
+
+func where(predicates []string) string { return " WHERE " + strings.Join(predicates, " AND ") }
+func ident(name string) string         { return pgx.Identifier{name}.Sanitize() }
+func replicaTable(name string) string {
+	return pgx.Identifier{"replica", name}.Sanitize()
+}

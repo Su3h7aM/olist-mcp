@@ -451,3 +451,18 @@ Remove all three scripts. No new script of our own (D0060).
 **Recommendation.** The one naming pass, as its own issue before group A of section 4. It is one file, one review, and it makes every later issue a mechanical use of a decided name. It also answers open questions 7 and 8 of `docs/replica-parity.md` (the CRM table names and `ecommerce`) in one place instead of four.
 
 **Answer.** Accepted (coordinator, 2026-11-29). One naming pass runs now as issue 0075, before the data groups. The open questions of `docs/replica-parity.md` section 5 are answered in D0069.
+
+### P0060-1: Verify the inputs before the MCP read cutover
+
+- Date: 2026-11-29
+- Issue: 0060
+- Author: agent-2
+- Status: accepted (coordinator, 2026-11-29)
+
+**Context.** A known-ID order load stores the detail and its links but leaves the typed number, status, origin, value and creation date to the list loader. A later list write can change those columns and update `synced_at` without refreshing the detail. A cold typed query cannot use these columns as proof of the same answer it gets after a full sync. D0065 also requires migration of credential grants. The current store grants operations and attaches different fixed filters to them. Module migration needs changes to credential storage and administration that are outside the 0060 scope.
+
+**Options.** Expand 0060 to include ingestion, grant migration and administration. Or give each prerequisite its own verification step before the MCP cutover.
+
+**Recommendation.** Use 0063 and 0069 first. Add a replica step that proves typed parity after list and known-ID loads, records detail freshness independently of list updates, and verifies the required access paths. Add a grant step that proves migration preserves or reduces old rights, including fixed filters. Continue the pure compiler against the descriptor interface. Publish the tool and remove the legacy evaluators after the runner passes parity and isolation tests.
+
+**Answer.** Accepted, as recommended. 0060 ends at the descriptors and the pure compiler (no cutover): finish them, the issue status `done` with this scope, and report. The two prerequisites become their own issues: 0071 (typed parity and detail freshness for every replicated resource, after the sync registry 0069) and 0073 (operation grants and fixed filters migrate to module grants, D0065). The MCP tool, the cutover and the removal of the old evaluators are issue 0074, after 0060, 0071 and 0073.
