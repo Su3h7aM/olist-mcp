@@ -532,3 +532,21 @@ A retry after an uncertain result is safe because its worst outcome (`invalid_gr
 - Datastar actions that change state (`@post`, `@put`, `@patch`, `@delete`) never retry automatically (`retry: 'never'`), so a lost connection cannot repeat a create or a change.
 
 **Consequences.** `nav.js` is replaced before 0053 is merged. A new issue assesses `theme.js`, `form.js` and `copy.js` and removes what Datastar can do. The `dashboard-ui` skill carries the rule.
+
+### D0061: The dashboard uses the Solar icon set, vendored as inline SVG
+
+- Date: 2026-11-29
+- Issue: 0056
+- Category: Build and tooling
+- Status: accepted (developer)
+
+**Context.** The developer asked to use the Solar icons (https://solar-icons.dev/) in the dashboard. The dashboard has a few hand-drawn SVG icons today. Solar is by 480 Design under CC BY 4.0. Its packages target JavaScript frameworks, and D0060 allows no JavaScript dependency other than Datastar.
+
+**Decision.**
+
+- The dashboard uses Solar for every icon. One style (the agent proposes it in the issue log; the coordinator confirms it) is used everywhere.
+- Only the icons that the dashboard uses are copied into the repository, as inline SVG in one templ component package, rendered by Go. No npm package, no icon font, no sprite fetched at run time, no JavaScript.
+- The source is pinned: project, URL, exact commit or version, in `.refs/REFERENCES.md`. The CC BY 4.0 attribution (author, licence, link) is kept next to the SVG files and in the dashboard's notices.
+- Icons that only decorate are `aria-hidden`; a control with only an icon has an accessible name.
+
+**Consequences.** Hand-drawn icons are replaced. A new icon is added by copying its SVG from the pinned source.
