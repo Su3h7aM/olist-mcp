@@ -729,3 +729,22 @@ A retry after an uncertain result is safe because its worst outcome (`invalid_gr
 **Decision.** The database, the API and exports keep UTC. The dashboard renders every absolute timestamp through one component (`components.Time`): a `<time>` element with the RFC 3339 UTC value, a full UTC `title`, a labeled UTC fallback before Datastar runs, and a Datastar expression that writes the value with the browser's locale and time zone and a 24-hour clock (`hourCycle: 'h23'`). Relative values and durations keep their text. No settings menu for now.
 
 **Consequences.** A test fails when a display time is formatted outside the component. A later settings menu changes only the component.
+
+### D0071: Module capability sets come from the Olist application screen; tag-to-module assignments by logic
+
+- Date: 2026-11-29
+- Issue: 0080
+- Category: Security
+- Status: accepted (developer)
+
+**Context.** D0065 made the module plus the capability the unit of permission, and 0073 offered read, insert/edit and delete for every module. The Olist application screen ("Permissões do aplicativo", reference PDF from the developer, 2026-11-29) shows the capabilities that Olist really offers per module: eight modules are read only and nine have no delete. The pinned OpenAPI does not say which module covers seven tags, and a manual check per module on the pilot was pending.
+
+**Decision.**
+
+- `internal/catalog/modules.json` gives each of the 28 modules its capability set, copied from that screen. A grant for a capability that a module lacks is rejected by the policy layer and is not offered by the dashboard.
+- The seven open tags keep their module by logic (developer: where the data is used and which module is closest): Vendedores → `users` (a seller is a user with `tipo: "vendedor"`), Categorias de receita e despesa and Contas Financeiras → `cash`, Contas Bancárias → `bank_statements`, Tags de Produtos and Grupos de Tags → `products`, Meios de recebimento → `receiving_methods`. They are no longer marked unverified.
+- Five `DELETE` routes sit in modules without delete (payable, receivable, purchase-order and service-order markers, a product in a price list). They edit their parent record, so they map to `insert_edit` through a reviewed per-operation override in `modules.json`.
+- Migration 028 removes stored grants for capabilities that a module lacks and never widens a grant.
+
+**Consequences.** A wrong assignment shows as an Olist 403 for a granted route; the fix is a data edit in `modules.json` plus a migration. The capability table in migration 028 is a frozen copy of the data at that time, as every migration is.
+

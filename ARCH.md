@@ -51,7 +51,7 @@ flowchart TD
 ### Read
 
 1. A client calls the HTTP API (`GET /v1/{resource}`, optional `accounts`, see "HTTP API") or the MCP, with its credential.
-2. The policy layer authenticates the credential and checks the grant: accounts, module capabilities (read, insert/edit, delete), fixed filters (always applied, never overridable).
+2. The policy layer authenticates the credential and checks the grant: accounts, module capabilities (read, insert/edit, delete, only those that Olist offers for the module, D0071), fixed filters (always applied, never overridable).
 3. An MCP read is a typed query compiled into one SQL statement over the replica (D0064): root entity, typed predicates, declared relations with their own predicates, grouping, metrics, a row limit and a cursor. Field, relation and enum names come from the descriptor; an unknown name or an out-of-enum value is a validation error.
 4. The answer is computed by that SQL, inside a read-only transaction scoped to the granted accounts. An upstream filter never decides a row, a value or a total; it only reduces what must be loaded. One evaluator.
 5. Freshness is the sync interval. A list read whose coverage is older is rechecked before it answers; a known-ID read older than the bound fetches that record through the normal ingestion path. When completeness cannot be proved, the call returns `data_not_ready` with a retry delay and a narrowing hint and registers the demand; it never returns the rows it happens to have.

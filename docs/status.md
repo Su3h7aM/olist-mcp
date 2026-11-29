@@ -16,19 +16,7 @@ Pending items and blocked steps. Phase progress is in the checkboxes of `PLAN.md
 | Public MCP endpoint | local API listener tests cover the configured public Host and Origin. A live tunnel check needs the public HTTPS origin and a Gateway credential | developer | 0028 |
 | Timezone used by the Olist API (UTC or America/Sao_Paulo) | dates and instants are documented as free strings with route-specific examples; the field rule is set (calendar dates stay dates, instants keep the offset received), but a live check on an authorized account must confirm how a range filter is interpreted | developer | 0060 |
 
-## Manual module permission check (0073)
-
-The pinned Olist OpenAPI lists tags but does not give the permission for these seven tags. On an authorized pilot account, enable one listed module at a time, authorize the application again, and check the documented routes for the tag. Use a disposable product for any write. Record the status only.
-
-| Olist tag | Module to check |
-| --- | --- |
-| `Categorias de receita e despesa` | Cash |
-| `Contas Financeiras` | Cash |
-| `Contas Bancárias` | Bank statements |
-| `Grupos de Tags` | Products |
-| `Meios de recebimento` | Receiving methods |
-| `Tags de Produtos` | Products |
-| `Vendedores` | Users |
+Issue 0080 records the 2026-11-29 developer decision to keep the seven Olist tag assignments from 0073 and use the application screen for module capabilities.
 
 ## Manual mirror write check
 

@@ -148,10 +148,73 @@ func TestCredentialGrantsMigrationDoesNotWidenAccess(t *testing.T) {
 		}
 	}
 
+	// Start with the grants that the previous release would have stored.
+	migrations, err := filepath.Glob(filepath.Join("..", "..", "internal", "storage", "migrations", "*.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range migrations {
+		name := filepath.Base(path)
+		if name > "005_credential_operation_accounts.sql" && name <= "025_credential_module_grants.sql" {
+			apply(name)
+		}
+	}
+	// The reassignment must not give an insert-only credential a delete route
+	// or remove a restriction from a route that it could not use.
+	insertOnly := create("insert-only", "ab")
+	for _, op := range catalog.Operations() {
+		scope := op.Scope()
+		if op.Method != "DELETE" || scope.Capability != catalog.InsertEdit {
+			continue
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO credential_module_grants (credential_id, account_id, module, capability, fixed_filters)
+			SELECT $1::uuid, id, $2, 'insert_edit', '{}'::jsonb FROM accounts WHERE slug IN ('a', 'b')
+			UNION ALL
+			SELECT $1::uuid, id, $2, 'delete', jsonb_build_object($3::text, '{"gone":["x"]}'::jsonb) FROM accounts WHERE slug = 'b'`, insertOnly, scope.Module, op.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	type storedGrant struct {
+		credential, account string
+		catalog.Scope
+	}
+	snapshot := func() map[storedGrant]string {
+		t.Helper()
+		rows, err := pool.Query(ctx, `SELECT credential_id::text, account_id::text, module, capability, fixed_filters::text
+			FROM credential_module_grants`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		result := map[storedGrant]string{}
+		for rows.Next() {
+			var key storedGrant
+			var filters string
+			if err := rows.Scan(&key.credential, &key.account, &key.Module, &key.Capability, &filters); err != nil {
+				t.Fatal(err)
+			}
+			result[key] = filters
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	wantGrants := snapshot()
+	before := len(wantGrants)
+	maps.DeleteFunc(wantGrants, func(key storedGrant, _ string) bool { return !key.Scope.Supported() || key.credential == insertOnly })
+	if len(wantGrants) == 0 || len(wantGrants) == before {
+		t.Fatal("fixture needs supported and unsupported grants")
+	}
+
 	for range 2 {
 		if err := storage.Migrate(ctx, pool); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if got := snapshot(); !maps.Equal(got, wantGrants) {
+		t.Error("module capability cleanup must only remove unsupported grants and preserve all other rows and filters")
 	}
 	store := storage.New(pool, nil)
 	for name, f := range fixtures {

@@ -248,7 +248,7 @@ func TestPermissionEditor(t *testing.T) {
 		"A fixed filter does not limit every route", "Remove access to North Store?", "not available")
 	mustContain(t, "write operations", body, "This route is not available", "Criar conta a receber", `name="scope" value="orders:insert_edit"`, `name="scope" value="quotes:delete"`, "Delete")
 	mustNotContain(t, "supported write operations", body, `name="scope" value="orders:insert_edit" disabled`, `name="scope" value="orders:insert_edit" checked`, `name="scope" value="quotes:delete" disabled`, `name="scope" value="quotes:delete" checked`)
-	mustNotContain(t, "unsupported operation", body, `value="receivables:insert_edit"`)
+	mustNotContain(t, "unsupported operation", body, `value="receivables:insert_edit"`, `value="receivables:delete"`, `value="deposits:insert_edit"`, `value="deposits:delete"`)
 	if strings.Contains(body, `name="f.CriarContaReceberAction.`) {
 		t.Error("a write operation offers filters")
 	}

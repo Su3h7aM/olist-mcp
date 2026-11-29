@@ -44,6 +44,14 @@ const (
 
 func (r Refusal) Error() string { return string(r) }
 
+// ValidateScope checks whether the Olist module offers the requested capability.
+func ValidateScope(scope catalog.Scope) error {
+	if !scope.Supported() {
+		return InvalidGrant
+	}
+	return nil
+}
+
 func Authorize(credential *Credential, request Request) ([]Selection, error) {
 	if credential == nil || credential.ID == "" {
 		return nil, Unauthenticated

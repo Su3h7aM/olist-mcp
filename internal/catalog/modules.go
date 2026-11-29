@@ -30,26 +30,34 @@ func ParseScope(value string) Scope {
 //go:embed modules.json
 var moduleData []byte
 
-var scopes, moduleLabels = loadModules()
+var scopesByOperation, moduleLabels, supportedScopes = loadModules(moduleData)
 
-func loadModules() (map[string]Scope, map[string]string) {
+func loadModules(raw []byte) (map[string]Scope, map[string]string, map[Scope]struct{}) {
 	var data struct {
 		Modules []struct {
-			ID, Label string
-			Tags      []string
+			ID, Label    string
+			Tags         []string
+			Capabilities []Capability
 		}
-		Capabilities   map[string]Capability
-		UnverifiedTags []string `json:"unverified_tags"`
+		Capabilities       map[string]Capability
+		OperationOverrides map[string]Capability `json:"operation_overrides"`
 	}
-	if err := json.Unmarshal(moduleData, &data); err != nil {
+	if err := json.Unmarshal(raw, &data); err != nil {
 		panic(err)
 	}
 	labels, tags := map[string]string{}, map[string]string{}
+	supported := make(map[Scope]struct{})
 	for _, module := range data.Modules {
-		if _, exists := labels[module.ID]; exists || module.ID == "" || module.Label == "" {
+		if _, exists := labels[module.ID]; exists || module.ID == "" || module.Label == "" || len(module.Capabilities) == 0 {
 			panic("invalid catalog module: " + module.ID)
 		}
 		labels[module.ID] = module.Label
+		for _, capability := range module.Capabilities {
+			if !knownCapability(capability) {
+				panic("unknown capability for catalog module: " + module.ID + ": " + string(capability))
+			}
+			supported[Scope{Module: module.ID, Capability: capability}] = struct{}{}
+		}
 		for _, tag := range module.Tags {
 			if _, exists := tags[tag]; exists {
 				panic("duplicate catalog module tag: " + tag)
@@ -57,25 +65,41 @@ func loadModules() (map[string]Scope, map[string]string) {
 			tags[tag] = module.ID
 		}
 	}
-	for _, tag := range data.UnverifiedTags {
-		if tags[tag] == "" {
-			panic("unknown unverified catalog tag: " + tag)
-		}
-	}
 	scopes := make(map[string]Scope, len(operations))
 	for _, op := range operations {
 		capability := data.Capabilities[op.Method]
 		module := tags[op.Tag]
-		if module != "" && (capability == Read || capability == InsertEdit || capability == Delete) {
-			scopes[op.ID] = Scope{Module: module, Capability: capability}
+		if override, ok := data.OperationOverrides[op.ID]; ok {
+			if _, ok := supported[Scope{Module: module, Capability: override}]; !ok {
+				panic("invalid capability override for catalog operation: " + op.ID)
+			}
+			capability = override
+			delete(data.OperationOverrides, op.ID)
+		}
+		scope := Scope{Module: module, Capability: capability}
+		if _, ok := supported[scope]; ok {
+			scopes[op.ID] = scope
 		}
 	}
-	return scopes, labels
+	if len(data.OperationOverrides) != 0 {
+		panic("capability override for unknown catalog operation")
+	}
+	return scopes, labels, supported
 }
 
 // Scope returns the reviewed permission for the operation. The zero value
 // denies access when the contract includes an unmapped operation.
-func (o Operation) Scope() Scope { return scopes[o.ID] }
+func (o Operation) Scope() Scope { return scopesByOperation[o.ID] }
+
+// Supported reports whether Olist offers this capability for the module.
+func (s Scope) Supported() bool {
+	_, ok := supportedScopes[s]
+	return ok
+}
+
+func knownCapability(capability Capability) bool {
+	return capability == Read || capability == InsertEdit || capability == Delete
+}
 
 func ModuleLabel(module string) string { return moduleLabels[module] }
 
