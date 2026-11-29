@@ -214,9 +214,8 @@ type logView struct {
 // logPage answers a page load with the page. Datastar asks the same address for
 // the next page of a list, or for the list after a change of its filters.
 func (d dashboard) logPage(w http.ResponseWriter, r *http.Request, current session) {
-	d.datastarPolicy(w)
 	switch {
-	case !datastarRequest(r):
+	case !datastarRequest(r) || navigation(r) != "":
 		d.renderLog(w, r, current, "Access log", nil)
 	case parseLogQuery(r.URL.Query()).older != 0:
 		d.moreLog(w, r)

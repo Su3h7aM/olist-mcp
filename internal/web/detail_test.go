@@ -38,12 +38,13 @@ func TestRowDetailByClickAndByAddress(t *testing.T) {
 
 	patch := openRow(t, f.handler, "/log/7?live=1&account=north", f.session)
 	mustContain(t, "patch", patch, "datastar-patch-elements", `<div id="detail">`, `<dialog id="detail-dialog"`, `aria-labelledby="detail-title"`,
-		"history.replaceState", "el.showModal()", `href="/operator/log?`+filtered+`" aria-label="Close"`, "192.0.2.9")
+		"history.replaceState", "el.showModal()", `href="/operator/log?`+filtered+`" aria-label="Close"`, "192.0.2.9",
+		`<title id="page-title">Listar contas a receber · Olist Gateway</title>`)
 	mustNotContain(t, "patch", patch, "<html", "log-results", `data-back="`)
 
 	page := f.get("/log/7?live=1&account=north", http.StatusOK)
 	mustContain(t, "page load", page, "<html", `id="log-results"`, "log/stream?account=north", `<dialog id="detail-dialog"`,
-		`data-back="/operator/log?`+filtered+`"`, "<title>Listar contas a receber · Olist Gateway</title>")
+		`data-back="/operator/log?`+filtered+`"`, `<title id="page-title">Listar contas a receber · Olist Gateway</title>`)
 
 	// A row that is gone ends on the 404 page.
 	gone := openRow(t, f.handler, "/log/8", f.session)
@@ -54,11 +55,11 @@ func TestListsOpenAccountsAndCredentials(t *testing.T) {
 	f := newCredentialsFixture(t)
 	home := f.get("/", http.StatusOK)
 	mustContain(t, "accounts", home, `id="accounts-title"`, "Add account", `data-bind:filter`, `data-filter="north store north"`, `id="account-row-north"`, `href="/operator/accounts/north" data-on:click=`)
-	mustNotContain(t, "accounts", home, "<dialog")
+	mustNotContain(t, "accounts", home, `id="detail-dialog"`)
 
 	list := f.get("/credentials", http.StatusOK)
 	mustContain(t, "credentials", list, `id="credentials-title"`, "Add credential", `href="/operator/credentials/partner" data-on:click=`, "1 account", "No access", "Revoked")
-	mustNotContain(t, "credentials", list, "<dialog")
+	mustNotContain(t, "credentials", list, `id="detail-dialog"`)
 	// Names sort the list.
 	if agent, partner, old := strings.Index(list, "credential-row-empty"), strings.Index(list, "credential-row-partner"), strings.Index(list, "credential-row-old"); agent < 0 || agent > partner || partner > old {
 		t.Error("the credentials are not sorted by name")

@@ -20,7 +20,6 @@ func (d dashboard) syncPage(w http.ResponseWriter, r *http.Request, current sess
 	if !ok {
 		return
 	}
-	d.datastarPolicy(w)
 	render(w, r, http.StatusOK, syncView(d.base, current.csrf, "Sync", list, now, nil))
 }
 

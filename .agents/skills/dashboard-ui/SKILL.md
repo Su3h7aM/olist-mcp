@@ -14,12 +14,20 @@ The bar: good UX, visually pleasant, direct, simple, clean, aligned, consistent 
 - templ + Tailwind v4 + Datastar. Components come from DatastarUI (`.refs/datastarui`, pinned in `.refs/REFERENCES.md`), adapted in `internal/web/components` (see its README). Before you write a component, look for it there and copy it. Never hand-roll a look the library already has.
 - Colors come only from the theme tokens in `internal/web/styles/theme.css` (`background`, `card`, `foreground`, `muted-foreground`, `primary`, `destructive`, `success`, `border`, `input`, `ring`, …). No new hex values, no invented palette.
 - Type: one sans (the system UI stack). Monospace only for IDs, slugs and code. No serif or display font. A new font file is a decision for the coordinator.
-- CSP is `'self'`: no inline `<script>`, no `style=""`, no inline event handlers. Behavior goes in `internal/web/assets/*.js`.
+- CSP is `'self'`: no inline `<script>`, no `style=""`, no inline event handlers. Behavior is a Datastar attribute that Go and templ render (see JavaScript).
 - Run `scripts/generate` after templ or CSS changes; the gate checks that generated files are current.
 
 ## Simplicity first (developer rule)
 
-The stack (Go, templ, Datastar) is for simple, efficient and robust code and interface. Take the simplest solution that meets the goal, in this order: semantic HTML and CSS; a native element (`<dialog>`, `<details>`, links, forms); a Datastar attribute or a server-sent patch; a small script in `assets/` for one specific job. No client-side framework, no custom script layer, no complex client state. Fewer moving parts wins over a clever solution. Remove a script when HTML can do its job.
+The stack (Go, templ, Datastar) is for simple, efficient and robust code and interface. Take the simplest solution that meets the goal, in this order: semantic HTML and CSS; a native element (`<dialog>`, `<details>`, links, forms); a Datastar attribute or a server-sent patch. No client-side framework, no custom script layer, no complex client state. Fewer moving parts wins over a clever solution.
+
+## JavaScript (D0060)
+
+Datastar is the only JavaScript of the dashboard. Behaviour is a Datastar attribute or action that Go and templ write, or plain HTML and CSS. We write no JavaScript file and no inline script.
+
+- A `data-on:*` attribute holds plain JavaScript. Its names `el`, `evt` and `$` are taken, so declare others (`const d = evt.detail`). Keep one expression in one Go constant or function (`navigate.go`), not copied into templates. A long expression is a sign that the server should send the result.
+- A Datastar action that changes state is written with `post` (`forms.go`), which adds `retry: 'never'`, so a lost connection cannot repeat a create or a change. `TestStateChangingActionsNeverRetry` fails on any other `@post`, `@put`, `@patch` or `@delete`.
+- An exception needs a reason that Datastar, HTML and CSS cannot cover, a short file, a line here that names it, and the coordinator's acceptance. Today the files `theme.js`, `form.js` and `copy.js` are older code under assessment; do not extend them.
 
 ## Old devices (good practice)
 
@@ -79,6 +87,19 @@ The dashboard should stay usable on old browsers (for example an old iPad), with
 - Success: a one-time toast with the object's display name. Never a query parameter that comes back on reload.
 - Errors stay inline, next to what failed. No toast that repeats an inline error.
 - Toasts sit bottom-right on desktop and in the page flow on a phone. They never cover the header or a control and sit below dialogs.
+
+## Navigation (D0059)
+
+The signed-in dashboard changes in place, and every address stays a page of its own.
+
+- One page is one template through `layout`. `render` answers a navigation with the title, the main tabs and the content (`#page`) of that same template. Never write a second template for a page that changes in place.
+- A link is a plain `<a href>`; the click handler of the body (`clickLink`) shows its page in place. Do not add a click action to navigate. Modifier keys, new tabs, reloads and use without scripts get the full page.
+- A form of a signed-in page keeps its `method` and `action` and sends through Datastar (`postForm`, `dialogPost`). Its handler ends with `goTo`, never `http.Redirect`: a redirect loads a new document. Sign-in and Sign out are documents.
+- The same path again is a refresh: the content is morphed, so the scroll position and an open dialog stay, and the body of that dialog starts anew. Another path replaces the content, starts at the top (Back restores the position) and moves the focus to the `h1`. Every page has one `h1` with `tabindex="-1"`.
+- The title follows what the operator sees: `page.title`, also for the dialog of a row.
+- Content arrives after the load, so behaviour sits on the body or is a Datastar attribute of the content (`data-init`), never in a script that ran at the load.
+- No dead end and no silence: a navigation without an answer loads the address as a document, and a failed action opens the `problem` dialog. A changed form (`data-dirty`) asks before the page goes. The body counts the requests of each element and tells a request that ended without any answer (`answers`).
+- The only motion between pages is one 120 ms fade of the view transition, and none with `prefers-reduced-motion`. The header and the tabs are equal in both pages, so they do not move.
 
 ## Row detail
 

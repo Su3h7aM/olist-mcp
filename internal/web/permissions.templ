@@ -13,7 +13,7 @@ templ permissionsView(base, csrf string, form permissionForm) {
 	@layout(page{base: base, title: "Access of " + form.credential.Name, csrf: csrf, section: sectionCredentials, interactive: true}) {
 		<section aria-labelledby="permissions-title" class={ components.WideFormPage, "rounded-xl border bg-card shadow-sm" }>
 			<div class={ components.Section }>
-				<h1 id="permissions-title" class="text-xl font-semibold tracking-tight break-words">{ editorTitle(form.loaded) }</h1>
+				<h1 id="permissions-title" tabindex="-1" class="text-xl font-semibold tracking-tight break-words outline-none">{ editorTitle(form.loaded) }</h1>
 				<p class="mt-2 text-sm text-muted-foreground break-words">{ form.credential.Name }</p>
 			</div>
 			@permissionEditor(path, csrf, form)
@@ -569,13 +569,7 @@ templ removeAccessDialog(path, csrf string, form permissionForm) {
 		}
 		@components.DialogFooter() {
 			@components.Button(components.ButtonArgs{Variant: "outline", Attributes: templ.Attributes{"data-on:click": components.DialogClose, "autofocus": true}}) { Cancel }
-			<form
-				method="post"
-				action={ templ.SafeURL(action) }
-				if form.dialog {
-					data-on:submit__prevent={ form.post(action) }
-				}
-			>
+			<form method="post" action={ templ.SafeURL(action) } data-on:submit__prevent={ form.post(action) }>
 				@formToken(csrf)
 				@components.Button(components.ButtonArgs{Type: "submit", Variant: "destructive", Class: "w-full"}) { Remove access }
 			</form>

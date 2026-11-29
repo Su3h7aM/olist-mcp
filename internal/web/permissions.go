@@ -475,7 +475,6 @@ func (d dashboard) showPermissions(w http.ResponseWriter, r *http.Request, curre
 		return
 	}
 	page := func() {
-		d.datastarPolicy(w)
 		render(w, r, status, permissionsView(d.base, current.csrf, form))
 	}
 	if problem.Field == "" {
@@ -537,7 +536,6 @@ func (d dashboard) askConfirmation(w http.ResponseWriter, r *http.Request, curre
 		return
 	}
 	form.confirm, form.dirty = view, true
-	d.datastarPolicy(w)
 	render(w, r, http.StatusOK, permissionsView(d.base, current.csrf, form))
 }
 

@@ -182,7 +182,14 @@ func jsString(value string) string {
 
 // postForm is the Datastar action that sends the closest form.
 func postForm(path string) string {
-	return "@post(" + jsString(path) + ", {contentType: 'form'})"
+	return post(path, "contentType: 'form'")
+}
+
+// post is the only way to write a Datastar action that changes state. It never
+// retries by itself (D0060): a lost connection must not repeat a create or a
+// change, so the operator sees that nothing answered and decides.
+func post(path, options string) string {
+	return "@post(" + jsString(path) + ", {" + options + ", retry: 'never'})"
 }
 
 func problemID(problem, id string) string {

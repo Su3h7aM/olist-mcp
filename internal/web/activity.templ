@@ -13,7 +13,7 @@ templ usageView(base, csrf string, chosen period, usage admin.Usage) {
 	@layout(page{base: base, title: "Usage", csrf: csrf, section: sectionUsage, interactive: true}) {
 		<section aria-labelledby="usage-title" class="rounded-xl border bg-card shadow-sm">
 			<div class={ components.Section }>
-				<h1 id="usage-title" class="text-xl font-semibold tracking-tight">Usage</h1>
+				<h1 id="usage-title" tabindex="-1" class="text-xl font-semibold tracking-tight outline-none">Usage</h1>
 				<nav aria-label="Period" class="mt-4 grid grid-cols-3 gap-1 rounded-md border p-1 lg:max-w-xl">
 					for _, choice := range periods[1:] {
 						<a
@@ -92,7 +92,7 @@ templ auditView(base, csrf string, entries []storage.AuditEntry, paged, older bo
 	@layout(page{base: base, title: "Audit", csrf: csrf, section: sectionAudit, interactive: true}) {
 		<section aria-labelledby="audit-title" class="rounded-xl border bg-card shadow-sm">
 			<div class={ components.Section }>
-				<h1 id="audit-title" class="text-xl font-semibold tracking-tight">Audit</h1>
+				<h1 id="audit-title" tabindex="-1" class="text-xl font-semibold tracking-tight outline-none">Audit</h1>
 				<p class="mt-2 text-sm text-muted-foreground">Administrative actions, newest first.</p>
 			</div>
 			if paged {

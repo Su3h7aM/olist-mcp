@@ -1,6 +1,6 @@
 # 0053: The dashboard navigates in place, like one application
 
-- status: open
+- status: in-progress
 - agent: agent-4
 - branch: issue/0053-in-place-navigation
 - depends-on: 0049

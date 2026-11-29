@@ -107,7 +107,7 @@ func New(options Options) http.Handler {
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Content-Security-Policy", pagePolicy)
-		protected.ServeHTTP(w, withTheme(r))
+		protected.ServeHTTP(w, withAddress(withTheme(r), d.base))
 	}))
 }
 
@@ -129,6 +129,8 @@ func (d dashboard) authenticated(next func(http.ResponseWriter, *http.Request, s
 		if !isSafeMethod(r.Method) && !validForm(w, r, current.csrf) {
 			return
 		}
+		// Every page of a signed-in operator runs Datastar.
+		d.datastarPolicy(w)
 		next(w, r, current)
 	}
 }
@@ -166,7 +168,13 @@ func validForm(w http.ResponseWriter, r *http.Request, expected string) bool {
 	return true
 }
 
+// render writes a page: the document, or for a navigation the parts of it that
+// change. A navigation answers 200, because Datastar patches nothing else.
 func render(w http.ResponseWriter, r *http.Request, status int, page templ.Component) {
+	if mode := navigation(r); mode != "" {
+		renderInPlace(w, r, mode, page)
+		return
+	}
 	var body bytes.Buffer
 	if err := page.Render(r.Context(), &body); err != nil {
 		serverError(w)
@@ -180,13 +188,14 @@ func render(w http.ResponseWriter, r *http.Request, status int, page templ.Compo
 // notFound keeps the signed-in header when the request has a session. A row
 // that opens a detail that is gone goes to this page.
 func (d dashboard) notFound(w http.ResponseWriter, r *http.Request) {
-	if datastarRequest(r) && r.Method == http.MethodGet {
+	if datastarRequest(r) && r.Method == http.MethodGet && navigation(r) == "" {
 		goTo(w, r, d.base+r.URL.EscapedPath())
 		return
 	}
 	csrf := ""
 	if current, ok := d.session(r); ok {
 		csrf = current.csrf
+		d.datastarPolicy(w)
 	}
 	render(w, r, http.StatusNotFound, notFound(d.base, csrf))
 }

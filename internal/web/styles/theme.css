@@ -126,4 +126,20 @@
   input::placeholder {
     color: var(--muted-foreground);
   }
+
+  /* A change of page in place fades briefly (D0059). The header is the same in
+     both frames, so only the content is seen to change. */
+  ::view-transition-group(root),
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: 120ms;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    ::view-transition-group(*),
+    ::view-transition-old(*),
+    ::view-transition-new(*) {
+      animation: none !important;
+    }
+  }
 }

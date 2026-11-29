@@ -7,9 +7,10 @@
 // gives its hint back. The server checks the same rules with the same texts.
 //
 // form[data-warn-unsaved]: after an edit, leaving the page asks first, until
-// the form is sent. data-dirty marks a form that the server sent back with
-// values that are not saved. A dialog that holds such a form asks too, before
-// it closes (Escape, its backdrop) or follows a data-leaves control.
+// the form is sent. data-dirty marks a changed form, and one that the server
+// sent back with values that are not saved. A dialog that holds such a form asks
+// too, before it closes (Escape, its backdrop) or follows a data-leaves
+// control. The body asks before it navigates in place (navigate.go).
 (() => {
   const note = (field) => document.getElementById(`${field.id}-note`);
 
@@ -32,8 +33,6 @@
     return "";
   };
 
-  const dirty = new WeakSet();
-
   document.addEventListener(
     "submit",
     (event) => {
@@ -52,7 +51,6 @@
           return;
         }
       }
-      dirty.delete(form);
       form.removeAttribute("data-dirty");
     },
     true,
@@ -62,12 +60,11 @@
     const field = event.target;
     const form = field.form;
     if (!form) return;
-    if (form.matches("[data-warn-unsaved]")) dirty.add(form);
+    if (form.matches("[data-warn-unsaved]")) form.setAttribute("data-dirty", "");
     if (form.matches("[data-validate]") && field.getAttribute("aria-invalid") === "true" && !problem(field)) show(field, "");
   });
 
-  const unsaved = (root) =>
-    [...root.querySelectorAll("form[data-warn-unsaved]")].some((form) => dirty.has(form) || form.hasAttribute("data-dirty"));
+  const unsaved = (root) => root.querySelector("form[data-warn-unsaved][data-dirty]") !== null;
 
   const stay = (dialog) => unsaved(dialog) && !window.confirm("Leave without saving the changes?");
 

@@ -3,11 +3,12 @@ package web
 import "github.com/Su3h7aM/olist-mcp/internal/web/components"
 
 // page holds what every page layout needs. csrf is set only for a signed-in
-// operator, and then the header shows Sign out. refresh, when set, sends the
-// browser to that URL from the same site (see callbackRedirect). interactive
-// loads Datastar and the dialog behavior, and gives the page the goto signal:
-// a Datastar form that succeeded sets it to the next URL, because a redirect
-// from an event stream needs an inline script, which the CSP blocks.
+// operator, and then the header shows Sign out and the dashboard navigates in
+// place. refresh, when set, sends the browser to that URL from the same site
+// (see callbackRedirect). interactive loads Datastar and the dialog behavior.
+// The body of a signed-in page has the goto signal: a Datastar form that
+// succeeded sets it to the next URL, because a redirect from an event stream
+// needs an inline script, which the CSP blocks (see navigationAttributes).
 type page struct {
 	base  string
 	title string
@@ -33,8 +34,32 @@ var (
 	sections           = []section{sectionAccounts, sectionSync, sectionCredentials, sectionLog, sectionUsage, sectionAudit}
 )
 
+// layout writes the document of a page, or only the part that a navigation
+// replaces.
 templ layout(p page) {
-	{{ theme := themeOf(ctx) }}
+	if part, partial := fragmentOf(ctx); !partial {
+		@document(p) {
+			{ children... }
+		}
+	} else if part.part == partHead {
+		@pageTitle(p)
+		if p.csrf != "" {
+			@mainNav(p)
+		}
+	} else if part.part == partContent {
+		@pageContent(p, part.arrival) {
+			{ children... }
+		}
+	} else if p.detail != nil {
+		@p.detail
+	}
+}
+
+templ document(p page) {
+	{{
+		theme := themeOf(ctx)
+		inPlace := p.interactive && p.csrf != ""
+	}}
 	<!DOCTYPE html>
 	<html lang="en" data-theme={ string(theme) }>
 		<head>
@@ -44,7 +69,7 @@ templ layout(p page) {
 			if p.refresh != "" {
 				<meta http-equiv="refresh" content={ "0; url=" + p.refresh }/>
 			}
-			<title>{ p.title } · Olist Gateway</title>
+			@pageTitle(p)
 			<link rel="stylesheet" href={ assetURL(p.base, "dashboard.css") }/>
 			<link rel="icon" type="image/svg+xml" href={ assetURL(p.base, "favicon.svg") }/>
 			<script src={ assetURL(p.base, "theme.js") } defer></script>
@@ -54,7 +79,10 @@ templ layout(p page) {
 				<script src={ assetURL(p.base, "copy.js") } defer></script>
 			}
 		</head>
-		<body class="min-h-screen bg-background font-sans text-foreground">
+		<body
+			class="min-h-screen bg-background font-sans text-foreground"
+			{ navigationAttributes(inPlace, p.base)... }
+		>
 			<header class={ "border-b bg-card", components.Gutter }>
 				<div class={ components.Column, "flex h-16 items-center justify-between gap-3" }>
 					<a class="flex items-center gap-2 rounded-sm text-sm font-semibold tracking-tight outline-none focus-visible:ring-2 focus-visible:ring-ring" href={ templ.SafeURL(p.base + "/") }>
@@ -75,29 +103,57 @@ templ layout(p page) {
 					@mainNav(p)
 				}
 			</header>
-			<main
-				class={ components.Gutter, "py-8" }
-				if p.interactive {
-					data-signals="{goto: ''}"
-					data-effect="$goto && window.location.assign($goto)"
-				}
-			>
-				<div class={ components.Column }>
-					if p.interactive {
-						@detailOutlet(p.detail)
-					}
+			<main class={ components.Gutter, "py-8" }>
+				@pageContent(p, "") {
 					{ children... }
-				</div>
+				}
 			</main>
+			if inPlace {
+				@problemDialog()
+			}
 		</body>
 	</html>
+}
+
+templ pageTitle(p page) {
+	<title id="page-title">{ p.title } · Olist Gateway</title>
+}
+
+// pageContent is the region of a page under the header. arrival is the address
+// of a page that a navigation brings.
+templ pageContent(p page, arrival string) {
+	<div
+		id="page"
+		class={ components.Column }
+		if arrival != "" {
+			data-init={ arrived(arrival) }
+		}
+	>
+		if p.interactive {
+			@detailOutlet(p.detail)
+		}
+		{ children... }
+	</div>
+}
+
+// problemDialog says that a request of the page got no answer. It is a modal
+// dialog, so it also shows over the dialog of a row.
+templ problemDialog() {
+	@components.Dialog("problem", "problem-title", "problem-text", false) {
+		@components.DialogTitle("problem-title") { The dashboard did not answer }
+		@components.DialogDescription("problem-text") { Reload the page. If you made a change, check that it is saved. }
+		@components.DialogFooter() {
+			@components.Button(components.ButtonArgs{Variant: "outline", Attributes: templ.Attributes{"data-on:click": components.DialogClose}}) { Close }
+			@components.Button(components.ButtonArgs{Attributes: templ.Attributes{"data-on:click": "window.location.reload()", "autofocus": true}}) { Reload }
+		}
+	}
 }
 
 // mainNav is a row under the brand at every width, aligned with the page
 // column. The bottom corners of a tab are square, so that the line under the
 // current one is straight.
 templ mainNav(p page) {
-	<nav aria-label="Main" class={ components.Column, "flex flex-wrap justify-center gap-x-3" }>
+	<nav id="main-nav" aria-label="Main" class={ components.Column, "flex flex-wrap justify-center gap-x-3" }>
 		for _, entry := range sections {
 			<a
 				href={ templ.SafeURL(p.base + entry.path) }
@@ -115,11 +171,11 @@ templ formToken(csrf string) {
 }
 
 templ notFound(base, csrf string) {
-	@layout(page{base: base, title: "Page not found", csrf: csrf}) {
+	@layout(page{base: base, title: "Page not found", csrf: csrf, interactive: csrf != ""}) {
 		<div class="grid min-h-[60vh] place-items-center text-center">
 			<div class="space-y-3">
 				<p class="font-mono text-sm text-muted-foreground">404</p>
-				<h1 class="text-2xl font-semibold tracking-tight">Page not found</h1>
+				<h1 tabindex="-1" class="text-2xl font-semibold tracking-tight outline-none">Page not found</h1>
 				<p class="text-sm text-muted-foreground">This page does not exist.</p>
 				@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(base + "/"), Variant: "outline", Class: "mt-2"}) { Back to accounts }
 			</div>

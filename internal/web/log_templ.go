@@ -126,7 +126,7 @@ func logSection(base string, view logView, now time.Time) templ.Component {
 			}
 			templ.ReleaseBuffer(templ_7745c5c3_Buffer)
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 4, "><div class=\"flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between sm:gap-6\"><div class=\"min-w-0\"><h1 id=\"log-title\" class=\"text-xl font-semibold tracking-tight\">Access log</h1><p class=\"mt-2 text-sm text-muted-foreground\">Requests to the API, newest first. Times are UTC.</p></div>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 4, "><div class=\"flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between sm:gap-6\"><div class=\"min-w-0\"><h1 id=\"log-title\" tabindex=\"-1\" class=\"text-xl font-semibold tracking-tight outline-none\">Access log</h1><p class=\"mt-2 text-sm text-muted-foreground\">Requests to the API, newest first. Times are UTC.</p></div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

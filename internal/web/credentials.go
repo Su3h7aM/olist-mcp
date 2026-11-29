@@ -38,7 +38,6 @@ func (d dashboard) credentialsHome(w http.ResponseWriter, r *http.Request, curre
 		http.Redirect(w, r, d.base+"/credentials/add", http.StatusSeeOther)
 		return
 	}
-	d.datastarPolicy(w)
 	note := d.takeNotice(w, r, credentialNames(list))
 	render(w, r, http.StatusOK, credentialsView(d.base, current.csrf, "Credentials", list, time.Now(), note, nil))
 }
@@ -53,7 +52,6 @@ func (d dashboard) showAddCredential(w http.ResponseWriter, r *http.Request, cur
 		serverError(w)
 		return
 	}
-	d.datastarPolicy(w)
 	render(w, r, status, addCredentialPage(d.base, current.csrf, addCredentialForm(d.base, current.csrf, form, first)))
 }
 
@@ -76,7 +74,6 @@ func (d dashboard) createCredential(w http.ResponseWriter, r *http.Request, curr
 	}
 	panel := createdCredential(d.credentialPath(created.Credential.ID), created)
 	showAgain(w, r, panel, func() {
-		d.datastarPolicy(w)
 		render(w, r, http.StatusOK, addCredentialPage(d.base, current.csrf, panel))
 	})
 }

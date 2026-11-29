@@ -99,7 +99,7 @@ templ primaryAction(path, csrf string, account storage.AccountSummary) {
 }
 
 templ enableButton(path, csrf, variant string) {
-	<form method="post" action={ templ.SafeURL(path + "/enable") } class="contents">
+	<form method="post" action={ templ.SafeURL(path + "/enable") } class="contents" data-on:submit__prevent={ postForm(path + "/enable") }>
 		@formToken(csrf)
 		@components.Button(components.ButtonArgs{Type: "submit", Variant: variant, Class: components.Action}) { Enable account }
 	</form>
@@ -241,10 +241,10 @@ templ addAccountPage(base, csrf string, first bool, form formState) {
 		<section aria-labelledby="add-account-title" class={ components.FormPage, "rounded-xl border bg-card shadow-sm" }>
 			<div class={ components.Section }>
 				if first {
-					<h1 id="add-account-title" class="text-xl font-semibold tracking-tight">Connect your first Olist company</h1>
+					<h1 id="add-account-title" tabindex="-1" class="text-xl font-semibold tracking-tight outline-none">Connect your first Olist company</h1>
 					<p class="mt-2 text-sm text-muted-foreground">Enter the client ID and secret of the app you created in the Olist developer area. You authorize the account in Olist next.</p>
 				} else {
-					<h1 id="add-account-title" class="text-xl font-semibold tracking-tight">Add account</h1>
+					<h1 id="add-account-title" tabindex="-1" class="text-xl font-semibold tracking-tight outline-none">Add account</h1>
 					<p class="mt-2 text-sm text-muted-foreground">You authorize the account in Olist next.</p>
 				}
 			</div>
@@ -356,7 +356,7 @@ templ fieldNote(form formState, name, hint string) {
 }
 
 templ authorizeButton(path, csrf, variant string) {
-	<form method="post" action={ templ.SafeURL(path + "/authorize") } class="contents">
+	<form method="post" action={ templ.SafeURL(path + "/authorize") } class="contents" data-on:submit__prevent={ postForm(path + "/authorize") }>
 		@formToken(csrf)
 		@components.Button(components.ButtonArgs{Type: "submit", Variant: variant, Class: components.Action}) { { children... } }
 	</form>
@@ -406,7 +406,7 @@ templ disableDialog(path, csrf string, account storage.AccountSummary) {
 		}
 		@components.DialogFooter() {
 			@components.Button(components.ButtonArgs{Variant: "outline", Attributes: templ.Attributes{"data-on:click": components.DialogClose, "autofocus": true}}) { Cancel }
-			<form method="post" action={ templ.SafeURL(path + "/disable") }>
+			<form method="post" action={ templ.SafeURL(path + "/disable") } data-on:submit__prevent={ postForm(path + "/disable") }>
 				@formToken(csrf)
 				@components.Button(components.ButtonArgs{Type: "submit", Variant: "destructive", Class: "w-full"}) { Disable account }
 			</form>
@@ -423,7 +423,7 @@ templ deleteDialog(path, csrf string, account storage.AccountSummary) {
 		}
 		@components.DialogFooter() {
 			@components.Button(components.ButtonArgs{Variant: "outline", Attributes: templ.Attributes{"data-on:click": components.DialogClose, "autofocus": true}}) { Cancel }
-			<form method="post" action={ templ.SafeURL(path + "/delete") }>
+			<form method="post" action={ templ.SafeURL(path + "/delete") } data-on:submit__prevent={ postForm(path + "/delete") }>
 				@formToken(csrf)
 				@components.Button(components.ButtonArgs{Type: "submit", Variant: "destructive", Class: "w-full"}) { Delete account }
 			</form>

@@ -11,7 +11,7 @@ templ listHeader(titleID, title, text string) {
 	<div class={ components.Section }>
 		<div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
 			<div class="min-w-0">
-				<h1 id={ titleID } class="text-xl font-semibold tracking-tight">{ title }</h1>
+				<h1 id={ titleID } tabindex="-1" class="text-xl font-semibold tracking-tight outline-none">{ title }</h1>
 				if text != "" {
 					<p class="mt-2 text-sm text-muted-foreground">{ text }</p>
 				}
@@ -55,7 +55,7 @@ templ detailOutlet(content templ.Component) {
 templ detailDialog(view rowDetail, loaded bool) {
 	{{
 		attributes := templ.Attributes{
-			"data-on:close":      "history.replaceState(null, '', el.dataset.back); el.remove()",
+			"data-on:close":      "history.replaceState(null, '', el.dataset.back); " + listTitle + "; el.remove()",
 			"data-preserve-attr": "data-back",
 		}
 		if loaded {
@@ -68,6 +68,9 @@ templ detailDialog(view rowDetail, loaded bool) {
 			class = components.WideDialog
 		}
 	}}
+	if part, _ := fragmentOf(ctx); part.part == partDialog {
+		@detailBody(view)
+	} else {
 	@components.Modal(components.ModalArgs{
 		ID:         "detail-dialog",
 		LabelledBy: "detail-title",
@@ -90,11 +93,17 @@ templ detailDialog(view rowDetail, loaded bool) {
 					<svg aria-hidden="true" class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
 				</a>
 			</div>
-			<div id="detail-body">
-				@view.body
-			</div>
+			@detailBody(view)
 		</div>
 	}
+	}
+}
+
+// detailBody is what the dialog shows under its title.
+templ detailBody(view rowDetail) {
+	<div id="detail-body">
+		@view.body
+	</div>
 }
 
 // detailTitle receives the focus when the content of the dialog changes.

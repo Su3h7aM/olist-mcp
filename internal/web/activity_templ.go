@@ -87,7 +87,7 @@ func usageView(base, csrf string, chosen period, usage admin.Usage) templ.Compon
 				}
 				templ.ReleaseBuffer(templ_7745c5c3_Buffer)
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 4, "><h1 id=\"usage-title\" class=\"text-xl font-semibold tracking-tight\">Usage</h1><nav aria-label=\"Period\" class=\"mt-4 grid grid-cols-3 gap-1 rounded-md border p-1 lg:max-w-xl\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 4, "><h1 id=\"usage-title\" tabindex=\"-1\" class=\"text-xl font-semibold tracking-tight outline-none\">Usage</h1><nav aria-label=\"Period\" class=\"mt-4 grid grid-cols-3 gap-1 rounded-md border p-1 lg:max-w-xl\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -558,7 +558,7 @@ func auditView(base, csrf string, entries []storage.AuditEntry, paged, older boo
 				}
 				templ.ReleaseBuffer(templ_7745c5c3_Buffer)
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 42, "><h1 id=\"audit-title\" class=\"text-xl font-semibold tracking-tight\">Audit</h1><p class=\"mt-2 text-sm text-muted-foreground\">Administrative actions, newest first.</p></div>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 42, "><h1 id=\"audit-title\" tabindex=\"-1\" class=\"text-xl font-semibold tracking-tight outline-none\">Audit</h1><p class=\"mt-2 text-sm text-muted-foreground\">Administrative actions, newest first.</p></div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

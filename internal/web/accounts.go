@@ -33,7 +33,6 @@ func (d dashboard) home(w http.ResponseWriter, r *http.Request, current session)
 		http.Redirect(w, r, d.base+"/add", http.StatusSeeOther)
 		return
 	}
-	d.datastarPolicy(w)
 	note := d.takeNotice(w, r, accountNames(list))
 	render(w, r, http.StatusOK, accountsView(d.base, current.csrf, "Accounts", list, time.Now(), note, nil))
 }
@@ -101,7 +100,6 @@ func (d dashboard) showAddPage(w http.ResponseWriter, r *http.Request, current s
 		serverError(w)
 		return
 	}
-	d.datastarPolicy(w)
 	render(w, r, status, addAccountPage(d.base, current.csrf, len(list) == 0, form))
 }
 
@@ -179,7 +177,7 @@ func (d dashboard) deleteAccount(w http.ResponseWriter, r *http.Request, current
 	}
 	if err == nil {
 		d.setNotice(w, noticeDeleted, slug)
-		http.Redirect(w, r, d.base+"/", http.StatusSeeOther)
+		goTo(w, r, d.base+"/")
 		return
 	}
 	d.accountChange(w, r, err, "", slug)
@@ -203,7 +201,7 @@ func (d dashboard) authorizeAccount(w http.ResponseWriter, r *http.Request, curr
 		return
 	}
 	d.writeOAuthCookie(w, nonce, d.stateTTL)
-	http.Redirect(w, r, target, http.StatusSeeOther)
+	goTo(w, r, target)
 }
 
 // accountEnd is the end of a change of one account: its page, with a notice

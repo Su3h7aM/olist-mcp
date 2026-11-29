@@ -28,7 +28,6 @@ func (d dashboard) usagePage(w http.ResponseWriter, r *http.Request, current ses
 	slices.SortStableFunc(usage.Budgets, func(first, second admin.AccountBudgetUsage) int {
 		return compareAccounts(first.AccountSummary, second.AccountSummary)
 	})
-	d.datastarPolicy(w)
 	render(w, r, http.StatusOK, usageView(d.base, current.csrf, chosen, usage))
 }
 
@@ -42,9 +41,8 @@ func (d dashboard) auditPage(w http.ResponseWriter, r *http.Request, current ses
 		serverError(w)
 		return
 	}
-	d.datastarPolicy(w)
 	now := time.Now()
-	if datastarRequest(r) && before > 0 {
+	if datastarRequest(r) && navigation(r) == "" && before > 0 {
 		appendRows(w, r, "#audit-rows", auditRows(d.base, entries, now), auditMore(d.base, entries, older))
 		return
 	}
