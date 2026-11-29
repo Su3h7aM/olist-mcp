@@ -113,7 +113,7 @@ func financialAccountList(account string, params url.Values, resource replica.Fi
 		if !ok || len(values) != 1 || values[0] == "atrasadas" || !parameter.Valid(values[0]) {
 			return "", nil, false
 		}
-		filter = " AND p.situacao=$4"
+		filter = " AND p.status=$4"
 		args = append(args, values[0])
 		recognized++
 	}

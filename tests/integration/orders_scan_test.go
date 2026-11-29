@@ -85,7 +85,7 @@ func TestOrderSweepReconciliation(t *testing.T) {
 		t.Helper()
 		var actualMissed int
 		var actualDeleted bool
-		if err := pool.QueryRow(ctx, `SELECT missed_scans,deleted_at IS NOT NULL FROM replica.pedido WHERE account_id=$1 AND olist_id=42`, account).Scan(&actualMissed, &actualDeleted); err != nil || actualMissed != missed || actualDeleted != deleted {
+		if err := pool.QueryRow(ctx, `SELECT missed_scans,deleted_at IS NOT NULL FROM replica.orders WHERE account_id=$1 AND olist_id=42`, account).Scan(&actualMissed, &actualDeleted); err != nil || actualMissed != missed || actualDeleted != deleted {
 			t.Fatalf("missed %d, tombstone %v: %v", actualMissed, actualDeleted, err)
 		}
 	}

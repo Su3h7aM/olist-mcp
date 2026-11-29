@@ -69,9 +69,9 @@ func agentPredicate(resource AgentResource, name, value string) (string, any, bo
 		return predicate, number, ok
 	}
 	if resource == AgentContacts && name == "codigo" {
-		return " AND p.codigo=$%d::text", value, true
+		return " AND p.code=$%d::text", value, true
 	}
-	return " AND p.situacao=$%d::text", value, name == "situacao" && (resource == AgentContacts || resource == AgentProducts)
+	return " AND p.status=$%d::text", value, name == "situacao" && (resource == AgentContacts || resource == AgentProducts)
 }
 
 // ReadAgent returns one bounded page for an account selected by policy.
@@ -156,12 +156,12 @@ func agentQuery(accountID string, request AgentRequest) (string, []any, error) {
 	var source, summary string
 	switch request.Resource {
 	case AgentOrders:
-		summary = `jsonb_build_object('count',count(*),'orders_with_value',count(p.valor),'total_value',sum(p.valor))`
-		source = "replica.pedido p"
+		summary = `jsonb_build_object('count',count(*),'orders_with_value',count(p.total_value),'total_value',sum(p.total_value))`
+		source = "replica.orders p"
 	case AgentContacts:
-		source = "replica.contato p"
+		source = "replica.contacts p"
 	case AgentProducts:
-		source = "replica.produto p"
+		source = "replica.products p"
 	default:
 		return "", nil, errors.New("unknown replica resource")
 	}
@@ -183,12 +183,12 @@ func agentQuery(accountID string, request AgentRequest) (string, []any, error) {
 		add(" AND p.list_item->'cliente'->'id'=to_jsonb($%d::bigint)", request.CustomerID)
 	}
 	if request.ProductID != 0 {
-		add(` AND NOT p.detail_pending AND EXISTS (SELECT FROM replica.pedido_item i
- JOIN replica.produto pr ON pr.account_id=i.account_id AND pr.id=i.produto_id
- WHERE i.account_id=p.account_id AND i.pedido_id=p.id AND i.deleted_at IS NULL AND pr.olist_id=$%d::bigint)`, request.ProductID)
+		add(` AND NOT p.detail_pending AND EXISTS (SELECT FROM replica.order_items i
+ JOIN replica.products pr ON pr.account_id=i.account_id AND pr.id=i.product_id
+ WHERE i.account_id=p.account_id AND i.order_id=p.id AND i.deleted_at IS NULL AND pr.olist_id=$%d::bigint)`, request.ProductID)
 	}
 	if request.Name != "" {
-		add(" AND strpos(lower(p.nome),lower($%d::text)) > 0", request.Name)
+		add(" AND strpos(lower(p.name),lower($%d::text)) > 0", request.Name)
 	}
 	if request.SKU != "" {
 		add(" AND p.sku=$%d::text", request.SKU)

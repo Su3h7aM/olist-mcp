@@ -28,7 +28,7 @@ func (s *Orders) Run(ctx context.Context, work *jobs.Work) error {
 func (s *Orders) detail(ctx context.Context, work *jobs.Work, state Checkpoint, now time.Time) error {
 	return s.loadDetail(ctx, work, state, now, detailSource{
 		operation:     replica.GetOrder,
-		priority:      "(situacao IN (0,3,4,7)) DESC NULLS LAST,data_criacao DESC NULLS LAST,olist_id DESC",
+		priority:      "(status IN (0,3,4,7)) DESC NULLS LAST,created_at DESC NULLS LAST,olist_id DESC",
 		missingFields: ",markers=NULL",
 		missingGuard:  " AND write_revision <= $4",
 		load: func(ctx context.Context, account string, body []byte) ([]observation, error) {

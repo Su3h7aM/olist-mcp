@@ -21,10 +21,10 @@ const (
 // FinancialAccount describes the list and detail shapes for an Olist bill.
 type FinancialAccount struct {
 	Resource
-	ListOperation, DetailOperation, MarkerOperation string
-	listFields, detailFields                        []string
-	detailContact, methodField, methodResource      string
-	hasBankNumber, trackDetailCheck                 bool
+	ListOperation, DetailOperation, MarkerOperation          string
+	listFields, detailFields                                 []string
+	detailContact, methodField, methodResource, methodColumn string
+	hasBankNumber, trackDetailCheck                          bool
 }
 
 const financialListFields = "id situacao data dataVencimento historico valor numeroDocumento serieDocumento cliente saldo"
@@ -34,7 +34,7 @@ var ReceivableAccount = FinancialAccount{
 	Resource: Receivables, ListOperation: ListReceivables, DetailOperation: GetReceivable, MarkerOperation: GetReceivableMarkers,
 	listFields:    strings.Fields(financialListFields + " numeroBanco quantidadeParcelasAntecipadas dataAtualizacao"),
 	detailFields:  strings.Fields(financialDetailFields + " numeroBanco taxa cliente formaRecebimento linkBoleto quantidadeParcelasAntecipadas"),
-	detailContact: "cliente", methodField: "formaRecebimento", methodResource: "forma_recebimento", hasBankNumber: true,
+	detailContact: "cliente", methodField: "formaRecebimento", methodResource: "forma_recebimento", methodColumn: "receiving_method_id", hasBankNumber: true,
 }
 
 // The contract uses local Brasília time with no numeric offset.
@@ -105,8 +105,8 @@ func (r FinancialAccount) StorePage(ctx context.Context, tx Tx, account string, 
 	}
 	bank := r.bankNumberSQL()
 	statement := fmt.Sprintf(`INSERT INTO %s AS c
- (account_id,olist_id,list_item,raw,list_revision,revision,olist_updated_at,detail_pending,contato_id,
-  situacao,data_emissao,data_vencimento,numero_documento,serie_documento,valor,saldo%s)
+ (account_id,olist_id,list_item,raw,list_revision,revision,olist_updated_at,detail_pending,contact_id,
+  status,issue_date,due_date,document_number,document_series,value,balance%s)
  SELECT $1,$2,$3,$3,$4,$4,$5,true,$6,r->>'situacao',NULLIF(r->>'data','')::date,NULLIF(r->>'dataVencimento','')::date,
   r->>'numeroDocumento',r->>'serieDocumento',(r->>'valor')::numeric,(r->>'saldo')::numeric%s
  FROM (SELECT $3::jsonb r) s
@@ -118,9 +118,9 @@ func (r FinancialAccount) StorePage(ctx context.Context, tx Tx, account string, 
   (c.deleted_at IS NOT NULL OR c.list_item IS DISTINCT FROM excluded.list_item OR ($7 AND excluded.olist_updated_at IS NULL))),
  markers=CASE WHEN (c.deleted_at IS NOT NULL OR c.list_item IS DISTINCT FROM excluded.list_item OR ($7 AND excluded.olist_updated_at IS NULL))
   AND c.markers_revision < excluded.list_revision THEN NULL ELSE c.markers END,
- contato_id=excluded.contato_id,situacao=excluded.situacao,data_emissao=excluded.data_emissao,data_vencimento=excluded.data_vencimento,
- numero_documento=excluded.numero_documento,serie_documento=excluded.serie_documento%s,
- valor=excluded.valor,saldo=excluded.saldo,synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0
+ contact_id=excluded.contact_id,status=excluded.status,issue_date=excluded.issue_date,due_date=excluded.due_date,
+ document_number=excluded.document_number,document_series=excluded.document_series%s,
+ value=excluded.value,balance=excluded.balance,synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0
  WHERE (c.deleted_at IS NULL OR c.revision < excluded.revision)
  AND replica.observation_is_current(COALESCE(c.list_revision,0),excluded.list_revision,c.olist_updated_at,excluded.olist_updated_at)`, r.Table(), bank.column, bank.value, bank.listAssignment)
 	for i, body := range page.Items {
@@ -175,30 +175,29 @@ func (r FinancialAccount) StoreDetail(ctx context.Context, tx Tx, account string
 		return err
 	}
 	bank := r.bankNumberSQL()
-	methodColumn := r.methodResource + "_id"
 	checkColumn, checkValue, checkAssignment := "", "", ""
 	if r.trackDetailCheck {
 		checkColumn, checkValue = ",detail_checked_at", ",statement_timestamp()"
 		checkAssignment = ",detail_checked_at=excluded.detail_checked_at"
 	}
 	statement := fmt.Sprintf(`INSERT INTO %s AS c
- (account_id,olist_id,detail,raw,revision,contato_id,categoria_receita_despesa_id,%s,
-  situacao,data_emissao,data_vencimento,numero_documento,serie_documento,valor,saldo,valor_pago%s%s)
+ (account_id,olist_id,detail,raw,revision,contact_id,revenue_expense_category_id,%s,
+  status,issue_date,due_date,document_number,document_series,value,balance,paid_amount%s%s)
  SELECT $1,$2,$3,$3,$4,$5,$6,$7,r->>'situacao',NULLIF(r->>'data','')::date,NULLIF(r->>'dataVencimento','')::date,
   r->>'numeroDocumento',r->>'serieDocumento',(r->>'valor')::numeric,(r->>'saldo')::numeric,(r->>'valorPago')::numeric%s%s
  FROM (SELECT $3::jsonb r) s
  ON CONFLICT (account_id,olist_id) DO UPDATE SET
  detail=excluded.detail,raw=excluded.raw,revision=excluded.revision,synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0,
- detail_pending=false,contato_id=excluded.contato_id,categoria_receita_despesa_id=excluded.categoria_receita_despesa_id,
- %s=excluded.%s,valor_pago=excluded.valor_pago%s,
- situacao=CASE WHEN c.list_revision IS NULL THEN excluded.situacao ELSE c.situacao END,
- data_emissao=CASE WHEN c.list_revision IS NULL THEN excluded.data_emissao ELSE c.data_emissao END,
- data_vencimento=CASE WHEN c.list_revision IS NULL THEN excluded.data_vencimento ELSE c.data_vencimento END,
- numero_documento=CASE WHEN c.list_revision IS NULL THEN excluded.numero_documento ELSE c.numero_documento END,
- serie_documento=CASE WHEN c.list_revision IS NULL THEN excluded.serie_documento ELSE c.serie_documento END,
- valor=CASE WHEN c.list_revision IS NULL THEN excluded.valor ELSE c.valor END,
- saldo=CASE WHEN c.list_revision IS NULL THEN excluded.saldo ELSE c.saldo END%s
- WHERE replica.observation_is_current(c.revision,excluded.revision,c.olist_updated_at,excluded.olist_updated_at)`, r.Table(), methodColumn, bank.column, checkColumn, bank.value, checkValue, methodColumn, methodColumn, checkAssignment, bank.detailAssignment)
+ detail_pending=false,contact_id=excluded.contact_id,revenue_expense_category_id=excluded.revenue_expense_category_id,
+ %s=excluded.%s,paid_amount=excluded.paid_amount%s,
+ status=CASE WHEN c.list_revision IS NULL THEN excluded.status ELSE c.status END,
+ issue_date=CASE WHEN c.list_revision IS NULL THEN excluded.issue_date ELSE c.issue_date END,
+ due_date=CASE WHEN c.list_revision IS NULL THEN excluded.due_date ELSE c.due_date END,
+ document_number=CASE WHEN c.list_revision IS NULL THEN excluded.document_number ELSE c.document_number END,
+ document_series=CASE WHEN c.list_revision IS NULL THEN excluded.document_series ELSE c.document_series END,
+ value=CASE WHEN c.list_revision IS NULL THEN excluded.value ELSE c.value END,
+ balance=CASE WHEN c.list_revision IS NULL THEN excluded.balance ELSE c.balance END%s
+ WHERE replica.observation_is_current(c.revision,excluded.revision,c.olist_updated_at,excluded.olist_updated_at)`, r.Table(), r.methodColumn, bank.column, checkColumn, bank.value, checkValue, r.methodColumn, r.methodColumn, checkAssignment, bank.detailAssignment)
 	_, err = tx.Exec(ctx, statement, account, id, body, revision, contact, category, method)
 	return err
 }
@@ -216,7 +215,7 @@ func (r FinancialAccount) bankNumberSQL() bankNumberSQL {
 		return bankNumberSQL{}
 	}
 	return bankNumberSQL{
-		column: ",numero_banco", value: ",r->>'numeroBanco'", listAssignment: ",numero_banco=excluded.numero_banco",
-		detailAssignment: ",numero_banco=CASE WHEN c.list_revision IS NULL THEN excluded.numero_banco ELSE c.numero_banco END",
+		column: ",bank_number", value: ",r->>'numeroBanco'", listAssignment: ",bank_number=excluded.bank_number",
+		detailAssignment: ",bank_number=CASE WHEN c.list_revision IS NULL THEN excluded.bank_number ELSE c.bank_number END",
 	}
 }

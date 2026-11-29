@@ -40,7 +40,7 @@ func (s *FinancialAccounts) refreshPayableDetails(ctx context.Context, work *job
 			return err
 		}
 		// Marker representations are fetched on demand. Preserve a newer read.
-		_, err := tx.Exec(ctx, `UPDATE replica.conta_pagar SET markers=NULL
+		_, err := tx.Exec(ctx, `UPDATE replica.payables SET markers=NULL
  WHERE account_id=$1 AND olist_id=$2 AND revision=$3 AND markers_revision<$3`, account, id, revision)
 		return err
 	}
@@ -49,7 +49,7 @@ func (s *FinancialAccounts) refreshPayableDetails(ctx context.Context, work *job
 
 func oldestPayableDetail(ctx context.Context, tx jobs.Tx, account string, sweep int64) (*time.Time, error) {
 	var oldest *time.Time
-	err := tx.QueryRow(ctx, `SELECT min(detail_checked_at) FROM replica.conta_pagar
+	err := tx.QueryRow(ctx, `SELECT min(detail_checked_at) FROM replica.payables
  WHERE account_id=$1 AND scan_revision=$2 AND deleted_at IS NULL`, account, sweep).Scan(&oldest)
 	return oldest, err
 }

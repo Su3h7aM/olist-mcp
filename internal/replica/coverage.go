@@ -12,6 +12,8 @@ import (
 type Resource struct {
 	// Name identifies the resource in its coverage rows.
 	Name string
+	// tableName is the unqualified SQL table name.
+	tableName string
 	// Label names the resource to a person. Every page and message that names
 	// a resource in words uses it.
 	Label string
@@ -20,18 +22,18 @@ type Resource struct {
 }
 
 // Orders is the order list with the order details.
-var Orders = Resource{Name: "pedido", Label: "Orders", Interval: 15 * time.Minute}
+var Orders = Resource{Name: "pedido", tableName: "orders", Label: "Orders", Interval: 15 * time.Minute}
 
 // Receivables covers the receivable list and details.
-var Receivables = Resource{Name: "conta_receber", Label: "Receivables", Interval: 15 * time.Minute}
+var Receivables = Resource{Name: "conta_receber", tableName: "receivables", Label: "Receivables", Interval: 15 * time.Minute}
 
 // Payables covers the payable list and details.
-var Payables = Resource{Name: "conta_pagar", Label: "Payables", Interval: 15 * time.Minute}
+var Payables = Resource{Name: "conta_pagar", tableName: "payables", Label: "Payables", Interval: 15 * time.Minute}
 
 // Contacts and Products cover their standalone lists and details.
 var (
-	Contacts = Resource{Name: "contato", Label: "Contacts", Interval: 15 * time.Minute}
-	Products = Resource{Name: "produto", Label: "Products", Interval: 15 * time.Minute}
+	Contacts = Resource{Name: "contato", tableName: "contacts", Label: "Contacts", Interval: 15 * time.Minute}
+	Products = Resource{Name: "produto", tableName: "products", Label: "Products", Interval: 15 * time.Minute}
 )
 
 // SyncedResources lists every resource that the sync keeps.

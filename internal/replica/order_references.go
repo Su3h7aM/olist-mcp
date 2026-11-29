@@ -17,10 +17,10 @@ type reference struct {
 
 func orderReferences(f fields, detail bool) []reference {
 	refs := []reference{
-		{"contato", "contato", f["cliente"]},
-		{"transportador", "transportador", f["transportador"]},
-		{"vendedor", "vendedor", f["vendedor"]},
-		{"ecommerce", "ecommerce", f["ecommerce"]},
+		{"customer_id", "contato", f["cliente"]},
+		{"carrier_id", "transportador", f["transportador"]},
+		{"seller_id", "vendedor", f["vendedor"]},
+		{"ecommerce_id", "ecommerce", f["ecommerce"]},
 	}
 	if !detail {
 		return refs
@@ -31,22 +31,22 @@ func orderReferences(f fields, detail bool) []reference {
 		invoice, _ = json.Marshal(map[string]int64{"id": id})
 	}
 	return append(refs,
-		reference{"deposito", "deposito", f["deposito"]},
-		reference{"forma_envio", "forma_envio", freight["formaEnvio"]},
-		reference{"forma_frete", "forma_frete", freight["formaFrete"]},
-		reference{"lista_preco", "lista_preco", f["listaPreco"]},
-		reference{"natureza_operacao", "natureza_operacao", f["naturezaOperacao"]},
-		reference{"intermediador", "intermediador", f["intermediador"]},
-		reference{"forma_recebimento", "forma_recebimento", payment["formaRecebimento"]},
-		reference{"meio_pagamento", "meio_pagamento", payment["meioPagamento"]},
-		reference{"categoria_receita_despesa", "categoria_receita_despesa", payment["categoria"]},
-		reference{"nota_fiscal", "nota_fiscal", invoice},
+		reference{"deposit_id", "deposito", f["deposito"]},
+		reference{"shipping_method_id", "forma_envio", freight["formaEnvio"]},
+		reference{"freight_method_id", "forma_frete", freight["formaFrete"]},
+		reference{"price_list_id", "lista_preco", f["listaPreco"]},
+		reference{"transaction_type_id", "natureza_operacao", f["naturezaOperacao"]},
+		reference{"intermediary_id", "intermediador", f["intermediador"]},
+		reference{"receiving_method_id", "forma_recebimento", payment["formaRecebimento"]},
+		reference{"payment_method_id", "meio_pagamento", payment["meioPagamento"]},
+		reference{"revenue_expense_category_id", "categoria_receita_despesa", payment["categoria"]},
+		reference{"invoice_id", "nota_fiscal", invoice},
 	)
 }
 
-func storeOrderReferences(ctx context.Context, tx OrderTx, account string, f fields, revision int64, detail bool) (map[string]*int64, error) {
+func storeOrderReferences(ctx context.Context, tx OrderTx, account string, references []reference, revision int64) (map[string]*int64, error) {
 	refs := make(map[string]*int64)
-	for _, ref := range orderReferences(f, detail) {
+	for _, ref := range references {
 		id, err := StoreReference(ctx, tx, account, ref.resource, revision, ref.body, false)
 		if err != nil {
 			return nil, err
@@ -94,11 +94,23 @@ func OrderDependencies(body []byte) ([]Dependency, error) {
 	return deps, nil
 }
 
-var referenceTables = map[string]bool{
-	"contato": true, "produto": true, "transportador": true, "vendedor": true, "ecommerce": true,
-	"deposito": true, "forma_envio": true, "forma_frete": true, "lista_preco": true,
-	"natureza_operacao": true, "intermediador": true, "forma_recebimento": true,
-	"forma_pagamento": true, "meio_pagamento": true, "categoria_receita_despesa": true, "nota_fiscal": true,
+var referenceTables = map[string]string{
+	Contacts.Name:               Contacts.tableName,
+	Products.Name:               Products.tableName,
+	"transportador":             "carriers",
+	"vendedor":                  "sellers",
+	"ecommerce":                 "ecommerce",
+	"deposito":                  "deposits",
+	"forma_envio":               "shipping_methods",
+	"forma_frete":               "freight_methods",
+	"lista_preco":               "price_lists",
+	"natureza_operacao":         "transaction_types",
+	"intermediador":             "intermediaries",
+	"forma_recebimento":         "receiving_methods",
+	"forma_pagamento":           "payment_types",
+	"meio_pagamento":            "payment_methods",
+	"categoria_receita_despesa": "revenue_expense_categories",
+	"nota_fiscal":               "invoices",
 }
 
 // ReferenceID extracts the upstream identity from a referenced record.
@@ -110,7 +122,8 @@ func ReferenceID(body []byte) int64 {
 
 // ReferenceLoaded reports whether an order dependency has a standalone detail.
 func ReferenceLoaded(ctx context.Context, db OrderTx, account string, dep Dependency) (bool, error) {
-	if !referenceTables[dep.Resource] {
+	table, ok := referenceTables[dep.Resource]
+	if !ok {
 		return false, errors.New("unknown order reference resource")
 	}
 	var loaded bool
@@ -118,14 +131,15 @@ func ReferenceLoaded(ctx context.Context, db OrderTx, account string, dep Depend
 	if dep.Resource == Contacts.Name || dep.Resource == Products.Name {
 		guard = " AND NOT detail_pending AND missed_scans=0"
 	}
-	err := db.QueryRow(ctx, "SELECT EXISTS (SELECT FROM replica."+dep.Resource+" WHERE account_id=$1 AND olist_id=$2 AND detail_loaded AND deleted_at IS NULL"+guard+")", account, dep.ID).Scan(&loaded)
+	err := db.QueryRow(ctx, "SELECT EXISTS (SELECT FROM replica."+table+" WHERE account_id=$1 AND olist_id=$2 AND detail_loaded AND deleted_at IS NULL"+guard+")", account, dep.ID).Scan(&loaded)
 	return loaded, err
 }
 
 // StoreReference can fill an identity from an order or store a standalone
 // record. An embedded observation cannot replace a standalone record.
 func StoreReference(ctx context.Context, tx OrderTx, account, resource string, revision int64, body []byte, detail bool) (*int64, error) {
-	if !referenceTables[resource] {
+	tableName, ok := referenceTables[resource]
+	if !ok {
 		return nil, errors.New("unknown order reference resource")
 	}
 	var f fields
@@ -145,7 +159,7 @@ func StoreReference(ctx context.Context, tx OrderTx, account, resource string, r
 	switch resource {
 	case Contacts.Name:
 		updated = referenceUpdatedAt(f, "dataAtualizacao")
-		columns, values, assignments = ",codigo,cpf_cnpj", ",r->>'codigo',r->>'cpfCnpj'", ",codigo=excluded.codigo,cpf_cnpj=excluded.cpf_cnpj"
+		columns, values, assignments = ",code,tax_id", ",r->>'codigo',r->>'cpfCnpj'", ",code=excluded.code,tax_id=excluded.tax_id"
 	case Products.Name:
 		columns, values, assignments = ",sku", ",r->>'sku'", ",sku=excluded.sku"
 	}
@@ -155,12 +169,12 @@ func StoreReference(ctx context.Context, tx OrderTx, account, resource string, r
 		assignments += ",detail=excluded.detail,detail_pending=CASE WHEN $5 THEN false ELSE r0.detail_pending END,missed_scans=CASE WHEN $5 THEN 0 ELSE r0.missed_scans END"
 		guard = " AND ($5 OR r0.deleted_at IS NULL AND r0.list_revision IS NULL)"
 	}
-	table := "replica." + resource
+	table := "replica." + tableName
 	var id int64
-	err := tx.QueryRow(ctx, fmt.Sprintf(`INSERT INTO %s AS r0 (account_id,olist_id,raw,revision,detail_loaded,nome,olist_updated_at%s)
+	err := tx.QueryRow(ctx, fmt.Sprintf(`INSERT INTO %s AS r0 (account_id,olist_id,raw,revision,detail_loaded,name,olist_updated_at%s)
  SELECT $1,$2,$3,$4,$5,COALESCE(r->>'nome',r->>'descricao'),$6%s FROM (SELECT $3::jsonb r) s
  ON CONFLICT (account_id,olist_id) DO UPDATE SET raw=excluded.raw,revision=excluded.revision,
- detail_loaded=excluded.detail_loaded,nome=excluded.nome,synced_at=excluded.synced_at,deleted_at=NULL,
+ detail_loaded=excluded.detail_loaded,name=excluded.name,synced_at=excluded.synced_at,deleted_at=NULL,
  olist_updated_at=COALESCE(excluded.olist_updated_at,r0.olist_updated_at)%s
  WHERE (NOT r0.detail_loaded OR excluded.detail_loaded)
  AND replica.observation_is_current(r0.revision, excluded.revision, r0.olist_updated_at, excluded.olist_updated_at)%s

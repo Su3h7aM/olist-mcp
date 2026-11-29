@@ -51,7 +51,7 @@ func (s *FinancialAccounts) detail(ctx context.Context, work *jobs.Work, state C
 func (s *FinancialAccounts) detailSource() detailSource {
 	source := detailSource{
 		operation:     s.account.DetailOperation,
-		priority:      "(situacao IN ('aberto','parcial','atrasadas')) DESC NULLS LAST,data_emissao DESC NULLS LAST,olist_id DESC",
+		priority:      "(status IN ('aberto','parcial','atrasadas')) DESC NULLS LAST,issue_date DESC NULLS LAST,olist_id DESC",
 		missingFields: ",markers=NULL",
 		load: func(ctx context.Context, account string, body []byte) ([]observation, error) {
 			deps, err := s.account.Dependencies(body)

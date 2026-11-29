@@ -109,7 +109,7 @@ All in one module, `github.com/Su3h7aM/olist-mcp`, one binary (`cmd/gateway`).
 
 ## Replica
 
-- Schema `replica`, separate from the control schema. Relational, with foreign keys, so the query layer can join: for example `pedido` to `contato`, `vendedor`, `transportador`, `deposito`, `forma_pagamento`; `pedido_item` to `pedido` and `produto`; `conta_receber` to `contato`; `estoque` to `produto` and `deposito`.
+- Schema `replica`, separate from the control schema. Relational, with foreign keys, so the query layer can join: for example `orders` to `contacts`, `sellers`, `carriers`, `deposits`, `payment_types`; `order_items` to `orders` and `products`; `receivables` to `contacts`; `estoque` to `products` and `deposits`. Every replica table and column name is English `snake_case` (D0063, migration 023).
 - Every relation the model exposes has four parts, all required (D0067): the foreign key, an index with `(account_id, <key>)` leading, the same-account trigger, and a typed target table for the exposed fields. The compiler joins and filters through the key; a stored payload path is never a join or a filter. The descriptor checks this at startup and a test asserts it per relation.
 - Keys: each table has an internal surrogate key (`id bigint`), a unique `(account_id, olist_id)`, and single-column foreign keys between internal keys. Same-account references are enforced by the triggers below, not by composite foreign keys. Child rows without an Olist ID (for example order items) get a key derived from their parent and are replaced with the parent.
 - One copy per account (D0050). Comparing accounts by SKU or CPF/CNPJ is a normal query.

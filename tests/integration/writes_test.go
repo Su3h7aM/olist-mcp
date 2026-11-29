@@ -99,7 +99,7 @@ func TestMirrorWriteReplayAndAccountScope(t *testing.T) {
 			t.Fatalf("%s: expected one write and its read-back", account)
 		}
 		var items int
-		if err := e.pool.QueryRow(context.Background(), `SELECT count(*) FROM replica.pedido_item i JOIN replica.pedido p ON i.pedido_id=p.id
+		if err := e.pool.QueryRow(context.Background(), `SELECT count(*) FROM replica.order_items i JOIN replica.orders p ON i.order_id=p.id
    WHERE p.account_id=$1 AND p.olist_id=$2 AND p.detail IS NOT NULL AND p.revision=p.write_revision`, e.ids[account], order.ID).Scan(&items); err != nil || items != 1 {
 			t.Fatalf("%s: committed order items = %d, %v", account, items, err)
 		}

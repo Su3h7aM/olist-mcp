@@ -79,9 +79,9 @@ func TestOrderReplicaObservations(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx)
-	rows, err := tx.Query(ctx, `SELECT c.nome,pr.sku,i.quantidade::text
- FROM replica.pedido p JOIN replica.contato c ON p.contato_id=c.id
- JOIN replica.pedido_item i ON i.pedido_id=p.id JOIN replica.produto pr ON i.produto_id=pr.id
+	rows, err := tx.Query(ctx, `SELECT c.name,pr.sku,i.quantity::text
+ FROM replica.orders p JOIN replica.contacts c ON p.customer_id=c.id
+ JOIN replica.order_items i ON i.order_id=p.id JOIN replica.products pr ON i.product_id=pr.id
  WHERE p.olist_id=42`)
 	if err != nil {
 		t.Fatal(err)
@@ -94,7 +94,7 @@ func TestOrderReplicaObservations(t *testing.T) {
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	_, err = pool.Exec(ctx, `UPDATE replica.pedido_item SET produto_id=(SELECT id FROM replica.produto WHERE account_id=$2) WHERE account_id=$1`, firstReplicaAccount, secondReplicaAccount)
+	_, err = pool.Exec(ctx, `UPDATE replica.order_items SET product_id=(SELECT id FROM replica.products WHERE account_id=$2) WHERE account_id=$1`, firstReplicaAccount, secondReplicaAccount)
 	requireReplicaSQLState(t, err, "23514")
 	tx, err = replica.BeginRead(ctx, pool, []string{firstReplicaAccount})
 	if err != nil {
@@ -102,7 +102,7 @@ func TestOrderReplicaObservations(t *testing.T) {
 	}
 	defer tx.Rollback(ctx)
 	var body []byte
-	if err := tx.QueryRow(ctx, "SELECT raw FROM replica.pedido WHERE olist_id=42").Scan(&body); errors.Is(err, pgx.ErrNoRows) {
+	if err := tx.QueryRow(ctx, "SELECT raw FROM replica.orders WHERE olist_id=42").Scan(&body); errors.Is(err, pgx.ErrNoRows) {
 		t.Fatal("expected the order row")
 	} else {
 		requireReplicaSQLState(t, err, "42501")

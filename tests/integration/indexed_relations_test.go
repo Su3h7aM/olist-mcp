@@ -4,16 +4,17 @@ package integration
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
-	"github.com/Su3h7aM/olist-mcp/internal/storage"
 )
 
 func TestIndexedRelations(t *testing.T) {
@@ -37,20 +38,23 @@ func TestIndexedRelations(t *testing.T) {
 	if _, err := pool.Exec(ctx, `CREATE TABLE schema_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`); err != nil {
 		t.Fatal(err)
 	}
-	for _, entry := range entries {
-		if entry.Name() >= migration {
-			break
-		}
-		sql, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+	apply := func(name string) {
+		sql, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {
 			t.Fatal(err)
 		}
 		if _, err := pool.Exec(ctx, string(sql)); err != nil {
-			t.Fatalf("apply %s: %v", entry.Name(), err)
+			t.Fatalf("apply %s: %v", name, err)
 		}
-		if _, err := pool.Exec(ctx, `INSERT INTO schema_migrations (name) VALUES ($1)`, entry.Name()); err != nil {
+		if _, err := pool.Exec(ctx, `INSERT INTO schema_migrations (name) VALUES ($1)`, name); err != nil {
 			t.Fatal(err)
 		}
+	}
+	for _, entry := range entries {
+		if entry.Name() >= migration {
+			break
+		}
+		apply(entry.Name())
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO accounts (id, slug, name) VALUES ($1, 'first', 'First'), ($2, 'second', 'Second')`, firstReplicaAccount, secondReplicaAccount); err != nil {
 		t.Fatal(err)
@@ -59,12 +63,20 @@ func TestIndexedRelations(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := indexedRelationSnapshot(t, pool)
-	if err := storage.Migrate(ctx, pool); err != nil {
-		t.Fatal(err)
-	}
+	apply(migration)
 	if after := indexedRelationSnapshot(t, pool); after != before {
 		t.Fatalf("migration changed a heap file or fixture rows\nbefore %s\nafter  %s", before, after)
 	}
+	filesBefore, rowsBefore := replicaSnapshot(t, pool)
+	apply("023_english_replica_identifiers.sql")
+	filesAfter, rowsAfter := replicaSnapshot(t, pool)
+	if !maps.Equal(filesBefore, filesAfter) || !maps.Equal(rowsBefore, rowsAfter) {
+		t.Fatal("replica rename changed a table, index, sequence, or fixture row")
+	}
+	_, err = pool.Exec(ctx, `UPDATE replica.orders SET customer_id = (
+	 SELECT id FROM replica.contacts WHERE account_id = $2 AND olist_id = 1
+	) WHERE account_id = $1 AND olist_id = 1`, firstReplicaAccount, secondReplicaAccount)
+	requireReplicaSQLState(t, err, "23514")
 
 	relations := replicaRelations(t, pool)
 	if err := replica.CheckRelations(ctx, pool, relations); err != nil {
@@ -90,6 +102,12 @@ SELECT account_id, olist_id, id, '{}', 1 FROM replica.contato;
 INSERT INTO replica.pedido_item (account_id, pedido_id, produto_id, ordinal, raw, revision)
 SELECT p.account_id, p.id, pr.id, 0, '{}', 1 FROM replica.pedido p
 JOIN replica.produto pr USING (account_id, olist_id);
+INSERT INTO replica.conta_receber (account_id, olist_id, contato_id, data_vencimento, valor, saldo, valor_pago, raw, revision)
+SELECT account_id, 1, id, '2026-10-15', 50.25, 40.25, 10, '{"situacao":"parcial"}', 1 FROM replica.contato WHERE olist_id = 1;
+INSERT INTO replica.conta_pagar (account_id, olist_id, contato_id, data_vencimento, valor, saldo, valor_pago, raw, revision)
+SELECT account_id, 1, id, '2026-10-15', 25.50, 0, 25.50, '{"situacao":"pago"}', 1 FROM replica.contato WHERE olist_id = 1;
+INSERT INTO replica.pedido_scan (account_id, revision, ready)
+SELECT id, 1, true FROM accounts;
 `
 
 func indexedRelationSnapshot(t *testing.T, pool *pgxpool.Pool) string {
@@ -107,6 +125,42 @@ func indexedRelationSnapshot(t *testing.T, pool *pgxpool.Pool) string {
 		t.Fatal(err)
 	}
 	return snapshot
+}
+
+// Replica object IDs and row value order survive name changes. Compare the
+// same objects before and after the rename even though their names differ.
+func replicaSnapshot(t *testing.T, pool *pgxpool.Pool) (map[uint32]uint32, map[uint32]string) {
+	t.Helper()
+	ctx := t.Context()
+	rows, err := pool.Query(ctx, `SELECT oid, pg_relation_filenode(oid), relname::text, relkind = 'r'
+	 FROM pg_class WHERE relnamespace = 'replica'::regnamespace AND relkind IN ('r', 'i', 'S')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type object struct {
+		ID, File uint32
+		Name     string
+		Table    bool
+	}
+	objects, err := pgx.CollectRows(rows, pgx.RowToStructByPos[object])
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := make(map[uint32]uint32, len(objects))
+	data := make(map[uint32]string)
+	for _, obj := range objects {
+		files[obj.ID] = obj.File
+		if obj.Table {
+			table := pgx.Identifier{"replica", obj.Name}.Sanitize()
+			var digest string
+			err := pool.QueryRow(ctx, fmt.Sprintf(`SELECT md5(COALESCE(string_agg(r::text, ',' ORDER BY r::text), '')) FROM %s r`, table)).Scan(&digest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			data[obj.ID] = digest
+		}
+	}
+	return files, data
 }
 
 func replicaRelations(t *testing.T, pool *pgxpool.Pool) []replica.Relation {
@@ -131,14 +185,14 @@ ORDER BY child.relname, a.attname`)
 		}
 		relation.TargetFields = map[string]string{"id": "bigint", "account_id": "uuid"}
 		switch relation.TargetTable {
-		case "contato":
-			maps.Copy(relation.TargetFields, map[string]string{"nome": "text", "codigo": "text", "cpf_cnpj": "text", "situacao": "text", "tipo_pessoa": "text", "email": "text", "phone": "text"})
-		case "produto":
-			maps.Copy(relation.TargetFields, map[string]string{"nome": "text", "sku": "text", "situacao": "text", "preco": "numeric", "brand": "text"})
-		case "pedido":
-			relation.TargetFields["valor"] = "numeric"
+		case "contacts":
+			maps.Copy(relation.TargetFields, map[string]string{"name": "text", "code": "text", "tax_id": "text", "status": "text", "person_type": "text", "email": "text", "phone": "text"})
+		case "products":
+			maps.Copy(relation.TargetFields, map[string]string{"name": "text", "sku": "text", "status": "text", "price": "numeric", "brand": "text"})
+		case "orders":
+			relation.TargetFields["total_value"] = "numeric"
 		default:
-			relation.TargetFields["nome"] = "text"
+			relation.TargetFields["name"] = "text"
 		}
 		relations = append(relations, relation)
 	}
@@ -154,19 +208,19 @@ ORDER BY child.relname, a.attname`)
 func testRelationCheckFailures(t *testing.T, pool *pgxpool.Pool) {
 	ctx := t.Context()
 	relation := replica.Relation{
-		SourceTable: "pedido", SourceColumn: "contato_id", TargetTable: "contato",
+		SourceTable: "orders", SourceColumn: "customer_id", TargetTable: "contacts",
 		TargetFields: map[string]string{"phone": "text"},
 	}
 	for _, test := range []struct{ name, sql, want string }{
-		{"foreign key", `ALTER TABLE replica.pedido DROP CONSTRAINT pedido_contato_id_fkey`, "missing enforced foreign key"},
-		{"index key order", `DROP INDEX replica.pedido_account_id_contato_id_idx;
-		 CREATE INDEX ON replica.pedido (contato_id, account_id)`, "missing index"},
-		{"partial index", `DROP INDEX replica.pedido_account_id_contato_id_idx;
-		 CREATE INDEX ON replica.pedido (account_id, contato_id) WHERE deleted_at IS NULL`, "missing index"},
-		{"disabled trigger", `ALTER TABLE replica.pedido DISABLE TRIGGER same_account_contato_id`, "missing enabled same-account trigger"},
-		{"trigger arguments", `CREATE OR REPLACE TRIGGER same_account_contato_id BEFORE INSERT OR UPDATE ON replica.pedido
-		 FOR EACH ROW EXECUTE FUNCTION replica.check_same_account('vendedor_id', 'vendedor')`, "missing enabled same-account trigger"},
-		{"target type", `ALTER TABLE replica.contato DROP COLUMN phone, ADD COLUMN phone bigint`, "missing or incorrect typed target columns [phone]"},
+		{"foreign key", `ALTER TABLE replica.orders DROP CONSTRAINT orders_customer_id_fkey`, "missing enforced foreign key"},
+		{"index key order", `DROP INDEX replica.orders_account_id_customer_id_idx;
+		 CREATE INDEX ON replica.orders (customer_id, account_id)`, "missing index"},
+		{"partial index", `DROP INDEX replica.orders_account_id_customer_id_idx;
+		 CREATE INDEX ON replica.orders (account_id, customer_id) WHERE deleted_at IS NULL`, "missing index"},
+		{"disabled trigger", `ALTER TABLE replica.orders DISABLE TRIGGER same_account_customer_id`, "missing enabled same-account trigger"},
+		{"trigger arguments", `CREATE OR REPLACE TRIGGER same_account_customer_id BEFORE INSERT OR UPDATE ON replica.orders
+		 FOR EACH ROW EXECUTE FUNCTION replica.check_same_account('seller_id', 'sellers')`, "missing enabled same-account trigger"},
+		{"target type", `ALTER TABLE replica.contacts DROP COLUMN phone, ADD COLUMN phone bigint`, "missing or incorrect typed target columns [phone]"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			tx, err := pool.Begin(ctx)
@@ -186,7 +240,7 @@ func testRelationCheckFailures(t *testing.T, pool *pgxpool.Pool) {
 
 func testRelationRead(t *testing.T, pool *pgxpool.Pool) {
 	ctx := t.Context()
-	if _, err := pool.Exec(ctx, `ANALYZE replica.contato, replica.produto, replica.pedido, replica.pedido_item`); err != nil {
+	if _, err := pool.Exec(ctx, `ANALYZE replica.contacts, replica.products, replica.orders, replica.order_items`); err != nil {
 		t.Fatal(err)
 	}
 	tx, err := replica.BeginRead(ctx, pool, []string{firstReplicaAccount})
@@ -196,8 +250,8 @@ func testRelationRead(t *testing.T, pool *pgxpool.Pool) {
 	defer tx.Rollback(ctx)
 	var fields string
 	err = tx.QueryRow(ctx, `SELECT jsonb_build_object(
- 'contact', (SELECT jsonb_build_array(nome, codigo, cpf_cnpj, situacao, tipo_pessoa, email, phone) FROM replica.contato WHERE olist_id = 1),
- 'products', (SELECT jsonb_agg(jsonb_build_array(nome, sku, situacao, preco, brand) ORDER BY olist_id) FROM replica.produto WHERE olist_id <= 3)
+ 'contact', (SELECT jsonb_build_array(name, code, tax_id, status, person_type, email, phone) FROM replica.contacts WHERE olist_id = 1),
+ 'products', (SELECT jsonb_agg(jsonb_build_array(name, sku, status, price, brand) ORDER BY olist_id) FROM replica.products WHERE olist_id <= 3)
 )::text`).Scan(&fields)
 	const want = `{"contact": ["Contact", "C", "000", "A", "F", "fixture@example.invalid", "555-0100"], "products": [["Product", "SKU", "A", 123456789.0123456789, "Brand"], ["Product", "SKU", null, null, null], ["Product", "SKU", null, 3.50, null]]}`
 	if err != nil || fields != want {
@@ -205,10 +259,10 @@ func testRelationRead(t *testing.T, pool *pgxpool.Pool) {
 	}
 
 	for _, test := range []struct{ query, table, key string }{
-		{`SELECT p.id FROM replica.contato c JOIN replica.pedido p
-		  ON p.account_id = c.account_id AND p.contato_id = c.id WHERE c.account_id = $1 AND c.olist_id = 1`, "pedido", "contato_id"},
-		{`SELECT i.id FROM replica.produto pr JOIN replica.pedido_item i
-		  ON i.account_id = pr.account_id AND i.produto_id = pr.id WHERE pr.account_id = $1 AND pr.olist_id = 1`, "pedido_item", "produto_id"},
+		{`SELECT p.id FROM replica.contacts c JOIN replica.orders p
+		  ON p.account_id = c.account_id AND p.customer_id = c.id WHERE c.account_id = $1 AND c.olist_id = 1`, "orders", "customer_id"},
+		{`SELECT i.id FROM replica.products pr JOIN replica.order_items i
+		  ON i.account_id = pr.account_id AND i.product_id = pr.id WHERE pr.account_id = $1 AND pr.olist_id = 1`, "order_items", "product_id"},
 	} {
 		var raw []byte
 		if err := tx.QueryRow(ctx, `EXPLAIN (ANALYZE, FORMAT JSON) `+test.query, firstReplicaAccount).Scan(&raw); err != nil {

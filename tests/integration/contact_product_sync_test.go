@@ -165,7 +165,7 @@ func TestContactProductSync(t *testing.T) {
 			}
 			for key, want := range map[string]string{account: "resource detail", secondReplicaAccount: "other account"} {
 				var got string
-				if err := pool.QueryRow(ctx, `SELECT nome FROM `+test.resource.Table()+` WHERE account_id=$1 AND olist_id=1`, key).Scan(&got); err != nil || got != want {
+				if err := pool.QueryRow(ctx, `SELECT name FROM `+test.resource.Table()+` WHERE account_id=$1 AND olist_id=1`, key).Scan(&got); err != nil || got != want {
 					t.Fatalf("reference name = %q, want %q: %v", got, want, err)
 				}
 			}

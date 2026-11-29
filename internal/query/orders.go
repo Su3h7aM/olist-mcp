@@ -82,11 +82,11 @@ func orderPredicate(name, value string) (string, int64, bool) {
 	}
 	switch name {
 	case "numero":
-		return " AND p.numero=$%d::bigint", number, number > 0
+		return " AND p.order_number=$%d::bigint", number, number > 0
 	case "situacao":
-		return " AND p.situacao=$%d::bigint", number, true
+		return " AND p.status=$%d::bigint", number, true
 	case "origemPedido":
-		return " AND p.origem=$%d::bigint", number, true
+		return " AND p.origin=$%d::bigint", number, true
 	case "idVendedor":
 		return " AND p.list_item->'vendedor'->'id'=to_jsonb($%d::bigint)", number, number > 0
 	default:

@@ -84,7 +84,7 @@ func TestGatewayMCPWrites(t *testing.T) {
 	updated := call("set_order_status", fmt.Sprintf(`{"account":%q,"idempotency_key":"status-fixture","id":%d,"body":{"situacao":6}}`, first, order.ID))
 	checkMCPWrite(t, updated, first, http.StatusNoContent, "")
 	var orderStatus int
-	if err := e.pool.QueryRow(t.Context(), `SELECT (detail->>'situacao')::int FROM replica.pedido WHERE account_id=$1 AND olist_id=$2 AND revision=write_revision`, e.ids[first], order.ID).Scan(&orderStatus); err != nil || orderStatus != 6 {
+	if err := e.pool.QueryRow(t.Context(), `SELECT (detail->>'situacao')::int FROM replica.orders WHERE account_id=$1 AND olist_id=$2 AND revision=write_revision`, e.ids[first], order.ID).Scan(&orderStatus); err != nil || orderStatus != 6 {
 		t.Fatalf("updated replica status = %d, %v", orderStatus, err)
 	}
 	quote := checkMCPWrite(t, call("create_quote", args(first, "quote-fixture", `{"observacao":"fictional"}`)), first, http.StatusOK, "")

@@ -91,8 +91,8 @@ func TestOrderSync(t *testing.T) {
 	}
 	initial := wait(time.Unix(0, 0))
 	var name, sku string
-	if err := pool.QueryRow(ctx, `SELECT c.nome,p.sku FROM replica.pedido o JOIN replica.contato c ON c.id=o.contato_id
- JOIN replica.pedido_item i ON i.pedido_id=o.id JOIN replica.produto p ON p.id=i.produto_id WHERE o.olist_id=42`).Scan(&name, &sku); err != nil || name != "Standalone" || sku != "full-sku" {
+	if err := pool.QueryRow(ctx, `SELECT c.name,p.sku FROM replica.orders o JOIN replica.contacts c ON c.id=o.customer_id
+ JOIN replica.order_items i ON i.order_id=o.id JOIN replica.products p ON p.id=i.product_id WHERE o.olist_id=42`).Scan(&name, &sku); err != nil || name != "Standalone" || sku != "full-sku" {
 		t.Fatalf("resolved dependencies %q %q: %v", name, sku, err)
 	}
 	if _, err := pool.Exec(ctx, "UPDATE jobs SET next_run_at=statement_timestamp() WHERE id=$1", jobID); err != nil {

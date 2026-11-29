@@ -76,7 +76,7 @@ func ConfirmOrderWrite(ctx context.Context, tx OrderTx, account string, id, revi
 	if err := lockOrders(ctx, tx, account); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO replica.pedido AS p (account_id, olist_id, raw, revision, write_revision, detail_pending)
+	if _, err := tx.Exec(ctx, `INSERT INTO replica.orders AS p (account_id, olist_id, raw, revision, write_revision, detail_pending)
  VALUES ($1,$2,'{}'::jsonb,$3,$3,true)
  ON CONFLICT (account_id,olist_id) DO UPDATE SET write_revision=excluded.write_revision,
  detail_pending=p.detail_pending OR p.revision < excluded.write_revision,
@@ -85,7 +85,7 @@ func ConfirmOrderWrite(ctx context.Context, tx OrderTx, account string, id, revi
 		return err
 	}
 	// A sweep started before confirmation cannot publish the current order list.
-	_, err := tx.Exec(ctx, "DELETE FROM replica.pedido_scan WHERE account_id=$1 AND revision < $2", account, revision)
+	_, err := tx.Exec(ctx, "DELETE FROM replica.orders_scan WHERE account_id=$1 AND revision < $2", account, revision)
 	return err
 }
 
@@ -105,23 +105,23 @@ func StoreOrderPage(ctx context.Context, tx OrderTx, account string, page OrderP
 				return err
 			}
 		}
-		refs, err := storeOrderReferences(ctx, tx, account, f, revision, false)
+		refs, err := storeOrderReferences(ctx, tx, account, orderReferences(f, false), revision)
 		if err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `
-INSERT INTO replica.pedido AS p (account_id, olist_id, list_item, raw, revision, list_revision, detail_pending,
- numero, situacao, origem, valor, data_criacao, numero_ecommerce, contato_id, transportador_id, vendedor_id, ecommerce_id)
+INSERT INTO replica.orders AS p (account_id, olist_id, list_item, raw, revision, list_revision, detail_pending,
+ order_number, status, origin, total_value, created_at, ecommerce_order_number, customer_id, carrier_id, seller_id, ecommerce_id)
 SELECT $1, $2, $3, $3, $4, $4, true,
  (r->>'numeroPedido')::bigint, (r->>'situacao')::bigint, (r->>'origemPedido')::bigint, NULLIF(r->>'valor', '')::numeric,
  r->>'dataCriacao', r->'ecommerce'->>'numeroPedidoEcommerce', $5, $6, $7, $8 FROM (SELECT $3::jsonb r) s
 ON CONFLICT (account_id, olist_id) DO UPDATE SET
- list_item = excluded.list_item, list_revision = excluded.list_revision, numero = excluded.numero,
- situacao = excluded.situacao, origem = excluded.origem, valor = excluded.valor, data_criacao = excluded.data_criacao,
- numero_ecommerce = excluded.numero_ecommerce,
- contato_id = CASE WHEN p.detail IS NULL THEN excluded.contato_id ELSE p.contato_id END,
- transportador_id = CASE WHEN p.detail IS NULL THEN excluded.transportador_id ELSE p.transportador_id END,
- vendedor_id = CASE WHEN p.detail IS NULL THEN excluded.vendedor_id ELSE p.vendedor_id END,
+ list_item = excluded.list_item, list_revision = excluded.list_revision, order_number = excluded.order_number,
+ status = excluded.status, origin = excluded.origin, total_value = excluded.total_value, created_at = excluded.created_at,
+ ecommerce_order_number = excluded.ecommerce_order_number,
+ customer_id = CASE WHEN p.detail IS NULL THEN excluded.customer_id ELSE p.customer_id END,
+ carrier_id = CASE WHEN p.detail IS NULL THEN excluded.carrier_id ELSE p.carrier_id END,
+ seller_id = CASE WHEN p.detail IS NULL THEN excluded.seller_id ELSE p.seller_id END,
  ecommerce_id = CASE WHEN p.detail IS NULL THEN excluded.ecommerce_id ELSE p.ecommerce_id END,
  detail_pending = p.detail_pending OR (p.revision < excluded.revision AND ($9 OR p.list_item IS DISTINCT FROM excluded.list_item)),
  raw = CASE WHEN p.detail IS NULL THEN excluded.raw ELSE p.raw END,
@@ -129,7 +129,7 @@ ON CONFLICT (account_id, olist_id) DO UPDATE SET
  synced_at = excluded.synced_at, deleted_at = NULL, missed_scans=0
 WHERE p.write_revision <= excluded.revision AND (p.deleted_at IS NULL OR p.revision < excluded.revision)
  AND replica.observation_is_current(COALESCE(p.list_revision, 0), excluded.list_revision, NULL, NULL)`,
-			account, id, body, revision, refs["contato"], refs["transportador"], refs["vendedor"], refs["ecommerce"], updated); err != nil {
+			account, id, body, revision, refs["customer_id"], refs["carrier_id"], refs["seller_id"], refs["ecommerce_id"], updated); err != nil {
 			return err
 		}
 		if scan != 0 {
@@ -154,26 +154,26 @@ func StoreOrderDetail(ctx context.Context, tx OrderTx, account string, upstreamI
 	if err := lockOrders(ctx, tx, account); err != nil {
 		return err
 	}
-	refs, err := storeOrderReferences(ctx, tx, account, f, revision, true)
+	references := orderReferences(f, true)
+	refs, err := storeOrderReferences(ctx, tx, account, references, revision)
 	if err != nil {
 		return err
 	}
-	refNames := []string{"contato", "transportador", "vendedor", "deposito", "forma_envio", "forma_frete", "lista_preco", "natureza_operacao", "intermediador", "forma_recebimento", "meio_pagamento", "categoria_receita_despesa", "nota_fiscal", "ecommerce"}
 	columns, values, assignments := []string{}, []string{}, []string{}
 	var markers json.RawMessage
 	if validMarkers(f["marcadores"]) {
 		markers = f["marcadores"]
 	}
 	args := []any{account, id, body, revision, markers}
-	for _, name := range refNames {
-		column := name + "_id"
+	for _, ref := range references {
+		column := ref.column
 		columns = append(columns, column)
-		args = append(args, refs[name])
+		args = append(args, refs[column])
 		values = append(values, fmt.Sprintf("$%d", len(args)))
 		assignments = append(assignments, column+"=excluded."+column)
 	}
 	var localID int64
-	err = tx.QueryRow(ctx, `INSERT INTO replica.pedido AS p (account_id, olist_id, detail, raw, revision, markers, markers_revision, `+strings.Join(columns, ",")+`)
+	err = tx.QueryRow(ctx, `INSERT INTO replica.orders AS p (account_id, olist_id, detail, raw, revision, markers, markers_revision, `+strings.Join(columns, ",")+`)
 VALUES ($1,$2,$3,$3,$4,$5,$4,`+strings.Join(values, ",")+`)
 ON CONFLICT (account_id,olist_id) DO UPDATE SET detail=excluded.detail, raw=excluded.raw, revision=excluded.revision,
  synced_at=excluded.synced_at, deleted_at=NULL, missed_scans=0, detail_pending=COALESCE(p.list_revision > excluded.revision,false),
@@ -190,7 +190,7 @@ RETURNING id`, args...).Scan(&localID)
 	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, "DELETE FROM replica.pedido_item WHERE pedido_id=$1", localID); err != nil {
+	if _, err := tx.Exec(ctx, "DELETE FROM replica.order_items WHERE order_id=$1", localID); err != nil {
 		return err
 	}
 	for ordinal, item := range items {
@@ -202,7 +202,7 @@ RETURNING id`, args...).Scan(&localID)
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO replica.pedido_item (account_id,pedido_id,produto_id,ordinal,raw,revision,quantidade,valor_unitario)
+		if _, err := tx.Exec(ctx, `INSERT INTO replica.order_items (account_id,order_id,product_id,ordinal,raw,revision,quantity,unit_price)
  VALUES ($1,$2,$3,$4,$5,$6,($5::jsonb->>'quantidade')::numeric,($5::jsonb->>'valorUnitario')::numeric)`,
 			account, localID, product, ordinal, item, revision); err != nil {
 			return err

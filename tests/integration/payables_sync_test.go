@@ -122,16 +122,16 @@ func TestPayablesSync(t *testing.T) {
 		defer func() { _ = tx.Rollback(ctx) }()
 		var name, method, paid, balance string
 		var total int
-		err = tx.QueryRow(ctx, `SELECT c.nome,m.nome,p.valor_pago::text,p.saldo::text,count(*) OVER ()
- FROM replica.conta_pagar p JOIN replica.contato c ON c.id=p.contato_id
- JOIN replica.forma_pagamento m ON m.id=p.forma_pagamento_id WHERE p.olist_id=2`).Scan(&name, &method, &paid, &balance, &total)
+		err = tx.QueryRow(ctx, `SELECT c.name,m.name,p.paid_amount::text,p.balance::text,count(*) OVER ()
+ FROM replica.payables p JOIN replica.contacts c ON c.id=p.contact_id
+ JOIN replica.payment_types m ON m.id=p.payment_type_id WHERE p.olist_id=2`).Scan(&name, &method, &paid, &balance, &total)
 		if err != nil || name != account || method != "Fictional payment method" || paid != wantPaid || balance != "7.25" || total != 1 {
 			t.Fatalf("payable row has contact %q, method %q, paid %q, balance %q, rows %d: %v", name, method, paid, balance, total, err)
 		}
 	}
 	assertRow(firstReplicaAccount, "1.12")
 	assertRow(secondReplicaAccount, "2.12")
-	_, err = pool.Exec(ctx, `UPDATE replica.conta_pagar SET contato_id=(SELECT id FROM replica.contato WHERE account_id=$2 AND olist_id=7)
+	_, err = pool.Exec(ctx, `UPDATE replica.payables SET contact_id=(SELECT id FROM replica.contacts WHERE account_id=$2 AND olist_id=7)
  WHERE account_id=$1 AND olist_id=2`, firstReplicaAccount, secondReplicaAccount)
 	var crossAccount *pgconn.PgError
 	if !errors.As(err, &crossAccount) || crossAccount.Code != "23514" {
@@ -145,7 +145,7 @@ func TestPayablesSync(t *testing.T) {
 		}
 		return wait(firstReplicaAccount, after)
 	}
-	if _, err := pool.Exec(ctx, `UPDATE replica.conta_pagar SET detail_checked_at=statement_timestamp()-interval '45 minutes'
+	if _, err := pool.Exec(ctx, `UPDATE replica.payables SET detail_checked_at=statement_timestamp()-interval '45 minutes'
  WHERE account_id=$1`, firstReplicaAccount); err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +171,7 @@ func TestPayablesSync(t *testing.T) {
 		latest = advance(latest, int32(scan+1))
 		var missed int
 		var deleted bool
-		err := pool.QueryRow(ctx, `SELECT missed_scans,deleted_at IS NOT NULL FROM replica.conta_pagar WHERE account_id=$1 AND olist_id=1`, firstReplicaAccount).Scan(&missed, &deleted)
+		err := pool.QueryRow(ctx, `SELECT missed_scans,deleted_at IS NOT NULL FROM replica.payables WHERE account_id=$1 AND olist_id=1`, firstReplicaAccount).Scan(&missed, &deleted)
 		if err != nil || missed != scan || deleted != (scan == 2) {
 			t.Fatalf("scan %d: missed=%d deleted=%t: %v", scan, missed, deleted, err)
 		}

@@ -182,7 +182,7 @@ func TestGatewayMCP(t *testing.T) {
 		page.Data.Accounts[0].Rows[0]["id"] != 43.0 || page.Data.Accounts[0].NextID != 0 {
 		t.Fatalf("second page returned %s", res.body)
 	}
-	if _, err := e.pool.Exec(t.Context(), `UPDATE replica.pedido SET detail=detail||jsonb_build_object('observacoes',repeat('x',40000))
+	if _, err := e.pool.Exec(t.Context(), `UPDATE replica.orders SET detail=detail||jsonb_build_object('observacoes',repeat('x',40000))
  WHERE account_id=$1 AND olist_id=42`, e.ids[first]); err != nil {
 		t.Fatal(err)
 	}
