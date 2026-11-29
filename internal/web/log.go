@@ -261,7 +261,7 @@ func (d dashboard) moreLog(w http.ResponseWriter, r *http.Request) {
 	case status != http.StatusOK:
 		http.Error(w, "Invalid page", http.StatusBadRequest)
 	default:
-		appendRows(w, r, "#log-rows", logRows(d.base, view.query, view.entries, now), logMore(d.base, view.query, view.entries, view.older))
+		appendRows(w, r, "#log-rows", logRows(d.base, view.query, view.entries), logMore(d.base, view.query, view.entries, view.older))
 	}
 }
 
@@ -356,7 +356,7 @@ func (d dashboard) logStream(w http.ResponseWriter, r *http.Request, current ses
 	extend()
 	stream := datastar.NewSSE(w, r)
 	send := func() error {
-		return stream.PatchElementTempl(logResults(d.base, query, live.Window(), false, time.Now()))
+		return stream.PatchElementTempl(logResults(d.base, query, live.Window(), false))
 	}
 	if send() != nil {
 		return

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/Su3h7aM/olist-mcp/internal/web/components"
 	"github.com/a-h/templ"
 	"github.com/starfederation/datastar-go/datastar"
 )
@@ -143,7 +144,7 @@ const backOrForward = `const form = document.` + dirtyForm + `;
 // to the page or to a disabled control goes to the heading of what changed.
 const answers = "const d = evt.detail, t = d.type; " +
 	"if (t === 'started') { if (!d.el.sent) d.el.heard = false; d.el.sent = (d.el.sent || 0) + 1; return } " +
-	"if (t.startsWith('datastar-')) { d.el.heard = true; return } " +
+	"if (t.startsWith('datastar-')) { d.el.heard = true; if (t === 'datastar-patch-elements') " + components.RefreshTimes + "; return } " +
 	"if (t !== 'finished' || --d.el.sent > 0 || !d.el.isConnected) return; " +
 	"if (d.el.heard) { d.el === document.body && requestAnimationFrame(() => { const at = document.activeElement; (at === document.body || at.matches(':disabled')) && (document.querySelector('#detail-dialog #detail-title') || document.querySelector('#page h1'))?.focus({preventScroll: true}) }); return } " +
 	"if (d.el === document.body) { location.assign(location.href); return } " +

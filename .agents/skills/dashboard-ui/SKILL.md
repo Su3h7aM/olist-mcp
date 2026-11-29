@@ -140,7 +140,7 @@ Light, Dark and System (default). The choice persists, applies on every page inc
 - Controls name their action ("Reauthorize in Olist", "Edit credentials"). Errors name the problem and the recovery.
 - Operator words, not implementation words: "characters", not "bytes"; display names, not slugs; no internal codes as the message.
 - A thing has one name. A replica resource takes `Label` of `replica.Resource`; never show a table or column name, and add no second list of labels in a page.
-- Relative times first ("expires in 3 h"), exact UTC in `title`.
+- Relative times first ("expires in 3 h"), exact UTC in `title`. Every timestamp uses `components.Time`: absolute values use the viewer's locale and time zone on a 24-hour clock, with labeled UTC as the no-script fallback. Relative values and durations keep their form.
 
 ## Accessibility
 

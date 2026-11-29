@@ -716,3 +716,16 @@ A retry after an uncertain result is safe because its worst outcome (`invalid_gr
 - An update filter keeps the format the code sends today unless a live read proves another; the registry records the format per resource.
 
 **Consequences.** The parity backlog is visible as the registry coverage test (0069). The groups of section 4 of `docs/replica-parity.md` become issues after 0069 and 0075 merge, two to four in parallel.
+
+### D0070: Timestamps are stored in UTC and shown in the viewer's time zone, 24-hour clock
+
+- Date: 2026-11-29
+- Issue: 0072
+- Category: Dashboard
+- Status: accepted (developer)
+
+**Context.** The developer, 2026-11-29: a time shown in another zone without a label is read as local and confuses the viewer. The database keeps UTC as good practice.
+
+**Decision.** The database, the API and exports keep UTC. The dashboard renders every absolute timestamp through one component (`components.Time`): a `<time>` element with the RFC 3339 UTC value, a full UTC `title`, a labeled UTC fallback before Datastar runs, and a Datastar expression that writes the value with the browser's locale and time zone and a 24-hour clock (`hourCycle: 'h23'`). Relative values and durations keep their text. No settings menu for now.
+
+**Consequences.** A test fails when a display time is formatted outside the component. A later settings menu changes only the component.

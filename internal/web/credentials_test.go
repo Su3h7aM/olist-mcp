@@ -506,7 +506,8 @@ func TestEditorSavesOnEnter(t *testing.T) {
 // accounts that patches only parts of the page.
 func TestPermissionEditorShowsDenialsOfSelectedAccounts(t *testing.T) {
 	choices := []storage.AccountSummary{summary("north", "North Store", accounts.StatusActive), summary("south", "South Store", accounts.StatusActive)}
-	denied := denialsByAccount{"south": {"CriarPedidoAction": time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)}}
+	deniedAt := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
+	denied := denialsByAccount{"south": {"CriarPedidoAction": deniedAt}}
 	render := func(selected string) (page, patch string) {
 		t.Helper()
 		form := buildPermissionForm(storage.Credential{ID: "partner"}, choices, url.Values{"account": {selected}}, admin.FormError{}, denied)
@@ -525,7 +526,8 @@ func TestPermissionEditorShowsDenialsOfSelectedAccounts(t *testing.T) {
 	mustNotContain(t, "other account", page+patch, notice, "Denied by Olist")
 	page, patch = render("south")
 	for what, body := range map[string]string{"page": page, "patch": patch} {
-		mustContain(t, what, body, `id="denials-CriarPedidoAction"`, notice, "2026-11-27", "Denied by Olist")
+		assertDashboardTime(t, body, deniedAt, true, false)
+		mustContain(t, what, body, `id="denials-CriarPedidoAction"`, notice, "27 Nov 2026 UTC", "Denied by Olist")
 	}
 }
 

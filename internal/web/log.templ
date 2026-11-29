@@ -32,7 +32,7 @@ templ logSection(base string, view logView, now time.Time) {
 			<div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
 				<div class="min-w-0">
 					<h1 id="log-title" tabindex="-1" class="text-xl font-semibold tracking-tight outline-none">Access log</h1>
-					<p class="mt-2 text-sm text-muted-foreground">Requests to the API, newest first. Times are UTC.</p>
+					<p class="mt-2 text-sm text-muted-foreground">Requests to the API, newest first.</p>
 				</div>
 				if query.live {
 					@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(query.address(path)), Variant: "outline", Class: components.Action}) {
@@ -59,7 +59,7 @@ templ logSection(base string, view logView, now time.Time) {
 		</div>
 		@logFilters(path, view, now)
 		if view.problem.Field == "" {
-			@logResults(base, query, view.entries, view.older, now)
+			@logResults(base, query, view.entries, view.older)
 		}
 	</section>
 }
@@ -185,7 +185,7 @@ templ customTimeField(path, name, label, value string, view logView, now time.Ti
 
 // logResults is the list of requests, with the link that loads the next page
 // as it comes into view. A live view replaces it with the newest requests.
-templ logResults(base string, query logQuery, entries []storage.AccessLogEntry, older bool, now time.Time) {
+templ logResults(base string, query logQuery, entries []storage.AccessLogEntry, older bool) {
 	<div id="log-results" class={ components.Separated }>
 		if query.older != 0 {
 			<div class={ components.Section, "border-b" }>
@@ -205,16 +205,16 @@ templ logResults(base string, query logQuery, entries []storage.AccessLogEntry, 
 			</p>
 		} else {
 			<ul id="log-rows" class="divide-y">
-				@logRows(base, query, entries, now)
+				@logRows(base, query, entries)
 			</ul>
 		}
 		@logMore(base, query, entries, older)
 	</div>
 }
 
-templ logRows(base string, query logQuery, entries []storage.AccessLogEntry, now time.Time) {
+templ logRows(base string, query logQuery, entries []storage.AccessLogEntry) {
 	for _, entry := range entries {
-		@logRow(base, query, entry, now)
+		@logRow(base, query, entry)
 	}
 }
 
@@ -228,7 +228,7 @@ templ logMore(base string, query logQuery, entries []storage.AccessLogEntry, old
 
 // logRow is one request: two lines on a phone, one line of columns on a wide
 // screen. The empty cells keep the columns aligned.
-templ logRow(base string, query logQuery, entry storage.AccessLogEntry, now time.Time) {
+templ logRow(base string, query logQuery, entry storage.AccessLogEntry) {
 	{{ id := strconv.FormatInt(entry.ID, 10) }}
 	<li id={ "log-row-" + id }>
 		@rowLink(query.here(base+"/log/"+id), "grid gap-1.5 xl:grid-cols-[3.5rem_minmax(0,3fr)_minmax(0,2fr)_minmax(0,2fr)_4.5rem_minmax(0,2fr)_7rem] xl:items-center xl:gap-x-4") {
@@ -237,7 +237,7 @@ templ logRow(base string, query logQuery, entry storage.AccessLogEntry, now time
 					@httpStatus(entry.Status)
 				</span>
 				<span class="min-w-0 flex-1 text-sm font-medium break-words">{ operationTitle(entry) }</span>
-				<time class="shrink-0 text-xs text-muted-foreground tabular-nums xl:order-last xl:text-right" datetime={ entry.OccurredAt.UTC().Format(time.RFC3339) } title={ exactTime(entry.OccurredAt) }>{ logTime(entry.OccurredAt, now) }</time>
+				@components.Time(components.TimeArgs{At: entry.OccurredAt, Class: "shrink-0 text-xs text-muted-foreground tabular-nums xl:order-last xl:text-right"})
 			</span>
 			<span class="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground xl:contents">
 				<span class="min-w-0 break-words">{ credentialLabel(entry) }</span>
@@ -262,7 +262,7 @@ templ requestDetail(base string, entry storage.AccessLogEntry, accountName func(
 		if entry.ErrorCode != "" {
 			<code class="font-mono break-all text-foreground">{ entry.ErrorCode }</code>
 		}
-		<time datetime={ entry.OccurredAt.UTC().Format(time.RFC3339) }>{ entry.OccurredAt.UTC().Format("02 Jan 2006 15:04:05 UTC") }</time>
+		@components.Time(components.TimeArgs{At: entry.OccurredAt})
 	</div>
 	<dl class={ components.Section, components.Separated, "grid gap-4 text-sm sm:grid-cols-2 sm:gap-x-6" }>
 		@detail("Credential") {

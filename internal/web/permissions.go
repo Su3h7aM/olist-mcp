@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
@@ -146,7 +147,10 @@ type filterChoice struct {
 }
 
 // denial is the latest refusal by Olist of one operation on one account.
-type denial struct{ operation, account, date string }
+type denial struct {
+	operation, account string
+	at                 time.Time
+}
 
 // buildPermissionForm builds the editor from the form values: the stored
 // grants on the first visit, the submitted values afterwards.

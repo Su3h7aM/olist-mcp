@@ -118,7 +118,7 @@ templ accessDetails(path string, block accessBlock, editable bool) {
 			if len(block.denials) > 0 {
 				<div>
 					for _, refused := range block.denials {
-						<p class="break-words">Olist denied “{ operationName(refused.operation) }” for { refused.account } on <time datetime={ refused.date }>{ refused.date }</time>.</p>
+						<p class="break-words">Olist denied “{ operationName(refused.operation) }” for { refused.account } on <span>@components.Time(components.TimeArgs{At: refused.at, DateOnly: true})</span>.</p>
 					}
 					<p class="mt-1 text-muted-foreground">{ denialRecovery }</p>
 				</div>

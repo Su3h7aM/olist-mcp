@@ -139,7 +139,7 @@ type denialsByAccount map[string]map[string]time.Time
 // of returns the denial of one operation on one account.
 func (d denialsByAccount) of(operation, slug, name string) (denial, bool) {
 	when, ok := d[slug][operation]
-	return denial{operation: operation, account: name, date: when.UTC().Format(time.DateOnly)}, ok
+	return denial{operation: operation, account: name, at: when}, ok
 }
 
 // accessBlock is the accounts of a credential with equal access, and what that

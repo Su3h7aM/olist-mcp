@@ -443,7 +443,7 @@ templ operationRow(op operationChoice, problem admin.FormError) {
 templ operationDenials(op operationChoice) {
 	<div id={ "denials-" + op.id }>
 		for _, refused := range op.denials {
-			<p class="ml-8 pb-2 text-xs text-warning">Olist denied this operation for { refused.account } on <time datetime={ refused.date }>{ refused.date }</time>. { denialRecovery }</p>
+			<p class="ml-8 pb-2 text-xs text-warning">Olist denied this operation for { refused.account } on <span>@components.Time(components.TimeArgs{At: refused.at, DateOnly: true})</span>. { denialRecovery }</p>
 		}
 	</div>
 }

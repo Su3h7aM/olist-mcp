@@ -185,7 +185,7 @@ templ failurePanel(account storage.AccountSummary, now time.Time) {
 	@errorPanel(failureHelp(account.Failure)) {
 		Last authorization attempt failed
 		if account.FailedAt != nil {
-			<time class="font-normal text-muted-foreground" datetime={ account.FailedAt.UTC().Format(time.RFC3339) } title={ exactTime(*account.FailedAt) }>· { relativePast(*account.FailedAt, now) }</time>
+			@components.Time(components.TimeArgs{At: *account.FailedAt, Class: "font-normal text-muted-foreground", Relative: true, RelativeText: "· " + relativePast(*account.FailedAt, now)})
 		}
 	}
 }
@@ -442,7 +442,13 @@ templ tokenExpiry(expiry *time.Time, now time.Time) {
 	if expiry == nil {
 		not reported
 	} else {
-		<time datetime={ expiry.UTC().Format(time.RFC3339) } title={ exactTime(*expiry) } class={ templ.KV("text-destructive", !expiry.After(now)) }>{ relativeExpiry(*expiry, now) }</time>
+		{{
+			class := ""
+			if !expiry.After(now) {
+				class = "text-destructive"
+			}
+		}}
+		@components.Time(components.TimeArgs{At: *expiry, Class: class, Relative: true, RelativeText: relativeExpiry(*expiry, now)})
 	}
 }
 

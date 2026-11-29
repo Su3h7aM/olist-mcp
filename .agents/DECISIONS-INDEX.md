@@ -69,3 +69,7 @@ Rules:
 - [D0041](DECISIONS.md#d0041-the-gateway-is-a-hub-for-several-clients-with-permissions-per-credential) The Gateway is a hub for several clients, with permissions per credential. accepted.
 - [D0042](DECISIONS.md#d0042-tls-ends-at-cloudflare-the-gateway-runs-behind-cloudflare-tunnel) TLS ends at Cloudflare; the Gateway runs behind Cloudflare Tunnel. accepted.
 - [D0046](DECISIONS.md#d0046-persistent-access-log-per-credential-with-a-dashboard-page) Persistent access log per credential, with a dashboard page. accepted.
+
+## Dashboard
+
+- [D0070](DECISIONS.md#d0070-timestamps-are-stored-in-utc-and-shown-in-the-viewers-time-zone-24-hour-clock) Timestamps are stored in UTC and shown in the viewer's time zone, 24-hour clock. accepted.

@@ -406,9 +406,6 @@ func statusHelp(account storage.AccountSummary) string {
 	return "Sign in to Olist to let the gateway call the API for this account."
 }
 
-// exactTime is the exact UTC time, for the title of a relative one.
-func exactTime(at time.Time) string { return at.UTC().Format("02 Jan 2006 15:04 UTC") }
-
 // relativeExpiry says when a token expires, for example "expires in 6 h" or
 // "expired 2 h ago".
 func relativeExpiry(expiry, now time.Time) string {

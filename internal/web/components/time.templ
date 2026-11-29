@@ -1,0 +1,33 @@
+package components
+
+import (
+	"strconv"
+	"time"
+)
+
+const (
+	utcDateTimeLayout = "02 Jan 2006 15:04:05 UTC"
+	utcDateLayout     = "02 Jan 2006 UTC"
+)
+
+// Time is the one timestamp element of the dashboard. Relative values keep
+// their text; absolute values use the viewer's locale and time zone.
+templ Time(args TimeArgs) {
+	<time
+		datetime={ args.At.UTC().Format(time.RFC3339) }
+		title={ args.At.UTC().Format(utcDateTimeLayout) }
+		class={ args.Class }
+		data-init={ formatTime }
+		data-on:times-refresh={ formatTime }
+		data-relative={ strconv.FormatBool(args.Relative) }
+		data-date-only={ strconv.FormatBool(args.DateOnly) }
+	>
+		if args.Relative {
+			{ args.RelativeText }
+		} else if args.DateOnly {
+			{ args.At.UTC().Format(utcDateLayout) }
+		} else {
+			{ args.At.UTC().Format(utcDateTimeLayout) }
+		}
+	</time>
+}

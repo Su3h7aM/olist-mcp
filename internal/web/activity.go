@@ -133,16 +133,6 @@ func statusClass(status int) string {
 	return "success"
 }
 
-// logTime is the UTC time of a log row: the clock time, with the date for
-// another day. A live view makes relative times stale, so rows show the time.
-func logTime(at, now time.Time) string {
-	at, now = at.UTC(), now.UTC()
-	if at.YearDay() == now.YearDay() && at.Year() == now.Year() {
-		return at.Format("15:04:05")
-	}
-	return at.Format("02 Jan 15:04:05")
-}
-
 // duration writes how long a request took.
 func duration(milliseconds float64) string {
 	if milliseconds >= 1000 {
