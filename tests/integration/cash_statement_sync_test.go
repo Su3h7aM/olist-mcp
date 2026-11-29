@@ -38,7 +38,7 @@ func TestCashAndBankStatementSync(t *testing.T) {
 				body = `{"itens":[{"id":7,"arquivo":"listed.ofx","data":"2026-11-29","conta":{"id":3},"totalLancamentos":1,"totalLancamentosConciliados":1}],"paginacao":{"limit":100,"offset":0,"total":1}}`
 			}
 		case "/caixa/7":
-			body = `{"id":7,"historico":"Detailed cash","dataCompetencia":"2026-11-28","valor":12.5001,"tipo":"D","conta":{"id":3,"descricao":"Main"},"categoria":{"id":5},"marcadores":[{"descricao":"Review"}],"anexos":[{"id":null,"url":"https://example.test/file","externo":true}]}`
+			body = `{"id":7,"historico":"Detailed cash","dataCompetencia":"2026-11","valor":12.5001,"tipo":"D","conta":{"id":3,"descricao":"Main"},"categoria":{"id":5},"marcadores":[{"descricao":"Review"}],"anexos":[{"id":null,"url":"https://example.test/file","externo":true}]}`
 		case "/extratos-bancarios/7":
 			body = `{"id":7,"arquivo":"detailed.ofx","conta":{"id":3},"movimentacoes":[{"id":9,"data":"2026-11-29","historico":"Transfer","valor":12.5001,"tipo":"C","situacao":2,"contato":{"id":4},"categoria":{"id":5},"lancamentoCaixa":{"id":7}}]}`
 		default:
@@ -155,7 +155,7 @@ func TestCashAndBankStatementSync(t *testing.T) {
  JOIN replica.cash_entry_attachments a ON a.cash_entry_id=c.id
  WHERE b.olist_id=7 AND b.file='detailed.ofx' AND b.date='2026-11-29'
  AND b.entry_count=1 AND b.reconciled_entry_count=1 AND b.financial_account_id=c.financial_account_id
- AND c.olist_id=7 AND c.history='Detailed cash' AND c.date='2026-11-29' AND c.accrual_date='2026-11-28'
+ AND c.olist_id=7 AND c.history='Detailed cash' AND c.date='2026-11-29' AND c.accrual_date='2026-11-01'
  AND c.value=12.5001 AND c.type='outgoing' AND c.markers->0->>'descricao'='Review'
  AND m.olist_id=9 AND m.type='incoming' AND m.status='added_to_cash' AND m.value=c.value
  AND m.contact_id=c.contact_id AND m.revenue_expense_category_id=c.revenue_expense_category_id

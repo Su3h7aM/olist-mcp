@@ -54,7 +54,7 @@ func TestInvoiceSync(t *testing.T) {
 			if account == firstReplicaAccount && missing.Load() {
 				body = `{"itens":[],"paginacao":{"limit":100,"offset":0,"total":0}}`
 			} else {
-				body = `{"itens":[{"id":7,"numero":"007","tipo":"S","situacao":6,"dataEmissao":"2026-11-28","valor":23.456,"cliente":{"id":33,"nome":"Customer"},"origem":{"tipo":"venda","id":"800"},"itens":[{"idItem":55,"idProduto":22,"quantidade":1.125}]}],"paginacao":{"limit":100,"offset":0,"total":1}}`
+				body = `{"itens":[{"id":7,"numero":"007","tipo":"S","situacao":6,"dataEmissao":"2026-11-28","dataPrevista":"0000-00-00","valor":23.456,"cliente":{"id":33,"nome":"Customer"},"origem":{"tipo":"venda","id":"800"},"itens":[{"idItem":55,"idProduto":22,"quantidade":1.125}]}],"paginacao":{"limit":100,"offset":0,"total":1}}`
 			}
 		case "/notas/7":
 			detailCalls.Add(1)
@@ -131,7 +131,7 @@ func TestInvoiceSync(t *testing.T) {
  JOIN replica.invoice_items it ON it.invoice_id=i.id AND it.account_id=i.account_id AND it.olist_id=55
  JOIN replica.products p ON p.id=it.product_id AND p.account_id=i.account_id
  JOIN replica.invoice_items n ON n.invoice_id=i.id AND n.account_id=i.account_id AND n.olist_id IS NULL
- WHERE i.account_id=$1 AND i.olist_id=7 AND it.detail_loaded`, account).Scan(&invoice, &item, &marker, &contact, &shipping, &product, &anonymous, &origin, &issuedAt)
+ WHERE i.account_id=$1 AND i.olist_id=7 AND i.expected_date IS NULL AND it.detail_loaded`, account).Scan(&invoice, &item, &marker, &contact, &shipping, &product, &anonymous, &origin, &issuedAt)
 		if err != nil {
 			t.Fatal(err)
 		}

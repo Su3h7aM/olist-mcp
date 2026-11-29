@@ -72,13 +72,26 @@ func projectInsert(fields []typedField) typedProjection {
 // payloadValue reads one scalar of the payload r and casts it to its column type.
 func payloadValue(field typedField, path string) string {
 	value := "r#>>'{" + path + "}'"
-	if field.cast != "" {
+	switch field.cast {
+	case "":
+	case "date":
+		// to_date also reads a competence month (YYYY-MM) as its first day.
+		value = "to_date(" + olistTemporal(value) + ",'YYYY-MM-DD')"
+	case "timestamp", "timestamptz":
+		value = olistTemporal(value) + "::" + field.cast
+	default:
 		value = "NULLIF(" + value + ",'')::" + field.cast
 	}
 	if field.transform != nil {
 		return field.transform(value)
 	}
 	return value
+}
+
+// olistTemporal is NULL for an empty date and for the zero date (0000-00-00,
+// 0000-00) that Olist writes when a date is not set; PostgreSQL has no year 0.
+func olistTemporal(value string) string {
+	return "NULLIF(regexp_replace(" + value + ",'^0000-00.*$',''),'')"
 }
 
 func (r Resource) typedProjection(detail bool, alias, payload string) typedProjection {

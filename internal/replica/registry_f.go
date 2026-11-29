@@ -174,6 +174,6 @@ func invoiceReferenceBody(raw json.RawMessage, scalar bool) json.RawMessage {
 // Olist date-time strings can carry their own offset. A local timestamp uses
 // the same business time zone as the other Olist observations.
 func invoiceTimestamp(value string) string {
-	value = "NULLIF(" + value + ",'')"
+	value = olistTemporal(value)
 	return "CASE WHEN " + value + " ~ '(Z|[+-][0-9]{2}:?[0-9]{2})$' THEN " + value + "::timestamptz ELSE " + value + "::timestamp AT TIME ZONE 'America/Sao_Paulo' END"
 }
