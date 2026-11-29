@@ -29,7 +29,7 @@ func (q *Orders) Read(ctx context.Context, accountID, operation string, id int64
 		if !ok {
 			return nil, nil
 		}
-		return read(ctx, q.pool, accountID, statement, args...)
+		return read(ctx, q.pool, accountID, replica.Orders, statement, args...)
 	case replica.GetOrder, replica.GetOrderMarkers:
 		column, freshness := "detail", "NOT detail_pending"
 		if operation == replica.GetOrderMarkers {

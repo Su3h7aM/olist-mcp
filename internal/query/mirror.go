@@ -32,7 +32,7 @@ func (q *Mirror) Read(ctx context.Context, accountID, operation string, id int64
 		if !ok {
 			return nil, nil
 		}
-		return read(ctx, pool, accountID, statement, args...)
+		return read(ctx, pool, accountID, resource, statement, args...)
 	case replica.GetContact:
 		return readDetail(ctx, pool, replica.Contacts, accountID, id, params, "detail", "NOT detail_pending")
 	case replica.GetProduct:
@@ -76,7 +76,12 @@ func contactProductList(account, operation string, resource replica.Resource, pa
 	if recognized != len(params) {
 		return "", nil, false
 	}
-	return listStatement(resource, filter), args, true
+	statement := listStatement(resource, filter)
+	if params.Has("situacao") {
+		statement += ` AND NOT EXISTS (SELECT FROM ` + resource.Table() + ` p
+ WHERE p.account_id=$1 AND p.scan_revision=s.revision AND p.deleted_at IS NULL AND p.list_item->>'situacao' IS NULL)`
+	}
+	return statement, args, true
 }
 
 func (q *Mirror) readFinancialAccount(ctx context.Context, accountID, operation string, id int64, params url.Values, resource replica.FinancialAccount) ([]byte, error) {
@@ -91,7 +96,7 @@ func (q *Mirror) readFinancialAccount(ctx context.Context, accountID, operation 
 		if !ok {
 			return nil, nil
 		}
-		return read(ctx, pool, accountID, statement, args...)
+		return read(ctx, pool, accountID, resource.Resource, statement, args...)
 	}
 }
 

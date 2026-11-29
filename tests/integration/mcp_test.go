@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -39,10 +40,10 @@ type mcpResponse struct {
 			Rows      []map[string]any
 			Truncated bool
 			NextID    int64 `json:"next_after_id"`
-			Coverage  struct {
-				Fresh           bool
-				InitialLoadDone bool `json:"initial_load_done"`
-				SyncFailed      bool `json:"sync_failed"`
+			Error     *struct {
+				Code       string
+				Message    string
+				RetryAfter int64 `json:"retry_after_seconds"`
 			}
 		}
 	} `json:"structuredContent"`
@@ -97,7 +98,7 @@ func TestGatewayMCP(t *testing.T) {
 			t.Fatalf("tool list = %v, want %v", names, expected)
 		}
 	}
-	list(partner.Token, "orders_for_customer", "search_orders", "summarize_orders")
+	list(partner.Token, "count_products", "orders_for_customer", "search_orders", "search_products", "summarize_orders")
 	list(e.serviceToken, "count_contacts", "count_products", "get_contact", "get_order", "get_product", "orders_for_customer",
 		"orders_for_product", "search_contacts", "search_orders", "search_products", "summarize_orders")
 	call := func(token, tool, args string) response {
@@ -125,7 +126,7 @@ func TestGatewayMCP(t *testing.T) {
 		t.Fatalf("wrong filtered scope: %s", filteredResponse.body)
 	}
 	firstPage := filtered.Data.Accounts[0]
-	if firstPage.Account != first || !firstPage.Coverage.Fresh || len(firstPage.Rows) != 1 ||
+	if firstPage.Account != first || len(firstPage.Rows) != 1 || strings.Contains(filteredResponse.body, `"coverage"`) ||
 		firstPage.Rows[0]["numeroPedido"] != float64(100) || firstPage.Rows[0]["situacao"] != "Aprovada" ||
 		!reflect.DeepEqual(firstPage.Filters["situacao"], []string{"Aprovada"}) {
 		t.Fatalf("wrong filtered page: %s", filteredResponse.body)
@@ -138,10 +139,10 @@ func TestGatewayMCP(t *testing.T) {
 		{"orders_for_customer", `{"accounts":["empresa_01","empresa_02"],"customer_id":7}`, "numeroPedido", [2]any{100.0, 200.0}, true},
 		{"orders_for_product", `{"accounts":["empresa_01","empresa_02"],"product_id":3}`, "numeroPedido", [2]any{100.0, 200.0}, true},
 		{"summarize_orders", `{"accounts":["empresa_01","empresa_02"]}`, "total_value", [2]any{101.0, 201.0}, true},
-		{"count_contacts", `{"accounts":["empresa_01","empresa_02"]}`, "count", [2]any{1.0, 1.0}, false},
-		{"count_products", `{"accounts":["empresa_01","empresa_02"]}`, "count", [2]any{1.0, 1.0}, false},
-		{"search_contacts", `{"accounts":["empresa_01","empresa_02"],"name_contains":"customer"}`, "nome", [2]any{"North customer", "South customer"}, false},
-		{"search_products", `{"accounts":["empresa_01","empresa_02"]}`, "sku", [2]any{"North sku", "South sku"}, false},
+		{"count_contacts", `{"accounts":["empresa_01","empresa_02"]}`, "count", [2]any{1.0, 1.0}, true},
+		{"count_products", `{"accounts":["empresa_01","empresa_02"]}`, "count", [2]any{1.0, 1.0}, true},
+		{"search_contacts", `{"accounts":["empresa_01","empresa_02"],"name_contains":"customer"}`, "nome", [2]any{"North customer", "South customer"}, true},
+		{"search_products", `{"accounts":["empresa_01","empresa_02"]}`, "sku", [2]any{"North sku", "South sku"}, true},
 	} {
 		res := call(e.serviceToken, tc.tool, tc.args)
 		got := parseMCP(t, res)
@@ -177,7 +178,7 @@ func TestGatewayMCP(t *testing.T) {
 	}
 	res = call(e.serviceToken, "search_orders", `{"accounts":["empresa_01"],"page_size":1,"after_id":{"empresa_01":42}}`)
 	page = parseMCP(t, res)
-	if page.Data.Complete || len(page.Data.Accounts) != 1 || len(page.Data.Accounts[0].Rows) != 1 ||
+	if !page.Data.Complete || len(page.Data.Accounts) != 1 || len(page.Data.Accounts[0].Rows) != 1 ||
 		page.Data.Accounts[0].Rows[0]["id"] != 43.0 || page.Data.Accounts[0].NextID != 0 {
 		t.Fatalf("second page returned %s", res.body)
 	}
@@ -274,12 +275,30 @@ func seedMCP(t *testing.T, e *env, slug string, number int, name string) {
 			return err
 		}
 		for _, row := range []struct {
-			resource, data string
+			resource replica.Resource
+			data     string
 		}{
-			{"contato", fmt.Sprintf(`{"id":7,"nome":%q,"tipoPessoa":"J","situacao":"B"}`, name+" customer")},
-			{"produto", fmt.Sprintf(`{"id":3,"sku":%q,"descricao":%q,"tipo":"S","situacao":"A","precos":{"preco":10}}`, name+" sku", name+" product")},
+			{replica.Contacts, fmt.Sprintf(`{"id":7,"nome":%q,"tipoPessoa":"J","situacao":"B"}`, name+" customer")},
+			{replica.Products, fmt.Sprintf(`{"id":3,"sku":%q,"descricao":%q,"tipo":"S","situacao":"A","precos":{"preco":10}}`, name+" sku", name+" product")},
 		} {
-			if _, err := replica.StoreReference(ctx, tx, account, row.resource, detailRevision, []byte(row.data), true); err != nil {
+			body := fmt.Appendf(nil, `{"itens":[%s],"paginacao":{"limit":100,"offset":0,"total":1}}`, row.data)
+			page, err := replica.DecodeContactProductPage(body, 100, 0)
+			if err != nil {
+				return err
+			}
+			if _, err := row.resource.StartSweep(ctx, tx, account, revision, false); err != nil {
+				return err
+			}
+			if err := row.resource.StoreReferencePage(ctx, tx, account, page, revision, revision, false); err != nil {
+				return err
+			}
+			if err := row.resource.CompleteSweep(ctx, tx, account, revision, 1, false); err != nil {
+				return err
+			}
+			if err := row.resource.ObserveList(ctx, tx, account, time.Now().UTC()); err != nil {
+				return err
+			}
+			if _, err := replica.StoreReference(ctx, tx, account, row.resource.Name, detailRevision, []byte(row.data), true); err != nil {
 				return err
 			}
 		}
@@ -290,8 +309,8 @@ func seedMCP(t *testing.T, e *env, slug string, number int, name string) {
 		if err := replica.StoreOrderDetail(ctx, tx, account, 43, detailRevision, fmt.Appendf(nil, `{"id":43,"numeroPedido":%d,"situacao":1}`, number+1)); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO replica_coverage (account_id,resource,initial_load_done,last_sync,lag)
- VALUES ($1,'pedido',true,statement_timestamp(),interval '0')`, account)
+		_, err := tx.Exec(ctx, `INSERT INTO replica_coverage (account_id,resource,initial_load_done,last_sync,lag,list_observed_at)
+ VALUES ($1,'pedido',true,statement_timestamp(),interval '0',statement_timestamp())`, account)
 		return err
 	}); err != nil {
 		t.Fatal(err)

@@ -1,6 +1,11 @@
 package replica
 
-import "time"
+import (
+	"context"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
 
 // Resource is a resource that the sync keeps in the replica, with one row per
 // account in replica_coverage.
@@ -61,6 +66,23 @@ func (r Resource) Freshness(now time.Time, loaded bool, lastSync *time.Time, lag
 		age += *lag
 	}
 	return age, loaded && r.Interval > 0 && age <= 2*r.Interval
+}
+
+func (r Resource) ObserveList(ctx context.Context, tx Tx, account string, started time.Time) error {
+	_, err := tx.Exec(ctx, `INSERT INTO replica_coverage (account_id,resource,list_observed_at) VALUES ($1,$2,$3)
+ ON CONFLICT (account_id,resource) DO UPDATE SET list_observed_at=GREATEST(replica_coverage.list_observed_at,excluded.list_observed_at)`, account, r.Name, started)
+	return err
+}
+
+const PendingListDetail = "list_item IS NOT NULL AND (detail IS NULL OR detail_pending)"
+
+func (r Resource) DetailsReady(ctx context.Context, db interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, account string) (bool, error) {
+	var ready bool
+	err := db.QueryRow(ctx, `SELECT NOT EXISTS (SELECT FROM `+r.Table()+`
+ WHERE account_id=$1 AND deleted_at IS NULL AND missed_scans=0 AND `+PendingListDetail+`)`, account).Scan(&ready)
+	return ready, err
 }
 
 // The values of replica_coverage.last_error. The column holds only these fixed

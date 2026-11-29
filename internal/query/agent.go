@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -45,19 +44,10 @@ type AgentRequest struct {
 	Summary    bool
 }
 
-type Coverage struct {
-	InitialLoadDone bool       `json:"initial_load_done"`
-	LastSync        *time.Time `json:"last_sync"`
-	LagSeconds      *int64     `json:"lag_seconds"`
-	SyncFailed      bool       `json:"sync_failed"`
-	Fresh           bool       `json:"fresh"`
-}
-
 type AgentPage struct {
 	Rows      []json.RawMessage
 	NextID    int64
-	Coverage  Coverage
-	Complete  bool
+	Ready     bool
 	Truncated bool
 }
 
@@ -86,6 +76,9 @@ func agentPredicate(resource AgentResource, name, value string) (string, any, bo
 
 // ReadAgent returns one bounded page for an account selected by policy.
 func (q *Agent) ReadAgent(ctx context.Context, accountID string, request AgentRequest) (AgentPage, error) {
+	if !AgentFiltersSupported(request.Resource, request.Filters) {
+		return AgentPage{}, nil
+	}
 	statement, args, err := agentQuery(accountID, request)
 	if err != nil {
 		return AgentPage{}, err
@@ -95,31 +88,36 @@ func (q *Agent) ReadAgent(ctx context.Context, accountID string, request AgentRe
 		return AgentPage{}, err
 	}
 	defer rollbackRead(ctx, tx)
+	if request.ID == 0 {
+		resource := replica.SyncedResource(string(request.Resource))
+		ready, err := resource.SweepReady(ctx, tx, accountID)
+		if err != nil || !ready {
+			return AgentPage{}, err
+		}
+		fresh, err := listFresh(ctx, tx, accountID, resource)
+		if err != nil || !fresh {
+			return AgentPage{}, err
+		}
+		if request.ProductID != 0 || request.Resource != AgentOrders && request.Filters.Has("situacao") {
+			detailsReady, err := resource.DetailsReady(ctx, tx, accountID)
+			if err != nil || !detailsReady {
+				return AgentPage{}, err
+			}
+		}
+	}
 	page, err := scanAgentPage(ctx, tx, statement, args, request.Limit)
 	if err != nil {
 		return AgentPage{}, err
 	}
-	var ready, detailsReady = true, true
-	if request.ID == 0 {
-		resource := replica.SyncedResource(string(request.Resource))
-		ready, err = resource.SweepReady(ctx, tx, accountID)
-		if err != nil {
-			return AgentPage{}, err
+	if !request.Summary {
+		for index, row := range page.Rows {
+			page.Rows[index], err = ProjectAgentRow(request, row)
+			if err != nil {
+				return AgentPage{}, err
+			}
 		}
 	}
-	if request.ProductID != 0 {
-		err = tx.QueryRow(ctx, `SELECT NOT EXISTS (SELECT FROM replica.pedido WHERE account_id=$1 AND deleted_at IS NULL
- AND (detail IS NULL OR detail_pending))`, accountID).Scan(&detailsReady)
-		if err != nil {
-			return AgentPage{}, err
-		}
-	}
-	page.Coverage, err = readCoverage(ctx, tx, accountID, request.Resource)
-	if err != nil {
-		return AgentPage{}, err
-	}
-	page.Complete = page.Coverage.Fresh && !page.Coverage.SyncFailed && ready && (request.ProductID == 0 || detailsReady) &&
-		request.AfterID == 0 && page.NextID == 0 && !page.Truncated && (request.ID == 0 || len(page.Rows) == 1)
+	page.Ready = request.ID == 0 || len(page.Rows) == 1 || page.Truncated
 	return page, tx.Commit(ctx)
 }
 
@@ -154,49 +152,15 @@ func scanAgentPage(ctx context.Context, tx pgx.Tx, statement string, args []any,
 	return page, rows.Err()
 }
 
-func readCoverage(ctx context.Context, tx pgx.Tx, accountID string, resource AgentResource) (Coverage, error) {
-	var coverage Coverage
-	var lag *time.Duration
-	err := tx.QueryRow(ctx, `SELECT initial_load_done, last_sync, lag, sync_failed
- FROM replica.read_coverage($1,$2)`, accountID, string(resource)).
-		Scan(&coverage.InitialLoadDone, &coverage.LastSync, &lag, &coverage.SyncFailed)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return coverage, nil
-	}
-	if err != nil {
-		return coverage, err
-	}
-	age, current := replica.SyncedResource(string(resource)).Freshness(time.Now(), coverage.InitialLoadDone, coverage.LastSync, lag)
-	coverage.Fresh = current
-	if coverage.LastSync != nil {
-		seconds := int64(age.Round(time.Second) / time.Second)
-		coverage.LagSeconds = &seconds
-	}
-	return coverage, nil
-}
-
 func agentQuery(accountID string, request AgentRequest) (string, []any, error) {
-	var projection, source, summary string
+	var source, summary string
 	switch request.Resource {
 	case AgentOrders:
-		projection = `jsonb_build_object('id',p.olist_id,'numeroPedido',p.numero,'situacao',p.situacao,
- 'origemPedido',p.origem,'valor',p.valor,'dataCriacao',p.data_criacao,'customer_id',p.list_item->'cliente'->'id')`
-		if request.ID != 0 {
-			projection = "p.detail"
-		}
 		summary = `jsonb_build_object('count',count(*),'orders_with_value',count(p.valor),'total_value',sum(p.valor))`
 		source = "replica.pedido p"
 	case AgentContacts:
-		projection = `jsonb_build_object('id',p.olist_id,'nome',p.nome,'codigo',p.codigo,'situacao',p.situacao)`
-		if request.ID != 0 {
-			projection += ` || jsonb_build_object('tipoPessoa',p.tipo_pessoa)`
-		}
 		source = "replica.contato p"
 	case AgentProducts:
-		projection = `jsonb_build_object('id',p.olist_id,'nome',p.nome,'sku',p.sku,'situacao',p.situacao)`
-		if request.ID != 0 {
-			projection += ` || jsonb_build_object('tipo',p.tipo,'price',p.preco)`
-		}
 		source = "replica.produto p"
 	default:
 		return "", nil, errors.New("unknown replica resource")
@@ -208,7 +172,7 @@ func agentQuery(accountID string, request AgentRequest) (string, []any, error) {
 		args = append(args, value)
 		fmt.Fprintf(&predicates, predicate, len(args))
 	}
-	if request.Resource == AgentOrders && request.ID == 0 {
+	if request.ID == 0 {
 		predicates.WriteString(" AND p.list_item IS NOT NULL")
 	}
 	if request.ID != 0 {
@@ -252,7 +216,9 @@ func agentQuery(accountID string, request AgentRequest) (string, []any, error) {
 		return boundAgentRows("SELECT 0::bigint AS id,"+summary+" AS data FROM "+source+predicates.String(), agentRowBytes), args, nil
 	}
 	maxBytes := agentDetailBytes
+	projection := "p.detail"
 	if request.ID == 0 {
+		projection = "p.list_item"
 		if request.Limit < 1 || request.Limit > AgentRowLimit {
 			return "", nil, errors.New("invalid replica row limit")
 		}
@@ -261,6 +227,68 @@ func agentQuery(accountID string, request AgentRequest) (string, []any, error) {
 		maxBytes = agentRowBytes
 	}
 	return boundAgentRows("SELECT p.olist_id AS id,"+projection+" AS data FROM "+source+predicates.String(), maxBytes), args, nil
+}
+
+func ProjectAgentRow(request AgentRequest, body json.RawMessage) (json.RawMessage, error) {
+	var raw map[string]json.RawMessage
+	var id int64
+	if json.Unmarshal(body, &raw) != nil || json.Unmarshal(raw["id"], &id) != nil || id <= 0 {
+		return nil, errors.New("invalid ERP record")
+	}
+	result := map[string]json.RawMessage{"id": raw["id"], "situacao": raw["situacao"]}
+	switch request.Resource {
+	case AgentOrders:
+		if request.ID != 0 {
+			return body, nil
+		}
+		for _, field := range []string{"numeroPedido", "origemPedido", "dataCriacao"} {
+			result[field] = raw[field]
+		}
+		value, err := AgentOrderValue(raw["valor"])
+		if err != nil {
+			return nil, err
+		}
+		if value != nil {
+			result["valor"] = json.RawMessage(value.String())
+		} else {
+			result["valor"] = nil
+		}
+		var customer struct{ ID json.RawMessage }
+		_ = json.Unmarshal(raw["cliente"], &customer)
+		result["customer_id"] = customer.ID
+	case AgentContacts:
+		result["nome"], result["codigo"] = raw["nome"], raw["codigo"]
+		if request.ID != 0 {
+			result["tipoPessoa"] = raw["tipoPessoa"]
+		}
+	case AgentProducts:
+		result["nome"], result["sku"] = raw["descricao"], raw["sku"]
+		if len(result["nome"]) == 0 {
+			result["nome"] = raw["nome"]
+		}
+		if request.ID != 0 {
+			var prices struct{ Preco json.RawMessage }
+			_ = json.Unmarshal(raw["precos"], &prices)
+			result["tipo"], result["price"] = raw["tipo"], prices.Preco
+		}
+	}
+	return json.Marshal(result)
+}
+
+func AgentOrderValue(raw json.RawMessage) (*json.Number, error) {
+	if len(raw) == 0 || string(raw) == `""` {
+		return nil, nil
+	}
+	var value *json.Number
+	err := json.Unmarshal(raw, &value)
+	return value, err
+}
+
+func AgentRowFits(request AgentRequest, body []byte) bool {
+	if request.ID != 0 {
+		return len(body) <= agentDetailBytes
+	}
+	return len(body) <= agentRowBytes
 }
 
 func boundAgentRows(statement string, maxBytes int) string {

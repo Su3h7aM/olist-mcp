@@ -13,6 +13,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
+	"github.com/Su3h7aM/olist-mcp/internal/olist"
 	"github.com/Su3h7aM/olist-mcp/internal/policy"
 	"github.com/Su3h7aM/olist-mcp/internal/proxy"
 	"github.com/Su3h7aM/olist-mcp/internal/query"
@@ -28,8 +29,13 @@ type Accounts interface {
 	BySlug(context.Context, string) (accounts.Account, error)
 }
 
+type ERPReader interface {
+	ReadAuthorized(context.Context, *policy.Credential, string, string, int64, url.Values, *proxy.Report) (*olist.Response, *proxy.ReadFailure)
+}
+
 type tools struct {
 	reader   Reader
+	erp      ERPReader
 	accounts Accounts
 	writer   Writer
 	byName   map[string]tool
@@ -42,11 +48,11 @@ type tool struct {
 	write                               bool
 }
 
-func New(reader Reader, accounts Accounts, writer Writer, origin string) (http.Handler, error) {
-	service := sdk.NewServer(&sdk.Implementation{Name: "olist-gateway", Version: "0.1.0"}, &sdk.ServerOptions{
+func New(reader Reader, accounts Accounts, erp ERPReader, writer Writer, origin string) (http.Handler, error) {
+	service := sdk.NewServer(&sdk.Implementation{Name: "olist-erp", Version: "0.1.0"}, &sdk.ServerOptions{
 		GetSessionID: func() string { return "" },
 	})
-	tools := &tools{reader: reader, accounts: accounts, writer: writer, byName: make(map[string]tool)}
+	tools := &tools{reader: reader, erp: erp, accounts: accounts, writer: writer, byName: make(map[string]tool)}
 	registerTools(tools, service)
 	if writer != nil {
 		registerWriteTools(tools, service)
@@ -57,11 +63,11 @@ func New(reader Reader, accounts Accounts, writer Writer, origin string) (http.H
 
 func registerTools(tools *tools, service *sdk.Server) {
 	addTool(tools, service, tool{
-		name: "search_orders", description: "Find orders in the replica by number, status, origin or seller.",
+		name: "search_orders", description: "Find orders by number, status, origin or seller.",
 		operation: replica.ListOrders, resource: query.AgentOrders,
 	}, func(input orderSearch) arguments { return input.orderFilters.arguments(input.pageInput) })
 	addTool(tools, service, tool{
-		name: "summarize_orders", description: "Count orders and sum known order values per account in the replica.",
+		name: "summarize_orders", description: "Count orders and sum known order values per account.",
 		operation: replica.ListOrders, resource: query.AgentOrders, summary: true,
 	}, func(input orderSummary) arguments {
 		return input.orderFilters.arguments(pageInput{accountInput: input.accountInput})
@@ -76,7 +82,7 @@ func registerTools(tools *tools, service *sdk.Server) {
 		return args
 	})
 	addTool(tools, service, tool{
-		name: "orders_for_product", description: "Find orders with a product ID in their replicated items. Requires order list and detail grants.",
+		name: "orders_for_product", description: "Find orders with a product ID in their items. Requires order list and detail grants.",
 		operation: replica.ListOrders, resource: query.AgentOrders, orderDetail: true,
 	}, func(input productOrders) arguments {
 		args := input.orderFilters.arguments(input.pageInput)
@@ -85,7 +91,7 @@ func registerTools(tools *tools, service *sdk.Server) {
 		return args
 	})
 	addTool(tools, service, tool{
-		name: "get_order", description: "Read a replicated order detail by account and ID.",
+		name: "get_order", description: "Read order details by account and ID.",
 		operation: replica.GetOrder, resource: query.AgentOrders, detail: true,
 	}, detailArguments)
 	contactLabel := replica.Contacts.Label
@@ -93,34 +99,34 @@ func registerTools(tools *tools, service *sdk.Server) {
 	const contactTypeHelp = " To identify customers or suppliers, read tipos[].descricao in the HTTP API response from GET /contatos and filter the results by that value."
 	addTool(tools, service, tool{
 		name: "search_contacts", title: "Search " + contactLabel,
-		description: "Find " + contacts + " in the replica by name, code or status." + contactTypeHelp,
+		description: "Find " + contacts + " by name, code or status." + contactTypeHelp,
 		operation:   replica.ListContacts, resource: query.AgentContacts,
 	}, func(input contactSearch) arguments { return input.contactFilters.arguments(input.pageInput) })
 	addTool(tools, service, tool{
 		name: "count_contacts", title: "Count " + contactLabel,
-		description: "Count " + contacts + " in the replica per account." + contactTypeHelp,
+		description: "Count " + contacts + " per account." + contactTypeHelp,
 		operation:   replica.ListContacts, resource: query.AgentContacts, summary: true,
 	}, func(input contactSummary) arguments {
 		return input.contactFilters.arguments(pageInput{accountInput: input.accountInput})
 	})
 	addTool(tools, service, tool{
 		name: "get_contact", title: "Get " + strings.TrimSuffix(contactLabel, "s"),
-		description: "Read a record from the replica of " + contacts + " by account and ID." + contactTypeHelp,
+		description: "Read one of the " + contacts + " by account and ID." + contactTypeHelp,
 		operation:   replica.GetContact, resource: query.AgentContacts, detail: true,
 	}, detailArguments)
 	addTool(tools, service, tool{
-		name: "search_products", description: "Find product records present in the replica by name, SKU or status.",
-		operation: "ListarProdutosAction", resource: query.AgentProducts,
+		name: "search_products", description: "Find products by name, SKU or status.",
+		operation: replica.ListProducts, resource: query.AgentProducts,
 	}, func(input productSearch) arguments { return input.productFilters.arguments(input.pageInput) })
 	addTool(tools, service, tool{
-		name: "count_products", description: "Count product records present in the replica per account.",
-		operation: "ListarProdutosAction", resource: query.AgentProducts, summary: true,
+		name: "count_products", description: "Count products per account.",
+		operation: replica.ListProducts, resource: query.AgentProducts, summary: true,
 	}, func(input productSummary) arguments {
 		return input.productFilters.arguments(pageInput{accountInput: input.accountInput})
 	})
 	addTool(tools, service, tool{
-		name: "get_product", description: "Read a replicated product detail by account and ID.",
-		operation: "ObterProdutoAction", resource: query.AgentProducts, detail: true,
+		name: "get_product", description: "Read product details by account and ID.",
+		operation: replica.GetProduct, resource: query.AgentProducts, detail: true,
 	}, detailArguments)
 }
 
@@ -231,8 +237,8 @@ func (spec tool) available(credential *policy.Credential) bool {
 }
 
 func (spec tool) allowed(credential *policy.Credential, slug string) bool {
-	selection, err := policy.Authorize(credential, policy.Request{OperationID: spec.operation, Accounts: []string{slug}})
-	return err == nil && (spec.write || validFilters(spec.resource, selection[0].Parameters) && spec.allowsOrderDetail(credential, slug))
+	_, err := policy.Authorize(credential, policy.Request{OperationID: spec.operation, Accounts: []string{slug}})
+	return err == nil && (spec.write || spec.allowsOrderDetail(credential, slug))
 }
 
 func (spec tool) allowsOrderDetail(credential *policy.Credential, slug string) bool {
@@ -241,17 +247,6 @@ func (spec tool) allowsOrderDetail(credential *policy.Credential, slug string) b
 	}
 	_, err := policy.Authorize(credential, policy.Request{OperationID: replica.GetOrder, Accounts: []string{slug}})
 	return err == nil
-}
-
-func validFilters(resource query.AgentResource, filters url.Values) bool {
-	for _, values := range filters {
-		for _, value := range values {
-			if len(value) > 256 {
-				return false
-			}
-		}
-	}
-	return query.AgentFiltersSupported(resource, filters)
 }
 
 type accountInput struct {
@@ -320,7 +315,7 @@ type productOrders struct {
 }
 
 type contactFilters struct {
-	Name   string `json:"name_contains,omitempty" jsonschema:"Case-insensitive substring in the replicated contact name."`
+	Name   string `json:"name_contains,omitempty" jsonschema:"Case-insensitive substring in the contact name."`
 	Code   string `json:"code,omitempty" jsonschema:"Exact Olist contact code."`
 	Status string `json:"status_code,omitempty" jsonschema:"Exact Olist contact status code."`
 }
@@ -347,8 +342,8 @@ type contactSummary struct {
 }
 
 type productFilters struct {
-	Name   string `json:"name_contains,omitempty" jsonschema:"Case-insensitive substring in the replicated product name."`
-	SKU    string `json:"sku,omitempty" jsonschema:"Exact SKU in the replicated product."`
+	Name   string `json:"name_contains,omitempty" jsonschema:"Case-insensitive substring in the product name."`
+	SKU    string `json:"sku,omitempty" jsonschema:"Exact product SKU."`
 	Status string `json:"status_code,omitempty" jsonschema:"Exact Olist product status code."`
 }
 

@@ -156,10 +156,15 @@ func (s *cycle) list(ctx context.Context, work *jobs.Work, state Checkpoint, now
 		if err := s.storePage(ctx, tx, work.AccountID, page, revision, state.Sweep, incremental); err != nil {
 			return err
 		}
-		if done && !incremental {
-			return s.resource.CompleteSweep(ctx, tx, work.AccountID, state.Sweep, state.Total, true)
+		if !done {
+			return nil
 		}
-		return nil
+		if !incremental {
+			if err := s.resource.CompleteSweep(ctx, tx, work.AccountID, state.Sweep, state.Total, true); err != nil {
+				return err
+			}
+		}
+		return s.resource.ObserveList(ctx, tx, work.AccountID, state.Started)
 	})
 }
 

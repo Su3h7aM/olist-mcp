@@ -36,15 +36,13 @@ func (r *ReadThrough) Record(ctx context.Context, account, operation string, id,
 				return replica.Products.StoreReferenceDetail(ctx, tx, account, id, revision, body)
 			}
 		case replica.ListContacts, replica.ListProducts:
-			// A filtered response cannot establish the default list representation.
-			if len(params) != pagingParameters(params) {
-				return nil
-			}
-			resource := replica.Contacts
 			if operation == replica.ListProducts {
-				resource = replica.Products
+				if params.Has("idListaPreco") {
+					return recordPage(ctx, tx, account, revision, params, body, replica.Products, replica.DecodeContactProductPage, replica.StorePriceListReferences)
+				}
+				return recordPage(ctx, tx, account, revision, params, body, replica.Products, replica.DecodeContactProductPage, replica.Products.StoreReferencePage)
 			}
-			return recordPage(ctx, tx, account, revision, params, body, resource, replica.DecodeContactProductPage, resource.StoreReferencePage)
+			return recordPage(ctx, tx, account, revision, params, body, replica.Contacts, replica.DecodeContactProductPage, replica.Contacts.StoreReferencePage)
 		case replica.GetOrder:
 			if len(params) == 0 {
 				return replica.StoreOrderDetail(ctx, tx, account, id, revision, body)

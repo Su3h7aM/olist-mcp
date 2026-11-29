@@ -63,8 +63,9 @@ const (
 
 // ResourceSync is the replica of one resource of one account.
 type ResourceSync struct {
-	Resource string
-	State    SyncState
+	Resource                      string
+	State                         SyncState
+	ListComplete, DetailsComplete bool
 	// LastSync is when the last complete sync cycle ended; nil before the
 	// first one.
 	LastSync *time.Time
@@ -217,16 +218,17 @@ func (s *Sync) Status(ctx context.Context, now time.Time) ([]AccountSync, error)
 			at := syncKey{account.ID, resource.Name}
 			row, started := rows[at]
 			status := ResourceSync{Resource: resource.Name, State: SyncNotStarted}
+			count := records[at]
 			if started {
-				status = resourceSync(resource, row, now)
+				status = resourceSync(resource, row, count, now)
 			}
-			status.Records = records[at].Records
+			status.Records = count.Records
 			if checkpoint, ok := checkpoints[at]; ok {
 				if total, known := checkpoint.ReportedTotal(); known {
 					status.OlistTotal = &total
 				}
 				if status.State == SyncIncomplete {
-					status.Load = loadProgress(checkpoint, records[at])
+					status.Load = loadProgress(checkpoint, count)
 				}
 			}
 			if running && status.Load != nil {
@@ -292,12 +294,19 @@ func (s *Sync) estimate(ctx context.Context, load *Load, accountID string, resou
 	return nil
 }
 
-func resourceSync(resource replica.Resource, row storage.Coverage, now time.Time) ResourceSync {
+func resourceSync(resource replica.Resource, row storage.Coverage, count storage.ReplicaCount, now time.Time) ResourceSync {
 	status := ResourceSync{Resource: resource.Name, State: SyncIncomplete, LastSync: row.LastSync, Failure: syncFailure(row.LastError)}
-	age, current := resource.Freshness(now, row.InitialLoadDone, row.LastSync, row.Lag)
+	status.ListComplete = row.ListReady && row.ListObservedAt != nil
+	status.DetailsComplete = status.ListComplete && count.Pending == 0
+	loaded, last, lag := row.InitialLoadDone, row.LastSync, row.Lag
+	if status.ListComplete && (!status.DetailsComplete || last == nil) {
+		loaded, last, lag = true, row.ListObservedAt, nil
+		status.LastSync = last
+	}
+	age, current := resource.Freshness(now, loaded, last, lag)
 	status.Lag = age
 	switch {
-	case !row.InitialLoadDone:
+	case !status.DetailsComplete:
 	case current:
 		status.State = SyncCurrent
 	default:

@@ -72,7 +72,7 @@ func TestSyncStatusStates(t *testing.T) {
 		"at the limit":   {row: &storage.Coverage{InitialLoadDone: true, LastSync: ago(limit - time.Second), Lag: took(time.Second)}, state: SyncCurrent, lag: limit},
 		"old sync":       {row: &storage.Coverage{InitialLoadDone: true, LastSync: ago(limit + time.Second)}, state: SyncBehind, lag: limit + time.Second},
 		"slow cycle":     {row: &storage.Coverage{InitialLoadDone: true, LastSync: ago(time.Minute), Lag: took(limit)}, state: SyncBehind, lag: limit + time.Minute},
-		"no sync time":   {row: &storage.Coverage{InitialLoadDone: true}, state: SyncBehind},
+		"no sync time":   {row: &storage.Coverage{InitialLoadDone: true}, state: SyncIncomplete},
 		"clock skew":     {row: &storage.Coverage{InitialLoadDone: true, LastSync: ago(-time.Minute)}, state: SyncCurrent},
 		"authorization":  {row: &storage.Coverage{InitialLoadDone: true, LastSync: ago(0), LastError: replica.CoverageAuthorizationRequired}, state: SyncCurrent, failure: SyncAuthorizationRequired},
 		"unknown stored": {row: &storage.Coverage{LastError: `{"access_token":"fake"}`}, state: SyncIncomplete, failure: SyncFailed},
@@ -81,6 +81,7 @@ func TestSyncStatusStates(t *testing.T) {
 		if test.row != nil {
 			row := *test.row
 			row.AccountID, row.Resource = "one", replica.Orders.Name
+			row.ListReady, row.ListObservedAt = row.InitialLoadDone, row.LastSync
 			store.coverage = []storage.Coverage{row}
 		}
 		list, err := NewSync(store).Status(t.Context(), now)
@@ -98,7 +99,7 @@ func TestSyncStatusKeepsAccountsApart(t *testing.T) {
 	now := time.Now()
 	store := syncStore{
 		accounts: []storage.AccountSummary{{Account: accounts.Account{ID: "one"}}, {Account: accounts.Account{ID: "two"}}},
-		coverage: []storage.Coverage{{AccountID: "two", Resource: replica.Orders.Name, InitialLoadDone: true, LastSync: &now}},
+		coverage: []storage.Coverage{{AccountID: "two", Resource: replica.Orders.Name, InitialLoadDone: true, LastSync: &now, ListReady: true, ListObservedAt: &now}},
 		paused:   []string{"one"},
 	}
 	list, err := NewSync(store).Status(t.Context(), now)
@@ -183,6 +184,10 @@ func TestSyncStatusLoadProgress(t *testing.T) {
 		row := storage.Coverage{AccountID: "one", Resource: replica.Orders.Name, InitialLoadDone: test.done}
 		count := counted
 		count.AccountID, count.Resource = "one", replica.Orders.Name
+		if test.done {
+			row.ListReady, row.ListObservedAt = true, &now
+			count.Pending = 0
+		}
 		store := syncStore{
 			accounts:    []storage.AccountSummary{{ID: "one", Status: status}},
 			coverage:    []storage.Coverage{row},

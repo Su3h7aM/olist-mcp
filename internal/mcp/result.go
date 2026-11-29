@@ -15,37 +15,55 @@ const maxResultBytes = 128 << 10
 
 type toolResult struct {
 	Accounts []accountResult `json:"accounts"`
-	Complete bool            `json:"complete"`
+	Complete *bool           `json:"complete,omitempty"`
 	Message  string          `json:"message,omitempty"`
 }
 
 type accountResult struct {
 	Account   string              `json:"account"`
 	Filters   map[string][]string `json:"filters"`
-	Coverage  query.Coverage      `json:"coverage"`
+	Error     *readError          `json:"error,omitempty"`
 	Rows      []json.RawMessage   `json:"rows"`
-	Complete  bool                `json:"complete"`
+	Complete  *bool               `json:"complete,omitempty"`
 	PageSize  int                 `json:"page_size,omitempty"`
 	AfterID   int64               `json:"after_id,omitempty"`
 	NextID    int64               `json:"next_after_id,omitempty"`
 	Truncated bool                `json:"truncated,omitempty"`
 }
 
+type readError struct {
+	Code       string `json:"code"`
+	Message    string `json:"message"`
+	RetryAfter int64  `json:"retry_after_seconds,omitempty"`
+}
+
 func toolError(message string) *sdk.CallToolResult {
 	return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: message}}}
 }
 
+func invalidRead(code, message string) *sdk.CallToolResult {
+	response, _, _ := encodeResult(map[string]readError{"error": {Code: code, Message: message}}, true)
+	return response
+}
+
 func boundedResult(result toolResult) *sdk.CallToolResult {
-	response, size, err := encodeResult(result, false)
+	failed := false
+	for _, account := range result.Accounts {
+		failed = failed || account.Error != nil
+	}
+	response, size, err := encodeResult(result, failed)
 	if err == nil && size <= maxResultBytes {
 		return response
 	}
-	result.Complete = false
+	result.Complete = nil
 	result.Message = "response too large. Select fewer accounts or use a smaller page size."
 	for index := range result.Accounts {
 		account := &result.Accounts[index]
 		account.Rows = []json.RawMessage{}
-		account.Complete, account.NextID, account.Truncated = false, 0, true
+		account.Complete, account.NextID, account.Truncated = nil, 0, true
+		if account.Error == nil {
+			account.Error = readFailure("response_too_large", 0)
+		}
 	}
 	response, size, err = encodeResult(result, true)
 	if err != nil || size > maxResultBytes {

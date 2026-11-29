@@ -85,6 +85,26 @@ func (r Resource) StoreReferenceDetail(ctx context.Context, tx Tx, account strin
 	return err
 }
 
+func StorePriceListReferences(ctx context.Context, tx Tx, account string, page ListPage, revision, _ int64, _ bool) error {
+	if err := lockResource(ctx, tx, account); err != nil {
+		return err
+	}
+	for _, item := range page.Items {
+		var raw fields
+		if err := json.Unmarshal(item, &raw); err != nil {
+			return err
+		}
+		body, err := json.Marshal(fields{"id": raw["id"], "sku": raw["sku"], "descricao": raw["descricao"]})
+		if err != nil {
+			return err
+		}
+		if _, err := StoreReference(ctx, tx, account, Products.Name, revision, body, false); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func referenceUpdatedAt(f fields, key string) *time.Time {
 	var stamp string
 	if json.Unmarshal(f[key], &stamp) == nil {

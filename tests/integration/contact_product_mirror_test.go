@@ -113,7 +113,7 @@ func TestContactProductMCPCoverage(t *testing.T) {
 			return parseMCP(t, sendMCP(t, g, e.serviceToken, "tools/call", tool, args))
 		}
 		before := query("search_"+test.tool, args)
-		if before.IsError || before.Data.Complete {
+		if before.IsError || !before.Data.Complete || len(before.Data.Accounts) != 2 || len(before.Data.Accounts[0].Rows) != 2 {
 			t.Fatalf("%s before sync = %+v", test.tool, before)
 		}
 		queue := jobs.NewQueue(e.pool)
@@ -142,7 +142,7 @@ func TestContactProductMCPCoverage(t *testing.T) {
 				t.Fatalf("%s after sync = %+v", tool, got)
 			}
 			for i, account := range got.Data.Accounts {
-				if account.Account != companies[i] || !account.Complete || !account.Coverage.Fresh {
+				if account.Account != companies[i] || !account.Complete {
 					t.Fatalf("%s account %d = %+v", tool, i, account)
 				}
 				if strings.HasPrefix(tool, "count_") {

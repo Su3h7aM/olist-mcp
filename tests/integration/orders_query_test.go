@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -33,7 +34,10 @@ func TestOrderReplicaQueries(t *testing.T) {
 		if err := replica.StoreOrderPage(ctx, tx, firstReplicaAccount, page, revision, revision, false); err != nil {
 			return err
 		}
-		return replica.CompleteOrderSweep(ctx, tx, firstReplicaAccount, revision, 2, false)
+		if err := replica.CompleteOrderSweep(ctx, tx, firstReplicaAccount, revision, 2, false); err != nil {
+			return err
+		}
+		return replica.Orders.ObserveList(ctx, tx, firstReplicaAccount, time.Now().UTC())
 	}); err != nil {
 		t.Fatal(err)
 	}

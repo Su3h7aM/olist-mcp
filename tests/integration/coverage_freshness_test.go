@@ -11,8 +11,9 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
 )
 
-func TestDashboardAndMCPCoverageFreshness(t *testing.T) {
+func TestDashboardAndMCPUseInternalCoverage(t *testing.T) {
 	e := newEnv(t, map[string]string{"GATEWAY_MCP_ORIGIN": mcpTestOrigin})
+	e.olist.contractOrders = true
 	company := companies[0]
 	seedMCP(t, e, company, 100, "North")
 	g := e.start()
@@ -25,8 +26,8 @@ func TestDashboardAndMCPCoverageFreshness(t *testing.T) {
 		fresh, failed  bool
 	}{
 		{state: "Current", lag: limit, fresh: true},
-		{state: "Behind", lag: limit + time.Microsecond},
 		{state: "Current", lag: time.Minute, failure: replica.CoverageSyncFailed, fresh: true, failed: true},
+		{state: "Behind", lag: limit + time.Microsecond},
 		{state: "Not started"},
 	} {
 		ctx := t.Context()
@@ -35,8 +36,12 @@ func TestDashboardAndMCPCoverageFreshness(t *testing.T) {
 				t.Fatal(err)
 			}
 		} else {
-			_, err := e.pool.Exec(ctx, `UPDATE replica_coverage SET last_sync=$3, lag=$4, last_error=NULLIF($5,'')
- WHERE account_id=$1 AND resource=$2`, e.ids[company], replica.Orders.Name, time.Now().Add(time.Hour), test.lag, test.failure)
+			observed := time.Now().Add(time.Minute - test.lag)
+			if !test.fresh {
+				observed = time.Now().Add(-test.lag)
+			}
+			_, err := e.pool.Exec(ctx, `UPDATE replica_coverage SET last_sync=$3, lag=$4, last_error=NULLIF($5,''), list_observed_at=$6
+ WHERE account_id=$1 AND resource=$2`, e.ids[company], replica.Orders.Name, time.Now().Add(time.Hour), test.lag, test.failure, observed)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -45,16 +50,15 @@ func TestDashboardAndMCPCoverageFreshness(t *testing.T) {
 		if !strings.Contains(row, ">"+test.state+"<") || strings.Contains(page, "A sync attempt failed: "+replica.Orders.Label) != test.failed {
 			t.Fatalf("dashboard: expected %s, failed=%v, got %s", test.state, test.failed, row)
 		}
+		before := e.olist.callCount()
 		res := sendMCP(t, g, e.serviceToken, "tools/call", "search_orders", `{"accounts":["`+company+`"]}`)
 		result := parseMCP(t, res)
-		complete := test.fresh && !test.failed
 		if result.IsError || len(result.Data.Accounts) != 1 ||
-			result.Data.Complete != complete || result.Data.Accounts[0].Complete != complete {
-			t.Fatalf("MCP: expected complete=%v, got %+v", complete, result)
+			!result.Data.Complete || !result.Data.Accounts[0].Complete || strings.Contains(res.body, `"coverage"`) {
+			t.Fatalf("MCP: expected a complete page, got %s", res.body)
 		}
-		coverage := result.Data.Accounts[0].Coverage
-		if coverage.Fresh != test.fresh || coverage.SyncFailed != test.failed {
-			t.Fatalf("MCP: expected fresh=%v, failed=%v, got %+v", test.fresh, test.failed, coverage)
+		if readThrough := e.olist.callCount() > before; readThrough == test.fresh {
+			t.Fatalf("MCP: upstream called=%v, fresh=%v", readThrough, test.fresh)
 		}
 	}
 }

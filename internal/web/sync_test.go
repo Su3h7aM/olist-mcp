@@ -101,7 +101,7 @@ func (f credentialsFixture) detail(slug string) string {
 
 func synced(ago time.Duration, lastError string) *storage.Coverage {
 	last, lag := time.Now().Add(-ago), 5*time.Second
-	return &storage.Coverage{InitialLoadDone: true, LastSync: &last, Lag: &lag, LastError: lastError}
+	return &storage.Coverage{InitialLoadDone: true, LastSync: &last, Lag: &lag, LastError: lastError, ListReady: true, ListObservedAt: &last}
 }
 
 func TestSyncPageStates(t *testing.T) {
@@ -123,7 +123,7 @@ func TestSyncPageStates(t *testing.T) {
 	body := f.get("/sync", http.StatusOK)
 	mustContain(t, "page", body, `href="/operator/sync" aria-current="page"`, "5 accounts need attention. 1 account is loading.", "Filter accounts")
 	// The list holds one status and one fact; the rest is in the dialog.
-	mustNotContain(t, "page", body, "<form method=\"post\" action=\"/operator/accounts", "Initial load not done", "A sync attempt failed")
+	mustNotContain(t, "page", body, "<form method=\"post\" action=\"/operator/accounts", "List incomplete", "A sync attempt failed")
 
 	actions := []string{"Authorize in Olist", "Reauthorize in Olist", "Enable account"}
 	for slug, want := range map[string]struct {
@@ -133,7 +133,7 @@ func TestSyncPageStates(t *testing.T) {
 		"current":  {row: []string{">Current<", "4 min old"}, detail: []string{">4 min ago<", "Data age 4 min"}},
 		"behind":   {row: []string{"Needs attention", "Behind: all resources", "3 h old"}, detail: []string{">Behind<", ">3 h ago<"}},
 		"failed":   {row: []string{"Needs attention", "Last attempt failed: all resources"}, detail: []string{">Current<", "A sync attempt failed: Orders, Receivables", "The sync retries by itself."}},
-		"loading":  {row: []string{">Loading<", "0 of 5 resources loaded"}, detail: []string{">Incomplete<", "Initial load not done"}},
+		"loading":  {row: []string{">Loading<", "0 of 5 resources loaded"}, detail: []string{">Incomplete<", "List incomplete"}},
 		"fresh":    {row: []string{">Not started<"}, detail: []string{">Not started<"}},
 		"pending":  {row: []string{"Pending authorization", "Sync waits for authorization"}, detail: []string{">Not started<"}, action: "Authorize in Olist"},
 		"reauth":   {row: []string{"Reauthorization required", "Sync jobs paused"}, detail: []string{">Behind<", "Olist no longer accepts the tokens."}, action: "Reauthorize in Olist"},

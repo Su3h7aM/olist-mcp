@@ -107,17 +107,28 @@ func seedResource(ctx context.Context, pool *pgxpool.Pool, account string, resou
 	case state.failed:
 		lastError = resource.SyncFailure()
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO replica_coverage (account_id,resource,initial_load_done,last_sync,lag,last_error)
- VALUES ($1,$2,$3,$4,$5,NULLIF($6,''))`, account, resource.Name, lastSync != nil, lastSync, lag, lastError); err != nil {
+	listObserved := lastSync
+	if state.stage == ordersync.StageDetail && listObserved == nil {
+		at := time.Now().Add(-time.Hour)
+		listObserved = &at
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO replica_coverage (account_id,resource,initial_load_done,last_sync,lag,last_error,list_observed_at)
+ VALUES ($1,$2,$3,$4,$5,NULLIF($6,''),$7)`, account, resource.Name, lastSync != nil, lastSync, lag, lastError, listObserved); err != nil {
 		return err
+	}
+	if listObserved != nil {
+		if _, err := pool.Exec(ctx, `INSERT INTO `+resource.ScanTable()+` (account_id,revision,ready) VALUES ($1,1,true)`, account); err != nil {
+			return err
+		}
 	}
 	// A list leaves every detail pending; the detail stage loads them.
 	loaded := state.records
 	if state.stage != "" {
 		loaded = state.loaded
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO `+resource.Table()+` (account_id,olist_id,raw,revision,list_item,detail_pending,synced_at)
- SELECT $1,n,'{}',1,'{}',n>$2,statement_timestamp()-CASE WHEN n<=$3 THEN (n%9)*interval '1 minute' ELSE interval '1 day' END
+	if _, err := pool.Exec(ctx, `INSERT INTO `+resource.Table()+` (account_id,olist_id,raw,revision,list_item,detail,detail_pending,synced_at)
+ SELECT $1,n,'{}',1,'{}',CASE WHEN n<=$2 THEN '{}'::jsonb END,n>$2,
+ statement_timestamp()-CASE WHEN n<=$3 THEN (n%9)*interval '1 minute' ELSE interval '1 day' END
  FROM generate_series(1,$4::int) n`, account, loaded, state.recent, state.records); err != nil {
 		return err
 	}

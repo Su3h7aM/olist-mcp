@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/url"
 	"strconv"
+	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
 	"github.com/jackc/pgx/v5"
@@ -43,7 +44,10 @@ func recordPage(ctx context.Context, tx pgx.Tx, account string, revision int64, 
 		return err
 	}
 	if scan != 0 {
-		return resource.CompleteSweep(ctx, tx, account, scan, page.Page.Total, false)
+		if err := resource.CompleteSweep(ctx, tx, account, scan, page.Page.Total, false); err != nil {
+			return err
+		}
+		return resource.ObserveList(ctx, tx, account, time.Now().UTC())
 	}
 	return nil
 }

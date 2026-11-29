@@ -148,7 +148,11 @@ templ syncResource(resource admin.ResourceSync, now time.Time) {
 					@components.Progress(load.Done, load.Of, resourceLabel(resource.Resource)+" initial load")
 				}
 			} else if resource.State == admin.SyncIncomplete {
-				<span>Initial load not done</span>
+				if resource.ListComplete {
+					<span>Details incomplete</span>
+				} else {
+					<span>List incomplete</span>
+				}
 			}
 			if records := recordsText(resource); records != "" || resource.LastSync != nil {
 				<span class="flex flex-wrap gap-x-3">

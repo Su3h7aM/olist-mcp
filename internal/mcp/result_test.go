@@ -15,8 +15,8 @@ func TestBoundedResultPreservesScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	filters := map[string][]string{"situacao": {"Aprovada"}}
-	response := boundedResult(toolResult{Complete: true, Accounts: []accountResult{{
-		Account: "test-account", Filters: filters, Rows: []json.RawMessage{data}, Complete: true,
+	response := boundedResult(toolResult{Complete: new(true), Accounts: []accountResult{{
+		Account: "test-account", Filters: filters, Rows: []json.RawMessage{data}, Complete: new(true),
 	}}})
 	if !response.IsError {
 		t.Fatal("oversized structured and text result was accepted")
@@ -25,8 +25,8 @@ func TestBoundedResultPreservesScope(t *testing.T) {
 	if err := json.Unmarshal(response.StructuredContent.(json.RawMessage), &result); err != nil {
 		t.Fatal(err)
 	}
-	if result.Complete || len(result.Accounts) != 1 || result.Accounts[0].Account != "test-account" ||
-		result.Accounts[0].Complete || !result.Accounts[0].Truncated || len(result.Accounts[0].Rows) != 0 ||
+	if result.Complete != nil || len(result.Accounts) != 1 || result.Accounts[0].Account != "test-account" ||
+		result.Accounts[0].Complete != nil || !result.Accounts[0].Truncated || len(result.Accounts[0].Rows) != 0 ||
 		!reflect.DeepEqual(result.Accounts[0].Filters, filters) {
 		t.Fatalf("bounded response lost scope or contains rows: %+v", result)
 	}
