@@ -134,7 +134,7 @@ Source column: file under `olist-api-v3/operations/` in the `olist-api` corpus. 
 
 The sync keeps five resources. The coverage key of each is the upstream entity name (`pedido`, `conta_receber`, `conta_pagar`, `contato`, `produto`), which is a stored value and not an identifier; the table of each is English (`internal/replica/coverage.go:23`, `internal/replica/coverage.go:26`, `internal/replica/coverage.go:29`, `internal/replica/coverage.go:33`, `internal/replica/coverage.go:34`, listed by `internal/replica/coverage.go:38`). Each has a list sweep, a detail phase and a `*_scan` table for the two-scan deletion rule (`internal/storage/migrations/008_orders.sql:109`, `internal/storage/migrations/012_receivables.sql:40`, `internal/storage/migrations/016_payables.sql:55`, `internal/storage/migrations/015_contact_product_slices.sql:17`, renamed at `internal/storage/migrations/023_english_replica_identifiers.sql:21`).
 
-Next to those, fourteen tables hold reference rows and nothing else: an Olist ID, a name, the full response in `raw` and a `detail_loaded` flag. They come from one array of upstream names in `internal/storage/migrations/008_orders.sql:5`, one table per name (`internal/storage/migrations/008_orders.sql:10`), plus `forma_pagamento` (`internal/storage/migrations/016_payables.sql:1`). D0063 renamed them: `carriers`, `sellers`, `deposits`, `shipping_methods`, `freight_methods`, `price_lists`, `transaction_types`, `intermediaries`, `receiving_methods`, `payment_methods`, `revenue_expense_categories`, `invoices`, `payment_types` (`internal/storage/migrations/023_english_replica_identifiers.sql:2` to `:20`), with `ecommerce` left as it is. The same array also gave `contato` and `produto` that shape; both became full resources with a typed list and detail later (`contacts`, `products`). A reference row is filled on demand from the parent detail through nine detail operations (`internal/sync/order_dependencies.go:11`), and the sync skips it when the row already has `detail_loaded` (`internal/replica/order_references.go:112`).
+Next to those, fourteen tables hold reference rows and nothing else: an Olist ID, a name, the full response in `raw` and a `detail_loaded` flag. They come from one array of upstream names in `internal/storage/migrations/008_orders.sql:5`, one table per name (`internal/storage/migrations/008_orders.sql:10`), plus `forma_pagamento` (`internal/storage/migrations/016_payables.sql:1`). D0063 renamed them: `carriers`, `sellers`, `deposits`, `shipping_methods`, `freight_methods`, `price_lists`, `transaction_types`, `intermediaries`, `receiving_methods`, `payment_methods`, `revenue_expense_categories`, `invoices`, `payment_types` (`internal/storage/migrations/023_english_replica_identifiers.sql:2` to `:20`), with `ecommerce` left as it is (the naming pass of section 2.5 renames it `ecommerce_channels`). The same array also gave `contato` and `produto` that shape; both became full resources with a typed list and detail later (`contacts`, `products`). A reference row is filled on demand from the parent detail through nine detail operations (`internal/sync/order_dependencies.go:11`), and the sync skips it when the row already has `detail_loaded` (`internal/replica/order_references.go:112`).
 
 The order detail writes those references in one pass (`internal/replica/order_references.go:18`). The order items have their own table with a typed product key (`internal/storage/migrations/008_orders.sql:90`).
 
@@ -142,7 +142,7 @@ Everything else in section 1 has no replica row. The mirror still answers those 
 
 ### 2.1 Resource registry
 
-A proposed table name is the vocabulary resource name for the upstream path (`internal/vocabulary/overrides.tsv:858` onwards, one row per resource). `—` means the contract has no such operation. Where the vocabulary has no resource row, the name has no review yet and this file marks it.
+A proposed table name is the reviewed table name in `internal/vocabulary/overrides.tsv` (the `table` rows, from line 1071). `—` means the contract has no such operation. A name in this file that the vocabulary does not review fails `TestParityNames`.
 
 Migration 023 landed before this file (`internal/storage/migrations/023_english_replica_identifiers.sql:2`), so today's table already carries the proposed name for the five synced resources and the fourteen reference tables. Where the two columns are equal, the work is to give that table typed columns and a sync, not to rename it. The proposed column adds only the child tables that do not exist yet.
 
@@ -152,7 +152,7 @@ Migration 023 landed before this file (`internal/storage/migrations/023_english_
 | receivables | `receivables`, `receivables_scan` | `receivables`, `receivable_receipts`, `receivables_scan` | `ListarContasReceberAction` | `ObterContaReceberAction` | partial |
 | payables | `payables`, `payables_scan` | `payables`, `payable_receipts`, `payables_scan` | `ListarContasPagarAction` | `ObterContaPagarAction` | partial |
 | contacts | `contacts`, `contacts_scan` | `contacts`, `contact_people`, `contacts_scan` | `ListarContatosAction` | `ObterContatoAction` | partial |
-| products | `products`, `products_scan` | `products`, `product_variants`, `product_variant_costs`, `product_costs`, `product_tags`, `product_kit_items`, `product_attachments`, `product_change_logs`, `products_scan` | `ListarProdutosAction` | `ObterProdutoAction` | partial |
+| products | `products`, `products_scan` | `products`, `product_variants`, `product_variant_costs`, `product_costs`, `product_tags`, `product_kit_items`, `product_attachments`, `product_change_logs`, `product_manufacturing`, `products_scan` | `ListarProdutosAction` | `ObterProdutoAction` | partial |
 | invoices | `invoices` | `invoices`, `invoice_items` | `ListarNotasFiscaisAction` | `ObterNotaFiscalAction` | partial |
 | product_categories | none | `product_categories` | `ListarArvoreCategoriasAction` (tree, no page) | `ObterCategoriaAction` | missing |
 | brands | none | `brands` | `ListarMarcasAction` | — (the only other route is `PUT`) | missing |
@@ -165,7 +165,7 @@ Migration 023 landed before this file (`internal/storage/migrations/023_english_
 | shipping_methods | `shipping_methods` | `shipping_methods` | `ListarFormasEnvioAction` | `ObterFormaEnvioAction` | partial |
 | freight_methods | `freight_methods` | `freight_methods` | — | — | partial |
 | transaction_types | `transaction_types` | `transaction_types` | — | — | partial |
-| ecommerce | `ecommerce` | `ecommerce` (no vocabulary resource row) | — | — | partial |
+| ecommerce | `ecommerce` | `ecommerce_channels` | — | — | partial |
 | payment_types | `payment_types` | `payment_types` | `ListarFormasPagamentoAction` | `ObterFormaPagamentoAction` | partial |
 | receiving_methods | `receiving_methods` | `receiving_methods` | `ListarFormasRecebimentoAction` | `ObterFormaRecebimentoAction` | partial |
 | payment_methods | `payment_methods` | `payment_methods` | `ListarMeiosRecebimentoAction` (no page) | — | partial |
@@ -192,10 +192,10 @@ Migration 023 landed before this file (`internal/storage/migrations/023_english_
 
 Remarks on the registry:
 
-- A child table name is a proposal, not a vocabulary row. The vocabulary names upstream paths (`orders/items`, `products/variants`); it does not name tables. The only precedent in the schema is `order_items` (`internal/storage/migrations/023_english_replica_identifiers.sql:17`), and the naming test of 0063 enforces English `snake_case` but not a shape. P0070-1 asks for one pass that fixes every name before the data issues start.
-- `crm_subjects`, `crm_stages`, `crm_actions` and `crm_annotations` come from the vocabulary route names `crm_records/subjects`, `crm_records/stages`, `crm_records/subjects/actions` and `crm_records/subjects/annotations` (`internal/vocabulary/overrides.tsv:878`, `internal/vocabulary/overrides.tsv:879`, `internal/vocabulary/overrides.tsv:880`, `internal/vocabulary/overrides.tsv:884`). A route name is not a table name; the four table names above need one vocabulary decision.
+- A child table name is a reviewed table name (section 2.5). The vocabulary names upstream paths (`orders/items`, `products/variants`) for routes and holds the table names in their own `table` rows, because a route name is not a table name (`orders/items` is the route, `order_items` the table). The only precedent in the schema was `order_items` (`internal/storage/migrations/023_english_replica_identifiers.sql:17`); the naming pass of 0075 fixed every other name before the data issues start.
+- `crm_subjects`, `crm_stages`, `crm_actions` and `crm_annotations` are the reviewed table names for the routes `crm/assuntos`, `crm/estagios`, `crm/assuntos/acoes` and `crm/assuntos/anotacoes`. The route names are `crm_records/subjects`, `crm_records/stages`, `crm_records/subjects/actions` and `crm_records/subjects/annotations` (`internal/vocabulary/overrides.tsv:977`, `internal/vocabulary/overrides.tsv:983`, `internal/vocabulary/overrides.tsv:978`, `internal/vocabulary/overrides.tsv:979`). A route name is not a table name, so the four tables have their own rows (section 2.5).
 - Product variants have no `GET` route of their own: the only routes are `POST`, `PUT` and `DELETE` (`olist-api-v3/swagger.json`, paths `/produtos/{idProduto}/variacoes` and `/produtos/{idProduto}/variacoes/{idVariacao}`). Variants exist only inside the product detail, so `product_variants` fills from `ObterProdutoAction` and never from a list of its own.
-- The same holds for `carriers`, `freight_methods`, `transaction_types` and `ecommerce`: no route returns them, and only a parent response carries them.
+- The same holds for `carriers`, `freight_methods`, `transaction_types` and `ecommerce_channels`: no route returns them, and only a parent response carries them.
 - `brands` has no detail route: `/marcas/{idMarca}` documents `PUT` only (`olist-api-v3/swagger.json`).
 - `product_categories` has no paged list: `/categorias/todas` returns the whole tree and `/categorias/{idCategoria}` one node; `/categorias` documents `POST` only.
 - `payment_methods` returns `itens` with no pagination object (`ListagemMeioRecebimento` has no `paginacao`; the 200 schema of `get_meios-recebimento.md` has a single property `itens`).
@@ -219,7 +219,7 @@ A reference is a field in a response that names another resource. Two facts hold
 | orders | `listaPreco` | price_lists | no | yes | `ObterPedidoModelResponse.md:38` |
 | orders | `naturezaOperacao` | transaction_types | no | no | `ObterPedidoModelResponse.md:59` |
 | orders | `intermediador` | intermediaries | no | yes | `ObterPedidoModelResponse.md:62` |
-| orders | `ecommerce` | ecommerce | no | no | `ObterPedidoModelResponse.md:47` |
+| orders | `ecommerce` | ecommerce_channels | no | no | `ObterPedidoModelResponse.md:47` |
 | orders | `pagamento.formaRecebimento` | receiving_methods | no | yes | `ObterPedidoModelResponse.md:65` |
 | orders | `pagamento.meioPagamento` | payment_methods | no | yes (no page) | `ObterPedidoModelResponse.md:65` |
 | orders | `pagamento.categoria` | revenue_expense_categories | no | yes | `ObterPedidoModelResponse.md:65` |
@@ -253,7 +253,7 @@ A reference is a field in a response that names another resource. Two facts hold
 | invoices | `idFormaPagamento` | payment_types | no, null | yes | `ObterNotaFiscalModelResponse.md:139` |
 | invoices | `idMeioPagamento` | payment_methods | no, null | yes (no page) | `ObterNotaFiscalModelResponse.md:143` |
 | invoices | `itens[].idProduto` | products | no, null | yes | `ObterNotaFiscalModelResponse.md:202` |
-| invoices | `ecommerce` | ecommerce | no | no | `ObterNotaFiscalModelResponse.md:202` |
+| invoices | `ecommerce` | ecommerce_channels | no | no | `ObterNotaFiscalModelResponse.md:202` |
 | invoices | `origem` (`tipo` + `id`) | orders, purchase_orders, invoices, service_orders, receivables, invoices again (polymorphic) | no, null | see target | `ObterNotaFiscalModelResponse.md:233`, `NotaFiscalOrigemModelResponse.md:19` |
 | price_lists | `excecoes[].idProduto` | products | no, null | yes | `ObterListaDePrecosModelResponse.md:18` |
 | sellers | `contato` | contacts | no | yes | `ListagemVendedoresModelResponse.md:18` |
@@ -282,7 +282,7 @@ A reference is a field in a response that names another resource. Two facts hold
 | picking_orders | `venda` | orders | no | yes | `ObterSeparacaoResponseModel.md:80` |
 | picking_orders | `notaFiscal` | invoices | no | yes | `ObterSeparacaoResponseModel.md:83` |
 | picking_orders | `formaEnvio` | shipping_methods | no | yes | `ObterSeparacaoResponseModel.md:96` |
-| picking_orders | `ecommerce` | ecommerce | no | no | `ObterSeparacaoResponseModel.md` |
+| picking_orders | `ecommerce` | ecommerce_channels | no | no | `ObterSeparacaoResponseModel.md` |
 | picking_orders | `itens[].produto` | products | no | yes | `ObterSeparacaoResponseModel.md` |
 | picking_orders | `idUsuarioEmbalador` | users | no, null | yes | `ObterSeparacaoResponseModel.md:49` |
 | picking_orders | `idOrigemVinc` | unclear: no type or name in the model | no, null | unclear | `ListagemSeparacaoResponseModel.md:38` |
@@ -341,7 +341,31 @@ List operations with a creation-date filter only, therefore full scan for parity
 | receivables | receipts (`recebimentos`) have no table; the marker list is a `markers` column, not rows | `internal/storage/migrations/012_receivables.sql:1` |
 | payables | receipts have no table; the marker list is a `markers` column; the resource has no update filter, so it relies on full scans and a detail-check sweep | `internal/storage/migrations/016_payables.sql:16`, `.agents/PROPOSALS-INDEX.md:23` |
 | the fourteen reference-only resources | id, name, `raw`, `detail_loaded`; no typed columns, no own list sync; a row appears only when a parent detail names it, and the sync does not refresh it after the first load | `internal/storage/migrations/008_orders.sql:10`, `internal/sync/order_dependencies.go:11`, `internal/replica/order_references.go:112` |
-| price_lists, deposits, shipping_methods, payment_types, receiving_methods, payment_methods, intermediaries, revenue_expense_categories, sellers, carriers, freight_methods, transaction_types, ecommerce | as the previous row, and no `dataAtualizacao` or `dataAlteracao` filter exists for them, so a change to a name or a status is found only by a full scan | section 2.3 |
+| price_lists, deposits, shipping_methods, payment_types, receiving_methods, payment_methods, intermediaries, revenue_expense_categories, sellers, carriers, freight_methods, transaction_types, ecommerce_channels | as the previous row, and no `dataAtualizacao` or `dataAlteracao` filter exists for them, so a change to a name or a status is found only by a full scan | section 2.3 |
+
+### 2.5 Names
+
+P0070-1 and D0069: the names of the parity work are decided once, before the groups of section 4 start, so ten issues do not edit one review file at the same time. The reviewed data is in `internal/vocabulary/overrides.tsv`:
+
+- a `table` row names one table: kind, the parent table or `-` for a top-level table, the upstream source in quotes, and the reviewed name;
+- a `relation` row names one relation: kind, the upstream resource, the reference field in quotes, the reviewed name, and the target table;
+- a `field` row names one field by its upstream name, for every field the contract documents, plus `origin_type` and `origin_id` for the polymorphic invoice origin.
+
+Convention (D0069). `TestParityNames` fails on a break and on a table, relation or field of this file that has no row:
+
+- plural English `snake_case` for a table, a child table, a scan table and a relation;
+- a child table is `<parent singular>_<child>` and has exactly one relation from its parent (`order_items`, `product_variants`, `invoice_items`, `product_manufacturing`);
+- a scan table is `<table>_scan`; it is derived and has no row of its own;
+- the foreign-key column of a relation is `<relation>_id` (`customer_id`, `revenue_expense_category_id`, `payment_type_id`);
+- a relation name is the singular of its target table (`contact`, `invoice`, `product_category`) or the child table's own name (`items`, `costs`, `receipts`);
+- one name for one concept across tables: `contact` everywhere except the order's `customer`, `revenue_expense_category` everywhere, `product` everywhere.
+
+Three names sit outside a rule, each for a stated reason:
+
+- `stock_movement_logs` belongs to the product's stock position, not to one `stock_item` row, so it does not start with `stock_item_`.
+- `customer` is the order's contact (`orders.customer_id`), `parent_product` is the parent of a product (`products.parent_product_id`), and `responsible_user` is the second user of a CRM action (`crm_actions.responsible_user_id`). A role name is the existing column, and the concept keeps one name elsewhere.
+
+Fifteen operations document no response schema (`†` in section 1): the eight marker routes, both receipt routes, `/depositos`, `/crm/estagios`, `/orcamentos/modelos`, `/produtos/{idProduto}/anexos` and `/produtos/{idProduto}/kit`. D0069 captures the key structure of such a response through the pilot Gateway before a table is designed, so this pass names the table and its relations of each and no field of them. The list is `undocumentedShapes` in `internal/vocabulary/parity_test.go`, which fails when a route gains or loses a schema without an edit there.
 
 ## 3. Dependency graph and tiers
 
@@ -362,14 +386,14 @@ An edge goes from the resource that carries the reference to the resource it nam
 | crm_actions | users, contacts, crm_subjects | 3 |
 | crm_annotations | crm_subjects | 1 |
 | price_lists | products | 1 |
-| invoices | contacts, sellers, products, shipping_methods, freight_methods, intermediaries, transaction_types, payment_types, payment_methods, ecommerce, and six targets through `origem` | 10 + 1 polymorphic |
+| invoices | contacts, sellers, products, shipping_methods, freight_methods, intermediaries, transaction_types, payment_types, payment_methods, ecommerce_channels, and six targets through `origem` | 10 + 1 polymorphic |
 | stock_items | products, deposits | 2 |
 | bank_statements | financial_accounts, contacts, revenue_expense_categories, cash_entries | 4 |
-| orders | contacts, sellers, carriers, deposits, shipping_methods, freight_methods, price_lists, transaction_types, intermediaries, receiving_methods, payment_methods, revenue_expense_categories, invoices, ecommerce, products | 15 |
+| orders | contacts, sellers, carriers, deposits, shipping_methods, freight_methods, price_lists, transaction_types, intermediaries, receiving_methods, payment_methods, revenue_expense_categories, invoices, ecommerce_channels, products | 15 |
 | quotes | contacts, price_lists, transaction_types, sellers, carriers, shipping_methods, freight_methods, products | 8 |
 | purchase_orders | contacts, product_categories, invoices, products | 4 |
 | service_orders | contacts, revenue_expense_categories, receiving_methods, shipping_methods (unclear), price_lists, deposits | 6 |
-| picking_orders | contacts, orders, invoices, shipping_methods, ecommerce, products, users | 7 |
+| picking_orders | contacts, orders, invoices, shipping_methods, ecommerce_channels, products, users | 7 |
 | shipments | shipping_methods, orders, invoices, contacts, freight_methods, carriers | 6 |
 
 ### 3.2 Tiers
@@ -378,7 +402,7 @@ Tier 0 has no reference to another replicated resource. Tier N references only r
 
 | tier | resources | why the tier |
 | --- | --- | --- |
-| 0 | company_details, contact_types, payment_types, receiving_methods, payment_methods, freight_methods, carriers, transaction_types, ecommerce, brands, product_categories, tag_groups, revenue_expense_categories, deposits, financial_accounts, bank_accounts, users, services, intermediaries, crm_stages, crm_subjects | no reference to another resource; the only values they carry are embedded ones (a bank code, an address, a gateway identifier) |
+| 0 | company_details, contact_types, payment_types, receiving_methods, payment_methods, freight_methods, carriers, transaction_types, ecommerce_channels, brands, product_categories, tag_groups, revenue_expense_categories, deposits, financial_accounts, bank_accounts, users, services, intermediaries, crm_stages, crm_subjects | no reference to another resource; the only values they carry are embedded ones (a bank code, an address, a gateway identifier) |
 | 1 | contacts, tags, shipping_methods, crm_annotations | contact_types; tag_groups; freight_methods; crm_subjects |
 | 2 | products, sellers, receivables, payables, cash_entries, crm_actions | products: brands, product_categories, tags (1) + itself; sellers: contacts; receivables: contacts; payables: contacts; cash_entries: contacts; crm_actions: contacts |
 | 3 | price_lists, invoices, stock_items, bank_statements | price_lists: products (2); invoices: sellers and products (2); stock_items: products (2); bank_statements: cash_entries (2) |
@@ -426,15 +450,15 @@ Two notes for the split:
 
 ## 5. Open questions
 
-Each item needs an answer before or during the issue that builds it. None of them is decided here.
+Each item needs an answer before or during the issue that builds it. D0069 answered 1, 4, 5, 6, 7, 8 and 9; this file records the answer in the item.
 
 1. **`/contas-pagar` and `/ordem-servico` document a single record for a list operation.** `get_contas-pagar.md` and `get_ordem-servico.md` return `ListagemContasPagarResponseModel` and `ListagemOrdemServicoResponseModel` with no `itens` and no `paginacao`, while the operation lists. The Gateway already decodes a page (`internal/replica/financial_accounts.go:81`), so the live shape is a page. Question: keep the list behaviour and record the contract gap in `docs/olist-api.md`, or read the two routes as they are documented? `‡`.
 2. **Fifteen operations document no response schema** for their `200` with `application/json` (the `†` rows of section 1, including all markers, both receipts routes, `/depositos`, `/crm/estagios`, `/orcamentos/modelos`, `/produtos/{idProduto}/anexos` and `/kit`). The shape of those responses is unverified. Question: is a live read of each route authorized for the pilot account, so that the shape is known before a table is designed? No live call was made for this file.
 3. **The format of five update filters is only partly known.** The contract gives no format for `dataAtualizacao`, `dataAlteracao` or their boundary rule. The Gateway sends a date for orders and a timestamp for contacts, products and receivables, in three different layouts (section 2.3). Question: is that difference a fact found live, or an inheritance of the order path? The stock filter `dataAlteracao` has no format at all.
 4. **`origem` of an invoice is polymorphic** (`NotaFiscalOrigemModelResponse.md:19`): one string `id` for five target types. Question: does the replica store it as data only, and does the query surface expose it as a filterable text pair (`origem_type`, `origem_id`)? That is the edge this file breaks in 3.3.
-5. **Four resources have no route of their own**: carriers, freight_methods, transaction_types, ecommerce. Question: is the embedded value enough (a name and a status that the parent supplies), so these tables never get their own sync, or must the sync refresh them from every parent response it sees?
+5. **Four resources have no route of their own**: carriers, freight_methods, transaction_types, ecommerce_channels. Answered by D0069: filled from the parent responses that embed them, with no sync of their own. The refresh rule is the registry's. The shipping method also embeds a list of freight methods (`formasFrete`), which the group A issue stores as a link or replaces with a fill edge.
 6. **Four reference fields name something the API cannot read**: `fornecedores[].id` of a product, `parcelas[].contaContabil` of a purchase order, `idContaContabil` of a service order, and `idOrigemVinc` of a picking order. Question: are these kept as plain numbers (no foreign key, no join), or dropped from the query surface?
-7. **The table names of the CRM group** come from route names (`crm_records/subjects` and the rest). Question: does the vocabulary add resource rows for them, or does the replica use `crm_subjects`, `crm_actions`, `crm_annotations`, `crm_stages` without a vocabulary row? D0063 wants one reviewed name per upstream name.
-8. **`ecommerce` has no reviewed resource row.** Question: `ecommerce` or `marketplaces`?
-9. **Marker lists are a `markers jsonb` column, not rows**, in the five resources that have them today. Question: does every resource with a marker route keep the column (no filter on a marker), or does a `markers` child table exist where a filter is needed?
+7. **The table names of the CRM group** come from route names (`crm_records/subjects` and the rest). Answered by 0075: the vocabulary has one `table` row per CRM table, `crm_subjects`, `crm_stages`, `crm_actions` and `crm_annotations`, next to the resource rows of the routes (section 2.5).
+8. **`ecommerce` has no reviewed resource row.** Answered by 0075: the table is `ecommerce_channels` and the relation is `ecommerce_channel` (section 2.5). A resource row is not added, because no route returns it.
+9. **Marker lists are a `markers jsonb` column, not rows**, in the five resources that have them today. Answered by D0069: the column stays, and a child table appears only where a query must filter on a marker. No marker table is named, so a group that needs one proposes it.
 10. **No list operation for variants** and **no detail route for brands, payment methods, revenue and expense categories** limit some tables to the parent response. Question: is that accepted as the parity target for those resources (parity of the data, not of the routes)?

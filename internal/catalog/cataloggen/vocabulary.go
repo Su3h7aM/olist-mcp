@@ -141,12 +141,12 @@ func checkOperationInventory(items []vocabulary.Item) error {
 
 func vocabularyItems(doc document, review string) ([]vocabulary.Item, error) {
 	items := inventoryBuilder{doc: doc, items: make(map[vocabulary.Key]vocabulary.Item)}
-	names, err := vocabulary.ParseReview(review)
+	names, _, err := vocabulary.ParseReview(review)
 	if err != nil {
 		return nil, err
 	}
 	for key := range names {
-		if key.Kind == vocabulary.Relation || key.Kind == vocabulary.Filter || (key.Scope == "gateway" && (key.Kind == vocabulary.Field || key.Kind == vocabulary.Query)) {
+		if key.Kind == vocabulary.Table || key.Kind == vocabulary.Relation || key.Kind == vocabulary.Filter || (key.Scope == "gateway" && (key.Kind == vocabulary.Field || key.Kind == vocabulary.Query)) {
 			items.items[key] = vocabulary.Item{Key: key}
 		}
 	}

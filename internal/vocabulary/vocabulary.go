@@ -17,6 +17,7 @@ type Kind string
 
 const (
 	Resource      Kind = "resource"
+	Table         Kind = "table"
 	Path          Kind = "path"
 	Operation     Kind = "operation"
 	Module        Kind = "module"
@@ -45,6 +46,8 @@ func (k Key) String() string {
 
 // Item is one name found in the pinned contract, or a Gateway-owned name.
 // Label and LabelScope link enum codes to the one reviewed label catalog.
+// A Table item is keyed by the upstream name its table loads from: a resource
+// path, or a parent path and a field path when the contract has no route.
 type Item struct {
 	Key
 	Collection   bool
@@ -76,6 +79,19 @@ func English(kind Kind, scope, olist string) (string, bool) {
 // Module has only forward lookups because tags can share a permission module.
 func Olist(kind Kind, scope, english string) (string, bool) {
 	return dictionary().Olist(kind, scope, english)
+}
+
+// TableOf returns the reviewed table name of an upstream source: a resource
+// path, or a parent path and a field path when the contract has no route.
+func TableOf(source string) (string, bool) {
+	if name, ok := English(Table, "", source); ok {
+		return name, true
+	}
+	index := strings.LastIndexByte(source, '/')
+	if index < 0 {
+		return "", false
+	}
+	return English(Table, source[:index], source[index+1:])
 }
 
 // Inventory returns a copy of the generated coverage inventory.
@@ -114,6 +130,10 @@ func (d *Dictionary) add(key Key, english string) error {
 }
 
 func validName(item Item, name string) bool {
+	if item.Kind == Table {
+		// A top-level table is plural; a child table carries a shape name.
+		return naming.Slug(name) && (item.Scope != "" || plural(name))
+	}
 	if item.Kind == Resource {
 		parts := strings.Split(name, "/")
 		if len(parts) != strings.Count(item.Olist, "/")+1 || !plural(parts[0]) || (item.Collection && !plural(parts[len(parts)-1])) {

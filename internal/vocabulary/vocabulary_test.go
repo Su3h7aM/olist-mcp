@@ -60,6 +60,20 @@ func TestReviewedRoundTrip(t *testing.T) {
 			t.Errorf("%s %q reverse lookup = %q, want %q", tc.key.Kind, tc.english, got, tc.key.Olist)
 		}
 	}
+	for source, want := range map[string]string{
+		"pedidos":                    "orders",
+		"pedidos/itens":              "order_items",
+		"pedidos/pagamento.parcelas": "order_installments",
+		"contatos/tipos":             "contact_types",
+		"produtos/variacoes/custos":  "product_variant_costs",
+	} {
+		if got, ok := TableOf(source); !ok || got != want {
+			t.Errorf("table of %q = %q, %t, want %q", source, got, ok, want)
+		}
+	}
+	if _, ok := TableOf("pedidos/baixar"); ok {
+		t.Fatal("a route that names no table resolved to one")
+	}
 	if _, ok := English(Enum, "query/ListarContatosAction/situacao", "0"); ok {
 		t.Fatal("order status resolved in contact status scope")
 	}

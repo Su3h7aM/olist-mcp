@@ -10,31 +10,43 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/labels"
 )
 
-// ParseReview reads tab-separated kind, scope, quoted upstream name and English name.
-func ParseReview(data string) (map[Key]string, error) {
-	names := make(map[Key]string)
+// ParseReview reads tab-separated kind, scope, quoted upstream name and English
+// name. A relation row carries a fifth column, the table it targets.
+func ParseReview(data string) (names, targets map[Key]string, err error) {
+	names = make(map[Key]string)
+	targets = make(map[Key]string)
 	for i, line := range strings.Split(data, "\n") {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
 		parts := strings.Split(line, "\t")
-		if len(parts) != 4 {
-			return nil, fmt.Errorf("vocabulary overrides line %d: expected four tab-separated columns", i+1)
+		relation := parts[0] == string(Relation)
+		if len(parts) != 4 && !(relation && len(parts) == 5) {
+			return nil, nil, fmt.Errorf("vocabulary overrides line %d: expected four tab-separated columns", i+1)
 		}
 		upstream, err := strconv.Unquote(parts[2])
 		if err != nil || parts[3] == "" || parts[0] == "" || parts[1] == "" {
-			return nil, fmt.Errorf("vocabulary overrides line %d: invalid row", i+1)
+			return nil, nil, fmt.Errorf("vocabulary overrides line %d: invalid row", i+1)
 		}
 		if parts[1] == "-" {
 			parts[1] = ""
 		}
 		key := Key{Kind(parts[0]), parts[1], upstream}
 		if _, exists := names[key]; exists {
-			return nil, fmt.Errorf("vocabulary overrides line %d: duplicate %s", i+1, key)
+			return nil, nil, fmt.Errorf("vocabulary overrides line %d: duplicate %s", i+1, key)
 		}
 		names[key] = parts[3]
+		if relation {
+			targets[key] = parts[4]
+		}
 	}
-	return names, nil
+	return names, targets, nil
+}
+
+// RelationTargets returns the reviewed target table of each relation row.
+func RelationTargets() (map[Key]string, error) {
+	_, targets, err := ParseReview(review)
+	return targets, err
 }
 
 // ReviewRow formats a key as one review-file row.
@@ -55,7 +67,7 @@ func Coverage() ([]Key, error) {
 // ReviewInventory validates review data against spec entries. It returns one key
 // for each missing review row, including enum labels.
 func ReviewInventory(items []Item, review string) (*Dictionary, []Key, error) {
-	names, err := ParseReview(review)
+	names, _, err := ParseReview(review)
 	if err != nil {
 		return nil, nil, err
 	}
