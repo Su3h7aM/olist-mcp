@@ -11,10 +11,10 @@ Rules:
 
 ## Open
 
-- [P0049-1](PROPOSALS.md#p0049-1-show-and-grant-permissions-by-level-and-resource) Show and grant permissions by level and resource. Issue 0049. open.
 
 ## Accepted
 
+- [P0049-1](PROPOSALS.md#p0049-1-show-and-grant-permissions-by-level-and-resource) Show and grant permissions by level and resource. Issue 0049. accepted (developer and coordinator).
 - [P0045-1](PROPOSALS.md#p0045-1-reserve-client-capacity-when-sync-runs) Reserve client capacity when sync runs. Issue 0045. accepted (coordinator answer).
 - [P0044-1](PROPOSALS.md#p0044-1-name-the-contact-resource-the-same-in-the-mcp-and-the-dashboard) Name the contact resource the same in the MCP and the dashboard. Issue 0044. accepted (coordinator answer).
 - [P0042-1](PROPOSALS.md#p0042-1-use-full-scans-for-payables) Use full scans for payables. Issue 0042. accepted (coordinator answer).

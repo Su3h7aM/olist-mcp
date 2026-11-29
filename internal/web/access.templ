@@ -2,153 +2,161 @@ package web
 
 import (
 	"strconv"
+	"strings"
 
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/web/components"
 )
 
-// accessSection shows what the accounts of a block can do. Whether the client
-// can change data comes with the names of the operations; the detail of a
-// large read access is one step away.
+// accessSection shows at a glance what the accounts of a block can do: the
+// accounts with their state, how far each level reaches and the fixed filters.
+// What needs attention is one notice; names and explanations are one step away.
+// From lg up the accounts and the facts share four columns.
 templ accessSection(path string, block accessBlock, editable bool) {
 	<div class={ components.Section, components.Separated }>
-		<div class="flex items-start justify-between gap-3">
-			<div class="min-w-0">
-				if len(block.accounts) == 1 {
-					<h2 class="text-sm font-semibold break-words">{ block.accounts[0].name }</h2>
-					<p class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground">
-						@accountFacts(block.accounts[0])
-					</p>
-				} else {
-					<h2 class="text-sm font-semibold">{ count(len(block.accounts), "account") } with the same access</h2>
-				}
-			</div>
-			if editable {
-				{{
-					label := "Edit"
-					if len(block.accounts) > 1 {
-						label = "Edit all"
-					}
-				}}
-				@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(editorAddress(path, block.slugs()...)), Variant: "outline", Class: "w-20 sm:w-40", Attributes: editAttributes(editorAddress(path, block.slugs()...), "Edit access to "+joinNames(block.names()))}) { { label } }
-			}
-		</div>
-		if len(block.accounts) > 1 {
-			<ul class="mt-2">
+		<h2 class="sr-only">Access to { joinNames(block.names()) }</h2>
+		<div class="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 lg:grid-cols-4 lg:gap-x-6">
+			<ul class="min-w-0 py-1 lg:col-span-3">
 				for _, account := range block.accounts {
-					<li class="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-						<span class="min-w-0 break-words">{ account.name }</span>
-						<span class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-							@accountFacts(account)
+					<li class="grid min-h-8 content-center items-center gap-x-6 py-0.5 text-sm sm:grid-cols-2 lg:grid-cols-3">
+						<span class="min-w-0 font-medium break-words">
+							{ account.name }
+							if account.shared {
+								<code class="ml-1 font-mono text-xs font-normal text-muted-foreground break-all">{ account.slug }</code>
+							}
 						</span>
-						if editable {
-							<a class="ml-auto rounded-sm text-xs font-medium text-primary underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring" href={ templ.SafeURL(editorAddress(path, account.slug)) } { editAttributes(editorAddress(path, account.slug), "Edit only "+account.name)... }>Edit only this</a>
-						}
+						<span class="min-w-0 lg:col-span-2">
+							@accountState(account.status)
+						</span>
 					</li>
 				}
 			</ul>
-		}
+			if editable {
+				@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(editorAddress(path, block.slugs()...)), Variant: "outline", Class: "w-20 justify-self-end sm:w-40", Attributes: editAttributes(editorAddress(path, block.slugs()...), "Edit access to "+joinNames(block.names()))}) { Edit }
+			}
+		</div>
 		if len(block.grants) == 0 {
-			<p class="mt-3 text-sm text-muted-foreground">No operations. Every request for this account is refused.</p>
+			<p class="mt-2 text-sm text-muted-foreground">No operations: every request is refused.</p>
 		} else {
-			<dl class="mt-3 divide-y border-y text-sm">
+			<dl class="mt-3 grid gap-x-6 gap-y-3 text-sm lg:grid-cols-4">
 				for _, access := range block.levels {
-					@accessRow(levelTitle(access.level)) {
+					@accessFact(levelTitle(access.level)) {
 						@levelValue(access)
 					}
 				}
-				if len(block.filters) > 0 {
-					@accessRow("Filters") {
-						for _, line := range block.filters {
-							<p class="break-words">
-								{ line.summary }
-								for _, filter := range line.filters {
-									@filterCode(filter)
-								}
-							</p>
+				@accessFact("Filters") {
+					if len(block.filters) == 0 {
+						<p class="text-muted-foreground">None</p>
+					}
+					for _, line := range block.filters {
+						<p class="break-words">{ line.resource }</p>
+						for _, filter := range line.filters {
+							<p class="font-mono text-xs text-muted-foreground break-all">{ filter }</p>
 						}
 					}
 				}
 			</dl>
-		}
-		for _, refused := range block.denials {
-			<p class="mt-3 text-xs text-warning">Olist denied “{ operationName(refused.operation) }” for { refused.account } on <time datetime={ refused.date }>{ refused.date }</time>. { denialRecovery }</p>
-		}
-		if len(block.broken) > 0 {
-			<div class="mt-3 text-xs text-warning">
-				<p>These grants no longer work. A save of this access removes them.</p>
-				for _, id := range block.broken {
-					<p class="mt-1 break-words">{ brokenGrant(id) }</p>
+			if attention := block.attention(); attention != "" {
+				@components.Notice("mt-3 text-sm") {
+					{ attention }
 				}
-			</div>
-		}
-		if block.hidesNames() {
-			@grantedOperations(block.levels)
+			}
+			@accessDetails(path, block, editable)
 		}
 	</div>
 }
 
-templ accountFacts(account accountAccess) {
-	<code class="font-mono break-all">{ account.slug }</code>
-	if account.status != accounts.StatusActive {
-		@statusBadge(account.status)
+// accountState is the state of an account beside its name. An active account
+// shows nothing, a disabled one says so, and every other state needs action.
+templ accountState(status accounts.Status) {
+	switch status {
+		case accounts.StatusActive:
+		case accounts.StatusDisabled:
+			<span class="text-muted-foreground">{ statusLabel(status) }</span>
+		default:
+			@components.Notice("") {
+				{ statusLabel(status) }
+			}
 	}
 }
 
-templ accessRow(label string) {
-	<div class="grid grid-cols-[4rem_minmax(0,1fr)] gap-x-3 py-2.5">
-		<dt class="text-muted-foreground">{ label }</dt>
+// accessFact is one fact of an access: beside its label on a phone, under it
+// where the facts share a row.
+templ accessFact(label string) {
+	<div class="grid min-w-0 grid-cols-[4rem_minmax(0,1fr)] content-start items-baseline gap-x-3 gap-y-1 lg:grid-cols-1">
+		<dt class="text-muted-foreground lg:text-xs">{ label }</dt>
 		<dd class="min-w-0 break-words">
 			{ children... }
 		</dd>
 	</div>
 }
 
-// levelValue is one level of an access: nothing, every read, or the operations.
+// levelValue is how far one level of an access reaches: the share on the first
+// line, the resources under it. Only a granted delete has a color.
 templ levelValue(access levelAccess) {
-	switch  {
+	switch {
 		case access.granted() == 0:
-			<span class="text-muted-foreground">Nothing</span>
-		case access.level == admin.LevelRead:
-			<p>
-				if access.granted() == access.total {
-					<span class="font-medium">Everything</span> <span class="text-muted-foreground">· { strconv.Itoa(access.granted()) } of { count(access.total, "read") }</span>
-				} else {
-					<span class="font-medium">{ strconv.Itoa(access.granted()) } of { count(access.total, "read") }</span>
-				}
-			</p>
-			if access.granted() < access.total {
-				@operationLines(access)
-			}
+			<p class="text-muted-foreground">None</p>
+		case access.level == admin.LevelRead && access.complete():
+			<p>All { strconv.Itoa(access.total) }</p>
 		default:
-			@components.Badge(levelTone(access.level)) { { strconv.Itoa(access.granted()) } of { strconv.Itoa(access.total) } }
-			@operationLines(access)
+			<p class={ templ.KV("text-destructive", access.level == admin.LevelDelete) }>{ access.part() }</p>
+			<p class="text-muted-foreground">{ access.where() }</p>
 	}
 }
 
-// grantedOperations names every granted operation, by resource.
-templ grantedOperations(access []levelAccess) {
+// accessDetails holds the names and explanations of a block.
+templ accessDetails(path string, block accessBlock, editable bool) {
+	{{ exposures := exposureNotes(block.grants) }}
 	<details class="mt-1">
 		<summary class="flex min-h-10 w-fit cursor-pointer list-none items-center gap-2 rounded-sm text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
 			@chevron()
-			All granted operations, by resource
+			Details
 		</summary>
-		<div class="grid gap-3 pb-1 text-sm">
-			for _, resource := range byResource(access) {
-				<div class="min-w-0">
-					<h3 class="font-medium break-words">{ resource.name }</h3>
-					<ul class="mt-1 grid gap-1 text-muted-foreground">
-						for _, op := range resource.operations {
-							<li class="flex flex-wrap items-center gap-x-2 gap-y-1">
-								<span class="min-w-0 break-words">{ op.Summary }</span>
-								if level := admin.LevelOf(op); level != admin.LevelRead {
-									@components.Badge(levelTone(level)) { { levelTitle(level) } }
-								}
-							</li>
-						}
-					</ul>
+		<div class="grid gap-4 pt-2 pb-1 text-sm">
+			if len(block.denials) > 0 {
+				<div>
+					for _, refused := range block.denials {
+						<p class="break-words">Olist denied “{ operationName(refused.operation) }” for { refused.account } on <time datetime={ refused.date }>{ refused.date }</time>.</p>
+					}
+					<p class="mt-1 text-muted-foreground">{ denialRecovery }</p>
 				</div>
+			}
+			if len(block.broken) > 0 {
+				<div>
+					<p class="font-medium">These grants no longer work. A save of this access removes them.</p>
+					for _, id := range block.broken {
+						<p class="mt-1 break-words">{ brokenGrant(id) }</p>
+					}
+				</div>
+			}
+			if len(exposures) > 0 {
+				@exposureWarnings(exposures)
+			}
+			<div class="grid gap-x-6 gap-y-3 lg:grid-cols-2">
+				for _, resource := range byResource(block.levels) {
+					<div class="min-w-0">
+						<h3 class="font-medium break-words">{ resource.name }</h3>
+						for _, level := range resource.levels {
+							<p class="mt-1 break-words text-muted-foreground">
+								if level.level != admin.LevelRead {
+									<span class="font-medium text-foreground">{ levelTitle(level.level) }:</span>
+								}
+								{ strings.Join(level.names, " · ") }
+							</p>
+						}
+					</div>
+				}
+			</div>
+			if editable && len(block.accounts) > 1 {
+				<ul class="flex flex-wrap gap-x-6">
+					for _, account := range block.accounts {
+						<li>
+							<a class="inline-flex min-h-10 items-center rounded-sm font-medium text-primary underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring" href={ templ.SafeURL(editorAddress(path, account.slug)) } { openInDialog(editorAddress(path, account.slug))... }>Edit only { account.name }</a>
+						</li>
+					}
+				</ul>
 			}
 		</div>
 	</details>

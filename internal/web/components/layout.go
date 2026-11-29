@@ -20,9 +20,9 @@ const (
 	// the column.
 	WideFormPage = "mx-auto w-full max-w-5xl"
 	// WideDialog is the dialog of a detail that holds a long form: as wide as
-	// WideFormPage, and as high as the window, so that its content can change
-	// without a jump of the dialog. On a phone it takes the whole screen.
-	WideDialog = "sm:max-w-5xl max-sm:[&:modal]:w-full max-sm:[&:modal]:max-w-full [&:modal]:h-dvh [&:modal]:max-h-full sm:[&:modal]:h-[calc(100dvh-3rem)]"
+	// WideFormPage, and as high as its content, up to the window; then its
+	// content scrolls. On a phone it takes the whole width.
+	WideDialog = "sm:max-w-5xl max-sm:[&:modal]:w-full max-sm:[&:modal]:max-w-full [&:modal]:max-h-full sm:[&:modal]:max-h-[calc(100dvh-3rem)]"
 	// Section is the padding of each card section; sections after the first
 	// add Separated.
 	Section   = "px-4 py-5 sm:px-6"

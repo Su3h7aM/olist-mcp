@@ -38,10 +38,10 @@ func TestCredentialDetailGroupsAccountsByAccess(t *testing.T) {
 	body := openRow(t, f.handler, "/credentials/partner", f.session)
 	reads := strconv.Itoa(grantable(admin.LevelRead))
 	mustContain(t, "equal access", body,
-		"2 accounts with the same access", `aria-label="Edit access to North Store and South Store"`,
-		`/permissions?account=north&amp;account=south"`, `aria-label="Edit only South Store"`, `/permissions?account=south"`,
-		"Everything", reads+" of "+reads+" reads", "Pedidos:</span> all 13", "Orcamentos:</span> Excluir orçamento",
-		"situacao=atrasadas", "All granted operations, by resource", "Obter conta a receber")
+		`aria-label="Edit access to North Store and South Store"`, `/permissions?account=north&amp;account=south"`,
+		"Edit only South Store", `/permissions?account=south"`,
+		">All "+reads+"<", "13 of "+strconv.Itoa(grantable(admin.LevelWrite)), ">Pedidos<", "1 of "+strconv.Itoa(grantable(admin.LevelDelete)), ">Orcamentos<",
+		"situacao=atrasadas", "Details", "A filter leaves 3 routes open.", "Excluir orçamento", "Obter conta a receber")
 	if got := strings.Count(body, "<dl"); got != 1 {
 		t.Errorf("blocks of equal access = %d, want 1", got)
 	}
@@ -50,12 +50,18 @@ func TestCredentialDetailGroupsAccountsByAccess(t *testing.T) {
 	partner.Operations = append(grants([]string{"north"}, []string{getReceivable}, false), grants([]string{"south"}, []string{"CriarPedidoAction", "GoneAction"}, false)...)
 	body = openRow(t, f.handler, "/credentials/partner", f.session)
 	mustContain(t, "different access", body,
-		"1 of "+reads+" reads", "Contas a receber:</span> Obter conta a receber", "Nothing", "Pedidos:</span> Criar pedido",
-		"These grants no longer work", "GoneAction (not in the Olist catalog)")
-	mustNotContain(t, "different access", body, "with the same access", "Edit only", "All granted operations", "Filters</dt>")
+		"1 of "+reads, "Contas a receber", "Obter conta a receber", ">None<", "Criar pedido",
+		"1 grant no longer works.", "GoneAction (not in the Olist catalog)")
+	mustNotContain(t, "different access", body, "Edit only", "situacao=", "A filter leaves")
 	if got := strings.Count(body, "<dl"); got != 2 {
 		t.Errorf("blocks = %d, want 2", got)
 	}
+
+	// An account that needs action says so in its own column; an active one
+	// shows no state.
+	body = openRow(t, f.handler, "/credentials/partner", f.session)
+	mustContain(t, "account states", body, "Disabled")
+	mustNotContain(t, "account states", body, ">Active</span></span></li>")
 
 	// A revoked credential shows its access and offers no change.
 	partner.Status = storage.CredentialStatusRevoked

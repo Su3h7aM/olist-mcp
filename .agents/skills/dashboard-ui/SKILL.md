@@ -55,6 +55,9 @@ The dashboard should stay usable on old browsers (for example an old iPad), with
 
 ## State and status
 
+- Color has one meaning each (developer, 2026-11-28). Amber says that something needs the operator's action, as a notice: one icon and text (`components.Notice`). Red marks a delete (a granted delete or a destructive action) and a form error. A badge only carries the status of the object that a row, page or dialog is about, one for each object. Counts, names, levels and filters are plain text.
+- Each kind of value has one place: facts of the same kind sit in the same column with the same text style and first lines aligned; a list of accounts has its state in its own column; the warnings of one block share one notice, never badges beside a disclosure.
+
 - One status model per object, shown the same way everywhere (row, badge, dialog). Status badges use semantic tones and keep their text (color is never the only signal).
 - An event is not a state. A failed attempt shows inside the card as "Last … attempt failed · <time>" with the reason and the next step; it never replaces or contradicts the badge.
 - No dead ends. Every error state offers its recovery on the same screen (edit credentials, retry, delete a never-used item). A reversible action has its reverse (Disable ↔ Enable).
@@ -84,7 +87,7 @@ Every list opens the detail of a row in a dialog over the list (`showDetail`, `r
 - The row is a real link to the address of the detail. Without scripts, with a modifier key or from a bookmark, that address shows the list with the dialog.
 - While the dialog is open, the address bar holds the address of the detail; closing restores the list's address. Use `history.replaceState`; do not manage a history stack.
 - A change inside the dialog ends on the address of the object, with the notice inside the dialog.
-- A long form that does not fit a dialog keeps its own view (the permission editor: many operation groups and filters, and a warning before leaving unsaved changes). The two add forms are own views too: they are not the detail of a row.
+- A detail that leads to an editor (credential, permission editor) shows the editor in the same dialog at the same size (`openInDialog`, `components.WideDialog`). Save and Cancel return to the detail with the saved state, and a confirmation opens above it (D0059). A dialog with a changed form asks before it closes or leaves the form (`data-warn-unsaved`, `data-leaves`). The address of the editor is still a page of its own, for a direct link and without scripts. The two add forms are own views: they are not the detail of a row.
 
 ## Dialogs
 

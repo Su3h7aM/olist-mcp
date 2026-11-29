@@ -1,0 +1,13 @@
+package components
+
+// Notice says that something needs the operator's action: one icon and text in
+// the warning color. It is the one style of a warning in a list or a dialog; a
+// badge is only for the status of an object.
+templ Notice(class string) {
+	<span class={ cn("flex items-start gap-2 text-warning", class) }>
+		<svg aria-hidden="true" class="mt-0.5 size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.7 18-8-14a2 2 0 0 0-3.4 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3Z"></path><path d="M12 9v4m0 4h.01"></path></svg>
+		<span class="min-w-0 break-words">
+			{ children... }
+		</span>
+	</span>
+}

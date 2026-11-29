@@ -238,10 +238,10 @@ func TestPermissionEditor(t *testing.T) {
 		"Edit access to North Store", `name="edit" value="north"`,
 		`name="account" value="north" checked`, `name="op" value="`+listReceivables+`" checked`,
 		`<option value="atrasadas" selected`, `name="reviewed" value="`, "On 1 account:", "2 reads", "1 fixed filter",
-		"A fixed filter does not limit every route", "Remove access to North Store?", "See data. Nothing changes in Olist.",
-		"The Gateway supports writes only for Orcamentos and Pedidos.")
-	mustContain(t, "write operations", body, `name="op" value="CriarContaReceberAction" disabled`, "this write is not supported yet", `name="op" value="CriarPedidoAction"`, `name="op" value="ExcluirOrcamentoAction"`, ">Delete")
+		"A fixed filter does not limit every route", "Remove access to North Store?", "not available")
+	mustContain(t, "write operations", body, "this write is not supported yet", "Criar conta a receber", `name="op" value="CriarPedidoAction"`, `name="op" value="ExcluirOrcamentoAction"`, ">Delete")
 	mustNotContain(t, "supported write operations", body, `name="op" value="CriarPedidoAction" disabled`, `name="op" value="CriarPedidoAction" checked`, `name="op" value="ExcluirOrcamentoAction" disabled`, `name="op" value="ExcluirOrcamentoAction" checked`)
+	mustNotContain(t, "unsupported operation", body, `value="CriarContaReceberAction"`)
 	if strings.Contains(body, `name="f.CriarContaReceberAction.`) {
 		t.Error("a write operation offers filters")
 	}
@@ -268,7 +268,7 @@ func TestPermissionEditorKeepsUnknownFilters(t *testing.T) {
 	f.store.list[0].Operations[0].FixedFilters = map[string][]string{"gone": {"x"}}
 	field := admin.FilterField(listReceivables, "gone")
 	body := f.get("/credentials/partner/permissions?account=north", http.StatusOK)
-	mustContain(t, "unknown filter", body, `name="`+field+`"`, `value="x"`, admin.UnknownFilter)
+	mustContain(t, "unknown filter", body, `name="`+field+`"`, `value="x"`, admin.UnknownFilter, "More filters")
 	code, _, body := f.post("/credentials/partner/permissions", url.Values{"account": {"north"}, "op": {listReceivables}, field: {"x"}})
 	if code != http.StatusBadRequest || len(f.store.changes) != 0 {
 		t.Fatalf("save with an unknown filter = %d, changes %v", code, f.store.changes)

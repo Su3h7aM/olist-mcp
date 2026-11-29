@@ -247,19 +247,22 @@ func rateText(credential storage.Credential) string {
 // accountAccess is what a credential can read on one account.
 type accountAccess struct {
 	slug, name string
-	status     accounts.Status
-	grants     []storage.OperationGrant
+	// shared is set when another account has the same name.
+	shared bool
+	status accounts.Status
+	grants []storage.OperationGrant
 }
 
 // credentialAccess lists the granted accounts of a credential, by name, with
 // their grants.
 func credentialAccess(credential storage.Credential, list []storage.AccountSummary) []accountAccess {
 	var result []accountAccess
+	shared := sharedNames(list, accountName)
 	for _, account := range sortedAccounts(list) {
 		if !slices.Contains(credential.Accounts, account.Slug) {
 			continue
 		}
-		result = append(result, accountAccess{slug: account.Slug, name: account.Name, status: account.Status, grants: admin.GrantsOf(credential, account.Slug)})
+		result = append(result, accountAccess{slug: account.Slug, name: account.Name, shared: shared[strings.ToLower(account.Name)], status: account.Status, grants: admin.GrantsOf(credential, account.Slug)})
 	}
 	return result
 }

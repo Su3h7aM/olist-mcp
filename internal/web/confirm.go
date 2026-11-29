@@ -68,7 +68,7 @@ func buildConfirmation(credential storage.Credential, accountList []storage.Acco
 // extent says how far an access that is too large to name reaches. The dialog
 // asks about writes and filters; many reads need no list there.
 func (a levelAccess) extent() string {
-	if a.granted() == a.total {
+	if a.complete() {
 		return "Every read, in every resource."
 	}
 	return "In " + count(len(a.resources), "resource") + "."

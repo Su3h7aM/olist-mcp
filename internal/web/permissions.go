@@ -60,8 +60,10 @@ type permissionForm struct {
 
 type accountChoice struct {
 	slug, name string
-	status     accounts.Status
-	checked    bool
+	// shared is set when another account has the same name.
+	shared  bool
+	status  accounts.Status
+	checked bool
 	// operations counts what the credential can do on the account now.
 	operations int
 }
@@ -124,11 +126,12 @@ type operationChoice struct {
 	blocked string
 	// deniable is set when Olist denied the operation on any account, and
 	// denials are those of the selected accounts.
-	deniable    bool
-	denials     []denial
-	checked     bool
-	filtersOpen bool
-	filters     []filterChoice
+	deniable bool
+	denials  []denial
+	checked  bool
+	// filtered is set when a filter holds a value or the error of the form.
+	filtered bool
+	filters  []filterChoice
 }
 
 // filterChoice is the fixed filter on one query parameter.
@@ -137,6 +140,9 @@ type filterChoice struct {
 	// options are the allowed values; empty for a free value.
 	options []string
 	list    bool
+	// unknown marks a parameter that the catalog no longer lists; its note
+	// always shows.
+	unknown bool
 }
 
 // denial is the latest refusal by Olist of one operation on one account.
@@ -148,9 +154,10 @@ func buildPermissionForm(credential storage.Credential, list []storage.AccountSu
 	draft := parseDraft(values)
 	form := permissionForm{credential: credential, reviewed: values[fieldReviewed], problem: problem}
 	var selected int
+	shared := sharedNames(list, accountName)
 	for _, account := range sortedAccounts(list) {
 		choice := accountChoice{
-			slug: account.Slug, name: account.Name, status: account.Status,
+			slug: account.Slug, name: account.Name, shared: shared[strings.ToLower(account.Name)], status: account.Status,
 			checked:    slices.Contains(draft.Accounts, account.Slug),
 			operations: len(admin.GrantsOf(credential, account.Slug)),
 		}
@@ -169,7 +176,7 @@ func buildPermissionForm(credential storage.Credential, list []storage.AccountSu
 		for _, op := range resource.Operations {
 			choice := buildOperationChoice(op, chosen[op.ID], values, problem)
 			for _, account := range form.accounts {
-				if refused, ok := denials.of(op.ID, account.slug, account.name); ok {
+				if refused, ok := denials.of(op.ID, account.slug, account.name); ok && choice.blocked == "" {
 					choice.deniable = true
 					if account.checked {
 						choice.denials = append(choice.denials, refused)
@@ -208,7 +215,7 @@ func buildPermissionForm(credential storage.Credential, list []storage.AccountSu
 func buildResourceChoice(key string, resource admin.Resource, operations []operationChoice, zone ...admin.Level) resourceChoice {
 	choice := resourceChoice{key: key, name: resource.Name, operations: operations}
 	for _, op := range operations {
-		choice.open = choice.open || op.filtersOpen || len(op.denials) > 0
+		choice.open = choice.open || op.filtered || len(op.denials) > 0
 		choice.denied = choice.denied || len(op.denials) > 0
 		choice.filtered = choice.filtered || op.checked && slices.ContainsFunc(op.filters, func(filter filterChoice) bool { return filter.value != "" })
 	}
@@ -257,11 +264,10 @@ func buildOperationChoice(op catalog.Operation, chosen bool, values url.Values, 
 		if !ok || operationID != op.ID || values.Get(field) == "" || slices.ContainsFunc(choice.filters, func(filter filterChoice) bool { return filter.field == field }) {
 			continue
 		}
-		choice.filters = append(choice.filters, filterChoice{field: field, name: name, help: admin.UnknownFilter, value: values.Get(field)})
+		choice.filters = append(choice.filters, filterChoice{field: field, name: name, help: admin.UnknownFilter, value: values.Get(field), unknown: true})
 	}
-	choice.filtersOpen = slices.ContainsFunc(choice.filters, func(filter filterChoice) bool {
-		return filter.value != "" || problem.Field == filter.field
-	})
+	set, _ := splitFilters(choice.filters, problem)
+	choice.filtered = len(set) > 0
 	return choice
 }
 

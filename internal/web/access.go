@@ -13,10 +13,9 @@ import (
 	"github.com/a-h/templ"
 )
 
-// namedReads is the largest read access that shows each operation by name. A
-// larger one shows how much of each resource it covers. Writes and deletes
-// always show by name.
-const namedReads = 8
+// namedLimit is the largest number of operations of one level that the
+// confirmation names at once.
+const namedLimit = 4
 
 // levelAccess is the access of one set of operations at one level.
 type levelAccess struct {
@@ -43,38 +42,45 @@ func (a levelAccess) granted() int {
 	return n
 }
 
-// summarized tells whether the operations are too many to name.
-func (a levelAccess) summarized() bool { return a.level == admin.LevelRead && a.granted() > namedReads }
+// complete tells whether the access covers every operation of its level.
+func (a levelAccess) complete() bool { return a.granted() == a.total }
 
-// counts says how much of each resource the access covers.
+// summarized tells whether the operations are too many to name at once.
+func (a levelAccess) summarized() bool { return a.granted() > namedLimit }
+
+// part is the share of a level that the access covers.
+func (a levelAccess) part() string {
+	return strconv.Itoa(a.granted()) + " of " + strconv.Itoa(a.total)
+}
+
+// where names the resources of the access, or counts them.
+func (a levelAccess) where() string {
+	if len(a.resources) > 2 {
+		return count(len(a.resources), "resource")
+	}
+	names := make([]string, len(a.resources))
+	for i, resource := range a.resources {
+		names[i] = resource.Resource
+	}
+	return joinNames(names)
+}
+
+// counts says how many operations of each resource the access holds.
 func (a levelAccess) counts() string {
 	texts := make([]string, len(a.resources))
 	for i, resource := range a.resources {
-		texts[i] = resource.Resource + " " + strconv.Itoa(len(resource.Granted)) + " of " + strconv.Itoa(resource.Total)
+		texts[i] = resource.Resource + " " + strconv.Itoa(len(resource.Granted))
 	}
 	return strings.Join(texts, " · ")
 }
 
-// allOf is the smallest complete resource that shows as "all N" instead of its
-// operation names.
-const allOf = 4
-
-// whole tells whether the access names no operation of a resource because it
-// covers all of them.
-func whole(resource admin.ResourceAccess) bool {
-	return len(resource.Granted) == resource.Total && resource.Total >= allOf
-}
-
-// operationNames names the granted operations of one resource.
-func operationNames(resource admin.ResourceAccess) string {
-	if whole(resource) {
-		return "all " + strconv.Itoa(resource.Total)
-	}
-	names := make([]string, len(resource.Granted))
-	for i, op := range resource.Granted {
+// operationNames names operations by their summaries.
+func operationNames(operations []catalog.Operation) []string {
+	names := make([]string, len(operations))
+	for i, op := range operations {
 		names[i] = op.Summary
 	}
-	return strings.Join(names, " · ")
+	return names
 }
 
 // idSet indexes operation IDs.
@@ -165,11 +171,32 @@ func (b accessBlock) names() []string {
 	return names
 }
 
-// hidesNames tells whether a level shows counts instead of operation names.
-func (b accessBlock) hidesNames() bool {
-	return slices.ContainsFunc(b.levels, func(access levelAccess) bool {
-		return access.summarized() || access.level != admin.LevelRead && slices.ContainsFunc(access.resources, whole)
-	})
+// attention says in one line what of the block needs the operator: denials by
+// Olist, routes that a fixed filter leaves open, and grants that no longer work.
+// It is empty when nothing does.
+func (b accessBlock) attention() string {
+	var sentences []string
+	denied := map[string]bool{}
+	for _, refused := range b.denials {
+		denied[refused.operation] = true
+	}
+	if len(denied) > 0 {
+		sentences = append(sentences, "Olist denied "+count(len(denied), "operation")+".")
+	}
+	var open int
+	for _, note := range exposureNotes(b.grants) {
+		open += len(note.routes)
+	}
+	if open > 0 {
+		sentences = append(sentences, "A filter leaves "+count(open, "route")+" open.")
+	}
+	switch n := len(b.broken); {
+	case n == 1:
+		sentences = append(sentences, "1 grant no longer works.")
+	case n > 1:
+		sentences = append(sentences, count(n, "grant")+" no longer work.")
+	}
+	return strings.Join(sentences, " ")
 }
 
 // accessBlocks groups the accounts that have equal access, in the order of the
@@ -211,27 +238,31 @@ func accessBlocks(list []accountAccess, denials denialsByAccount) []accessBlock 
 	return blocks
 }
 
-// resourceOperations are the granted operations of one resource, at every
-// level.
-type resourceOperations struct {
-	name       string
-	operations []catalog.Operation
+// resourceNames are the granted operations of one resource, by level.
+type resourceNames struct {
+	name   string
+	levels []namesAt
 }
 
-// byResource joins the levels of an access by resource, in the order of the
-// names.
-func byResource(access []levelAccess) []resourceOperations {
-	var joined []resourceOperations
+type namesAt struct {
+	level admin.Level
+	names []string
+}
+
+// byResource turns an access by level into the names of each resource, in the
+// order of the resources.
+func byResource(access []levelAccess) []resourceNames {
+	var joined []resourceNames
 	for _, resource := range admin.Resources() {
-		found := resourceOperations{name: resource.Name}
+		found := resourceNames{name: resource.Name}
 		for _, level := range access {
 			for _, granted := range level.resources {
 				if granted.Resource == resource.Name {
-					found.operations = append(found.operations, granted.Granted...)
+					found.levels = append(found.levels, namesAt{level: level.level, names: operationNames(granted.Granted)})
 				}
 			}
 		}
-		if len(found.operations) > 0 {
+		if len(found.levels) > 0 {
 			joined = append(joined, found)
 		}
 	}

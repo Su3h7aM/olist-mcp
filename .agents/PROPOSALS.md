@@ -259,7 +259,7 @@ Source references from the spike include `mcp-go go-sdk/mcp/streamable.go:288`, 
 - Date: 2026-11-28
 - Issue: 0049
 - Author: agent-4
-- Status: open
+- Status: accepted (developer and coordinator, after a live preview)
 
 **Context.**
 
@@ -366,3 +366,5 @@ Choose:
 4. "Copy access from" in this issue. Recommended: yes. It can be left out with no effect on the rest.
 
 **Answer.**
+
+**Answer.** Accepted: R2 with G1 and the confirmation, with all four recommendations (the extra confirmation cases, "All writes" apart from "All deletes", "Copy access from" in 0049). The developer tested a live build on a preview demo and asked for these changes, all in 0049: the editor opens inside the credential dialog (D0059); the dialog is 1024 px wide and its height follows the content; less text, with writes shown as counts per resource and names in Details (deletes stay named in the confirmation); one colour rule for tags and notices (`dashboard-ui` skill); centred tabs and editor; `Add access` and `Revoke…` side by side at the end of the status row. The confirmation reuses the 0050 filter revision check; only fixed-filter changes are atomic with the save.

@@ -2,6 +2,7 @@ package web
 
 import (
 	"strconv"
+	"strings"
 
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/web/components"
@@ -13,9 +14,7 @@ templ permissionsView(base, csrf string, form permissionForm) {
 		<section aria-labelledby="permissions-title" class={ components.WideFormPage, "rounded-xl border bg-card shadow-sm" }>
 			<div class={ components.Section }>
 				<h1 id="permissions-title" class="text-xl font-semibold tracking-tight break-words">{ editorTitle(form.loaded) }</h1>
-				<p class="mt-2 text-sm text-muted-foreground break-words">
-					Credential <span class="font-medium text-foreground">{ form.credential.Name }</span>. Saving replaces the access of every selected account. Other accounts keep theirs.
-				</p>
+				<p class="mt-2 text-sm text-muted-foreground break-words">{ form.credential.Name }</p>
 			</div>
 			@permissionEditor(path, csrf, form)
 		</section>
@@ -24,7 +23,7 @@ templ permissionsView(base, csrf string, form permissionForm) {
 
 // dialogEditor is the editor in the dialog of the credential.
 templ dialogEditor(path, csrf string, form permissionForm) {
-	<p class="px-4 pt-4 text-sm text-muted-foreground break-words sm:px-6">{ editorTitle(form.loaded) } · { form.credential.Name }</p>
+	<p class="px-4 pt-4 text-sm text-muted-foreground break-words sm:px-6">{ form.credential.Name }</p>
 	@permissionEditor(path, csrf, form)
 }
 
@@ -108,14 +107,11 @@ templ accountFields(path string, form permissionForm) {
 			for _, account := range form.accounts {
 				<label class="flex min-h-11 min-w-0 items-center gap-3 py-1.5 text-sm">
 					@accountBox(account)
-					<span class="min-w-0">
-						<span class="block break-words">{ account.name }</span>
-						<span class="block text-xs text-muted-foreground break-all">
-							<code class="font-mono">{ account.slug }</code>
-							if account.operations > 0 {
-								· { count(account.operations, "operation") } now
-							}
-						</span>
+					<span class="min-w-0 break-words">
+						{ account.name }
+						if account.shared {
+							<code class="ml-1 font-mono text-xs text-muted-foreground break-all">{ account.slug }</code>
+						}
 					</span>
 				</label>
 			}
@@ -132,13 +128,8 @@ templ accountBox(account accountChoice) {
 }
 
 templ operationBox(op operationChoice) {
-	<span
-		if op.blocked == "" {
-			id={ "box-op-" + op.id }
-		}
-		class="inline-flex"
-	>
-		@components.Checkbox("op", op.id, op.checked, op.blocked != "")
+	<span id={ "box-op-" + op.id } class="inline-flex">
+		@components.Checkbox("op", op.id, op.checked, false)
 	</span>
 }
 
@@ -177,14 +168,14 @@ templ editorStatus(path string, form permissionForm) {
 		}
 	}
 	for _, resource := range form.reads {
-		@resourceBadges(resource)
+		@resourceNotes(resource)
 		@resourceCount(resource)
 		for _, toggle := range resource.toggles {
 			@readToggle(path, form, resource, toggle)
 		}
 	}
 	for _, resource := range form.changes {
-		@resourceBadges(resource)
+		@resourceNotes(resource)
 		for _, toggle := range resource.toggles {
 			@changeToggle(path, form, resource, toggle)
 		}
@@ -201,34 +192,37 @@ templ bulkButton(path string, form permissionForm, button zoneButton) {
 	@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: idleChoice + " " + button.class, Attributes: idleAttributes(choiceAttributes(form, path, button.id, button.change.String()), button.idle)}) { { button.label } }
 }
 
-templ zoneHead(title, text string, status templ.Component) {
-	<div class="min-w-0">
-		<div class="flex flex-wrap items-center gap-2">
-			<h2 class="text-sm font-semibold">{ title }</h2>
-			@status
-		</div>
-		<p class="mt-1 text-xs text-muted-foreground">{ text }</p>
+templ zoneHead(title string, status templ.Component) {
+	<div class="flex min-w-0 flex-wrap items-center gap-2">
+		<h2 class="text-sm font-semibold">{ title }</h2>
+		@status
 	</div>
 }
 
 templ readZoneStatus(selected selection) {
 	{{ reads := selected.level(admin.LevelRead) }}
-	<span id="status-reads" class="inline-flex">
-		@components.Badge("muted") { { strconv.Itoa(reads.granted()) } of { strconv.Itoa(reads.total) } }
-	</span>
+	<span id="status-reads" class="text-sm text-muted-foreground">{ strconv.Itoa(reads.granted()) } of { strconv.Itoa(reads.total) }</span>
 }
 
 templ changeZoneStatus(selected selection) {
-	<span id="status-changes" class="inline-flex flex-wrap gap-2">
-		for _, level := range []admin.Level{admin.LevelWrite, admin.LevelDelete} {
-			if n := selected.level(level).granted(); n > 0 {
-				@components.Badge(levelTone(level)) { { levelNoun(level, n) } }
-			}
-		}
-		if selected.level(admin.LevelWrite).granted()+selected.level(admin.LevelDelete).granted() == 0 {
-			@components.Badge("muted") { None }
+	<span id="status-changes" class="inline-flex flex-wrap gap-x-2 text-sm text-muted-foreground">
+		if changes := granted(selected.level(admin.LevelWrite), selected.level(admin.LevelDelete)); len(changes) > 0 {
+			@levelCounts(changes)
+		} else {
+			None
 		}
 	</span>
+}
+
+// levelCounts writes how many operations of each level are chosen. Only deletes
+// have a color.
+templ levelCounts(list []levelAccess) {
+	for i, access := range list {
+		if i > 0 {
+			<span aria-hidden="true">·</span>
+		}
+		<span class={ templ.KV("text-destructive", access.level == admin.LevelDelete) }>{ levelNoun(access.level, access.granted()) }</span>
+	}
 }
 
 templ readZone(path string, form permissionForm) {
@@ -237,7 +231,7 @@ templ readZone(path string, form permissionForm) {
 		<legend class="sr-only">Read</legend>
 		<div class={ components.Section, "flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6" }>
 			<div class="min-w-0">
-				@zoneHead("Read", "See data. Nothing changes in Olist.", readZoneStatus(form.selection))
+				@zoneHead("Read", readZoneStatus(form.selection))
 				@groupProblem("operations-note", form.problem, admin.FieldOperations)
 			</div>
 			<div class="grid grid-cols-2 gap-3 sm:flex sm:shrink-0">
@@ -275,27 +269,51 @@ templ readResource(path string, form permissionForm, resource resourceChoice) {
 			<summary class="flex min-h-11 cursor-pointer list-none items-center gap-2 py-1 pr-4 pl-14 text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset sm:pr-6 sm:pl-16 [&::-webkit-details-marker]:hidden">
 				<span class="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
 					<span class="min-w-0 font-medium break-words">{ resource.name }</span>
-					@resourceBadges(resource)
+					@resourceNotes(resource)
 				</span>
 				@resourceCount(resource)
 				@chevron()
 			</summary>
 			<ul class="grid border-t bg-background/60 px-4 py-2 sm:px-6">
 				for _, op := range resource.operations {
-					@operationRow(op, form.problem)
+					if op.blocked == "" {
+						@operationRow(op, form.problem)
+					}
 				}
+				@unsupportedOperations(resource.operations)
 			</ul>
 		</details>
 	</li>
 }
 
-templ resourceBadges(resource resourceChoice) {
-	<span id={ "badges-" + resource.key } class="inline-flex flex-wrap gap-2 empty:hidden">
+// unsupportedOperations lists, one step away, the operations of a resource
+// that cannot be granted, with the reason.
+templ unsupportedOperations(operations []operationChoice) {
+	if groups, n := unsupported(operations); n > 0 {
+		<li class="min-w-0">
+			<details>
+				<summary class="flex min-h-10 w-fit cursor-pointer list-none items-center gap-2 rounded-sm text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+					@chevron()
+					{ strconv.Itoa(n) } not available
+				</summary>
+				for _, group := range groups {
+					<p class="pb-2 pl-6 text-xs break-words text-muted-foreground"><span class="font-medium">{ group.reason }:</span> { strings.Join(group.names, " · ") }</p>
+				}
+			</details>
+		</li>
+	}
+}
+
+// resourceNotes stand at the end of the name of a resource, before its counts.
+templ resourceNotes(resource resourceChoice) {
+	<span id={ "notes-" + resource.key } class="ml-auto inline-flex flex-wrap items-center gap-x-3 text-xs empty:hidden">
 		if resource.filtered {
-			@components.Badge("info") { Filtered }
+			<span class="text-muted-foreground">Filtered</span>
 		}
 		if resource.denied {
-			@components.Badge("warning") { Denied by Olist }
+			@components.Notice("") {
+				Denied by Olist
+			}
 		}
 	</span>
 }
@@ -326,7 +344,7 @@ templ changeZone(path string, form permissionForm) {
 	<fieldset class={ components.Separated }>
 		<legend class="sr-only">Change data</legend>
 		<div class={ components.Section, "flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6" }>
-			@zoneHead("Change data", "Create, change and delete records in Olist.", changeZoneStatus(form.selection))
+			@zoneHead("Change data", changeZoneStatus(form.selection))
 			<div class="grid grid-cols-2 gap-3 sm:flex sm:shrink-0">
 				for _, button := range changeButtons(form.selection) {
 					@bulkButton(path, form, button)
@@ -338,9 +356,6 @@ templ changeZone(path string, form permissionForm) {
 				@changeResource(path, form, resource)
 			}
 		</ul>
-		if note := unsupportedNote(form); note != "" {
-			<p class={ components.Section, components.Separated, "text-xs text-muted-foreground" }>{ note }</p>
-		}
 	</fieldset>
 }
 
@@ -349,7 +364,7 @@ templ changeResource(path string, form permissionForm, resource resourceChoice) 
 		<div class="flex flex-col gap-2 px-4 pt-2 sm:flex-row sm:items-center sm:gap-6 sm:px-6">
 			<div class="flex min-h-10 min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
 				<h3 class="min-w-0 text-sm font-medium break-words">{ resource.name }</h3>
-				@resourceBadges(resource)
+				@resourceNotes(resource)
 			</div>
 			<div class="grid grid-cols-2 gap-3 sm:flex">
 				for _, toggle := range resource.toggles {
@@ -400,20 +415,15 @@ templ chevron() {
 	<svg aria-hidden="true" class="size-4 shrink-0 text-muted-foreground transition-transform [details[open]>summary>&]:rotate-90" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"></path></svg>
 }
 
+// operationRow is one operation that can be granted. Its route shows on hover.
 templ operationRow(op operationChoice, problem admin.FormError) {
-	<li class="group/op min-w-0">
-		<label class={ "flex min-h-11 items-center gap-3 py-1.5 text-sm", templ.KV("text-muted-foreground", op.blocked != "") }>
+	<li class="group/op @container min-w-0">
+		<label class="flex min-h-11 items-center gap-3 py-1.5 text-sm" title={ op.route }>
 			@operationBox(op)
-			<span class="min-w-0">
-				<span class="flex flex-wrap items-center gap-x-2 gap-y-1">
-					<span class="min-w-0 break-words">{ op.summary }</span>
-					if op.level != admin.LevelRead {
-						@components.Badge(levelTone(op.level)) { { levelTitle(op.level) } }
-					}
-				</span>
-				<code class="block font-mono text-xs text-muted-foreground break-all">{ op.route }</code>
-				if op.blocked != "" {
-					<span class="block text-xs text-muted-foreground">{ op.blocked }.</span>
+			<span class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+				<span class="min-w-0 break-words">{ op.summary }</span>
+				if op.level == admin.LevelDelete {
+					<span class="text-xs font-medium text-destructive">{ levelTitle(op.level) }</span>
 				}
 			</span>
 		</label>
@@ -437,21 +447,36 @@ templ operationDenials(op operationChoice) {
 	</div>
 }
 
-// filterList holds the fixed filters of an operation. It shows while the
-// operation is selected or holds a value.
+// filterList holds the fixed filters of an operation. The filters with a value
+// always show; the empty ones are one step away, while the operation is
+// selected.
 templ filterList(op operationChoice, problem admin.FormError) {
-	<details class={ "ml-8", templ.KV("hidden group-has-[input[name=op]:checked]/op:block", !op.filtersOpen) } open?={ op.filtersOpen }>
-		<summary class="flex min-h-11 w-fit cursor-pointer list-none items-center gap-2 rounded-sm text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
-			@chevron()
-			Fixed filters
-			<span class="sr-only">of { op.summary }</span>
-		</summary>
-		<div class="grid gap-x-6 gap-y-5 pt-1 pb-4 sm:grid-cols-2">
-			for _, filter := range op.filters {
+	{{ set, empty := splitFilters(op.filters, problem) }}
+	if len(set) > 0 {
+		<div class="ml-8 grid gap-x-6 gap-y-5 pt-1 pb-3 @sm:grid-cols-2">
+			for _, filter := range set {
 				@filterInput(filter, problem)
 			}
 		</div>
-	</details>
+	}
+	if len(empty) > 0 {
+		<details class="ml-8 hidden group-has-[input[name=op]:checked]/op:block">
+			<summary class="flex min-h-10 w-fit cursor-pointer list-none items-center gap-2 rounded-sm text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+				@chevron()
+				if len(set) > 0 {
+					More filters
+				} else {
+					Fixed filters
+				}
+				<span class="sr-only">of { op.summary }</span>
+			</summary>
+			<div class="grid gap-x-6 gap-y-5 pt-1 pb-4 @sm:grid-cols-2">
+				for _, filter := range empty {
+					@filterInput(filter, problem)
+				}
+			</div>
+		</details>
+	}
 }
 
 templ filterInput(filter filterChoice, problem admin.FormError) {
@@ -462,7 +487,7 @@ templ filterInput(filter filterChoice, problem admin.FormError) {
 			args.Placeholder = "e.g. first, second"
 		}
 	}}
-	<div class={ components.Field, "min-w-0" }>
+	<div class={ components.Field, "group/field min-w-0" }>
 		@components.Label(filter.field, "font-mono break-all") { { filter.name } }
 		if len(filter.options) > 0 {
 			@components.Select(args) {
@@ -478,43 +503,56 @@ templ filterInput(filter filterChoice, problem admin.FormError) {
 			if invalid {
 				<p role="alert" class={ components.Problem }>{ problem.Message }</p>
 			}
-			if filter.list {
-				<p class={ components.Hint }>Separate several values with commas.</p>
-			}
-			<p class={ "whitespace-pre-line break-words", components.Hint }>{ filter.help }</p>
+			// The help of Olist shows while the operator is in the field; a
+			// screen reader gets it with the field.
+			<div class={ "hidden group-focus-within/field:block", templ.KV("block!", filter.unknown) }>
+				if filter.list {
+					<p class={ components.Hint }>Separate several values with commas.</p>
+				}
+				<p class={ "whitespace-pre-line break-words", components.Hint }>{ filter.help }</p>
+			</div>
 		</div>
 	</div>
 }
 
-// grantWarnings are the warnings of what the form would grant.
+// grantWarnings are the warnings of what the form would grant, one step away.
+// A patch keeps the disclosure as the operator left it.
 templ grantWarnings(selected selection) {
 	if len(selected.exposures) == 0 {
 		<div id="grant-warnings" hidden></div>
 	} else {
-		<div id="grant-warnings" class={ components.Section, components.Separated, "grid gap-3" }>
-			@exposureWarnings(selected.exposures)
+		<div id="grant-warnings" class={ components.Separated, "px-4 py-2 sm:px-6" }>
+			<details data-preserve-attr="open">
+				<summary class="flex min-h-10 w-fit cursor-pointer list-none items-center gap-2 rounded-sm text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+					@chevron()
+					@components.Notice("") {
+						A filter leaves routes open
+					}
+				</summary>
+				<div class="grid gap-3 py-2">
+					@exposureWarnings(selected.exposures)
+				</div>
+			</details>
 		</div>
 	}
 }
 
 // saveSummary says what Save access would give each selected account.
 templ saveSummary(selected selection) {
-	<div id="save-summary" role="status" class="flex min-w-0 flex-wrap items-center gap-2 text-sm">
+	<div id="save-summary" role="status" class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm">
 		if selected.accounts == 0 {
 			<span class="font-semibold">No account selected</span>
 		} else {
 			<span class="font-semibold">On { count(selected.accounts, "account") }:</span>
 		}
-		if selected.operations() == 0 {
-			<span class="text-muted-foreground">No operation selected</span>
-		}
-		for _, access := range selected.levels {
-			if access.granted() > 0 {
-				@components.Badge(levelTone(access.level)) { { levelNoun(access.level, access.granted()) } }
+		if chosen := granted(selected.levels...); len(chosen) > 0 {
+			@levelCounts(chosen)
+			if selected.filters > 0 {
+				<span aria-hidden="true">·</span>
+				<span>{ count(selected.filters, "fixed filter") }</span>
 			}
-		}
-		if selected.filters > 0 {
-			@components.Badge("info") { { count(selected.filters, "fixed filter") } }
+		} else {
+			<span class="text-muted-foreground">No operation selected</span>
 		}
 	</div>
 }

@@ -1,6 +1,7 @@
 package web
 
 import (
+	"slices"
 	"strconv"
 
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
@@ -115,21 +116,48 @@ func changeButtons(selected selection) []zoneButton {
 	}
 }
 
-// unsupportedNote says which resources take writes, while others have writes
-// that cannot be granted.
-func unsupportedNote(form permissionForm) string {
-	var names []string
-	for _, resource := range form.changes {
-		names = append(names, resource.name)
-	}
-	for _, resource := range form.reads {
-		for _, op := range resource.operations {
-			if op.blocked != "" && op.level != admin.LevelRead {
-				return "The Gateway supports writes only for " + joinNames(names) + ". Other writes show under their resource, in Read."
-			}
+// splitFilters separates the filters that hold a value, or an error, from the
+// empty ones.
+func splitFilters(filters []filterChoice, problem admin.FormError) (set, empty []filterChoice) {
+	for _, filter := range filters {
+		if filter.value != "" || problem.Field == filter.field {
+			set = append(set, filter)
+		} else {
+			empty = append(empty, filter)
 		}
 	}
-	return ""
+	return set, empty
+}
+
+// granted returns the levels of which something is chosen.
+func granted(list ...levelAccess) []levelAccess {
+	return slices.DeleteFunc(slices.Clone(list), func(access levelAccess) bool { return access.granted() == 0 })
+}
+
+// unsupportedGroup is the operations that cannot be granted for one reason.
+type unsupportedGroup struct {
+	reason string
+	names  []string
+}
+
+// unsupported groups the operations that cannot be granted by their reason, and
+// counts them.
+func unsupported(operations []operationChoice) ([]unsupportedGroup, int) {
+	var groups []unsupportedGroup
+	var n int
+	for _, op := range operations {
+		if op.blocked == "" {
+			continue
+		}
+		n++
+		at := slices.IndexFunc(groups, func(group unsupportedGroup) bool { return group.reason == op.blocked })
+		if at < 0 {
+			at = len(groups)
+			groups = append(groups, unsupportedGroup{reason: op.blocked})
+		}
+		groups[at].names = append(groups[at].names, op.summary)
+	}
+	return groups, n
 }
 
 func levelTitle(level admin.Level) string {
