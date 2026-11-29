@@ -19,9 +19,9 @@ import (
 type AgentResource string
 
 const (
-	AgentOrders      AgentResource = "pedido"
-	AgentContacts    AgentResource = "contato"
-	AgentProducts    AgentResource = "produto"
+	AgentOrders      AgentResource = replica.OrdersName
+	AgentContacts    AgentResource = replica.ContactsName
+	AgentProducts    AgentResource = replica.ProductsName
 	AgentRowLimit                  = 25
 	agentRowBytes                  = 8 << 10
 	agentDetailBytes               = 32 << 10
@@ -178,6 +178,7 @@ func agentQuery(accountID string, request AgentRequest) (string, []any, error) {
 	if request.ID != 0 {
 		add(" AND p.olist_id=$%d::bigint", request.ID)
 		predicates.WriteString(" AND p.detail IS NOT NULL AND NOT p.detail_pending")
+		add(" AND p."+detailCurrent, replica.SyncedResource(string(request.Resource)).Interval)
 	}
 	if request.CustomerID != 0 {
 		add(" AND p.list_item->'cliente'->'id'=to_jsonb($%d::bigint)", request.CustomerID)

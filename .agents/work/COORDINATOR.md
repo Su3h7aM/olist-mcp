@@ -82,6 +82,7 @@ Fields: issue, harness/model/effort, kind, result (gate first pass y/n), coordin
 | 0072 | opencode hungerg-free | dashboard feature slice | y | none | none reported | one run | Full UI review evidence (non-UTC zone, widths, themes, no-JS), found a Datastar morph quirk and solved it in Datastar. Good. |
 | 0075 | pi deepseek high | naming data + review-file format | y | none | none reported | one run | Did the full scope after the coordinator answer; made relation targets reviewed data instead of heuristics. Good. |
 | 0073 | codex sol medium | security policy + migration + dashboard | y | none | none reported | one run, one proposal | Migration proven never to widen a credential; UI evidence complete. Good. |
+| 0071 | codex sol medium | sync freshness + migration + dashboard | y | none | none reported | one run, no question | Typed fields as registry data; English coverage keys. Freshness bound is now exactly the interval (D0064). Good. |
 | 0075 (1st) | codex terra high | naming data | n/a | none | none | short | Stopped on a partial-scope question with a clear answer (2nd terra stop of this kind). Prefer sol or deepseek for scoped work. |
 
 ## Parallelism

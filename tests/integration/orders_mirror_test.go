@@ -101,7 +101,7 @@ func TestOrderMirrorReplicaParity(t *testing.T) {
 	defer cancel()
 	for {
 		var done bool
-		err := e.pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM replica_coverage WHERE account_id=$1 AND resource='pedido' AND initial_load_done)`, e.ids[first]).Scan(&done)
+		err := e.pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM replica_coverage WHERE account_id=$1 AND resource=$2 AND initial_load_done)`, e.ids[first], replica.Orders.Name).Scan(&done)
 		if err != nil {
 			t.Fatal(err)
 		}

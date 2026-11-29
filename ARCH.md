@@ -116,7 +116,7 @@ All in one module, `github.com/Su3h7aM/olist-mcp`, one binary (`cmd/gateway`).
 - Typed columns for the fields used in filters, joins and aggregates; money as `numeric`. The full last Olist response in `raw jsonb`, hidden from the query layer and from clients.
 - Codes stored exactly as Olist returns them. Labels live in `internal/labels`.
 - Each row: `synced_at`, `olist_updated_at` (when Olist gives it), `deleted_at` (tombstone; nothing is hard-deleted because of an upstream loss), a revision for conditional upserts.
-- Coverage per account and resource: whether the initial load finished, last sync, lag, last error. The mirror and the MCP use it to decide replica or read-through. Only the dashboard shows it; clients never see it (D0058).
+- Coverage per account and resource (keyed by the English table name): whether the initial load finished, last sync, when the last complete list was observed and how long it took, last error. List freshness is the age of that observation; each record also has its own `detail_checked_at`. A changed list row queues its detail, and a bounded sweep (registry data) checks the others. The mirror and the MCP use list freshness and per-record detail age to decide replica or read-through. Only the dashboard shows it; clients never see it (D0058).
 - Schema changes are reviewed migrations. A generator compares the OpenAPI with the mapping and reports drift; it does not create tables by itself.
 
 ## Sync

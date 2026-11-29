@@ -20,6 +20,7 @@ type ResourceSpec struct {
 	DecodePage      func([]byte, int64, int64) (ListPage, error)
 	StorePage       func(context.Context, Tx, string, ListPage, int64, int64, bool) error
 	Detail          DetailPolicy
+	typedFields     []typedField
 	MarkerOperation string
 	StoreMarkers    func(context.Context, Tx, string, int64, int64, []byte) error
 }
@@ -34,6 +35,7 @@ type ResourceRelation struct {
 // A detail operation without a store function is fetched only as a dependency.
 type DetailPolicy struct {
 	Operation                   string
+	UpdateField                 string
 	ActivePredicate             string
 	PendingPredicate            string
 	OrderBy                     string
@@ -47,63 +49,78 @@ type DetailPolicy struct {
 type DetailRefresh struct {
 	Batch             int
 	Interval          time.Duration
-	Predicate         string
 	InvalidateMarkers bool
 }
 
 const (
-	updateFilter    = "dataAtualizacao"
-	detailPending   = "detail_pending"
-	financialActive = "(status IN ('aberto','parcial','atrasadas'))"
-	financialOrder  = "issue_date DESC NULLS LAST,olist_id DESC"
-	referenceOrder  = "list_revision DESC NULLS LAST,olist_id DESC"
-	clearMarkers    = ",markers=NULL"
+	updateFilter        = "dataAtualizacao"
+	detailPending       = "detail_pending"
+	financialActive     = "(status IN ('aberto','parcial','atrasadas'))"
+	financialOrder      = "issue_date DESC NULLS LAST,olist_id DESC"
+	referenceOrder      = "list_revision DESC NULLS LAST,olist_id DESC"
+	detailSweepBatch    = 20
+	detailSweepInterval = time.Hour
+)
+
+const (
+	OrdersName   = "orders"
+	ContactsName = "contacts"
+	ProductsName = "products"
 )
 
 // Orders is the order list with the order details.
-var Orders = Resource{Name: "pedido", tableName: "orders", Label: "Orders", Interval: 15 * time.Minute}
+var Orders = Resource{Name: OrdersName, Label: "Orders", Interval: 15 * time.Minute}
 
 // Receivables covers the receivable list and details.
-var Receivables = Resource{Name: "conta_receber", tableName: "receivables", Label: "Receivables", Interval: 15 * time.Minute}
+var Receivables = Resource{Name: "receivables", Label: "Receivables", Interval: 15 * time.Minute}
 
 // Payables covers the payable list and details.
-var Payables = Resource{Name: "conta_pagar", tableName: "payables", Label: "Payables", Interval: 15 * time.Minute}
+var Payables = Resource{Name: "payables", Label: "Payables", Interval: 15 * time.Minute}
 
 // Contacts and Products cover their standalone lists and details.
 var (
-	Contacts = Resource{Name: "contato", tableName: "contacts", Label: "Contacts", Interval: 15 * time.Minute}
-	Products = Resource{Name: "produto", tableName: "products", Label: "Products", Interval: 15 * time.Minute}
+	Contacts = Resource{Name: ContactsName, Label: "Contacts", Interval: 15 * time.Minute}
+	Products = Resource{Name: ProductsName, Label: "Products", Interval: 15 * time.Minute}
 )
 
 var (
-	carriers                 = Resource{Name: "transportador", tableName: "carriers"}
-	sellers                  = Resource{Name: "seller", tableName: "sellers", Label: "Sellers", Interval: 15 * time.Minute}
-	ecommerce                = Resource{Name: "ecommerce", tableName: "ecommerce"}
-	deposits                 = Resource{Name: "deposit", tableName: "deposits", Label: "Deposits", Interval: 15 * time.Minute}
-	shippingMethods          = Resource{Name: "forma_envio", tableName: "shipping_methods"}
-	freightMethods           = Resource{Name: "forma_frete", tableName: "freight_methods"}
-	priceLists               = Resource{Name: "lista_preco", tableName: "price_lists"}
-	transactionTypes         = Resource{Name: "natureza_operacao", tableName: "transaction_types"}
-	intermediaries           = Resource{Name: "intermediador", tableName: "intermediaries"}
-	receivingMethods         = Resource{Name: "forma_recebimento", tableName: "receiving_methods"}
-	paymentTypes             = Resource{Name: "forma_pagamento", tableName: "payment_types"}
-	paymentMethods           = Resource{Name: "meio_pagamento", tableName: "payment_methods"}
-	revenueExpenseCategories = Resource{Name: "categoria_receita_despesa", tableName: "revenue_expense_categories"}
-	invoices                 = Resource{Name: "nota_fiscal", tableName: "invoices"}
-	orderItems               = Resource{Name: "order_items", tableName: "order_items"}
+	carriers                 = Resource{Name: "carriers"}
+	sellers                  = Resource{Name: "sellers", Label: "Sellers", Interval: 15 * time.Minute}
+	ecommerce                = Resource{Name: "ecommerce"}
+	deposits                 = Resource{Name: "deposits", Label: "Deposits", Interval: 15 * time.Minute}
+	shippingMethods          = Resource{Name: "shipping_methods"}
+	freightMethods           = Resource{Name: "freight_methods"}
+	priceLists               = Resource{Name: "price_lists"}
+	transactionTypes         = Resource{Name: "transaction_types"}
+	intermediaries           = Resource{Name: "intermediaries"}
+	receivingMethods         = Resource{Name: "receiving_methods"}
+	paymentTypes             = Resource{Name: "payment_types"}
+	paymentMethods           = Resource{Name: "payment_methods"}
+	revenueExpenseCategories = Resource{Name: "revenue_expense_categories"}
+	invoices                 = Resource{Name: "invoices"}
+	orderItems               = Resource{Name: "order_items"}
 )
 
 var registry []ResourceSpec
+
+var standardDetailRefresh = DetailRefresh{Batch: detailSweepBatch, Interval: detailSweepInterval}
 
 func init() {
 	// Bind the storage methods after the resource identities are initialized.
 	registry = []ResourceSpec{
 		{
-			Resource: Orders, ListOperation: ListOrders, UpdateFilter: updateFilter, FormatUpdate: dateOnly,
+			Resource: Orders, typedFields: []typedField{
+				{column: "order_number", cast: "bigint", detailPath: "numeroPedido"},
+				{column: "status", cast: "bigint", detailPath: "situacao"},
+				{column: "origin", cast: "bigint", detailPath: "origemPedido"},
+				{column: "total_value", cast: "numeric", detailPath: "valorTotalPedido", listPath: "valor"},
+				{column: "created_at", detailPath: "data", listPath: "dataCriacao"},
+				{column: "ecommerce_order_number", detailPath: "ecommerce,numeroPedidoEcommerce"},
+			}, ListOperation: ListOrders, UpdateFilter: updateFilter, FormatUpdate: dateOnly,
 			DecodePage: DecodeOrderPage, StorePage: StoreOrderPage, MarkerOperation: GetOrderMarkers, StoreMarkers: StoreMarkers,
 			Detail: DetailPolicy{Operation: GetOrder, ActivePredicate: "(status IN (0,3,4,7))", PendingPredicate: detailPending,
-				OrderBy: "created_at DESC NULLS LAST,olist_id DESC", MissingFields: clearMarkers, MissingGuard: " AND write_revision <= $4",
-				Dependencies: OrderDependencies, Store: StoreOrderDetail},
+				OrderBy: "created_at DESC NULLS LAST,olist_id DESC", MissingFields: ",markers=CASE WHEN markers_revision>$4 THEN markers END", MissingGuard: " AND write_revision <= $4",
+				Dependencies: OrderDependencies, Store: StoreOrderDetail, Refresh: standardDetailRefresh},
 			Relations: []ResourceRelation{
 				{"customer_id", Contacts}, {"carrier_id", carriers}, {"seller_id", sellers}, {"ecommerce_id", ecommerce},
 				{"deposit_id", deposits}, {"shipping_method_id", shippingMethods}, {"freight_method_id", freightMethods},
@@ -113,32 +130,47 @@ func init() {
 			},
 		},
 		{
-			Resource: Receivables, ListOperation: ReceivableAccount.ListOperation, UpdateFilter: updateFilter, FormatUpdate: FormatReceivableUpdate,
+			Resource: Receivables, typedFields: append(slices.Clone(financialTypedFields), typedField{column: "bank_number", detailPath: "numeroBanco"}), ListOperation: ReceivableAccount.ListOperation, UpdateFilter: updateFilter, FormatUpdate: FormatReceivableUpdate,
 			DecodePage: ReceivableAccount.DecodePage, StorePage: ReceivableAccount.StorePage,
 			MarkerOperation: ReceivableAccount.MarkerOperation, StoreMarkers: ReceivableAccount.StoreMarkers,
 			Detail: DetailPolicy{Operation: ReceivableAccount.DetailOperation, ActivePredicate: financialActive, PendingPredicate: detailPending,
-				OrderBy: financialOrder, MissingFields: clearMarkers, Dependencies: ReceivableAccount.Dependencies, Store: ReceivableAccount.StoreDetail},
+				OrderBy: financialOrder, MissingFields: ",markers=CASE WHEN markers_revision>$4 THEN markers END", Dependencies: ReceivableAccount.Dependencies, Store: ReceivableAccount.StoreDetail, Refresh: standardDetailRefresh},
 			Relations: []ResourceRelation{{"contact_id", Contacts}, {"revenue_expense_category_id", revenueExpenseCategories}, {ReceivableAccount.methodColumn, receivingMethods}},
 		},
 		{
-			Resource: Contacts, Reference: true, ListOperation: ListContacts, UpdateFilter: updateFilter, FormatUpdate: dateTime,
+			Resource: Contacts, Reference: true, typedFields: []typedField{
+				{column: "name", detailPath: "nome"},
+				{column: "code", detailPath: "codigo"},
+				{column: "tax_id", detailPath: "cpfCnpj"},
+				{column: "status", detailPath: "situacao"},
+				{column: "person_type", detailPath: "tipoPessoa"},
+				{column: "email", detailPath: "email"},
+				{column: "phone", detailPath: "telefone"},
+			}, ListOperation: ListContacts, UpdateFilter: updateFilter, FormatUpdate: dateTime,
 			DecodePage: DecodeContactProductPage, StorePage: Contacts.StoreReferencePage,
-			Detail: DetailPolicy{Operation: GetContact, ActivePredicate: "(list_item->>'situacao' IN ('A','B'))", PendingPredicate: detailPending,
-				OrderBy: referenceOrder, MissingFields: ",detail_loaded=false", Store: Contacts.StoreReferenceDetail},
+			Detail: DetailPolicy{Operation: GetContact, UpdateField: updateFilter, ActivePredicate: "(list_item->>'situacao' IN ('A','B'))", PendingPredicate: detailPending,
+				OrderBy: referenceOrder, MissingFields: ",detail_loaded=false", Store: Contacts.StoreReferenceDetail, Refresh: standardDetailRefresh},
 		},
 		{
-			Resource: Products, Reference: true, ListOperation: ListProducts, UpdateFilter: "dataAlteracao", FormatUpdate: dateTime,
+			Resource: Products, Reference: true, typedFields: []typedField{
+				{column: "name", detailPath: "descricao"},
+				{column: "sku", detailPath: "sku"},
+				{column: "status", detailPath: "situacao"},
+				{column: "type", detailPath: "tipo"},
+				{column: "price", cast: "numeric", detailPath: "precos,preco"},
+				{column: "brand", detailPath: "marca,nome", detailOnly: true},
+			}, ListOperation: ListProducts, UpdateFilter: "dataAlteracao", FormatUpdate: dateTime,
 			DecodePage: DecodeContactProductPage, StorePage: Products.StoreReferencePage,
 			Detail: DetailPolicy{Operation: GetProduct, ActivePredicate: "(list_item->>'situacao' = 'A')", PendingPredicate: detailPending,
-				OrderBy: referenceOrder, MissingFields: ",detail_loaded=false", Store: Products.StoreReferenceDetail},
+				OrderBy: referenceOrder, MissingFields: ",detail_loaded=false", Store: Products.StoreReferenceDetail, Refresh: standardDetailRefresh},
 		},
 		{
-			Resource: Payables, ListOperation: PayableAccount.ListOperation, DecodePage: PayableAccount.DecodePage, StorePage: PayableAccount.StorePage,
+			Resource: Payables, typedFields: financialTypedFields, ListOperation: PayableAccount.ListOperation, DecodePage: PayableAccount.DecodePage, StorePage: PayableAccount.StorePage,
 			MarkerOperation: PayableAccount.MarkerOperation, StoreMarkers: PayableAccount.StoreMarkers,
 			Detail: DetailPolicy{Operation: PayableAccount.DetailOperation, ActivePredicate: financialActive, PendingPredicate: detailPending,
-				OrderBy: financialOrder, MissingFields: ",detail_checked_at=statement_timestamp(),markers=CASE WHEN markers_revision<$4 THEN NULL ELSE markers END",
+				OrderBy: financialOrder, MissingFields: ",markers=CASE WHEN markers_revision>$4 THEN markers END",
 				Dependencies: PayableAccount.Dependencies, Store: PayableAccount.StoreDetail,
-				Refresh: DetailRefresh{Batch: 20, Interval: time.Hour, Predicate: "NOT detail_pending AND detail_checked_at < $2 AND scan_revision=$3", InvalidateMarkers: true}},
+				Refresh: DetailRefresh{Batch: detailSweepBatch, Interval: detailSweepInterval, InvalidateMarkers: true}},
 			Relations: []ResourceRelation{{"contact_id", Contacts}, {"revenue_expense_category_id", revenueExpenseCategories}, {PayableAccount.methodColumn, paymentTypes}},
 		},
 		{Resource: orderItems, Parent: Orders, Relations: []ResourceRelation{{"order_id", Orders}, {"product_id", Products}}},
@@ -159,6 +191,17 @@ func init() {
 		{Resource: revenueExpenseCategories, Reference: true},
 		{Resource: invoices, Reference: true, Detail: DetailPolicy{Operation: "ObterNotaFiscalAction"}},
 	}
+}
+
+var financialTypedFields = []typedField{
+	{column: "status", detailPath: "situacao"},
+	{column: "issue_date", cast: "date", detailPath: "data"},
+	{column: "due_date", cast: "date", detailPath: "dataVencimento"},
+	{column: "document_number", detailPath: "numeroDocumento"},
+	{column: "document_series", detailPath: "serieDocumento"},
+	{column: "value", cast: "numeric", detailPath: "valor"},
+	{column: "balance", cast: "numeric", detailPath: "saldo"},
+	{column: "paid_amount", cast: "numeric", detailPath: "valorPago", detailOnly: true},
 }
 
 func dateOnly(t time.Time) string { return t.Format(time.DateOnly) }
@@ -185,4 +228,4 @@ func ResourceByName(name string) (ResourceSpec, bool) {
 }
 
 // TableName returns the unqualified English SQL table name.
-func (r Resource) TableName() string { return r.tableName }
+func (r Resource) TableName() string { return r.Name }

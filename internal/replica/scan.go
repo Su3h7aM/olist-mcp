@@ -62,10 +62,10 @@ func (r Resource) CompleteSweep(ctx context.Context, tx Tx, account string, revi
 	return nil
 }
 
-func (r Resource) Table() string { return pgx.Identifier{"replica", r.tableName}.Sanitize() }
+func (r Resource) Table() string { return pgx.Identifier{"replica", r.Name}.Sanitize() }
 
 func (r Resource) ScanTable() string {
-	return pgx.Identifier{"replica", r.tableName + "_scan"}.Sanitize()
+	return pgx.Identifier{"replica", r.Name + "_scan"}.Sanitize()
 }
 
 func (r Resource) SweepReady(ctx context.Context, db interface {

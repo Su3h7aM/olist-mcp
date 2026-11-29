@@ -91,10 +91,11 @@ func ConfirmOrderWrite(ctx context.Context, tx OrderTx, account string, id, revi
 
 // StoreOrderPage saves list observations. scan is nonzero for an unfiltered
 // sweep. updated is true for the incremental updates selected by Olist.
-func StoreOrderPage(ctx context.Context, tx OrderTx, account string, page OrderPage, revision, scan int64, updated bool) error {
+func StoreOrderPage(ctx context.Context, tx OrderTx, account string, page OrderPage, revision, scan int64, _ bool) error {
 	if err := lockOrders(ctx, tx, account); err != nil {
 		return err
 	}
+	typed := Orders.typedProjection(false, "p", "list_item")
 	for i, body := range page.Items {
 		f, id, err := orderFields(body, listFields)
 		if err != nil {
@@ -111,25 +112,21 @@ func StoreOrderPage(ctx context.Context, tx OrderTx, account string, page OrderP
 		}
 		if _, err := tx.Exec(ctx, `
 INSERT INTO replica.orders AS p (account_id, olist_id, list_item, raw, revision, list_revision, detail_pending,
- order_number, status, origin, total_value, created_at, ecommerce_order_number, customer_id, carrier_id, seller_id, ecommerce_id)
-SELECT $1, $2, $3, $3, $4, $4, true,
- (r->>'numeroPedido')::bigint, (r->>'situacao')::bigint, (r->>'origemPedido')::bigint, NULLIF(r->>'valor', '')::numeric,
- r->>'dataCriacao', r->'ecommerce'->>'numeroPedidoEcommerce', $5, $6, $7, $8 FROM (SELECT $3::jsonb r) s
+ customer_id, carrier_id, seller_id, ecommerce_id`+typed.columns+`)
+SELECT $1, $2, $3, $3, $4, $4, true, $5, $6, $7, $8`+typed.values+` FROM (SELECT $3::jsonb r) s
 ON CONFLICT (account_id, olist_id) DO UPDATE SET
- list_item = excluded.list_item, list_revision = excluded.list_revision, order_number = excluded.order_number,
- status = excluded.status, origin = excluded.origin, total_value = excluded.total_value, created_at = excluded.created_at,
- ecommerce_order_number = excluded.ecommerce_order_number,
- customer_id = CASE WHEN p.detail IS NULL THEN excluded.customer_id ELSE p.customer_id END,
- carrier_id = CASE WHEN p.detail IS NULL THEN excluded.carrier_id ELSE p.carrier_id END,
- seller_id = CASE WHEN p.detail IS NULL THEN excluded.seller_id ELSE p.seller_id END,
- ecommerce_id = CASE WHEN p.detail IS NULL THEN excluded.ecommerce_id ELSE p.ecommerce_id END,
- detail_pending = p.detail_pending OR (p.revision < excluded.revision AND ($9 OR p.list_item IS DISTINCT FROM excluded.list_item)),
+ list_item = excluded.list_item, list_revision = excluded.list_revision`+typed.assignments+`,
+ `+referenceAssignment("p", "customer_id", "list_item", "cliente")+`,
+ `+referenceAssignment("p", "carrier_id", "list_item", "transportador")+`,
+ `+referenceAssignment("p", "seller_id", "list_item", "vendedor")+`,
+ `+referenceAssignment("p", "ecommerce_id", "list_item", "ecommerce")+`,
+ detail_pending = p.detail_pending OR (p.revision < excluded.revision AND (p.deleted_at IS NOT NULL OR p.list_item IS DISTINCT FROM excluded.list_item)),
  raw = CASE WHEN p.detail IS NULL THEN excluded.raw ELSE p.raw END,
  revision = CASE WHEN p.detail IS NULL THEN excluded.revision ELSE p.revision END,
  synced_at = excluded.synced_at, deleted_at = NULL, missed_scans=0
 WHERE p.write_revision <= excluded.revision AND (p.deleted_at IS NULL OR p.revision < excluded.revision)
  AND replica.observation_is_current(COALESCE(p.list_revision, 0), excluded.list_revision, NULL, NULL)`,
-			account, id, body, revision, refs["customer_id"], refs["carrier_id"], refs["seller_id"], refs["ecommerce_id"], updated); err != nil {
+			account, id, body, revision, refs["customer_id"], refs["carrier_id"], refs["seller_id"], refs["ecommerce_id"]); err != nil {
 			return err
 		}
 		if scan != 0 {
@@ -170,17 +167,19 @@ func StoreOrderDetail(ctx context.Context, tx OrderTx, account string, upstreamI
 		columns = append(columns, column)
 		args = append(args, refs[column])
 		values = append(values, fmt.Sprintf("$%d", len(args)))
-		assignments = append(assignments, column+"=excluded."+column)
+		if ref.body != nil {
+			assignments = append(assignments, ","+column+"=excluded."+column)
+		}
 	}
+	typed := Orders.typedProjection(true, "p", "detail")
 	var localID int64
-	err = tx.QueryRow(ctx, `INSERT INTO replica.orders AS p (account_id, olist_id, detail, raw, revision, markers, markers_revision, `+strings.Join(columns, ",")+`)
-VALUES ($1,$2,$3,$3,$4,$5,$4,`+strings.Join(values, ",")+`)
+	err = tx.QueryRow(ctx, `INSERT INTO replica.orders AS p (account_id, olist_id, detail, raw, revision, markers, markers_revision, `+strings.Join(columns, ",")+typed.columns+`,detail_checked_at)
+SELECT $1,$2,$3,$3,$4,$5,$4,`+strings.Join(values, ",")+typed.values+`,statement_timestamp() FROM (SELECT $3::jsonb r) s
 ON CONFLICT (account_id,olist_id) DO UPDATE SET detail=excluded.detail, raw=excluded.raw, revision=excluded.revision,
- synced_at=excluded.synced_at, deleted_at=NULL, missed_scans=0, detail_pending=COALESCE(p.list_revision > excluded.revision,false),
+ synced_at=excluded.synced_at, deleted_at=NULL, missed_scans=0, detail_pending=false,
  markers=CASE WHEN p.markers_revision > excluded.revision THEN p.markers ELSE excluded.markers END,
- markers_revision=GREATEST(p.markers_revision,excluded.markers_revision),
- `+strings.Join(assignments, ",")+`
-WHERE p.write_revision <= excluded.revision
+ markers_revision=GREATEST(p.markers_revision,excluded.markers_revision)`+strings.Join(assignments, "")+typed.assignments+`,detail_checked_at=excluded.detail_checked_at
+WHERE p.write_revision <= excluded.revision AND COALESCE(p.list_revision,0) <= excluded.revision
  AND (replica.observation_is_current(p.revision, excluded.revision, p.olist_updated_at, excluded.olist_updated_at)
  OR (p.detail IS NULL AND p.deleted_at IS NULL AND excluded.revision = p.revision))
 RETURNING id`, args...).Scan(&localID)
@@ -198,7 +197,7 @@ RETURNING id`, args...).Scan(&localID)
 		if json.Unmarshal(item, &row) != nil || row == nil {
 			return errors.New("invalid order item")
 		}
-		product, err := StoreReference(ctx, tx, account, "produto", revision, row["produto"], false)
+		product, err := StoreReference(ctx, tx, account, Products.Name, revision, row["produto"], false)
 		if err != nil {
 			return err
 		}

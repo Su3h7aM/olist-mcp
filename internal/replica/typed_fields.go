@@ -1,0 +1,65 @@
+package replica
+
+import "strings"
+
+// typedField maps a scalar to its JSON path in the list and detail responses.
+// An empty list path uses the detail path. Detail-only fields have no list path.
+type typedField struct {
+	column, cast, detailPath, listPath string
+	detailOnly                         bool
+}
+
+type typedProjection struct {
+	columns, values, assignments, observedAssignments string
+}
+
+func projectFields(fields []typedField, detail bool, alias, payload string) typedProjection {
+	var p typedProjection
+	for _, field := range fields {
+		path := field.detailPath
+		if !detail {
+			if field.detailOnly {
+				continue
+			}
+			if field.listPath != "" {
+				path = field.listPath
+			}
+		}
+		key := "'{" + path + "}'"
+		value := "r#>>" + key
+		if field.cast != "" {
+			value = "NULLIF(" + value + ",'')::" + field.cast
+		}
+		p.columns += "," + field.column
+		p.values += "," + value
+		p.assignments += "," + observedUpsert(alias, field.column, payload, key)
+		p.observedAssignments += "," + assignObserved(field.column, "r", key, value, alias, " AND "+alias+".revision <= $4")
+	}
+	return p
+}
+
+func (r Resource) typedProjection(detail bool, alias, payload string) typedProjection {
+	for _, spec := range registry {
+		if spec.Name == r.Name {
+			return projectFields(spec.typedFields, detail, alias, payload)
+		}
+	}
+	return typedProjection{}
+}
+
+// referenceAssignment keeps a foreign key when the observation omits its field.
+func referenceAssignment(alias, column, payload string, path ...string) string {
+	return observedUpsert(alias, column, payload, "'{"+strings.Join(path, ",")+"}'")
+}
+
+func observedUpsert(alias, column, payload, path string) string {
+	guard := ""
+	if payload == "list_item" {
+		guard = " AND " + alias + ".revision <= excluded.list_revision"
+	}
+	return assignObserved(column, "excluded."+payload, path, "excluded."+column, alias, guard)
+}
+
+func assignObserved(column, source, path, value, alias, guard string) string {
+	return column + "=CASE WHEN " + source + "#>" + path + " IS NOT NULL" + guard + " THEN " + value + " ELSE " + alias + "." + column + " END"
+}

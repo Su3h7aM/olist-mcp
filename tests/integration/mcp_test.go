@@ -312,7 +312,7 @@ func seedMCP(t *testing.T, e *env, slug string, number int, name string) {
 			return err
 		}
 		_, err := tx.Exec(ctx, `INSERT INTO replica_coverage (account_id,resource,initial_load_done,last_sync,lag,list_observed_at)
- VALUES ($1,'pedido',true,statement_timestamp(),interval '0',statement_timestamp())`, account)
+ VALUES ($1,$2,true,statement_timestamp(),interval '0',statement_timestamp())`, account, replica.Orders.Name)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -328,8 +328,8 @@ func testMCPCoverageScope(t *testing.T, e *env, first, second string) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var permitted, denied bool
-	err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM replica.read_coverage($1, 'pedido')),
- EXISTS (SELECT FROM replica.read_coverage($2, 'pedido'))`, e.ids[first], e.ids[second]).Scan(&permitted, &denied)
+	err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM replica.read_coverage($1, $3)),
+ EXISTS (SELECT FROM replica.read_coverage($2, $3))`, e.ids[first], e.ids[second], replica.Orders.Name).Scan(&permitted, &denied)
 	if err != nil || !permitted || denied {
 		t.Fatalf("coverage scope permitted=%v denied=%v: %v", permitted, denied, err)
 	}

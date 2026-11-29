@@ -18,6 +18,7 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/jobs"
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
+	"github.com/Su3h7aM/olist-mcp/internal/storage"
 	replicasync "github.com/Su3h7aM/olist-mcp/internal/sync"
 )
 
@@ -155,8 +156,19 @@ func TestPayablesSync(t *testing.T) {
 		t.Fatal("an immediate list scan fetched unchanged details")
 	}
 	var lagSeconds float64
-	if err := pool.QueryRow(ctx, `SELECT extract(epoch from lag) FROM replica_coverage WHERE account_id=$1 AND resource=$2`, firstReplicaAccount, replica.Payables.Name).Scan(&lagSeconds); err != nil || lagSeconds < 45*60 {
-		t.Fatalf("coverage did not include the age of the oldest detail: %v, %v", lagSeconds, err)
+	if err := pool.QueryRow(ctx, `SELECT extract(epoch from lag) FROM replica_coverage WHERE account_id=$1 AND resource=$2`, firstReplicaAccount, replica.Payables.Name).Scan(&lagSeconds); err != nil || lagSeconds >= replica.Payables.Interval.Seconds() {
+		t.Fatalf("coverage list lag exceeded the sync interval: %v, %v", lagSeconds, err)
+	}
+	counts, err := storage.New(pool, nil).ReplicaCounts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, count := range counts {
+		if count.AccountID == firstReplicaAccount && count.Resource == replica.Payables.Name {
+			if count.OldestDetailCheck == nil || time.Since(*count.OldestDetailCheck) < 45*time.Minute {
+				t.Fatalf("oldest detail check: %v", count.OldestDetailCheck)
+			}
+		}
 	}
 	if _, err := pool.Exec(ctx, `UPDATE jobs SET checkpoint=jsonb_set(checkpoint,'{LastRefresh}',to_jsonb(statement_timestamp()-interval '2 hours')) WHERE id=$1`, ids[firstReplicaAccount]); err != nil {
 		t.Fatal(err)

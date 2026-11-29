@@ -57,7 +57,7 @@ func TestSyncStatusStates(t *testing.T) {
 	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 	ago := func(d time.Duration) *time.Time { at := now.Add(-d); return &at }
 	took := func(d time.Duration) *time.Duration { return &d }
-	limit := 2 * replica.Orders.Interval
+	limit := replica.Orders.Interval
 
 	for name, test := range map[string]struct {
 		row     *storage.Coverage
@@ -68,10 +68,10 @@ func TestSyncStatusStates(t *testing.T) {
 		"no row":         {state: SyncNotStarted},
 		"first load":     {row: &storage.Coverage{}, state: SyncIncomplete},
 		"failed load":    {row: &storage.Coverage{LastError: replica.CoverageSyncFailed}, state: SyncIncomplete, failure: SyncFailed},
-		"current":        {row: &storage.Coverage{InitialLoadDone: true, LastSync: ago(time.Minute), Lag: took(time.Second)}, state: SyncCurrent, lag: time.Minute + time.Second},
-		"at the limit":   {row: &storage.Coverage{InitialLoadDone: true, LastSync: ago(limit - time.Second), Lag: took(time.Second)}, state: SyncCurrent, lag: limit},
+		"current":        {row: &storage.Coverage{InitialLoadDone: true, LastSync: ago(time.Minute), Lag: took(time.Second)}, state: SyncCurrent, lag: time.Minute},
+		"at the limit":   {row: &storage.Coverage{InitialLoadDone: true, LastSync: ago(limit), Lag: took(time.Second)}, state: SyncCurrent, lag: limit},
 		"old sync":       {row: &storage.Coverage{InitialLoadDone: true, LastSync: ago(limit + time.Second)}, state: SyncBehind, lag: limit + time.Second},
-		"slow cycle":     {row: &storage.Coverage{InitialLoadDone: true, LastSync: ago(time.Minute), Lag: took(limit)}, state: SyncBehind, lag: limit + time.Minute},
+		"slow cycle":     {row: &storage.Coverage{InitialLoadDone: true, LastSync: ago(time.Minute), Lag: took(limit)}, state: SyncCurrent, lag: time.Minute},
 		"no sync time":   {row: &storage.Coverage{InitialLoadDone: true}, state: SyncIncomplete},
 		"clock skew":     {row: &storage.Coverage{InitialLoadDone: true, LastSync: ago(-time.Minute)}, state: SyncCurrent},
 		"authorization":  {row: &storage.Coverage{InitialLoadDone: true, LastSync: ago(0), LastError: replica.CoverageAuthorizationRequired}, state: SyncCurrent, failure: SyncAuthorizationRequired},

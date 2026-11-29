@@ -173,25 +173,17 @@ func (s *cycle) finish(ctx context.Context, work *jobs.Work, state Checkpoint, n
 	if err != nil {
 		return err
 	}
-	next := now.Add(s.spec.Resource.Interval)
+	next := state.Started.Add(s.spec.Resource.Interval)
+	if next.Before(now) {
+		next = now
+	}
 	// A changed incremental item can need a new upstream position.
 	if !ready {
 		state.LastFull = time.Time{}
 		next = now
 	}
 	return save(work, state, next, func(ctx context.Context, tx jobs.Tx) error {
-		coveredSince := state.Watermark
-		if s.spec.Detail.Refresh.Batch > 0 {
-			oldest, err := oldestDetail(ctx, tx, s.spec.Resource, work.AccountID, state.Sweep)
-			if err != nil {
-				return err
-			}
-			if oldest != nil && oldest.Before(coveredSince) {
-				coveredSince = *oldest
-			}
-		}
-		_, err := tx.Exec(ctx, `UPDATE replica_coverage SET initial_load_done=true,last_sync=statement_timestamp(),
-   lag=GREATEST(statement_timestamp()-$2::timestamptz,interval '0'),last_error=NULL WHERE account_id=$1 AND resource=$3`, work.AccountID, coveredSince, s.spec.Resource.Name)
+		_, err := tx.Exec(ctx, `UPDATE replica_coverage SET initial_load_done=true,last_sync=statement_timestamp(),last_error=NULL WHERE account_id=$1 AND resource=$2`, work.AccountID, s.spec.Resource.Name)
 		return err
 	})
 }

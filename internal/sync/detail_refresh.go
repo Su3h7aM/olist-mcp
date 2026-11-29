@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/jobs"
-	"github.com/Su3h7aM/olist-mcp/internal/replica"
 )
 
 func (s *cycle) refreshDetails(ctx context.Context, work *jobs.Work, state Checkpoint, now time.Time) error {
@@ -26,11 +25,4 @@ func (s *cycle) refreshDetails(ctx context.Context, work *jobs.Work, state Check
 		return s.finish(ctx, work, state, now)
 	}
 	return s.loadDetail(ctx, work, state, now, true)
-}
-
-func oldestDetail(ctx context.Context, tx jobs.Tx, resource replica.Resource, account string, sweep int64) (*time.Time, error) {
-	var oldest *time.Time
-	err := tx.QueryRow(ctx, `SELECT min(detail_checked_at) FROM `+resource.Table()+`
- WHERE account_id=$1 AND scan_revision=$2 AND deleted_at IS NULL`, account, sweep).Scan(&oldest)
-	return oldest, err
 }

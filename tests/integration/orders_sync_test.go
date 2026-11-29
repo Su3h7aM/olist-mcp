@@ -78,7 +78,7 @@ func TestOrderSync(t *testing.T) {
 		defer cancel()
 		for deadline.Err() == nil {
 			var latest time.Time
-			err := pool.QueryRow(deadline, `SELECT last_sync FROM replica_coverage WHERE account_id=$1 AND resource='pedido' AND initial_load_done AND last_sync>$2`, firstReplicaAccount, after).Scan(&latest)
+			err := pool.QueryRow(deadline, `SELECT last_sync FROM replica_coverage WHERE account_id=$1 AND resource=$3 AND initial_load_done AND last_sync>$2`, firstReplicaAccount, after, replica.Orders.Name).Scan(&latest)
 			if err == nil {
 				return latest
 			}

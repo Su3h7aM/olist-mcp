@@ -15,7 +15,7 @@ func TestFreshnessUsesResourceInterval(t *testing.T) {
 	}{
 		{interval: 0},
 		{interval: 2 * time.Minute},
-		{interval: 3 * time.Minute, current: true},
+		{interval: 5 * time.Minute, current: true},
 	} {
 		resource := Resource{Interval: test.interval}
 		age, current := resource.Freshness(now, true, &lastSync, &lag)

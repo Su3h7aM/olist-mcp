@@ -20,7 +20,7 @@ type Coverage struct {
 	// LastSync is when the last complete sync cycle ended; nil before the
 	// first one.
 	LastSync *time.Time
-	// Lag is the time from the start of that cycle to its end.
+	// Lag is how long the last complete list observation took.
 	Lag *time.Duration
 	// LastError is the failure recorded since that cycle; empty when none.
 	LastError string
@@ -84,6 +84,7 @@ type ReplicaCount struct {
 	// Records are all records. Listed are those that a list of the resource
 	// gave, and Pending those of them whose detail is not loaded.
 	Records, Listed, Pending int64
+	OldestDetailCheck        *time.Time
 }
 
 // ReplicaCounts counts the records of every account and synced resource.
@@ -91,12 +92,13 @@ func (s *Store) ReplicaCounts(ctx context.Context) ([]ReplicaCount, error) {
 	var queries []string
 	var names []any
 	for i, resource := range replica.SyncedResources() {
-		pending := "0::bigint"
+		pending, oldest := "0::bigint", "NULL::timestamptz"
 		if resource.HasDetailStage() {
 			pending = "count(*) FILTER (WHERE " + replica.PendingListDetail + ")"
+			oldest = "min(detail_checked_at) FILTER (WHERE list_item IS NOT NULL)"
 		}
 		queries = append(queries, fmt.Sprintf(`SELECT account_id::text,$%d::text,count(*),count(list_item),
- %s FROM %s WHERE deleted_at IS NULL AND missed_scans=0 GROUP BY account_id`, i+1, pending, resource.Table()))
+ %s,%s FROM %s WHERE deleted_at IS NULL AND missed_scans=0 GROUP BY account_id`, i+1, pending, oldest, resource.Table()))
 		names = append(names, resource.Name)
 	}
 	rows, err := s.pool.Query(ctx, strings.Join(queries, " UNION ALL "), names...)
@@ -110,12 +112,12 @@ func (s *Store) ReplicaCounts(ctx context.Context) ([]ReplicaCount, error) {
 // since a time: all of them, or only those whose detail is loaded.
 func (s *Store) ReplicaLoadedSince(ctx context.Context, accountID string, resource replica.Resource, detailed bool, since time.Time) (int64, error) {
 	var count int64
-	pending := ""
+	timestamp, pending := "synced_at", ""
 	if detailed && resource.HasDetailStage() {
-		pending = " AND NOT detail_pending"
+		timestamp, pending = "detail_checked_at", " AND NOT detail_pending"
 	}
 	err := s.pool.QueryRow(ctx, `SELECT count(*) FROM `+resource.Table()+`
- WHERE account_id=$1 AND deleted_at IS NULL AND list_item IS NOT NULL AND synced_at>=$2`+pending, accountID, since).Scan(&count)
+ WHERE account_id=$1 AND deleted_at IS NULL AND list_item IS NOT NULL AND `+timestamp+`>=$2`+pending, accountID, since).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("count loaded replica records: %w", err)
 	}

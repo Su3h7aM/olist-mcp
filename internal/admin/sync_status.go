@@ -69,10 +69,11 @@ type ResourceSync struct {
 	// LastSync is when the last complete sync cycle ended; nil before the
 	// first one.
 	LastSync *time.Time
-	// Lag is the age of the newest complete data: a change in Olist after that
-	// time can be missing. It is zero when LastSync is nil.
-	Lag     time.Duration
-	Failure SyncFailure
+	// Lag is the age of the last complete list observation.
+	Lag time.Duration
+	// DetailAge is the age of the oldest check for a listed record.
+	DetailAge *time.Duration
+	Failure   SyncFailure
 	// Records is the number of records in the replica.
 	Records int64
 	// OlistTotal is the number of records that Olist reported for the last full
@@ -298,12 +299,14 @@ func resourceSync(resource replica.Resource, row storage.Coverage, count storage
 	status := ResourceSync{Resource: resource.Name, State: SyncIncomplete, LastSync: row.LastSync, Failure: syncFailure(row.LastError)}
 	status.ListComplete = row.ListReady && row.ListObservedAt != nil
 	status.DetailsComplete = status.ListComplete && count.Pending == 0
-	loaded, last, lag := row.InitialLoadDone, row.LastSync, row.Lag
-	if status.ListComplete && (!status.DetailsComplete || last == nil) {
-		loaded, last, lag = true, row.ListObservedAt, nil
-		status.LastSync = last
+	if status.LastSync == nil && status.ListComplete {
+		status.LastSync = row.ListObservedAt
 	}
-	age, current := resource.Freshness(now, loaded, last, lag)
+	if count.OldestDetailCheck != nil {
+		age := max(now.Sub(*count.OldestDetailCheck), 0)
+		status.DetailAge = &age
+	}
+	age, current := resource.Freshness(now, status.ListComplete, row.ListObservedAt, nil)
 	status.Lag = age
 	switch {
 	case !status.DetailsComplete:

@@ -12,8 +12,6 @@ import (
 type Resource struct {
 	// Name identifies the resource in its coverage rows.
 	Name string
-	// tableName is the unqualified SQL table name.
-	tableName string
 	// Label names the resource to a person. Every page and message that names
 	// a resource in words uses it.
 	Label string
@@ -55,7 +53,7 @@ func SyncedResource(name string) Resource {
 	return Resource{}
 }
 
-// Freshness gives the age of the last complete data and whether it is current.
+// Freshness gives the age of the last complete observation and whether it is current.
 func (r Resource) Freshness(now time.Time, loaded bool, lastSync *time.Time, lag *time.Duration) (time.Duration, bool) {
 	if lastSync == nil {
 		return 0, false
@@ -64,12 +62,14 @@ func (r Resource) Freshness(now time.Time, loaded bool, lastSync *time.Time, lag
 	if lag != nil {
 		age += *lag
 	}
-	return age, loaded && r.Interval > 0 && age <= 2*r.Interval
+	return age, loaded && r.Interval > 0 && age <= r.Interval
 }
 
 func (r Resource) ObserveList(ctx context.Context, tx Tx, account string, started time.Time) error {
-	_, err := tx.Exec(ctx, `INSERT INTO replica_coverage (account_id,resource,list_observed_at) VALUES ($1,$2,$3)
- ON CONFLICT (account_id,resource) DO UPDATE SET list_observed_at=GREATEST(replica_coverage.list_observed_at,excluded.list_observed_at)`, account, r.Name, started)
+	_, err := tx.Exec(ctx, `INSERT INTO replica_coverage (account_id,resource,list_observed_at,lag)
+ VALUES ($1,$2,$3,GREATEST(statement_timestamp()-$3::timestamptz,interval '0'))
+ ON CONFLICT (account_id,resource) DO UPDATE SET list_observed_at=excluded.list_observed_at,lag=excluded.lag
+ WHERE replica_coverage.list_observed_at IS NULL OR replica_coverage.list_observed_at < excluded.list_observed_at`, account, r.Name, started)
 	return err
 }
 

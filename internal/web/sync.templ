@@ -165,7 +165,7 @@ templ syncDetail(base, csrf string, account admin.AccountSync, now time.Time) {
 		}
 	</ul>
 	<div class={ components.Section, components.Separated, components.ActionRow }>
-		<p class={ "min-w-0", components.Hint }>Data age: later changes in Olist can be missing. Reload the page to update.</p>
+		<p class={ "min-w-0", components.Hint }>Reload the page to update the ages.</p>
 		if !needsNewCredentials(summary) {
 			@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(path), Variant: "outline", Class: components.Action, Attributes: openDetail(path)}) { Open account }
 		}
@@ -195,14 +195,17 @@ templ syncResource(resource admin.ResourceSync, now time.Time) {
 					<span>List incomplete</span>
 				}
 			}
-			if records := recordsText(resource); records != "" || resource.LastSync != nil {
+			if records := recordsText(resource); records != "" || resource.LastSync != nil || resource.DetailAge != nil {
 				<span class="flex flex-wrap gap-x-3">
 					if records != "" {
 						<span>{ records }</span>
 					}
 					if resource.LastSync != nil {
 						<span>Synced @pastTime(*resource.LastSync, now)</span>
-						<span>Data age { span(resource.Lag) }</span>
+						<span>List age { span(resource.Lag) }</span>
+					}
+					if resource.DetailAge != nil {
+						<span>Oldest detail check { span(*resource.DetailAge) } ago</span>
 					}
 				</span>
 			}

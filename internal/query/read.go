@@ -3,6 +3,7 @@ package query
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"strconv"
 	"time"
@@ -89,10 +90,17 @@ func pageArgs(account string, op catalog.Operation, params url.Values) ([]any, i
 	return []any{account, limit, offset}, recognized, limit >= 1 && limit <= 100 && offset >= 0
 }
 
+const detailCurrent = "detail_checked_at >= statement_timestamp() - $%d::interval"
+
 func readDetail(ctx context.Context, pool *pgxpool.Pool, resource replica.Resource, account string, id int64, params url.Values, column, freshness string) ([]byte, error) {
 	if id <= 0 || len(params) != 0 {
 		return nil, nil
 	}
+	args := []any{account, id}
+	if column == "detail" {
+		freshness += " AND " + fmt.Sprintf(detailCurrent, 3)
+		args = append(args, resource.Interval)
+	}
 	return read(ctx, pool, account, replica.Resource{}, `SELECT `+column+` FROM `+resource.Table()+`
- WHERE account_id=$1 AND olist_id=$2 AND deleted_at IS NULL AND missed_scans=0 AND `+freshness, account, id)
+ WHERE account_id=$1 AND olist_id=$2 AND deleted_at IS NULL AND missed_scans=0 AND `+freshness, args...)
 }

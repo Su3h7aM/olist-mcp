@@ -99,8 +99,8 @@ func TestStandaloneReferenceSync(t *testing.T) {
 		t.Fatalf("%s sync did not finish: state %s, checkpoint %s", kind, state, cp)
 		return time.Time{}
 	}
-	seller := replica.SyncedResource("seller")
-	deposit := replica.SyncedResource("deposit")
+	seller := replica.SyncedResource("sellers")
+	deposit := replica.SyncedResource("deposits")
 	sellerSync := run(seller, time.Time{})
 	depositSync := run(deposit, time.Time{})
 	var sellerID, depositID int64

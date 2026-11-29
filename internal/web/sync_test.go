@@ -139,7 +139,7 @@ func TestSyncPageStates(t *testing.T) {
 		row, detail []string
 		action      string
 	}{
-		"current":  {row: []string{">Current<", resourceProgressText(len(replica.SyncedResources())), resourceProgressBar(len(replica.SyncedResources())), "4 min old"}, detail: []string{resourceProgressText(len(replica.SyncedResources())), resourceProgressBar(len(replica.SyncedResources())), ">4 min ago<", "Data age 4 min"}},
+		"current":  {row: []string{">Current<", resourceProgressText(len(replica.SyncedResources())), resourceProgressBar(len(replica.SyncedResources())), "4 min old"}, detail: []string{resourceProgressText(len(replica.SyncedResources())), resourceProgressBar(len(replica.SyncedResources())), ">4 min ago<", "List age 4 min"}},
 		"behind":   {row: []string{"Needs attention", "Behind: all resources", resourceProgressText(0), "3 h old"}, detail: []string{resourceProgressText(0), ">Behind<", ">3 h ago<"}},
 		"failed":   {row: []string{"Needs attention", resourceProgressText(len(replica.SyncedResources())), "Last attempt failed: all resources"}, detail: []string{resourceProgressText(len(replica.SyncedResources())), ">Current<", "A sync attempt failed: Orders, Receivables", "The sync retries by itself."}},
 		"loading":  {row: []string{">Loading<", resourceProgressText(0)}, detail: []string{resourceProgressText(0), ">Incomplete<", "List incomplete"}},

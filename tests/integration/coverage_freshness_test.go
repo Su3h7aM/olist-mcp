@@ -23,7 +23,7 @@ func TestDashboardAndMCPUseInternalCoverage(t *testing.T) {
 	g := e.start()
 	g.authorize(company)
 	_, session := e.operator()
-	limit := 2 * replica.Orders.Interval
+	limit := replica.Orders.Interval
 	for _, test := range []struct {
 		state, failure string
 		lag            time.Duration

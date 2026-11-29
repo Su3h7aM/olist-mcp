@@ -17,8 +17,8 @@ type reference struct {
 
 func orderReferences(f fields, detail bool) []reference {
 	refs := []reference{
-		{"customer_id", "contato", f["cliente"]},
-		{"carrier_id", "transportador", f["transportador"]},
+		{"customer_id", Contacts.Name, f["cliente"]},
+		{"carrier_id", carriers.Name, f["transportador"]},
 		{"seller_id", sellers.Name, f["vendedor"]},
 		{"ecommerce_id", "ecommerce", f["ecommerce"]},
 	}
@@ -27,20 +27,23 @@ func orderReferences(f fields, detail bool) []reference {
 	}
 	freight, payment := f.nested("transportador"), f.nested("pagamento")
 	invoice := f["notaFiscal"]
+	if invoice == nil {
+		invoice = f["idNotaFiscal"]
+	}
 	if id := f.id("idNotaFiscal"); id > 0 && f.nested("notaFiscal").id("id") <= 0 {
 		invoice, _ = json.Marshal(map[string]int64{"id": id})
 	}
 	return append(refs,
 		reference{"deposit_id", deposits.Name, f["deposito"]},
-		reference{"shipping_method_id", "forma_envio", freight["formaEnvio"]},
-		reference{"freight_method_id", "forma_frete", freight["formaFrete"]},
-		reference{"price_list_id", "lista_preco", f["listaPreco"]},
-		reference{"transaction_type_id", "natureza_operacao", f["naturezaOperacao"]},
-		reference{"intermediary_id", "intermediador", f["intermediador"]},
-		reference{"receiving_method_id", "forma_recebimento", payment["formaRecebimento"]},
-		reference{"payment_method_id", "meio_pagamento", payment["meioPagamento"]},
-		reference{"revenue_expense_category_id", "categoria_receita_despesa", payment["categoria"]},
-		reference{"invoice_id", "nota_fiscal", invoice},
+		reference{"shipping_method_id", shippingMethods.Name, freight["formaEnvio"]},
+		reference{"freight_method_id", freightMethods.Name, freight["formaFrete"]},
+		reference{"price_list_id", priceLists.Name, f["listaPreco"]},
+		reference{"transaction_type_id", transactionTypes.Name, f["naturezaOperacao"]},
+		reference{"intermediary_id", intermediaries.Name, f["intermediador"]},
+		reference{"receiving_method_id", receivingMethods.Name, payment["formaRecebimento"]},
+		reference{"payment_method_id", paymentMethods.Name, payment["meioPagamento"]},
+		reference{"revenue_expense_category_id", revenueExpenseCategories.Name, payment["categoria"]},
+		reference{"invoice_id", invoices.Name, invoice},
 	)
 }
 
@@ -89,7 +92,7 @@ func OrderDependencies(body []byte) ([]Dependency, error) {
 		return nil, errors.New("invalid order items")
 	}
 	for _, item := range items {
-		add("produto", item["produto"])
+		add(Products.Name, item["produto"])
 	}
 	return deps, nil
 }
@@ -136,18 +139,16 @@ func StoreReference(ctx context.Context, tx OrderTx, account, resource string, r
 		}
 	}
 	var updated *time.Time
-	columns, values, assignments, guard := "", "", "", ""
-	switch resource {
-	case Contacts.Name:
-		updated = referenceUpdatedAt(f, "dataAtualizacao")
-		columns, values, assignments = ",code,tax_id", ",r->>'codigo',r->>'cpfCnpj'", ",code=excluded.code,tax_id=excluded.tax_id"
-	case Products.Name:
-		columns, values, assignments = ",sku", ",r->>'sku'", ",sku=excluded.sku"
-	}
-	if resource == Contacts.Name || resource == Products.Name {
-		columns += ",detail"
-		values += ",CASE WHEN $5 THEN r ELSE NULL END"
-		assignments += ",detail=excluded.detail,detail_pending=CASE WHEN $5 THEN false ELSE r0.detail_pending END"
+	columns, values, assignments := ",name", ",COALESCE(r->>'nome',r->>'descricao')", ",name=COALESCE(excluded.name,r0.name)"
+	guard := ""
+	if spec.Detail.Store != nil {
+		if detail && spec.Detail.UpdateField != "" {
+			updated = referenceUpdatedAt(f, spec.Detail.UpdateField)
+		}
+		typed := projectFields(spec.typedFields, detail, "r0", "raw")
+		columns = typed.columns + ",detail,detail_checked_at"
+		values = typed.values + ",CASE WHEN $5 THEN r END,CASE WHEN $5 THEN statement_timestamp() END"
+		assignments = typed.assignments + ",detail=excluded.detail,detail_checked_at=CASE WHEN $5 THEN excluded.detail_checked_at ELSE r0.detail_checked_at END,detail_pending=CASE WHEN $5 THEN false ELSE r0.detail_pending END"
 	}
 	if spec.ListOperation != "" {
 		// A standalone list is stronger evidence than an order's embedded summary.
@@ -156,10 +157,10 @@ func StoreReference(ctx context.Context, tx OrderTx, account, resource string, r
 	}
 	table := spec.Table()
 	var id int64
-	err := tx.QueryRow(ctx, fmt.Sprintf(`INSERT INTO %s AS r0 (account_id,olist_id,raw,revision,detail_loaded,name,olist_updated_at%s)
- SELECT $1,$2,$3,$4,$5,COALESCE(r->>'nome',r->>'descricao'),$6%s FROM (SELECT $3::jsonb r) s
+	err := tx.QueryRow(ctx, fmt.Sprintf(`INSERT INTO %s AS r0 (account_id,olist_id,raw,revision,detail_loaded,olist_updated_at%s)
+ SELECT $1,$2,$3,$4,$5,$6%s FROM (SELECT $3::jsonb r) s
  ON CONFLICT (account_id,olist_id) DO UPDATE SET raw=excluded.raw,revision=excluded.revision,
- detail_loaded=excluded.detail_loaded,name=excluded.name,synced_at=excluded.synced_at,deleted_at=NULL,
+ detail_loaded=excluded.detail_loaded,synced_at=excluded.synced_at,deleted_at=NULL,
  olist_updated_at=COALESCE(excluded.olist_updated_at,r0.olist_updated_at)%s
  WHERE (NOT r0.detail_loaded OR excluded.detail_loaded)
  AND replica.observation_is_current(r0.revision, excluded.revision, r0.olist_updated_at, excluded.olist_updated_at)%s

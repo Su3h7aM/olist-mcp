@@ -126,9 +126,10 @@ func seedResource(ctx context.Context, pool *pgxpool.Pool, account string, resou
 		loaded = state.loaded
 	}
 	// Reference tables keep a detail flag; the other tables keep the detail body.
-	detailColumns, detailValues := "detail,detail_pending", "CASE WHEN n<=$2 THEN '{}'::jsonb END,n>$2"
-	if spec, ok := replica.ResourceByName(resource.Name); ok && spec.Reference {
-		detailColumns, detailValues = "detail_loaded", "n<=$2"
+	detailColumns, detailValues := "detail_loaded", "n<=$2"
+	if resource.HasDetailStage() {
+		detailColumns = "detail,detail_pending,detail_checked_at"
+		detailValues = "CASE WHEN n<=$2 THEN '{}'::jsonb END,n>$2,CASE WHEN n<=$2 THEN statement_timestamp()-interval '2 hours' END"
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO `+resource.Table()+` (account_id,olist_id,raw,revision,list_item,`+detailColumns+`,synced_at)
  SELECT $1,n,'{}',1,'{}',`+detailValues+`,
@@ -161,7 +162,7 @@ func keepCurrent(ctx context.Context, pool *pgxpool.Pool) {
 			return
 		case <-ticker.C:
 			// A failure only lets the demo states age.
-			_, _ = pool.Exec(ctx, `UPDATE replica_coverage c SET last_sync=statement_timestamp() FROM accounts a
+			_, _ = pool.Exec(ctx, `UPDATE replica_coverage c SET last_sync=statement_timestamp(),list_observed_at=statement_timestamp() FROM accounts a
  WHERE a.id=c.account_id AND a.slug=$1 AND c.last_sync<statement_timestamp()-interval '10 minutes'`, currentAccount)
 			for _, resource := range replica.SyncedResources() {
 				_, _ = pool.Exec(ctx, `UPDATE `+resource.Table()+` r SET synced_at=synced_at+interval '1 minute' FROM accounts a
