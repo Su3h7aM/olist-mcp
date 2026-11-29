@@ -160,6 +160,6 @@ All in one module, `github.com/Su3h7aM/olist-mcp`, one binary (`cmd/gateway`).
 
 ## Decisions
 
-In `.agents/DECISIONS.md`. Current shape: D0050 (direction), D0051 (API mirror, agent MCP, replica, policy, writes). Still valid: D0001, D0003, D0011 (Gateway does Olist OAuth), D0031, D0032, D0035, D0036, D0037, D0038 (metrics part), D0039, D0040, D0041, D0042, D0043, D0044, D0045, D0046, D0047, D0048, D0052, D0053 (MCP SDK), D0054 (backup), D0055 (write idempotency key), D0056 (secret scan), D0057 (budget share per account), D0058 (every read answers; no Gateway internals in answers), D0059 (dashboard as one application).
+In `.agents/DECISIONS.md`. Current shape: D0050 (direction), D0051 (API mirror, agent MCP, replica, policy, writes). Still valid: D0001, D0003, D0011 (Gateway does Olist OAuth), D0031, D0032, D0035, D0036, D0037, D0038 (metrics part), D0039, D0040, D0041, D0042, D0043, D0044, D0045, D0046, D0047, D0048, D0052, D0053 (MCP SDK), D0054 (backup), D0055 (write idempotency key), D0056 (secret scan), D0057 (budget share per account), D0058 (every read answers; no Gateway internals in answers), D0059 (dashboard as one application), D0060 (Datastar is the only JavaScript).
 
 Olist API facts with their sources: `docs/olist-api.md`.

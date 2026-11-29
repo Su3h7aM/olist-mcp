@@ -28,6 +28,7 @@ Rules:
 - [D0035](DECISIONS.md#d0035-gateway-dependencies-for-storage-oauth-and-budget) Gateway dependencies: pgx v5, x/oauth2, x/time/rate; own embedded SQL migrations. accepted.
 - [D0052](DECISIONS.md#d0052-xerj-is-the-local-knowledge-tool-for-agents) XERJ is the local knowledge tool for agents: node, prefixes, corpora, MCP for every agent. accepted.
 - [D0059](DECISIONS.md#d0059-the-dashboard-behaves-as-one-application-in-place-navigation-and-stacked-dialogs) The dashboard behaves as one application: in-place navigation and stacked dialogs. accepted.
+- [D0060](DECISIONS.md#d0060-datastar-is-the-only-javascript-in-the-dashboard) Datastar is the only JavaScript in the dashboard; state-changing actions never retry. accepted.
 
 ## Olist API
 

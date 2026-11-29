@@ -515,3 +515,20 @@ A retry after an uncertain result is safe because its worst outcome (`invalid_gr
 - Transitions are short and calm (CSS view transitions or an equivalent), with no layout shift, no flash of a blank or unstyled page, and `prefers-reduced-motion` respected.
 
 **Consequences.** Every page handler can answer a full page or a fragment. Session expiry, errors and redirects during an in-place request need a defined behaviour (for example a fragment that leads to the sign-in page). The `dashboard-ui` skill carries these rules for every later change.
+
+### D0060: Datastar is the only JavaScript in the dashboard
+
+- Date: 2026-11-29
+- Issue: 0053
+- Category: Build and tooling
+- Status: accepted (developer)
+
+**Context.** Issue 0053 added a hand-written script (`assets/nav.js`) for in-place navigation, next to older scripts (`theme.js`, `form.js`, `copy.js`). The developer: "avoid using js, try use datastar or templ/go when possible. the goal is only datastar as js dependencie, with really rare exceptions".
+
+**Decision.**
+
+- Dashboard behaviour is written as Datastar attributes and actions that Go and templ render, or as plain HTML and CSS. No project-written JavaScript files, no inline scripts beyond Datastar expressions, and no other JavaScript dependency.
+- A rare exception needs a reason that Datastar, HTML and CSS cannot cover (for example, applying the theme before the first paint to avoid a flash), a short file, and a line in the `dashboard-ui` skill that names it and its reason. The coordinator accepts each exception.
+- Datastar actions that change state (`@post`, `@put`, `@patch`, `@delete`) never retry automatically (`retry: 'never'`), so a lost connection cannot repeat a create or a change.
+
+**Consequences.** `nav.js` is replaced before 0053 is merged. A new issue assesses `theme.js`, `form.js` and `copy.js` and removes what Datastar can do. The `dashboard-ui` skill carries the rule.
