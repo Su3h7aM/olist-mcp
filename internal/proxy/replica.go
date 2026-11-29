@@ -101,3 +101,20 @@ func replicaID(operation, path string) (int64, bool) {
 		return 0, false
 	}
 }
+
+// LoadReadRecord fills one proved known-ID demand through the normal recorder.
+func (h *Handler) LoadReadRecord(ctx context.Context, cred *policy.Credential, accountID, operation string, id int64, maxAttempts int, report *Report) (bool, *ReadFailure) {
+	report.readAttemptLimit = maxAttempts
+	res, failure := h.ReadAuthorized(ctx, cred, accountID, operation, id, nil, report)
+	if failure != nil {
+		return false, failure
+	}
+	switch res.Status {
+	case http.StatusOK:
+		return true, nil
+	case http.StatusNotFound:
+		return false, nil
+	default:
+		return false, &ReadFailure{Code: "query_unavailable"}
+	}
+}

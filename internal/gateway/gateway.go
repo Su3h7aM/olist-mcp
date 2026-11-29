@@ -18,12 +18,14 @@ import (
 
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/config"
+	"github.com/Su3h7aM/olist-mcp/internal/jobs"
 	"github.com/Su3h7aM/olist-mcp/internal/mcp"
 	"github.com/Su3h7aM/olist-mcp/internal/oauth"
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
 	"github.com/Su3h7aM/olist-mcp/internal/proxy"
 	"github.com/Su3h7aM/olist-mcp/internal/query"
 	"github.com/Su3h7aM/olist-mcp/internal/ratelimit"
+	"github.com/Su3h7aM/olist-mcp/internal/replica"
 	"github.com/Su3h7aM/olist-mcp/internal/server"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 	replicasync "github.com/Su3h7aM/olist-mcp/internal/sync"
@@ -112,7 +114,21 @@ func New(c config.Config, d Dependencies) (*Gateway, error) {
 	})
 	metrics.Register(server.AccountMetrics(d.Logger, d.Store.List,
 		func(accountID string) ratelimit.Stats { return budgets.For(accountID).Stats() }))
-	agent, err := mcp.New(query.NewAgent(d.Pool), accountLookup{d.Store}, reads, reads, c.MCPOrigin)
+	startup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	typedReader, err := query.NewTypedReader(startup, d.Pool)
+	if err != nil {
+		return nil, fmt.Errorf("initialize MCP read model: %w", err)
+	}
+	queue := jobs.NewQueue(d.Pool)
+	demand := func(ctx context.Context, account string, resource replica.Resource) error {
+		kind := replicasync.JobKind(resource)
+		if kind == "" {
+			return nil
+		}
+		return queue.RequestRun(ctx, jobs.Request{Kind: kind, AccountID: account, IdempotencyKey: kind})
+	}
+	agent, err := mcp.New(query.NewAgent(d.Pool), accountLookup{d.Store}, reads, reads, c.MCPOrigin, mcp.TypedRead{Reader: typedReader, Loader: reads, Demand: demand})
 	if err != nil {
 		return nil, err
 	}

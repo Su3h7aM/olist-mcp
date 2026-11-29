@@ -23,10 +23,11 @@ type Report struct {
 	// came from Olist.
 	Code string
 	// Attempts is the number of requests sent to Olist.
-	Attempts        int
-	AccountAttempts map[string]int
-	ReadSource      string
-	ReadThroughs    int
+	Attempts         int
+	readAttemptLimit int
+	AccountAttempts  map[string]int
+	ReadSource       string
+	ReadThroughs     int
 	// Cause is the error behind a failure, if there is one. Its text can hold
 	// data of a request or of a response: never write that text to a log.
 	Cause error

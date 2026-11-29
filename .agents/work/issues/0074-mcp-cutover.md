@@ -1,7 +1,7 @@
 # 0074: The MCP read tool runs on the compiler; the old evaluators go
 
-- status: open
-- agent: -
+- status: in-progress
+- agent: agent-6
 - branch: issue/0074-mcp-cutover
 - depends-on: 0060, 0071, 0073
 - touches: internal/mcp, internal/query, internal/gateway (startup checks), tests
@@ -25,6 +25,11 @@ Taken from the original 0060 criteria that 0060 did not cover (P0060-1). 0060 de
 - [ ] Tests: warm/cold equality per entity; refusal of an incomplete list; module refusal; two accounts with equal Olist IDs; fixed filters; page boundary after child fan-out; execution under the reader role. `EXPLAIN` checks for the declared access paths, recorded in the log.
 
 ## Log
+
+- Added the compiled `read` path beside the legacy tools for parity checks. Table lookup uses `vocabulary.TableOf` and `replica.ResourceByName`. Startup checks the declared relations. The executor uses one scoped reader snapshot for freshness and execution, and starts a new snapshot after ingestion.
+- Focused checks passed on the disposable PostgreSQL instance: `TestTypedMCPRead`, `TestTypedMCPReadThrough`, and `TestIndexedRelations`. `EXPLAIN ANALYZE` used `(account_id, customer_id)` on `orders` and `(account_id, product_id)` on `order_items`; each test query returned one row.
+- XERJ references: `olistmcp-src internal/query/compile.go:34` (63db0a70), `internal/replica/coverage.go:27` (63db0a70), `internal/storage/migrations/020_list_coverage.sql:21` (63db0a70), `internal/proxy/replica.go:24` (63db0a70), and `internal/jobs/queue.go:300` (63db0a70). Read the source in the issue workspace before use.
+- The proxy and queue changes are outside the original path list. They cap the upstream attempts and register demand through the existing retry and sync job paths.
 
 ## Follow-ups
 

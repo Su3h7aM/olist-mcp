@@ -318,3 +318,15 @@ func failureReason(err error) string {
 		return "handler failed"
 	}
 }
+
+// RequestRun brings a pending job forward without resetting its checkpoint or
+// taking over a running job.
+func (q *Queue) RequestRun(ctx context.Context, request Request) error {
+	id, err := q.Enqueue(ctx, request)
+	if err != nil {
+		return err
+	}
+	_, err = q.pool.Exec(ctx, `UPDATE jobs SET next_run_at=statement_timestamp()
+ WHERE id=$1 AND state='pending' AND attempts=0 AND next_run_at>statement_timestamp()`, id)
+	return err
+}

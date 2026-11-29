@@ -1,0 +1,157 @@
+package query
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"maps"
+	"slices"
+
+	"github.com/Su3h7aM/olist-mcp/internal/catalog"
+	"github.com/Su3h7aM/olist-mcp/internal/policy"
+	"github.com/Su3h7aM/olist-mcp/internal/vocabulary"
+)
+
+type readInput struct {
+	readRequest
+	Accounts []string `json:"accounts,omitempty"`
+	Cursor   string   `json:"cursor,omitempty"`
+}
+
+func (r *TypedReader) Read(ctx context.Context, credential *policy.Credential, raw json.RawMessage, actions ReadActions) (ReadPage, error) {
+	ctx, cancel := context.WithTimeout(ctx, ReadTimeout)
+	defer cancel()
+	var input readInput
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&input) != nil || input.ID != 0 && len(input.Accounts) != 1 {
+		return ReadPage{}, invalidReadSelection
+	}
+	if input.Limit == 0 {
+		input.Limit = 10
+		if input.ID != 0 {
+			input.Limit = 1
+		}
+	}
+	index := slices.IndexFunc(r.model.entities, func(e entityDescriptor) bool { return e.name == input.Entity })
+	if index == -1 {
+		return ReadPage{}, invalidReadSelection
+	}
+	entity := r.model.entities[index]
+	operation := entity.listOperation
+	if input.ID > 0 {
+		operation = entity.demand.operation
+	}
+	selected, err := policy.Authorize(credential, policy.Request{OperationID: operation, Accounts: input.Accounts})
+	if err != nil {
+		return ReadPage{}, deniedReadModule
+	}
+	if len(selected) > runtimeReadLimits.Accounts {
+		return ReadPage{}, limitedRead
+	}
+	grants := make([]readGrant, 0, len(selected))
+	slugs := make(map[string]string, len(selected))
+	accountScopes := make([]string, 0, len(selected))
+	for _, account := range selected {
+		id, err := actions.Resolve(ctx, account.Account)
+		if err != nil {
+			return ReadPage{}, err
+		}
+		slugs[id] = account.Account
+		grant := readGrant{AccountID: id, ReadModules: make(map[string]bool), Fixed: make(map[string][]readPredicate)}
+		scopes := credential.Accounts[account.Account]
+		for scope := range scopes {
+			if scope.Capability == catalog.Read {
+				grant.ReadModules[scope.Module] = true
+			}
+		}
+		for _, e := range r.model.entities {
+			if !grant.ReadModules[e.module] {
+				continue
+			}
+			grant.Fixed[e.name] = e.fixedPredicates(scopes[catalog.Scope{Module: e.module, Capability: catalog.Read}])
+		}
+		grants = append(grants, grant)
+		accountScopes = append(accountScopes, account.Account)
+	}
+	input.Accounts = accountScopes
+	cursorValue := input.Cursor
+	input.Cursor = ""
+	scope := cursorScope(credential.ID, input, grants)
+	cursor, err := r.parseCursor(cursorValue, scope)
+	if err != nil {
+		return ReadPage{}, err
+	}
+	if cursorValue != "" {
+		input.After = &cursor.Key
+	}
+	return r.execute(ctx, input.readRequest, grants, slugs, cursor, scope, actions)
+}
+
+func cursorScope(credential string, input readInput, grants []readGrant) [32]byte {
+	data, _ := json.Marshal(struct {
+		Credential string
+		Input      readInput
+		Grants     []readGrant
+	}{credential, input, grants})
+	return sha256.Sum256(data)
+}
+
+// Use only filters with an equivalent predicate on a typed field. If a grant
+// cannot be translated, the compiler refuses every query that touches it.
+func (e entityDescriptor) fixedPredicates(grant policy.Grant) []readPredicate {
+	var predicates []readPredicate
+	for _, operation := range []string{e.listOperation, e.demand.operation} {
+		filters := grant[operation]
+		if len(filters) == 0 {
+			continue
+		}
+		op, _ := catalog.ByID(operation)
+		if policy.ValidateParameters(op, filters) != nil {
+			return []readPredicate{{}}
+		}
+		for _, name := range slices.Sorted(maps.Keys(filters)) {
+			column := ""
+			switch {
+			case name == "situacao":
+				column = "status"
+			case name == "numero" && operation == e.listOperation && e.name == "orders":
+				column = "order_number"
+			case name == "codigo" && e.name == "contacts":
+				column = "code"
+			}
+			i := slices.IndexFunc(e.fields, func(f fieldDescriptor) bool { return f.column == column })
+			if i < 0 {
+				return []readPredicate{{}}
+			}
+			field := e.fields[i]
+			pred := readPredicate{Field: field.name, Operator: "eq"}
+			if len(filters[name]) > 1 {
+				pred.Operator = "in"
+			}
+			for _, value := range filters[name] {
+				if field.enumScope != "" {
+					var ok bool
+					value, ok = vocabulary.English(vocabulary.Enum, field.enumScope, value)
+					if !ok {
+						return []readPredicate{{}}
+					}
+				}
+				if field.enumScope == "" && field.kind == integer {
+					pred.Values = append(pred.Values, json.RawMessage(value))
+				} else {
+					raw, _ := json.Marshal(value)
+					pred.Values = append(pred.Values, raw)
+				}
+			}
+			predicates = append(predicates, pred)
+		}
+	}
+	return predicates
+}
+
+func hasModule(scopes map[catalog.Scope]policy.Grant, module string) bool {
+	_, ok := scopes[catalog.Scope{Module: module, Capability: catalog.Read}]
+	return ok
+}

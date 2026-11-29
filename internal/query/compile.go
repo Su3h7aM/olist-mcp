@@ -166,10 +166,7 @@ func (b *sqlRead) alias() string {
 }
 
 func (b *sqlRead) conditions(plan *selectorPlan, alias string) []string {
-	predicates := []string{alias + ".account_id=ANY(" + accountArray + ")", alias + ".deleted_at IS NULL"}
-	if plan.Entity.demand.operation != "" {
-		predicates = append(predicates, alias+".missed_scans=0")
-	}
+	predicates := []string{alias + ".account_id=ANY(" + accountArray + ")", visibleRow(plan, alias)}
 	for _, filter := range plan.Where {
 		predicates = append(predicates, b.filter(alias, filter))
 	}

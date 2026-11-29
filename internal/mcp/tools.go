@@ -35,6 +35,7 @@ type ERPReader interface {
 
 type tools struct {
 	reader   Reader
+	typed    TypedRead
 	erp      ERPReader
 	accounts Accounts
 	writer   Writer
@@ -48,7 +49,7 @@ type tool struct {
 	write                               bool
 }
 
-func New(reader Reader, accounts Accounts, erp ERPReader, writer Writer, origin string) (http.Handler, error) {
+func New(reader Reader, accounts Accounts, erp ERPReader, writer Writer, origin string, typed ...TypedRead) (http.Handler, error) {
 	service := sdk.NewServer(&sdk.Implementation{Name: "olist-erp", Version: "0.1.0"}, &sdk.ServerOptions{
 		GetSessionID: func() string { return "" },
 		Capabilities: &sdk.ServerCapabilities{
@@ -58,6 +59,10 @@ func New(reader Reader, accounts Accounts, erp ERPReader, writer Writer, origin 
 	})
 	tools := &tools{reader: reader, erp: erp, accounts: accounts, writer: writer, byName: make(map[string]tool)}
 	registerTools(tools, service)
+	if len(typed) > 0 {
+		tools.typed = typed[0]
+		tools.registerTypedRead(service)
+	}
 	if writer != nil {
 		registerWriteTools(tools, service)
 	}
@@ -186,6 +191,14 @@ func (t *tools) filterTools(next sdk.MethodHandler) sdk.MethodHandler {
 			list := &toolList{Tools: []any{}}
 			for _, item := range result.(*sdk.ListToolsResult).Tools {
 				spec := t.byName[item.Name]
+				if item.Name == readTool {
+					if schema := t.typed.Reader.ReadSchema(credential); schema != nil {
+						listed := *item
+						listed.InputSchema = schema
+						list.Tools = append(list.Tools, &listed)
+					}
+					continue
+				}
 				if spec.available(credential) {
 					list.Tools = append(list.Tools, spec.listing(item))
 				}
@@ -196,7 +209,7 @@ func (t *tools) filterTools(next sdk.MethodHandler) sdk.MethodHandler {
 				return toolError("invalid arguments"), nil
 			}
 			spec, known := t.byName[request.Params.Name]
-			if !known || !spec.available(credential) {
+			if !known || !t.available(spec, credential) {
 				server.Report(ctx, proxy.Report{Code: "tool_unavailable"})
 				return toolError("tool unavailable"), nil
 			}
@@ -367,4 +380,11 @@ type productSearch struct {
 type productSummary struct {
 	accountInput
 	productFilters
+}
+
+func (t *tools) available(spec tool, credential *policy.Credential) bool {
+	if spec.name == readTool {
+		return t.typed.Reader.ReadSchema(credential) != nil
+	}
+	return spec.available(credential)
 }

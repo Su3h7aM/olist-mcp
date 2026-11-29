@@ -139,8 +139,9 @@ func rootDescriptor(list, detail string, fields []fieldDescriptor) (entityDescri
 		return entityDescriptor{}, fmt.Errorf("invalid list demand for %s", detail)
 	}
 	name, found := vocabulary.English(vocabulary.Resource, "", strings.TrimPrefix(all.Path, "/"))
-	module, granted := vocabulary.English(vocabulary.Module, "", get.Tag)
-	if !found || !granted {
+	scope := get.Scope()
+	module := scope.Module
+	if !found || scope.Capability != catalog.Read || all.Scope() != scope {
 		return entityDescriptor{}, fmt.Errorf("missing entity or module name for %s", detail)
 	}
 	for i := range fields {

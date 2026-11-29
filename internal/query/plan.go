@@ -11,33 +11,34 @@ import (
 )
 
 type readRequest struct {
-	Entity  string
-	ID      int64
-	Offset  int
-	After   *readKey
-	GroupBy []string
-	Count   bool
-	Sum     []string
+	Entity  string   `json:"entity"`
+	ID      int64    `json:"id,omitempty"`
+	Offset  int      `json:"offset,omitempty"`
+	After   *readKey `json:"-"`
+	GroupBy []string `json:"group_by,omitempty"`
+	Count   bool     `json:"count,omitempty"`
+	Sum     []string `json:"sum,omitempty"`
 	readSelection
 }
 
 type readSelection struct {
-	Fields  []string
-	Where   []readPredicate
-	Include []readInclude
-	Limit   int
+	Fields  []string        `json:"fields,omitempty"`
+	Where   []readPredicate `json:"where,omitempty"`
+	Include []readInclude   `json:"include,omitempty"`
+	Limit   int             `json:"limit,omitempty"`
 }
 
 type readInclude struct {
-	Relation string
+	Relation string `json:"relation"`
 	// Match also requires a matching child to return the parent.
-	Match bool
+	Match bool `json:"match,omitempty"`
 	readSelection
 }
 
 type readPredicate struct {
-	Field, Operator string
-	Values          []json.RawMessage
+	Field    string            `json:"field"`
+	Operator string            `json:"operator"`
+	Values   []json.RawMessage `json:"values"`
 }
 
 type readKey struct {

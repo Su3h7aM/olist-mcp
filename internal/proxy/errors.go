@@ -89,3 +89,5 @@ func (f failure) write(w http.ResponseWriter) {
 	// A write error means that the caller is gone. There is no one to tell.
 	_ = json.NewEncoder(w).Encode(body)
 }
+
+var errReadLimit = failure{status: http.StatusTooManyRequests, code: "query_limit", message: "Use fewer relations."}
