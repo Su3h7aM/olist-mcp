@@ -34,30 +34,30 @@ func TestDefaultLookupKnownCodes(t *testing.T) {
 		source   labels.Source
 	}{
 		// Direct x-enumDescriptions on schema
-		{"pedidos", "situacao", "0", "Aberta", labels.SourceEnumDescription},
-		{"pedidos", "situacao", "3", "Aprovada", labels.SourceEnumDescription},
-		{"/pedidos", "situacao", "2", "Cancelada", labels.SourceEnumDescription},
-		{"contatos", "situacao", "B", "Ativo", labels.SourceEnumDescription},
-		{"contatos", "tipoPessoa", "J", "Juridica", labels.SourceEnumDescription},
-		{"produtos", "tipo", "S", "Simples", labels.SourceEnumDescription},
-		{"produtos", "tipo", "K", "Kit", labels.SourceEnumDescription},
-		{"notas", "tipo", "S", "Saida", labels.SourceEnumDescription},
-		{"notas/itens", "tipo", "S", "Servico", labels.SourceEnumDescription},
-		{"formas-envio", "situacao", "1", "Habilitada", labels.SourceEnumDescription},
-		{"formas-envio", "situacao", "2", "Desabilitada", labels.SourceEnumDescription},
+		{"pedidos", "situacao", "0", "open", labels.SourceEnumDescription},
+		{"pedidos", "situacao", "3", "approved", labels.SourceEnumDescription},
+		{"/pedidos", "situacao", "2", "cancelled", labels.SourceEnumDescription},
+		{"contatos", "situacao", "B", "active", labels.SourceEnumDescription},
+		{"contatos", "tipoPessoa", "J", "legal_entity", labels.SourceEnumDescription},
+		{"produtos", "tipo", "S", "simple", labels.SourceEnumDescription},
+		{"produtos", "tipo", "K", "kit", labels.SourceEnumDescription},
+		{"notas", "tipo", "S", "outgoing", labels.SourceEnumDescription},
+		{"notas/itens", "tipo", "S", "service", labels.SourceEnumDescription},
+		{"formas-envio", "situacao", "1", "enabled", labels.SourceEnumDescription},
+		{"formas-envio", "situacao", "2", "disabled", labels.SourceEnumDescription},
 		// Parent parameter x-enumDescriptions
-		{"caixa", "tipo", "D", "Saida", labels.SourceEnumDescription},
-		{"contas-bancarias", "banco", "001", "Banco Brasil", labels.SourceEnumDescription},
-		{"contas-bancarias", "banco", "OUTRO", "Outro", labels.SourceEnumDescription},
-		{"contas-receber", "situacao", "aberto", "Aberto", labels.SourceEnumDescription},
+		{"caixa", "tipo", "D", "outgoing", labels.SourceEnumDescription},
+		{"contas-bancarias", "banco", "001", "bank_of_brazil", labels.SourceEnumDescription},
+		{"contas-bancarias", "banco", "OUTRO", "other", labels.SourceEnumDescription},
+		{"contas-receber", "situacao", "aberto", "open", labels.SourceEnumDescription},
 		// Field/parameter description parsing
-		{"pedidos", "origemPedido", "0", "Pedido Venda", labels.SourceEnumDescription},
-		{"pedidos", "origemPedido", "1", "Pdv", labels.SourceEnumDescription},
-		{"usuarios", "tipo", "", "Usuário padrão", labels.SourceDescription},
-		{"usuarios", "tipo", "vendedor", "Vendedor", labels.SourceDescription},
-		{"estoque/logs-movimentacao", "tipo", "E", "entrada", labels.SourceDescription},
-		{"notas/comprovante", "layout", "P", "Padrão", labels.SourceDescription},
-		{"crm/assuntos", "situacao", "pendente", "Com ações pendentes", labels.SourceDescription},
+		{"pedidos", "origemPedido", "0", "sales_order", labels.SourceEnumDescription},
+		{"pedidos", "origemPedido", "1", "point_of_sale", labels.SourceEnumDescription},
+		{"usuarios", "tipo", "", "standard_user", labels.SourceDescription},
+		{"usuarios", "tipo", "vendedor", "salesperson", labels.SourceDescription},
+		{"estoque/logs-movimentacao", "tipo", "E", "incoming", labels.SourceDescription},
+		{"notas/comprovante", "layout", "P", "standard", labels.SourceDescription},
+		{"crm/assuntos", "situacao", "pendente", "pending_actions", labels.SourceDescription},
 	}
 
 	for _, tc := range cases {
@@ -72,12 +72,12 @@ func TestDefaultLookupKnownCodes(t *testing.T) {
 	}
 
 	gotInt := labels.LookupInt("pedidos", "situacao", 3)
-	if !gotInt.Known || gotInt.Code != "3" || gotInt.Label != "Aprovada" {
+	if !gotInt.Known || gotInt.Code != "3" || gotInt.Label != "approved" {
 		t.Errorf("LookupInt(pedidos, situacao, 3) = %+v", gotInt)
 	}
 
 	gotSchema := labels.LookupSchema("ObterPedidoModelResponse", "situacao", "0")
-	if !gotSchema.Known || gotSchema.Label != "Aberta" || gotSchema.Source != labels.SourceEnumDescription {
+	if !gotSchema.Known || gotSchema.Label != "open" || gotSchema.Source != labels.SourceEnumDescription {
 		t.Errorf("LookupSchema(ObterPedidoModelResponse, situacao, 0) = %+v", gotSchema)
 	}
 }
@@ -92,7 +92,7 @@ func TestLookupUnknownReturnsExplicitUnknownWithCode(t *testing.T) {
 		{"unknown code", "pedidos", "situacao", "999"},
 		{"unknown field", "pedidos", "doesNotExist", "abc"},
 		{"unknown resource", "does-not-exist", "situacao", "1"},
-		{"unlabeled enum code", "notas/comprovante", "format", "pdf"},
+		{"unknown enum code", "notas/comprovante", "format", "docx"},
 		{"empty unknown code", "pedidos", "situacao", ""},
 	}
 	for _, tc := range cases {
@@ -206,11 +206,19 @@ func TestImmutabilityAndUnlabeledReport(t *testing.T) {
 	if len(audit) != 190 {
 		t.Fatalf("got %d audit entries, want 190", len(audit))
 	}
-	if len(cat.Unlabeled()) != 4 {
-		t.Fatalf("got %d unlabeled enums, want 4", len(cat.Unlabeled()))
+	if len(cat.Unlabeled()) != 0 {
+		t.Fatalf("got %d unlabeled enums, want 0", len(cat.Unlabeled()))
 	}
 
-	report, err := labels.RenderUnlabeledReport(labels.SpecSHA256, audit, nil)
+	data, err := os.ReadFile("overrides.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	overrides, err := labels.ParseOverrides(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := labels.RenderUnlabeledReport(labels.SpecSHA256, audit, overrides)
 	if err != nil {
 		t.Fatal(err)
 	}

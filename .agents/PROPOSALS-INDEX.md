@@ -35,5 +35,6 @@ Rules:
 - [P0007-1](PROPOSALS.md#p0007-1-retry-policy-for-uncertain-refresh-results) Retry policy for uncertain refresh results. Issue 0007. accepted (D0039).
 
 ## Refused
+- [P0059-1](PROPOSALS.md#p0059-1-keep-current-mcp-labels-while-adding-english-labels) Keep current MCP labels while adding English labels. Issue 0059. refused.
 
 ## Withdrawn

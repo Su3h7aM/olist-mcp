@@ -127,8 +127,8 @@ func TestGatewayMCP(t *testing.T) {
 	}
 	firstPage := filtered.Data.Accounts[0]
 	if firstPage.Account != first || len(firstPage.Rows) != 1 || strings.Contains(filteredResponse.body, `"coverage"`) ||
-		firstPage.Rows[0]["numeroPedido"] != float64(100) || firstPage.Rows[0]["situacao"] != "Aprovada" ||
-		!reflect.DeepEqual(firstPage.Filters["situacao"], []string{"Aprovada"}) {
+		firstPage.Rows[0]["numeroPedido"] != float64(100) || firstPage.Rows[0]["situacao"] != "approved" ||
+		!reflect.DeepEqual(firstPage.Filters["situacao"], []string{"approved"}) {
 		t.Fatalf("wrong filtered page: %s", filteredResponse.body)
 	}
 	for _, tc := range []struct {
@@ -160,9 +160,9 @@ func TestGatewayMCP(t *testing.T) {
 		id           int
 		field, label string
 	}{
-		{"get_order", 42, "situacao", "Aprovada"},
-		{"get_contact", 7, "tipoPessoa", "Juridica"},
-		{"get_product", 3, "tipo", "Simples"},
+		{"get_order", 42, "situacao", "approved"},
+		{"get_contact", 7, "tipoPessoa", "legal_entity"},
+		{"get_product", 3, "tipo", "simple"},
 	} {
 		res := call(e.serviceToken, tc.tool, fmt.Sprintf(`{"account":%q,"id":%d}`, first, tc.id))
 		got := parseMCP(t, res)

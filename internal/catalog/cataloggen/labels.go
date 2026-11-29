@@ -122,6 +122,7 @@ func generateLabels(data []byte) ([]byte, []labels.AuditEntry, string, error) {
 	}
 
 	var audit []labels.AuditEntry
+	documented := make(map[string]bool)
 
 	// 1. Audit all component parameters.
 	for _, name := range slices.Sorted(maps.Keys(doc.Components.Parameters)) {
@@ -133,6 +134,7 @@ func generateLabels(data []byte) ([]byte, []labels.AuditEntry, string, error) {
 		if err != nil {
 			return nil, nil, "", fmt.Errorf("components/parameters/%s: %w", name, err)
 		}
+		rememberLabels(documented, res.entries)
 		audit = append(audit, labels.AuditEntry{
 			Location:       "/components/parameters/" + name + "/schema",
 			Kind:           "component-parameter",
@@ -150,7 +152,7 @@ func generateLabels(data []byte) ([]byte, []labels.AuditEntry, string, error) {
 	schemaResources := inferSchemaResources(doc)
 	for _, sname := range slices.Sorted(maps.Keys(doc.Components.Schemas)) {
 		sdef := doc.Components.Schemas[sname]
-		if err := auditSchemaNode(sdef, "/components/schemas/"+sname, sname, schemaResources[sname], "", &audit); err != nil {
+		if err := auditSchemaNode(sdef, "/components/schemas/"+sname, sname, schemaResources[sname], "", &audit, documented); err != nil {
 			return nil, nil, "", err
 		}
 		fmap, err := collectSchemaFields(doc.Components.Schemas, sdef, map[string]bool{sname: true})
@@ -214,6 +216,7 @@ func generateLabels(data []byte) ([]byte, []labels.AuditEntry, string, error) {
 					if err != nil {
 						return nil, nil, "", fmt.Errorf("%s %s param %s: %w", method, path, p.Name, err)
 					}
+					rememberLabels(documented, r.entries)
 					audit = append(audit, labels.AuditEntry{
 						Location:       fmt.Sprintf("/paths%s/%s/parameters[%d]/schema", path, method, i),
 						Kind:           "path-parameter",
@@ -349,7 +352,14 @@ func generateLabels(data []byte) ([]byte, []labels.AuditEntry, string, error) {
 		return strings.Compare(a.Location, b.Location)
 	})
 
-	src, err := renderLabelsGo(hash, resourceFields, schemaFields, audit)
+	for _, scopes := range []map[string][]labels.Field{resourceFields, schemaFields} {
+		for _, fields := range scopes {
+			for _, field := range fields {
+				rememberLabels(documented, field.Entries)
+			}
+		}
+	}
+	src, err := renderLabelsGo(hash, resourceFields, schemaFields, audit, slices.Sorted(maps.Keys(documented)))
 	if err != nil {
 		return nil, nil, "", err
 	}
@@ -472,12 +482,13 @@ func isPaginatedEnvelope(schemas map[string]schema, s schema, seen map[string]bo
 	return false
 }
 
-func auditSchemaNode(s schema, location, schemaName, resource, fieldPath string, out *[]labels.AuditEntry) error {
+func auditSchemaNode(s schema, location, schemaName, resource, fieldPath string, out *[]labels.AuditEntry, documented map[string]bool) error {
 	if len(s.Enum) > 0 {
 		r, err := resolveEnum(s, nil, "")
 		if err != nil {
 			return fmt.Errorf("%s: %w", location, err)
 		}
+		rememberLabels(documented, r.entries)
 		*out = append(*out, labels.AuditEntry{
 			Location:       location,
 			Kind:           "schema",
@@ -496,27 +507,27 @@ func auditSchemaNode(s schema, location, schemaName, resource, fieldPath string,
 		if fieldPath != "" {
 			fp = fieldPath + "." + k
 		}
-		if err := auditSchemaNode(s.Properties[k], location+"/properties/"+k, schemaName, resource, fp, out); err != nil {
+		if err := auditSchemaNode(s.Properties[k], location+"/properties/"+k, schemaName, resource, fp, out, documented); err != nil {
 			return err
 		}
 	}
 	if s.Items != nil {
-		if err := auditSchemaNode(*s.Items, location+"/items", schemaName, resource, fieldPath, out); err != nil {
+		if err := auditSchemaNode(*s.Items, location+"/items", schemaName, resource, fieldPath, out, documented); err != nil {
 			return err
 		}
 	}
 	for i, sub := range s.AllOf {
-		if err := auditSchemaNode(sub, fmt.Sprintf("%s/allOf[%d]", location, i), schemaName, resource, fieldPath, out); err != nil {
+		if err := auditSchemaNode(sub, fmt.Sprintf("%s/allOf[%d]", location, i), schemaName, resource, fieldPath, out, documented); err != nil {
 			return err
 		}
 	}
 	for i, sub := range s.OneOf {
-		if err := auditSchemaNode(sub, fmt.Sprintf("%s/oneOf[%d]", location, i), schemaName, resource, fieldPath, out); err != nil {
+		if err := auditSchemaNode(sub, fmt.Sprintf("%s/oneOf[%d]", location, i), schemaName, resource, fieldPath, out, documented); err != nil {
 			return err
 		}
 	}
 	for i, sub := range s.AnyOf {
-		if err := auditSchemaNode(sub, fmt.Sprintf("%s/anyOf[%d]", location, i), schemaName, resource, fieldPath, out); err != nil {
+		if err := auditSchemaNode(sub, fmt.Sprintf("%s/anyOf[%d]", location, i), schemaName, resource, fieldPath, out, documented); err != nil {
 			return err
 		}
 	}
@@ -748,9 +759,15 @@ func parseDescriptionLabels(desc string, codes []string) map[string]string {
 	return found
 }
 
-func renderLabelsGo(hash string, resourceFields, schemaFields map[string][]labels.Field, audit []labels.AuditEntry) ([]byte, error) {
+func renderLabelsGo(hash string, resourceFields, schemaFields map[string][]labels.Field, audit []labels.AuditEntry, documented []string) ([]byte, error) {
 	var b bytes.Buffer
 	fmt.Fprintf(&b, "// Code generated by cataloggen -mode labels. DO NOT EDIT.\npackage labels\n\nconst SpecSHA256 = %q\n\n", hash)
+
+	fmt.Fprintln(&b, "var documentedLabels = []string{")
+	for _, label := range documented {
+		fmt.Fprintf(&b, "%q,\n", label)
+	}
+	b.WriteString("}\n\n")
 
 	writeFieldMap(&b, "resourceFields", resourceFields)
 	b.WriteString("\n")
@@ -787,4 +804,12 @@ func writeFieldMap(b *bytes.Buffer, varName string, data map[string][]labels.Fie
 		b.WriteString("},\n")
 	}
 	b.WriteString("}\n")
+}
+
+func rememberLabels(set map[string]bool, entries []labels.Entry) {
+	for _, e := range entries {
+		if e.Label != "" {
+			set[e.Label] = true
+		}
+	}
 }

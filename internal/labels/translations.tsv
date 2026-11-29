@@ -1,0 +1,293 @@
+# OpenAPI label (quoted)	English slug
+"Aberta"	open
+"Aberto"	open
+"Adicionado Ao Caixa"	-
+"Agendada"	-
+"Aguardando"	-
+"Ali Envios"	-
+"Amazon Dba"	-
+"Anual"	-
+"Aprovada"	approved
+"Aprovado"	-
+"Atendido"	-
+"Ativa"	-
+"Ativo"	active
+"Ativo Com Acesso Sistema"	-
+"Ativo Imobilizado"	-
+"Atrasadas"	-
+"Autorizada"	-
+"Ações com data prevista (tipo D)"	-
+"Ações para esperar (tipo E)"	-
+"Ações quanto antes (tipo Q)"	-
+"B2w Entrega"	-
+"Balanco"	-
+"Banco"	-
+"Banco Brasil"	bank_of_brazil
+"Banco Inter"	-
+"Banco Nordeste"	-
+"Banco Safra"	-
+"Banrisul"	-
+"Beleza Envios"	-
+"Boleto"	-
+"Bradesco"	-
+"Caixa"	-
+"Caixa Sicob"	-
+"Caixa Sigcb"	-
+"Cancelada"	cancelled
+"Cancelado"	-
+"Cartao Credito"	-
+"Cartao Debito"	-
+"Casado"	-
+"Cashback Gerenciado"	-
+"Cheque"	-
+"Cilindro"	-
+"Cliente"	-
+"Cobranca"	-
+"Com Variacoes"	-
+"Com ações pendentes"	pending_actions
+"Concluido"	-
+"Conecta La Etiquetas"	-
+"Conta Receber"	-
+"Contador"	-
+"Correios"	-
+"Correios Ff"	-
+"Crediario"	-
+"Credito"	-
+"Credito Loja"	-
+"Crescente"	ascending
+"Customizado"	-
+"Dados Incompletos"	-
+"Data"	-
+"Data de criação da ação"	-
+"Debito"	-
+"Denegada"	-
+"Deposito"	-
+"Deposito Bancario"	-
+"Desabilitada"	disabled
+"Desabilitado"	-
+"Descrescente"	-
+"Desquitado"	-
+"Destinatario"	-
+"Devolucao"	-
+"Devolucao Retorno"	-
+"Devolucao Retorno Sem Nfe"	-
+"Dinheiro"	-
+"Domingo"	-
+"Duplicata Mercantil"	-
+"Economica"	-
+"Em Aberto"	-
+"Em Andamento"	-
+"Em Devolucao"	-
+"Embalagem"	-
+"Emissao"	-
+"Emitida"	-
+"Emitida Danfe"	-
+"Entrada"	-
+"Entregue"	-
+"Envelope"	-
+"Enviada"	-
+"Enviada Aguardando Protocolo"	-
+"Enviada Aguardando Recibo"	-
+"Enviali"	-
+"Esperar"	-
+"Estrangeira Adquirida Mercado Interno"	-
+"Estrangeira Adquirida Mercado Interno Sem Similar"	-
+"Estrangeira Importacao Direta Exceto Codigo 6"	-
+"Estrangeira Importacao Direta Sem Similar"	-
+"Estrangeiro"	-
+"Estrangeiro No Brasil"	-
+"Etiqueta"	-
+"Excluido"	deleted
+"Expressa"	-
+"Fabricado"	-
+"Faturada"	-
+"Feminino"	-
+"Fidelidade Cashback Credito Virtual"	-
+"Finalizada"	-
+"Fisica"	-
+"Forma Teste"	-
+"Fornecedor"	-
+"Funcionario"	-
+"Gateway"	-
+"Habilitada"	enabled
+"Habilitado"	-
+"Hsbc"	-
+"Hub Envios"	-
+"Ignorado"	-
+"Inativa"	-
+"Inativo"	inactive
+"Itau"	-
+"Jadlog"	-
+"Juridica"	legal_entity
+"Kabum Magalu Entregas"	-
+"Kit"	kit
+"Kwai Envios"	-
+"Lead"	-
+"Link Pagamento"	-
+"Loggi"	-
+"Madeira Envios"	-
+"Magalu Entregas"	-
+"Magalu Fulfillment"	-
+"Mandae"	-
+"Masculino"	-
+"Materia Prima"	-
+"Material Uso Consumo"	-
+"Mei"	-
+"Mensal"	-
+"Mercado Envios"	-
+"Mercadoria Para Revenda"	-
+"Modelo"	-
+"Moip"	-
+"Multiplas"	-
+"NFCe"	-
+"NFe"	-
+"Nacional Conteudo Importacao Inferior 40"	-
+"Nacional Conteudo Importacao Superior 40"	-
+"Nacional Conteudo Importacao Superior 70"	-
+"Nacional Exceto Codigo 3 A 5"	-
+"Nacional Producao Conforme Ajustes"	-
+"Nao Aprovada"	-
+"Nao Aprovado"	-
+"Nao Definida"	-
+"Nao Definido"	-
+"Nao Entregue"	-
+"Nfe Ajuste"	-
+"Nfe Chave Acesso Referenciada"	-
+"Nfe Complementar"	-
+"Nfe Cupom Referenciado"	-
+"Nfe Normal"	-
+"Nfe Normal Pag Antecipado"	-
+"Normal"	-
+"Nota Fiscal"	-
+"Ns Entregas"	-
+"Ns Magalu Entregas"	-
+"Nuvem Envio"	-
+"Não"	-
+"Olist"	-
+"Olist Bank"	-
+"Olist Bank Convidado"	-
+"Olist Envios"	-
+"Olistpay"	-
+"Orcada"	-
+"Ordem Servico"	-
+"Outra"	-
+"Outras"	-
+"Outro"	other
+"Outros"	-
+"Outros Insumos"	-
+"PDV"	point_of_sale
+"Padrão"	standard
+"Pagarme"	-
+"Pagarme V2"	-
+"Pago"	-
+"Pai"	-
+"Parcelada"	-
+"Parcial"	-
+"Paypal"	-
+"Pdv"	point_of_sale
+"Pedido Compra"	-
+"Pedido Venda"	sales_order
+"Pedido de Venda"	sales_order
+"Pendente"	-
+"Personalizada"	-
+"Pix"	-
+"Pix Estatico"	-
+"Posta Ja"	-
+"Preparando Envio"	-
+"Prevista"	-
+"Produto"	product
+"Produto Acabado"	-
+"Produto Em Processo"	-
+"Produto Intermediario"	-
+"Pronto Envio"	-
+"Proprio Destinatario"	-
+"Proprio Remetente"	-
+"Prospect"	-
+"Quanto Antes"	-
+"Quarta"	-
+"Quinta"	-
+"Quinzenal"	-
+"Rascunho"	-
+"Regime Normal"	-
+"Registrada"	-
+"Rejeitada"	-
+"Remetente"	-
+"Retirada"	-
+"Sabado"	-
+"Saida"	outgoing
+"Saldo"	-
+"Santander"	-
+"Segunda"	-
+"Sem Data"	-
+"Sem Frete"	-
+"Sem Pagamento"	-
+"Sem Transporte"	-
+"Sem ações pendentes/todas concluídas"	-
+"Semanal"	-
+"Semestral"	-
+"Separado"	-
+"Serv Concluido"	-
+"Servico"	service
+"Servicos"	-
+"Sexta"	-
+"Shein Envios"	-
+"Shopee Envios"	-
+"Sicoob"	-
+"Sicredi"	-
+"Sim"	-
+"Simples"	simple
+"Simples Nacional"	-
+"Simples Nacional Excesso Receita"	-
+"Simplificado"	-
+"Sit Aguardando Separacao"	-
+"Sit Checkout Bloqueado"	-
+"Sit Checkout Disponivel"	-
+"Sit Em Separacao"	-
+"Sit Embalada"	-
+"Sit Separada"	-
+"Smart Connect"	-
+"Smarttef Bin"	-
+"Smarttef Caixa"	-
+"Smarttef Cielo"	-
+"Smarttef Getnet"	-
+"Smarttef Pagbank"	-
+"Smarttef Picpay"	-
+"Smarttef Rede"	-
+"Smarttef Redeflex"	-
+"Smarttef Safrapay"	-
+"Smarttef Sicredi"	-
+"Smarttef Sipag"	-
+"Smarttef Vero"	-
+"Solteiro"	-
+"Stone"	-
+"Stonepos"	-
+"Subproduto"	-
+"Super Expressa"	-
+"Temu Envios"	-
+"Terca"	-
+"Terceiros"	-
+"Tiktok Envios"	-
+"Totalexpress"	-
+"Transferencia Bancaria Carteira Digital"	-
+"Transportador"	-
+"Transportadora"	-
+"Trimestral"	-
+"Unica"	-
+"Unicred"	-
+"Unicred Brasil"	-
+"Usuário padrão"	standard_user
+"Vale"	-
+"Vale Alimentacao"	-
+"Vale Combustivel"	-
+"Vale Presente"	-
+"Vale Refeicao"	-
+"Variacao"	-
+"Venda"	-
+"Vendedor"	salesperson
+"Viavarejo Envvias"	-
+"Vinculado A Duplicata"	-
+"Viuvo"	-
+"Zumpost"	-
+"balanço"	-
+"entrada"	incoming
+"saída"	-

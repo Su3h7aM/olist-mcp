@@ -421,3 +421,18 @@ Remove all three scripts. No new script of our own (D0060).
 **Recommendation.** Approve a maintained S3 client after a dependency review, with separate least-privilege credentials and an isolated document prefix. Include account, invoice ID, format and layout in the key. First verify a reliable change signal; if none exists, decide explicitly between fetching on every request and bounded staleness. Add the URL field with the future invoice descriptor rather than creating a competing read surface.
 
 **Answer.** The developer chose: no document cache now, and no S3 client. The Gateway proxies the document from Olist on each request, with a size limit, the content-type allowlist, a fetch timeout, the parent-module policy and one access-log row per request. Every documented query parameter (`format`, `layout`) is passed through. The MCP URL field is added with the invoice descriptor in 0060, not now. A cache is a later issue, only if Olist rate limits require it.
+
+### P0059-1: Keep current MCP labels while adding English labels
+
+- Date: 2026-11-29
+- Issue: 0059
+- Author: agent-2
+- Status: refused (coordinator, 2026-11-29)
+
+**Context.** Issue 0059 requires English labels in `internal/labels` and no change to MCP behavior. `internal/mcp/result.go` calls `labels.Lookup`, `labels.Default().Fields` and `SchemaFields` to replace codes in responses. Those lookups currently return Portuguese labels. Translating the current catalog changes those responses. Four documented enums also lack labels in the catalog and adding them changes those responses where they are used.
+
+**Options.** Keep the current label catalog for the existing MCP and add a separate English catalog for the future surface; or translate the current catalog now and accept the MCP response change; or move translation to the later surface issue.
+
+**Recommendation.** Keep the current MCP output until the surface migration. Add a separate, reviewed English catalog with an explicit API, then remove the old catalog when the MCP moves to the new surface. This preserves the current contract but temporarily retains two representations.
+
+**Answer.** Refused. A second catalog duplicates the label data (AGENTS.md: no duplicate definitions). Translate the existing catalog in place and add the four missing enum labels. The MCP label output changes to English: this is D0063 applied, and the only consumer is `internal/mcp/result.go`. Accept that change and update `internal/mcp` tests that assert a Portuguese label. The rest of the no-behaviour-change criterion holds: the vocabulary is not consumed yet, and field names, routes and the replica do not change.

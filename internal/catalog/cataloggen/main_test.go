@@ -149,7 +149,8 @@ func TestGenerateLabelsDeterminismAndSources(t *testing.T) {
 			t.Errorf("generated source missing %s", want)
 		}
 	}
-	if strings.Contains(src, "WrongParamLabel") {
+	_, fieldMaps, _ := strings.Cut(src, "var resourceFields")
+	if strings.Contains(fieldMaps, "WrongParamLabel") {
 		t.Error("query parameter overwrote response schema label")
 	}
 

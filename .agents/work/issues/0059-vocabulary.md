@@ -1,7 +1,7 @@
 # 0059: English vocabulary and labels
 
-- status: open
-- agent: -
+- status: in-progress
+- agent: agent-2
 - branch: issue/0059-vocabulary
 - depends-on: -
 - touches: internal/vocabulary (new), internal/labels, internal/catalog, cataloggen, scripts, tests
@@ -34,7 +34,15 @@ Measurements from the pinned spec (`.refs/olist-api-v3/swagger.json`, 148 paths,
 - `situacao` is the hardest case: four incompatible domains (`B/A/I/E` in contacts, `aberto/pago/...` in receivables, integers in orders and invoices, free text with accents in quotes). Our name is `status` with one slug set per resource; the same slug never means two things inside a resource.
 - Where the upstream has two names for one idea (`dataInicial` and `dataInicio`), ours is one (`*_from`).
 
+## Coordinator answer (2026-11-29)
+
+P0059-1 refused: translate the existing label catalog in place, add the four missing enum labels, accept the English labels in MCP output (D0063), and update the `internal/mcp` tests that assert Portuguese labels. Everything else stays without behaviour change.
+
 ## Log
+
+- 2026-11-29: Proposed P0059-1. `internal/mcp/result.go:89` and `:107` consume the existing label catalog. Translating it changes MCP output, which conflicts with the no-behavior-change criterion. Waiting for the coordinator to choose the catalog boundary. XERJ project hits: `internal/mcp/result.go:89`, `internal/labels/labels_test.go:66` (base commit `ef26fa53`).
+
+- 2026-11-29: Added the shared label review table and all eight codes from the four unlabeled enum nodes. The pinned spec yields 292 distinct source strings when the audit includes query labels hidden by response precedence (`PDV` and `Pedido de Venda`). The old runtime tables contain 290. Updated the MCP result test for the translated product label. XERJ project hits: `internal/catalog/cataloggen/labels.go:753`, `internal/labels/labels.go:482`, `internal/mcp/result_test.go:17` (`ef26fa53`).
 
 ## Follow-ups
 

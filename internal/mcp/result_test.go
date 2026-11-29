@@ -14,7 +14,7 @@ func TestBoundedResultPreservesScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	filters := map[string][]string{"situacao": {"Aprovada"}}
+	filters := map[string][]string{"situacao": {"approved"}}
 	response := boundedResult(toolResult{Complete: new(true), Accounts: []accountResult{{
 		Account: "test-account", Filters: filters, Rows: []json.RawMessage{data}, Complete: new(true),
 	}}})
@@ -35,7 +35,7 @@ func TestBoundedResultPreservesScope(t *testing.T) {
 func TestOrderDetailLabels(t *testing.T) {
 	spec := tool{resource: query.AgentOrders, detail: true}
 	rows := spec.present([]json.RawMessage{json.RawMessage(`{"id":9007199254740993,"situacao":99,"itens":[{"produto":{"tipo":"P"}}]}`)})
-	const expected = `{"id":9007199254740993,"itens":[{"produto":{"tipo":"Produto"}}],"situacao":"unknown (99)"}`
+	const expected = `{"id":9007199254740993,"itens":[{"produto":{"tipo":"product"}}],"situacao":"unknown (99)"}`
 	if got := string(rows[0]); got != expected {
 		t.Fatalf("order detail = %s, want %s", got, expected)
 	}
