@@ -78,6 +78,7 @@ Fields: issue, harness/model/effort, kind, result (gate first pass y/n), coordin
 | 0063 | codex sol medium | mechanical schema rename, 24 tables, 69 columns | y | 1 name: `orders.transaction_category_id` vs `revenue_expense_category_id` elsewhere for the same target; coordinator unified | none reported | one run | Catalog check in the gate, upgrade test kept heaps and relations. Review cross-table name consistency. |
 | 0070 | pi deepseek high | research, contract inventory | n/a (docs) | none | none reported | one run | Thorough: 89 operations, tiers, cycles with breaks, 10 precise open questions, all cited. Good research model. |
 | 0060 | codex sol medium | query compiler (core) | y | none | none reported | long, several steers | Found real prerequisites (P0060-1) and split cleanly; probe under the reader role. Good. |
+| 0069 | codex sol medium | sync architecture refactor + 2 resources + parity test | y | none (nit: coverage keys still Portuguese, moved to 0071) | none reported | one run | Moved 5 hand-wired resources onto one registry, kept job keys and checkpoints, parity test lists 62 pending reads. Good. |
 | 0075 (1st) | codex terra high | naming data | n/a | none | none | short | Stopped on a partial-scope question with a clear answer (2nd terra stop of this kind). Prefer sol or deepseek for scoped work. |
 
 ## Parallelism

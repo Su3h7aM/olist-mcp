@@ -20,7 +20,12 @@ Two defects found on 2026-11-29 (P0060-1 and the pilot):
 - [ ] Detail freshness is recorded per record, independently of list writes. A detail is reloaded when its list row changes (update date or content) and otherwise on a bounded cycle; the cycle length is registry data per resource.
 - [ ] Coverage reports list freshness and detail freshness apart. The dashboard lag uses list freshness for the D0064 bound; detail age is shown separately. On a fake Olist with 1551 payables, the reported lag after one cycle is within the sync interval.
 - [ ] Orders, receivables, payables, contacts and products are checked for the same pattern; each fix is data in the registry, not a per-resource branch.
+- [ ] Coverage and resource keys are English: `Resource.Name` (the `replica_coverage.resource` value) becomes the table name for every resource (`orders`, `payables`, `contacts`, ...; today `pedido`, `conta_pagar`, `contato` next to `seller`, `deposit`). One migration rewrites the stored values; job kinds and checkpoints keep working.
 - [ ] `mise run gate` and `mise run integration` green.
+
+## Notes
+
+- 0069 put the detail policy in `replica.ResourceSpec.Detail` (`internal/replica/registry.go`) and the bounded refresh in `internal/sync/detail_refresh.go`. Change data there, not per resource.
 
 ## Log
 

@@ -125,8 +125,13 @@ func seedResource(ctx context.Context, pool *pgxpool.Pool, account string, resou
 	if state.stage != "" {
 		loaded = state.loaded
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO `+resource.Table()+` (account_id,olist_id,raw,revision,list_item,detail,detail_pending,synced_at)
- SELECT $1,n,'{}',1,'{}',CASE WHEN n<=$2 THEN '{}'::jsonb END,n>$2,
+	// Reference tables keep a detail flag; the other tables keep the detail body.
+	detailColumns, detailValues := "detail,detail_pending", "CASE WHEN n<=$2 THEN '{}'::jsonb END,n>$2"
+	if spec, ok := replica.ResourceByName(resource.Name); ok && spec.Reference {
+		detailColumns, detailValues = "detail_loaded", "n<=$2"
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO `+resource.Table()+` (account_id,olist_id,raw,revision,list_item,`+detailColumns+`,synced_at)
+ SELECT $1,n,'{}',1,'{}',`+detailValues+`,
  statement_timestamp()-CASE WHEN n<=$3 THEN (n%9)*interval '1 minute' ELSE interval '1 day' END
  FROM generate_series(1,$4::int) n`, account, loaded, state.recent, state.records); err != nil {
 		return err
