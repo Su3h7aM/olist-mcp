@@ -50,11 +50,19 @@ func TestAssetCaching(t *testing.T) {
 		"/operator/assets/dashboard.css?v=00000000": "no-store",
 	} {
 		res := get(target)
+		if res.Code != http.StatusOK {
+			t.Errorf("%s: status = %d, want 200", target, res.Code)
+		}
 		if got := res.Header().Get("Cache-Control"); got != want {
 			t.Errorf("%s: Cache-Control = %q, want %q", target, got, want)
 		}
 		if got := res.Header().Get("CDN-Cache-Control"); got != "no-store" {
 			t.Errorf("%s: CDN-Cache-Control = %q", target, got)
+		}
+	}
+	for _, target := range []string{"/operator/assets", "/operator/assets/", "/operator/assets/missing/", "/operator/assets/dashboard.css/"} {
+		if res := get(target); res.Code != http.StatusNotFound {
+			t.Errorf("%s: status = %d, want 404", target, res.Code)
 		}
 	}
 }

@@ -22,6 +22,9 @@ func fingerprints() map[string]string {
 	}
 	versions := make(map[string]string, len(entries))
 	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
 		content, err := assetFiles.ReadFile("assets/" + entry.Name())
 		if err != nil {
 			panic(err)
@@ -48,7 +51,12 @@ func assets() http.Handler {
 	}
 	server := http.FileServerFS(files)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if version := assetVersions[strings.TrimPrefix(r.URL.Path, "/")]; version != "" && r.URL.Query().Get("v") == version {
+		version, ok := assetVersions[strings.TrimPrefix(r.URL.Path, "/")]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		if r.URL.Query().Get("v") == version {
 			w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
 		}
 		server.ServeHTTP(w, r)

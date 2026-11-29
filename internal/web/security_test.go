@@ -5,7 +5,9 @@ import (
 	"context"
 	"crypto/subtle"
 	"html"
+	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"net/url"
 	"strings"
@@ -217,6 +219,28 @@ func TestUnauthenticatedRefusalOnAllProtectedRoutes(t *testing.T) {
 	}
 	if store.mutations != 0 {
 		t.Fatalf("unauthenticated requests caused %d mutations", store.mutations)
+	}
+}
+
+func TestDashboardRejectsMultipartForm(t *testing.T) {
+	baseStore, users := testUsers(t)
+	store := &securityAccountStore{loginStore: baseStore}
+	handler := New(Options{Base: "/operator", Users: users, Accounts: admin.NewAccounts(store, nil)})
+	sessionCookie, csrf := signInSession(t, handler, "/operator")
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	if err := form.WriteField("csrf", csrf); err != nil {
+		t.Fatal(err)
+	}
+	if err := form.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/operator/accounts", &body)
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	req.AddCookie(sessionCookie)
+	res := serve(handler, req)
+	if res.Code != http.StatusUnsupportedMediaType || !strings.Contains(res.Body.String(), "URL-encoded form") || store.mutations != 0 {
+		t.Fatalf("multipart form = %d %q with %d mutations", res.Code, res.Body, store.mutations)
 	}
 }
 

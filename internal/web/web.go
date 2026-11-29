@@ -3,7 +3,9 @@ package web
 import (
 	"bytes"
 	"errors"
+	"mime"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
@@ -63,6 +65,7 @@ func New(options Options) http.Handler {
 		d.liveInterval = liveInterval
 	}
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /assets", http.NotFound)
 	mux.Handle("GET /assets/", http.StripPrefix("/assets", assets()))
 	mux.HandleFunc("GET /login", d.loginPage)
 	mux.HandleFunc("POST /login", d.login)
@@ -146,6 +149,11 @@ func (d dashboard) session(r *http.Request) (session, bool) {
 }
 
 func validForm(w http.ResponseWriter, r *http.Request, expected string) bool {
+	mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if strings.HasPrefix(mediaType, "multipart/") {
+		http.Error(w, "Use a URL-encoded form (application/x-www-form-urlencoded).", http.StatusUnsupportedMediaType)
+		return false
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, formLimit)
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "Invalid form", http.StatusBadRequest)
