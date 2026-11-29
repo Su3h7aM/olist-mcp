@@ -1,0 +1,152 @@
+package replica
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+)
+
+type invoiceItem struct {
+	id      int64
+	body    json.RawMessage
+	product json.RawMessage
+}
+
+func invoiceObservation(body []byte) (fields, []invoiceItem, error) {
+	var invoice fields
+	if json.Unmarshal(body, &invoice) != nil || invoice == nil {
+		return nil, nil, errors.New("invalid invoice")
+	}
+	var bodies []json.RawMessage
+	if raw := invoice["itens"]; raw != nil && json.Unmarshal(raw, &bodies) != nil {
+		return nil, nil, errors.New("invalid invoice items")
+	}
+	var items []invoiceItem
+	if bodies != nil {
+		items = make([]invoiceItem, 0, len(bodies))
+	}
+	seen := make(map[int64]bool)
+	for _, body := range bodies {
+		var item fields
+		var id int64
+		if json.Unmarshal(body, &item) != nil || item == nil {
+			return nil, nil, errors.New("invalid invoice item")
+		}
+		if raw := item["idItem"]; raw != nil && (json.Unmarshal(raw, &id) != nil || id < 0) {
+			return nil, nil, errors.New("invalid invoice item ID")
+		}
+		if id > 0 && seen[id] {
+			return nil, nil, errors.New("repeated invoice item ID")
+		}
+		seen[id] = id > 0
+		items = append(items, invoiceItem{id, body, item["idProduto"]})
+	}
+	return invoice, items, nil
+}
+
+func storeInvoiceObservation(ctx context.Context, tx Tx, account string, id, revision int64, body []byte, detail bool) error {
+	parent, err := currentInvoice(ctx, tx, account, id, revision)
+	if err != nil || parent == 0 {
+		return err
+	}
+	invoice, items, err := invoiceObservation(body)
+	if err != nil {
+		return err
+	}
+	var columns []string
+	args := []any{account, parent}
+	for _, ref := range invoiceReferences {
+		if invoice[ref.key] == nil {
+			continue
+		}
+		target, err := StoreReference(ctx, tx, account, ref.Target.Name, revision, invoiceReferenceBody(invoice[ref.key], ref.scalar), false)
+		if err != nil {
+			return err
+		}
+		args = append(args, target)
+		columns = append(columns, fmt.Sprintf("%s=$%d", ref.Column, len(args)))
+	}
+	if len(columns) > 0 {
+		if _, err := tx.Exec(ctx, `UPDATE replica.invoices SET `+strings.Join(columns, ",")+` WHERE account_id=$1 AND id=$2`, args...); err != nil {
+			return err
+		}
+	}
+	if raw := invoice["marcadores"]; raw != nil && string(raw) != "null" {
+		if err := storeInvoiceMarkers(ctx, tx, account, id, revision, raw); err != nil {
+			return err
+		}
+	}
+	if items != nil {
+		if err := storeInvoiceItems(ctx, tx, account, parent, revision, items, detail); err != nil {
+			return err
+		}
+	}
+	if detail {
+		for _, child := range invoiceCollections {
+			if err := child.store(ctx, tx, account, parent, revision, invoice[child.key]); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func storeInvoiceItems(ctx context.Context, tx Tx, account string, parent, revision int64, items []invoiceItem, detail bool) error {
+	typed := invoiceItems.typedProjection(false, "p", "raw")
+	for ordinal, item := range items {
+		product, err := StoreReference(ctx, tx, account, Products.Name, revision, invoiceReferenceBody(item.product, true), false)
+		if err != nil {
+			return err
+		}
+		var id *int64
+		conflict := "(invoice_id,ordinal) WHERE olist_id IS NULL"
+		if item.id > 0 {
+			id = &item.id
+			conflict = "(account_id,olist_id)"
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO replica.invoice_items AS p
+ (account_id,invoice_id,olist_id,ordinal,raw,revision,product_id`+typed.columns+`)
+ SELECT $1,$2,$3,$4,r,$6,$7`+typed.values+` FROM (SELECT $5::jsonb r) item
+ ON CONFLICT `+conflict+` DO UPDATE SET
+ ordinal=excluded.ordinal,
+ raw=CASE WHEN p.detail_loaded AND p.deleted_at IS NULL THEN p.raw ELSE excluded.raw END,
+ detail_loaded=p.detail_loaded AND p.deleted_at IS NULL,
+ revision=excluded.revision,synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0`+
+			","+referenceAssignment("p", "product_id", "raw", "idProduto")+typed.assignments+`
+ WHERE p.invoice_id=excluded.invoice_id AND replica.observation_is_current(p.revision,excluded.revision,NULL,NULL)`,
+			account, parent, id, ordinal, item.body, revision, product)
+		if err != nil {
+			return err
+		}
+	}
+	if !detail {
+		return nil
+	}
+	return reconcileInvoiceChildren(ctx, tx, account, parent, revision, invoiceItems)
+}
+
+func reconcileInvoiceChildren(ctx context.Context, tx Tx, account string, parent, revision int64, child Resource) error {
+	_, err := tx.Exec(ctx, `UPDATE `+child.Table()+` SET missed_scans=missed_scans+1,
+ deleted_at=CASE WHEN missed_scans>=1 THEN statement_timestamp() END,revision=$3
+ WHERE account_id=$1 AND invoice_id=$2 AND deleted_at IS NULL AND revision<$3`, account, parent, revision)
+	return err
+}
+
+func storeInvoiceItemDetail(ctx context.Context, tx Tx, account string, parent, id, revision int64, body []byte) error {
+	var item fields
+	if json.Unmarshal(body, &item) != nil || item.id("id") != id {
+		return errors.New("invalid invoice item detail")
+	}
+	product, err := StoreReference(ctx, tx, account, Products.Name, revision, invoiceReferenceBody(item["idProduto"], true), false)
+	if err != nil {
+		return err
+	}
+	typed := invoiceItems.typedProjection(true, "p", "raw")
+	_, err = tx.Exec(ctx, `UPDATE replica.invoice_items p SET raw=r,revision=$4,
+ detail_loaded=true,synced_at=statement_timestamp(),product_id=CASE WHEN r ? 'idProduto' THEN $6 ELSE p.product_id END`+typed.observedAssignments+`
+ FROM (SELECT $3::jsonb r) item WHERE p.account_id=$1 AND p.olist_id=$2 AND p.invoice_id=$5
+ AND p.deleted_at IS NULL AND replica.observation_is_current(p.revision,$4,NULL,NULL)`, account, id, body, revision, parent, product)
+	return err
+}

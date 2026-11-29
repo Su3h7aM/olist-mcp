@@ -93,6 +93,7 @@ Fields: issue, harness/model/effort, kind, result (gate first pass y/n), coordin
 | 0083 | pi deepseek-v4.1-flash high | replica parity group D (contacts, 25 typed columns, people) | y | none | P0083-1 (contact types array) | one run | Good report; claimed doc section 2.6 missing (it exists on dev). Good. |
 | 0081 | opencode hungerg-free | replica parity group G (receipts) | y | none | none reported | one run | Data-driven child-collection hook; migration number collided again (029). Good. |
 | 0085 | codex sol medium | sync scheduling + coverage generations + query | y | none | P0085-1 raised early, continued on the clear part | one run + one decision | Exactly the right moment to ask. Took migration 035 (assigned to F); renumbered. Good. |
+| 0088 | codex sol medium | replica group F: invoices, items, installments, payments; generic related-read stage in sync | y | none | none reported | one run, one commit | Clean: generic `Detail.Related` stage (one lease per child read, checkpointed) instead of an invoice branch; first `onReferenceDetail` registry hook (direction of 0086). `dataInclusao` zone assumed America/Sao_Paulo, live check pending. Good. |
 | 0075 (1st) | codex terra high | naming data | n/a | none | none | short | Stopped on a partial-scope question with a clear answer (2nd terra stop of this kind). Prefer sol or deepseek for scoped work. |
 
 ## Parallelism

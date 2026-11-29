@@ -93,6 +93,7 @@ func (s *cycle) start(ctx context.Context, work *jobs.Work, previous Checkpoint,
 	state := previous
 	state.Stage, state.Started = StageList, now
 	state.Offset, state.Total, state.Sweep, state.Refreshed = 0, 0, 0, 0
+	state.Related = nil
 	if s.spec.UpdateFilter == "" || now.Sub(state.LastFull) >= fullInterval {
 		revision, err := replica.ReserveRevision(ctx, s.pool)
 		if err != nil {

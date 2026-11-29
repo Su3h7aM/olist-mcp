@@ -26,9 +26,10 @@ type ResourceSpec struct {
 	// ChildOperations are the routes of a child whose identity is the parent
 	// ID. The sync fills the rows from the parent response, so it schedules no
 	// job for them; the registry records them for the parity test.
-	ChildOperations []string
-	MarkerOperation string
-	StoreMarkers    func(context.Context, Tx, string, int64, int64, []byte) error
+	ChildOperations   []string
+	MarkerOperation   string
+	StoreMarkers      func(context.Context, Tx, string, int64, int64, []byte) error
+	onReferenceDetail referenceObservation
 }
 
 // ResourceRelation describes a foreign key to the target resource's id.
@@ -54,7 +55,15 @@ type DetailPolicy struct {
 	Children                    []string
 	Store                       func(context.Context, Tx, string, int64, int64, []byte) error
 	StoreChild                  ChildStore
+	Related                     func(int64, []byte) ([]RelatedRead, error)
+	StoreRelated                func(context.Context, Tx, string, int64, int64, RelatedRead, int64, []byte) error
 	Refresh                     DetailRefresh
+}
+
+// RelatedRead loads a response whose identity depends on a parent detail.
+type RelatedRead struct {
+	Operation string
+	PathIDs   map[string]int64
 }
 
 // DetailRefresh describes a bounded sweep of records whose list did not change.
@@ -101,7 +110,6 @@ var (
 	priceLists               = Resource{Name: "price_lists"}
 	intermediaries           = Resource{Name: "intermediaries", Label: "Intermediaries", Interval: 15 * time.Minute}
 	revenueExpenseCategories = Resource{Name: "revenue_expense_categories", Label: "Revenue and expense categories", Interval: 15 * time.Minute}
-	invoices                 = Resource{Name: "invoices"}
 	orderItems               = Resource{Name: "order_items"}
 )
 
@@ -179,8 +187,8 @@ func init() {
 		{Resource: deposits, Reference: true, ListOperation: "ListarDepositosAction", Unpaginated: true,
 			DecodePage: decodeReferenceArray, StorePage: deposits.storeStandaloneReferencePage, Detail: DetailPolicy{Operation: "ObterDepositoAction"}},
 		{Resource: priceLists, Reference: true, Detail: DetailPolicy{Operation: "ObterListaDePrecosAction"}},
-		{Resource: invoices, Reference: true, Detail: DetailPolicy{Operation: "ObterNotaFiscalAction"}},
 	}
+	registry = append(registry, groupFResources()...)
 	registry = append(registry, groupCResources()...)
 	registry = append(registry, groupMResources()...)
 	registry = append(registry, catalogueLookups()...)

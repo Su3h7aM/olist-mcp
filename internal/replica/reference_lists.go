@@ -39,8 +39,13 @@ func (r Resource) storeReferenceSweep(ctx context.Context, tx Tx, account string
 	spec, _ := ResourceByName(r.Name)
 	if spec.Detail.Store != nil {
 		columns, values = ",detail_pending", ",true"
+		firstList := ""
+		if spec.Detail.Related != nil {
+			// A dependency can load detail before the first list, without its related reads.
+			firstList = " OR r0.list_item IS NULL"
+		}
 		detail = `,detail_pending=CASE WHEN r0.revision > excluded.revision THEN r0.detail_pending
- ELSE r0.detail_pending OR NOT r0.detail_loaded OR r0.deleted_at IS NOT NULL OR
+ ELSE r0.detail_pending OR NOT r0.detail_loaded OR r0.deleted_at IS NOT NULL` + firstList + ` OR
   (r0.list_item IS NOT NULL AND r0.list_item IS DISTINCT FROM excluded.list_item) END,
  detail=CASE WHEN r0.deleted_at IS NULL THEN r0.detail END`
 	}

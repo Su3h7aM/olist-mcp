@@ -7,6 +7,7 @@ import "strings"
 type typedField struct {
 	column, cast, detailPath, listPath string
 	detailOnly, listOnly               bool
+	transform                          func(string) string
 }
 
 type typedProjection struct {
@@ -73,6 +74,9 @@ func payloadValue(field typedField, path string) string {
 	value := "r#>>'{" + path + "}'"
 	if field.cast != "" {
 		value = "NULLIF(" + value + ",'')::" + field.cast
+	}
+	if field.transform != nil {
+		return field.transform(value)
 	}
 	return value
 }

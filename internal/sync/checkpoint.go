@@ -2,6 +2,8 @@ package sync
 
 import (
 	"time"
+
+	"github.com/Su3h7aM/olist-mcp/internal/replica"
 )
 
 // The stages of a cycle that a checkpoint records. Between two cycles the stage
@@ -23,6 +25,12 @@ type Checkpoint struct {
 	Started, Watermark, LastFull time.Time
 	RefreshBefore, LastRefresh   time.Time
 	Refreshed                    int
+	Related                      *relatedCheckpoint `json:",omitempty"`
+}
+
+type relatedCheckpoint struct {
+	ID, Revision int64
+	Reads        []replica.RelatedRead
 }
 
 // ReportedTotal is the number of records that Olist reported for the last full

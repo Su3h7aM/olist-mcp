@@ -17,22 +17,25 @@ import (
 // Review new words with the migration. Format alone also accepts names such
 // as conta_receber. The list includes Gateway and database abbreviations.
 var replicaWords = strings.Fields(`
-account accounts accrual action actions addition additional address allowed amount annotation
-annotations archived at attachments balance bank billing birth brand brands carrier carriers cash
-categories category channel channels check checked children city cnpj code communication company
-complement contact contacts count country coverage cpf created credit crm current customer date
-deleted delivery department deposit deposits description detail details discount document due
-ecommerce email entries entry expense extension external father fee file financial fkey freight full
-gateway group groups history id idx interest intermediaries intermediary invoice invoices is
-isolation issue item items keep key legal limit list lists loaded logistics marital mark markers
-method methods missed mobile mother movements municipality name nationality nbs neighborhood next
-not notes null number observation olist order orders ordinal origin paid parent path payable
-payables payer payment pending people person phone pkey position postal price product products
-profession profile protect quantity raw read ready receipt receipts receivable receivables receiving
-recent reconciled reference regime registration revenue revision rg sales same scan scans sector
-seller sellers seq series service services sex shipping singleton site sku sped stage stages star
-state statement statements status subject subjects synced table tag tags tax total trade transaction
-type types unit updated url users value write
+access account accounts accrual action actions addition additional address allowed amount annotation
+annotations archived at attachments authorization balance bank base billed billing birth brand brands carrier
+card carriers cash categories category cbs cfop channel channels check checked children city class cnpj
+code cofins communication company complement contact contacts count country coverage cpf created
+credit crm cst current customer date days debit deferred deleted delivery department deposit deposits
+description destination detail details discount document due ecommerce email entries entry expected
+expense extension external father fcp fee file financial fkey freight full gateway gross group groups
+gtin history ibs icms id idx included info installments insurance integrated interest intermediaries
+intermediary invoice invoices ipi is isolation issqn issue item items keep key legal limit list lists
+loaded logistics marital mark markers method methods missed mobile mother movements municipality name
+nationality nbs ncm neighborhood net next not note notes null number observation olist order orders
+ordinal origin other packaging paid parent path payable payables payer payment payments pending people
+percentage person phone pis pkey position postal price product products profession profile protect
+purchase purpose quantity raw read ready receipt receipts receivable receivables receiving recent
+recipient reconciled reference regime registration returned revenue revision rg sales same scan scans
+sector seller sellers seq series service services sex share shipping simple singleton site sku sped st
+stage stages star state statement statements status subject subjects synced table tag tags tax taxes
+terms tombstone total tracking trade transaction type types unit updated url users value volume weight
+with write
 `)
 
 var replicaIdentifier = regexp.MustCompile(`^[a-z][a-z0-9]*(_[a-z0-9]+)*$`)

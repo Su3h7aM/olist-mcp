@@ -14,6 +14,9 @@ import (
 )
 
 func (s *cycle) detail(ctx context.Context, work *jobs.Work, state Checkpoint, now time.Time) error {
+	if state.Related != nil {
+		return s.loadRelated(ctx, work, state, now)
+	}
 	if s.spec.Detail.Store == nil {
 		return s.finish(ctx, work, state)
 	}
@@ -85,6 +88,15 @@ func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoin
 	children, err := s.loadChildren(ctx, work.AccountID, id, revision, policy.Children)
 	if err != nil {
 		return err
+	}
+	if policy.Related != nil {
+		reads, err := policy.Related(id, res.Body)
+		if err != nil {
+			return err
+		}
+		if len(reads) > 0 {
+			state.Related = &relatedCheckpoint{ID: id, Revision: revision, Reads: reads}
+		}
 	}
 	return save(work, state, now, func(ctx context.Context, tx jobs.Tx) error {
 		for _, dep := range deps {

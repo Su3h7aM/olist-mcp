@@ -92,12 +92,12 @@ Source column: file under `olist-api-v3/operations/` in the `olist-api` corpus. 
 | `ObterFormaEnvioAction` | `/formas-envio/{idFormaEnvio}` | detail | `shipping_methods` | `shipping_methods` + `freight_methods` | partial: reference row only; no list sync | get_formas-envio-idFormaEnvio.md:1 |
 | `ListarMarcasAction` | `/marcas` | list | none | `brands` | replicated | get_marcas.md:1 |
 | `ListarMeiosRecebimentoAction` | `/meios-recebimento` | list | `payment_methods` | `payment_methods` | partial: reference row only; no list sync | get_meios-recebimento.md:1 |
-| `ListarNotasFiscaisAction` | `/notas` | list | `invoices` | `invoices` | partial: reference row only (id, name, `raw`) | get_notas.md:1 |
-| `ObterNotaFiscalAction` | `/notas/{idNota}` | detail | `invoices` | `invoices` + `invoice_items` | partial: reference row only; no items, no typed columns | get_notas-idNota.md:1 |
+| `ListarNotasFiscaisAction` | `/notas` | list | `invoices` + `invoice_items` | `invoices` + `invoice_items` | replicated | get_notas.md:1 |
+| `ObterNotaFiscalAction` | `/notas/{idNota}` | detail | `invoices` + `invoice_items` + `invoice_installments` + `invoice_integrated_payments` | `invoices` + `invoice_items` + `invoice_installments` + `invoice_integrated_payments` | replicated | get_notas-idNota.md:1 |
 | `ObterComprovanteNotaFiscalAction` | `/notas/{idNota}/comprovante` | binary | none | none | exclude: document, fetched live (D0068) | get_notas-idNota-comprovante.md:1 |
-| `ObterItemNotaFiscalAction` | `/notas/{idNota}/itens/{idItem}` | child detail | none | `invoice_items` | missing | get_notas-idNota-itens-idItem.md:1 |
+| `ObterItemNotaFiscalAction` | `/notas/{idNota}/itens/{idItem}` | child detail | `invoice_items` | `invoice_items` | replicated | get_notas-idNota-itens-idItem.md:1 |
 | `ObterLinkNotaFiscalAction` | `/notas/{idNota}/link` | other | none | none | exclude: link, fetched live (D0068) | get_notas-idNota-link.md:1 |
-| `ObterMarcadoresNotaFiscalAction` | `/notas/{idNota}/marcadores` | child list † | none | `invoices.markers` | missing | get_notas-idNota-marcadores.md:1 |
+| `ObterMarcadoresNotaFiscalAction` | `/notas/{idNota}/marcadores` | child list † | `invoices.markers` | `invoices.markers` | replicated | get_notas-idNota-marcadores.md:1 |
 | `ObterXmlNotaFiscalAction` | `/notas/{idNota}/xml` | other | none | none | exclude: document body, fetched live (D0068) | get_notas-idNota-xml.md:1 |
 | `ListarOrcamentosAction` | `/orcamentos` | list | none | `quotes` | missing | get_orcamentos.md:1 |
 | `ListarModelosOrcamentoAction` | `/orcamentos/modelos` | list † | none | `quote_templates` | missing | get_orcamentos-modelos.md:1 |
@@ -153,7 +153,7 @@ Migration 023 landed before this file (`internal/storage/migrations/023_english_
 | payables | `payables`, `payable_receipts`, `payables_scan` | `payables`, `payable_receipts`, `payables_scan` | `ListarContasPagarAction` | `ObterContaPagarAction` | replicated |
 | contacts | `contacts`, `contact_people`, `contacts_scan` | `contacts`, `contact_people`, `contacts_scan` | `ListarContatosAction` | `ObterContatoAction` | partial |
 | products | `products`, `products_scan` | `products`, `product_variants`, `product_variant_costs`, `product_costs`, `product_tags`, `product_kit_items`, `product_attachments`, `product_change_logs`, `product_manufacturing`, `products_scan` | `ListarProdutosAction` | `ObterProdutoAction` | partial |
-| invoices | `invoices` | `invoices`, `invoice_items` | `ListarNotasFiscaisAction` | `ObterNotaFiscalAction` | partial |
+| invoices | `invoices` | `invoices`, `invoice_items`, `invoice_installments`, `invoice_integrated_payments` | `ListarNotasFiscaisAction` | `ObterNotaFiscalAction` | replicated |
 | product_categories | none | `product_categories` | `ListarArvoreCategoriasAction` (tree, no page) | `ObterCategoriaAction` | replicated |
 | brands | none | `brands` | `ListarMarcasAction` | — (the only other route is `PUT`) | replicated |
 | tags | none | `tags` | `ListarTagsAction` | — | replicated |
@@ -256,6 +256,7 @@ A reference is a field in a response that names another resource. Two facts hold
 | invoices | `idMeioPagamento` | payment_methods | no, null | yes (no page) | `ObterNotaFiscalModelResponse.md:143` |
 | invoices | `itens[].idProduto` | products | no, null | yes | `ObterNotaFiscalModelResponse.md:202` |
 | invoices | `ecommerce` | ecommerce_channels | no | no | `ObterNotaFiscalModelResponse.md:202` |
+| invoice_installments | `idFormaPagamento`, `idMeioPagamento` | payment_types, payment_methods | yes | yes | `NotaFiscalParcelaModelResponse.md:33` |
 | invoices | `origem` (`tipo` + `id`) | orders, purchase_orders, invoices, service_orders, receivables, invoices again (polymorphic) | no, null | see target | `ObterNotaFiscalModelResponse.md:233`, `NotaFiscalOrigemModelResponse.md:19` |
 | price_lists | `excecoes[].idProduto` | products | no, null | yes | `ObterListaDePrecosModelResponse.md:18` |
 | sellers | `contato` | contacts | no | yes | `ListagemVendedoresModelResponse.md:18` |
@@ -341,7 +342,6 @@ List operations with a creation-date filter only, therefore full scan for parity
 | contacts | contact types (`tipos[]`) exist only in `raw`: they are an array, and the reviewed relation names one column (P0083-1). The people are rows of `contact_people` since 0083 | `internal/storage/migrations/029_contact_people.sql`, `internal/vocabulary/overrides.tsv` |
 | products | variants, variant prices and stock, costs, tags, kit, manufactured items, attachments, change logs and SEO exist only in `detail`; the typed columns are `name`, `sku`, `status`, `type`, and the virtual `price` and `brand` | `internal/storage/migrations/008_orders.sql:10`, `internal/storage/migrations/022_indexed_relations.sql:25`, `internal/storage/migrations/023_english_replica_identifiers.sql:90` |
 | products | no list of variants exists upstream, so a variant change appears only through the product update filter `dataAlteracao` | section 2.1 remark |
-| invoices | a reference row only: `id`, `name`, `raw`, `detail_loaded`; no typed columns, no items, no markers, no own list sweep | `internal/storage/migrations/008_orders.sql:5`, `internal/storage/migrations/023_english_replica_identifiers.sql:66` |
 | the fourteen reference-only resources | id, name, `raw`, `detail_loaded`; no typed columns, no own list sync; a row appears only when a parent detail names it, and the sync does not refresh it after the first load | `internal/storage/migrations/008_orders.sql:10`, `internal/sync/order_dependencies.go:11`, `internal/replica/order_references.go:112` |
 | price_lists, deposits, shipping_methods, payment_types, receiving_methods, payment_methods, intermediaries, revenue_expense_categories, sellers, carriers, freight_methods, transaction_types, ecommerce_channels | as the previous row, and no `dataAtualizacao` or `dataAlteracao` filter exists for them, so a change to a name or a status is found only by a full scan | section 2.3 |
 
@@ -421,6 +421,7 @@ An edge goes from the resource that carries the reference to the resource it nam
 | invoices | contacts, sellers, products, shipping_methods, freight_methods, intermediaries, transaction_types, payment_types, payment_methods, ecommerce_channels, and six targets through `origem` | 10 + 1 polymorphic |
 | stock_items | products, deposits | 2 |
 | bank_statements | financial_accounts, contacts, revenue_expense_categories, cash_entries | 4 |
+| invoice_installments | payment_types, payment_methods | 2 |
 | orders | contacts, sellers, carriers, deposits, shipping_methods, freight_methods, price_lists, transaction_types, intermediaries, receiving_methods, payment_methods, revenue_expense_categories, invoices, ecommerce_channels, products | 15 |
 | quotes | contacts, price_lists, transaction_types, sellers, carriers, shipping_methods, freight_methods, products | 8 |
 | purchase_orders | contacts, product_categories, invoices, products | 4 |
@@ -464,7 +465,7 @@ The groups below touch disjoint tables, so agents can work on them at the same t
 | C. Financial foundations | financial_accounts, bank_accounts, revenue_expense_categories, deposits, users, services, intermediaries, company_details, crm_stages, crm_subjects | – | A, B, D, E |
 | D. Contacts completion | contact_people, `contacts` typed columns | – (contacts exists) | A, B, C |
 | E. Products completion | product_variants, product_variant_costs, product_costs, product_tags, product_kit_items, product_manufacturing, product_attachments, product_change_logs | B (brands, categories, tags) | A, C, D |
-| F. Invoices | invoices, invoice_items, invoice markers, markers column | A, B, C (sellers, products, methods) | E |
+| F. Invoices | invoices, invoice_items, invoice_installments, invoice_integrated_payments, markers column | A, B, C (sellers, products, methods) | E |
 | G. Receivables and payables receipts | receivable_receipts, payable_receipts | – (the parents exist) | H |
 | H. Stock | stock_items, stock_item_deposits, stock_movement_logs | C (deposits), E (products) | G |
 | I. Orders completion | order_installments, typed order columns | F (invoices) | H |

@@ -187,6 +187,11 @@ func StoreReference(ctx context.Context, tx OrderTx, account, resource string, r
 		return &id, err
 	}
 	if applied {
+		if detail && spec.onReferenceDetail != nil {
+			if err := spec.onReferenceDetail(ctx, tx, account, f.id("id"), revision, body); err != nil {
+				return &id, err
+			}
+		}
 		switch resource {
 		case Tags.Name:
 			if err := storeTagFields(ctx, tx, account, f.id("id"), revision, body, "revision"); err != nil {

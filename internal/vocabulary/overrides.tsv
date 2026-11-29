@@ -894,8 +894,12 @@ relation	notas	"idIntermediador"	intermediary	intermediaries
 relation	notas	"idMeioPagamento"	payment_method	payment_methods
 relation	notas	"idNaturezaOperacao"	transaction_type	transaction_types
 relation	notas	"itens"	items	invoice_items
+relation	notas	"pagamentosIntegrados"	integrated_payments	invoice_integrated_payments
+relation	notas	"parcelas"	installments	invoice_installments
 relation	notas	"vendedor"	seller	sellers
 relation	notas/itens	"idProduto"	product	products
+relation	notas/parcelas	"idFormaPagamento"	payment_type	payment_types
+relation	notas/parcelas	"idMeioPagamento"	payment_method	payment_methods
 relation	orcamentos	"contato"	contact	contacts
 relation	orcamentos	"itens"	items	quote_items
 relation	orcamentos	"listaPreco"	price_list	price_lists
@@ -1125,6 +1129,8 @@ table	expedicao	"expedicoes"	shipment_packages
 table	extratos-bancarios	"movimentacoes"	bank_statement_movements
 table	listas-precos	"excecoes"	price_list_exceptions
 table	notas	"itens"	invoice_items
+table	notas	"pagamentosIntegrados"	invoice_integrated_payments
+table	notas	"parcelas"	invoice_installments
 table	orcamentos	"itens"	quote_items
 table	ordem-compra	"itens"	purchase_order_items
 table	pedidos	"itens"	order_items

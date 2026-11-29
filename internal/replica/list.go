@@ -86,6 +86,10 @@ func (r Resource) storeMarkers(ctx context.Context, tx Tx, account string, id, r
 	if id <= 0 || !validMarkers(body) {
 		return errors.New("invalid resource markers")
 	}
+	return r.storeMarkerArray(ctx, tx, account, id, revision, body, guard)
+}
+
+func (r Resource) storeMarkerArray(ctx context.Context, tx Tx, account string, id, revision int64, body []byte, guard string) error {
 	if err := lockResource(ctx, tx, account); err != nil {
 		return err
 	}
