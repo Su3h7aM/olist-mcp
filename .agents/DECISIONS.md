@@ -478,3 +478,22 @@ A retry after an uncertain result is safe because its worst outcome (`invalid_gr
 - A change takes effect without a restart, is audited, and the Usage page shows the share and the use per account.
 
 **Consequences.** D0051's "cap on sync" becomes "sync uses what clients leave, with a client reserve". D0032's "without a per-account setting" is replaced by the per-account share. One Gateway process still owns the budget.
+
+### D0058: Every API and MCP read answers; clients never see the replica or the Gateway internals
+
+- Date: 2026-11-29
+- Issue: 0047
+- Category: Architecture
+- Status: accepted (developer)
+
+**Context.** A live MCP test on the pilot (2026-11-28) found that the MCP reads only the replica. `get_order` returned an empty result for 172 of 425 orders whose details were still queued, the same answer as for an ID that does not exist. MCP results also carried `coverage` (initial load, last sync, lag) and errors such as "filter has no supported replica predicate". The developer decided: the MCP and the API always work, and the Gateway may not limit a client because the replica is not synchronized yet. The Gateway is responsible for keeping the data current; clients do not need to know that a Gateway or a replica exists.
+
+**Decision.**
+
+- A read that the replica cannot answer completely goes to Olist for that account through one shared read-through path (the connector, budget lane `read-through`). The Gateway stores the result in the replica and answers. The HTTP API and the MCP use the same path; no copy per interface.
+- Detail tools and routes: a record that is missing or whose detail is not loaded is read from Olist. Only an Olist "not found" is "not found".
+- Search, count and aggregate tools: when the replica is not complete for the account and resource, or a filter needs data that the replica does not hold yet, the tool reads from Olist with the equivalent official parameters (a count can use `paginacao.total`). A tool never refuses or answers empty because of the sync state.
+- Nothing that a client receives shows the Gateway internals: no replica, no sync or coverage state, no source of the data (replica or Olist), no table, column or predicate names. The HTTP API answers exactly as Olist would, including errors (the only additions stay `contas` and `conta`). The MCP is designed for agents: its results and errors are useful to an agent (stable error code, a message that says what to do, for example "Olist rate limit reached, retry after 20 s" or "this filter value is not valid; valid values: ..."), and they describe the ERP data, not how the Gateway got it. Paging ("more pages follow") is result information and stays.
+- The source of each answer, coverage (list and detail completeness per account and resource, last sync, lag, last error), read-through counts and every internal failure go to the access log and the dashboard only. The coverage the dashboard shows tells the truth.
+
+**Consequences.** Replaces the sentences of D0051 and ARCH.md that let the MCP answer only from the replica, that put replica freshness and coverage in results, and that refused a filter without a replica predicate (now read-through). Read-through uses budget, so a client can slow the initial load; D0057 lanes already put read-through ahead of sync. The read-through path moves out of `internal/proxy` into a package that the mirror and the MCP share.
