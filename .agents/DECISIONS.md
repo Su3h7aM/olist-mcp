@@ -497,3 +497,21 @@ A retry after an uncertain result is safe because its worst outcome (`invalid_gr
 - The source of each answer, coverage (list and detail completeness per account and resource, last sync, lag, last error), read-through counts and every internal failure go to the access log and the dashboard only. The coverage the dashboard shows tells the truth.
 
 **Consequences.** Replaces the sentences of D0051 and ARCH.md that let the MCP answer only from the replica, that put replica freshness and coverage in results, and that refused a filter without a replica predicate (now read-through). Read-through uses budget, so a client can slow the initial load; D0057 lanes already put read-through ahead of sync. The read-through path moves out of `internal/proxy` into a package that the mirror and the MCP share.
+
+### D0059: The dashboard behaves as one application: in-place navigation and stacked dialogs
+
+- Date: 2026-11-29
+- Issue: 0053
+- Category: Build and tooling
+- Status: accepted (developer and coordinator)
+
+**Context.** The developer tested the dashboard: each tab or menu change feels like a browser reload and a new page, and "Edit" on a credential leaves the credential dialog for a separate page. The dashboard must feel like one fluid application, while it stays server-rendered (D0045).
+
+**Decision.**
+
+- Navigation inside the dashboard happens in place. A tab, menu or in-app link asks the server for the new content through Datastar and patches only the region that changes (the main content, and the active tab). The URL changes with the History API, Back and Forward work, and the page title and focus follow the content. The layout, header and tabs never repaint as a whole. The server renders every fragment; there is no client-side router or client-side templates.
+- The same URLs still serve a full page, so a direct link, a reload, a new tab and use without JavaScript keep working. One template renders both the full page and the fragment; no second copy.
+- Work on one object stays in one dialog. A detail dialog that leads to an editor (for example credential detail → permission editor) replaces its content in place, at the same width; the height follows the content, up to the window, and only then the body scrolls. Save or Cancel returns to the detail in the same dialog, with the saved state. A confirmation opens above it and returns to it.
+- Transitions are short and calm (CSS view transitions or an equivalent), with no layout shift, no flash of a blank or unstyled page, and `prefers-reduced-motion` respected.
+
+**Consequences.** Every page handler can answer a full page or a fragment. Session expiry, errors and redirects during an in-place request need a defined behaviour (for example a fragment that leads to the sign-in page). The `dashboard-ui` skill carries these rules for every later change.
