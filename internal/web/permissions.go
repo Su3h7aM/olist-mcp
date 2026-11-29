@@ -84,9 +84,9 @@ func buildPermissionForm(credential storage.Credential, list []storage.AccountSu
 	for _, id := range draft.Operations {
 		chosen[id] = true
 	}
-	for _, tag := range operationsByTag() {
-		group := operationGroup{tag: tag.tag}
-		for _, op := range tag.operations {
+	for _, resource := range admin.Resources() {
+		group := operationGroup{tag: resource.Name}
+		for _, op := range resource.Operations {
 			choice := buildOperationChoice(op, chosen[op.ID], values, problem)
 			if when, ok := denials[op.ID]; ok {
 				choice.deniedOn = when.UTC().Format(time.DateOnly)
