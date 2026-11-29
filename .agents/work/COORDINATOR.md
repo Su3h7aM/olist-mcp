@@ -20,6 +20,7 @@ Notes for the coordinator (the main agent).
 - **Never remove `.workspaces/gate`.**
 - Before removing a workspace: the agent must be idle, the workspace clean and the line merged. Delete the line with the safe command (`git branch -d`, not `-D`; for jj, `jj bookmark delete`). Recover with the commit hash if needed.
 - Check the history of `dev`, remove the workspace, and commit. Check `mise run board` for what is ready next.
+- After every move of `dev`, run `~/.config/olist-mcp/bin/update-services` (developer request). It moves `.workspaces/deploy` to `dev`, rebuilds the pilot image, recreates the pilot containers (`olist-pilot.service`, data volume kept) and restarts the demo (`olist-dashboard-demo.service`, 127.0.0.1:8788). Both are enabled user units. Tell the developer that the demo password changed. Never remove `.workspaces/deploy`.
 - Relay follow-ups that belong to other agents' areas.
 
 ## Dashboard UI approval
@@ -31,7 +32,7 @@ Notes for the coordinator (the main agent).
 ## Health checks (when an agent has been quiet for a while)
 - Check each agent's status. An agent that is idle but has not reported may have lost its final message: read its last answer.
 - List processes that run for more than ~15 minutes (test runners, servers, build tools). Probably a hang: kill it and tell the agent.
-- Before you remove a container that looks left over, check that no running unit uses it (`systemctl --user status olist-dashboard-demo`): the dashboard demo starts an unnamed PostgreSQL container.
+- Before you remove a container that looks left over, check that no running unit uses it (`systemctl --user status olist-dashboard-demo`): the dashboard demo starts the PostgreSQL container `olist-dashboard-demo-postgres-<port>`.
 - Look at the agent's commits since `dev` and its uncommitted changes. An agent with no commits for a long time needs a nudge ("commit often").
 
 ## Parallelism
