@@ -3,8 +3,6 @@ package sync
 import (
 	"context"
 	"net/http"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/catalog"
@@ -33,23 +31,16 @@ func (s *cycle) loadRelated(ctx context.Context, work *jobs.Work, state Checkpoi
 		state.Related = nil
 		return save(work, state, now, nil)
 	}
-	op, ok := catalog.ByID(request.Operation)
-	if !ok || op.Method != http.MethodGet || len(op.PathParams) != len(request.PathIDs) {
-		return telemetry.NewCause("invalid related operation")
-	}
-	path := op.Path
-	for _, param := range op.PathParams {
-		value := request.PathIDs[param.Name]
-		if value <= 0 {
-			return telemetry.NewCause("missing related path identity")
-		}
-		path = strings.Replace(path, "{"+param.Name+"}", strconv.FormatInt(value, 10), 1)
+	ids, err := relatedPathIDs(request)
+	if err != nil {
+		return err
 	}
 	revision, err := replica.ReserveRevision(ctx, s.pool)
 	if err != nil {
 		return err
 	}
-	res, err = s.fetch(ctx, work.AccountID, olist.Request{Path: path})
+	body, status, err := s.collection(ctx, work.AccountID, request.Operation, ids, false)
+	res = &olist.Response{Status: status, Body: body}
 	if err != nil {
 		return err
 	}
@@ -58,10 +49,10 @@ func (s *cycle) loadRelated(ctx context.Context, work *jobs.Work, state Checkpoi
 	if len(pending.Reads) == 0 {
 		state.Related = nil
 	}
-	switch res.Status {
+	switch status {
 	case http.StatusOK:
 		return save(work, state, now, func(ctx context.Context, tx jobs.Tx) error {
-			return s.spec.Detail.StoreRelated(ctx, tx, work.AccountID, pending.ID, pending.Revision, request, revision, res.Body)
+			return s.spec.Detail.StoreRelated(ctx, tx, work.AccountID, pending.ID, pending.Revision, request, revision, body)
 		})
 	case http.StatusNotFound, http.StatusForbidden:
 		// The parent can still supply the embedded record.
@@ -69,4 +60,24 @@ func (s *cycle) loadRelated(ctx context.Context, work *jobs.Work, state Checkpoi
 	default:
 		return errUpstreamStatus
 	}
+}
+
+// relatedPathIDs returns the path values of a related read in path order. The
+// sync builds a route path in one place only.
+func relatedPathIDs(read replica.RelatedRead) ([]int64, error) {
+	op, ok := catalog.ByID(read.Operation)
+	if !ok || op.Method != http.MethodGet {
+		return nil, telemetry.NewCause("invalid related operation")
+	}
+	names := pathParameterNames(op.Path)
+	if len(names) != len(read.PathIDs) {
+		return nil, telemetry.NewCause("invalid related operation")
+	}
+	ids := make([]int64, len(names))
+	for i, name := range names {
+		if ids[i] = read.PathIDs[name]; ids[i] <= 0 {
+			return nil, telemetry.NewCause("missing related path identity")
+		}
+	}
+	return ids, nil
 }

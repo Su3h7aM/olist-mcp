@@ -238,3 +238,32 @@ func (r Resource) storeMarkerArray(ctx context.Context, tx Tx, account string, i
  AND replica.observation_is_current(COALESCE(p.markers_revision,0), excluded.markers_revision, NULL, NULL)`, account, id, body, revision)
 	return err
 }
+
+// DecodeChildPage decodes one page of a child route. The route may answer with
+// the standard page, with an object that holds the rows in itens, or with a bare
+// array: the contract documents no page schema for two child routes, and their
+// brother child routes answer arrays. An unpaged route is one complete page.
+func DecodeChildPage(body []byte, limit, offset int64) (ListPage, error) {
+	if page, err := DecodeListPage(body, limit, offset); err == nil {
+		return page, validateListIDs(page.Items, referenceListID)
+	}
+	if offset != 0 {
+		return ListPage{}, telemetry.NewCause("unexpected child page offset")
+	}
+	var page ListPage
+	var shape map[string]json.RawMessage
+	if json.Unmarshal(body, &shape) == nil && shape != nil {
+		items, total, err := objectItems("child page", body)
+		if err != nil {
+			return ListPage{}, err
+		}
+		page.Items, page.Page.Total = items, total
+	} else {
+		if json.Unmarshal(body, &page.Items) != nil || page.Items == nil {
+			return ListPage{}, telemetry.NewCause(causeItems)
+		}
+		page.Page.Total = int64(len(page.Items))
+	}
+	page.Page.Limit, page.Page.Offset = limit, 0
+	return page, validateListIDs(page.Items, referenceListID)
+}

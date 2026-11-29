@@ -10,9 +10,11 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/jobs"
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
+	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
 // children lists the children of one parent per step, for a list route whose
@@ -44,20 +46,12 @@ func (s *cycle) children(ctx context.Context, work *jobs.Work, state Checkpoint,
 	parent, revision, offset := state.Parent, state.ParentRevision, state.ParentOffset
 	var res *olist.Response
 	defer func() { failure = observationFailure(failure, s.spec.ListOperation, res, parent, &offset) }()
-	params := make(url.Values)
-	params.Set("limit", strconv.Itoa(PageSize))
-	params.Set("offset", strconv.FormatInt(state.ParentOffset, 10))
-	var err error
-	res, err = s.read(ctx, work.AccountID, s.spec.ListOperation, []int64{state.Parent}, params)
+	res, page, err := s.readChildPage(ctx, work.AccountID, s.spec.ListOperation, []int64{parent}, offset, s.spec.DecodePage)
 	if err != nil {
 		return err
 	}
 	if res.Status != http.StatusOK {
 		return errUpstreamStatus
-	}
-	page, err := s.spec.DecodePage(res.Body, PageSize, state.ParentOffset)
-	if err != nil {
-		return err
 	}
 	if state.ParentOffset != 0 && (page.TotalUnknown || page.Page.Total != state.ParentTotal) {
 		return replica.ErrSweepChanged
@@ -93,4 +87,45 @@ func nextParent(ctx context.Context, db interface {
 		return 0, nil
 	}
 	return id, err
+}
+
+// readChildPage reads one page of a child route. The path values are in path
+// order. The parent-scoped stage reads one page per step, and the detail stage
+// reads a whole collection through the same function.
+func (s *cycle) readChildPage(ctx context.Context, account, operation string, ids []int64, offset int64,
+	decode func([]byte, int64, int64) (replica.ListPage, error)) (*olist.Response, replica.ListPage, error) {
+	op, ok := catalog.ByID(operation)
+	if !ok || op.Method != http.MethodGet || len(ids) != len(pathParameterNames(op.Path)) {
+		return nil, replica.ListPage{}, telemetry.NewCause("invalid child operation")
+	}
+	params := make(url.Values)
+	if paged(op) {
+		params.Set("limit", strconv.Itoa(PageSize))
+		params.Set("offset", strconv.FormatInt(offset, 10))
+	} else if offset != 0 {
+		return nil, replica.ListPage{}, telemetry.NewCause("unexpected child page offset")
+	}
+	res, err := s.read(ctx, account, operation, ids, params)
+	if err != nil {
+		return res, replica.ListPage{}, err
+	}
+	if res.Status != http.StatusOK {
+		return res, replica.ListPage{}, nil
+	}
+	page, err := decode(res.Body, PageSize, offset)
+	return res, page, err
+}
+
+// paged reports whether an operation takes both pagination parameters.
+func paged(op catalog.Operation) bool {
+	limit, offset := false, false
+	for _, param := range op.Query {
+		switch param.Name {
+		case "limit":
+			limit = true
+		case "offset":
+			offset = true
+		}
+	}
+	return limit && offset
 }
