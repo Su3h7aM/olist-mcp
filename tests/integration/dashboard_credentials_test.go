@@ -176,6 +176,7 @@ func TestDashboardCredentialWorkflow(t *testing.T) {
 	const notice = "Olist denied this operation for"
 	page(http.MethodGet, path+"/permissions?account="+company, nil, http.StatusOK, notice, stamp,
 		`name="op" value="CriarPedidoAction" checked`)
+	page(http.MethodGet, path, nil, http.StatusOK, "Olist denied “Criar pedido” for", stamp)
 	otherEditor := page(http.MethodGet, path+"/permissions?account="+otherCompany, nil, http.StatusOK)
 	if strings.Contains(otherEditor, notice) {
 		t.Fatal("the 403 notice appeared on another account")

@@ -1,0 +1,155 @@
+package web
+
+import (
+	"strconv"
+
+	"github.com/Su3h7aM/olist-mcp/internal/accounts"
+	"github.com/Su3h7aM/olist-mcp/internal/admin"
+	"github.com/Su3h7aM/olist-mcp/internal/web/components"
+)
+
+// accessSection shows what the accounts of a block can do. Whether the client
+// can change data comes with the names of the operations; the detail of a
+// large read access is one step away.
+templ accessSection(path string, block accessBlock, editable bool) {
+	<div class={ components.Section, components.Separated }>
+		<div class="flex items-start justify-between gap-3">
+			<div class="min-w-0">
+				if len(block.accounts) == 1 {
+					<h2 class="text-sm font-semibold break-words">{ block.accounts[0].name }</h2>
+					<p class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground">
+						@accountFacts(block.accounts[0])
+					</p>
+				} else {
+					<h2 class="text-sm font-semibold">{ count(len(block.accounts), "account") } with the same access</h2>
+				}
+			</div>
+			if editable {
+				{{
+					label := "Edit"
+					if len(block.accounts) > 1 {
+						label = "Edit all"
+					}
+				}}
+				@components.LinkButton(components.LinkButtonArgs{Href: editorAddress(path, block.accounts...), Variant: "outline", Class: "w-20 sm:w-40", Attributes: templ.Attributes{"aria-label": "Edit access to " + joinNames(block.names())}}) { { label } }
+			}
+		</div>
+		if len(block.accounts) > 1 {
+			<ul class="mt-2">
+				for _, account := range block.accounts {
+					<li class="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+						<span class="min-w-0 break-words">{ account.name }</span>
+						<span class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+							@accountFacts(account)
+						</span>
+						if editable {
+							<a class="ml-auto rounded-sm text-xs font-medium text-primary underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring" href={ editorAddress(path, account) } aria-label={ "Edit only " + account.name }>Edit only this</a>
+						}
+					</li>
+				}
+			</ul>
+		}
+		if len(block.grants) == 0 {
+			<p class="mt-3 text-sm text-muted-foreground">No operations. Every request for this account is refused.</p>
+		} else {
+			<dl class="mt-3 divide-y border-y text-sm">
+				for _, access := range block.levels {
+					@accessRow(levelTitle(access.level)) {
+						@levelValue(access)
+					}
+				}
+				if len(block.filters) > 0 {
+					@accessRow("Filters") {
+						for _, line := range block.filters {
+							<p class="break-words">
+								{ line.summary }
+								for _, filter := range line.filters {
+									@filterCode(filter)
+								}
+							</p>
+						}
+					}
+				}
+			</dl>
+		}
+		for _, refused := range block.denials {
+			<p class="mt-3 text-xs text-warning">Olist denied “{ operationName(refused.operation) }” for { refused.account } on <time datetime={ refused.date }>{ refused.date }</time>. { denialRecovery }</p>
+		}
+		if len(block.broken) > 0 {
+			<div class="mt-3 text-xs text-warning">
+				<p>These grants no longer work. A save of this access removes them.</p>
+				for _, id := range block.broken {
+					<p class="mt-1 break-words">{ brokenGrant(id) }</p>
+				}
+			</div>
+		}
+		if block.hidesNames() {
+			@grantedOperations(block.levels)
+		}
+	</div>
+}
+
+templ accountFacts(account accountAccess) {
+	<code class="font-mono break-all">{ account.slug }</code>
+	if account.status != accounts.StatusActive {
+		@statusBadge(account.status)
+	}
+}
+
+templ accessRow(label string) {
+	<div class="grid grid-cols-[4rem_minmax(0,1fr)] gap-x-3 py-2.5">
+		<dt class="text-muted-foreground">{ label }</dt>
+		<dd class="min-w-0 break-words">
+			{ children... }
+		</dd>
+	</div>
+}
+
+// levelValue is one level of an access: nothing, every read, or the operations.
+templ levelValue(access levelAccess) {
+	switch  {
+		case access.granted() == 0:
+			<span class="text-muted-foreground">Nothing</span>
+		case access.level == admin.LevelRead:
+			<p>
+				if access.granted() == access.total {
+					<span class="font-medium">Everything</span> <span class="text-muted-foreground">· { strconv.Itoa(access.granted()) } of { count(access.total, "read") }</span>
+				} else {
+					<span class="font-medium">{ strconv.Itoa(access.granted()) } of { count(access.total, "read") }</span>
+				}
+			</p>
+			if access.granted() < access.total {
+				@operationLines(access)
+			}
+		default:
+			@components.Badge(levelTone(access.level)) { { strconv.Itoa(access.granted()) } of { strconv.Itoa(access.total) } }
+			@operationLines(access)
+	}
+}
+
+// grantedOperations names every granted operation, by resource.
+templ grantedOperations(access []levelAccess) {
+	<details class="mt-1">
+		<summary class="flex min-h-10 w-fit cursor-pointer list-none items-center gap-2 rounded-sm text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+			@chevron()
+			All granted operations, by resource
+		</summary>
+		<div class="grid gap-3 pb-1 text-sm">
+			for _, resource := range byResource(access) {
+				<div class="min-w-0">
+					<h3 class="font-medium break-words">{ resource.name }</h3>
+					<ul class="mt-1 grid gap-1 text-muted-foreground">
+						for _, op := range resource.operations {
+							<li class="flex flex-wrap items-center gap-x-2 gap-y-1">
+								<span class="min-w-0 break-words">{ op.Summary }</span>
+								if level := admin.LevelOf(op); level != admin.LevelRead {
+									@components.Badge(levelTone(level)) { { levelTitle(level) } }
+								}
+							</li>
+						}
+					</ul>
+				</div>
+			}
+		</div>
+	</details>
+}

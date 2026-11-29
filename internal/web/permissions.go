@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
@@ -120,7 +119,10 @@ type operationChoice struct {
 	id, summary, route string
 	level              admin.Level
 	// blocked says why the operation cannot be granted.
-	blocked     string
+	blocked string
+	// deniable is set when Olist denied the operation on any account, and
+	// denials are those of the selected accounts.
+	deniable    bool
 	denials     []denial
 	checked     bool
 	filtersOpen bool
@@ -138,24 +140,12 @@ type filterChoice struct {
 // denial is the latest refusal by Olist of one operation on one account.
 type denial struct{ operation, account, date string }
 
-// denialsOf lists the denials of one operation on the accounts, in their order.
-// byAccount holds the latest denial of each operation of an account.
-func denialsOf(operation string, list []accountChoice, byAccount map[string]map[string]time.Time) []denial {
-	var found []denial
-	for _, account := range list {
-		if when, ok := byAccount[account.slug][operation]; ok {
-			found = append(found, denial{operation: operation, account: account.name, date: when.UTC().Format(time.DateOnly)})
-		}
-	}
-	return found
-}
-
 // buildPermissionForm builds the editor from the form values: the stored
 // grants on the first visit, the submitted values afterwards.
-func buildPermissionForm(credential storage.Credential, list []storage.AccountSummary, values url.Values, problem admin.FormError, denials map[string]map[string]time.Time) permissionForm {
+func buildPermissionForm(credential storage.Credential, list []storage.AccountSummary, values url.Values, problem admin.FormError, denials denialsByAccount) permissionForm {
 	draft := parseDraft(values)
 	form := permissionForm{credential: credential, reviewed: values[fieldReviewed], problem: problem}
-	var selected []accountChoice
+	var selected int
 	for _, account := range sortedAccounts(list) {
 		choice := accountChoice{
 			slug: account.Slug, name: account.Name, status: account.Status,
@@ -164,7 +154,7 @@ func buildPermissionForm(credential storage.Credential, list []storage.AccountSu
 		}
 		form.accounts = append(form.accounts, choice)
 		if choice.checked {
-			selected = append(selected, choice)
+			selected++
 		}
 		if slices.Contains(values[fieldLoaded], account.Slug) && slices.Contains(credential.Accounts, account.Slug) {
 			form.loaded = append(form.loaded, choice)
@@ -176,7 +166,14 @@ func buildPermissionForm(credential storage.Credential, list []storage.AccountSu
 		var reads, changes []operationChoice
 		for _, op := range resource.Operations {
 			choice := buildOperationChoice(op, chosen[op.ID], values, problem)
-			choice.denials = denialsOf(op.ID, selected, denials)
+			for _, account := range form.accounts {
+				if refused, ok := denials.of(op.ID, account.slug, account.name); ok {
+					choice.deniable = true
+					if account.checked {
+						choice.denials = append(choice.denials, refused)
+					}
+				}
+			}
 			if choice.blocked == "" && choice.level != admin.LevelRead {
 				changes = append(changes, choice)
 			} else {
@@ -194,7 +191,7 @@ func buildPermissionForm(credential storage.Credential, list []storage.AccountSu
 		op, ok := catalog.ByID(grant.OperationID)
 		return !ok || admin.Ungrantable(op) != ""
 	})
-	form.selection = selection{accounts: len(selected), allAccounts: len(selected) == len(form.accounts), exposures: exposureNotes(grants)}
+	form.selection = selection{accounts: selected, allAccounts: selected == len(form.accounts), exposures: exposureNotes(grants)}
 	for _, level := range levels {
 		form.selection.levels = append(form.selection.levels, accessAt(resources, chosen, level))
 	}
@@ -403,8 +400,8 @@ func (d dashboard) editable(w http.ResponseWriter, r *http.Request) (storage.Cre
 }
 
 // olistDenials reads the latest denials of each account.
-func (d dashboard) olistDenials(r *http.Request, slugs []string) (map[string]map[string]time.Time, error) {
-	denials := map[string]map[string]time.Time{}
+func (d dashboard) olistDenials(r *http.Request, slugs []string) (denialsByAccount, error) {
+	denials := denialsByAccount{}
 	if d.activity == nil {
 		return denials, nil
 	}
@@ -418,15 +415,14 @@ func (d dashboard) olistDenials(r *http.Request, slugs []string) (map[string]map
 	return denials, nil
 }
 
-// editorForm reads what the editor shows beside the form values.
+// editorForm reads what the editor shows beside the form values: the denials of
+// every account, because the operator can select any of them.
 func (d dashboard) editorForm(r *http.Request, credential storage.Credential, list []storage.AccountSummary, values url.Values, problem admin.FormError) (permissionForm, error) {
-	var selected []string
-	for _, account := range list {
-		if slices.Contains(values["account"], account.Slug) {
-			selected = append(selected, account.Slug)
-		}
+	slugs := make([]string, len(list))
+	for i, account := range list {
+		slugs[i] = account.Slug
 	}
-	denials, err := d.olistDenials(r, selected)
+	denials, err := d.olistDenials(r, slugs)
 	if err != nil {
 		return permissionForm{}, err
 	}

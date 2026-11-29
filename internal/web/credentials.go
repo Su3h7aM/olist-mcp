@@ -100,6 +100,11 @@ func (d dashboard) showCredential(w http.ResponseWriter, r *http.Request, curren
 		serverError(w)
 		return
 	}
+	denials, err := d.olistDenials(r, credential.Accounts)
+	if err != nil {
+		serverError(w)
+		return
+	}
 	rate.id = formRate
 	if rate.values == nil {
 		rate.values = map[string]string{"rate": rateText(credential)}
@@ -111,7 +116,7 @@ func (d dashboard) showCredential(w http.ResponseWriter, r *http.Request, curren
 	now := time.Now()
 	view := rowDetail{
 		title: credential.Name, url: d.credentialPath(credential.ID), back: d.base + "/credentials",
-		body: credentialDetail(d.base, current.csrf, credential, accountList, rate, now, note),
+		body: credentialDetail(d.base, current.csrf, credential, accountList, denials, rate, now, note),
 	}
 	d.showDetail(w, r, view, func(dialog templ.Component) {
 		render(w, r, status, credentialsView(d.base, current.csrf, credential.Name, list, now, notice{}, dialog))

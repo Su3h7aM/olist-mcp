@@ -155,8 +155,17 @@ templ editorStatus(path string, form permissionForm) {
 	@selectAccountsButton(path, form.selection)
 	@readZoneStatus(form.selection)
 	@changeZoneStatus(form.selection)
-	for _, button := range zoneButtons(form.selection) {
+	for _, button := range append(readButtons(form.selection), changeButtons(form.selection)...) {
 		@bulkButton(path, button)
+	}
+	for _, zone := range [][]resourceChoice{form.reads, form.changes} {
+		for _, resource := range zone {
+			for _, op := range resource.operations {
+				if op.deniable {
+					@operationDenials(op)
+				}
+			}
+		}
 	}
 	for _, resource := range form.reads {
 		@resourceBadges(resource)
@@ -223,10 +232,8 @@ templ readZone(path string, form permissionForm) {
 				@groupProblem("operations-note", form.problem, admin.FieldOperations)
 			</div>
 			<div class="grid grid-cols-2 gap-3 sm:flex sm:shrink-0">
-				for _, button := range zoneButtons(form.selection) {
-					if button.zone == admin.LevelRead {
-						@bulkButton(path, button)
-					}
+				for _, button := range readButtons(form.selection) {
+					@bulkButton(path, button)
 				}
 			</div>
 		</div>
@@ -312,10 +319,8 @@ templ changeZone(path string, form permissionForm) {
 		<div class={ components.Section, "flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6" }>
 			@zoneHead("Change data", "Create, change and delete records in Olist.", changeZoneStatus(form.selection))
 			<div class="grid grid-cols-2 gap-3 sm:flex sm:shrink-0">
-				for _, button := range zoneButtons(form.selection) {
-					if button.zone != admin.LevelRead {
-						@bulkButton(path, button)
-					}
+				for _, button := range changeButtons(form.selection) {
+					@bulkButton(path, button)
 				}
 			</div>
 		</div>
@@ -403,13 +408,24 @@ templ operationRow(op operationChoice, problem admin.FormError) {
 				}
 			</span>
 		</label>
-		for _, refused := range op.denials {
-			<p class="ml-8 pb-2 text-xs text-warning">Olist denied this operation for { refused.account } on <time datetime={ refused.date }>{ refused.date }</time>. { denialRecovery }</p>
+		if op.deniable {
+			@operationDenials(op)
 		}
 		if len(op.filters) > 0 {
 			@filterList(op, problem)
 		}
 	</li>
+}
+
+// operationDenials are the latest refusals by Olist of one operation on the
+// selected accounts. It is in the page while any account has one, so that a
+// change of the accounts can patch it.
+templ operationDenials(op operationChoice) {
+	<div id={ "denials-" + op.id }>
+		for _, refused := range op.denials {
+			<p class="ml-8 pb-2 text-xs text-warning">Olist denied this operation for { refused.account } on <time datetime={ refused.date }>{ refused.date }</time>. { denialRecovery }</p>
+		}
+	</div>
 }
 
 // filterList holds the fixed filters of an operation. It shows while the

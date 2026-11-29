@@ -14,19 +14,29 @@ import (
 func seedCredentials(ctx context.Context, env *demo.Env, operator admin.Actor) (map[string]string, error) {
 	credentials := admin.NewCredentials(env.Store)
 	const receivables = "ListarContasReceberAction"
+	overdue := map[string]map[string][]string{receivables: {"situacao": {"atrasadas"}}}
+	partnerReads := []string{receivables, "ObterContaReceberAction", "ObterRecebimentosContaReceberAction"}
+	// Every read, some writes of two resources and one delete.
+	allReads := admin.BulkChange{Mode: admin.BulkSelect, Levels: []admin.Level{admin.LevelRead}}.Apply(admin.Resources(), nil)
+	operations := append(allReads, "CriarPedidoAction", "AtualizarSituacaoPedidoAction", "CriarMarcadoresPedidoAction", "CriarOrcamentoAction", "ExcluirOrcamentoAction")
 	tokens := map[string]string{}
 	for _, example := range []struct {
 		name       string
 		accounts   []string
 		operations []string
 		filters    map[string]map[string][]string
-		rate       string
-		revoked    bool
+		// also grants other accounts their own access.
+		also    []admin.PermissionDraft
+		rate    string
+		revoked bool
 	}{
 		{
 			name: "Collection partner", accounts: []string{"central", "east", "riverside"}, rate: "30",
-			operations: []string{receivables, "ObterContaReceberAction", "ObterRecebimentosContaReceberAction"},
-			filters:    map[string]map[string][]string{receivables: {"situacao": {"atrasadas"}}},
+			operations: partnerReads, filters: overdue,
+		},
+		{
+			name: "Operations agent", accounts: []string{"central", "east"}, operations: operations, filters: overdue,
+			also: []admin.PermissionDraft{{Accounts: []string{"riverside"}, Operations: partnerReads, Filters: overdue}},
 		},
 		{
 			name: "Reporting agent", accounts: []string{"central"},
@@ -45,8 +55,10 @@ func seedCredentials(ctx context.Context, env *demo.Env, operator admin.Actor) (
 		tokens[example.name] = created.Token
 		if len(example.accounts) > 0 {
 			draft := admin.PermissionDraft{Accounts: example.accounts, Operations: example.operations, Filters: example.filters}
-			if err := grant(ctx, credentials, operator, id, draft); err != nil {
-				return nil, err
+			for _, draft := range append([]admin.PermissionDraft{draft}, example.also...) {
+				if err := grant(ctx, credentials, operator, id, draft); err != nil {
+					return nil, err
+				}
 			}
 		}
 		if example.rate != "" {

@@ -61,32 +61,39 @@ func idleAttributes(attributes templ.Attributes, idle bool) templ.Attributes {
 // zoneButton is a bulk change of every resource.
 type zoneButton struct {
 	id, label, class string
-	// zone is the level of the zone that holds the button.
-	zone   admin.Level
-	change admin.BulkChange
+	change           admin.BulkChange
 	// idle is set when the change would alter nothing.
 	idle bool
 }
 
-// zoneButtons are the bulk changes of both zones. Writes and deletes have
-// their own button, so one never brings the other.
-func zoneButtons(selected selection) []zoneButton {
-	reads, writes, deletes := selected.level(admin.LevelRead), selected.level(admin.LevelWrite), selected.level(admin.LevelDelete)
-	button := func(id, label string, zone admin.Level, mode admin.BulkMode, idle bool, changed ...admin.Level) zoneButton {
-		return zoneButton{id: id, label: label, zone: zone, change: admin.BulkChange{Mode: mode, Levels: changed}, idle: idle}
+func newZoneButton(id, label string, mode admin.BulkMode, idle bool, changed ...admin.Level) zoneButton {
+	return zoneButton{id: id, label: label, change: admin.BulkChange{Mode: mode, Levels: changed}, idle: idle}
+}
+
+// readButtons are the bulk changes of the read zone.
+func readButtons(selected selection) []zoneButton {
+	reads := selected.level(admin.LevelRead)
+	return []zoneButton{
+		newZoneButton("choose-reads", "All reads", admin.BulkSelect, reads.granted() == reads.total, admin.LevelRead),
+		newZoneButton("clear-reads", "No reads", admin.BulkClear, reads.granted() == 0, admin.LevelRead),
 	}
-	all := func(access levelAccess) string { return " (" + strconv.Itoa(access.total) + ")" }
-	buttons := []zoneButton{
-		button("choose-reads", "All reads", admin.LevelRead, admin.BulkSelect, reads.granted() == reads.total, admin.LevelRead),
-		button("clear-reads", "No reads", admin.LevelRead, admin.BulkClear, reads.granted() == 0, admin.LevelRead),
-		button("choose-writes", "All writes"+all(writes), admin.LevelWrite, admin.BulkSelect, writes.granted() == writes.total, admin.LevelWrite),
-		button("choose-deletes", "All deletes"+all(deletes), admin.LevelWrite, admin.BulkSelect, deletes.granted() == deletes.total, admin.LevelDelete),
-		button("clear-changes", "No changes", admin.LevelWrite, admin.BulkClear, writes.granted()+deletes.granted() == 0, admin.LevelWrite, admin.LevelDelete),
+}
+
+// changeButtons are the bulk changes of the writes and deletes. Each level has
+// its own button, so one never brings the other.
+func changeButtons(selected selection) []zoneButton {
+	writes, deletes := selected.level(admin.LevelWrite), selected.level(admin.LevelDelete)
+	all := func(label string, access levelAccess) string { return label + " (" + strconv.Itoa(access.total) + ")" }
+	allDeletes := newZoneButton("choose-deletes", all("All deletes", deletes), admin.BulkSelect, deletes.granted() == deletes.total, admin.LevelDelete)
+	allDeletes.class = "text-destructive hover:text-destructive"
+	none := newZoneButton("clear-changes", "No changes", admin.BulkClear, writes.granted()+deletes.granted() == 0, admin.LevelWrite, admin.LevelDelete)
+	// On a phone it takes the whole row under the two other buttons.
+	none.class = "col-span-2"
+	return []zoneButton{
+		newZoneButton("choose-writes", all("All writes", writes), admin.BulkSelect, writes.granted() == writes.total, admin.LevelWrite),
+		allDeletes,
+		none,
 	}
-	buttons[3].class = "text-destructive hover:text-destructive"
-	// The third button of its zone takes the whole row of the two before it.
-	buttons[4].class = "col-span-2"
-	return buttons
 }
 
 // unsupportedNote says which resources take writes, while others have writes

@@ -1,11 +1,16 @@
 package web
 
 import (
+	"net/url"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/catalog"
+	"github.com/Su3h7aM/olist-mcp/internal/storage"
+	"github.com/a-h/templ"
 )
 
 // namedReads is the largest read access that shows each operation by name. A
@@ -120,3 +125,116 @@ func joinNames(names []string) string {
 }
 
 var levels = []admin.Level{admin.LevelRead, admin.LevelWrite, admin.LevelDelete}
+
+// denialsByAccount holds the latest denial by Olist of each operation of each
+// account.
+type denialsByAccount map[string]map[string]time.Time
+
+// of returns the denial of one operation on one account.
+func (d denialsByAccount) of(operation, slug, name string) (denial, bool) {
+	when, ok := d[slug][operation]
+	return denial{operation: operation, account: name, date: when.UTC().Format(time.DateOnly)}, ok
+}
+
+// accessBlock is the accounts of a credential with equal access, and what that
+// access is.
+type accessBlock struct {
+	accounts []accountAccess
+	grants   []storage.OperationGrant
+	levels   []levelAccess
+	// filters are the grants with a fixed filter.
+	filters []grantLine
+	// broken are the granted operations that no longer work.
+	broken  []string
+	denials []denial
+}
+
+func (b accessBlock) names() []string {
+	names := make([]string, len(b.accounts))
+	for i, account := range b.accounts {
+		names[i] = account.name
+	}
+	return names
+}
+
+// hidesNames tells whether a level shows counts instead of operation names.
+func (b accessBlock) hidesNames() bool {
+	return slices.ContainsFunc(b.levels, func(access levelAccess) bool {
+		return access.summarized() || access.level != admin.LevelRead && slices.ContainsFunc(access.resources, whole)
+	})
+}
+
+// accessBlocks groups the accounts that have equal access, in the order of the
+// accounts.
+func accessBlocks(list []accountAccess, denials denialsByAccount) []accessBlock {
+	var blocks []accessBlock
+	for _, account := range list {
+		at := slices.IndexFunc(blocks, func(block accessBlock) bool { return admin.SameAccess(block.grants, account.grants) })
+		if at < 0 {
+			at = len(blocks)
+			blocks = append(blocks, accessBlock{grants: account.grants})
+		}
+		blocks[at].accounts = append(blocks[at].accounts, account)
+	}
+	resources := admin.Resources()
+	for i := range blocks {
+		block := &blocks[i]
+		chosen := map[string]bool{}
+		var filtered []storage.OperationGrant
+		for _, grant := range block.grants {
+			chosen[grant.OperationID] = true
+			if len(grant.FixedFilters) > 0 {
+				filtered = append(filtered, grant)
+			}
+			if op, ok := catalog.ByID(grant.OperationID); !ok || admin.Ungrantable(op) != "" {
+				block.broken = append(block.broken, grant.OperationID)
+			}
+			for _, account := range block.accounts {
+				if refused, ok := denials.of(grant.OperationID, account.slug, account.name); ok {
+					block.denials = append(block.denials, refused)
+				}
+			}
+		}
+		block.filters = grantLines(filtered)
+		for _, level := range levels {
+			block.levels = append(block.levels, accessAt(resources, chosen, level))
+		}
+	}
+	return blocks
+}
+
+// resourceOperations are the granted operations of one resource, at every
+// level.
+type resourceOperations struct {
+	name       string
+	operations []catalog.Operation
+}
+
+// byResource joins the levels of an access by resource, in the order of the
+// names.
+func byResource(access []levelAccess) []resourceOperations {
+	var joined []resourceOperations
+	for _, resource := range admin.Resources() {
+		found := resourceOperations{name: resource.Name}
+		for _, level := range access {
+			for _, granted := range level.resources {
+				if granted.Resource == resource.Name {
+					found.operations = append(found.operations, granted.Granted...)
+				}
+			}
+		}
+		if len(found.operations) > 0 {
+			joined = append(joined, found)
+		}
+	}
+	return joined
+}
+
+// editorAddress opens the editor with the accounts.
+func editorAddress(path string, list ...accountAccess) templ.SafeURL {
+	query := url.Values{}
+	for _, account := range list {
+		query.Add("account", account.slug)
+	}
+	return templ.SafeURL(path + "/permissions?" + query.Encode())
+}

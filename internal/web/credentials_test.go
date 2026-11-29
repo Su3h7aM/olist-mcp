@@ -501,6 +501,33 @@ func TestEditorSavesOnEnter(t *testing.T) {
 	}
 }
 
+// A denial by Olist shows for the selected accounts, also after a change of the
+// accounts that patches only parts of the page.
+func TestPermissionEditorShowsDenialsOfSelectedAccounts(t *testing.T) {
+	choices := []storage.AccountSummary{summary("north", "North Store", accounts.StatusActive), summary("south", "South Store", accounts.StatusActive)}
+	denied := denialsByAccount{"south": {"CriarPedidoAction": time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)}}
+	render := func(selected string) (page, patch string) {
+		t.Helper()
+		form := buildPermissionForm(storage.Credential{ID: "partner"}, choices, url.Values{"account": {selected}}, admin.FormError{}, denied)
+		var first, second strings.Builder
+		if err := permissionsFields("/p", "csrf", form).Render(t.Context(), &first); err != nil {
+			t.Fatal(err)
+		}
+		if err := editorStatus("/p", form).Render(t.Context(), &second); err != nil {
+			t.Fatal(err)
+		}
+		return first.String(), second.String()
+	}
+	const notice = "Olist denied this operation for South Store on"
+	page, patch := render("north")
+	mustContain(t, "other account", page, `id="denials-CriarPedidoAction"`)
+	mustNotContain(t, "other account", page+patch, notice, "Denied by Olist")
+	page, patch = render("south")
+	for what, body := range map[string]string{"page": page, "patch": patch} {
+		mustContain(t, what, body, `id="denials-CriarPedidoAction"`, notice, "2026-11-27", "Denied by Olist")
+	}
+}
+
 func TestPermissionEditorLoadsAccountsWithEqualAccess(t *testing.T) {
 	f := newCredentialsFixture(t)
 	partner := &f.store.list[0]
