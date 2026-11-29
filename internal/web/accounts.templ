@@ -279,7 +279,7 @@ templ addAccountForm(csrf string, form formState, target addFormTarget) {
 				@components.Input(form.input("name", components.InputArgs{Placeholder: "e.g. Riverside Store", Required: true}))
 			}
 			@formField(form, "slug", "Account ID (slug)") {
-				@components.Input(form.input("slug", components.InputArgs{Placeholder: "e.g. riverside_store", Required: true, Class: "font-mono", Attributes: templ.Attributes{
+				@components.Input(form.input("slug", components.InputArgs{Placeholder: "e.g. riverside_store", Required: true, Class: "font-mono", Icon: solar.UserID(), Attributes: templ.Attributes{
 					"maxlength":     "40",
 					"spellcheck":    "false",
 					"pattern":       accounts.SlugPattern,
@@ -311,11 +311,11 @@ templ credentialFields(form formState, required bool) {
 		}
 	}}
 	@formField(form, "client_id", "Client ID") {
-		@components.Input(form.input("client_id", components.InputArgs{Required: true, Class: "font-mono", Attributes: templ.Attributes{"spellcheck": "false"}}))
+		@components.Input(form.input("client_id", components.InputArgs{Required: true, Class: "font-mono", Icon: solar.UserID(), Attributes: templ.Attributes{"spellcheck": "false"}}))
 	}
 	@formField(form, "client_secret", "Client secret") {
 		<div class="relative" data-signals={ "{" + form.id + "_reveal: false, " + form.id + "_filled: false}" }>
-			@components.Input(form.input("client_secret", components.InputArgs{Type: "password", Autocomplete: "new-password", Required: required, Class: "pr-20 font-mono", Attributes: secret}))
+			@components.Input(form.input("client_secret", components.InputArgs{Type: "password", Autocomplete: "new-password", Required: required, Class: "pr-20 font-mono", Icon: solar.LockKeyhole(), Attributes: secret}))
 			<button
 				type="button"
 				class="absolute inset-y-0 right-0 hidden min-w-16 items-center justify-center rounded-r-md px-3 text-sm font-medium text-muted-foreground outline-none not-[.hidden]:inline-flex hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"

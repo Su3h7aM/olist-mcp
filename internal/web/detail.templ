@@ -135,11 +135,13 @@ templ detailSwap(view rowDetail) {
 templ filterActions(class, href, focus string, filtered bool) {
 	<div class={ "flex flex-col-reverse gap-3 self-end lg:flex-row", class }>
 		if filtered {
-			@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(href), Variant: "outline", Class: components.FilterAction, Attributes: templ.Attributes{"data-on:click": onPlainClick("document.getElementById(" + jsString(focus) + ").focus(), @get(" + jsString(href) + ")")}}) {
+			@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(href), Variant: "outline", Class: components.FilterAction + " border-input", Attributes: templ.Attributes{"data-on:click": onPlainClick("document.getElementById(" + jsString(focus) + ").focus(), @get(" + jsString(href) + ")")}}) {
+				@solar.Restart()
 				Clear filters
 			}
 		} else {
 			@components.Button(components.ButtonArgs{Variant: "outline", Class: components.FilterAction, Disabled: true}) {
+				@solar.Restart()
 				Clear filters
 			}
 		}
@@ -155,8 +157,13 @@ templ filterActions(class, href, focus string, filtered bool) {
 // scripts, so it shows only when they run.
 templ listFilter(label, empty string) {
 	<div class={ components.Section, components.Separated, "hidden" } data-class:hidden="false" data-signals="{filter: ''}">
-		@components.Input(components.InputArgs{ID: "filter", Type: "search", Placeholder: label, Autocomplete: "off", Class: "lg:max-w-sm", Attributes: templ.Attributes{"data-bind:filter": true, "aria-label": label}})
-		<p role="status" class="mt-2 text-sm text-muted-foreground empty:hidden" data-text={ "[...document.querySelectorAll('[data-filter]')].some(row => row.dataset.filter.includes($filter.trim().toLowerCase())) ? '' : " + jsString(empty) }></p>
+		<div class="lg:max-w-sm">
+			@components.Input(components.InputArgs{ID: "filter", Type: "search", Placeholder: label, Autocomplete: "off", Icon: solar.Magnifier(""), Attributes: templ.Attributes{"data-bind:filter": true, "aria-label": label}})
+		</div>
+		<p role="status" class="mt-2 flex items-center gap-2 text-sm text-muted-foreground has-[span:empty]:sr-only">
+			@solar.Magnifier("size-4 shrink-0")
+			<span data-text={ "[...document.querySelectorAll('[data-filter]')].some(row => row.dataset.filter.includes($filter.trim().toLowerCase())) ? '' : " + jsString(empty) }></span>
+		</p>
 	</div>
 }
 

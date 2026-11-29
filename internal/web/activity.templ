@@ -7,6 +7,7 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 	"github.com/Su3h7aM/olist-mcp/internal/web/components"
+	"github.com/Su3h7aM/olist-mcp/internal/web/components/solar"
 )
 
 templ usageView(base, csrf string, chosen period, usage admin.Usage) {
@@ -103,7 +104,10 @@ templ auditView(base, csrf string, entries []storage.AuditEntry, paged, older bo
 				</div>
 			}
 			if len(entries) == 0 {
-				<p class={ components.Section, components.Separated, "text-sm text-muted-foreground" }>No actions to show.</p>
+				<p class={ components.Section, components.Separated, "flex items-center gap-2 text-sm text-muted-foreground" }>
+					@solar.ClipboardList("size-4 shrink-0")
+					No actions to show.
+				</p>
 			} else {
 				<ol id="audit-rows" class="divide-y border-t">
 					@auditRows(base, entries, now)

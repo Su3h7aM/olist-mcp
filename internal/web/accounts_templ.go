@@ -1863,7 +1863,7 @@ func addAccountForm(csrf string, form formState, target addFormTarget) templ.Com
 				}()
 			}
 			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = components.Input(form.input("slug", components.InputArgs{Placeholder: "e.g. riverside_store", Required: true, Class: "font-mono", Attributes: templ.Attributes{
+			templ_7745c5c3_Err = components.Input(form.input("slug", components.InputArgs{Placeholder: "e.g. riverside_store", Required: true, Class: "font-mono", Icon: solar.UserID(), Attributes: templ.Attributes{
 				"maxlength":  "40",
 				"spellcheck": "false",
 				"pattern":    accounts.SlugPattern,
@@ -1983,7 +1983,7 @@ func credentialFields(form formState, required bool) templ.Component {
 				}()
 			}
 			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = components.Input(form.input("client_id", components.InputArgs{Required: true, Class: "font-mono", Attributes: templ.Attributes{"spellcheck": "false"}})).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = components.Input(form.input("client_id", components.InputArgs{Required: true, Class: "font-mono", Icon: solar.UserID(), Attributes: templ.Attributes{"spellcheck": "false"}})).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -2022,7 +2022,7 @@ func credentialFields(form formState, required bool) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = components.Input(form.input("client_secret", components.InputArgs{Type: "password", Autocomplete: "new-password", Required: required, Class: "pr-20 font-mono", Attributes: secret})).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = components.Input(form.input("client_secret", components.InputArgs{Type: "password", Autocomplete: "new-password", Required: required, Class: "pr-20 font-mono", Icon: solar.LockKeyhole(), Attributes: secret})).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

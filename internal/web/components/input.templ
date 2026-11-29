@@ -1,9 +1,27 @@
 package components
 
 templ Input(args InputArgs) {
+	if args.Icon != nil || args.Control != nil {
+		<div class="relative min-w-0">
+			if args.Icon != nil {
+				<span aria-hidden="true" class="pointer-events-none absolute inset-y-0 left-3 flex items-center text-muted-foreground [&_svg]:size-4">
+					@args.Icon
+				</span>
+			}
+			@input(args)
+			if args.Control != nil {
+				@args.Control
+			}
+		</div>
+	} else {
+		@input(args)
+	}
+}
+
+templ input(args InputArgs) {
 	<input
 		data-slot="input"
-		class={ cn(inputBase, args.Class) }
+		class={ cn(inputBase, args.Class), templ.KV("pl-9", args.Icon != nil), templ.KV("pr-9", args.Control != nil) }
 		id={ args.ID }
 		name={ args.Name }
 		if args.Type != "" {

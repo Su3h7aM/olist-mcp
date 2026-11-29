@@ -17,6 +17,8 @@ type InputArgs struct {
 	Invalid      bool
 	Focus        bool
 	Class        string
+	Icon         templ.Component
+	Control      templ.Component
 	Attributes   templ.Attributes
 }
 

@@ -143,7 +143,7 @@ func TestAccessLogPageFilters(t *testing.T) {
 	mustNotContain(t, "empty log", body, "log/stream", "log-address")
 	// The reset control is disabled at the defaults, and the only submit button
 	// is for a browser without scripts.
-	disabled := regexp.MustCompile(`<button type="button" class="[^"]*" disabled>\s*Clear filters`)
+	disabled := regexp.MustCompile(`<button type="button" class="[^"]*" disabled><svg aria-hidden="true"[^>]*>[^<]*(?:<path[^>]*></path>\s*)*</svg>\s*Clear filters`)
 	if !disabled.MatchString(body) {
 		t.Error("Clear filters is not disabled at the default filters")
 	}
@@ -174,6 +174,12 @@ func TestAccessLogPageFilters(t *testing.T) {
 	if filter.Since != time.Date(2026, 11, 1, 8, 0, 0, 0, time.UTC) || filter.Until.Truncate(time.Minute) != time.Date(2026, 11, 2, 9, 30, 0, 0, time.UTC) {
 		t.Fatalf("custom filter = %+v", filter)
 	}
+	body = f.get("/log?period=custom&from=2026-11-01+08%3A00&to=2026-11-02+09%3A30", http.StatusOK)
+	typed := f.activity.filters[len(f.activity.filters)-1]
+	if typed.Since != filter.Since || typed.Until != filter.Until {
+		t.Fatalf("typed dates changed the UTC range: %+v", typed)
+	}
+	mustContain(t, "typed dates", body, `type="text" value="2026-11-01 08:00"`, `popovertarget="from-calendar"`, `aria-label="Open calendar for From"`, `Apply filters`)
 
 	before := len(f.activity.filters)
 	body = f.get("/log?period=custom&from=2026-11-02T08:00&to=2026-11-01T08:00", http.StatusBadRequest)
@@ -190,7 +196,7 @@ func TestAccessLogFiltersApplyAtOnce(t *testing.T) {
 	f := newActivityFixture(t)
 	f.activity.add(logEntry(1, "/v1/contas-receber", 200), logEntry(2, "/v1/contas-receber", 429))
 	const send = `@get(&#34;/operator/log&#34;, {contentType: &#39;form&#39;})`
-	page := f.get("/log", http.StatusOK)
+	page := f.get("/log?period=custom", http.StatusOK)
 	for id, event := range map[string]string{
 		"credential": "data-on:change", "account": "data-on:change", "operation": "data-on:change",
 		"status": "data-on:change", "period": "data-on:change",
@@ -202,6 +208,9 @@ func TestAccessLogFiltersApplyAtOnce(t *testing.T) {
 		}
 		if strings.HasPrefix(control, "<input") && !strings.Contains(control, "evt.key === &#39;Enter&#39;") {
 			t.Errorf("%s does not apply on Enter", id)
+		}
+		if strings.HasPrefix(control, "<input") && !strings.Contains(control, `data-on:date-chosen="`+send+`"`) {
+			t.Errorf("%s does not apply a date picker choice", id)
 		}
 	}
 

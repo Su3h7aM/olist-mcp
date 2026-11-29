@@ -1,0 +1,76 @@
+package components
+
+import (
+	"strings"
+	"time"
+
+	"github.com/Su3h7aM/olist-mcp/internal/web/components/solar"
+)
+
+templ DateTimeInput(args InputArgs, label string, now time.Time) {
+	{{
+		panel := args.ID + "-calendar"
+		calendar := calendarExpressions{key: "_calendar_" + strings.ReplaceAll(args.ID, "-", "_")}
+		args.Control = calendarTrigger(panel, label)
+	}}
+	<div class="date-time" data-signals={ calendar.signals() }>
+		@Input(args)
+		<div
+			id={ panel }
+			popover="auto"
+			role="group"
+			aria-label={ label + " date and time" }
+			class="date-popover rounded-xl border bg-card p-3 text-foreground shadow-lg"
+			data-field={ args.ID }
+			data-today={ now.UTC().Format(time.DateOnly) }
+			data-ignore-morph
+			data-on:beforetoggle={ calendar.expression(openCalendar) }
+		>
+			@calendarGrid(calendar)
+			<div class="mt-3 grid grid-cols-[1fr_auto] items-end gap-2 border-t pt-3">
+				<div class={ Field, "min-w-0" }>
+					@Label(panel+"-time", "") { Time (UTC) }
+					@Input(InputArgs{ID: panel + "-time", Type: "text", Placeholder: "e.g. 09:30", Attributes: templ.Attributes{
+						"data-picker-time": true, "autocomplete": "off", "data-on:keydown": "if (evt.key === 'Enter') { evt.preventDefault(); el.closest('[popover]').querySelector('[data-picker-done]').click() }",
+					}})
+				</div>
+				@Button(ButtonArgs{Attributes: templ.Attributes{"data-picker-done": true, "data-on:click": calendar.expression(commitCalendar)}}) { Done }
+			</div>
+		</div>
+	</div>
+}
+
+templ calendarTrigger(panel, label string) {
+	@Button(ButtonArgs{Variant: "ghost", Size: "icon", Class: "date-trigger text-muted-foreground", Attributes: templ.Attributes{
+		"id": panel + "-trigger", "hidden": true, "popovertarget": panel, "aria-label": "Open calendar for " + label, "data-ignore-morph": true,
+		"data-init": "el.hidden = typeof el.popoverTargetElement?.showPopover !== 'function'",
+	}}) {
+		@solar.Calendar("")
+	}
+}
+
+templ calendarGrid(calendar calendarExpressions) {
+	<div data-effect={ calendar.expression(drawCalendar) }>
+		<div class="flex items-center justify-between gap-2">
+			@calendarMonthButton(calendar, "Previous month", "-1", "rotate-180")
+			<p data-calendar-month aria-live="polite" class="text-sm font-medium"></p>
+			@calendarMonthButton(calendar, "Next month", "1", "")
+		</div>
+		<div class="mt-3 grid grid-cols-7 gap-0.5 text-center text-xs text-muted-foreground" aria-hidden="true">
+			for _, day := range []string{"Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"} {
+				<span>{ day }</span>
+			}
+		</div>
+		<div class="mt-1 grid grid-cols-7 gap-0.5" data-on:click={ calendar.expression(chooseCalendarDay) } data-on:keydown={ calendar.expression(moveCalendarFocus) }>
+			for range 42 {
+				<button type="button" data-day tabindex="-1" class={ controlHeight, "min-w-0 rounded-sm text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring data-outside:text-muted-foreground aria-pressed:bg-primary aria-pressed:text-primary-foreground" }></button>
+			}
+		</div>
+	</div>
+}
+
+templ calendarMonthButton(calendar calendarExpressions, label, offset, class string) {
+	@Button(ButtonArgs{Variant: "outline", Size: "icon", Class: "border-input", Attributes: templ.Attributes{"aria-label": label, "value": offset, "data-on:click": calendar.expression(stepCalendarMonth)}}) {
+		@solar.ArrowRight(class)
+	}
+}

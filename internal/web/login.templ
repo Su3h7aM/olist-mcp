@@ -1,6 +1,9 @@
 package web
 
-import "github.com/Su3h7aM/olist-mcp/internal/web/components"
+import (
+	"github.com/Su3h7aM/olist-mcp/internal/web/components"
+	"github.com/Su3h7aM/olist-mcp/internal/web/components/solar"
+)
 
 // signIn is the sign-in page. next is the page that follows the sign-in.
 templ signIn(base, csrf, next, username, problem string, note notice) {
@@ -23,11 +26,11 @@ templ signIn(base, csrf, next, username, problem string, note notice) {
 						}
 						<div class={ components.Field }>
 							@components.Label("username", "") { Username }
-							@components.Input(components.InputArgs{ID: "username", Name: "username", Value: username, Autocomplete: "username", Required: true, Invalid: problem != "" && username == "", DescribedBy: problemID(problem, "login-problem"), Focus: username == "", Attributes: templ.Attributes{"maxlength": "64"}})
+							@components.Input(components.InputArgs{ID: "username", Name: "username", Value: username, Autocomplete: "username", Required: true, Invalid: problem != "" && username == "", DescribedBy: problemID(problem, "login-problem"), Focus: username == "", Icon: solar.User(), Attributes: templ.Attributes{"maxlength": "64"}})
 						</div>
 						<div class={ components.Field }>
 							@components.Label("password", "") { Password }
-							@components.Input(components.InputArgs{ID: "password", Name: "password", Type: "password", Autocomplete: "current-password", Required: true, Invalid: problem != "", DescribedBy: problemID(problem, "login-problem"), Focus: username != ""})
+							@components.Input(components.InputArgs{ID: "password", Name: "password", Type: "password", Autocomplete: "current-password", Required: true, Invalid: problem != "", DescribedBy: problemID(problem, "login-problem"), Focus: username != "", Icon: solar.LockKeyhole()})
 						</div>
 						@components.Button(components.ButtonArgs{Type: "submit", Class: "w-full"}) { Sign in }
 					</form>

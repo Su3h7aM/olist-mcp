@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
@@ -47,8 +48,7 @@ var periods = []period{
 // An empty period is everything that the log keeps.
 const periodCustom = "custom"
 
-// customTime is the value format of a datetime-local field. The dashboard
-// reads it as UTC.
+// customTime preserves the date format of existing access-log links.
 const customTime = "2006-01-02T15:04"
 
 func findPeriod(key string) (period, bool) {
@@ -183,9 +183,9 @@ func (q logQuery) filter(now time.Time) (storage.AccessLogFilter, error) {
 		if field.value == "" {
 			continue
 		}
-		at, err := time.ParseInLocation(customTime, field.value, time.UTC)
+		at, err := time.ParseInLocation(customTime, strings.Replace(field.value, " ", "T", 1), time.UTC)
 		if err != nil {
-			return filter, admin.FormError{Field: field.name, Message: "Enter a date and a time."}
+			return filter, admin.FormError{Field: field.name, Message: "Enter a date and a time. Format: YYYY-MM-DD HH:MM."}
 		}
 		*field.target = at
 	}

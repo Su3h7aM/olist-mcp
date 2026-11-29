@@ -11,6 +11,7 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 	"github.com/Su3h7aM/olist-mcp/internal/web/components"
+	"github.com/Su3h7aM/olist-mcp/internal/web/components/solar"
 )
 
 templ accessLogView(base, csrf, title string, view logView, now time.Time, detail templ.Component) {
@@ -35,10 +36,12 @@ templ logSection(base string, view logView, now time.Time) {
 				</div>
 				if query.live {
 					@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(query.address(path)), Variant: "outline", Class: components.Action}) {
+						@solar.Stop()
 						Stop live view
 					}
 				} else if query.canFollow() && view.problem.Field == "" {
 					@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(query.address(path, "live", "1")), Class: components.Action}) {
+						@solar.Play()
 						Start live view
 					}
 				}
@@ -54,7 +57,7 @@ templ logSection(base string, view logView, now time.Time) {
 				<div id="log-address" data-init={ listAddress(query.here(path)) }></div>
 			}
 		</div>
-		@logFilters(path, view)
+		@logFilters(path, view, now)
 		if view.problem.Field == "" {
 			@logResults(base, query, view.entries, view.older, now)
 		}
@@ -71,18 +74,18 @@ func followLog(path string) string {
 
 // logFilters is a plain GET form, so the filter stays in the address. Each
 // change applies at once.
-templ logFilters(path string, view logView) {
+templ logFilters(path string, view logView, now time.Time) {
 	{{
 		query := view.query
 		names := sharedNames(view.credentials, credentialName)
 		change := applyOnChange(path)
 		cleared := logQuery{live: query.live}
 	}}
-	<form method="get" action={ templ.SafeURL(path) } novalidate aria-label="Filters" class={ components.Section, components.Separated, "grid grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-3 sm:gap-x-6 lg:grid-cols-[repeat(5,minmax(0,1fr))_auto] lg:gap-x-4 xl:grid-cols-[repeat(6,minmax(0,1fr))_auto]" } data-signals={ "{period: " + jsString(query.period) + "}" }>
+	<form method="get" action={ templ.SafeURL(path) } novalidate aria-label="Filters" class={ components.Section, components.Separated, "grid grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-3 sm:gap-x-6 lg:grid-cols-[repeat(5,minmax(0,1fr))_auto] lg:gap-x-4 xl:grid-cols-[repeat(6,minmax(0,1fr))_auto]", templ.KV("log-filters-custom", query.period == periodCustom) }>
 		if query.live {
 			<input type="hidden" name="live" value="1"/>
 		}
-		<div class={ components.Field, "min-w-0" }>
+		<div class={ components.Field, "log-credential min-w-0" }>
 			@components.Label("credential", "") {
 				Credential 
 			}
@@ -98,7 +101,7 @@ templ logFilters(path string, view logView) {
 				@components.Option(anonymous, query.credential, "No valid credential")
 			}
 		</div>
-		<div class={ components.Field, "min-w-0" }>
+		<div class={ components.Field, "log-account min-w-0" }>
 			@components.Label("account", "") {
 				Account 
 			}
@@ -109,7 +112,7 @@ templ logFilters(path string, view logView) {
 				}
 			}
 		</div>
-		<div class={ components.Field, "col-span-2 min-w-0 sm:col-span-1 xl:col-span-2" }>
+		<div class={ components.Field, "log-operation col-span-2 min-w-0 sm:col-span-1 xl:col-span-2" }>
 			@components.Label("operation", "") {
 				Operation 
 			}
@@ -124,7 +127,7 @@ templ logFilters(path string, view logView) {
 				}
 			}
 		</div>
-		<div class={ components.Field, "min-w-0" }>
+		<div class={ components.Field, "log-status min-w-0" }>
 			@components.Label("status", "") {
 				Status 
 			}
@@ -135,11 +138,11 @@ templ logFilters(path string, view logView) {
 				}
 			}
 		</div>
-		<div class={ components.Field, "min-w-0" }>
+		<div class={ components.Field, "log-period min-w-0" }>
 			@components.Label("period", "") {
 				Period 
 			}
-			@components.Select(components.InputArgs{ID: "period", Name: "period", Attributes: templ.Attributes{"data-bind:period": true, "data-on:change": applyFilters(path)}}) {
+			@components.Select(components.InputArgs{ID: "period", Name: "period", Attributes: change}) {
 				@components.Option("", query.period, "All kept")
 				for _, choice := range periods {
 					@components.Option(choice.key, query.period, choice.label)
@@ -147,28 +150,33 @@ templ logFilters(path string, view logView) {
 				@components.Option(periodCustom, query.period, "Custom")
 			}
 		</div>
-		@filterActions("col-span-2 sm:col-span-1", cleared.here(path), "credential", query.filtered())
-		<div class={ "col-span-full grid gap-4 sm:grid-cols-2 sm:gap-6", templ.KV("hidden", query.period != periodCustom) } data-class:hidden={ "$period !== " + jsString(periodCustom) }>
-			@customTimeField(path, "from", "From (UTC)", query.from, view)
-			@customTimeField(path, "to", "To (UTC)", query.to, view)
-		</div>
+		if query.period == periodCustom {
+			@customTimeField(path, "from", "From", query.from, view, now)
+			@customTimeField(path, "to", "To", query.to, view, now)
+		}
+		@filterActions("log-reset col-span-2 sm:col-span-1", cleared.here(path), "credential", query.filtered())
 	</form>
 }
 
-templ customTimeField(path, name, label, value string, view logView) {
+templ customTimeField(path, name, label, value string, view logView, now time.Time) {
 	{{
 		invalid := view.problem.Field == name
 		// A change in place must not move the focus from where the operator types.
-		args := components.InputArgs{ID: name, Name: name, Type: "datetime-local", Value: value, Invalid: invalid, Focus: invalid && !view.patched, Attributes: applyOnType(path)}
+		if len(value) > len(time.DateOnly) && value[len(time.DateOnly)] == 'T' {
+			value = value[:len(time.DateOnly)] + " " + value[len(time.DateOnly)+1:]
+		}
+		args := components.InputArgs{ID: name, Name: name, Type: "text", Value: value, Autocomplete: "off", Invalid: invalid, Focus: invalid && !view.patched, Attributes: applyOnType(path)}
+		args.Attributes["data-on:date-chosen"] = applyFilters(path)
+		args.Attributes["title"] = "Format: YYYY-MM-DD HH:MM"
 		if invalid {
 			args.DescribedBy = name + "-note"
 		}
 	}}
-	<div class={ components.Field, "min-w-0" }>
+	<div class={ components.Field, "log-" + name + " min-w-0" }>
 		@components.Label(name, "") {
-			{ label }
+			{ label + " (UTC)" }
 		}
-		@components.Input(args)
+		@components.DateTimeInput(args, label, now)
 		if invalid {
 			<p id={ name + "-note" } role="alert" class={ components.Problem }>{ view.problem.Message }</p>
 		}
@@ -187,7 +195,8 @@ templ logResults(base string, query logQuery, entries []storage.AccessLogEntry, 
 			</div>
 		}
 		if len(entries) == 0 {
-			<p class={ components.Section, "text-sm text-muted-foreground" }>
+			<p class={ components.Section, "flex items-center gap-2 text-sm text-muted-foreground" }>
+				@solar.ClipboardList("size-4 shrink-0")
 				if query.filtered() || query.older != 0 {
 					No request matches.
 				} else {
