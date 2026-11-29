@@ -5,10 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
-	"strings"
 	"time"
-
-	"github.com/Su3h7aM/olist-mcp/internal/vocabulary"
 )
 
 const (
@@ -63,31 +60,6 @@ func groupFResources() []ResourceSpec {
 		specs = append(specs, spec)
 	}
 	return specs
-}
-
-// The dictionary supplies the SQL projection so list and detail use the same slugs.
-func invoiceEnum(field typedField) typedField {
-	scope := field.enum
-	codes := make(map[string]string)
-	for _, item := range vocabulary.Inventory() {
-		if item.Kind == vocabulary.Enum && item.Scope == scope {
-			slug, ok := vocabulary.English(item.Kind, scope, item.Olist)
-			if !ok {
-				panic("unmapped invoice enum: " + item.Key.String())
-			}
-			codes[item.Olist] = slug
-		}
-	}
-	if len(codes) == 0 {
-		panic("unknown invoice enum: " + scope)
-	}
-	body, _ := json.Marshal(codes)
-	lookup := "'" + strings.ReplaceAll(string(body), "'", "''") + "'::jsonb"
-	field.enumSQL = func(value string) string {
-		// The column rejects the empty slug for unknown codes.
-		return "CASE WHEN " + value + " IS NOT NULL THEN COALESCE(" + lookup + "->>(" + value + "),'') END"
-	}
-	return field
 }
 
 func storeInvoicePage(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64, _ bool) error {

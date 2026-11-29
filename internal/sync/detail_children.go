@@ -19,7 +19,7 @@ func (s *cycle) loadChildren(ctx context.Context, account string, parentID, pare
 		if err != nil {
 			return nil, err
 		}
-		res, err := s.read(ctx, account, spec.Detail.Operation, parentID, nil)
+		res, err := s.read(ctx, account, spec.Detail.Operation, []int64{parentID}, nil)
 		if err != nil {
 			return nil, err
 		}

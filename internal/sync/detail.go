@@ -56,7 +56,16 @@ func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoin
 	if err != nil {
 		return err
 	}
-	res, err := s.read(ctx, work.AccountID, policy.Operation, id, nil)
+	// A child detail route names its parent in its path.
+	pathValues := []int64{id}
+	if column, ok := s.spec.ParentColumn(); ok {
+		parent, err := s.parentID(ctx, table, column, work.AccountID, id)
+		if err != nil {
+			return err
+		}
+		pathValues = []int64{parent, id}
+	}
+	res, err := s.read(ctx, work.AccountID, policy.Operation, pathValues, nil)
 	if err != nil {
 		return err
 	}
@@ -124,4 +133,13 @@ func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoin
 		}
 		return nil
 	})
+}
+
+// parentID reads the Olist ID of the parent of one child row.
+func (s *cycle) parentID(ctx context.Context, table, column, account string, id int64) (int64, error) {
+	var parent int64
+	err := s.pool.QueryRow(ctx, `SELECT parent.olist_id FROM `+s.spec.Parent.Table()+` parent
+ JOIN `+table+` child ON child.`+column+`=parent.id
+ WHERE child.account_id=$1 AND child.olist_id=$2`, account, id).Scan(&parent)
+	return parent, err
 }

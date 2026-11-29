@@ -41,10 +41,10 @@ Source column: file under `olist-api-v3/operations/` in the `olist-api` corpus. 
 | --- | --- | --- | --- | --- | --- | --- |
 | `ListarCrmAssuntosAction` | `/crm/assuntos` | list | `crm_subjects` | `crm_subjects` | replicated | get_crm-assuntos.md:1 |
 | `ObterCrmAssuntoAction` | `/crm/assuntos/{idAssunto}` | detail | `crm_subjects` | `crm_subjects` | replicated | get_crm-assuntos-idAssunto.md:1 |
-| `ListarCrmAssuntoAcoesAction` | `/crm/assuntos/{idAssunto}/acoes` | child list | none | `crm_actions` | missing | get_crm-assuntos-idAssunto-acoes.md:1 |
-| `ObterCrmAssuntoAcaoAction` | `/crm/assuntos/{idAssunto}/acoes/{idAcao}` | child detail | none | `crm_actions` | missing | get_crm-assuntos-idAssunto-acoes-idAcao.md:1 |
-| `ListarCrmAssuntoAnotacoesAction` | `/crm/assuntos/{idAssunto}/anotacoes` | child list | none | `crm_annotations` | missing | get_crm-assuntos-idAssunto-anotacoes.md:1 |
-| `ListarCrmAssuntoMarcadoresAction` | `/crm/assuntos/{idAssunto}/marcadores` | child list † | none | `crm_subjects.markers` | missing | get_crm-assuntos-idAssunto-marcadores.md:1 |
+| `ListarCrmAssuntoAcoesAction` | `/crm/assuntos/{idAssunto}/acoes` | child list | `crm_actions` | `crm_actions` | replicated | get_crm-assuntos-idAssunto-acoes.md:1 |
+| `ObterCrmAssuntoAcaoAction` | `/crm/assuntos/{idAssunto}/acoes/{idAcao}` | child detail | `crm_actions` | `crm_actions` | replicated | get_crm-assuntos-idAssunto-acoes-idAcao.md:1 |
+| `ListarCrmAssuntoAnotacoesAction` | `/crm/assuntos/{idAssunto}/anotacoes` | child list | `crm_annotations` | `crm_annotations` | replicated | get_crm-assuntos-idAssunto-anotacoes.md:1 |
+| `ListarCrmAssuntoMarcadoresAction` | `/crm/assuntos/{idAssunto}/marcadores` | child list † | `crm_subjects.markers` | `crm_subjects.markers` | replicated | get_crm-assuntos-idAssunto-marcadores.md:1 |
 | `ListarCrmEstagiosAction` | `/crm/estagios` | list † | `crm_stages` | `crm_stages` | replicated | get_crm-estagios.md:1 |
 | `ObterCrmEstagioAction` | `/crm/estagios/{idEstagio}` | detail | `crm_stages` | `crm_stages` | replicated | get_crm-estagios-idEstagio.md:1 |
 | `ListarLancamentosCaixaAction` | `/caixa` | list | `cash_entries` | `cash_entries` | replicated | get_caixa.md:1 |
@@ -138,6 +138,8 @@ Fourteen tables hold reference rows: an Olist ID, a name, the full response in `
 
 The order detail writes those references in one pass (`internal/replica/order_references.go:18`). The order items have their own table with a typed product key (`internal/storage/migrations/008_orders.sql:90`).
 
+Parity groups add one registry entry per resource (`internal/replica/registry_*.go`), and a child collection whose list route names its parent is swept per parent: the cycle lists the children of one parent per step, one observation revision covers a parent's collection, and the last page tombstones the children that the collection did not return (`internal/sync/children.go`, `internal/replica/child_collection.go`). Group O fills `crm_actions` and `crm_annotations` this way from `/crm/assuntos/{idAssunto}/acoes` and `/crm/assuntos/{idAssunto}/anotacoes`, and the subject markers arrive from their own route into `crm_subjects.markers`.
+
 The other resources marked `missing` in section 1 have no replica row. The mirror still answers those routes by read-through, so a client does not notice; the replica, and the typed query surface (D0064, `.agents/DECISIONS-INDEX.md:21`), does not cover them.
 
 ### 2.1 Resource registry
@@ -187,8 +189,8 @@ Migration 023 landed before this file (`internal/storage/migrations/023_english_
 | contact_types | `contact_types` | `contact_types` | `ListarTiposDeContatosAction` | — | replicated |
 | crm_subjects | `crm_subjects` | `crm_subjects` | `ListarCrmAssuntosAction` | `ObterCrmAssuntoAction` | replicated |
 | crm_stages | `crm_stages` | `crm_stages` | `ListarCrmEstagiosAction` † | `ObterCrmEstagioAction` | replicated |
-| crm_actions | none | `crm_actions` | `ListarCrmAssuntoAcoesAction` | `ObterCrmAssuntoAcaoAction` | missing |
-| crm_annotations | none | `crm_annotations` | `ListarCrmAssuntoAnotacoesAction` | — (the item route documents `PUT` and `DELETE` only) | missing |
+| crm_actions | `crm_actions` | `crm_actions` | `ListarCrmAssuntoAcoesAction` | `ObterCrmAssuntoAcaoAction` | replicated |
+| crm_annotations | `crm_annotations` | `crm_annotations` | `ListarCrmAssuntoAnotacoesAction` | — (the item route documents `PUT` and `DELETE` only) | replicated |
 
 Remarks on the registry:
 

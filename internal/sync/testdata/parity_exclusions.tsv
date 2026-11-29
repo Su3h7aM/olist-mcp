@@ -1,8 +1,4 @@
 # operation ID	status	reason
-ListarCrmAssuntoAcoesAction	pending	parity backlog
-ObterCrmAssuntoAcaoAction	pending	parity backlog
-ListarCrmAssuntoAnotacoesAction	pending	parity backlog
-ListarCrmAssuntoMarcadoresAction	pending	parity backlog
 ListarEstoqueAction	pending	parity backlog
 ObterProdutoEstoqueAction	pending	parity backlog
 ListarLogsMovimentacaoEstoqueAction	pending	parity backlog

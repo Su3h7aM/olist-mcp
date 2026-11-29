@@ -9,8 +9,9 @@ import (
 // The stages of a cycle that a checkpoint records. Between two cycles the stage
 // is empty.
 const (
-	StageList   = "list"
-	StageDetail = "detail"
+	StageList     = "list"
+	StageDetail   = "detail"
+	StageChildren = "children"
 )
 
 // Checkpoint is what a sync job saves after each step. The sync status reads it
@@ -25,7 +26,13 @@ type Checkpoint struct {
 	Started, Watermark, LastFull time.Time
 	RefreshBefore, LastRefresh   time.Time
 	Refreshed                    int
-	Related                      *relatedCheckpoint `json:",omitempty"`
+	// Parent is the parent whose children the children stage is collecting, and
+	// zero between two collections. ParentCursor is the last parent whose
+	// collection completed, so a sweep resumes after it. ParentOffset and
+	// ParentTotal page the collection, and ParentRevision is the one observation
+	// revision that every page of a collection shares.
+	Parent, ParentCursor, ParentOffset, ParentTotal, ParentRevision int64
+	Related                                                         *relatedCheckpoint `json:",omitempty"`
 }
 
 type relatedCheckpoint struct {

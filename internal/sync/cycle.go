@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -62,6 +63,8 @@ func (s *cycle) run(ctx context.Context, work *jobs.Work) error {
 		err = s.list(ctx, work, state, now)
 	case StageDetail:
 		err = s.detail(ctx, work, state, now)
+	case StageChildren:
+		err = s.children(ctx, work, state, now)
 	case stageReference:
 		// Older order checkpoints refreshed contacts and products in this stage.
 		if s.spec.Resource != replica.Orders {
@@ -104,7 +107,7 @@ func stageWord(stage string) string {
 	switch stage {
 	case "":
 		return stageStart
-	case StageList, StageDetail, stageReference:
+	case StageList, StageDetail, StageChildren, stageReference:
 		return stage
 	default:
 		return stageUnknown
@@ -124,6 +127,11 @@ func (s *cycle) start(ctx context.Context, work *jobs.Work, previous Checkpoint,
 	state.Stage, state.Started = StageList, now
 	state.Offset, state.Total, state.Sweep, state.Refreshed = 0, 0, 0, 0
 	state.Related = nil
+	state.Parent, state.ParentCursor, state.ParentOffset, state.ParentTotal, state.ParentRevision = 0, 0, 0, 0, 0
+	if s.spec.StoreParentPage != nil {
+		// A list that names its parent sweeps the parents instead of one list.
+		state.Stage = StageChildren
+	}
 	if s.spec.UpdateFilter == "" || now.Sub(state.LastFull) >= fullInterval {
 		revision, err := replica.ReserveRevision(ctx, s.pool)
 		if err != nil {
@@ -160,7 +168,7 @@ func (s *cycle) list(ctx context.Context, work *jobs.Work, state Checkpoint, now
 	if err != nil {
 		return err
 	}
-	res, err := s.read(ctx, work.AccountID, s.spec.ListOperation, 0, params)
+	res, err := s.read(ctx, work.AccountID, s.spec.ListOperation, nil, params)
 	if err != nil {
 		return err
 	}
@@ -227,14 +235,29 @@ func (s *cycle) finish(ctx context.Context, work *jobs.Work, state Checkpoint) e
 	})
 }
 
-func (s *cycle) read(ctx context.Context, account, operation string, id int64, params url.Values) (*olist.Response, error) {
+// pathParameter matches one path parameter of a documented route.
+var pathParameter = regexp.MustCompile(`\{([^}]+)\}`)
+
+// pathParameterNames lists the path parameters in the order that the path names
+// them. The catalog lists them in another order, and only the path order pairs
+// them with their values.
+func pathParameterNames(path string) []string {
+	var names []string
+	for _, match := range pathParameter.FindAllStringSubmatch(path, -1) {
+		names = append(names, match[1])
+	}
+	return names
+}
+
+func (s *cycle) read(ctx context.Context, account, operation string, pathValues []int64, params url.Values) (*olist.Response, error) {
 	op, ok := catalog.ByID(operation)
-	if !ok || op.Method != http.MethodGet {
+	names := pathParameterNames(op.Path)
+	if !ok || op.Method != http.MethodGet || len(pathValues) != len(names) {
 		return nil, errors.New("missing Olist sync operation")
 	}
 	path := op.Path
-	if id != 0 && len(op.PathParams) == 1 {
-		path = strings.Replace(path, "{"+op.PathParams[0].Name+"}", strconv.FormatInt(id, 10), 1)
+	for i, name := range names {
+		path = strings.Replace(path, "{"+name+"}", strconv.FormatInt(pathValues[i], 10), 1)
 	}
 	return s.fetch(ctx, account, olist.Request{Path: path, RawQuery: params.Encode()})
 }

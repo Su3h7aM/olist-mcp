@@ -177,8 +177,10 @@ func ReserveRevision(ctx context.Context, db interface {
 	return revision, err
 }
 
-func (r Resource) storeMarkers(ctx context.Context, tx Tx, account string, id, revision int64, body []byte, guard string) error {
-	if id <= 0 || !validMarkers(body) {
+// storeMarkers stores the marker list of one record. keys are the properties
+// that the documented marker item carries.
+func (r Resource) storeMarkers(ctx context.Context, tx Tx, account string, id, revision int64, body []byte, guard string, keys []string) error {
+	if id <= 0 || !validMarkers(body, keys) {
 		return errors.New("invalid resource markers")
 	}
 	return r.storeMarkerArray(ctx, tx, account, id, revision, body, guard)

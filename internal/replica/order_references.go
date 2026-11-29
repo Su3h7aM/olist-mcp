@@ -99,6 +99,16 @@ func OrderDependencies(body []byte) ([]Dependency, error) {
 	return deps, nil
 }
 
+// numberedReference reads a reference that the payload writes as a bare Olist
+// ID and returns the identity form that StoreReference reads.
+func numberedReference(raw json.RawMessage) json.RawMessage {
+	var id int64
+	if json.Unmarshal(raw, &id) != nil || id <= 0 {
+		return nil
+	}
+	return json.RawMessage(fmt.Sprintf(`{"id":%d}`, id))
+}
+
 // ReferenceID extracts the upstream identity from a referenced record.
 func ReferenceID(body []byte) int64 {
 	var f fields

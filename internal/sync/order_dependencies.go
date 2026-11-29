@@ -46,7 +46,7 @@ func (s *cycle) reference(ctx context.Context, account string, dep replica.Depen
 	if err != nil {
 		return nil, err
 	}
-	res, err := s.read(ctx, account, operation, dep.ID, nil)
+	res, err := s.read(ctx, account, operation, []int64{dep.ID}, nil)
 	if err != nil {
 		return nil, err
 	}

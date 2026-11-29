@@ -29,16 +29,16 @@ var (
 	movementStatus = typedField{column: "status", detailPath: "situacao", enum: movementScope + "situacao", customEnum: true}
 )
 
-type financeRelation struct {
+type payloadRelation struct {
 	ResourceRelation
 	path string
 }
 
 var (
-	financeAccount       = financeRelation{ResourceRelation{"financial_account_id", financialAccounts}, "conta"}
-	financeContact       = financeRelation{ResourceRelation{"contact_id", Contacts}, "contato"}
-	financeCategory      = financeRelation{ResourceRelation{"revenue_expense_category_id", revenueExpenseCategories}, "categoria"}
-	movementCashEntry    = financeRelation{ResourceRelation{"cash_entry_id", cashEntries}, "lancamentoCaixa"}
+	financeAccount       = payloadRelation{ResourceRelation{"financial_account_id", financialAccounts}, "conta"}
+	financeContact       = payloadRelation{ResourceRelation{"contact_id", Contacts}, "contato"}
+	financeCategory      = payloadRelation{ResourceRelation{"revenue_expense_category_id", revenueExpenseCategories}, "categoria"}
+	movementCashEntry    = payloadRelation{ResourceRelation{"cash_entry_id", cashEntries}, "lancamentoCaixa"}
 	financeHistoryFields = []typedField{
 		{column: "history", detailPath: "historico"},
 		{column: "date", cast: "date", detailPath: "data"},
@@ -52,13 +52,13 @@ func groupMResources() []ResourceSpec {
 			append(slices.Clone(financeHistoryFields),
 				typedField{column: "accrual_date", cast: "date", detailPath: "dataCompetencia"},
 				typedField{column: "markers", cast: "jsonb", detailPath: "marcadores", detailOnly: true}),
-			[]financeRelation{financeAccount, financeContact, financeCategory}, cashEntryType, storeCashAttachments),
+			[]payloadRelation{financeAccount, financeContact, financeCategory}, cashEntryType, storeCashAttachments),
 		financeResource(bankStatements, "ListarExtratosBancariosAction", "ObterExtratoBancarioAction", []typedField{
 			{column: "file", detailPath: "arquivo"},
 			{column: "date", cast: "date", detailPath: "data"},
 			{column: "entry_count", cast: "numeric", detailPath: "totalLancamentos", listOnly: true},
 			{column: "reconciled_entry_count", cast: "numeric", detailPath: "totalLancamentosConciliados", listOnly: true},
-		}, []financeRelation{financeAccount}, typedField{}, storeStatementMovements),
+		}, []payloadRelation{financeAccount}, typedField{}, storeStatementMovements),
 		{Resource: statementMovements, Parent: bankStatements, typedFields: append(slices.Clone(financeHistoryFields), movementType, movementStatus),
 			Relations: []ResourceRelation{{"bank_statement_id", bankStatements}, financeCategory.ResourceRelation, financeContact.ResourceRelation, movementCashEntry.ResourceRelation}},
 		{Resource: cashAttachments, Parent: cashEntries, Relations: []ResourceRelation{{"cash_entry_id", cashEntries}}, typedFields: []typedField{
@@ -71,7 +71,7 @@ func groupMResources() []ResourceSpec {
 
 type financeChildren func(context.Context, Tx, string, int64, int64, fields) error
 
-func financeResource(r Resource, list, detail string, typed []typedField, refs []financeRelation, entryType typedField, children financeChildren) ResourceSpec {
+func financeResource(r Resource, list, detail string, typed []typedField, refs []payloadRelation, entryType typedField, children financeChildren) ResourceSpec {
 	relations := make([]ResourceRelation, len(refs))
 	for i, ref := range refs {
 		relations[i] = ref.ResourceRelation
@@ -99,7 +99,7 @@ func financeResource(r Resource, list, detail string, typed []typedField, refs [
 	}
 }
 
-func storeFinanceFields(ctx context.Context, tx Tx, r Resource, account string, id, revision int64, body []byte, refs []financeRelation, entryType typedField, children financeChildren) error {
+func storeFinanceFields(ctx context.Context, tx Tx, r Resource, account string, id, revision int64, body []byte, refs []payloadRelation, entryType typedField, children financeChildren) error {
 	guard, assignments := "list_revision=$3 AND list_item=$4", r.typedProjection(false, "p", "list_item").observedAssignments
 	if children != nil {
 		guard, assignments = "revision=$3 AND detail=$4", ""
@@ -121,7 +121,7 @@ func storeFinanceFields(ctx context.Context, tx Tx, r Resource, account string, 
 	}
 	// A newer embedded identity does not carry the fields of a standalone list.
 	if unchecked || storedRevision <= revision {
-		if err := storeFinanceLinks(ctx, tx, r, account, parentID, revision, item, refs); err != nil {
+		if err := storePayloadLinks(ctx, tx, r, account, parentID, revision, item, refs); err != nil {
 			return err
 		}
 		if entryType.enum != "" && item[entryType.detailPath] != nil {
@@ -146,7 +146,7 @@ func storeFinanceFields(ctx context.Context, tx Tx, r Resource, account string, 
 	return err
 }
 
-func storeFinanceLinks(ctx context.Context, tx Tx, r Resource, account string, id, revision int64, item fields, refs []financeRelation) error {
+func storePayloadLinks(ctx context.Context, tx Tx, r Resource, account string, id, revision int64, item fields, refs []payloadRelation) error {
 	for _, ref := range refs {
 		if payload := item[ref.path]; payload != nil {
 			key, err := StoreReference(ctx, tx, account, ref.Target.Name, revision, payload, false)
@@ -209,7 +209,7 @@ func storeStatementMovements(ctx context.Context, tx Tx, account string, parentI
 		if err != nil {
 			return err
 		}
-		if err := storeFinanceLinks(ctx, tx, statementMovements, account, id, revision, movement, []financeRelation{financeCategory, financeContact, movementCashEntry}); err != nil {
+		if err := storePayloadLinks(ctx, tx, statementMovements, account, id, revision, movement, []payloadRelation{financeCategory, financeContact, movementCashEntry}); err != nil {
 			return err
 		}
 	}

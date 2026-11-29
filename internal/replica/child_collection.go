@@ -54,6 +54,10 @@ func (r Resource) storeChildPage(ctx context.Context, tx Tx, account string, par
 	if column == "" {
 		return errors.New("child resource has no registered parent relation")
 	}
+	if collection.pending && !collection.listed {
+		// The pending flag compares the list item of two collections.
+		return errors.New("child collection tracks a detail without its list item")
+	}
 	if err := lockResource(ctx, tx, account); err != nil {
 		return err
 	}

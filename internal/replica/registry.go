@@ -21,8 +21,13 @@ type ResourceSpec struct {
 	FormatUpdate  func(time.Time) string
 	DecodePage    func([]byte, int64, int64) (ListPage, error)
 	StorePage     func(context.Context, Tx, string, ListPage, int64, int64, bool) error
-	Detail        DetailPolicy
-	typedFields   []typedField
+	// StoreParentPage stores one page of a list whose route names its parent
+	// (crm/assuntos/{idAssunto}/acoes). Its presence makes the sync sweep the
+	// parents instead of reading one account-wide list: one page per step, and
+	// the last page of a parent completes its collection.
+	StoreParentPage func(context.Context, Tx, string, int64, int64, ListPage, bool) error
+	Detail          DetailPolicy
+	typedFields     []typedField
 	// ChildOperations are the routes of a child whose identity is the parent
 	// ID. The sync fills the rows from the parent response, so it schedules no
 	// job for them; the registry records them for the parity test.
@@ -198,6 +203,7 @@ func init() {
 	registry = append(registry, parityGroupB()...)
 	registry = append(registry, contactParitySpecs()...)
 	registry = append(registry, registryG()...)
+	registry = append(registry, parityGroupO()...)
 }
 
 var contactsTypedFields = []typedField{
@@ -268,6 +274,16 @@ func ResourceByName(name string) (ResourceSpec, bool) {
 		}
 	}
 	return ResourceSpec{}, false
+}
+
+// ParentColumn returns the column that names the parent of a child resource.
+func (spec ResourceSpec) ParentColumn() (string, bool) {
+	for _, relation := range spec.Relations {
+		if spec.Parent.Name != "" && relation.Target == spec.Parent {
+			return relation.Column, true
+		}
+	}
+	return "", false
 }
 
 // TableName returns the unqualified English SQL table name.

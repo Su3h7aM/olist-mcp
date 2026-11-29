@@ -20,7 +20,7 @@ var replicaWords = strings.Fields(`
 access account accounts accrual action actions addition additional address allowed amount annotation
 annotations archived at attachments authorization balance bank base billed billing birth brand brands carrier
 card carriers cash categories category cbs cfop channel channels check checked children city class cnpj
-code cofins communication company complement contact contacts count country coverage cpf created
+code cofins communication company complement completed contact contacts count country coverage cpf created
 credit crm cst current customer date days debit deferred deleted delivery department deposit deposits
 description destination detail details discount document due ecommerce email entries entry expected
 expense extension external father fcp fee file financial fkey freight full gateway gross group groups
@@ -31,12 +31,12 @@ nationality nbs ncm neighborhood net next not note notes null number observation
 ordinal origin other packaging paid parent path payable payables payer payment payments pending people
 percentage person phone pis pkey position postal price product products profession profile protect
 purchase purpose quantity raw read ready receipt receipts receivable receivables receiving recent
-recipient reconciled reference regime registration returned revenue revision rg sales same scan scans
-sector seller sellers seq series service services sex share shipping simple singleton site sku sped st
-stage stages star state statement statements status subject subjects synced table tag tags tax taxes
-terms tombstone total tracking trade transaction type types unit updated url users value volume weight
-accounting commission completed equipment form internal location piece problem quote quoted rate serial technician
-with write
+recipient reconciled reference regime registration responsible returned revenue revision rg sales same
+scan scans sector seller sellers seq series service services sex share shipping simple singleton site sku
+sped st stage stages star state statement statements status subject subjects synced table tag tags tax
+taxes terms tombstone total tracking trade transaction type types unit updated url user users value
+volume weight with write
+accounting commission equipment form internal location piece problem quote quoted rate serial technician
 `)
 
 var replicaIdentifier = regexp.MustCompile(`^[a-z][a-z0-9]*(_[a-z0-9]+)*$`)

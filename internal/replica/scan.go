@@ -65,6 +65,20 @@ func (r Resource) CompleteSweep(ctx context.Context, tx Tx, account string, revi
 	return err
 }
 
+// ReadySweep marks a sweep that walked every parent as complete. A list that
+// names its parent has no account-wide rows to count, so it cannot reconcile a
+// total.
+func (r Resource) ReadySweep(ctx context.Context, tx Tx, account string, revision int64) error {
+	tag, err := tx.Exec(ctx, `UPDATE `+r.ScanTable()+` SET ready=true WHERE account_id=$1 AND revision=$2`, account, revision)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrSweepChanged
+	}
+	return nil
+}
+
 func (r Resource) Table() string { return pgx.Identifier{"replica", r.Name}.Sanitize() }
 
 func (r Resource) ScanTable() string {

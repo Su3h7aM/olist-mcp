@@ -94,7 +94,7 @@ func crmDate(raw json.RawMessage) (*time.Time, error) {
 	if raw != nil && json.Unmarshal(raw, &value) != nil {
 		return nil, errors.New("invalid CRM date")
 	}
-	if value == "" {
+	if crmUnset(value) {
 		return nil, nil
 	}
 	date, err := time.Parse(time.DateOnly, value)
@@ -105,21 +105,38 @@ func crmDate(raw json.RawMessage) (*time.Time, error) {
 }
 
 func crmSubjectUpdatedAt(item fields) (*time.Time, error) {
-	var value string
-	if raw := item["dataAtualizacao"]; raw != nil && json.Unmarshal(raw, &value) != nil {
-		return nil, errors.New("invalid CRM update timestamp")
+	return crmTime(item["dataAtualizacao"])
+}
+
+// crmUnset reports the value that Olist writes when a date or an instant is not
+// set: the zero date, which PostgreSQL cannot hold.
+func crmUnset(value string) bool {
+	return value == "" || strings.HasPrefix(value, "0000-00")
+}
+
+// crmTime reads a CRM date or instant. The contract gives the examples
+// "2024-01-01" and "2024-01-01 00:00:00" and fixes no format or zone, so a value
+// without an offset is Brasília time.
+func crmTime(raw json.RawMessage) (*time.Time, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, nil
 	}
-	if value == "" {
+	var value string
+	if json.Unmarshal(raw, &value) != nil {
+		return nil, errors.New("invalid CRM timestamp")
+	}
+	if crmUnset(value) {
 		return nil, nil
 	}
 	if instant, err := time.Parse(time.RFC3339, value); err == nil {
 		return &instant, nil
 	}
-	instant, err := time.ParseInLocation(time.DateTime, value, brasilia)
-	if err != nil {
-		return nil, errors.New("invalid CRM update timestamp")
+	for _, layout := range []string{time.DateTime, time.DateOnly} {
+		if instant, err := time.ParseInLocation(layout, value, brasilia); err == nil {
+			return &instant, nil
+		}
 	}
-	return &instant, nil
+	return nil, errors.New("invalid CRM timestamp")
 }
 
 func storeCRMSubjectPage(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64, _ bool) error {

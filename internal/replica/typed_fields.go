@@ -1,6 +1,11 @@
 package replica
 
-import "strings"
+import (
+	"encoding/json"
+	"strings"
+
+	"github.com/Su3h7aM/olist-mcp/internal/vocabulary"
+)
 
 // typedField maps a scalar to its JSON path in the list and detail responses.
 // An empty list path uses the detail path. The flags limit a field to one response.
@@ -65,6 +70,17 @@ func selectedAssignments(fields []typedField, alias string) string {
 	return assignments
 }
 
+// updateAssignments sets the typed columns of a detail from the payload r of an
+// UPDATE ... FROM (SELECT $n::jsonb r) statement. A value that the observation
+// omits keeps the stored one.
+func updateAssignments(fields []typedField, alias string) string {
+	var assignments string
+	for _, field := range fields {
+		assignments += "," + field.column + "=COALESCE(" + payloadValue(field, field.detailPath) + "," + alias + "." + field.column + ")"
+	}
+	return assignments
+}
+
 // projectInsert returns the columns and values of one embedded row for an
 // insert. The statement names the row r, and an embedded row has no list form.
 func projectInsert(fields []typedField) typedProjection {
@@ -77,6 +93,32 @@ func projectInsert(fields []typedField) typedProjection {
 		p.values += "," + payloadValue(field, field.detailPath)
 	}
 	return p
+}
+
+// enumSlug makes the dictionary supply the SQL projection of an enum column, so
+// the list and the detail write the same slugs. The column rejects the empty
+// slug of an unknown upstream code.
+func enumSlug(field typedField) typedField {
+	scope := field.enum
+	codes := make(map[string]string)
+	for _, item := range vocabulary.Inventory() {
+		if item.Kind == vocabulary.Enum && item.Scope == scope {
+			slug, ok := vocabulary.English(item.Kind, scope, item.Olist)
+			if !ok {
+				panic("unmapped enum: " + item.Key.String())
+			}
+			codes[item.Olist] = slug
+		}
+	}
+	if len(codes) == 0 {
+		panic("unknown enum scope: " + scope)
+	}
+	body, _ := json.Marshal(codes)
+	lookup := "'" + strings.ReplaceAll(string(body), "'", "''") + "'::jsonb"
+	field.enumSQL = func(value string) string {
+		return "CASE WHEN " + value + " IS NOT NULL THEN COALESCE(" + lookup + "->>(" + value + "),'') END"
+	}
+	return field
 }
 
 // payloadValue reads one scalar of the payload r and casts it to its column type.

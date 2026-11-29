@@ -158,7 +158,7 @@ func StoreOrderDetail(ctx context.Context, tx OrderTx, account string, upstreamI
 	}
 	columns, values, assignments := []string{}, []string{}, []string{}
 	var markers json.RawMessage
-	if validMarkers(f["marcadores"]) {
+	if validMarkers(f["marcadores"], markerKeys) {
 		markers = f["marcadores"]
 	}
 	args := []any{account, id, body, revision, markers}
@@ -210,14 +210,31 @@ RETURNING id`, args...).Scan(&localID)
 	return nil
 }
 
-func validMarkers(body []byte) bool {
+// markerKeys are the properties of a documented marker item of an order and of a
+// financial account.
+var markerKeys = []string{"descricao"}
+
+// validMarkers reports whether body is a marker array whose items carry only the
+// documented properties.
+func validMarkers(body []byte, keys []string) bool {
 	var markers []fields
-	return json.Unmarshal(body, &markers) == nil && markers != nil && !slices.ContainsFunc(markers, func(f fields) bool {
-		return f == nil || len(f) != 0 && (len(f) != 1 || f["descricao"] == nil)
+	if json.Unmarshal(body, &markers) != nil || markers == nil {
+		return false
+	}
+	return !slices.ContainsFunc(markers, func(f fields) bool {
+		if f == nil || f["descricao"] == nil {
+			return true
+		}
+		for name := range f {
+			if !slices.Contains(keys, name) {
+				return true
+			}
+		}
+		return false
 	})
 }
 
 // StoreMarkers stores the independent order markers response, which has its own revision.
 func StoreMarkers(ctx context.Context, tx OrderTx, account string, id, revision int64, body []byte) error {
-	return Orders.storeMarkers(ctx, tx, account, id, revision, body, " AND p.write_revision <= excluded.markers_revision")
+	return Orders.storeMarkers(ctx, tx, account, id, revision, body, " AND p.write_revision <= excluded.markers_revision", markerKeys)
 }

@@ -34,7 +34,9 @@ func (r *ReadThrough) Record(ctx context.Context, account, operation string, id,
 	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
 		for _, spec := range r.specs {
 			switch {
-			case operation == spec.ListOperation && spec.ListOperation != "":
+			case operation == spec.ListOperation && spec.ListOperation != "" && spec.StoreParentPage == nil:
+				// A list that names its parent needs a sweep of every parent, and
+				// no account-wide page or sweep table exists for it.
 				if operation == replica.ListProducts && params.Has("idListaPreco") {
 					spec.StorePage = replica.StorePriceListReferences
 				}
