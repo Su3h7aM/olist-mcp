@@ -13,8 +13,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-
-	"github.com/Su3h7aM/olist-mcp/internal/replica"
 )
 
 func (r *TypedReader) proveExtent(ctx context.Context, tx pgx.Tx, plan readPlan, demand readDemand) ([]readGeneration, *readGap, error) {
@@ -45,9 +43,8 @@ func (r *TypedReader) proveExtent(ctx context.Context, tx pgx.Tx, plan readPlan,
 			}
 			var generation readGeneration
 			var observed time.Time
-			query := `SELECT s.revision,c.list_observed_at FROM ` + spec.ScanTable() + ` s
- JOIN LATERAL replica.read_coverage(s.account_id,$2) c ON c.list_observed_at IS NOT NULL
- WHERE s.account_id=$1 AND s.ready`
+			query := `SELECT list_revision,list_observed_at FROM replica.read_coverage($1,$2)
+ WHERE list_revision IS NOT NULL AND list_observed_at IS NOT NULL`
 			err := tx.QueryRow(ctx, query, account, spec.Name).Scan(&generation.Revision, &observed)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil, gap, nil
@@ -55,7 +52,7 @@ func (r *TypedReader) proveExtent(ctx context.Context, tx pgx.Tx, plan readPlan,
 			if err != nil {
 				return nil, nil, err
 			}
-			if _, fresh := spec.Freshness(time.Now(), true, &observed, nil); !fresh {
+			if _, fresh := spec.Freshness(r.now(), true, &observed, nil); !fresh {
 				return nil, gap, nil
 			}
 			generation.Observed = observed.UnixMicro()
@@ -64,7 +61,7 @@ func (r *TypedReader) proveExtent(ctx context.Context, tx pgx.Tx, plan readPlan,
 				return nil, nil, err
 			}
 			generations = append(generations, generation)
-			conditions += " AND root.scan_revision=$2"
+			conditions += " AND " + listMembership("root", "$2")
 			args = append(args, generation.Revision)
 		}
 		conditions += " AND " + visibleRow(root, "root")
@@ -76,14 +73,14 @@ func (r *TypedReader) proveExtent(ctx context.Context, tx pgx.Tx, plan readPlan,
 }
 
 func (r *TypedReader) relationGenerations(ctx context.Context, tx pgx.Tx, account string, root *selectorPlan) (string, error) {
-	resources := make(map[string]replica.ResourceSpec)
+	resources := make(map[string]struct{})
 	var visit func(*selectorPlan)
 	visit = func(parent *selectorPlan) {
 		for _, include := range parent.Include {
 			child := include.Child
 			spec := r.resources[child.Entity.name]
 			if spec.ListOperation != "" {
-				resources[spec.Name] = spec
+				resources[spec.Name] = struct{}{}
 			}
 			visit(child)
 		}
@@ -94,11 +91,10 @@ func (r *TypedReader) relationGenerations(ctx context.Context, tx pgx.Tx, accoun
 	}
 	observations := make([]readGeneration, 0, len(resources))
 	for _, name := range slices.Sorted(maps.Keys(resources)) {
-		spec := resources[name]
 		var generation readGeneration
 		var observed *time.Time
-		sql := `SELECT s.revision, (SELECT list_observed_at FROM replica.read_coverage($1,$2))
- FROM ` + spec.ScanTable() + ` s WHERE s.account_id=$1 AND s.ready`
+		sql := `SELECT list_revision,list_observed_at FROM replica.read_coverage($1,$2)
+ WHERE list_revision IS NOT NULL`
 		err := tx.QueryRow(ctx, sql, account, name).Scan(&generation.Revision, &observed)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return "", err
@@ -148,6 +144,12 @@ func (r *TypedReader) proveRelations(ctx context.Context, tx pgx.Tx, selector *s
 		}
 	}
 	return nil, nil
+}
+
+// Later full-sweep pages can move a row to a newer scan revision. A list
+// update can also discover a row before its upstream position is known.
+func listMembership(alias, revision string) string {
+	return "(" + alias + ".scan_revision >= " + revision + " OR " + alias + ".list_revision > " + revision + ")"
 }
 
 func visibleRow(selector *selectorPlan, alias string) string {

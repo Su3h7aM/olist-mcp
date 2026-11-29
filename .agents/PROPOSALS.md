@@ -494,3 +494,18 @@ Remove all three scripts. No new script of our own (D0060).
 **Recommendation.** Option 1, with the table named `contact_types_of_contact` or `contact_contact_types` (the coordinator decides the name) and one row per type: `account_id`, `contact_id`, `olist_id`, `ordinal`, `raw`, `revision`. It keeps every value, gives the relation a real foreign key, and follows the child-table rule of D0069. The link table would add `contact_people`-style rows from the contact detail.
 
 **Answer.**
+
+### P0085-1: Keep the complete list available during a full sweep
+
+- Date: 2026-11-29
+- Issue: 0085
+- Author: agent-6
+- Status: decided by coordinator
+
+**Context.** `Resource.StartSweep` replaces the scan revision and clears `ready` before page one. `Resource.setPosition` then moves rows to the new revision one page at a time. Earlier scheduling cannot keep reads available during a full sweep. Leaving `ready` set would let reads use partial data.
+
+**Options.** Save full-sweep pages with their revisions in a durable staging table and apply them with the current store functions in one transaction at completion. This uses one additional table and holds write locks for the publication transaction. Or store two generations of list data in resource-specific tables and publish with a generation pointer. This changes the model and migrations for all synced resources.
+
+**Recommendation.** Use shared durable staging for full sweeps. Save each page and its checkpoint together. At completion, apply the staged pages, reconcile the sweep, publish coverage, and remove staging in one transaction. Keep the existing complete generation until publication. Measure publication time with a representative large account before adoption.
+
+**Answer (decided by coordinator, recorded as D0072).** Keep full-sweep continuity in issue 0085. A row written by a running sweep is a newer valid observation, and tombstones need two complete sweeps. The last complete list and newer writes therefore still cover a read ordered by account and Olist ID. Keep the last complete generation and its observation time visible in coverage until the next complete list publishes them in one transaction. The typed MCP cursor keeps its generation until publication. The HTTP mirror may read through while upstream list positions are unavailable. Use the current replica tables and a generation in the coverage row.

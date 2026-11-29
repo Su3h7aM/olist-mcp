@@ -167,7 +167,7 @@ func seedMCP(t *testing.T, e *env, slug string, number int, name string) {
 			if err := row.resource.CompleteSweep(ctx, tx, account, revision, 1, false); err != nil {
 				return err
 			}
-			if err := row.resource.ObserveList(ctx, tx, account, time.Now().UTC()); err != nil {
+			if err := row.resource.ObserveList(ctx, tx, account, time.Now().UTC(), nil); err != nil {
 				return err
 			}
 			if _, err := replica.StoreReference(ctx, tx, account, row.resource.Name, detailRevision, []byte(row.data), true); err != nil {
@@ -181,8 +181,8 @@ func seedMCP(t *testing.T, e *env, slug string, number int, name string) {
 		if err := replica.StoreOrderDetail(ctx, tx, account, 43, detailRevision, fmt.Appendf(nil, `{"id":43,"numeroPedido":%d,"situacao":1}`, number+1)); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO replica_coverage (account_id,resource,initial_load_done,last_sync,lag,list_observed_at)
- VALUES ($1,$2,true,statement_timestamp(),interval '0',statement_timestamp())`, account, replica.Orders.Name)
+		_, err := tx.Exec(ctx, `UPDATE replica_coverage SET initial_load_done=true,last_sync=statement_timestamp(),lag=interval '0',list_observed_at=statement_timestamp()
+ WHERE account_id=$1 AND resource=$2`, account, replica.Orders.Name)
 		return err
 	}); err != nil {
 		t.Fatal(err)

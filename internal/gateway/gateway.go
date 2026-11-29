@@ -18,7 +18,6 @@ import (
 
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/config"
-	"github.com/Su3h7aM/olist-mcp/internal/jobs"
 	"github.com/Su3h7aM/olist-mcp/internal/mcp"
 	"github.com/Su3h7aM/olist-mcp/internal/oauth"
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
@@ -120,13 +119,8 @@ func New(c config.Config, d Dependencies) (*Gateway, error) {
 	if err != nil {
 		return nil, fmt.Errorf("initialize MCP read model: %w", err)
 	}
-	queue := jobs.NewQueue(d.Pool)
-	demand := func(ctx context.Context, account string, resource replica.Resource) error {
-		kind := replicasync.JobKind(resource)
-		if kind == "" {
-			return nil
-		}
-		return queue.RequestRun(ctx, jobs.Request{Kind: kind, AccountID: account, IdempotencyKey: kind})
+	demand := func(ctx context.Context, account string, resource replica.Resource) (time.Duration, error) {
+		return replicasync.RequestList(ctx, d.Pool, account, resource, time.Now)
 	}
 	agent, err := mcp.New(mcp.TypedRead{Reader: typedReader, Loader: reads, Demand: demand}, accountLookup{d.Store}, reads, c.MCPOrigin)
 	if err != nil {

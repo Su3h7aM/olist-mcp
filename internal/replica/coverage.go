@@ -65,11 +65,13 @@ func (r Resource) Freshness(now time.Time, loaded bool, lastSync *time.Time, lag
 	return age, loaded && r.Interval > 0 && age <= r.Interval
 }
 
-func (r Resource) ObserveList(ctx context.Context, tx Tx, account string, started time.Time) error {
+// ObserveList advances coverage. Only a scheduled list measures job duration.
+func (r Resource) ObserveList(ctx context.Context, tx Tx, account string, started time.Time, duration *time.Duration) error {
 	_, err := tx.Exec(ctx, `INSERT INTO replica_coverage (account_id,resource,list_observed_at,lag)
- VALUES ($1,$2,$3,GREATEST(statement_timestamp()-$3::timestamptz,interval '0'))
- ON CONFLICT (account_id,resource) DO UPDATE SET list_observed_at=excluded.list_observed_at,lag=excluded.lag
- WHERE replica_coverage.list_observed_at IS NULL OR replica_coverage.list_observed_at < excluded.list_observed_at`, account, r.Name, started)
+ VALUES ($1,$2,$3,$4)
+ ON CONFLICT (account_id,resource) DO UPDATE SET list_observed_at=excluded.list_observed_at,
+ lag=COALESCE(excluded.lag,replica_coverage.lag)
+ WHERE replica_coverage.list_observed_at IS NULL OR replica_coverage.list_observed_at < excluded.list_observed_at`, account, r.Name, started, duration)
 	return err
 }
 

@@ -15,7 +15,7 @@ import (
 
 func (s *cycle) detail(ctx context.Context, work *jobs.Work, state Checkpoint, now time.Time) error {
 	if s.spec.Detail.Store == nil {
-		return s.finish(ctx, work, state, now)
+		return s.finish(ctx, work, state)
 	}
 	return s.loadDetail(ctx, work, state, now, false)
 }
@@ -44,7 +44,7 @@ func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoin
 		} else if policy.Refresh.Batch > 0 {
 			return s.refreshDetails(ctx, work, state, now)
 		}
-		return s.finish(ctx, work, state, now)
+		return s.finish(ctx, work, state)
 	}
 	if err != nil {
 		return err

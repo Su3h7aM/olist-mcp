@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"math"
 	"strings"
+	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -30,7 +31,7 @@ type RecordLoader interface {
 type TypedRead struct {
 	Reader TypedReader
 	Loader RecordLoader
-	Demand func(context.Context, string, replica.Resource) error
+	Demand func(context.Context, string, replica.Resource) (time.Duration, error)
 }
 
 func (t *tools) registerTypedRead(service *sdk.Server) {

@@ -11,18 +11,18 @@ func (s *cycle) refreshDetails(ctx context.Context, work *jobs.Work, state Check
 	policy := s.spec.Detail.Refresh
 	if state.RefreshBefore.IsZero() {
 		if now.Sub(state.LastRefresh) < policy.Interval {
-			return s.finish(ctx, work, state, now)
+			return s.finish(ctx, work, state)
 		}
 		// The first load already checked every detail. Freeze later cohorts at the
 		// list start so refreshed and newly changed records leave the cohort.
 		if state.LastFull.IsZero() {
 			state.LastRefresh = state.Started
-			return s.finish(ctx, work, state, now)
+			return s.finish(ctx, work, state)
 		}
 		state.RefreshBefore = state.Started
 	}
 	if state.Refreshed >= policy.Batch {
-		return s.finish(ctx, work, state, now)
+		return s.finish(ctx, work, state)
 	}
 	return s.loadDetail(ctx, work, state, now, true)
 }

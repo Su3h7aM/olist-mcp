@@ -20,6 +20,7 @@ Rules:
 - [D0062](DECISIONS.md#d0062-our-api-has-the-capabilities-of-the-olist-api-under-our-own-names) Our API has the capabilities of the Olist API, under our own names. accepted.
 - [D0063](DECISIONS.md#d0063-identifiers-are-english-in-snake_case-account-values-stay-as-they-are) Identifiers are English in `snake_case`; account values stay as they are. accepted.
 - [D0064](DECISIONS.md#d0064-mcp-reads-are-typed-queries-over-the-replica-the-olist-api-only-loads-data) MCP reads are typed queries over the replica; the Olist API only loads data. accepted.
+- [D0072](DECISIONS.md#d0072-a-list-read-stays-answerable-while-its-resource-syncs) A list read stays answerable while its resource syncs. accepted.
 - [D0067](DECISIONS.md#d0067-a-relation-exists-only-when-the-database-can-prove-it-and-the-compiler-uses-it) A relation exists only when the database can prove it, and the compiler uses it. accepted.
 - [D0066](DECISIONS.md#d0066-every-read-has-a-hard-budget-depth-nodes-rows-and-time) Every read has a hard budget: depth, nodes, rows and time. accepted.
 

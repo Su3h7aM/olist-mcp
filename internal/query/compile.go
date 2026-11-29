@@ -80,7 +80,8 @@ func (p readPlan) statement() readStatement {
 	} else {
 		revisions := b.arg(pendingScanRevisions{}, "bigint[]")
 		generation = len(b.args)
-		predicates = append(predicates, alias+".scan_revision=("+revisions+")[array_position("+accountArray+","+alias+".account_id)]")
+		revision := "(" + revisions + ")[array_position(" + accountArray + "," + alias + ".account_id)]"
+		predicates = append(predicates, listMembership(alias, revision))
 	}
 	if p.After != nil {
 		account := b.arg(p.After.AccountID, "text") + "::uuid"

@@ -748,3 +748,20 @@ A retry after an uncertain result is safe because its worst outcome (`invalid_gr
 
 **Consequences.** A wrong assignment shows as an Olist 403 for a granted route; the fix is a data edit in `modules.json` plus a migration. The capability table in migration 028 is a frozen copy of the data at that time, as every migration is.
 
+### D0072: A list read stays answerable while its resource syncs
+
+- Date: 2026-11-29
+- Issue: 0085 (P0085-1)
+- Category: Architecture
+- Status: accepted (coordinator)
+
+**Context.** D0064 bounds the age of a list answer by the sync interval. After 0071 and 0074 the bound was exact, so the age passed it when the next cycle started, and a full sweep marked the list not ready from its first page. Every cycle of every resource then refused typed MCP list reads with `data_not_ready`, and told the client to wait the whole interval. Most resources have no update filter, so they sweep fully every cycle.
+
+**Decision.**
+
+- A cycle starts early by the last measured list duration plus a 5-second margin, so its observation normally completes before the previous one passes the bound. One rule for every resource.
+- A running sweep does not revoke the last complete list observation. Rows that the sweep writes are newer valid observations, and a tombstone needs two complete sweeps, so the last complete sweep plus the newer writes is still a complete answer for a read that does not depend on the upstream list order. The new generation is published atomically when the sweep completes (a coverage switch, no staging copy of the data). Cursors stay valid until that publication.
+- The typed MCP read uses the last complete generation. The HTTP mirror's default list, which keeps the upstream order, reads through during a full sweep.
+- `data_not_ready.retry_after` is the expected time until the list is observed (1 to 60 s), not the interval.
+
+**Consequences.** List call volume grows only by the early-start share (fixture: 4.000 to 4.114 calls per hour). An account whose scan was incomplete at upgrade needs one complete sweep before typed list coverage exists.

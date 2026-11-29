@@ -46,7 +46,7 @@ func recordPage(ctx context.Context, tx pgx.Tx, account string, revision int64, 
 		if err := spec.CompleteSweep(ctx, tx, account, scan, page.Page.Total, false); err != nil {
 			return err
 		}
-		return spec.ObserveList(ctx, tx, account, time.Now().UTC())
+		return spec.ObserveList(ctx, tx, account, time.Now().UTC(), nil)
 	}
 	return nil
 }

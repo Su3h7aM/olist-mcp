@@ -36,7 +36,7 @@ func (s *Store) ReplicaCoverage(ctx context.Context) ([]Coverage, error) {
 		scans = append(scans, fmt.Sprintf(`SELECT account_id,$%d::text AS resource,ready FROM %s`, len(args), resource.ScanTable()))
 	}
 	rows, err := s.pool.Query(ctx, `SELECT coverage.account_id::text,coverage.resource,initial_load_done,last_sync,lag,
- coalesce(last_error,''),list_observed_at,COALESCE(scan.ready,false)
+ coalesce(last_error,''),list_observed_at,(coverage.list_revision IS NOT NULL OR COALESCE(scan.ready,false))
  FROM replica_coverage coverage LEFT JOIN (`+strings.Join(scans, " UNION ALL ")+`) scan USING (account_id,resource)
  ORDER BY coverage.account_id,coverage.resource`, args...)
 	if err != nil {

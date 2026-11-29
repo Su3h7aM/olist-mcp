@@ -31,6 +31,7 @@ const (
 type Fetch func(context.Context, string, olist.Request) (*olist.Response, error)
 
 type cycle struct {
+	now   func() time.Time
 	pool  *pgxpool.Pool
 	fetch Fetch
 	spec  replica.ResourceSpec
@@ -44,7 +45,7 @@ func (s *cycle) run(ctx context.Context, work *jobs.Work) error {
 			return err
 		}
 	}
-	now := time.Now().UTC()
+	now := s.now().UTC()
 	var err error
 	switch state.Stage {
 	case "":
@@ -58,7 +59,7 @@ func (s *cycle) run(ctx context.Context, work *jobs.Work) error {
 		if s.spec.Resource != replica.Orders {
 			return errors.New("unexpected sync reference stage")
 		}
-		err = s.finish(ctx, work, state, now)
+		err = s.finish(ctx, work, state)
 	default:
 		err = errors.New("unknown sync checkpoint")
 	}
@@ -163,11 +164,12 @@ func (s *cycle) list(ctx context.Context, work *jobs.Work, state Checkpoint, now
 				return err
 			}
 		}
-		return s.spec.Resource.ObserveList(ctx, tx, work.AccountID, state.Started)
+		duration := max(0, s.now().Sub(state.Started))
+		return s.spec.Resource.ObserveList(ctx, tx, work.AccountID, state.Started, &duration)
 	})
 }
 
-func (s *cycle) finish(ctx context.Context, work *jobs.Work, state Checkpoint, now time.Time) error {
+func (s *cycle) finish(ctx context.Context, work *jobs.Work, state Checkpoint) error {
 	state.Stage, state.Watermark = "", state.Started
 	if state.Sweep != 0 {
 		state.LastFull = state.Started
@@ -176,10 +178,13 @@ func (s *cycle) finish(ctx context.Context, work *jobs.Work, state Checkpoint, n
 	if err != nil {
 		return err
 	}
-	next := state.Started.Add(s.spec.Resource.Interval)
-	if next.Before(now) {
-		next = now
+	var duration *time.Duration
+	if err := s.pool.QueryRow(ctx, `SELECT lag FROM replica_coverage WHERE account_id=$1 AND resource=$2`,
+		work.AccountID, s.spec.Resource.Name).Scan(&duration); err != nil {
+		return err
 	}
+	now := s.now().UTC()
+	next := nextListStart(now, state.Started, s.spec.Resource.Interval, duration)
 	// A changed incremental item can need a new upstream position.
 	if !ready {
 		state.LastFull = time.Time{}

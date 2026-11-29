@@ -3,6 +3,7 @@ package replica
 import (
 	"context"
 	"errors"
+
 	"github.com/jackc/pgx/v5"
 )
 
@@ -59,7 +60,9 @@ func (r Resource) CompleteSweep(ctx context.Context, tx Tx, account string, revi
 	if tag.RowsAffected() != 1 {
 		return ErrSweepChanged
 	}
-	return nil
+	_, err = tx.Exec(ctx, `INSERT INTO replica_coverage (account_id,resource,list_revision) VALUES ($1,$2,$3)
+ ON CONFLICT (account_id,resource) DO UPDATE SET list_revision=excluded.list_revision`, account, r.Name, revision)
+	return err
 }
 
 func (r Resource) Table() string { return pgx.Identifier{"replica", r.Name}.Sanitize() }

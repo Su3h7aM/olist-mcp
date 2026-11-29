@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"time"
 
@@ -34,14 +35,20 @@ type TypedReader struct {
 	model     readModel
 	resources map[string]replica.ResourceSpec
 	cursor    cipher.AEAD
+	now       func() time.Time
 }
 
 func NewTypedReader(ctx context.Context, pool *pgxpool.Pool) (*TypedReader, error) {
+	return NewTypedReaderWithClock(ctx, pool, time.Now)
+}
+
+// NewTypedReaderWithClock sets the clock used to check list age and retry time.
+func NewTypedReaderWithClock(ctx context.Context, pool *pgxpool.Pool, now func() time.Time) (*TypedReader, error) {
 	model, err := buildReadModel()
 	if err != nil {
 		return nil, err
 	}
-	r := &TypedReader{pool: pool, model: model, resources: make(map[string]replica.ResourceSpec)}
+	r := &TypedReader{pool: pool, model: model, now: now, resources: make(map[string]replica.ResourceSpec)}
 	for _, entity := range model.entities {
 		source, ok := vocabulary.Olist(vocabulary.Resource, "", entity.name)
 		if !ok {
@@ -111,17 +118,18 @@ var invalidCursor = ReadError{Code: "invalid_cursor", Message: "Start again with
 var missingRecord = ReadError{Code: "not_found", Message: "Check the ID and account."}
 var oversizedRead = ReadError{Code: "response_too_large", Message: "Use fewer fields or a smaller limit."}
 
-func notReady(resource replica.Resource) ReadError {
-	return ReadError{Code: "data_not_ready", Message: "Try again or select one account and a known ID.", RetryAfter: max(1, int(resource.Interval.Seconds()))}
+func notReady(delay time.Duration) ReadError {
+	return ReadError{Code: "data_not_ready", Message: "Try again or select one account and a known ID.", RetryAfter: max(1, int(math.Ceil(delay.Seconds())))}
 }
 
-// ReadActions are the authorized effects of a demand. Load returns false for a
-// missing record. It must complete ingestion before it returns.
+// ReadActions are the authorized effects of a demand. Demand gives the expected
+// wait until the list is available. Load returns false for a missing record and
+// must complete ingestion before it returns.
 type ReadActions struct {
 	Authorize func(string, []policy.Selection)
 	Resolve   func(context.Context, string) (string, error)
 	Load      func(context.Context, string, string, int64) (bool, error)
-	Demand    func(context.Context, string, replica.Resource) error
+	Demand    func(context.Context, string, replica.Resource) (time.Duration, error)
 	Plan      func(int)
 }
 
@@ -146,13 +154,14 @@ func (r *TypedReader) execute(ctx context.Context, request readRequest, grants [
 			return page, err
 		}
 		if plan.ID == 0 || gap.operation == "" {
-			if err := actions.Demand(ctx, gap.account, gap.resource); err != nil {
+			delay, err := actions.Demand(ctx, gap.account, gap.resource)
+			if err != nil {
 				return ReadPage{}, err
 			}
-			return ReadPage{}, notReady(gap.resource)
+			return ReadPage{}, notReady(delay)
 		}
 		if loaded[*gap] || len(loaded) >= MaxReadLoads {
-			return ReadPage{}, notReady(gap.resource)
+			return ReadPage{}, notReady(time.Second)
 		}
 		loaded[*gap] = true
 		found, err := actions.Load(ctx, gap.account, gap.operation, gap.id)
