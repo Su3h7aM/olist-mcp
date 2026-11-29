@@ -365,7 +365,7 @@ Choose:
 3. "All writes" without deletes, and a separate "All deletes". Recommended: yes.
 4. "Copy access from" in this issue. Recommended: yes. It can be left out with no effect on the rest.
 
-**Answer.**
+**Answer (coordinator).** Option 1; forward edges of a duplicated target are named from their columns; recorded as D0073 by the coordinator.
 
 **Answer.** Accepted: R2 with G1 and the confirmation, with all four recommendations (the extra confirmation cases, "All writes" apart from "All deletes", "Copy access from" in 0049). The developer tested a live build on a preview demo and asked for these changes, all in 0049: the editor opens inside the credential dialog (D0059); the dialog is 1024 px wide and its height follows the content; less text, with writes shown as counts per resource and names in Details (deletes stay named in the confirmation); one colour rule for tags and notices (`dashboard-ui` skill); centred tabs and editor; `Add access` and `Revoke…` side by side at the end of the status row. The confirmation reuses the 0050 filter revision check; only fixed-filter changes are atomic with the save.
 
@@ -396,7 +396,7 @@ Choose:
 
 **Recommendation.** Remove all three scripts. Use Datastar for instant signed-in theme choice and the CSRF-protected native form for sign-in and other strict-CSP views that offer theme choice. Retain the server-rendered first paint. Use server-only in-place validation and keep the dirty-form guard in Datastar. This reuses the existing validation and patch path. The cost is one round trip per invalid submission, one field error at a time and secret re-entry after a rejection. Use the Datastar copy action with its existing selection fallback. Use the new add-form dialogs from issue 0055 when checking the implementation.
 
-**Answer.**
+**Answer (coordinator).** Option 1; forward edges of a duplicated target are named from their columns; recorded as D0073 by the coordinator.
 
 1. theme.js: Datastar click on signed-in pages. CSRF-protected native POST on sign-in and on every other strict-CSP view that offers the theme control (signed-out 404 included, if it keeps the control). The server-rendered first paint stays.
 2. form.js validation: server only, in place. Two changes to your prototype:
@@ -493,7 +493,7 @@ Remove all three scripts. No new script of our own (D0060).
 
 **Recommendation.** Option 1, with the table named `contact_types_of_contact` or `contact_contact_types` (the coordinator decides the name) and one row per type: `account_id`, `contact_id`, `olist_id`, `ordinal`, `raw`, `revision`. It keeps every value, gives the relation a real foreign key, and follows the child-table rule of D0069. The link table would add `contact_people`-style rows from the contact detail.
 
-**Answer.**
+**Answer (coordinator).** Option 1; forward edges of a duplicated target are named from their columns; recorded as D0073 by the coordinator.
 
 ### P0085-1: Keep the complete list available during a full sweep
 
@@ -524,3 +524,18 @@ Remove all three scripts. No new script of our own (D0060).
 **Recommendation.** Keep the existing budget until the coordinator measures the effect of a higher limit on wide relation queries. Permit more projection fields only if that change meets the same execution bounds.
 
 **Answer (coordinator).** Keep the 80-node budget in D0066. The integration test meets the all-fields criterion with two requests for invoices. Wide entities can use more than one request.
+
+### P0087-1: One relation to the parent when a child names the parent twice
+
+- Date: 2026-11-29
+- Issue: 0087
+- Author: agent-3
+- Status: accepted (coordinator)
+
+**Context.** A kit line and a production line name two products: the product that carries the list (`parent_product_id`) and the component (`product_id`). Both columns are foreign keys to `replica.products`, and D0067 wants both as declared relations. The read model of D0091 turns every declared relation whose target is the child's parent into a collection edge of that parent (`internal/query/read_model.go`, `owned`), and names the edge from the vocabulary. With two relations to `products`, the parent gets two collection edges with the same name, and `readModel.validate` rejects the duplicate descriptor "kit_items" / "manufacturing". The model also names both direct edges with the one reviewed relation name of the pair (`product`), so the two edges cannot be told apart there either.
+
+**Options.** (1) Relax the derivation: create the owned collection edge only for the relation that is the parent column (the first relation whose target is the parent, or a new `ResourceSpec` accessor), and keep both foreign keys and both edges. (2) Keep two relation names for the pair in the vocabulary, which the inventory cannot hold because the contract documents one field. (3) Store the component as a plain number without a foreign key, as this issue does now: the component keeps a reference row in `products`, the Olist ID is a typed column, and the line has no join to the component.
+
+**Recommendation.** Option 1. It keeps the documented relation, and the fix is one condition in the derivation rather than a table-wide concession. The temporary option 3 of this issue stored the component as a plain number; this proposal restores both foreign keys.
+
+**Answer (coordinator).** Option 1; forward edges of a duplicated target are named from their columns; recorded as D0073 by the coordinator.

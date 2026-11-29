@@ -15,6 +15,7 @@ Rules:
 
 
 ## Accepted
+- [P0087-1](PROPOSALS.md#p0087-1-one-relation-to-the-parent-when-a-child-names-the-parent-twice) One relation to the parent when a child names the parent twice. Issue 0087. accepted (D0073).
 - [P0085-1](PROPOSALS.md#p0085-1-keep-the-complete-list-available-during-a-full-sweep) Keep the complete list available during a full sweep. Issue 0085. decided by coordinator.
 - [P0073-1](PROPOSALS.md#p0073-1-confirm-the-module-for-contract-tags-without-a-matching-permission-name) Confirm the module for contract tags without a matching permission name. Issue 0073. accepted (changed: tag groups to Products; seven assignments unverified).
 - [P0070-1](PROPOSALS.md#p0070-1-one-naming-pass-before-the-replica-parity-issues) One naming pass before the replica parity issues. Issue 0070. accepted (D0069, issue 0075).
