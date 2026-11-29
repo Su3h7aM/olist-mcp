@@ -18,8 +18,11 @@ func decodeReferencePage(body []byte, limit, offset int64) (ListPage, error) {
 	return decodeResourcePage(body, limit, offset, referenceListID)
 }
 
-func decodeReferenceArray(body []byte, _, offset int64) (ListPage, error) {
-	return decodeResourceArray(body, offset, referenceListID)
+// decodeReferenceArray reads the unpaginated list of a reference resource. The
+// contract documents no response schema for some of these lists, so a bare array
+// and an object that holds the records in itens are both accepted.
+func (r Resource) decodeReferenceArray(body []byte, _, offset int64) (ListPage, error) {
+	return decodeResourceList(r.Name, body, offset, referenceListID)
 }
 
 func (r Resource) storeStandaloneReferencePage(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64, _ bool) error {

@@ -111,11 +111,15 @@ func catalogueLookups() []ResourceSpec {
 // decoder ignores one if the live response carries it.
 func decodeReferenceItems(body []byte, _, offset int64) (ListPage, error) {
 	var page ListPage
-	if offset != 0 || json.Unmarshal(body, &page) != nil || page.Items == nil {
+	if offset != 0 {
 		return page, errors.New("invalid unpaginated list")
 	}
-	page.Page.Total = int64(len(page.Items))
-	return page, validateListIDs(page.Items, referenceListID)
+	items, total, err := objectItems(paymentMethods.Name, body)
+	if err != nil {
+		return page, err
+	}
+	page.Items, page.Page.Total = items, total
+	return page, validateListIDs(items, referenceListID)
 }
 
 // StoreDetailWithFreight stores a shipping method detail with the freight

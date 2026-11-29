@@ -1,12 +1,19 @@
 package replica
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
 // ListPage is an upstream list page. The metadata must agree with the records.
@@ -47,6 +54,94 @@ func decodeResourceArray(body []byte, offset int64, identify func([]byte) (int64
 	}
 	page.Page.Total = int64(len(page.Items))
 	return page, validateListIDs(page.Items, identify)
+}
+
+// decodeResourceList reads an unpaginated list. The contract does not say whether
+// an operation answers with a bare array or with an object that holds the records
+// in itens, so both shapes are accepted. The live answer of GET /depositos on
+// 2026-11-29 was the object without paginacao.
+func decodeResourceList(name string, body []byte, offset int64, identify func([]byte) (int64, error)) (ListPage, error) {
+	if trimmed := bytes.TrimSpace(body); len(trimmed) > 0 && trimmed[0] == '[' {
+		return decodeResourceArray(body, offset, identify)
+	}
+	var page ListPage
+	if offset != 0 {
+		return page, listShape(name, "got an offset for an unpaginated list")
+	}
+	items, total, err := objectItems(name, body)
+	if err != nil {
+		return page, err
+	}
+	page.Items, page.Page.Total = items, total
+	return page, validateListIDs(items, identify)
+}
+
+// objectItems reads the records of a response that holds them in itens, the
+// shape that some operations answer live although the contract documents an
+// array. The total comes from paginacao when the response carries one.
+func objectItems(name string, body []byte) ([]json.RawMessage, int64, error) {
+	var shape map[string]json.RawMessage
+	if json.Unmarshal(body, &shape) != nil || shape == nil {
+		return nil, 0, listShape(name, "got "+jsonKind(body))
+	}
+	items := shape["itens"]
+	if items == nil {
+		return nil, 0, listShape(name, "got object with keys "+objectKeys(shape))
+	}
+	var records []json.RawMessage
+	if json.Unmarshal(items, &records) != nil || records == nil {
+		return nil, 0, listShape(name, "got itens of "+jsonKind(items))
+	}
+	total := int64(len(records))
+	if pagination := shape["paginacao"]; pagination != nil {
+		var metadata struct{ Total *int64 }
+		if json.Unmarshal(pagination, &metadata) != nil {
+			return nil, 0, listShape(name, "got paginacao of "+jsonKind(pagination))
+		}
+		if metadata.Total != nil {
+			if *metadata.Total != total {
+				return nil, 0, listShape(name, "the page total does not match its records")
+			}
+			total = *metadata.Total
+		}
+	}
+	return records, total, nil
+}
+
+// listShape names a problem of a response shape. It holds the keys of an object
+// and no value of it, so a log line can print it (see telemetry.Failure).
+func listShape(name, problem string) error {
+	return &telemetry.Failure{Detail: name + " list: expected array or page, " + problem}
+}
+
+// jsonKind names the kind of a JSON value without its content.
+func jsonKind(body []byte) string {
+	switch trimmed := bytes.TrimSpace(body); {
+	case len(trimmed) == 0:
+		return "nothing"
+	case trimmed[0] == '[':
+		return "an array"
+	case trimmed[0] == '{':
+		return "an object"
+	case trimmed[0] == '"':
+		return "a string"
+	case trimmed[0] == 't', trimmed[0] == 'f':
+		return "a boolean"
+	case trimmed[0] == 'n':
+		return "null"
+	default:
+		return "a number"
+	}
+}
+
+// objectKeys names the keys of an object, never its values. It caps the count, so
+// that a hostile response cannot make a long log line.
+func objectKeys(shape map[string]json.RawMessage) string {
+	keys := slices.Sorted(maps.Keys(shape))
+	if len(keys) > 8 {
+		keys = append(keys[:8:8], fmt.Sprintf("+%d", len(keys)-8))
+	}
+	return "[" + strings.Join(keys, " ") + "]"
 }
 
 func validateListIDs(items []json.RawMessage, identify func([]byte) (int64, error)) error {
