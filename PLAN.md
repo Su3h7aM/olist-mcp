@@ -8,8 +8,8 @@ Direção: D0050. Forma da API, do MCP, da réplica, das permissões e da escrit
 
 Um serviço Go (o Gateway) e um PostgreSQL. O Gateway conecta as contas do Olist ERP API v3 (seis hoje), mantém uma réplica relacional dos dados e serve esses dados de duas formas:
 
-- **API HTTP espelho da API oficial:** mesmos caminhos, parâmetros, filtros, formatos e códigos. Muda só a autenticação (credencial do Gateway) e a escolha de conta (parâmetro `contas`; sem ele, todas as contas liberadas para a credencial).
-- **MCP próprio, pensado para agentes:** ferramentas por tarefa, consultas GraphQL escritas pelo agente (pesquisas complexas, análises, resultados combinados), rótulos em vez de códigos, anotações de leitura, escrita e exclusão.
+- **API HTTP com as mesmas capacidades da API oficial:** todos os recursos, filtros, dados e operações documentados, com o mesmo significado, sob os nossos nomes em inglês `snake_case` (D0062, D0063). Muda a autenticação (credencial do Gateway) e a escolha de conta (parâmetro `accounts`; sem ele, todas as contas liberadas para a credencial).
+- **MCP próprio, pensado para agentes:** ferramentas por tarefa, filtros tipados e agregações, rótulos em inglês em vez de códigos, anotações de leitura, escrita e exclusão. Ninguém envia SQL nem GraphQL.
 
 A réplica serve para ter backup sob nosso controle, ler sem o limite de requisições do Olist e fazer consultas relacionais entre tabelas e contas.
 
@@ -42,7 +42,7 @@ Leitura dentro do Gateway por SQL próprio sobre pgx, atrás de `internal/query`
 
 ## 4. Stack
 
-Go (última versão estável), PostgreSQL, pgx v5, `x/oauth2`, `x/time/rate`, templ, Datastar, Tailwind (D0035, D0045). Um SDK MCP entra depois do spike, com decisão própria. Todas as dependências na última versão estável, com versão exata (D0048).
+Go (última versão estável), PostgreSQL, pgx v5, `x/oauth2`, `x/time/rate`, templ, Datastar, Tailwind (D0035, D0045). O SDK MCP é o oficial em Go (D0053). Todas as dependências na última versão estável, com versão exata (D0048).
 
 ## 5. Fases
 
@@ -58,19 +58,19 @@ Gateway multi-conta: contas, OAuth com PKCE, tokens selados, renovação, orçam
 - Camada de política (`internal/policy`) única para API e MCP.
 - Orçamento com leitura e escrita separadas e filas de prioridade (ao vivo e escrita, sob demanda, sync).
 - Jobs duráveis no PostgreSQL (lease, checkpoint na mesma transação).
-- Catálogo de rótulos a partir da spec, com arquivo de rótulos revisados e teste de cobertura.
+- Catálogo de rótulos e vocabulário de nomes a partir da spec: inglês `snake_case`, arquivo revisado e teste de cobertura (D0063, issue 0059).
 
 ### Fase C — primeira fatia completa: pedidos
 
 - Tabelas de pedidos, itens, contatos, produtos (e o que os pedidos referenciam).
 - Carga inicial em duas fases (listagem, depois detalhes por prioridade), incremental com janelas sobrepostas, sincronia sob demanda.
-- API espelho de pedidos com `contas`, servida pela réplica, com testes de paridade contra o fake Olist.
+- API de pedidos com `accounts`, servida pela réplica, com testes de paridade de dados (registros e valores) contra o fake Olist.
 - Status da sincronia por conta e recurso no dashboard.
 
 ### Fase D — MCP
 
-- Spike curto do SDK MCP em Go e decisão da dependência.
-- MCP próprio no listener da API, com a credencial do Gateway: ferramentas de agente para pedidos, contatos e produtos, rótulos, completude, anotações, limites de tamanho.
+- SDK MCP oficial em Go (D0053), já fixado.
+- MCP próprio no listener da API, com a credencial do Gateway: superfície de leitura derivada dos descritores de recurso (0060, 0061), rótulos em inglês, completude, anotações, limites de tamanho.
 
 ### Fase E — escrita
 
@@ -97,7 +97,7 @@ Gateway multi-conta: contas, OAuth com PKCE, tokens selados, renovação, orçam
 
 | Questão | Tratamento |
 |---|---|
-| SDK MCP em Go | spike curto (fase D) e decisão |
+| SDK MCP em Go | decidido: SDK oficial (D0053) |
 | Estoque no multi-empresa (conta ou grupo) | teste ao vivo; até lá, não somar estoque entre contas |
 | Exclusões no Olist, limites dos filtros de atualização, leitura logo após escrita | teste ao vivo; reconciliação segura com tombstones |
 | Volume das seis contas e tempo da carga inicial | medir no piloto; carga em duas fases com prioridade |

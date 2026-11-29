@@ -8,7 +8,7 @@ Scope and phases: `PLAN.md`. Direction: D0050. Shape of the API, MCP, replica, p
 
 One Go service, the Gateway, and one PostgreSQL. The Gateway connects several Olist ERP API v3 accounts (six today), keeps a relational replica of their data, and serves it to clients in two ways:
 
-- an **HTTP API that mirrors the official Olist API v3** (same paths, parameters, filters, JSON shapes and codes), with a Gateway credential instead of Olist OAuth and a way to choose one or several accounts;
+- an **HTTP API with the same capabilities as the official Olist API v3**: every documented resource, filter, field and operation, with the same data and the same meaning, under our own names (D0062, D0063), with a Gateway credential instead of Olist OAuth and a way to choose one or several accounts;
 - an **own MCP server designed for AI agents** (tools for agent tasks, structured filters and aggregates, labels instead of codes, read/write/destructive annotations), not a copy of the API.
 
 Why a replica: a backup under our control (data survives an upstream loss), reads without the Olist rate limit (60 requests per minute per account, shared with other apps), and relational queries across tables and accounts.
@@ -31,7 +31,7 @@ In priority order. Each design decision traces to one of these.
 
 ## Non-goals
 
-- A new API or new filters. The HTTP API is a mirror of the official one; the only additions are the account choice and the account field on each item.
+- A new API or new filters. The HTTP API carries the same capabilities and data as the official one under our own names (D0062); the only additions are the account choice and the account field on each item.
 - Merging records across accounts, also under Olist multiempresa (D0050).
 - Webhooks in the first version (the sync polls; webhooks can shorten the delay later).
 
@@ -50,7 +50,7 @@ flowchart TD
 
 ### Read
 
-1. A client calls the mirror (`GET /v1/{olist path}`, optional `contas`, see "HTTP API") or an MCP tool, with its credential.
+1. A client calls the mirror (`GET /v1/{resource}`, optional `accounts`, see "HTTP API") or an MCP tool, with its credential.
 2. The policy layer authenticates the credential and checks the grant: accounts, operation, fixed filters (always applied, never overridable).
 3. The read is answered from the replica through the query layer, inside a read-only transaction scoped to the granted accounts.
 4. If the replica cannot answer yet (record or resource not replicated for that account), the Gateway calls Olist with the account's budget, stores the result in the replica and answers. The next read comes from the replica.
@@ -58,7 +58,7 @@ flowchart TD
 
 ### Write
 
-1. A client calls a write route of the mirror (`POST`, `PUT`, `DELETE`, same paths as Olist) with an `Idempotency-Key` header, or a write tool of the MCP with an `idempotency_key` argument (D0055). Both use one shared write path (`internal/writes`).
+1. A client calls a write route of the mirror (`POST`, `PUT`, `DELETE` on the resource path) with an `Idempotency-Key` header, or a write tool of the MCP with an `idempotency_key` argument (D0055). Both use one shared write path (`internal/writes`).
 2. The policy layer checks the grant. Writes are never granted by default.
 3. The Gateway records the intent in the write log (durable), sends the request to Olist, and records the Olist result (for audit and for uncertain results).
 4. On success it fetches the record from Olist (a create answers only with the ID and number, for example `POST /orcamentos` returns `id`, `numeroProposta`; an update answers `204` with no body), writes it into the replica in one transaction, and answers with the Olist result.
@@ -77,27 +77,28 @@ All in one module, `github.com/Su3h7aM/olist-mcp`, one binary (`cmd/gateway`).
 | `internal/replica` (new) | Replica schema (migrations), the mapping between Olist resources and tables, upserts, tombstones. |
 | `internal/sync` (new) | Initial load, incremental sync, reconciliation, read-through fetches. Durable jobs with leases and checkpoints in PostgreSQL. |
 | `internal/query` (new) | The query layer over the replica: own SQL with `pgx` behind a narrow interface. Runs Gateway-built queries only. Nobody sends SQL. |
-| `internal/mirror` (new; today `internal/proxy`) | The HTTP API mirror: routes from the catalog, official parameters and shapes, served from the replica or read-through, writes through the write path. |
+| `internal/mirror` (new; today `internal/proxy`) | The HTTP API: routes, parameters and shapes from the catalog and the vocabulary, served from the replica or read-through, writes through the write path. |
 | `internal/mcp` (new) | Own MCP server (Streamable HTTP on the api listener, Gateway credential). Agent tools, labels, annotations, size limits. |
 | `internal/writes` (new) | Write path and durable write log (intent and Olist result). |
-| `internal/labels` (new) | Label catalog for codes: generated from the OpenAPI (`x-enumDescriptions`, descriptions) plus a reviewed override file. |
+| `internal/labels` (new) | Label catalog for codes: generated from the OpenAPI (`x-enumDescriptions`, descriptions) plus a reviewed override file. Labels are English (D0063). |
+| `internal/vocabulary` (new) | The one map between a documented Olist name (path, parameter, field, enum value) and ours: generated from the OpenAPI plus a reviewed override file, checked by a coverage test. The only place where an Olist name appears (D0062). |
 | `internal/admin`, `internal/web` | Use cases and dashboard: accounts, OAuth, credentials and grants, sync status, write log, access log, audit (D0045). |
 | `internal/storage`, `internal/config` | PostgreSQL access for control data; configuration from environment variables only (D0043). |
 
-## HTTP API (mirror)
+## HTTP API
 
-- Paths, query parameters, filters, request bodies, JSON shapes, status codes and codes inside the data are those of the official Olist API v3, for every operation in the catalog. No new filter, no new field in the data.
+- Capabilities, data, meanings and outcomes are those of the official Olist API v3, for every operation in the catalog. Names are ours: paths, query parameters, request bodies, response fields and enum values are English `snake_case` (D0063), produced from the vocabulary. No new filter, no new field in the data.
 - Authentication: `Authorization: Bearer olgw_...` (D0041), not Olist OAuth.
-- Account choice (the only additions, decided by the developer): one form, `/v1/{olist path}`, with the parameter `contas`. Without `contas`, the request covers every account the credential is granted. With `contas=a` or `contas=a,b`, only those accounts (an ungranted or unknown account is the same 404). Each item carries the field `conta` with the account slug. Paging (`limit`, `offset`, `paginacao.total`) works over the combined result. Detail and write routes (`/pedidos/{idPedido}`) need exactly one account, because Olist IDs are per account. The current path form `/v1/accounts/{slug}/...` is replaced.
-- Fixed filters of a credential are official parameters (for example `situacao=atrasadas` on `/contas-receber`). Served from the replica, a filter must return what Olist would return. Where Olist computes a value (for example "atrasadas" from the due date), the replica predicate reproduces it. A filter with no defined replica predicate is served read-through; never silently widened.
-- Parity tests: for every mirror route, the same request against the fake Olist and against the replica gives the same answer.
+- Account choice (the only additions, decided by the developer): one form, `/v1/{resource}`, with the parameter `accounts`. Without `accounts`, the request covers every account the credential is granted. With `accounts=a` or `accounts=a,b`, only those accounts (an ungranted or unknown account is the same 404). Each item carries the field `account` with the account slug. Paging (`limit`, `offset`, `total`) works over the combined result. Detail and write routes (`/v1/orders/{id}`) need exactly one account, because Olist IDs are per account.
+- Fixed filters of a credential are documented parameters of the operation under our names (for example `overdue_only` on `/v1/receivables`). Served from the replica, a filter must return what Olist would return. Where Olist computes a value (for example "overdue" from the due date), the replica predicate reproduces it. A filter with no defined replica predicate is served read-through; never silently widened.
+- Parity tests: for every route, the same request against the fake Olist and against the replica returns the same records and values, after the vocabulary maps both sides to our names. A completeness test asserts one route per catalog operation and one parameter per documented parameter.
 
 ## MCP (for agents)
 
 - Designed for agent tasks, not one tool per API route by default. Tools cover search, detail, relations and aggregates across granted accounts (for example orders of a customer in a period, overdue receivables per customer), plus write tools for granted write operations.
 - Search, analysis and aggregate tools take structured filters (period, customer, situation, grouping, aggregates) over tables and granted accounts; the Gateway builds the query. The result comes from the replica. When the replica cannot answer completely, the tool reads from Olist through the shared read-through path, with the equivalent official parameters (D0058).
 - Every tool answers with or without a complete replica: a detail that is missing or not loaded is read from Olist, and only an Olist "not found" is "not found" (D0058).
-- Codes become labels (the code may be added). An unknown code returns an explicit "unknown" with the code; a label is never guessed.
+- Codes become English slugs (D0063). The client sends and receives the slug, never an Olist code; an unmapped code is reported to the operator and never guessed.
 - Every result states the accounts, the filters applied, and whether more pages follow. It never shows the replica, the Gateway, the source of the data or the sync state (D0058).
 - Annotations: reads `readOnlyHint`, deletes `destructiveHint`, so the MCP host can ask for confirmation only on writes.
 - The tool list shows only what the credential grants.
@@ -146,7 +147,7 @@ All in one module, `github.com/Su3h7aM/olist-mcp`, one binary (`cmd/gateway`).
 - Secrets sealed with the keyring (D0043); credential tokens and session IDs stored as hashes; passwords as Argon2id.
 - Refresh runs at most once at a time per account; the new token pair is saved before use.
 - Upstream hosts come from configuration only; the caller never supplies a host, URL or credential header. Forwarding headers are removed.
-- A partial page is never reported as complete. 429, 5xx, timeout, expired credential, missing permission and "not replicated and Olist unreachable" are different results in the access log. Clients get what Olist would answer (mirror) or an agent-level error (MCP), never Gateway internals (D0058).
+- A partial page is never reported as complete. 429, 5xx, timeout, expired credential, missing permission and "not replicated and Olist unreachable" are different results in the access log. Clients get the outcome Olist would give (mirror) or an agent-level error (MCP), never Gateway internals (D0058).
 - Every request leaves an access-log row; every write a write-log row; every administrative action an audit row. None holds tokens.
 
 ## Operations
@@ -160,6 +161,6 @@ All in one module, `github.com/Su3h7aM/olist-mcp`, one binary (`cmd/gateway`).
 
 ## Decisions
 
-In `.agents/DECISIONS.md`. Current shape: D0050 (direction), D0051 (API mirror, agent MCP, replica, policy, writes). Still valid: D0001, D0003, D0011 (Gateway does Olist OAuth), D0031, D0032, D0035, D0036, D0037, D0038 (metrics part), D0039, D0040, D0041, D0042, D0043, D0044, D0045, D0046, D0047, D0048, D0052, D0053 (MCP SDK), D0054 (backup), D0055 (write idempotency key), D0056 (secret scan), D0057 (budget share per account), D0058 (every read answers; no Gateway internals in answers), D0059 (dashboard as one application), D0060 (Datastar is the only JavaScript).
+In `.agents/DECISIONS.md`. Current shape: D0050 (direction), D0051 (API mirror, agent MCP, replica, policy, writes). Still valid: D0001, D0003, D0011 (Gateway does Olist OAuth), D0031, D0032, D0035, D0036, D0037, D0038 (metrics part), D0039, D0040, D0041, D0042, D0043, D0044, D0045, D0046, D0047, D0048, D0052, D0053 (MCP SDK), D0054 (backup), D0055 (write idempotency key), D0056 (secret scan), D0057 (budget share per account), D0058 (every read answers; no Gateway internals in answers), D0059 (dashboard as one application), D0060 (Datastar is the only JavaScript), D0061 (Solar icons), D0062 (capability parity, our names), D0063 (English `snake_case` identifiers).
 
 Olist API facts with their sources: `docs/olist-api.md`.

@@ -550,3 +550,41 @@ A retry after an uncertain result is safe because its worst outcome (`invalid_gr
 - Icons that only decorate are `aria-hidden`; a control with only an icon has an accessible name.
 
 **Consequences.** Hand-drawn icons are replaced. A new icon is added by copying its SVG from the pinned source.
+
+### D0062: Our API has the capabilities of the Olist API, under our own names
+
+- Date: 2026-11-29
+- Issue: 0059
+- Category: Architecture
+- Status: accepted (developer)
+
+**Context.** D0051 defined the HTTP API as a mirror of the official Olist API v3: "same paths, parameters, filters, JSON shapes and codes". The developer corrected the intent on 2026-11-29: our API does not replace the upstream API for its users, and it is not a field-for-field copy. "When I say our API mirrors the upstream, it means it has all the resources, everything we can search and get upstream; it does not mean the same names." The upstream names are also inconsistent: the pinned spec has 504 distinct JSON property names (326 in camelCase, 178 without a separator) and 72 query parameters (46 in camelCase), so a literal copy would carry the upstream's disorder into the Gateway.
+
+**Decision.**
+
+- The contract of our HTTP API is capability parity: every documented Olist resource, filter, field and operation is available, with the same meaning, the same data and the same outcome. Names are ours (D0063).
+- One vocabulary maps each documented Olist name to our name. It is generated from the pinned OpenAPI document plus a reviewed override file, and it is the only place where an Olist name appears. A coverage test fails when the upstream adds a path, parameter, field or enum value without a translation.
+- Parity tests compare records and values, not names: the same request against the fake Olist and against the replica returns the same data after the vocabulary maps both sides.
+- No new filter and no new field: parity is by capability, not by extension.
+
+**Consequences.** The mirror routes, parameters and response fields are renamed; the clause of D0051 that required identical paths, parameters and shapes is replaced by this decision. Parity tests are rewritten to compare data through the vocabulary. A client of `/v1/...` that follows the Olist documentation must move to our names; no such client is in production.
+
+### D0063: Identifiers are English in snake_case; account values stay as they are
+
+- Date: 2026-11-29
+- Issue: 0059
+- Category: Architecture
+- Status: accepted (developer)
+
+**Context.** The exposed surface mixed languages. Our own additions were Portuguese (`contas`, `conta`), responses carried Olist's Portuguese field names, the upstream itself mixes English and Portuguese (`limit` next to `nomeCliente`), labels were Portuguese (291 distinct, 2 224 entries, empty override file), and internal types were named `pedido` and `contato`. The developer: "we deal with the upstream's language mess, but our side exposes only English; otherwise we standardise nothing".
+
+**Decision.**
+
+- Identifiers are English in `snake_case`: tool names, JSON properties, query parameters, enum slugs, error codes, and the names in the Go model and the replica. No camelCase, no exception for a familiar upstream name.
+- Values that come from the account stay as the account returns them (a customer name, a product description, a free-text note). They are data, not schema.
+- Labels and enum slugs are English, lowercase and without accents (`not_approved`, `partially_paid`, `overdue`). An unknown upstream code is reported to the operator, never guessed.
+- Formats: money as a decimal string (`"1200.00"`), dates as `YYYY-MM-DD` with `format: date`, instants as RFC 3339 with offset, ranges as `*_from` and `*_to`, booleans as an adjective or a past participle (`active`, `cancelled`). Pagination is `limit`, `offset` and `total` on the HTTP API, and `limit`, `cursor` and `total` on tools. An error is `error.code` in `snake_case` plus `error.message`.
+- Paths are plural resources: `/v1/orders`, `/v1/orders/{id}/items`. HTTP headers keep their conventional form (`Authorization`, `Idempotency-Key`, `Content-Type`).
+- A test scans every exposed schema and fails on an identifier that is not ASCII `snake_case` English.
+
+**Consequences.** `contas` and `conta` become `accounts` and `account`; the 291 labels are translated in the reviewed file; `internal/labels` keeps the code-to-slug map; `internal/vocabulary` holds the names; the MCP input stays as it is today because it is already `snake_case`. This decision sets the format of every later surface change.

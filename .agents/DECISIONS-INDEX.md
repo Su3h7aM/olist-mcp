@@ -16,6 +16,8 @@ Rules:
 - [D0051](DECISIONS.md#d0051-api-mirror-agent-mcp-read-through-replica-policy-layer-and-durable-writes) API mirror of Olist with `contas`, agent MCP, read-through replica, one policy layer, durable writes, RLS and surrogate keys. accepted.
 - [D0058](DECISIONS.md#d0058-every-api-and-mcp-read-answers-clients-never-see-the-replica-or-the-gateway-internals) Every API and MCP read answers; clients never see the replica or the Gateway internals. accepted.
 - [D0050](DECISIONS.md#d0050-the-gateway-is-the-core-replica-own-api-and-mcp) The Gateway is the core: replica in PostgreSQL, own API and MCP with own SQL, one copy per account (no multiempresa merge). accepted.
+- [D0062](DECISIONS.md#d0062-our-api-has-the-capabilities-of-the-olist-api-under-our-own-names) Our API has the capabilities of the Olist API, under our own names. accepted.
+- [D0063](DECISIONS.md#d0063-identifiers-are-english-in-snake_case-account-values-stay-as-they-are) Identifiers are English in `snake_case`; account values stay as they are. accepted.
 
 ## Build and tooling
 
