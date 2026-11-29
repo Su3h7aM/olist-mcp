@@ -28,12 +28,12 @@ The Gateway serves catalog `GET` operations whose `200` response has `applicatio
 
 A mirror write requires exactly one account and an `Idempotency-Key` header. Use 1 to 128 ASCII letters, digits, `-`, `.`, or `_`. Reuse the key with the same request to replay the recorded Olist response. The matching MCP tools require an `idempotency_key` argument.
 
-| excluded operation | reason |
-| --- | --- |
-| `/notas/{idNota}/comprovante` | The response is binary or HTML (`application/pdf`, `image/png`, `text/html`). |
+`GET /v1/notas/{idNota}/comprovante` requires one account with invoice read access. In the current per-operation policy, grant `ObterNotaFiscalAction` on that account. The Gateway sends `format` and `layout` to Olist on each request and records the request in the access log. The route accepts `application/pdf`, `image/png`, and `text/html`. It applies a browser sandbox to the response. It checks the complete response before it sends the document.
+
+The document uses the standard upstream limits. `GATEWAY_UPSTREAM_MAX_RESPONSE_BYTES` defaults to 10 MiB after decompression, and `GATEWAY_UPSTREAM_TIMEOUT` defaults to 20 seconds per attempt. `GATEWAY_REQUEST_TIMEOUT` defaults to 60 seconds for the full request, including waits and retries. Document bytes stay out of the replica and MCP results. [Olist OpenAPI](https://erp.tiny.com.br/public-api/v3/swagger/swagger.json)
 
 - A path parameter must be 1 to 20 digits. All declared path parameters are integers. The document does not declare `idItem` in `/notas/{idNota}/itens/{idItem}`, or `idProduto` in `/produtos/{idProduto}/fabricado` and `/produtos/{idProduto}/kit`; the catalog uses integer for these parameters.
-- The gateway does not check query parameter names against the document.
+- The Gateway checks query parameters against the catalog.
 - Some JSON responses hold links or file content, for example `/notas/{idNota}/link` and `/notas/{idNota}/xml`. `/usuarios` lists the users of the account.
 
 To regenerate the catalog, download the canonical document into an ignored directory and run:

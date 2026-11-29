@@ -39,6 +39,7 @@ Rules:
 
 ## Olist API
 
+- [D0068](DECISIONS.md#d0068-documents-are-fetched-from-olist-on-each-request-with-no-cache) Documents are fetched from Olist on each request, with no cache (answers P0064-1). accepted.
 - [D0031](DECISIONS.md#d0031-olist-oauth-flow-as-documented-with-a-daily-refresh-deadline) Olist OAuth flow as documented, with a daily refresh deadline. accepted.
 - [D0032](DECISIONS.md#d0032-gateway-budget-follows-the-olist-rate-limit-headers) Gateway budget follows the Olist rate-limit headers. accepted.
 - [D0039](DECISIONS.md#d0039-refresh-retry-policy-after-an-uncertain-result) Refresh retry policy after an uncertain result (answers P0007-1). accepted.

@@ -23,7 +23,7 @@ type ReadFailure struct {
 
 func (h *Handler) ReadAuthorized(ctx context.Context, cred *policy.Credential, accountID, operation string, id int64, params url.Values, report *Report) (*olist.Response, *ReadFailure) {
 	op, ok := catalog.ByID(operation)
-	if !ok || op.Method != http.MethodGet || len(op.PathParams) > 1 || (len(op.PathParams) == 1) != (id > 0) {
+	if !ok || !op.JSON || op.Method != http.MethodGet || len(op.PathParams) > 1 || (len(op.PathParams) == 1) != (id > 0) {
 		return nil, &ReadFailure{Code: errInternal.code}
 	}
 	path := op.Path

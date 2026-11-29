@@ -132,3 +132,38 @@ func TestMirrorAppliesEachAccountGrant(t *testing.T) {
 	}
 	e.assertData(g.getAs(credential.Token, first, "/pedidos"), first, "/pedidos")
 }
+
+func TestMirrorInvoiceDocumentAccessLog(t *testing.T) {
+	e := newEnv(t, nil)
+	account := companies[0]
+	credential, err := e.creds.Create(t.Context(), admin.Actor{}, "invoice-reader")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.tokens = append(e.tokens, credential.Token)
+	if err := e.creds.SetPermissions(t.Context(), admin.Actor{}, credential.Credential.ID, []string{account}, []storage.OperationGrant{
+		{OperationID: "ObterNotaFiscalAction"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	g := e.start()
+	g.authorize(account)
+
+	const query = "format=pdf&layout=S"
+	res := g.getAs(credential.Token, account, "/notas/7/comprovante?"+query)
+	if res.status != http.StatusOK || res.header.Get("Content-Type") != "application/pdf" || res.body != invoiceDocumentBody {
+		t.Fatalf("response: %d %v %q", res.status, res.header, res.body)
+	}
+	g.stop() // Flush the access log before counting its rows.
+	rows, err := e.store.ListAccessLogs(t.Context(), storage.AccessLogFilter{OperationID: "ObterComprovanteNotaFiscalAction"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("access log rows = %d, want 1", len(rows))
+	}
+	row := rows[0]
+	if row.Status != http.StatusOK || row.AccountSlug != account || row.QueryString != query || row.Attempts != 1 || row.ReadSource != "live" || row.ResponseBytes != int64(len(invoiceDocumentBody)) {
+		t.Errorf("access log row: %+v", row)
+	}
+}

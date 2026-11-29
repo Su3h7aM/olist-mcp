@@ -406,3 +406,18 @@ Choose:
 4. copy.js: Datastar click with the selection fallback, as you proposed.
 
 Remove all three scripts. No new script of our own (D0060).
+
+### P0064-1: Document storage and freshness
+
+- Date: 2026-11-29
+- Issue: 0064
+- Author: agent-3
+- Status: accepted, changed (developer, 2026-11-29)
+
+**Context.** The backup S3 client is pgBackRest in the PostgreSQL container, not a Go client available to the Gateway. `go.mod` has no S3 client. The documented DANFE operation has `format` and `layout` parameters but specifies no response validator or change notification. An indefinitely cached response cannot detect an external rewrite without another source check. The requested cache key must also distinguish layouts. The future typed query surface in issue 0060 is not yet present, so the document URL field needs a defined integration point.
+
+**Options.** Add a maintained S3 client dependency and configure separate document credentials and a prefix or bucket; or implement and maintain S3 signing in the Gateway. For freshness, revalidate against a verified Olist validator or a reliable invoice change signal if one exists; otherwise fetch the document on each request, or accept a bounded stale interval. For MCP, define the URL field in the invoice descriptor when that descriptor exists, or add a separate document tool now.
+
+**Recommendation.** Approve a maintained S3 client after a dependency review, with separate least-privilege credentials and an isolated document prefix. Include account, invoice ID, format and layout in the key. First verify a reliable change signal; if none exists, decide explicitly between fetching on every request and bounded staleness. Add the URL field with the future invoice descriptor rather than creating a competing read surface.
+
+**Answer.** The developer chose: no document cache now, and no S3 client. The Gateway proxies the document from Olist on each request, with a size limit, the content-type allowlist, a fetch timeout, the parent-module policy and one access-log row per request. Every documented query parameter (`format`, `layout`) is passed through. The MCP URL field is added with the invoice descriptor in 0060, not now. A cache is a later issue, only if Olist rate limits require it.

@@ -1,7 +1,7 @@
-# 0064: Binary documents are served from a local cache, not from a tool result
+# 0064: Serve invoice documents through the HTTP mirror
 
-- status: open
-- agent: -
+- status: done
+- agent: agent-3
 - branch: issue/0064-document-cache
 - depends-on: -
 - touches: internal/proxy (mirror route), internal/storage, internal/admin (if a status view is needed), compose files, docs
@@ -9,27 +9,32 @@
 
 ## Goal
 
-Some documented GETs return a file, not data: `GET /notas/{idNota}/comprovante` returns `application/pdf`, `text/html` or `image/png` (verified in the pinned spec). A tool result must not carry a PDF: it is not a query answer, it is a document, and an agent cannot use it.
-
-The Gateway already uses an S3-compatible store for backups (D0054). Reuse that store as a document cache.
+Fetch the invoice document from Olist when the client calls `GET /notas/{idNota}/comprovante`. Serve PDF, HTML or PNG through the HTTP mirror. Keep document bytes out of the replica and MCP.
 
 ## Acceptance criteria
 
-- [ ] The HTTP API serves the document from the cache when present; on a miss it fetches from Olist, stores it, and serves it.
-- [ ] The cache key includes account, document type and Olist ID, plus the content type; a rewritten document is refetched, not served stale (the Olist response is written after a successful fetch, and a change in the source invalidates the entry).
-- [ ] The MCP returns a URL to the Gateway route for a document, never the bytes, in a field named for the document. Tool result size is unchanged.
-- [ ] The route follows the same policy as the parent module (`Notas Fiscais`, read) and leaves one access-log row per request, with cache hit or miss.
-- [ ] Failure of the cache does not fail the request: a cache write failure is logged and the document is served from the fetch.
-- [ ] Size limit per document, content-type allowlist (the three documented types), and a timeout on the fetch.
-- [ ] Tests with the fake Olist: miss then hit, a changed document, an oversized document, a cache write failure, and an ungranted module.
+Changed by the developer on 2026-11-29 (P0064-1): no cache and no S3 client now.
 
-## Notes
-
-- Do not add a new dependency if the existing S3 client covers it; the store settings come from configuration like the backup ones (D0043).
-- The bytes never pass through the read compiler; documents are not part of the query surface.
+- [x] The HTTP API serves `GET /notas/{idNota}/comprovante` by a fetch from Olist on each request. The documented query parameters (`format`, `layout`) pass through.
+- [x] Content-type allowlist (the three documented types), a size limit per document and a timeout on the fetch. A response outside these limits is an explicit error, never a partial body.
+- [x] The route follows the policy of the parent module (`Notas Fiscais`, read) and writes one access-log row per request.
+- [x] The bytes never enter the replica, the read compiler or an MCP tool result. The MCP URL field comes with the invoice descriptor in 0060 (follow-up), not in this issue.
+- [x] Tests with the fake Olist: each allowed type, an oversized document, a disallowed type, a timeout, and an ungranted module.
+- [x] If the mirror already serves this route, the issue is the limits, the tests and the docs only. Do not add a second route.
 
 ## Log
 
+- 2026-11-29: Stopped before implementation. The backup client is pgBackRest in the PostgreSQL container (`compose.backup.yaml`); `go.mod` has no S3 client. P0064-1 asks for a client and freshness decision. The documented operation also has a `layout` parameter, so the cache key must distinguish layouts. The contract does not specify an HTTP validator or change notification. The typed query surface and invoice descriptor are not yet available (issue 0060). Sources: `olist-api olist-api-v3/operations/get_notas-idNota-comprovante.md:1` (SHA-256 `5a2bc5456c4f1965e34c7caf1e5eb16a5ffe7f232fc8a7d3c78f6abd9ebefc66`); `compose.backup.yaml:1` and `internal/proxy/request.go:33` (base commit `ef26fa53`).
+
+- 2026-11-29: The catalog already listed the document operation. The mirror rejected it because its response is not JSON. The existing handler now uses the invoice detail grant for the same account. It checks the document query with the catalog, uses the live fetch path, and reports the document operation for access logging. The test fixtures in `tests/integration` verify the route and the persisted log row. Sources: `olistmcp-src internal/catalog/catalog_gen.go:128`, `internal/proxy/request.go:33`, `internal/olist/client.go:133` and `internal/server/observe.go:198` (base commit `ef26fa53`).
+
 ## Follow-ups
 
+- Issue 0060 adds the MCP URL field with the invoice descriptor. Use the invoice module read grant when the module policy replaces operation grants.
+- The coordinator must update the document-read entry in `ARCH.md` to match P0064-1.
+
 ## Result
+
+The HTTP mirror serves `GET /v1/notas/{idNota}/comprovante` with one account that grants `ObterNotaFiscalAction`. The route uses the standard upstream byte and time limits. The Gateway validates the full response before it sends document bytes.
+
+`mise run gate` and `mise run integration` passed. The integration test used fake Olist and PostgreSQL 18. It confirmed one persisted access-log row for the document request.

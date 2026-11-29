@@ -12,7 +12,9 @@ Rules:
 ## Open
 
 
+
 ## Accepted
+- [P0064-1](PROPOSALS.md#p0064-1-document-storage-and-freshness) Document storage and freshness. Issue 0064. accepted (D0068, changed: no cache, developer).
 
 - [P0054-1](PROPOSALS.md#p0054-1-replace-dashboard-scripts-with-datastar-and-native-forms) Replace dashboard scripts with Datastar and native forms. Issue 0054. accepted (coordinator answer).
 - [P0049-1](PROPOSALS.md#p0049-1-show-and-grant-permissions-by-level-and-resource) Show and grant permissions by level and resource. Issue 0049. accepted (developer and coordinator).

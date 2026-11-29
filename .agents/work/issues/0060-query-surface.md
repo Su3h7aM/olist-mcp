@@ -40,4 +40,6 @@ First slice: orders, contacts, products. Cost history (0062), the database renam
 
 ## Follow-ups
 
+- From 0064 (D0068): the invoice descriptor exposes a `document_url` field with the Gateway route `/v1/notas/{id}/comprovante`, never the bytes. When the policy stores module grants, remove the invoice-document special case in `internal/proxy/document.go` (`authorize`), which now borrows the `ObterNotaFiscalAction` grant.
+
 ## Result

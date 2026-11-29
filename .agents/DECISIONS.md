@@ -681,3 +681,16 @@ A retry after an uncertain result is safe because its worst outcome (`invalid_gr
 - A relation that the upstream cannot guarantee (a reference that arrives only inside a payload) is loaded by the record's dependency list, not exposed until it has a table.
 
 **Consequences.** One migration adds the missing indexes and typed columns. Joining by customer, seller, deposit or product becomes an index scan inside the account partition instead of a scan of that partition. The JSON-path predicates disappear with the rewrite in 0060. The descriptor and the schema cannot drift: a relation without its key and index fails a test, not a query at run time.
+
+### D0068: Documents are fetched from Olist on each request, with no cache
+
+- Date: 2026-11-29
+- Issue: 0064
+- Category: Olist API
+- Status: accepted (developer)
+
+**Context.** Issue 0064 planned a document cache in the S3 store of the backups. The Gateway has no S3 client: the backup S3 is pgBackRest inside the PostgreSQL container, and `go.mod` has no S3 module. The pinned contract gives no validator or change signal for `GET /notas/{idNota}/comprovante`, so a cache could not tell a rewritten document from a current one (P0064-1).
+
+**Decision.** The mirror serves `GET /v1/notas/{idNota}/comprovante` by a fetch from Olist on each request. `format` and `layout` pass through. Only `application/pdf`, `text/html` and `image/png` are accepted, under the standard upstream size and time limits, and the complete response is checked before it is sent. The response carries `Content-Security-Policy: sandbox`. The route uses the read policy of the parent invoice operation and writes one access-log row per request. Document bytes never enter the replica, the read compiler or an MCP tool result; the MCP gives the route URL in the invoice descriptor (0060). No S3 client is added.
+
+**Consequences.** Each document read costs one Olist call. A cache is a later issue, only if the Olist rate limit makes it necessary, and it needs its own decision for storage and freshness.

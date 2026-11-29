@@ -20,6 +20,8 @@ import (
 
 const olistPrefix = "/public-api/v3"
 
+const invoiceDocumentBody = "%PDF-1.7\n" + privateData
+
 // privateData marks the content of every response body of the fake Olist. No
 // log of the gateway can hold it.
 const privateData = "fake-private-data"
@@ -177,6 +179,11 @@ func (o *fakeOlist) serve(w http.ResponseWriter, r *http.Request, stop <-chan st
 		}
 	}
 	op, _ := catalog.Find(http.MethodGet, path)
+	if op.ID == "ObterComprovanteNotaFiscalAction" {
+		w.Header().Set("Content-Type", "application/pdf")
+		_, _ = io.WriteString(w, invoiceDocumentBody)
+		return
+	}
 	if !op.List {
 		writeJSON(w, http.StatusOK, map[string]string{"conta": company, "caminho": path, "dados": privateData})
 		return

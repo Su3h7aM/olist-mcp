@@ -52,7 +52,7 @@ func TestRefusedRequests(t *testing.T) {
 		"huge ID":          {target: base + "/pedidos/123456789012345678901", want: errRouteNotAllowed},
 		"unknown route":    {target: base + "/segredos", want: errRouteNotAllowed},
 		"longer route":     {target: base + "/pedidos/1/marcadores/2", want: errRouteNotAllowed},
-		"binary route":     {target: base + "/notas/1/comprovante", want: errRouteNotAllowed},
+		"document format":  {target: base + "/notas/1/comprovante?format=zip", want: errQuery},
 		"letter case":      {target: base + "/Pedidos", want: errRouteNotAllowed},
 		"no route":         {target: base, want: errRouteNotAllowed},
 		"empty route":      {target: base + "/", want: errRouteNotAllowed},

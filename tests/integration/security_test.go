@@ -75,7 +75,7 @@ func TestPathTraversalAndForeignHosts(t *testing.T) {
 		"/v1/pedidos?contas=%2e%2e%2fempresa_01",
 		"/v1/segredo",
 		"/v1/info/../pedidos",
-		"/v1/notas/1/comprovante",
+		"/v1/notas/%31/comprovante",
 		"/v1/accounts/empresa_01/pedidos",
 	} {
 		res := g.raw(target, authorization)

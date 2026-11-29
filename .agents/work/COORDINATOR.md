@@ -68,6 +68,7 @@ Fields: issue, harness/model/effort, kind, result (gate first pass y/n), coordin
 | 0059 | codex terra high | generator + bulk translation (not split: coordinator mistake) | n/a | none | none | short | Stopped on a real conflict (labels feed MCP output) but recommended a duplicate catalog, against AGENTS.md. |
 | 0064 | codex terra medium | feature slice (sol medium was a better fit) | n/a | none | none | short | Good: found the issue premise was wrong (no Go S3 client; backup is pgBackRest), found the `layout` parameter, stopped with proposal P0064-1 instead of adding a dependency. |
 | 0065 | codex sol medium | schema/migration, after coordinator answer | y | none (nit: new columns mix English `phone`/`brand` with Portuguese `preco`; 0063 renames) | none reported | one run | Data-driven index loop over `pg_constraint`, catalog check without a Go relation list, measured index plans. Good. |
+| 0064 | codex sol low | feature slice after coordinator rewrite | y | none (accepted: operation-ID special case in 3 places until module grants, 0060) | none reported | one run | Reused the mirror route instead of a new one, added CSP sandbox for upstream HTML unasked. Good for low effort. |
 
 ## Parallelism
 - Parallel only when `touches:` are disjoint or the overlap is small, additive and announced to both agents.
