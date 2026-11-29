@@ -122,6 +122,7 @@ Every list opens the detail of a row in a dialog over the list (`showDetail`, `r
 Use `components.Dialog` only to protect a decision (destructive action) or a short focused edit, and `showDetail` for a row. Both are the native `<dialog>` shown with `showModal`, which makes the page inert, keeps focus inside, closes on Escape and returns focus to the trigger. Do not write a script for what the element does. A destructive dialog puts `autofocus` on Cancel; Cancel runs `components.DialogClose`. `styles/theme.css` locks the page scroll.
 
 - Keep at least `1rem` between a modal and each window edge, from 320 px wide and in short windows. The dialog scrolls inside this margin.
+- A changed form uses the shared “Discard changes?” modal for in-dashboard navigation and dismissal. Put the first focus on “Keep editing”. Keep the native warning for a real page unload.
 
 ## Themes
 

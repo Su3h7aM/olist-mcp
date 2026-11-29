@@ -34,7 +34,7 @@ func TestNavigationPatchesOnlyThePage(t *testing.T) {
 		`<div id="page"`, "mode replace", "useViewTransition true", `history.replaceState(history.state`,
 		`id="credentials-title" tabindex="-1"`, "credential-row-partner")
 	// The document, its header and its scripts stay in the browser.
-	mustNotContain(t, "navigation", body, "<!doctype html>", "<html", "<header", "data-theme-choice", "<script", `id="problem"`, "datastar=")
+	mustNotContain(t, "navigation", body, "<!doctype html>", "<html", "<header", "data-theme-choice", "<script", `id="problem"`, `id="discard-changes"`, "datastar=")
 
 	// The same page again is morphed: it keeps its position and its controls.
 	body = navigate(f.handler, "/operator/credentials", navRefresh, f.session).Body.String()
@@ -55,6 +55,14 @@ func TestNavigationPatchesOnlyThePage(t *testing.T) {
 			t.Errorf("inline script %q", script)
 		}
 	}
+}
+
+func TestUnsavedChangesUseTheDashboardDialog(t *testing.T) {
+	f := newCredentialsFixture(t)
+	page := f.get("/credentials/partner/permissions", http.StatusOK)
+	mustContain(t, "discard dialog", page, `<dialog id="discard-changes" aria-labelledby="discard-changes-title" aria-describedby="discard-changes-text"`,
+		"Discard changes?", "Keep editing", "Discard changes", `data-on:cancel__capture=`, `data-on:beforeunload__window=`, `data-warn-unsaved`)
+	mustNotContain(t, "discard dialog", page, "confirm(")
 }
 
 func TestMainNavigationRendersBothLayouts(t *testing.T) {

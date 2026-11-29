@@ -1,6 +1,6 @@
 # 0057: Icons that help the operator, and the date filters of the access log
 
-- status: in-progress
+- status: done
 - agent: agent-3
 - branch: issue/0057-icons-date-filters
 - depends-on: 0056
@@ -15,11 +15,12 @@ Developer review of 0056, the last frontend step before the work goes back to fe
 
 ## Acceptance criteria
 - [x] Phase 1: a short list in the issue log of where icons go and why (each place: icon, meaning, label kept or not), and the layout of the filter area with Custom open at 390, 1024 and 1440 px (screenshots of a prototype). Send it to the coordinator and wait for the answer before phase 2.
-- [ ] Icons in fields are part of the shared input component, not repeated markup. Decorative icons are `aria-hidden`; an icon never replaces a visible label where the meaning is not obvious.
-- [ ] From and To use a DatastarUI calendar adapted to this module (record the changes in `components/README.md` as for the other components), with date and time, times in UTC as the page says, keyboard use, and a plain field that works without JavaScript. The server still validates the values (one validation, no duplicate rules). Datastar is the only JavaScript (D0060); the CSP stays as it is (no inline styles or scripts).
-- [ ] The filter area has no large empty space with Custom open or closed, from 320 to 2560 px; no control covers text; filter changes keep in-place navigation (D0059).
-- [ ] Rules for field icons and the date picker are in `.agents/skills/dashboard-ui/SKILL.md`.
-- [ ] Review evidence from `dashboard-ui-review` (320 to 2560 px, light and dark, keyboard, no-script). Gate and integration green.
+- [x] Icons in fields are part of the shared input component, not repeated markup. Decorative icons are `aria-hidden`; an icon never replaces a visible label where the meaning is not obvious.
+- [x] From and To use a DatastarUI calendar adapted to this module (record the changes in `components/README.md` as for the other components), with date and time, times in UTC as the page says, keyboard use, and a plain field that works without JavaScript. The server still validates the values (one validation, no duplicate rules). Datastar is the only JavaScript (D0060); the CSP stays as it is (no inline styles or scripts).
+- [x] The filter area has no large empty space with Custom open or closed, from 320 to 2560 px; no control covers text; filter changes keep in-place navigation (D0059).
+- [x] Rules for field icons and the date picker are in `.agents/skills/dashboard-ui/SKILL.md`.
+- [x] Review evidence from `dashboard-ui-review` (320 to 2560 px, light and dark, keyboard, no-script). Gate and integration green.
+- [x] A changed form uses the dashboard confirmation for in-dashboard navigation and dismissal. A document unload uses the browser warning.
 
 ## Log
 
@@ -49,3 +50,22 @@ Developer review of 0056, the last frontend step before the work goes back to fe
 ### Unsaved changes
 
 - The developer also reported the browser confirmation after Cancel in the credential permission editor. It comes from `internal/web/navigate.go`. Use the dashboard modal shared by Disable and Revoke as the model for “Discard changes?”. “Keep editing” keeps the values and returns focus to the control that opened the confirmation. “Discard changes” continues the original in-dashboard action. Check Cancel, Close, Escape and backdrop dismissal in the editor.
+- The coordinator approved this work in a separate change. It touches `internal/web/navigate.go` and the dashboard layout. The shared modal protects changes on in-dashboard links, tab navigation, history navigation and the dialog dismissal paths. Reload and other document unloads use the browser warning.
+
+### Browser review
+
+- The capture files and reports are in the `agent-3` workspace at `.agents/scratch/0057/`.
+- Chromium checked Custom open and closed at 14 widths from 320 to 2560 px in both themes. At 1024 px, Clear filters and Status both start at x = 744.25 px and are 215.75 px wide. The control height is 40 px. The [measurement report](../../scratch/0057/review.json) includes control positions, text and border contrast, and picker bounds. The [dark 390 px](../../scratch/0057/review-dark-390.png) and [light 1440 px](../../scratch/0057/review-light-1440.png) captures show the implemented calendar.
+- Chromium checked keyboard entry, month controls, arrow selection, a single in-place GET on Done, and focus after a typed change. Without JavaScript, the GET form accepted both UTC values and showed the server error for a reversed range.
+- The calendar stayed visible at short heights and through 13 viewport changes with the panel open. Light, Dark and System survived reload. System changed colors when the device theme changed.
+- Cancel, Close, Escape, the backdrop, tabs, links and same-document Back showed the shared modal. Keep editing preserved field values and returned focus. Discard changes continued the action. Reload showed the native unload warning. Captures show the modal [over the editor in dark mode](../../scratch/0057/discard-dark-1024.png) and [on a phone in light mode](../../scratch/0057/discard-light-390.png).
+
+## Follow-ups
+
+- The browser review used Chromium. Other browser engines remain unverified.
+
+## Result
+
+- Choose Custom in the access log. Type each UTC date and time or open its Solar calendar and select Done. The server applies the filter and validates the range. Clear filters fills the last column at 1024 px.
+- The dashboard uses shared field icons and the “Discard changes?” dialog. The calendar and icons are in the first change. The dialog is in the second change.
+- `mise run gate` passed. `scripts/integration` passed against a disposable loopback PostgreSQL server in 110.476 s.

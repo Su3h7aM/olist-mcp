@@ -41,13 +41,44 @@ func navigation(r *http.Request) string {
 // the history, the scroll position and the focus, and loads the address as a
 // document when the server does not answer.
 
-// askLeave is true when the operator wants to stay on a page with a changed
-// form.
+const discardDialogID = "discard-changes"
 const dirtyForm = "querySelector('form[data-warn-unsaved][data-dirty]')"
-const askLeave = "document." + dirtyForm + " && !confirm('Leave without saving the changes?')"
-const askLeaveDialog = "dialog?." + dirtyForm + " && !confirm('Leave without saving the changes?')"
-const leaveClick = "const dialog = evt.target.closest?.('dialog'); " +
-	"if ((evt.target === dialog || evt.target.closest?.('[data-leaves]')) && " + askLeaveDialog + ") { evt.preventDefault(); evt.stopImmediatePropagation() }"
+
+const requestDiscard = `const confirmation = document.getElementById('` + discardDialogID + `');
+	if (!confirmation.open) {
+		confirmation.backTo = source;
+		confirmation.proceed = () => { if (form.isConnected) { form.removeAttribute('data-dirty'); resume() } };
+		confirmation.showModal();
+	}`
+
+const discardChanges = `const confirmation = el.closest('dialog');
+	const proceed = confirmation.proceed;
+	confirmation.backTo = null;
+	confirmation.close();
+	proceed?.()`
+
+const keepChanges = `const source = el.backTo;
+	el.backTo = el.proceed = null;
+	if (source?.isConnected) source.focus({preventScroll: true})`
+
+func leaveClick(base string) string {
+	return linkDestination(base) + `const dialog = evt.target.closest?.('dialog');
+		const close = evt.target.closest?.('[data-leaves]') || (evt.target === dialog ? dialog : null);
+		if (!close && !url) return;
+		const form = (close ? dialog : document)?.` + dirtyForm + `;
+		if (!form) return;
+		evt.preventDefault(); evt.stopImmediatePropagation();
+		const target = close || link;
+		const source = target === dialog ? document.activeElement : target;
+		const resume = () => target.click(); ` + requestDiscard
+}
+
+const leaveOnEscape = `const dialog = evt.target;
+	const form = dialog.` + dirtyForm + `;
+	if (!form) return;
+	evt.preventDefault();
+	const source = document.activeElement;
+	const resume = () => dialog.close(); ` + requestDiscard
 
 // visit asks the server for the part of the page at the address in url, as the
 // mode says. A newer visit ends the earlier one. A failed visit is not tried
@@ -66,15 +97,21 @@ func inside(base string) string {
 	return "url.origin === location.origin && url.pathname.startsWith(" + jsString(base+"/") + ")"
 }
 
+func linkDestination(base string) string {
+	return `const link = evt.target.closest?.('a[href]');
+		let url = null;
+		if (link && !evt.defaultPrevented && evt.button === 0 && !evt.ctrlKey && !evt.metaKey && !evt.shiftKey && !evt.altKey && !link.target && !link.hasAttribute('download')) {
+			url = new URL(link.href);
+			if (!(` + inside(base) + `) || (url.hash && url.pathname === location.pathname && url.search === location.search)) url = null;
+		}
+		`
+}
+
 // A link that stays in the dashboard shows its page in place. Datastar and the
 // links of a row handle their clicks first and prevent the default; modifier
 // keys, other buttons, other windows and downloads stay with the browser.
 func clickLink(base string) string {
-	return "$_here = location.href; const link = evt.target.closest?.('a[href]'); " +
-		"if (!link || evt.defaultPrevented || evt.button !== 0 || evt.ctrlKey || evt.metaKey || evt.shiftKey || evt.altKey || link.target || link.hasAttribute('download')) return; " +
-		"const url = new URL(link.href); " +
-		"if (!(" + inside(base) + ") || (url.hash && url.pathname === location.pathname && url.search === location.search)) return; " +
-		"evt.preventDefault(); if (" + askLeave + ") return; " + showURL
+	return "$_here = location.href; " + linkDestination(base) + "if (!url) return; evt.preventDefault(); " + showURL
 }
 
 // followGoto is the end of a Datastar form: the server names the next page in
@@ -90,8 +127,15 @@ func followGoto(base string) string {
 
 // backOrForward shows the page of the history entry that the browser went to,
 // or goes back to the page with the changed form when the operator stays.
-const backOrForward = "if (" + askLeave + ") { history.pushState(null, '', $_here); return } " +
-	"const url = new URL(location.href), mode = '" + navPage + "'; $_here = location.href; " + visit
+const backOrForward = `const form = document.` + dirtyForm + `;
+	if (form && location.href !== $_here) {
+		history.pushState(null, '', $_here);
+		const source = document.activeElement;
+		const resume = () => history.back(); ` + requestDiscard + `
+		return;
+	}
+	if (form) return;
+	const url = new URL(location.href), mode = '` + navPage + `'; $_here = location.href; ` + visit
 
 // answers follows each Datastar request. A request that ended without any
 // answer failed: a navigation loads its address as a document, and another
@@ -118,8 +162,8 @@ func navigationAttributes(inPlace bool, base string) templ.Attributes {
 		"data-on:click":                clickLink(base),
 		"data-on:input":                "$_here = location.href; evt.target.form?.matches('[data-warn-unsaved]') && evt.target.form.setAttribute('data-dirty', '')",
 		"data-on:submit__capture":      "evt.target.removeAttribute('data-dirty')",
-		"data-on:click__capture":       leaveClick,
-		"data-on:cancel__capture":      "const dialog = evt.target; if (" + askLeaveDialog + ") evt.preventDefault()",
+		"data-on:click__capture":       leaveClick(base),
+		"data-on:cancel__capture":      leaveOnEscape,
 		"data-on:beforeunload__window": "if (document." + dirtyForm + ") { evt.preventDefault(); evt.returnValue = ' ' }",
 		"data-on:popstate__window":     backOrForward,
 		"data-on:datastar-fetch":       answers,

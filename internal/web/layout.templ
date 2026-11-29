@@ -124,6 +124,7 @@ templ document(p page) {
 			</footer>
 			if inPlace {
 				@problemDialog()
+				@discardDialog()
 			}
 		</body>
 	</html>
@@ -160,6 +161,22 @@ templ problemDialog() {
 			@components.Button(components.ButtonArgs{Variant: "outline", Attributes: templ.Attributes{"data-on:click": components.DialogClose}}) { Close }
 			@components.Button(components.ButtonArgs{Attributes: templ.Attributes{"data-on:click": "window.location.reload()", "autofocus": true}}) { Reload }
 		}
+	}
+}
+
+templ discardDialog() {
+	@components.Modal(components.ModalArgs{
+		ID: discardDialogID, LabelledBy: discardDialogID + "-title", DescribedBy: discardDialogID + "-text", Class: "max-w-md",
+		Attributes: templ.Attributes{"data-on:close": keepChanges},
+	}) {
+		<div class="p-6">
+			@components.DialogTitle(discardDialogID + "-title") { Discard changes? }
+			@components.DialogDescription(discardDialogID + "-text") { Your changes will be lost. }
+			@components.DialogFooter() {
+				@components.Button(components.ButtonArgs{Variant: "outline", Class: "border-input", Attributes: templ.Attributes{"data-on:click": components.DialogClose, "autofocus": true}}) { Keep editing }
+				@components.Button(components.ButtonArgs{Variant: "destructive", Attributes: templ.Attributes{"data-on:click": discardChanges}}) { Discard changes }
+			}
+		</div>
 	}
 }
 
