@@ -17,6 +17,7 @@ Each task is a POSIX script in `scripts/` with `#MISE` annotations. Run it direc
 | build | `mise run build` |
 | validate base, backup, and example Compose files | `mise run compose-check` |
 | test the local S3 example backup and restore with Podman | `timeout 18m mise run postgres-restore-drill` |
+| test the PostgreSQL 18 to 19 volume upgrade and rollback | `timeout 8m mise run postgres-upgrade-drill` |
 | scan the working tree for secrets | `mise run secret-scan` |
 | report pins behind the latest stable release (needs the network) | `mise run outdated` |
 | gate | `mise run gate` |
@@ -32,9 +33,14 @@ The `outdated` check reads every pin from the file that holds it (`.mise/config.
 2. **Behavior and integration tests**: `tests/integration`, behind the build tag `integration`. They run the whole Gateway in one process against a fake Olist server and a fake identity provider (`httptest`), and against PostgreSQL. `GATEWAY_TEST_DSN` is a `postgres://` URL of a user that can create databases: each test creates its own database and drops it. Without the variable, the tests skip and the script says so. Every test also searches the whole log for the fake credentials, query values and response data. `scripts/integration` also checks the format and runs `go vet` on these files. The gate also runs `go vet` with the integration tag. For a throwaway server:
 
     ```sh
-    docker run -d --rm --name gateway-test-pg -e POSTGRES_HOST_AUTH_METHOD=trust -p 127.0.0.1:55432:5432 docker.io/library/postgres:18-alpine
-    GATEWAY_TEST_DSN='postgres://postgres@127.0.0.1:55432/postgres?sslmode=disable' scripts/integration
-    docker stop gateway-test-pg
+    (
+        set -eu
+        . scripts/lib/postgres.sh
+        find_runtime
+        trap stop_postgres EXIT
+        start_postgres postgres gateway-test-pg
+        GATEWAY_TEST_DSN="postgres://postgres@127.0.0.1:$database_port/postgres?sslmode=disable" scripts/integration
+    )
     ```
 
 Fixtures use fictional data only: slugs such as `empresa_01`, fake IDs, and fake tokens. Real credentials never enter the repository.
@@ -57,7 +63,7 @@ The gate is the one command that decides if a change may enter `dev`. It runs at
 
 8. `scripts/secret-scan` uses the pinned Gitleaks release to scan the current files in an isolated directory with full redaction. It includes new files that the version control system does not ignore. The scan needs no network after tool installation. A finding or scanner error fails the gate. Replace false-positive fixtures if possible. Each reviewed exception must match the exact path, rule and fixture pattern and must explain why the fixture needs it.
 
-The GitHub Actions workflow runs the gate and the integration tests with a disposable PostgreSQL service. For a local Gateway stack test, follow the [Gateway runbook](docs/runbooks/gateway-compose.md). The [backup and restore drill](docs/runbooks/postgres-backup.md#run-the-drill) starts the local S3 example and tests point-in-time recovery outside the gate.
+The GitHub Actions workflow runs the gate and starts a disposable PostgreSQL container for integration tests. The dashboard demo, CI and local test helper use the image pin in `compose.yaml`. For a local Gateway stack test, follow the [Gateway runbook](docs/runbooks/gateway-compose.md). The [backup and restore drill](docs/runbooks/postgres-backup.md#run-the-drill) starts the local S3 example and tests point-in-time recovery outside the gate.
 
 ## Iterating
 

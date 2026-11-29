@@ -28,6 +28,61 @@ timeout 30s podman compose ps
 
 The Gateway applies database migrations at startup. `/healthz` checks that the Gateway responds, and `/readyz` also checks PostgreSQL. After both probes pass, start sending traffic through the tunnel. To stop the stack and keep its PostgreSQL data volume, run `timeout 205s podman compose stop`.
 
+## Upgrade an existing PostgreSQL 18 volume
+
+Use a maintenance window for this standalone Gateway cluster with one `gateway` database and no custom tablespaces. A logical dump and restore needs downtime and space for both volumes and the dump. It keeps the 18 volume available for rollback. Run `timeout 8m mise run postgres-upgrade-drill` first. For an installation with additional databases or tablespaces, include them in a separate upgrade plan.
+
+1. Record the active Compose project name, PostgreSQL 18 volume name, image digests, environment, and Gateway keyring checksum. Keep the old release and its Compose files available for rollback. Run the [PITR drill](postgres-backup.md#run-the-drill) on the new backup image. Reserve a separate empty S3 bucket for the 19 backup chain. Retain access to the old bucket and the 18 recovery image for the old chain's recovery window.
+2. Stop tunnel traffic, all database writers, and Gateway backup timers. Stop the Gateway in the 18 deployment. On the PostgreSQL 18 deployment, use the original backup environment and run `pgbackrest --stanza=gateway check` as `postgres`. Take a full backup with `scripts/postgres-backup full` and verify it with `pgbackrest --stanza=gateway info`. Verify the emergency keyring and passphrase copies before you proceed.
+3. Run the commands below from the original Compose deployment directory with its original environment. Set `project` to the recorded Compose project name. Set `dump_dir` to an absolute path in a directory with mode `700` on protected storage. Keep the dump and logs there because they can contain data and password hashes. If the deployment has additional Compose files, use its full file list in `old`. PostgreSQL 19 requires standard-conforming strings when loading a dump made with older tools. `PGOPTIONS` sets this mode on the dump connections.
+
+    ```sh
+    old() { timeout 2h podman compose -p "$project" -f compose.yaml -f compose.backup.yaml "$@"; }
+    umask 077
+    old exec -T -u postgres postgres env 'PGOPTIONS=-c standard_conforming_strings=on' \
+        pg_dumpall -U postgres --globals-only > "$dump_dir/globals.sql" 2> "$dump_dir/globals.log"
+    old exec -T -u postgres postgres env 'PGOPTIONS=-c standard_conforming_strings=on' \
+        pg_dump -U postgres --format=custom gateway > "$dump_dir/gateway.dump" 2> "$dump_dir/dump.log"
+    ```
+
+    Check that both commands succeeded and record control and replica row counts for validation. Stop the old stack with `old down` to free the service names and ports. Keep the original volume for rollback.
+4. In the new deployment directory, set `POSTGRES_BACKUP_IMAGE` to the tested 19 backup image digest and set the S3 configuration for the new bucket. Keep the same Gateway secrets and keyring. Set `POSTGRES_UPGRADE_VOLUME` to a new name. Use `podman volume exists` to confirm the name is unused, then create it with `podman volume create "$POSTGRES_UPGRADE_VOLUME"`. Store this override as `postgres-volume.yaml`. It is part of the 19 deployment configuration.
+
+    ```yaml
+    services:
+      postgres:
+        environment:
+          POSTGRES_DB: postgres
+    volumes:
+      postgres-data:
+        external: true
+        name: ${POSTGRES_UPGRADE_VOLUME:?Set the PostgreSQL 19 volume name}
+    ```
+
+    Use the same `project` value as for 18. Start PostgreSQL alone. Inspect the container mount at `/var/lib/postgresql` to confirm that it uses the new volume. Confirm that `SHOW server_version` reports 19 and that the `gateway` database is absent. Create the stanza in the new bucket with `new exec -T -u postgres postgres pgbackrest --stanza=gateway stanza-create`.
+
+    ```sh
+    new() { timeout 2h podman compose -p "$project" -f compose.yaml -f compose.backup.yaml -f postgres-volume.yaml "$@"; }
+    new up -d postgres
+    new exec -T -u postgres postgres psql -X -U postgres -d postgres -c 'SHOW server_version'
+    ```
+
+5. Restore the roles and database. The new cluster already has the `postgres` bootstrap role. Remove only its `CREATE ROLE` line from the globals dump and keep its attributes and grants. Stop if any restore command fails. To retry, use a new empty target volume.
+
+    ```sh
+    sed '/^CREATE ROLE postgres;$/d' "$dump_dir/globals.sql" > "$dump_dir/roles.sql"
+    new exec -T -u postgres postgres psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres \
+        --single-transaction -f - < "$dump_dir/roles.sql" > "$dump_dir/roles-restore.log" 2>&1
+    new exec -T -u postgres postgres pg_restore -U postgres --create --exit-on-error --dbname=postgres \
+        < "$dump_dir/gateway.dump" > "$dump_dir/restore.log" 2>&1
+    new exec -T -u postgres postgres vacuumdb -U postgres --analyze-in-stages gateway
+    ```
+
+6. Compare control and replica row counts and verify the reader role and grants. Keep Olist access and tunnel traffic blocked during Gateway startup and health checks. Verify `/readyz`, dashboard access, and a known replica read with a limited credential. Run `pgbackrest check`, take a full 19 backup, and check backup health before you resume traffic. Configure automated lifecycle commands to use the 19 volume override. For the backup timer's `GATEWAY_COMPOSE_FILE`, use a deployment base file that includes the override and set `COMPOSE_PROJECT_NAME` to `project` in its environment. Restart the backup timers with the 19 backup image and bucket settings. Verify the next timer result.
+7. For rollback before you reopen writes, stop the 19 stack with `new down`. Use the original deployment directory, Compose files, environment, image digests, and 18 backup bucket. Start PostgreSQL alone with `old up -d postgres` and verify the original volume and database version. Verify database contents and backup health, then start the old Gateway and resume its timers and traffic. Keep the 19 volume for investigation. If the 19 Gateway already accepted writes or refreshed OAuth tokens, fence traffic and reconcile those changes before you switch back. The 18 volume contains the data from the maintenance window.
+
+[PostgreSQL 19 migration notes](https://www.postgresql.org/docs/release/19.0/#RELEASE-19-MIGRATION)
+
 ## Set an account's Olist budget
 
 Open the account in the dashboard and set its read and write shares. Each share starts at 50%. The Gateway applies changes when you save. The Audit page records the change. The Usage page shows upstream attempts by account in the last minute.

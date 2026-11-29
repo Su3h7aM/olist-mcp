@@ -1,5 +1,14 @@
 # shellcheck shell=sh
-# Throwaway PostgreSQL for the local stacks. Source this file, do not run it.
+# Source this file from the repository root.
+
+# The base Compose service owns the pin for local tests, CI and backup builds.
+postgres_image() {
+    awk '
+        /^  [^ ]/ { postgres = ($0 == "  postgres:") }
+        postgres && $1 == "image:" { print $2; found = 1; exit }
+        END { if (!found) exit 1 }
+    ' compose.yaml
+}
 
 # find_runtime sets runtime to a working container engine.
 find_runtime() {
@@ -18,8 +27,9 @@ find_runtime() {
 # container, and a second start with the same name fails. It sets container (for
 # stop_postgres, also after a failure) and database_port.
 start_postgres() {
+    pg_image=$(postgres_image)
     container=$(timeout 180 "$runtime" run --detach --rm --name "$2" -e POSTGRES_HOST_AUTH_METHOD=trust -e "POSTGRES_DB=$1" \
-        -p 127.0.0.1::5432 docker.io/library/postgres:18-alpine)
+        -p 127.0.0.1::5432 "$pg_image")
     database_port=$(timeout 10 "$runtime" port "$container" 5432/tcp)
     database_port=${database_port##*:}
 

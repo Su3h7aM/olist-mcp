@@ -4,6 +4,8 @@ set -eu
 umask 077
 cd "$(dirname "$0")/.."
 
+. scripts/lib/postgres.sh
+pg_image=$(postgres_image)
 engine=${CONTAINER_ENGINE:-podman}
 scratch=.agents/scratch/0043
 mkdir -p "$scratch"
@@ -53,7 +55,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
-timeout 15m "$engine" build --iidfile "$work/image-id" -f scripts/backup/Containerfile -t "$POSTGRES_BACKUP_IMAGE" scripts/backup
+timeout 15m "$engine" build --build-arg "POSTGRES_IMAGE=$pg_image" --iidfile "$work/image-id" -f scripts/backup/Containerfile -t "$POSTGRES_BACKUP_IMAGE" scripts/backup
 image=$(cat "$work/image-id")
 image_digest=$(container image inspect "$image" --format '{{.Digest}}')
 timeout 2m go build -o "$work/keyring" ./scripts/backup/testdata/keyring/main.go
@@ -88,6 +90,7 @@ wait_sql() {
 }
 backup() { timeout 180s "$engine" exec -u postgres "$source_id" pgbackrest --stanza=gateway "$@"; }
 wait_sql "$source_id"
+server_version=$(sql "$source_id" -c 'SHOW server_version' </dev/null)
 # Retry stanza creation while the private bucket starts.
 remaining=20
 until backup --io-timeout=3 --db-timeout=5 --protocol-timeout=10 stanza-create; do
@@ -154,6 +157,7 @@ compose -f "$work/restore.yaml" up -d --no-deps postgres
 restore_id=$(service_id postgres)
 check_private_service "$restore_id"
 wait_sql "$restore_id"
+[ "$(sql "$restore_id" -c 'SHOW server_version' </dev/null)" = "$server_version" ]
 [ "$(sql "$restore_id" -c 'SELECT pg_is_in_recovery()' </dev/null)" = f ]
 [ "$(sql "$restore_id" -c 'SHOW archive_mode' </dev/null)" = off ]
 [ "$(sql "$restore_id" -c 'SELECT count(*) FROM replica.records' </dev/null)" = 3 ]
@@ -161,5 +165,5 @@ wait_sql "$restore_id"
 [ "$(sql "$restore_id" -c 'SELECT count(*) FROM control.tokens' </dev/null)" = 1 ]
 sql "$restore_id" -c 'SELECT sealed FROM control.tokens' </dev/null | "$work/keyring" open "$work/keyring-emergency"
 now=$(date +%s)
-printf 'PASS: encrypted full and differential backups via TLS, target %s, 3 replica rows, 1 token, only the before-target marker, emergency keyring opened the token. Restore %ss. Total %ss. Image manifest %s.\n' \
-    "$target" "$((now - restore_started))" "$((now - started))" "$image_digest"
+printf 'PASS: PostgreSQL %s, encrypted full and differential backups via TLS, target %s, 3 replica rows, 1 token, only the before-target marker, emergency keyring opened the token. Restore %ss. Total %ss. Image manifest %s.\n' \
+    "$server_version" "$target" "$((now - restore_started))" "$((now - started))" "$image_digest"

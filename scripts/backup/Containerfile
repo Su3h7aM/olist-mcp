@@ -1,4 +1,5 @@
-FROM docker.io/library/postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71 AS build
+ARG POSTGRES_IMAGE
+FROM ${POSTGRES_IMAGE} AS build
 RUN apk add --no-cache build-base meson curl curl-dev bzip2-dev lz4-dev openssl-dev libpq-dev libxml2-dev zlib-dev zstd-dev
 WORKDIR /build
 RUN curl -fsSL --retry 3 --max-time 120 -o pgbackrest.tar.gz https://github.com/pgbackrest/pgbackrest/releases/download/release/2.60.1/pgbackrest-2.60.1.tar.gz \
@@ -8,7 +9,7 @@ RUN curl -fsSL --retry 3 --max-time 120 -o pgbackrest.tar.gz https://github.com/
     && meson compile -j 4 -C out \
     && strip out/src/pgbackrest
 
-FROM docker.io/library/postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+FROM ${POSTGRES_IMAGE}
 RUN apk add --no-cache ca-certificates jq libbz2 libpq libxml2 lz4-libs zstd-libs \
     && mkdir -p /var/log/pgbackrest \
     && chown postgres:postgres /var/log/pgbackrest

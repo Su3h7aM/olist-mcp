@@ -5,7 +5,7 @@ The Gateway backs up the entire PostgreSQL cluster, including the replica and co
 ## Set up the repository and backup host
 
 1. Create a dedicated bucket at the selected provider. Record the endpoint, region, bucket, repository path (`/olist-gateway`), stanza (`gateway`), database major version and Gateway release in the recovery inventory. Give the backup identity list, read, write and delete access to this repository. Expiry needs delete access. If possible, use a separate read-only identity for recovery. Use a trusted endpoint certificate. Review provider lifecycle rules and versioning with the retention owner. A lifecycle rule must never expire current objects from a pgBackRest chain.
-2. Build and drill the PostgreSQL image. Build from the repository root with `podman build -f scripts/backup/Containerfile -t localhost/olist-postgres-backup scripts/backup`. The release process must publish the tested image to the deployment registry and record its manifest digest and architecture in the recovery inventory. Use `registry/path@sha256:…` for `POSTGRES_BACKUP_IMAGE` on both the source and the replacement host. The [Containerfile](../../scripts/backup/Containerfile) records the PostgreSQL image digest and the verified pgBackRest release hash. Test each image change with the drill before deploy.
+2. Build and drill the PostgreSQL image. Build from the repository root with the commands in [the local example](#try-the-local-s3-example). The release process must publish the tested image to the deployment registry and record its manifest digest and architecture in the recovery inventory. Use `registry/path@sha256:…` for `POSTGRES_BACKUP_IMAGE` on both the source and the replacement host. The [base Compose file](../../compose.yaml) records the PostgreSQL image digest. The [backup Containerfile](../../scripts/backup/Containerfile) records the verified pgBackRest release hash. Test each image change with the drill before deploy.
 3. Put the repository passphrase and S3 credentials outside the checkout in `BACKUP_SECRET_DIR`. Name the files `backup-passphrase`, `backup-s3-key` and `backup-s3-key-secret`. The PostgreSQL OS user in the container must be able to read them. Limit access on the host to the deployment user and the mapped PostgreSQL OS user. For a rootless Podman deployment, use `podman unshare` to check mapped file ownership. The pinned image uses PostgreSQL UID and GID 70. Use these mounts on both the source and replacement host.
 4. Set `POSTGRES_BACKUP_IMAGE`, `BACKUP_SECRET_DIR`, `PGBACKREST_REPO1_S3_ENDPOINT`, `PGBACKREST_REPO1_S3_REGION` and `PGBACKREST_REPO1_S3_BUCKET`. The endpoint is a DNS name. The fragment uses path-style S3 requests and port 443. For a provider with a different port or CA, also pass `PGBACKREST_REPO1_STORAGE_PORT` or `PGBACKREST_REPO1_STORAGE_CA_FILE` into the `postgres` service and mount any required CA as read-only. Keep certificate verification on.
 5. Prepare the base Compose settings and secret files in the [Gateway runbook](gateway-compose.md). Add `-f compose.backup.yaml` after the base Compose file for every lifecycle command. The backup fragment supplies the `postgres` image, archive settings and mounts. The base service supplies the PostgreSQL credentials, network and persistent volume at `/var/lib/postgresql`. The backup jobs use local database superuser `postgres` over `/var/run/postgresql`. If the base service has custom PostgreSQL options, include them when you merge the `command` list. Leave the PostgreSQL port private.
@@ -36,7 +36,9 @@ export PGBACKREST_REPO1_S3_REGION=us-east-1
 export PGBACKREST_REPO1_S3_BUCKET=backup-trial
 
 timeout 30s scripts/backup-example-prepare "$BACKUP_SECRET_DIR"
-timeout 15m podman build -f scripts/backup/Containerfile -t "$POSTGRES_BACKUP_IMAGE" scripts/backup
+. scripts/lib/postgres.sh
+pg_image=$(postgres_image)
+timeout 15m podman build --build-arg "POSTGRES_IMAGE=$pg_image" -f scripts/backup/Containerfile -t "$POSTGRES_BACKUP_IMAGE" scripts/backup
 trial() {
     timeout 6m podman compose -p olist-backup-trial \
         -f compose.yaml -f compose.backup.yaml -f compose.backup-example.yaml "$@"
@@ -112,5 +114,5 @@ Record the drill result, image digests, time to retrieve emergency copies, provi
 ## References
 
 - [pgBackRest user guide](https://pgbackrest.org/user-guide.html), [configuration and retention](https://pgbackrest.org/configuration.html), and [2.60.1 source release](https://github.com/pgbackrest/pgbackrest/releases/tag/release%2F2.60.1).
-- [PostgreSQL 18 continuous archiving and point-in-time recovery](https://www.postgresql.org/docs/18/continuous-archiving.html).
+- [PostgreSQL 19 continuous archiving and point-in-time recovery](https://www.postgresql.org/docs/19/continuous-archiving.html).
 - [SeaweedFS 4.55 release](https://github.com/seaweedfs/seaweedfs/releases/tag/4.55) and [quick start](https://github.com/seaweedfs/seaweedfs/blob/4.55/README.md).

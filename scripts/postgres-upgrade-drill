@@ -1,0 +1,114 @@
+#!/bin/sh
+#MISE description="Verify a PostgreSQL 18 to 19 volume upgrade and rollback with fictional data"
+set -eu
+umask 077
+cd -- "$(dirname -- "$0")/.."
+
+engine=${CONTAINER_ENGINE:-podman}
+scratch=.agents/scratch/0067
+mkdir -p "$scratch"
+work=$(mktemp -d "$PWD/$scratch/gateway-upgrade-XXXXXXXX")
+project=$(printf '%s' "${work##*/}" | tr '[:upper:]' '[:lower:]')
+export GATEWAY_PUBLIC_URL=https://web.example.invalid GATEWAY_SECRET_DIR="$work"
+export POSTGRES_UPGRADE_VOLUME="$project-pg19"
+
+cat > "$work/source.yaml" <<'YAML'
+services:
+  postgres:
+    image: docker.io/library/postgres:18.7-alpine3.24@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+YAML
+cat > "$work/target.yaml" <<'YAML'
+services:
+  postgres:
+    environment:
+      POSTGRES_DB: postgres
+volumes:
+  postgres-data:
+    external: true
+    name: ${POSTGRES_UPGRADE_VOLUME:?Set a new PostgreSQL 19 volume name}
+YAML
+
+container() { timeout 30s "$engine" "$@"; }
+compose() { timeout 120s "$engine" compose -p "$project" -f compose.yaml "$@"; }
+old() { compose -f "$work/source.yaml" "$@"; }
+new() { compose -f "$work/target.yaml" "$@"; }
+cleanup() {
+    status=$?
+    trap - EXIT HUP INT TERM
+    if [ "$status" -ne 0 ]; then
+        compose logs --tail 25 postgres >&2 || :
+    fi
+    old down --volumes || status=1
+    if [ "${target_created:-}" = yes ]; then
+        container volume rm "$POSTGRES_UPGRADE_VOLUME" || status=1
+    fi
+    rm -rf -- "$work"
+    exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+openssl rand -hex 24 > "$work/postgres-password"
+touch "$work/database-url" "$work/encryption-keys"
+wait_postgres() {
+    remaining=45
+    until "$1" exec -T -u postgres postgres pg_isready -q -h 127.0.0.1 -U postgres -d postgres >/dev/null 2>&1; do
+        remaining=$((remaining - 1))
+        [ "$remaining" -gt 0 ] || return 1
+        sleep 1
+    done
+}
+mounted_volume() {
+    id=$(container ps -q --filter "label=com.docker.compose.project=$project" --filter 'label=com.docker.compose.service=postgres')
+    container inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql"}}{{.Name}}{{end}}{{end}}' "$id"
+}
+query() {
+    stack=$1
+    shift
+    "$stack" exec -T -u postgres postgres psql -X -v ON_ERROR_STOP=1 -qAt -U postgres "$@"
+}
+
+old up -d postgres
+wait_postgres old
+source_volume=$(mounted_volume)
+[ -n "$source_volume" ]
+[ "$(query old -d postgres -c 'SHOW server_version_num')" -ge 180000 ]
+[ "$(query old -d postgres -c 'SHOW server_version_num')" -lt 190000 ]
+query old -d gateway <<'SQL'
+CREATE ROLE gateway_replica_reader NOLOGIN;
+CREATE SCHEMA replica;
+CREATE SCHEMA control;
+CREATE TABLE replica.records (id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name text NOT NULL);
+INSERT INTO replica.records (name) VALUES ('fictional item');
+CREATE TABLE control.markers (id integer PRIMARY KEY);
+INSERT INTO control.markers VALUES (10);
+GRANT USAGE ON SCHEMA replica TO gateway_replica_reader;
+GRANT SELECT ON replica.records TO gateway_replica_reader;
+SQL
+
+old exec -T -u postgres postgres env 'PGOPTIONS=-c standard_conforming_strings=on' pg_dumpall -U postgres --globals-only > "$work/globals.sql"
+old exec -T -u postgres postgres env 'PGOPTIONS=-c standard_conforming_strings=on' pg_dump -U postgres --format=custom gateway > "$work/gateway.dump"
+old down
+container volume create "$POSTGRES_UPGRADE_VOLUME" >/dev/null
+target_created=yes
+
+new up -d postgres
+wait_postgres new
+[ "$(mounted_volume)" = "$POSTGRES_UPGRADE_VOLUME" ]
+[ "$(query new -d postgres -c 'SHOW server_version_num')" -ge 190000 ]
+[ "$(query new -d postgres -c 'SHOW server_version_num')" -lt 200000 ]
+# initdb already created postgres. Keep the ALTER ROLE and all grants.
+sed '/^CREATE ROLE postgres;$/d' "$work/globals.sql" > "$work/roles.sql"
+query new -d postgres --single-transaction -f - < "$work/roles.sql"
+new exec -T -u postgres postgres pg_restore -U postgres --create --exit-on-error --dbname=postgres < "$work/gateway.dump"
+[ "$(query new -d gateway -c 'SET ROLE gateway_replica_reader; SELECT name FROM replica.records')" = 'fictional item' ]
+[ "$(query new -d gateway -c 'SELECT id FROM control.markers')" = 10 ]
+[ "$(query new -d gateway -c "INSERT INTO replica.records (name) VALUES ('target only') RETURNING id")" = 2 ]
+
+new down
+old up -d postgres
+wait_postgres old
+[ "$(mounted_volume)" = "$source_volume" ]
+[ "$(query old -d gateway -c 'SELECT name FROM replica.records')" = 'fictional item' ]
+[ "$(query old -d gateway -c 'SELECT id FROM control.markers')" = 10 ]
+echo 'PASS: PostgreSQL 18 dump restored on 19 with role grants and sequence state. Rollback restarted the original 18 volume.'

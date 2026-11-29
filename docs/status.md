@@ -7,6 +7,7 @@ Pending items and blocked steps. Phase progress is in the checkboxes of `PLAN.md
 | item | why | owner | issue |
 | --- | --- | --- | --- |
 | Olist refresh rotation, token error responses, over-limit status code | documented flow is known (`docs/olist-api.md`); these details are not documented and need one live test with an authorized account | developer | 0004 |
+| Pilot PostgreSQL 18 to 19 upgrade | needs developer approval and a maintenance window. Use the [volume upgrade runbook](runbooks/gateway-compose.md#upgrade-an-existing-postgresql-18-volume) | coordinator | 0067 |
 | Pilot with one real account | needs authorized accounts and real data | developer | 0012 |
 | Mirror live write check | needs an authorized account and a disposable orçamento | developer | 0029 |
 | Order list filters with unspecified rules (text, dates, markers, `orderBy`) and accepted date formats for the update window | contract does not define them; they stay read-through until one live check on the pilot account (P0026-1) | developer | 0026 |
