@@ -16,8 +16,9 @@ const (
 	// FormPage narrows a page that is one form, so that fields and their text
 	// stay easy to read. It starts at the left edge of the column.
 	FormPage = "w-full max-w-3xl"
-	// WideFormPage is a long form with choices side by side.
-	WideFormPage = "w-full max-w-5xl"
+	// WideFormPage is a long form with choices side by side, in the middle of
+	// the column.
+	WideFormPage = "mx-auto w-full max-w-5xl"
 	// Section is the padding of each card section; sections after the first
 	// add Separated.
 	Section   = "px-4 py-5 sm:px-6"

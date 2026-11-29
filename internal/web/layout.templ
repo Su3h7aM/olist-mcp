@@ -97,7 +97,7 @@ templ layout(p page) {
 // column. The bottom corners of a tab are square, so that the line under the
 // current one is straight.
 templ mainNav(p page) {
-	<nav aria-label="Main" class={ components.Column, "flex flex-wrap gap-x-3" }>
+	<nav aria-label="Main" class={ components.Column, "flex flex-wrap justify-center gap-x-3" }>
 		for _, entry := range sections {
 			<a
 				href={ templ.SafeURL(p.base + entry.path) }

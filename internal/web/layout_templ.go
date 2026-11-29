@@ -520,7 +520,7 @@ func mainNav(p page) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var25 = []any{components.Column, "flex flex-wrap gap-x-3"}
+			var templ_7745c5c3_Var25 = []any{components.Column, "flex flex-wrap justify-center gap-x-3"}
 			templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var25...)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
