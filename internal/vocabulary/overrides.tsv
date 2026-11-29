@@ -841,6 +841,7 @@ query	-	"statusCrm"	crm_status
 query	-	"tipo"	type
 query	-	"tipoData"	date_type
 query	gateway	"contas"	accounts
+relation	caixa	"anexos"	attachments	cash_entry_attachments
 relation	caixa	"categoria"	revenue_expense_category	revenue_expense_categories
 relation	caixa	"conta"	financial_account	financial_accounts
 relation	caixa	"contato"	contact	contacts
@@ -1114,6 +1115,7 @@ table	-	"usuarios"	users
 table	-	"vendedores"	sellers
 table	contas-pagar	"recebimentos"	payable_receipts
 table	contas-receber	"recebimentos"	receivable_receipts
+table	caixa	"anexos"	cash_entry_attachments
 table	contatos	"pessoas"	contact_people
 table	estoque	"depositos"	stock_item_deposits
 table	estoque	"logs-movimentacao"	stock_movement_logs

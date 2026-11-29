@@ -47,8 +47,8 @@ Source column: file under `olist-api-v3/operations/` in the `olist-api` corpus. 
 | `ListarCrmAssuntoMarcadoresAction` | `/crm/assuntos/{idAssunto}/marcadores` | child list † | none | `crm_subjects.markers` | missing | get_crm-assuntos-idAssunto-marcadores.md:1 |
 | `ListarCrmEstagiosAction` | `/crm/estagios` | list † | `crm_stages` | `crm_stages` | replicated | get_crm-estagios.md:1 |
 | `ObterCrmEstagioAction` | `/crm/estagios/{idEstagio}` | detail | `crm_stages` | `crm_stages` | replicated | get_crm-estagios-idEstagio.md:1 |
-| `ListarLancamentosCaixaAction` | `/caixa` | list | none | `cash_entries` | missing | get_caixa.md:1 |
-| `ObterLancamentoCaixaAction` | `/caixa/{idLancamento}` | detail | none | `cash_entries` | missing | get_caixa-idLancamento.md:1 |
+| `ListarLancamentosCaixaAction` | `/caixa` | list | `cash_entries` | `cash_entries` | replicated | get_caixa.md:1 |
+| `ObterLancamentoCaixaAction` | `/caixa/{idLancamento}` | detail | `cash_entries` + `cash_entry_attachments` | `cash_entries` + `cash_entry_attachments` | replicated | get_caixa-idLancamento.md:1 |
 | `ListarArvoreCategoriasAction` | `/categorias/todas` | singleton | none | `product_categories` | missing | get_categorias-todas.md:1 |
 | `ObterCategoriaAction` | `/categorias/{idCategoria}` | detail | none | `product_categories` | missing | get_categorias-idCategoria.md:1 |
 | `ListarCategoriasReceitaDespesaAction` | `/categorias-receita-despesa` | list | `revenue_expense_categories` | `revenue_expense_categories` | replicated | get_categorias-receita-despesa.md:1 |
@@ -77,8 +77,8 @@ Source column: file under `olist-api-v3/operations/` in the `olist-api` corpus. 
 | `ObterAgrupamentoAction` | `/expedicao/{idAgrupamento}` | detail | none | `shipments` + `shipment_packages` | missing | get_expedicao-idAgrupamento.md:1 |
 | `ObterEtiquetasAgrupamentoAction` | `/expedicao/{idAgrupamento}/etiquetas` | other | none | none | exclude: label URLs, expire | get_expedicao-idAgrupamento-etiquetas.md:1 |
 | `ObterEtiquetasExpedicaoAgrupamentoAction` | `/expedicao/{idAgrupamento}/expedicao/{idExpedicao}/etiquetas` | other | none | none | exclude: label URLs, expire | get_expedicao-idAgrupamento-expedicao-idExpedicao-etiquetas.md:1 |
-| `ListarExtratosBancariosAction` | `/extratos-bancarios` | list | none | `bank_statements` | missing | get_extratos-bancarios.md:1 |
-| `ObterExtratoBancarioAction` | `/extratos-bancarios/{idExtratoBancario}` | detail | none | `bank_statements` + `bank_statement_movements` | missing | get_extratos-bancarios-idExtratoBancario.md:1 |
+| `ListarExtratosBancariosAction` | `/extratos-bancarios` | list | `bank_statements` | `bank_statements` | replicated | get_extratos-bancarios.md:1 |
+| `ObterExtratoBancarioAction` | `/extratos-bancarios/{idExtratoBancario}` | detail | `bank_statements` + `bank_statement_movements` | `bank_statements` + `bank_statement_movements` | replicated | get_extratos-bancarios-idExtratoBancario.md:1 |
 | `ListarFormasPagamentoAction` | `/formas-pagamento` | list | `payment_types` | `payment_types` | partial: reference row only; no list sync | get_formas-pagamento.md:1 |
 | `ObterFormaPagamentoAction` | `/formas-pagamento/{idFormaPagamento}` | detail | `payment_types` | `payment_types` | partial: reference row only; no list sync | get_formas-pagamento-idFormaPagamento.md:1 |
 | `ListarFormasRecebimentoAction` | `/formas-recebimento` | list | `receiving_methods` | `receiving_methods` | partial: reference row only; no list sync | get_formas-recebimento.md:1 |
@@ -177,8 +177,8 @@ Migration 023 landed before this file (`internal/storage/migrations/023_english_
 | service_orders | none | `service_orders` | `ListarOrdemServicoAction` ‡ | `ObterOrdemServicoAction` | missing |
 | picking_orders | none | `picking_orders`, `picking_order_items` | `ListarSeparacaoAction` | `ObterSeparacaoAction` | missing |
 | shipments | none | `shipments`, `shipment_packages` | `ListarAgrupamentosAction` | `ObterAgrupamentoAction` | missing |
-| cash_entries | none | `cash_entries` | `ListarLancamentosCaixaAction` | `ObterLancamentoCaixaAction` | missing |
-| bank_statements | none | `bank_statements`, `bank_statement_movements` | `ListarExtratosBancariosAction` | `ObterExtratoBancarioAction` | missing |
+| cash_entries | `cash_entries`, `cash_entry_attachments` | `cash_entries`, `cash_entry_attachments` | `ListarLancamentosCaixaAction` | `ObterLancamentoCaixaAction` | replicated |
+| bank_statements | `bank_statements`, `bank_statement_movements` | `bank_statements`, `bank_statement_movements` | `ListarExtratosBancariosAction` | `ObterExtratoBancarioAction` | replicated |
 | financial_accounts | `financial_accounts` | `financial_accounts` | `ListarContasFinanceirasAction` | — | replicated |
 | bank_accounts | `bank_accounts` | `bank_accounts` | `ListarContasBancariasAction` | — | replicated |
 | users | `users` | `users` | `ListarUsuariosAction` | — | replicated |
@@ -469,7 +469,7 @@ The groups below touch disjoint tables, so agents can work on them at the same t
 | J. Quotes | quotes, quote_items, quote_templates | A, B, C, F | K, L, M |
 | K. Purchase orders | purchase_orders, purchase_order_items | B, F | J, L, M |
 | L. Service orders | service_orders | A, C | J, K, M |
-| M. Cash and statements | cash_entries, bank_statements, bank_statement_movements | C | J, K, L |
+| M. Cash and statements | cash_entries, cash_entry_attachments, bank_statements, bank_statement_movements | C | J, K, L |
 | N. Picking and shipments | picking_orders, picking_order_items, shipments, shipment_packages | I (orders), F (invoices) | each other (two agents) |
 | O. CRM detail | crm_actions, crm_annotations, `crm_subjects` markers | C (users, subjects) | N |
 

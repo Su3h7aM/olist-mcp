@@ -192,6 +192,7 @@ func init() {
 		{Resource: invoices, Reference: true, Detail: DetailPolicy{Operation: "ObterNotaFiscalAction"}},
 	}
 	registry = append(registry, groupCResources()...)
+	registry = append(registry, groupMResources()...)
 }
 
 var financialTypedFields = []typedField{

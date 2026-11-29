@@ -28,6 +28,7 @@ scan scans seller sellers seq series shipping sku status synced table tax
 total transaction type types unit updated value write
 accounts action actions additional address annotation annotations archived channel cnpj
 communication company complement count country crm department description details extension
+accrual attachments cash children entries entry external file history mark movements reconciled statement statements url
 financial group legal limit mobile municipality nbs neighborhood next notes postal recent
 regime registration rg sales service services singleton sped stage stages star state subject subjects trade users
 `)

@@ -3,10 +3,10 @@ package replica
 import "strings"
 
 // typedField maps a scalar to its JSON path in the list and detail responses.
-// An empty list path uses the detail path. Detail-only fields have no list path.
+// An empty list path uses the detail path. The flags limit a field to one response.
 type typedField struct {
 	column, cast, detailPath, listPath string
-	detailOnly                         bool
+	detailOnly, listOnly               bool
 }
 
 type typedProjection struct {
@@ -16,6 +16,9 @@ type typedProjection struct {
 func projectFields(fields []typedField, detail bool, alias, payload string) typedProjection {
 	var p typedProjection
 	for _, field := range fields {
+		if detail && field.listOnly {
+			continue
+		}
 		path := field.detailPath
 		if !detail {
 			if field.detailOnly {
@@ -33,7 +36,12 @@ func projectFields(fields []typedField, detail bool, alias, payload string) type
 		p.columns += "," + field.column
 		p.values += "," + value
 		p.assignments += "," + observedUpsert(alias, field.column, payload, key)
-		p.observedAssignments += "," + assignObserved(field.column, "r", key, value, alias, " AND "+alias+".revision <= $4")
+		guard := " AND " + alias + ".revision <= $4"
+		if field.listOnly {
+			// The list revision guards fields that the detail cannot update.
+			guard = ""
+		}
+		p.observedAssignments += "," + assignObserved(field.column, "r", key, value, alias, guard)
 	}
 	return p
 }

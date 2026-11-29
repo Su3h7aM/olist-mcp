@@ -1,0 +1,238 @@
+package replica
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+var (
+	cashEntries        = Resource{Name: "cash_entries", Label: "Cash entries", Interval: 15 * time.Minute}
+	bankStatements     = Resource{Name: "bank_statements", Label: "Bank statements", Interval: 15 * time.Minute}
+	statementMovements = Resource{Name: "bank_statement_movements"}
+	cashAttachments    = Resource{Name: "cash_entry_attachments"}
+)
+
+const (
+	cashListType   = schemaProperties + "ListagemLancamentosCaixaResponseModel/properties/tipo"
+	cashDetailType = schemaProperties + "ObterLancamentoCaixaResponseModel/properties/tipo"
+	movementScope  = schemaProperties + "MovimentacaoExtratoBancarioResponseModel/properties/"
+)
+
+type financeRelation struct {
+	ResourceRelation
+	path string
+}
+
+var (
+	financeAccount       = financeRelation{ResourceRelation{"financial_account_id", financialAccounts}, "conta"}
+	financeContact       = financeRelation{ResourceRelation{"contact_id", Contacts}, "contato"}
+	financeCategory      = financeRelation{ResourceRelation{"revenue_expense_category_id", revenueExpenseCategories}, "categoria"}
+	movementCashEntry    = financeRelation{ResourceRelation{"cash_entry_id", cashEntries}, "lancamentoCaixa"}
+	financeHistoryFields = []typedField{
+		{column: "history", detailPath: "historico"},
+		{column: "date", cast: "date", detailPath: "data"},
+		{column: "value", cast: "numeric", detailPath: "valor"},
+	}
+)
+
+func groupMResources() []ResourceSpec {
+	return []ResourceSpec{
+		financeResource(cashEntries, "ListarLancamentosCaixaAction", "ObterLancamentoCaixaAction",
+			append(slices.Clone(financeHistoryFields),
+				typedField{column: "accrual_date", cast: "date", detailPath: "dataCompetencia"},
+				typedField{column: "markers", cast: "jsonb", detailPath: "marcadores", detailOnly: true}),
+			[]financeRelation{financeAccount, financeContact, financeCategory}, cashListType, cashDetailType, storeCashAttachments),
+		financeResource(bankStatements, "ListarExtratosBancariosAction", "ObterExtratoBancarioAction", []typedField{
+			{column: "file", detailPath: "arquivo"},
+			{column: "date", cast: "date", detailPath: "data"},
+			{column: "entry_count", cast: "numeric", detailPath: "totalLancamentos", listOnly: true},
+			{column: "reconciled_entry_count", cast: "numeric", detailPath: "totalLancamentosConciliados", listOnly: true},
+		}, []financeRelation{financeAccount}, "", "", storeStatementMovements),
+		{Resource: statementMovements, Parent: bankStatements, typedFields: financeHistoryFields,
+			Relations: []ResourceRelation{{"bank_statement_id", bankStatements}, financeCategory.ResourceRelation, financeContact.ResourceRelation, movementCashEntry.ResourceRelation}},
+		{Resource: cashAttachments, Parent: cashEntries, Relations: []ResourceRelation{{"cash_entry_id", cashEntries}}, typedFields: []typedField{
+			{column: "olist_id", cast: "bigint", detailPath: "id"},
+			{column: "url", detailPath: "url"},
+			{column: "external", cast: "boolean", detailPath: "externo"},
+		}},
+	}
+}
+
+type financeChildren func(context.Context, Tx, string, int64, int64, fields) error
+
+func financeResource(r Resource, list, detail string, typed []typedField, refs []financeRelation, listType, detailType string, children financeChildren) ResourceSpec {
+	relations := make([]ResourceRelation, len(refs))
+	for i, ref := range refs {
+		relations[i] = ref.ResourceRelation
+	}
+	return ResourceSpec{
+		Resource: r, Reference: true, ListOperation: list, typedFields: typed, Relations: relations, DecodePage: decodeReferencePage,
+		StorePage: func(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64, _ bool) error {
+			return r.storeReferenceSweep(ctx, tx, account, page, revision, scan, referenceListID,
+				func(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
+					return storeFinanceFields(ctx, tx, r, account, id, revision, body, refs, listType, nil)
+				})
+		},
+		Detail: DetailPolicy{
+			Operation: detail, PendingPredicate: detailPending, OrderBy: referenceOrder, MissingFields: ",detail_loaded=false", Refresh: standardDetailRefresh,
+			Store: func(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
+				if err := r.StoreReferenceDetail(ctx, tx, account, id, revision, body); err != nil {
+					return err
+				}
+				return storeFinanceFields(ctx, tx, r, account, id, revision, body, refs, detailType, children)
+			},
+		},
+	}
+}
+
+func storeFinanceFields(ctx context.Context, tx Tx, r Resource, account string, id, revision int64, body []byte, refs []financeRelation, typeScope string, children financeChildren) error {
+	guard, assignments := "list_revision=$3 AND list_item=$4", r.typedProjection(false, "p", "list_item").observedAssignments
+	if children != nil {
+		guard, assignments = "revision=$3 AND detail=$4", ""
+	}
+	var parentID int64
+	var storedRevision int64
+	var unchecked bool
+	err := tx.QueryRow(ctx, `SELECT id,revision,detail_checked_at IS NULL FROM `+r.Table()+`
+ WHERE account_id=$1 AND olist_id=$2 AND deleted_at IS NULL AND `+guard, account, id, revision, body).Scan(&parentID, &storedRevision, &unchecked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var item fields
+	if err := json.Unmarshal(body, &item); err != nil {
+		return err
+	}
+	// A newer embedded identity does not carry the fields of a standalone list.
+	if unchecked || storedRevision <= revision {
+		if err := storeFinanceLinks(ctx, tx, r, account, parentID, revision, item, refs); err != nil {
+			return err
+		}
+		if value := item["tipo"]; typeScope != "" && value != nil {
+			slug, err := observationEnum(value, typeScope)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `UPDATE `+r.Table()+` SET type=$2 WHERE id=$1`, parentID, slug); err != nil {
+				return err
+			}
+		}
+	}
+	if children != nil {
+		return children(ctx, tx, account, parentID, revision, item)
+	}
+	projectionRevision := revision
+	if unchecked {
+		projectionRevision = max(revision, storedRevision)
+	}
+	_, err = tx.Exec(ctx, `UPDATE `+r.Table()+` p SET detail_pending=(p.detail_pending OR p.detail_checked_at IS NULL)`+assignments+`
+ FROM (SELECT $5::jsonb r) item WHERE p.id=$1 AND p.account_id=$2 AND p.olist_id=$3`, parentID, account, id, projectionRevision, body)
+	return err
+}
+
+func storeFinanceLinks(ctx context.Context, tx Tx, r Resource, account string, id, revision int64, item fields, refs []financeRelation) error {
+	for _, ref := range refs {
+		if payload := item[ref.path]; payload != nil {
+			key, err := StoreReference(ctx, tx, account, ref.Target.Name, revision, payload, false)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `UPDATE `+r.Table()+` SET `+ref.Column+`=$2 WHERE id=$1`, id, key); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func financeChildItems(item fields, path string) ([]json.RawMessage, error) {
+	if item[path] == nil {
+		return nil, nil
+	}
+	var children []json.RawMessage
+	if json.Unmarshal(item[path], &children) != nil || children == nil {
+		return nil, errors.New("invalid " + path + " array")
+	}
+	return children, nil
+}
+
+func storeStatementMovements(ctx context.Context, tx Tx, account string, parentID, revision int64, item fields) error {
+	children, err := financeChildItems(item, "movimentacoes")
+	if err != nil || children == nil {
+		return err
+	}
+	if err := validateListIDs(children, referenceListID); err != nil {
+		return err
+	}
+	projection := statementMovements.typedProjection(true, "m", "raw")
+	statement := `INSERT INTO ` + statementMovements.Table() + ` AS m
+ (account_id,bank_statement_id,olist_id,revision,raw,type,status` + projection.columns + `)
+ SELECT $1,$2,$3,$4,r,$6,$7` + projection.values + ` FROM (SELECT $5::jsonb r) item
+ ON CONFLICT (account_id,olist_id) DO UPDATE SET bank_statement_id=excluded.bank_statement_id,
+ revision=excluded.revision,raw=excluded.raw,type=excluded.type,status=excluded.status,
+ synced_at=excluded.synced_at,deleted_at=NULL` + projection.assignments + `
+ WHERE replica.observation_is_current(m.revision,excluded.revision,NULL,NULL) RETURNING id`
+	for _, body := range children {
+		var movement fields
+		if err := json.Unmarshal(body, &movement); err != nil {
+			return err
+		}
+		kind, err := observationEnum(movement["tipo"], movementScope+"tipo")
+		if err != nil {
+			return err
+		}
+		status, err := observationEnum(movement["situacao"], movementScope+"situacao")
+		if err != nil {
+			return err
+		}
+		var id int64
+		err = tx.QueryRow(ctx, statement, account, parentID, movement.id("id"), revision, body, kind, status).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if err := storeFinanceLinks(ctx, tx, statementMovements, account, id, revision, movement, []financeRelation{financeCategory, financeContact, movementCashEntry}); err != nil {
+			return err
+		}
+	}
+	return tombstoneFinanceChildren(ctx, tx, statementMovements, "bank_statement_id", account, parentID, revision)
+}
+
+func storeCashAttachments(ctx context.Context, tx Tx, account string, parentID, revision int64, item fields) error {
+	children, err := financeChildItems(item, "anexos")
+	if err != nil || children == nil {
+		return err
+	}
+	projection := cashAttachments.typedProjection(true, "a", "raw")
+	statement := `INSERT INTO ` + cashAttachments.Table() + ` AS a (account_id,cash_entry_id,ordinal,revision,raw` + projection.columns + `)
+ SELECT $1,$2,$3,$4,r` + projection.values + ` FROM (SELECT $5::jsonb r) item
+ ON CONFLICT (cash_entry_id,ordinal) DO UPDATE SET revision=excluded.revision,raw=excluded.raw,
+ synced_at=excluded.synced_at,deleted_at=NULL,olist_id=excluded.olist_id,url=excluded.url,external=excluded.external
+ WHERE replica.observation_is_current(a.revision,excluded.revision,NULL,NULL)`
+	for ordinal, body := range children {
+		var attachment fields
+		if json.Unmarshal(body, &attachment) != nil || attachment == nil {
+			return errors.New("invalid cash attachment")
+		}
+		if _, err := tx.Exec(ctx, statement, account, parentID, ordinal, revision, body); err != nil {
+			return err
+		}
+	}
+	return tombstoneFinanceChildren(ctx, tx, cashAttachments, "cash_entry_id", account, parentID, revision)
+}
+
+func tombstoneFinanceChildren(ctx context.Context, tx Tx, child Resource, parentColumn, account string, parentID, revision int64) error {
+	// A parent detail supplies a complete child snapshot. A missing field does not.
+	_, err := tx.Exec(ctx, `UPDATE `+child.Table()+` SET deleted_at=statement_timestamp(),revision=$3
+ WHERE account_id=$1 AND `+parentColumn+`=$2 AND revision<$3 AND deleted_at IS NULL`, account, parentID, revision)
+	return err
+}

@@ -1,6 +1,4 @@
 # operation ID	status	reason
-ListarLancamentosCaixaAction	pending	parity backlog
-ObterLancamentoCaixaAction	pending	parity backlog
 ListarArvoreCategoriasAction	pending	parity backlog
 ObterCategoriaAction	pending	parity backlog
 ObterRecebimentosContaPagarAction	pending	parity backlog
@@ -19,8 +17,6 @@ ListarAgrupamentosAction	pending	parity backlog
 ObterAgrupamentoAction	pending	parity backlog
 ObterEtiquetasAgrupamentoAction	excluded	expiring shipping label URLs
 ObterEtiquetasExpedicaoAgrupamentoAction	excluded	expiring shipping label URLs
-ListarExtratosBancariosAction	pending	parity backlog
-ObterExtratoBancarioAction	pending	parity backlog
 ListarFormasEnvioAction	pending	parity backlog
 ListarFormasPagamentoAction	pending	parity backlog
 ListarFormasRecebimentoAction	pending	parity backlog
