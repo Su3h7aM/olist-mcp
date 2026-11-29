@@ -3,7 +3,7 @@
 - status: open
 - agent: -
 - branch: issue/0063-replica-names
-- depends-on: 0059
+- depends-on: 0060
 - touches: internal/storage/migrations, internal/replica, internal/query, internal/sync, internal/admin (queries), tests
 - docs: ARCH.md (replica section, by the coordinator after the merge)
 
@@ -13,7 +13,7 @@ D0063 makes English `snake_case` the rule for every identifier we choose, and th
 
 Measured on the migrations: 25 tables in total; the replica has `pedido`, `pedido_item`, `pedido_scan`, `conta_receber`, `conta_receber_scan`, `conta_pagar`, `conta_pagar_scan`, `forma_pagamento`, plus `contato` and `produto` from the later slice. Of 218 parsed columns, 40 carry a Portuguese stem (`data_vencimento`, `valor_pago`, `numero_documento`, `situacao`, `vendedor_id`, `forma_envio_id`, `nota_fiscal_id`, `lista_preco_id`, ...).
 
-This must land before 0060: the descriptor generates SQL with these names, and renaming behind a generated compiler means writing the mapping twice.
+This lands after 0060: the descriptor carries the storage mapping, so the rename changes that one table instead of the code, and the rename is then exercised against real compiled queries. It does not block 0060 or 0062.
 
 ## Acceptance criteria
 

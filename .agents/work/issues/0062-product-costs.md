@@ -3,7 +3,7 @@
 - status: open
 - agent: -
 - branch: issue/0062-product-costs
-- depends-on: 0059
+- depends-on: 0060
 - touches: internal/sync, internal/replica, internal/storage/migrations, internal/vocabulary (relation names), tests
 - docs: ARCH.md (replica), docs/olist-api.md (facts and sources)
 

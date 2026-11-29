@@ -13,6 +13,7 @@ Pending items and blocked steps. Phase progress is in the checkboxes of `PLAN.md
 | Rule of `situacao=atrasadas` on contas a receber (states, due-date boundary, clock) | contract lists the value but not the rule; the fixed filter of the collection partner stays read-through until one live check on the pilot account (P0037-1) | developer | 0037 |
 | Redirect URL for the OAuth callback | needs the public HTTPS host (not defined) | developer | 0006 |
 | Public MCP endpoint | local API listener tests cover the configured public Host and Origin. A live tunnel check needs the public HTTPS origin and a Gateway credential | developer | 0028 |
+| Timezone used by the Olist API (UTC or America/Sao_Paulo) | dates and instants are documented as free strings with route-specific examples; the field rule is set (calendar dates stay dates, instants keep the offset received), but a live check on an authorized account must confirm how a range filter is interpreted | developer | 0060 |
 
 ## Manual mirror write check
 

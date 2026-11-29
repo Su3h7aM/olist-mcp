@@ -24,7 +24,7 @@ Trabalhe em incrementos pequenos, com testes e documentação. Não invente endp
 - Escrita primeiro no Olist; depois, o registro é lido do Olist, gravado na réplica e a resposta volta. O que conta é o sucesso no Olist: se a leitura ou a gravação na réplica falhar, a resposta é o sucesso com o ID, e a sincronia ou a próxima leitura leva o registro para a réplica. Nada é escrito só na réplica.
 - Cobertura de toda a API do Olist (leitura, escrita, exclusão), limitada por credencial; nada liberado por padrão (D0047).
 - Uma cópia por conta, também no multi-empresa do Olist (D0050).
-- Permissões iguais na API e no MCP: contas, operações, filtros fixos (parâmetros oficiais) e log de acesso.
+- Permissões iguais na API e no MCP: contas, módulos do aplicativo Olist (leitura, incluir/editar, excluir), filtros fixos e log de acesso (D0065).
 - Backup da réplica fora do host, com restauração testada.
 - A réplica cobre só o que a API expõe. Não é uma cópia integral do ERP.
 
@@ -58,7 +58,7 @@ Gateway multi-conta: contas, OAuth com PKCE, tokens selados, renovação, orçam
 - Camada de política (`internal/policy`) única para API e MCP.
 - Orçamento com leitura e escrita separadas e filas de prioridade (ao vivo e escrita, sob demanda, sync).
 - Jobs duráveis no PostgreSQL (lease, checkpoint na mesma transação).
-- Catálogo de rótulos e vocabulário de nomes a partir da spec: inglês `snake_case`, arquivo revisado e teste de cobertura (D0063, issue 0059).
+- Catálogo de rótulos e vocabulário de nomes a partir da spec: inglês `snake_case`, arquivo revisado e teste de cobertura (D0063, issue 0059). Inclui o mapa de cada operação para o módulo do aplicativo Olist (D0065).
 
 ### Fase C — primeira fatia completa: pedidos
 
@@ -70,7 +70,7 @@ Gateway multi-conta: contas, OAuth com PKCE, tokens selados, renovação, orçam
 ### Fase D — MCP
 
 - SDK MCP oficial em Go (D0053), já fixado.
-- MCP próprio no listener da API, com a credencial do Gateway: superfície de leitura derivada dos descritores de recurso (0060, 0061), rótulos em inglês, completude, anotações, limites de tamanho.
+- MCP próprio no listener da API, com a credencial do Gateway: uma consulta tipada compilada para um SQL sobre a réplica (D0064), superfície derivada dos descritores (0060), rótulos em inglês, anotações, limites duros (D0066).
 
 ### Fase E — escrita
 

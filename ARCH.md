@@ -23,7 +23,7 @@ In priority order. Each design decision traces to one of these.
 - **G2.** Keep accounts isolated. The same Olist ID in two accounts never mixes data, in a row, a join, an aggregate or an error.
 - **G3.** Always answer. A read is served from the replica; when the record is not replicated yet, the Gateway reads it from Olist, stores it and answers (read-through). The API and the MCP work with or without a complete replica.
 - **G4.** Respect the request budget of each account. It is shared with other Olist apps of that account. Background sync never starves live requests or writes.
-- **G5.** Give each client only what its credential grants (accounts, operations, fixed filters), through the API and the MCP alike, and record what each credential did.
+- **G5.** Give each client only what its credential grants (accounts, the application modules with read, insert/edit and delete, fixed filters), through the API and the MCP alike, and record what each credential did (D0065).
 - **G6.** Cover the whole Olist API, reads and writes (D0047). Nothing is granted by default.
 - **G7.** Writes go to Olist first. The replica changes only after Olist accepts. No write goes into the replica alone.
 - **G8.** Derive routes, parameters, permissions and labels from the Olist OpenAPI document, not from hand-written lists.
@@ -50,11 +50,12 @@ flowchart TD
 
 ### Read
 
-1. A client calls the mirror (`GET /v1/{resource}`, optional `accounts`, see "HTTP API") or an MCP tool, with its credential.
-2. The policy layer authenticates the credential and checks the grant: accounts, operation, fixed filters (always applied, never overridable).
-3. The read is answered from the replica through the query layer, inside a read-only transaction scoped to the granted accounts.
-4. If the replica cannot answer yet (record or resource not replicated for that account), the Gateway calls Olist with the account's budget, stores the result in the replica and answers. The next read comes from the replica.
-5. One access-log row per request.
+1. A client calls the HTTP API (`GET /v1/{resource}`, optional `accounts`, see "HTTP API") or the MCP, with its credential.
+2. The policy layer authenticates the credential and checks the grant: accounts, module capabilities (read, insert/edit, delete), fixed filters (always applied, never overridable).
+3. An MCP read is a typed query compiled into one SQL statement over the replica (D0064): root entity, typed predicates, declared relations with their own predicates, grouping, metrics, a row limit and a cursor. Field, relation and enum names come from the descriptor; an unknown name or an out-of-enum value is a validation error.
+4. The answer is computed by that SQL, inside a read-only transaction scoped to the granted accounts. An upstream filter never decides a row, a value or a total; it only reduces what must be loaded. One evaluator.
+5. Freshness is the sync interval. A list read whose coverage is older is rechecked before it answers; a known-ID read older than the bound fetches that record through the normal ingestion path. When completeness cannot be proved, the call returns `data_not_ready` with a retry delay and a narrowing hint and registers the demand; it never returns the rows it happens to have.
+6. One access-log row per request.
 
 ### Write
 
@@ -92,12 +93,14 @@ All in one module, `github.com/Su3h7aM/olist-mcp`, one binary (`cmd/gateway`).
 - Account choice (the only additions, decided by the developer): one form, `/v1/{resource}`, with the parameter `accounts`. Without `accounts`, the request covers every account the credential is granted. With `accounts=a` or `accounts=a,b`, only those accounts (an ungranted or unknown account is the same 404). Each item carries the field `account` with the account slug. Paging (`limit`, `offset`, `total`) works over the combined result. Detail and write routes (`/v1/orders/{id}`) need exactly one account, because Olist IDs are per account.
 - Fixed filters of a credential are documented parameters of the operation under our names (for example `overdue_only` on `/v1/receivables`). Served from the replica, a filter must return what Olist would return. Where Olist computes a value (for example "overdue" from the due date), the replica predicate reproduces it. A filter with no defined replica predicate is served read-through; never silently widened.
 - Parity tests: for every route, the same request against the fake Olist and against the replica returns the same records and values, after the vocabulary maps both sides to our names. A completeness test asserts one route per catalog operation and one parameter per documented parameter.
+- Document reads (`GET /notas/{id}/comprovante`, PDF, HTML and PNG) are served from a local S3-compatible cache, fetched from Olist on a miss (0064). The MCP never returns document bytes: it returns the route URL.
 
 ## MCP (for agents)
 
-- Designed for agent tasks, not one tool per API route by default. Tools cover search, detail, relations and aggregates across granted accounts (for example orders of a customer in a period, overdue receivables per customer), plus write tools for granted write operations.
-- Search, analysis and aggregate tools take structured filters (period, customer, situation, grouping, aggregates) over tables and granted accounts; the Gateway builds the query. The result comes from the replica. When the replica cannot answer completely, the tool reads from Olist through the shared read-through path, with the equivalent official parameters (D0058).
-- Every tool answers with or without a complete replica: a detail that is missing or not loaded is read from Olist, and only an Olist "not found" is "not found" (D0058).
+- The read surface is a typed query, not one tool per API route: root entity, typed predicates, declared relations with their own predicates, grouping, metrics, a row limit and a cursor, compiled to one SQL statement over the replica (D0064). Relations are part of the model, so a question that needs a join is one call, and a long range is one statement.
+- A query is admitted only when every table and relation belongs to a module the credential may read (D0065); the tool input is cut by the same grant, so an out-of-slice name does not exist.
+- Structural limits (depth 5, nodes, selected rows, offsets, lookahead) are checked before execution, and runtime bounds (statement timeout, request deadline, upstream-call cap, encoded bytes) stop a query that is too heavy; an over-limit query is refused with the limit it reached (D0066).
+- A call ends in an answer or in an error that says what to do. The client cannot tell a replica answer from an answer that required loading, and no replica, sync or upstream state appears in a result (D0058, D0064).
 - Codes become English slugs (D0063). The client sends and receives the slug, never an Olist code; an unmapped code is reported to the operator and never guessed.
 - Every result states the accounts, the filters applied, and whether more pages follow. It never shows the replica, the Gateway, the source of the data or the sync state (D0058).
 - Annotations: reads `readOnlyHint`, deletes `destructiveHint`, so the MCP host can ask for confirmation only on writes.
@@ -107,6 +110,7 @@ All in one module, `github.com/Su3h7aM/olist-mcp`, one binary (`cmd/gateway`).
 ## Replica
 
 - Schema `replica`, separate from the control schema. Relational, with foreign keys, so the query layer can join: for example `pedido` to `contato`, `vendedor`, `transportador`, `deposito`, `forma_pagamento`; `pedido_item` to `pedido` and `produto`; `conta_receber` to `contato`; `estoque` to `produto` and `deposito`.
+- Every relation the model exposes has four parts, all required (D0067): the foreign key, an index with `(account_id, <key>)` leading, the same-account trigger, and a typed target table for the exposed fields. The compiler joins and filters through the key; a stored payload path is never a join or a filter. The descriptor checks this at startup and a test asserts it per relation.
 - Keys: each table has an internal surrogate key (`id bigint`), a unique `(account_id, olist_id)`, and single-column foreign keys between internal keys. Same-account references are enforced by the triggers below, not by composite foreign keys. Child rows without an Olist ID (for example order items) get a key derived from their parent and are replaced with the parent.
 - One copy per account (D0050). Comparing accounts by SKU or CPF/CNPJ is a normal query.
 - Typed columns for the fields used in filters, joins and aggregates; money as `numeric`. The full last Olist response in `raw jsonb`, hidden from the query layer and from clients.
@@ -134,9 +138,9 @@ All in one module, `github.com/Su3h7aM/olist-mcp`, one binary (`cmd/gateway`).
 
 - The query layer runs as a PostgreSQL role that can only read the `replica` schema: no access to the control schema (tokens, credentials, users), no `BYPASSRLS`.
 - Row-level security on every replica table, by account, set per transaction (`SET LOCAL`) from the policy layer: the transaction carries the granted account set, and every statement runs inside it. A set that is empty or unset reads nothing.
-- The query layer builds every statement itself from the catalog and the grant: tables, columns, join predicates and the fixed filters. A read whose granted fixed filter has no replica predicate goes read-through, with the fixed filter as an official parameter. Nobody sends SQL.
+- One pure compiler builds every statement from the descriptor and the grant: tables, columns, join predicates, module scopes and the fixed filters, and returns the plan with it (D0065). A table or column of an ungranted module never appears in the SQL. A fixed filter with no equivalent replica predicate makes the query inadmissible, never silently wider. Nobody sends SQL.
 - The read-only role holds no privilege outside the `replica` schema, so the control schema is never reachable from a read query. Same-account reference triggers on every table that has a foreign key (`BEFORE INSERT OR UPDATE`, SQLSTATE `23514`) refuse a cross-account reference that single-column keys would allow.
-- Statement timeout, row and depth limits, pool limits. No result cache until isolation is proven.
+- Structural limits checked before execution and runtime bounds during it: depth, nodes, selected rows, `statement_timeout`, request deadline, upstream-call cap, response bytes (D0066). Pool limits. No result cache until isolation is proven.
 - Errors are sanitized: no table names, no SQL, no word about the replica, the sync or the source of the data, no hint of an account the credential does not see (an ungranted account is the same 404 as an unknown one, D0041).
 - Write log and audit are durable. The access log may drop rows under overload (D0046); writes never depend on it.
 - Isolation tests: two accounts with the same Olist IDs; joins, aggregates, details, errors, revocation.
@@ -161,6 +165,6 @@ All in one module, `github.com/Su3h7aM/olist-mcp`, one binary (`cmd/gateway`).
 
 ## Decisions
 
-In `.agents/DECISIONS.md`. Current shape: D0050 (direction), D0051 (API mirror, agent MCP, replica, policy, writes). Still valid: D0001, D0003, D0011 (Gateway does Olist OAuth), D0031, D0032, D0035, D0036, D0037, D0038 (metrics part), D0039, D0040, D0041, D0042, D0043, D0044, D0045, D0046, D0047, D0048, D0052, D0053 (MCP SDK), D0054 (backup), D0055 (write idempotency key), D0056 (secret scan), D0057 (budget share per account), D0058 (every read answers; no Gateway internals in answers), D0059 (dashboard as one application), D0060 (Datastar is the only JavaScript), D0061 (Solar icons), D0062 (capability parity, our names), D0063 (English `snake_case` identifiers).
+In `.agents/DECISIONS.md`. Current shape: D0050 (direction), D0051 (API mirror, agent MCP, replica, policy, writes). Still valid: D0001, D0003, D0011 (Gateway does Olist OAuth), D0031, D0032, D0035, D0036, D0037, D0038 (metrics part), D0039, D0040, D0041, D0042, D0043, D0044, D0045, D0046, D0047, D0048, D0052, D0053 (MCP SDK), D0054 (backup), D0055 (write idempotency key), D0056 (secret scan), D0057 (budget share per account), D0058 (every read answers; no Gateway internals in answers), D0059 (dashboard as one application), D0060 (Datastar is the only JavaScript), D0061 (Solar icons), D0062 (capability parity, our names), D0063 (English `snake_case` identifiers), D0064 (typed queries over the replica, the upstream only loads), D0065 (permissions by Olist module, proven on the plan), D0066 (hard read budgets), D0067 (relations are foreign keys, indexed and used by the compiler).
 
 Olist API facts with their sources: `docs/olist-api.md`.

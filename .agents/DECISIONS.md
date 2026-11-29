@@ -332,6 +332,8 @@ A retry after an uncertain result is safe because its worst outcome (`invalid_gr
 - Writes are never retried automatically by the Gateway after an uncertain result (a request that may have reached Olist). Every write leaves an access-log row with its result.
 - Tests use the fake Olist only. No Olist test account exists; a live write check is a manual step on production with a test record that is deleted afterwards, recorded in `docs/status.md`.
 
+**Superseded in part (2026-11-29).** The sentence that claims reachability of every operation through both interfaces is replaced by D0062 and D0064: the HTTP API targets every documented operation; the MCP grows by supported read descriptors and named mutation tools; an unsupported capability has an explicit status and, where applicable, a transport gap such as the binary document reads.
+
 **Consequences.** Supersedes G4 and the read-only parts of `PLAN.md` (sections 1, 7 and 13). The Gateway must forward non-GET methods with a request body, a body size limit and content-type checks. Write operations are part of the catalog from the start. The cache must not serve stale data after a write. Open: the MCP shape of each write (issue 0029).
 
 ### D0048: Always use the latest stable release of every dependency
@@ -379,6 +381,8 @@ A retry after an uncertain result is safe because its worst outcome (`invalid_gr
 - **Sync and jobs:** durable jobs in PostgreSQL with leases, idempotency keys and checkpoints in the same transaction as the data. Initial load in two phases, incremental sync with overlapping windows, tombstone only after two complete scans.
 - **Writes:** Olist first, with a durable write log (intent and Olist result). Then fetch the record and write it to the replica; if that fails, the answer is still the Olist success. An uncertain result is never resent.
 - **Budget:** per account, separate read and write limits, priority lanes (live and writes, read-through, sync) with a cap on sync.
+
+**Superseded in part (2026-11-29).** The clause that required the same paths, parameters, filters, JSON shapes and codes is replaced by D0062 (capability parity under our names). The sentence that the MCP SDK choice waits for a spike is closed by D0053.
 
 **Consequences.** New packages: `internal/policy`, `internal/replica`, `internal/sync`, `internal/query`, `internal/mirror`, `internal/mcp`, `internal/writes`, `internal/labels`. `ARCH.md` holds the detail. The MCP SDK choice waits for a spike (Phase D).
 
@@ -493,8 +497,10 @@ A retry after an uncertain result is safe because its worst outcome (`invalid_gr
 - A read that the replica cannot answer completely goes to Olist for that account through one shared read-through path (the connector, budget lane `read-through`). The Gateway stores the result in the replica and answers. The HTTP API and the MCP use the same path; no copy per interface.
 - Detail tools and routes: a record that is missing or whose detail is not loaded is read from Olist. Only an Olist "not found" is "not found".
 - Search, count and aggregate tools: when the replica is not complete for the account and resource, or a filter needs data that the replica does not hold yet, the tool reads from Olist with the equivalent official parameters (a count can use `paginacao.total`). A tool never refuses or answers empty because of the sync state.
-- Nothing that a client receives shows the Gateway internals: no replica, no sync or coverage state, no source of the data (replica or Olist), no table, column or predicate names. The HTTP API answers exactly as Olist would, including errors (the only additions stay `contas` and `conta`). The MCP is designed for agents: its results and errors are useful to an agent (stable error code, a message that says what to do, for example "Olist rate limit reached, retry after 20 s" or "this filter value is not valid; valid values: ..."), and they describe the ERP data, not how the Gateway got it. Paging ("more pages follow") is result information and stays.
+- Nothing that a client receives shows the Gateway internals: no replica, no sync or coverage state, no source of the data (replica or Olist), no table, column or predicate names. The HTTP API preserves the documented data and outcomes under D0062 and D0063, with the Gateway's account selection (`accounts`, `account`) and its own error format. The MCP is designed for agents: its results and errors are useful to an agent (stable error code, a message that says what to do, for example "Olist rate limit reached, retry after 20 s" or "this filter value is not valid; valid values: ..."), and they describe the ERP data, not how the Gateway got it. Paging ("more pages follow") is result information and stays.
 - The source of each answer, coverage (list and detail completeness per account and resource, last sync, lag, last error), read-through counts and every internal failure go to the access log and the dashboard only. The coverage the dashboard shows tells the truth.
+
+**Superseded in part (2026-11-29).** The sentences that forbid any refusal of an MCP read and that call for an equivalent upstream query are replaced by D0064. The HTTP API keeps answering through its 1:1 conversion per route.
 
 **Consequences.** Replaces the sentences of D0051 and ARCH.md that let the MCP answer only from the replica, that put replica freshness and coverage in results, and that refused a filter without a replica predicate (now read-through). Read-through uses budget, so a client can slow the initial load; D0057 lanes already put read-through ahead of sync. The read-through path moves out of `internal/proxy` into a package that the mirror and the MCP share.
 
@@ -563,7 +569,7 @@ A retry after an uncertain result is safe because its worst outcome (`invalid_gr
 **Decision.**
 
 - The contract of our HTTP API is capability parity: every documented Olist resource, filter, field and operation is available, with the same meaning, the same data and the same outcome. Names are ours (D0063).
-- One vocabulary maps each documented Olist name to our name. It is generated from the pinned OpenAPI document plus a reviewed override file, and it is the only place where an Olist name appears. A coverage test fails when the upstream adds a path, parameter, field or enum value without a translation.
+- One vocabulary maps each documented Olist name to our name. It is generated from the pinned OpenAPI document plus a reviewed override file, and it is the only place where an Olist name appears. A coverage test fails when the upstream adds a path, parameter, field or enum value without a translation. The payload keys inside a stored upstream body (`raw`, `detail`, `list_item`, `markers`) are data, not identifiers: they stay as Olist returns them, and the descriptor maps them at the SQL boundary.
 - Parity tests compare records and values, not names: the same request against the fake Olist and against the replica returns the same data after the vocabulary maps both sides.
 - No new filter and no new field: parity is by capability, not by extension.
 
@@ -585,14 +591,16 @@ A retry after an uncertain result is safe because its worst outcome (`invalid_gr
 - Labels and enum slugs are English, lowercase and without accents (`not_approved`, `partially_paid`, `overdue`). An unknown upstream code is reported to the operator, never guessed.
 - Formats: money as a decimal string (`"1200.00"`), dates as `YYYY-MM-DD` with `format: date`, instants as RFC 3339 with offset, ranges as `*_from` and `*_to`, booleans as an adjective or a past participle (`active`, `cancelled`). Pagination is `limit`, `offset` and `total` on the HTTP API, and `limit`, `cursor` and `total` on tools. An error is `error.code` in `snake_case` plus `error.message`.
 - Paths are plural resources: `/v1/orders`, `/v1/orders/{id}/items`. HTTP headers keep their conventional form (`Authorization`, `Idempotency-Key`, `Content-Type`).
-- A test scans every exposed schema and fails on an identifier that is not ASCII `snake_case` English.
+- A monetary value carries its currency. The contract is single-currency (BRL), so a combined total across accounts is allowed; an account in another currency is refused until conversion is specified.
+- A date range declares its business timezone and whether each endpoint is included. A date-only value is a calendar date; an instant carries an explicit offset. A range becomes a fetch predicate only when it matches the documented field, and the upstream behaviour is verified on a live account first.
+- A reviewed dictionary plus a format and collision check guard the naming rule; a mechanical test proves the format, not that a word is English.
 
 **Consequences.** `contas` and `conta` become `accounts` and `account`; the 291 labels are translated in the reviewed file; `internal/labels` keeps the code-to-slug map; `internal/vocabulary` holds the names; the MCP input stays as it is today because it is already `snake_case`. This decision sets the format of every later surface change.
 
 ### D0064: MCP reads are typed queries over the replica; the Olist API only loads data
 
 - Date: 2026-11-29
-- Issue: 0061
+- Issue: 0060
 - Category: Architecture
 - Status: accepted (developer)
 
@@ -604,34 +612,40 @@ A retry after an uncertain result is safe because its worst outcome (`invalid_gr
 - Field, relation, operator and enum names come from the generated schema. No free-text name is accepted; an unknown name or an out-of-enum value is a validation error, before any SQL exists.
 - **The answer is always computed by our SQL on the replica.** An upstream filter is only a fetch optimisation: it reduces what must be loaded. It never decides a row, a value or a total. One evaluator, not two.
 - When the replica cannot answer yet, the compiler produces a **demand plan**: the extents that must exist, with the upstream request for each. The Gateway loads them through the normal ingestion path and then runs the query. A fetch must be a **superset** of the demand; a partial list in the replica is never treated as complete.
+- **Freshness is the sync interval.** The Gateway rechecks each account every configured interval (default 10 minutes), so the worst-case age of an answer is that interval. A list read whose coverage is older is rechecked before it answers; a known-ID read older than the bound fetches that record. An account in its initial load is not a stale read: its coverage is absent.
+- A cold query whose completeness cannot be proved returns `data_not_ready` with `retry_after` and a narrowing hint, and registers the demand so a repeat succeeds. It never returns the rows it happens to have. The retention policy of a demand is still open.
+- Paging takes the root records first by an immutable key (`account_id`, `olist_id`); each child is ordered by a parent-relative key. The cursor is bound to the account, the query and the grant, and is invalidated when the coverage generation changes.
+- Every Olist ID in a lookup, a join or a cursor is interpreted in its account; a single-record read names exactly one account.
 - A call ends in an **answer** or in an **error that says what to do**. Never in a short answer. No replica, sync, upstream or Gateway state appears in the response (D0058), so a replica read and a read that required loading look the same to the client.
 - The HTTP API keeps its simple 1:1 conversion per route. The demand planner is the MCP path.
 
 **Consequences.** The read-through code (a second evaluator in `internal/mcp/erp_read.go`) is deleted. The resource descriptor gains relations, per-field predicates, demand expressions, index obligations and a coverage gate. Coverage is checked per table the statement touches; a table that is not verified for the demanded extent stops the query before execution. The exception path (new account, initial load) returns a retryable error with a concrete delay instead of attempting a long fetch.
 
-### D0065: A grant is a slice of the query surface, proven statically on the compiled plan
+### D0065: Permissions mirror the Olist module scopes, and the compiled plan proves the slice
 
 - Date: 2026-11-29
-- Issue: 0061
+- Issue: 0060
 - Category: Security
 - Status: accepted (developer)
 
-**Context.** Several agents will connect to the same Gateway, each with a slice of the domain: one sees finance, another CRM. Today the tool list is filtered by grant, but the schema is global and the grant is per operation. The study of deeporg (A4) shows the property to keep: authorization rules are compiled into the statement, so an ungranted table cannot be reached through a join, and the proof needs no database (`ExplainQuery`, `AuditRolePermissions`). It also shows the failure to avoid: the catalog was not per role, so a finance-only credential could enumerate the CRM schema (A4 F7).
+**Context.** Several agents connect to one Gateway, each with a slice of the domain: one sees finance, one sees CRM. The first version of this decision asked for per-field and per-relation scopes. The developer corrected it on 2026-11-29 with the Olist application permission screen: the upstream already gates access by **module** — 28 modules (Contacts, Products, Invoices, Shipping, Orders, Picking, Brands, Stock, Price lists, Shipping methods, Payment methods, Intermediaries, Categories, Account information, Triggers, Receivables, Payables, Service orders, Purchase orders, Services, Receiving methods, CRM, Users, Deposits, Quotes, Ads, Cash, Bank statements) with three capabilities: read, insert/edit, delete. "It makes no sense to refine further than what the official API already has. If the official API does not release it, we cannot do it either."
 
 **Decision.**
 
-- A grant defines the entities, fields, relations and row predicates a credential may use. **The exposed schema is cut by the same grant**: a branch or field outside the slice does not appear in the tool input, and a name outside the slice is an error, not an empty result.
-- One pure function compiles a request: `(credential, query) -> (sql, tables, columns, predicates | error)`. Nothing in it touches a database.
-- Tests assert, statically and per credential: no ungranted table or column appears in the SQL; the account predicate is present on every table; an ungranted name is an error; a refusal returns a refusal code, never empty rows or null.
-- PostgreSQL row-level security stays as the second layer, unchanged.
-- Discovery (which tools and branches are visible) is a projection of the same grant, never an authorization decision.
+- The unit of permission is the **module** plus the capability (read, insert/edit, delete). The catalog maps every operation to one module and one capability; that map is reviewed data, checked by a coverage test, not code.
+- A credential grant is `(account, module, capability)` plus fixed filters, which stay our addition. The effective scope is the intersection with what the Olist application allows, so a grant can only narrow.
+- A read query is admitted when every table and relation it touches belongs to a module with read for the selected account. A record that belongs to its parent (an order item) inherits the parent's module; a reference to another module (a product, a contact) needs that module. A mutation needs insert/edit or delete on the operation's module.
+- There is no field-level and no relation-level grant: the upstream does not offer them, so the Gateway does not invent them.
+- One pure function compiles a request: `(credential, query) -> (sql, tables, modules, predicates | error)`. Nothing in it touches a database.
+- Tests assert, per credential and without a database: no table of an ungranted module appears in the SQL; the account predicate is present on every table; a relation to an ungranted module is an error; a refusal returns a code, never empty rows or null.
+- Discovery is the same grant projected: the one-page tool list and the exposed schema show only granted modules.
 
-**Consequences.** The policy layer gains entity, field and relation scopes; the compiler refuses anything outside them; the tool list and every generated schema derive from the same slice. A credential sees a smaller surface than another, and `tools/list` stays a one-page filtered list (D0053).
+**Consequences.** The descriptor carries the module of each field and relation; the tag-to-module map becomes reviewed data in 0059. Existing per-operation grants migrate by module: a credential receives a capability only when it holds every operation of that capability in the module, and the operator confirms the rest. PostgreSQL row-level security stays as the account backstop. The proof stays static and cheap; the granularity matches what Olist can actually enforce.
 
 ### D0066: Every read has a hard budget: depth, nodes, rows and time
 
 - Date: 2026-11-29
-- Issue: 0061
+- Issue: 0060
 - Category: Architecture
 - Status: accepted (developer)
 
@@ -640,8 +654,28 @@ A retry after an uncertain result is safe because its worst outcome (`invalid_gr
 **Decision.**
 
 - Fixed maxima, never defaults: relation depth 5 (the root is depth 1), a total node budget for a query, rows per selector, total response bytes, and a per-credential `statement_timeout` set with `SET LOCAL` inside the read transaction.
-- The compiler estimates cost before execution (tables, joins, pages to load) and refuses a query over budget, stating the limit reached and how to narrow it. An over-budget query is never started.
+- The compiler checks the **structural** limits before execution: depth, nodes, selected rows, offsets, `IN` values and the lookahead rows of each child selector. These are provable from the request. Rows scanned, group counts, output bytes and upstream pages are not, so runtime bounds hold them: `statement_timeout`, a request deadline, a cap on upstream calls inside one load, and a byte cap on the encoded result.
+- A query over a structural limit is refused, stating the limit and how to narrow it. A query that reaches a runtime bound stops and returns an error, never partial rows.
 - Depth 5 is the design maximum for a business question (customer -> orders -> items -> product -> cost history). A deeper query is not a business question; it is rejected and the agent is told to split it.
-- The access log records the estimate, the statement time and the rows scanned.
+- The access log records the structural estimate, the elapsed time and the rows returned.
 
 **Consequences.** The descriptor carries the relation graph, so the compiler can compute depth and nodes. Limits are tested per credential. A limit change is a decision, not a constant edited in place.
+
+### D0067: A relation exists only when the database can prove it, and the compiler uses it
+
+- Date: 2026-11-29
+- Issue: 0065
+- Category: Architecture
+- Status: accepted (developer)
+
+**Context.** The developer, 2026-11-29: "our database must have the correct relations — an order relates to its customer, to its products — and those relations must exist in the database so we can query them." Measured on the migrations: 22 foreign-key declarations and the same-account triggers exist (`008_orders.sql:36-49`, `:93-94`, `012_receivables.sql:5-7`, `016_payables.sql:20-22`), but **no index covers any foreign-key column** (the only replica indexes are `list_position` and the partial pending-detail ones), the 16 reference tables created by the loop in `008_orders.sql` carry only `nome` plus the raw body, `produto.preco` is a generated `text` column (`011_agent_reference_fields.sql:9`), and the read code filters through JSON paths instead of the key: `list_item->'cliente'->'id'` (`internal/query/agent.go:183`), `list_item#>'{vendedor,id}'` (`internal/query/mirror.go:68`, `:128`), `list_item->'vendedor'->'id'` (`internal/query/orders.go:91`). The relation is therefore a field in the payload, not a fact of the schema.
+
+**Decision.**
+
+- A relation in the model has four parts, all required: a declared foreign key, an index whose leading columns are `(account_id, <foreign-key column>)`, the same-account trigger, and a typed target table for the fields the model exposes.
+- The compiler joins and filters through the key. A stored payload path is never a join and never a filter; the payload stays the stored upstream body.
+- The descriptor checks these four facts at startup and fails fast; a test asserts them from `pg_constraint` and `pg_indexes` for every declared relation.
+- A reference table gets the typed columns its exposure needs (contact: name, code, document, status, person type, email, phone; product: name, SKU, status, price as `numeric`, brand), and an exposed numeric value is never stored as `text`.
+- A relation that the upstream cannot guarantee (a reference that arrives only inside a payload) is loaded by the record's dependency list, not exposed until it has a table.
+
+**Consequences.** One migration adds the missing indexes and typed columns. Joining by customer, seller, deposit or product becomes an index scan inside the account partition instead of a scan of that partition. The JSON-path predicates disappear with the rewrite in 0060. The descriptor and the schema cannot drift: a relation without its key and index fails a test, not a query at run time.
