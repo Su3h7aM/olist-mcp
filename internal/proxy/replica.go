@@ -2,15 +2,14 @@ package proxy
 
 import (
 	"context"
-	"mime"
 	"net/http"
 	"net/url"
 
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
 	"github.com/Su3h7aM/olist-mcp/internal/policy"
 	"github.com/Su3h7aM/olist-mcp/internal/ratelimit"
+	"github.com/Su3h7aM/olist-mcp/internal/readthrough"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
-	"github.com/Su3h7aM/olist-mcp/internal/writes"
 )
 
 // ReplicaReader answers a fully authorized request when the replica has data.
@@ -19,10 +18,7 @@ type ReplicaReader interface {
 }
 
 // ReplicaRecorder records an upstream response before the mirror tags it.
-type ReplicaRecorder interface {
-	writes.OrderRecorder
-	Reserve(context.Context) (int64, error)
-}
+type ReplicaRecorder = readthrough.Recorder
 
 func (h *Handler) readAccount(ctx context.Context, cred *policy.Credential, accountID string, target target, params url.Values, report *Report) (*olist.Response, *failure) {
 	request := target.read
@@ -41,17 +37,22 @@ func (h *Handler) readAccount(ctx context.Context, cred *policy.Credential, acco
 			return &olist.Response{Status: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: body}, nil
 		}
 	}
-	var revision int64
-	if useJSON && h.replicaRecorder != nil {
-		revision, _ = h.replicaRecorder.Reserve(ctx)
+	return h.readThrough(ctx, cred, accountID, target.op.ID, id, params, request, useJSON, report)
+}
+
+func (h *Handler) readThrough(ctx context.Context, cred *policy.Credential, accountID, operation string, id int64, params url.Values, request olist.Request, record bool, report *Report) (*olist.Response, *failure) {
+	var recorder readthrough.Recorder
+	if record {
+		recorder = h.replicaRecorder
 	}
-	res, f := h.fetch(ctx, cred, accountID, request, ratelimit.LaneReadThrough, report)
-	if f == nil && revision > 0 && res.Status == http.StatusOK {
-		media, _, _ := mime.ParseMediaType(res.Header.Get("Content-Type"))
-		if media == "application/json" {
-			_ = h.replicaRecorder.Record(ctx, accountID, target.op.ID, id, revision, params, res.Body)
+	res, err := readthrough.Read(ctx, recorder, accountID, operation, id, params, func() (*olist.Response, error) {
+		res, f := h.fetch(ctx, cred, accountID, request, ratelimit.LaneReadThrough, report)
+		if f != nil {
+			return nil, f
 		}
-	}
+		return res, nil
+	})
+	f, _ := err.(*failure)
 	return res, f
 }
 

@@ -24,6 +24,8 @@ type failure struct {
 	cause error
 }
 
+func (f *failure) Error() string { return f.message }
+
 // The codes are a contract with the callers of the proxy. Do not change them.
 var (
 	errUnauthorized     = failure{status: http.StatusUnauthorized, code: "unauthorized", message: "a valid service credential is required"}

@@ -1,6 +1,6 @@
 # 0047: Every API and MCP read answers, and answers show no Gateway internals
 
-- status: open
+- status: in-progress
 - agent: agent-1
 - branch: issue/0047-read-through-everywhere
 - depends-on: 0046
@@ -35,6 +35,8 @@ The mirror already reads through on a replica miss (`internal/proxy/replica.go`,
 - Read-through uses budget lane `read-through` (D0057): ahead of sync, behind live.
 
 ## Log
+
+- The shared read path reuses the connector and recorder. The Gateway already passes the proxy to the MCP for writes. The proxy can also supply the authorized read operation through that wiring. XERJ: `olistmcp-src internal/proxy/replica.go:27`, `olistmcp-src internal/query/agent.go:88`, `olistmcp-src internal/gateway/gateway.go:115`, `olistmcp-src internal/storage/sync_status.go:30` (indexed commit `7d86ceaa652b`, verified in this workspace).
 
 ## Follow-ups
 
