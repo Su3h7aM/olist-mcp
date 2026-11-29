@@ -11,8 +11,10 @@ import (
 
 // ListPage is an upstream list page. The metadata must agree with the records.
 type ListPage struct {
-	Items []json.RawMessage                    `json:"itens"`
-	Page  struct{ Limit, Offset, Total int64 } `json:"paginacao"`
+	// TotalUnknown indicates a full array page that needs another fetch.
+	TotalUnknown bool                                 `json:"-"`
+	Items        []json.RawMessage                    `json:"itens"`
+	Page         struct{ Limit, Offset, Total int64 } `json:"paginacao"`
 }
 
 // DecodeListPage validates pagination and detects short upstream pages.

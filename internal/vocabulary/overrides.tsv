@@ -854,6 +854,8 @@ relation	contas-receber	"formaRecebimento"	receiving_method	receiving_methods
 relation	contas-receber	"recebimentos"	receipts	receivable_receipts
 relation	contatos	"pessoas"	people	contact_people
 relation	contatos	"tipos"	contact_type	contact_types
+relation	crm/assuntos	"cliente"	contact	contacts
+relation	crm/assuntos	"estagio"	crm_stage	crm_stages
 relation	crm/assuntos/acoes	"idAssunto"	crm_subject	crm_subjects
 relation	crm/assuntos/acoes	"idContato"	contact	contacts
 relation	crm/assuntos/acoes	"idUsuario"	user	users

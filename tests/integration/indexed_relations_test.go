@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
+	"github.com/Su3h7aM/olist-mcp/internal/storage"
 )
 
 func TestIndexedRelations(t *testing.T) {
@@ -78,13 +79,23 @@ func TestIndexedRelations(t *testing.T) {
 	) WHERE account_id = $1 AND olist_id = 1`, firstReplicaAccount, secondReplicaAccount)
 	requireReplicaSQLState(t, err, "23514")
 
+	historical := replicaRelations(t, pool)
+	if len(historical) != 22 {
+		t.Fatalf("foreign keys after migration 023 = %d, want 22", len(historical))
+	}
+	if err := replica.CheckRelations(ctx, pool, historical); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("catalog failures", func(t *testing.T) { testRelationCheckFailures(t, pool) })
+	t.Run("typed fields and plans", func(t *testing.T) { testRelationRead(t, pool) })
+	if err := storage.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
 	relations := replicaRelations(t, pool)
 	checkRegistryRelations(t, relations)
 	if err := replica.CheckRelations(ctx, pool, relations); err != nil {
 		t.Fatal(err)
 	}
-	t.Run("catalog failures", func(t *testing.T) { testRelationCheckFailures(t, pool) })
-	t.Run("typed fields and plans", func(t *testing.T) { testRelationRead(t, pool) })
 }
 
 const relationFixture = `
@@ -192,6 +203,8 @@ ORDER BY child.relname, a.attname`)
 			maps.Copy(relation.TargetFields, map[string]string{"name": "text", "sku": "text", "status": "text", "price": "numeric", "brand": "text"})
 		case "orders":
 			relation.TargetFields["total_value"] = "numeric"
+		case "crm_stages":
+			maps.Copy(relation.TargetFields, map[string]string{"description": "text", "order": "bigint"})
 		default:
 			relation.TargetFields["name"] = "text"
 		}
@@ -199,9 +212,6 @@ ORDER BY child.relname, a.attname`)
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
-	}
-	if len(relations) != 22 {
-		t.Fatalf("replica foreign keys = %d, want 22", len(relations))
 	}
 	return relations
 }

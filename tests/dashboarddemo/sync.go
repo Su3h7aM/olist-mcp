@@ -120,6 +120,9 @@ func seedResource(ctx context.Context, pool *pgxpool.Pool, account string, resou
 			return err
 		}
 	}
+	if spec, ok := replica.ResourceByName(resource.Name); ok && spec.Singleton {
+		state.records, state.loaded, state.recent = min(state.records, 1), min(state.loaded, 1), min(state.recent, 1)
+	}
 	// A list leaves every detail pending; the detail stage loads them.
 	loaded := state.records
 	if state.stage != "" {

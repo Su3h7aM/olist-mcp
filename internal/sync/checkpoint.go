@@ -16,7 +16,7 @@ const (
 type Checkpoint struct {
 	Stage string
 	// Offset is the number of records that the list stage read, of Total, the
-	// number that Olist reports for the list.
+	// number that Olist reports for the list. Total is -1 while the size of an array list is unknown.
 	Offset, Total int64
 	// Sweep is the revision of a full list; zero for a list of changes only.
 	Sweep                        int64
@@ -30,5 +30,5 @@ type Checkpoint struct {
 // of a list.
 func (c Checkpoint) ReportedTotal() (int64, bool) {
 	read := c.Offset > 0 || c.Stage == StageDetail || c.Stage == "" && !c.LastFull.IsZero()
-	return c.Total, c.Sweep != 0 && read
+	return c.Total, c.Sweep != 0 && read && c.Total >= 0
 }

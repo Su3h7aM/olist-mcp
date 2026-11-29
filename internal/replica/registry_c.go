@@ -1,0 +1,99 @@
+package replica
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+)
+
+var (
+	financialAccounts = groupCResource("financial_accounts", "Financial accounts")
+	bankAccounts      = groupCResource("bank_accounts", "Bank accounts")
+	users             = groupCResource("users", "Users")
+	services          = groupCResource("services", "Services")
+	companyDetails    = groupCResource("company_details", "Company details")
+	crmStages         = groupCResource("crm_stages", "CRM stages")
+	crmSubjects       = groupCResource("crm_subjects", "CRM subjects")
+)
+
+func groupCResource(table, label string) Resource {
+	return Resource{Name: table, Label: label, Interval: 15 * time.Minute}
+}
+
+func groupCResources() []ResourceSpec {
+	list := func(r Resource, operation string) ResourceSpec {
+		return ResourceSpec{Resource: r, Reference: true, ListOperation: operation,
+			DecodePage: decodeReferencePage, StorePage: r.storeStandaloneReferencePage}
+	}
+	withDetail := func(r Resource, listOperation, detailOperation, nameField string) ResourceSpec {
+		spec := list(r, listOperation)
+		spec.typedFields = []typedField{{column: "name", detailPath: nameField}}
+		spec.Detail = DetailPolicy{
+			Operation: detailOperation, PendingPredicate: detailPending, OrderBy: referenceOrder,
+			MissingFields: ",detail_loaded=false",
+			Store:         r.StoreReferenceDetail,
+			Refresh:       standardDetailRefresh,
+		}
+		return spec
+	}
+	financial := list(financialAccounts, "ListarContasFinanceirasAction")
+	financial.StorePage = financialAccounts.storeFinancialAccounts
+	userList := list(users, "ListarUsuariosAction")
+	userList.StorePage = users.storeUsers
+	stages := withDetail(crmStages, "ListarCrmEstagiosAction", "ObterCrmEstagioAction", "descricao")
+	stages.DecodePage = decodeCRMStagePage
+	service := withDetail(services, "ListarServicosAction", "ObterServicoAction", "nome")
+	service.StorePage, service.Detail.Store = storeServicePage, storeServiceDetail
+	subjects := withDetail(crmSubjects, "ListarCrmAssuntosAction", "ObterCrmAssuntoAction", "assunto")
+	subjects.StorePage, subjects.Detail.Store = storeCRMSubjectPage, storeCRMSubjectDetail
+	subjects.Relations = []ResourceRelation{{"contact_id", Contacts}, {"crm_stage_id", crmStages}}
+	return []ResourceSpec{
+		financial, list(bankAccounts, "ListarContasBancariasAction"),
+		list(revenueExpenseCategories, "ListarCategoriasReceitaDespesaAction"),
+		withDetail(intermediaries, "ListarIntermediadoresAction", "ObterIntermediadorAction", "nome"),
+		userList, service,
+		{Resource: companyDetails, Singleton: true, ListOperation: "ObterInfoContaAction", Unpaginated: true,
+			DecodePage: decodeCompanyDetails, StorePage: storeCompanyDetails},
+		stages, subjects,
+	}
+}
+
+func decodeCRMStagePage(body []byte, limit, offset int64) (ListPage, error) {
+	var page ListPage
+	if err := json.Unmarshal(body, &page.Items); err != nil {
+		return decodeReferencePage(body, limit, offset)
+	}
+	if page.Items == nil || int64(len(page.Items)) > limit {
+		return ListPage{}, errors.New("invalid CRM stage array page")
+	}
+	page.Page.Limit, page.Page.Offset = limit, offset
+	page.Page.Total = offset + int64(len(page.Items))
+	page.TotalUnknown = int64(len(page.Items)) == limit
+	return page, validateListIDs(page.Items, referenceListID)
+}
+
+// The endpoint gives no Olist identifier. Reserve one key within each account.
+func companyDetailsID(body []byte) (int64, error) {
+	var item fields
+	if json.Unmarshal(body, &item) != nil || item == nil {
+		return 0, errors.New("invalid company details")
+	}
+	return 1, nil
+}
+
+func decodeCompanyDetails(body []byte, _, offset int64) (ListPage, error) {
+	if offset != 0 {
+		return ListPage{}, errors.New("invalid company details offset")
+	}
+	if _, err := companyDetailsID(body); err != nil {
+		return ListPage{}, err
+	}
+	page := ListPage{Items: []json.RawMessage{body}}
+	page.Page.Total = 1
+	return page, nil
+}
+
+func storeCompanyDetails(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64, _ bool) error {
+	return companyDetails.storeReferenceSweep(ctx, tx, account, page, revision, scan, companyDetailsID, storeCompanyTaxRegime)
+}

@@ -39,21 +39,21 @@ Source column: file under `olist-api-v3/operations/` in the `olist-api` corpus. 
 
 | operation ID | path | kind | table today | proposed table | status | source |
 | --- | --- | --- | --- | --- | --- | --- |
-| `ListarCrmAssuntosAction` | `/crm/assuntos` | list | none | `crm_subjects` | missing | get_crm-assuntos.md:1 |
-| `ObterCrmAssuntoAction` | `/crm/assuntos/{idAssunto}` | detail | none | `crm_subjects` | missing | get_crm-assuntos-idAssunto.md:1 |
+| `ListarCrmAssuntosAction` | `/crm/assuntos` | list | `crm_subjects` | `crm_subjects` | replicated | get_crm-assuntos.md:1 |
+| `ObterCrmAssuntoAction` | `/crm/assuntos/{idAssunto}` | detail | `crm_subjects` | `crm_subjects` | replicated | get_crm-assuntos-idAssunto.md:1 |
 | `ListarCrmAssuntoAcoesAction` | `/crm/assuntos/{idAssunto}/acoes` | child list | none | `crm_actions` | missing | get_crm-assuntos-idAssunto-acoes.md:1 |
 | `ObterCrmAssuntoAcaoAction` | `/crm/assuntos/{idAssunto}/acoes/{idAcao}` | child detail | none | `crm_actions` | missing | get_crm-assuntos-idAssunto-acoes-idAcao.md:1 |
 | `ListarCrmAssuntoAnotacoesAction` | `/crm/assuntos/{idAssunto}/anotacoes` | child list | none | `crm_annotations` | missing | get_crm-assuntos-idAssunto-anotacoes.md:1 |
 | `ListarCrmAssuntoMarcadoresAction` | `/crm/assuntos/{idAssunto}/marcadores` | child list † | none | `crm_subjects.markers` | missing | get_crm-assuntos-idAssunto-marcadores.md:1 |
-| `ListarCrmEstagiosAction` | `/crm/estagios` | list † | none | `crm_stages` | missing | get_crm-estagios.md:1 |
-| `ObterCrmEstagioAction` | `/crm/estagios/{idEstagio}` | detail | none | `crm_stages` | missing | get_crm-estagios-idEstagio.md:1 |
+| `ListarCrmEstagiosAction` | `/crm/estagios` | list † | `crm_stages` | `crm_stages` | replicated | get_crm-estagios.md:1 |
+| `ObterCrmEstagioAction` | `/crm/estagios/{idEstagio}` | detail | `crm_stages` | `crm_stages` | replicated | get_crm-estagios-idEstagio.md:1 |
 | `ListarLancamentosCaixaAction` | `/caixa` | list | none | `cash_entries` | missing | get_caixa.md:1 |
 | `ObterLancamentoCaixaAction` | `/caixa/{idLancamento}` | detail | none | `cash_entries` | missing | get_caixa-idLancamento.md:1 |
 | `ListarArvoreCategoriasAction` | `/categorias/todas` | singleton | none | `product_categories` | missing | get_categorias-todas.md:1 |
 | `ObterCategoriaAction` | `/categorias/{idCategoria}` | detail | none | `product_categories` | missing | get_categorias-idCategoria.md:1 |
-| `ListarCategoriasReceitaDespesaAction` | `/categorias-receita-despesa` | list | `revenue_expense_categories` | `revenue_expense_categories` | partial: reference row only; no list sync | get_categorias-receita-despesa.md:1 |
-| `ListarContasBancariasAction` | `/contas-bancarias` | list | none | `bank_accounts` | missing | get_contas-bancarias.md:1 |
-| `ListarContasFinanceirasAction` | `/contas-financeiras` | list | none | `financial_accounts` | missing | get_contas-financeiras.md:1 |
+| `ListarCategoriasReceitaDespesaAction` | `/categorias-receita-despesa` | list | `revenue_expense_categories` | `revenue_expense_categories` | replicated | get_categorias-receita-despesa.md:1 |
+| `ListarContasBancariasAction` | `/contas-bancarias` | list | `bank_accounts` | `bank_accounts` | replicated | get_contas-bancarias.md:1 |
+| `ListarContasFinanceirasAction` | `/contas-financeiras` | list | `financial_accounts` | `financial_accounts` | replicated | get_contas-financeiras.md:1 |
 | `ListarContasPagarAction` | `/contas-pagar` | list ‡ | `payables` | `payables` | replicated | get_contas-pagar.md:1 |
 | `ObterContaPagarAction` | `/contas-pagar/{idContaPagar}` | detail | `payables` | `payables` | replicated | get_contas-pagar-idContaPagar.md:1 |
 | `ObterMarcadoresContaPagarAction` | `/contas-pagar/{idContaPagar}/marcadores` | child list † | `payables.markers` | `payables.markers` | replicated | get_contas-pagar-idContaPagar-marcadores.md:1 |
@@ -67,7 +67,7 @@ Source column: file under `olist-api-v3/operations/` in the `olist-api` corpus. 
 | `ObterContatoAction` | `/contatos/{idContato}` | detail | `contacts` | `contacts` | partial: people and types only in `raw` | get_contatos-idContato.md:1 |
 | `ListarContatosContatoAction` | `/contatos/{idContato}/pessoas` | child list | none | `contact_people` | missing | get_contatos-idContato-pessoas.md:1 |
 | `ObterContatoContatoAction` | `/contatos/{idContato}/pessoas/{idPessoa}` | child detail | none | `contact_people` | missing | get_contatos-idContato-pessoas-idPessoa.md:1 |
-| `ObterInfoContaAction` | `/info` | singleton | none | `company_details` | missing | get_info.md:1 |
+| `ObterInfoContaAction` | `/info` | singleton | `company_details` | `company_details` | replicated | get_info.md:1 |
 | `ListarDepositosAction` | `/depositos` | list † | `deposits` | `deposits` | partial: reference row only; no list sync | get_depositos.md:1 |
 | `ObterDepositoAction` | `/depositos/{idDeposito}` | detail | `deposits` | `deposits` | partial: reference row only; no list sync | get_depositos-idDeposito.md:1 |
 | `ListarEstoqueAction` | `/estoque` | list | none | `stock_items` | missing | get_estoque.md:1 |
@@ -84,8 +84,8 @@ Source column: file under `olist-api-v3/operations/` in the `olist-api` corpus. 
 | `ListarFormasRecebimentoAction` | `/formas-recebimento` | list | `receiving_methods` | `receiving_methods` | partial: reference row only; no list sync | get_formas-recebimento.md:1 |
 | `ObterFormaRecebimentoAction` | `/formas-recebimento/{idFormaRecebimento}` | detail | `receiving_methods` | `receiving_methods` | partial: reference row only; no list sync | get_formas-recebimento-idFormaRecebimento.md:1 |
 | `ListarGruposTagsAction` | `/grupos-tags` | list | none | `tag_groups` | missing | get_grupos-tags.md:1 |
-| `ListarIntermediadoresAction` | `/intermediadores` | list | `intermediaries` | `intermediaries` | partial: reference row only; no list sync | get_intermediadores.md:1 |
-| `ObterIntermediadorAction` | `/intermediadores/{idIntermediador}` | detail | `intermediaries` | `intermediaries` | partial: reference row only; no list sync | get_intermediadores-idIntermediador.md:1 |
+| `ListarIntermediadoresAction` | `/intermediadores` | list | `intermediaries` | `intermediaries` | replicated | get_intermediadores.md:1 |
+| `ObterIntermediadorAction` | `/intermediadores/{idIntermediador}` | detail | `intermediaries` | `intermediaries` | replicated | get_intermediadores-idIntermediador.md:1 |
 | `ListarListasDePrecosAction` | `/listas-precos` | list | `price_lists` | `price_lists` | partial: reference row only; no list sync | get_listas-precos.md:1 |
 | `ObterListaDePrecosAction` | `/listas-precos/{idListaDePreco}` | detail | `price_lists` | `price_lists` + `price_list_exceptions` | partial: reference row only; no list sync | get_listas-precos-idListaDePreco.md:1 |
 | `ListarFormasEnvioAction` | `/formas-envio` | list | `shipping_methods` | `shipping_methods` | partial: reference row only; no list sync | get_formas-envio.md:1 |
@@ -123,10 +123,10 @@ Source column: file under `olist-api-v3/operations/` in the `olist-api` corpus. 
 | `ListarProdutoVariacaoCustosAction` | `/produtos/{idProduto}/variacoes/{idVariacao}/custos` | child list | none | `product_variant_costs` | missing | get_produtos-idProduto-variacoes-idVariacao-custos.md:1 |
 | `ListarSeparacaoAction` | `/separacao` | list | none | `picking_orders` | missing | get_separacao.md:1 |
 | `ObterSeparacaoAction` | `/separacao/{idSeparacao}` | detail | none | `picking_orders` + `picking_order_items` | missing | get_separacao-idSeparacao.md:1 |
-| `ListarServicosAction` | `/servicos` | list | none | `services` | missing | get_servicos.md:1 |
-| `ObterServicoAction` | `/servicos/{idServico}` | detail | none | `services` | missing | get_servicos-idServico.md:1 |
+| `ListarServicosAction` | `/servicos` | list | `services` | `services` | replicated | get_servicos.md:1 |
+| `ObterServicoAction` | `/servicos/{idServico}` | detail | `services` | `services` | replicated | get_servicos-idServico.md:1 |
 | `ListarTagsAction` | `/tags` | list | none | `tags` | missing | get_tags.md:1 |
-| `ListarUsuariosAction` | `/usuarios` | list | none | `users` | missing | get_usuarios.md:1 |
+| `ListarUsuariosAction` | `/usuarios` | list | `users` | `users` | replicated | get_usuarios.md:1 |
 | `ListarVendedoresAction` | `/vendedores` | list | `sellers` | `sellers` | partial: reference row only; no list sync | get_vendedores.md:1 |
 ## 2. Resources to replicate
 
@@ -169,8 +169,8 @@ Migration 023 landed before this file (`internal/storage/migrations/023_english_
 | payment_types | `payment_types` | `payment_types` | `ListarFormasPagamentoAction` | `ObterFormaPagamentoAction` | partial |
 | receiving_methods | `receiving_methods` | `receiving_methods` | `ListarFormasRecebimentoAction` | `ObterFormaRecebimentoAction` | partial |
 | payment_methods | `payment_methods` | `payment_methods` | `ListarMeiosRecebimentoAction` (no page) | — | partial |
-| intermediaries | `intermediaries` | `intermediaries` | `ListarIntermediadoresAction` | `ObterIntermediadorAction` | partial |
-| revenue_expense_categories | `revenue_expense_categories` | `revenue_expense_categories` | `ListarCategoriasReceitaDespesaAction` | — | partial |
+| intermediaries | `intermediaries` | `intermediaries` | `ListarIntermediadoresAction` | `ObterIntermediadorAction` | replicated |
+| revenue_expense_categories | `revenue_expense_categories` | `revenue_expense_categories` | `ListarCategoriasReceitaDespesaAction` | — | replicated |
 | stock_items | none | `stock_items`, `stock_item_deposits`, `stock_movement_logs` | `ListarEstoqueAction` | `ObterProdutoEstoqueAction` | missing |
 | quotes | none | `quotes`, `quote_items`, `quote_templates` | `ListarOrcamentosAction` | `ObterOrcamentoAction` | missing |
 | purchase_orders | none | `purchase_orders`, `purchase_order_items` | `ListarOrdensCompraAction` | `ObterOrdemCompraAction` | missing |
@@ -179,14 +179,14 @@ Migration 023 landed before this file (`internal/storage/migrations/023_english_
 | shipments | none | `shipments`, `shipment_packages` | `ListarAgrupamentosAction` | `ObterAgrupamentoAction` | missing |
 | cash_entries | none | `cash_entries` | `ListarLancamentosCaixaAction` | `ObterLancamentoCaixaAction` | missing |
 | bank_statements | none | `bank_statements`, `bank_statement_movements` | `ListarExtratosBancariosAction` | `ObterExtratoBancarioAction` | missing |
-| financial_accounts | none | `financial_accounts` | `ListarContasFinanceirasAction` | — | missing |
-| bank_accounts | none | `bank_accounts` | `ListarContasBancariasAction` | — | missing |
-| users | none | `users` | `ListarUsuariosAction` | — | missing |
-| services | none | `services` | `ListarServicosAction` | `ObterServicoAction` | missing |
-| company_details | none | `company_details` | — | `ObterInfoContaAction` | missing |
+| financial_accounts | `financial_accounts` | `financial_accounts` | `ListarContasFinanceirasAction` | — | replicated |
+| bank_accounts | `bank_accounts` | `bank_accounts` | `ListarContasBancariasAction` | — | replicated |
+| users | `users` | `users` | `ListarUsuariosAction` | — | replicated |
+| services | `services` | `services` | `ListarServicosAction` | `ObterServicoAction` | replicated |
+| company_details | `company_details` | `company_details` | — | `ObterInfoContaAction` | replicated |
 | contact_types | none | `contact_types` | `ListarTiposDeContatosAction` | — | missing |
-| crm_subjects | none | `crm_subjects` | `ListarCrmAssuntosAction` | `ObterCrmAssuntoAction` | missing |
-| crm_stages | none | `crm_stages` | `ListarCrmEstagiosAction` † | `ObterCrmEstagioAction` | missing |
+| crm_subjects | `crm_subjects` | `crm_subjects` | `ListarCrmAssuntosAction` | `ObterCrmAssuntoAction` | replicated |
+| crm_stages | `crm_stages` | `crm_stages` | `ListarCrmEstagiosAction` † | `ObterCrmEstagioAction` | replicated |
 | crm_actions | none | `crm_actions` | `ListarCrmAssuntoAcoesAction` | `ObterCrmAssuntoAcaoAction` | missing |
 | crm_annotations | none | `crm_annotations` | `ListarCrmAssuntoAnotacoesAction` | — (the item route documents `PUT` and `DELETE` only) | missing |
 
@@ -300,6 +300,8 @@ A reference is a field in a response that names another resource. Two facts hold
 | bank_statements | `movimentacoes[].categoria` | revenue_expense_categories | no | yes | `ObterExtratoBancarioResponseModel.md:26` |
 | bank_statements | `movimentacoes[].contato` | contacts | no | yes | `ObterExtratoBancarioResponseModel.md:26` |
 | bank_statements | `movimentacoes[].lancamentoCaixa` | cash_entries | no | yes | `ObterExtratoBancarioResponseModel.md:26` |
+| crm_subjects | `cliente` | contacts | no, null | yes | `CrmAssuntoResponseBaseModel.md:18` |
+| crm_subjects | `estagio` | crm_stages | no, null | yes | `CrmAssuntoResponseBaseModel.md:26` |
 | crm_actions | `idUsuario`, `idUsuarioResponsavel` | users | no | yes | `ObterActionModelResponse.md:51` |
 | crm_actions | `idContato` | contacts | no, null | yes | `ObterActionModelResponse.md:51` |
 | crm_actions | `idAssunto` | crm_subjects | no, null | yes | `ObterActionModelResponse.md:51` |
@@ -365,7 +367,34 @@ Three names sit outside a rule, each for a stated reason:
 - `stock_movement_logs` belongs to the product's stock position, not to one `stock_item` row, so it does not start with `stock_item_`.
 - `customer` is the order's contact (`orders.customer_id`), `parent_product` is the parent of a product (`products.parent_product_id`), and `responsible_user` is the second user of a CRM action (`crm_actions.responsible_user_id`). A role name is the existing column, and the concept keeps one name elsewhere.
 
-Fifteen operations document no response schema (`†` in section 1): the eight marker routes, both receipt routes, `/depositos`, `/crm/estagios`, `/orcamentos/modelos`, `/produtos/{idProduto}/anexos` and `/produtos/{idProduto}/kit`. D0069 captures the key structure of such a response through the pilot Gateway before a table is designed, so this pass names the table and its relations of each and no field of them. The list is `undocumentedShapes` in `internal/vocabulary/parity_test.go`, which fails when a route gains or loses a schema without an edit there.
+Fifteen operations have a response shape to confirm on the pilot Gateway (`†` in section 1): the eight marker routes, both receipt routes, `/depositos`, `/crm/estagios`, `/orcamentos/modelos`, `/produtos/{idProduto}/anexos` and `/produtos/{idProduto}/kit`. D0069 captures the key structure of such a response through the pilot Gateway before a table is designed, so this pass names the table and its relations of each and no field of them. The list is `undocumentedShapes` in `internal/vocabulary/parity_test.go`. The pinned contract defines an array for `/crm/estagios`. The sync accepts the array and the standard paged response. The coordinator’s 2026-11-29 pilot capture confirmed the array. Pagination on a result with more than one page still needs confirmation.
+
+### 2.6 Live shapes of the undocumented routes
+
+Captured by the coordinator on 2026-11-29 through the pilot Gateway (`/v1`, read credential), keys and JSON types only, no values. 143 GET calls.
+
+`conta` appears in every item. It is the account label that the Gateway adds (multiempresa), not an upstream field. Money fields are JSON numbers (`int` when the value is whole).
+
+| Operation | Route | Shape |
+|---|---|---|
+| `ListarDepositosAction` | `/depositos` | object `{itens[]}`, no `paginacao`. Item: `id` int, `descricao`, `tipo` string, `padrao`, `desconsideraSaldo`, `possuiReserva` bool |
+| `ListarCrmEstagiosAction` | `/crm/estagios` | array. Item: `id` int, `descricao` string, `ordem` int |
+| `ObterMarcadoresPedidoAction` | `/pedidos/{id}/marcadores` | array. Item: `descricao` string |
+| `ObterMarcadoresContaReceberAction` | `/contas-receber/{id}/marcadores` | array. Item: `descricao` string |
+| `ObterMarcadoresNotaFiscalAction` | `/notas/{id}/marcadores` | array. Item: `descricao` string |
+| `ObterMarcadoresOrdemCompraAction` | `/ordem-compra/{id}/marcadores` | array. Item: `descricao` string |
+| `ListarMarcadoresOrcamentoAction` | `/orcamentos/{id}/marcadores` | array. Item: `descricao`, `cor` string |
+| `ObterRecebimentosContaPagarAction` | `/contas-pagar/{id}/recebimentos` | array. Item: `id` int, `idConta` string, `data` string, `tipo` int, `valorPago`, `valorJuro`, `valorDesconto`, `valorAcrescimo`, `valorTaxa` number |
+| `ObterRecebimentosContaReceberAction` | `/contas-receber/{id}/recebimentos` | same as the payable receipts |
+| `ObterAnexosProdutoAction` | `/produtos/{id}/anexos` | array. Item: `id` int, `url` string, `externo` bool |
+| `ObterProdutoKitAction` | `/produtos/{id}/kit` | array. Item: `produto{id int, sku, descricao, tipo string}`, `quantidade` number |
+
+Still unverified (the pilot account has no data for them):
+
+- `ObterMarcadoresContaPagarAction`: 30 payables, every answer an empty array. Assume the marker item of the other financial routes.
+- `ListarModelosOrcamentoAction`: empty array.
+- `ListarCrmAssuntoMarcadoresAction`: one CRM subject, empty array.
+- `ObterMarcadoresOrdemServicoAction`: the `/ordem-servico` list answered 400 without parameters, so no ID was available (see the `/ordem-servico` contract gap).
 
 ## 3. Dependency graph and tiers
 
@@ -383,6 +412,7 @@ An edge goes from the resource that carries the reference to the resource it nam
 | receivables | contacts, revenue_expense_categories, receiving_methods | 3 |
 | payables | contacts, revenue_expense_categories, payment_types | 3 |
 | cash_entries | financial_accounts, contacts, revenue_expense_categories | 3 |
+| crm_subjects | contacts, crm_stages | 2 |
 | crm_actions | users, contacts, crm_subjects | 3 |
 | crm_annotations | crm_subjects | 1 |
 | price_lists | products | 1 |
@@ -402,10 +432,10 @@ Tier 0 has no reference to another replicated resource. Tier N references only r
 
 | tier | resources | why the tier |
 | --- | --- | --- |
-| 0 | company_details, contact_types, payment_types, receiving_methods, payment_methods, freight_methods, carriers, transaction_types, ecommerce_channels, brands, product_categories, tag_groups, revenue_expense_categories, deposits, financial_accounts, bank_accounts, users, services, intermediaries, crm_stages, crm_subjects | no reference to another resource; the only values they carry are embedded ones (a bank code, an address, a gateway identifier) |
-| 1 | contacts, tags, shipping_methods, crm_annotations | contact_types; tag_groups; freight_methods; crm_subjects |
-| 2 | products, sellers, receivables, payables, cash_entries, crm_actions | products: brands, product_categories, tags (1) + itself; sellers: contacts; receivables: contacts; payables: contacts; cash_entries: contacts; crm_actions: contacts |
-| 3 | price_lists, invoices, stock_items, bank_statements | price_lists: products (2); invoices: sellers and products (2); stock_items: products (2); bank_statements: cash_entries (2) |
+| 0 | company_details, contact_types, payment_types, receiving_methods, payment_methods, freight_methods, carriers, transaction_types, ecommerce_channels, brands, product_categories, tag_groups, revenue_expense_categories, deposits, financial_accounts, bank_accounts, users, services, intermediaries, crm_stages | no reference to another resource; the only values they carry are embedded ones (a bank code, an address, a gateway identifier) |
+| 1 | contacts, tags, shipping_methods | contact_types; tag_groups; freight_methods |
+| 2 | products, sellers, receivables, payables, cash_entries, crm_subjects | products: brands, product_categories, tags (1) + itself; sellers: contacts; receivables: contacts; payables: contacts; cash_entries: contacts; crm_subjects: contacts and crm_stages |
+| 3 | price_lists, invoices, stock_items, bank_statements, crm_actions, crm_annotations | price_lists: products (2); invoices: sellers and products (2); stock_items: products (2); bank_statements: cash_entries (2); crm_actions and crm_annotations: crm_subjects (2) |
 | 4 | orders, quotes, purchase_orders, service_orders | orders: price_lists and invoices (3); quotes: price_lists (3); purchase_orders: invoices (3); service_orders: price_lists (3) |
 | 5 | picking_orders, shipments | orders (4) |
 
@@ -453,7 +483,7 @@ Two notes for the split:
 Each item needs an answer before or during the issue that builds it. D0069 answered 1, 4, 5, 6, 7, 8 and 9; this file records the answer in the item.
 
 1. **`/contas-pagar` and `/ordem-servico` document a single record for a list operation.** `get_contas-pagar.md` and `get_ordem-servico.md` return `ListagemContasPagarResponseModel` and `ListagemOrdemServicoResponseModel` with no `itens` and no `paginacao`, while the operation lists. The Gateway already decodes a page (`internal/replica/financial_accounts.go:81`), so the live shape is a page. Question: keep the list behaviour and record the contract gap in `docs/olist-api.md`, or read the two routes as they are documented? `‡`.
-2. **Fifteen operations document no response schema** for their `200` with `application/json` (the `†` rows of section 1, including all markers, both receipts routes, `/depositos`, `/crm/estagios`, `/orcamentos/modelos`, `/produtos/{idProduto}/anexos` and `/kit`). The shape of those responses is unverified. Question: is a live read of each route authorized for the pilot account, so that the shape is known before a table is designed? No live call was made for this file.
+2. **Fifteen operations document no response schema** for their `200` with `application/json` (the `†` rows of section 1, including all markers, both receipts routes, `/depositos`, `/crm/estagios`, `/orcamentos/modelos`, `/produtos/{idProduto}/anexos` and `/kit`). The shape of those responses is unverified. Answered 2026-11-29: the coordinator captured the key structure through the pilot Gateway (section 2.6). Four routes stay unverified because the pilot account has no data for them.
 3. **The format of five update filters is only partly known.** The contract gives no format for `dataAtualizacao`, `dataAlteracao` or their boundary rule. The Gateway sends a date for orders and a timestamp for contacts, products and receivables, in three different layouts (section 2.3). Question: is that difference a fact found live, or an inheritance of the order path? The stock filter `dataAlteracao` has no format at all.
 4. **`origem` of an invoice is polymorphic** (`NotaFiscalOrigemModelResponse.md:19`): one string `id` for five target types. Question: does the replica store it as data only, and does the query surface expose it as a filterable text pair (`origem_type`, `origem_id`)? That is the edge this file breaks in 3.3.
 5. **Four resources have no route of their own**: carriers, freight_methods, transaction_types, ecommerce_channels. Answered by D0069: filled from the parent responses that embed them, with no sync of their own. The refresh rule is the registry's. The shipping method also embeds a list of freight methods (`formasFrete`), which the group A issue stores as a link or replaces with a fill edge.

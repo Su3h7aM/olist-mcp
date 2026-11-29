@@ -112,7 +112,7 @@ func ReferenceLoaded(ctx context.Context, db OrderTx, account string, dep Depend
 	}
 	var loaded bool
 	guard := ""
-	if dep.Resource == Contacts.Name || dep.Resource == Products.Name {
+	if spec.Detail.Store != nil {
 		guard = " AND NOT detail_pending AND missed_scans=0"
 	}
 	err := db.QueryRow(ctx, "SELECT EXISTS (SELECT FROM "+spec.Table()+" WHERE account_id=$1 AND olist_id=$2 AND detail_loaded AND deleted_at IS NULL"+guard+")", account, dep.ID).Scan(&loaded)
@@ -144,6 +144,13 @@ func StoreReference(ctx context.Context, tx OrderTx, account, resource string, r
 	if spec.Detail.Store != nil {
 		if detail && spec.Detail.UpdateField != "" {
 			updated = referenceUpdatedAt(f, spec.Detail.UpdateField)
+		}
+		if resource == crmSubjects.Name {
+			var err error
+			updated, err = crmSubjectUpdatedAt(f)
+			if err != nil {
+				return nil, err
+			}
 		}
 		typed := projectFields(spec.typedFields, detail, "r0", "raw")
 		columns = typed.columns + ",detail,detail_checked_at"

@@ -139,12 +139,15 @@ func (s *cycle) list(ctx context.Context, work *jobs.Work, state Checkpoint, now
 	if err != nil {
 		return err
 	}
-	if state.Offset != 0 && page.Page.Total != state.Total {
+	if state.Offset != 0 && state.Total >= 0 && (page.TotalUnknown || page.Page.Total != state.Total) {
 		return replica.ErrSweepChanged
 	}
 	state.Total = page.Page.Total
 	state.Offset += int64(len(page.Items))
-	done := state.Offset >= state.Total
+	if page.TotalUnknown {
+		state.Total = -1
+	}
+	done := !page.TotalUnknown && state.Offset >= state.Total
 	if done {
 		state.Stage = StageDetail
 	}

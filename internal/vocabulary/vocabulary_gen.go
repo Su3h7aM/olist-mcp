@@ -4598,6 +4598,8 @@ var inventory = []Item{
 	{Key: Key{Kind: "relation", Scope: "contas-receber", Olist: "recebimentos"}},
 	{Key: Key{Kind: "relation", Scope: "contatos", Olist: "pessoas"}},
 	{Key: Key{Kind: "relation", Scope: "contatos", Olist: "tipos"}},
+	{Key: Key{Kind: "relation", Scope: "crm/assuntos", Olist: "cliente"}},
+	{Key: Key{Kind: "relation", Scope: "crm/assuntos", Olist: "estagio"}},
 	{Key: Key{Kind: "relation", Scope: "crm/assuntos/acoes", Olist: "idAssunto"}},
 	{Key: Key{Kind: "relation", Scope: "crm/assuntos/acoes", Olist: "idContato"}},
 	{Key: Key{Kind: "relation", Scope: "crm/assuntos/acoes", Olist: "idUsuario"}},

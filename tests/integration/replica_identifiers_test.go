@@ -26,6 +26,10 @@ ordinal origin paid payables payment pending person phone pkey position price pr
 products protect quantity raw read ready receivables receiving reference revenue revision same
 scan scans seller sellers seq series shipping sku status synced table tax
 total transaction type types unit updated value write
+accounts action actions additional address annotation annotations archived channel cnpj
+communication company complement count country crm department description details extension
+financial group legal limit mobile municipality nbs neighborhood next notes postal recent
+regime registration rg sales service services singleton sped stage stages star state subject subjects trade users
 `)
 
 var replicaIdentifier = regexp.MustCompile(`^[a-z][a-z0-9]*(_[a-z0-9]+)*$`)

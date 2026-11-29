@@ -10,9 +10,11 @@ import (
 // with no list operation is loaded through its parent or as a dependency.
 type ResourceSpec struct {
 	Resource
-	Parent          Resource
-	Relations       []ResourceRelation
-	Reference       bool
+	Parent    Resource
+	Relations []ResourceRelation
+	Reference bool
+	// Singleton marks a resource with one record per account, Olist ID 1.
+	Singleton       bool
 	ListOperation   string
 	Unpaginated     bool
 	UpdateFilter    string
@@ -92,11 +94,11 @@ var (
 	freightMethods           = Resource{Name: "freight_methods"}
 	priceLists               = Resource{Name: "price_lists"}
 	transactionTypes         = Resource{Name: "transaction_types"}
-	intermediaries           = Resource{Name: "intermediaries"}
+	intermediaries           = Resource{Name: "intermediaries", Label: "Intermediaries", Interval: 15 * time.Minute}
 	receivingMethods         = Resource{Name: "receiving_methods"}
 	paymentTypes             = Resource{Name: "payment_types"}
 	paymentMethods           = Resource{Name: "payment_methods"}
-	revenueExpenseCategories = Resource{Name: "revenue_expense_categories"}
+	revenueExpenseCategories = Resource{Name: "revenue_expense_categories", Label: "Revenue and expense categories", Interval: 15 * time.Minute}
 	invoices                 = Resource{Name: "invoices"}
 	orderItems               = Resource{Name: "order_items"}
 )
@@ -184,13 +186,12 @@ func init() {
 		{Resource: freightMethods, Reference: true},
 		{Resource: priceLists, Reference: true, Detail: DetailPolicy{Operation: "ObterListaDePrecosAction"}},
 		{Resource: transactionTypes, Reference: true},
-		{Resource: intermediaries, Reference: true, Detail: DetailPolicy{Operation: "ObterIntermediadorAction"}},
 		{Resource: receivingMethods, Reference: true, Detail: DetailPolicy{Operation: "ObterFormaRecebimentoAction"}},
 		{Resource: paymentTypes, Reference: true, Detail: DetailPolicy{Operation: "ObterFormaPagamentoAction"}},
 		{Resource: paymentMethods, Reference: true},
-		{Resource: revenueExpenseCategories, Reference: true},
 		{Resource: invoices, Reference: true, Detail: DetailPolicy{Operation: "ObterNotaFiscalAction"}},
 	}
+	registry = append(registry, groupCResources()...)
 }
 
 var financialTypedFields = []typedField{
