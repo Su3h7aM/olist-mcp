@@ -1,10 +1,10 @@
 # 0054: Replace the remaining dashboard scripts with Datastar or the server
 
-- status: blocked
+- status: in-progress
 - agent: agent-1
 - branch: issue/0054-no-dashboard-scripts
 - depends-on: 0053
-- touches: internal/web/assets (theme.js, form.js, copy.js), internal/web/components (theme toggle, copy button), internal/web (layout, forms), .agents/skills/dashboard-ui
+- touches: internal/admin (collect existing field errors), internal/web/assets (theme.js, form.js, copy.js), internal/web/components (theme toggle, copy button), internal/web (layout, forms), .agents/skills/dashboard-ui
 - docs: -
 
 ## Goal
@@ -24,6 +24,8 @@ D0060: Datastar is the only JavaScript in the dashboard. Three project scripts a
 - 2026-11-29 Ran `timeout 110s node .agents/scratch/0054/probe.mjs themes` and `timeout 75s node .agents/scratch/0054/probe.mjs forms guard copy` on demo port 8819. Both passed. The reports, screenshots, probe and `prototype.patch` are in `.agents/scratch/0054/` in `agent-1`. At 390 px the tabs wrap as recorded by 0053. The prototype was removed from the working copy. P0054-1 is open for the coordinator's decision.
 
 - 2026-11-29 Phase 2 started on `dev` at `6e6fa90d` with both Add dialogs. P0054-1 is accepted. XERJ led to `internal/admin/accounts.go:80` and `internal/admin/accounts.go:231`. The account use cases return after the first field error. To report all errors and keep one set of rules, the use cases must collect the results of the existing validators before they write to storage. Implementation is blocked at the scope boundary outside `internal/web`.
+
+- 2026-11-29 The coordinator approved `internal/admin` changes to collect existing validation errors in form order before writes. The account use cases use a shared collector. Credential creation already checks its one field before writing. No storage, policy, schema or CLI change is needed.
 
 ## Follow-ups
 

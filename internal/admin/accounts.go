@@ -61,6 +61,46 @@ type FormError struct {
 
 func (err FormError) Error() string { return err.Message }
 
+// FormErrors contains field errors in the order of the form.
+type FormErrors []FormError
+
+func (fields FormErrors) Error() string {
+	if len(fields) == 0 {
+		return ""
+	}
+	return errors.Join(fields.Unwrap()...).Error()
+}
+
+func (fields FormErrors) Unwrap() []error {
+	result := make([]error, len(fields))
+	for index, field := range fields {
+		result[index] = field
+	}
+	return result
+}
+
+func collectFormErrors(results ...error) error {
+	var fields FormErrors
+	for _, err := range results {
+		if err == nil {
+			continue
+		}
+		var field FormError
+		if !errors.As(err, &field) {
+			return err
+		}
+		fields = append(fields, field)
+	}
+	switch len(fields) {
+	case 0:
+		return nil
+	case 1:
+		return fields[0]
+	default:
+		return fields
+	}
+}
+
 func NewAccounts(store AccountStore, oauth Authorization) *Accounts {
 	return &Accounts{store: store, oauth: oauth}
 }
@@ -70,18 +110,12 @@ func (a *Accounts) List(ctx context.Context) ([]storage.AccountSummary, error) {
 }
 
 func (a *Accounts) Add(ctx context.Context, actor Actor, slug, name, clientID string, clientSecret []byte) error {
-	if err := validateSlug(slug); err != nil {
+	name, nameErr := accountName(name)
+	clientID, clientIDErr := validClientID(clientID)
+	if err := collectFormErrors(nameErr, validateSlug(slug), clientIDErr, validSecret(clientSecret, true)); err != nil {
 		return err
 	}
-	name, err := accountName(name)
-	if err != nil {
-		return err
-	}
-	clientID, err = clientCredentials(clientID, clientSecret)
-	if err != nil {
-		return err
-	}
-	_, err = a.store.AddAccount(ctx, slug, name, clientID, clientSecret, actor.audit("account.add"))
+	_, err := a.store.AddAccount(ctx, slug, name, clientID, clientSecret, actor.audit("account.add"))
 	if errors.Is(err, storage.ErrSlugExists) {
 		return FormError{"slug", "An account already uses this ID."}
 	}
@@ -89,11 +123,8 @@ func (a *Accounts) Add(ctx context.Context, actor Actor, slug, name, clientID st
 }
 
 func (a *Accounts) Rename(ctx context.Context, actor Actor, slug, name string) error {
-	if err := validateSlug(slug); err != nil {
-		return err
-	}
-	name, err := accountName(name)
-	if err != nil {
+	name, nameErr := accountName(name)
+	if err := collectFormErrors(nameErr, validateSlug(slug)); err != nil {
 		return err
 	}
 	return a.store.RenameAccount(ctx, slug, name, actor.audit("account.rename"))
@@ -107,18 +138,12 @@ const (
 )
 
 func (a *Accounts) EditBudget(ctx context.Context, actor Actor, slug, read, write string) error {
-	if err := validateSlug(slug); err != nil {
+	readPercent, readErr := budgetPercent(BudgetReadField, read)
+	writePercent, writeErr := budgetPercent(BudgetWriteField, write)
+	if err := collectFormErrors(readErr, writeErr, validateSlug(slug)); err != nil {
 		return err
 	}
-	readPercent, err := budgetPercent(BudgetReadField, read)
-	if err != nil {
-		return err
-	}
-	writePercent, err := budgetPercent(BudgetWriteField, write)
-	if err != nil {
-		return err
-	}
-	_, err = a.store.UpdateBudgetShare(ctx, slug, accounts.BudgetShare{ReadPercent: readPercent, WritePercent: writePercent}, actor.audit("account.budget"))
+	_, err := a.store.UpdateBudgetShare(ctx, slug, accounts.BudgetShare{ReadPercent: readPercent, WritePercent: writePercent}, actor.audit("account.budget"))
 	return err
 }
 
@@ -134,14 +159,8 @@ func budgetPercent(field, text string) (int, error) {
 // example after a typo made the authorization fail. An empty secret keeps the
 // stored one. The operator authorizes the account again next.
 func (a *Accounts) EditCredentials(ctx context.Context, actor Actor, slug, clientID string, clientSecret []byte) error {
-	if err := validateSlug(slug); err != nil {
-		return err
-	}
-	clientID, err := validClientID(clientID)
-	if err == nil && len(clientSecret) > 0 {
-		err = validSecret(clientSecret)
-	}
-	if err != nil {
+	clientID, clientIDErr := validClientID(clientID)
+	if err := collectFormErrors(clientIDErr, validSecret(clientSecret, false), validateSlug(slug)); err != nil {
 		return err
 	}
 	return a.store.UpdateClientCredentials(ctx, slug, clientID, clientSecret, actor.audit("account.credentials"))
@@ -226,24 +245,14 @@ func accountName(name string) (string, error) {
 	return name, err
 }
 
-// clientCredentials checks the client ID and secret of an Olist app and
-// returns the trimmed client ID.
-func clientCredentials(clientID string, clientSecret []byte) (string, error) {
-	clientID, err := validClientID(clientID)
-	if err != nil {
-		return "", err
-	}
-	if len(clientSecret) == 0 {
-		return "", FormError{"client_secret", MissingSecret}
-	}
-	return clientID, validSecret(clientSecret)
-}
-
 func validClientID(clientID string) (string, error) {
 	return formText("client_id", clientID, maxClientIDLength, MissingClientID)
 }
 
-func validSecret(clientSecret []byte) error {
+func validSecret(clientSecret []byte, required bool) error {
+	if required && len(clientSecret) == 0 {
+		return FormError{"client_secret", MissingSecret}
+	}
 	if len(clientSecret) > 65536 || !utf8.Valid(clientSecret) {
 		return FormError{"client_secret", "This client secret is not valid."}
 	}
@@ -264,8 +273,7 @@ func formText(field, value string, limit int, missing string) (string, error) {
 	return value, nil
 }
 
-// Messages for an empty required field. Forms check the fields in the
-// browser too and show the same text.
+// Messages for an empty required field.
 const (
 	MissingName     = "Enter an account name."
 	MissingClientID = "Enter the client ID."

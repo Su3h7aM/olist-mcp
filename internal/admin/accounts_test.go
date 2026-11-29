@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -169,5 +170,41 @@ func TestAccountNameLength(t *testing.T) {
 		if test.problem == "" && err != nil || test.problem != "" && (!errors.As(err, &invalid) || invalid.Message != test.problem) {
 			t.Errorf("accountName(%d runes) = %v, want %q", len([]rune(test.name)), err, test.problem)
 		}
+	}
+}
+
+func TestAccountUseCasesCollectFieldErrors(t *testing.T) {
+	useCases := NewAccounts(nil, nil)
+	ctx := t.Context()
+	actor := Actor{}
+	for _, test := range []struct {
+		name string
+		run  func() error
+		want FormErrors
+	}{
+		{"add", func() error { return useCases.Add(ctx, actor, "Bad Slug", "", "", nil) }, FormErrors{
+			{"name", MissingName}, {"slug", SlugRule}, {"client_id", MissingClientID}, {"client_secret", MissingSecret},
+		}},
+		{"rename", func() error { return useCases.Rename(ctx, actor, "Bad Slug", "") }, FormErrors{
+			{"name", MissingName}, {"slug", SlugRule},
+		}},
+		{"budget", func() error { return useCases.EditBudget(ctx, actor, "example", "0", "101") }, FormErrors{
+			{BudgetReadField, BudgetPercentRule}, {BudgetWriteField, BudgetPercentRule},
+		}},
+		{"credentials", func() error { return useCases.EditCredentials(ctx, actor, "example", "", []byte{0xff}) }, FormErrors{
+			{"client_id", MissingClientID}, {"client_secret", "This client secret is not valid."},
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			err := test.run()
+			var fields FormErrors
+			if !errors.As(err, &fields) || !slices.Equal(fields, test.want) {
+				t.Fatalf("field errors = %#v, want %#v", fields, test.want)
+			}
+			var first FormError
+			if !errors.As(err, &first) || first != test.want[0] {
+				t.Fatalf("first field error = %#v, want %#v", first, test.want[0])
+			}
+		})
 	}
 }
