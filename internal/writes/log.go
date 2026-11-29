@@ -50,6 +50,13 @@ func (l *Log) Claim(ctx context.Context, i Intent) (bool, error) {
 	return tag.RowsAffected() == 1, err
 }
 
+func (l *Log) releaseUnsent(ctx context.Context, k Key) error {
+	_, err := l.pool.Exec(ctx, `DELETE FROM write_log
+ WHERE credential_id=$1 AND account_id=$2 AND request_key=$3 AND finished_at IS NULL`,
+		k.CredentialID, k.AccountID, k.RequestID[:])
+	return err
+}
+
 func (l *Log) Find(ctx context.Context, k Key) (*Entry, error) {
 	var entry Entry
 	var fingerprint, headers, body []byte

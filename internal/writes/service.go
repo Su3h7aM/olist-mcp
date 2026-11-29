@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -58,6 +59,8 @@ const (
 
 const KeyPattern = `^[A-Za-z0-9._-]{1,128}$`
 
+const writeLogTimeout = 2 * time.Second
+
 var keyPattern = regexp.MustCompile(KeyPattern)
 
 func ValidKey(key string) bool { return keyPattern.MatchString(key) }
@@ -87,19 +90,6 @@ func (s *Service) Execute(ctx context.Context, cred *policy.Credential, account 
 	if account.Status != accounts.StatusActive {
 		return Result{Problem: Inactive}
 	}
-	request.Token, err = s.token(ctx, account.ID)
-	if err != nil {
-		return Result{Problem: Token, Cause: err}
-	}
-	if err := s.limits.Wait(ctx, cred.ID, account.ID, cred.RatePerMinute); err != nil {
-		return Result{Problem: Budget, Cause: err}
-	}
-	budget := s.budgets.For(account.ID)
-	release, err := budget.Acquire(ctx, ratelimit.LaneWrite)
-	if err != nil {
-		return Result{Problem: Budget, Cause: err}
-	}
-	defer release()
 	claimed, err := s.log.Claim(ctx, intent)
 	if err != nil {
 		return Result{Problem: Internal, Cause: err}
@@ -109,8 +99,24 @@ func (s *Service) Execute(ctx context.Context, cred *policy.Credential, account 
 		if err != nil {
 			return Result{Problem: Internal, Cause: err}
 		}
+		if entry == nil {
+			return Result{Problem: Conflict}
+		}
 		return replay(entry, intent)
 	}
+	request.Token, err = s.token(ctx, account.ID)
+	if err != nil {
+		return s.releaseUnsent(ctx, intent.Key, Token, err)
+	}
+	if err := s.limits.Wait(ctx, cred.ID, account.ID, cred.RatePerMinute); err != nil {
+		return s.releaseUnsent(ctx, intent.Key, Budget, err)
+	}
+	budget := s.budgets.For(account.ID)
+	release, err := budget.Acquire(ctx, ratelimit.LaneWrite)
+	if err != nil {
+		return s.releaseUnsent(ctx, intent.Key, Budget, err)
+	}
+	defer release()
 
 	response, err := s.client.Write(ctx, input.Operation.Method, request, input.Body)
 	status := 0
@@ -122,11 +128,20 @@ func (s *Service) Execute(ctx context.Context, cred *policy.Credential, account 
 	return s.finish(ctx, intent, request.Token, status, response, err)
 }
 
+func (s *Service) releaseUnsent(ctx context.Context, key Key, problem Problem, cause error) Result {
+	dbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeLogTimeout)
+	defer cancel()
+	if err := s.log.releaseUnsent(dbCtx, key); err != nil {
+		return Result{Problem: Internal, Cause: errors.Join(cause, err)}
+	}
+	return Result{Problem: problem, Cause: cause}
+}
+
 func (s *Service) finish(ctx context.Context, intent Intent, token string, status int, res *olist.Response, sendErr error) Result {
 	result := Result{Attempts: 1}
 	// A caller disconnect must leave the durable key occupied.
 	dbCtx := context.WithoutCancel(ctx)
-	persistCtx, cancel := context.WithTimeout(dbCtx, 2*time.Second)
+	persistCtx, cancel := context.WithTimeout(dbCtx, writeLogTimeout)
 	defer cancel()
 	if sendErr != nil || status >= http.StatusInternalServerError || status < http.StatusOK || status >= http.StatusMultipleChoices && status < http.StatusBadRequest || res.EchoesToken(token) {
 		err := s.log.Finish(persistCtx, intent.Key, status, nil)
@@ -153,7 +168,7 @@ func (s *Service) finish(ctx context.Context, intent Intent, token string, statu
 			return result
 		}
 		result.replicaPending(err)
-		fallbackCtx, stop := context.WithTimeout(dbCtx, 2*time.Second)
+		fallbackCtx, stop := context.WithTimeout(dbCtx, writeLogTimeout)
 		defer stop()
 		persistCtx = fallbackCtx
 	}
@@ -168,10 +183,10 @@ func (s *Service) finish(ctx context.Context, intent Intent, token string, statu
 }
 
 func replay(entry *Entry, intent Intent) Result {
-	if entry != nil && entry.Fingerprint != intent.Fingerprint {
+	if entry.Fingerprint != intent.Fingerprint {
 		return Result{Problem: Conflict}
 	}
-	if entry == nil || entry.Response == nil {
+	if entry.Response == nil {
 		return Result{Problem: Uncertain}
 	}
 	return Result{Response: entry.Response}

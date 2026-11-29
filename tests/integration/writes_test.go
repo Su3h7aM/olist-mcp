@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -259,12 +260,62 @@ func TestMirrorWriteQuotaDoesNotBlockReadsOrReplay(t *testing.T) {
 		t.Fatalf("first write: %d %s", res.status, res.body)
 	}
 	second := g.writeRequest(token, account, http.MethodPost, "/orcamentos", "write-quota-second", first.body)
-	e.assertError(g.send(second), http.StatusTooManyRequests, "rate_limited")
+	for range 2 {
+		e.assertError(g.send(second), http.StatusTooManyRequests, "rate_limited")
+	}
 	if res := g.send(first); res.status != http.StatusOK {
 		t.Fatalf("replay: %d %s", res.status, res.body)
 	}
 	e.assertData(g.get(account, "/produtos/1"), account, "/produtos/1")
 	if n := len(e.olist.writesOf(account)); n != 1 {
 		t.Fatalf("upstream writes = %d, want one", n)
+	}
+}
+
+func TestMirrorDuplicateWritesDoNotWaitForBudget(t *testing.T) {
+	e := newEnv(t, map[string]string{"GATEWAY_BUDGET_MAX_CONCURRENT": "2"})
+	account := companies[0]
+	token := e.writer([]string{account}, writeGrant(http.MethodPost, "/orcamentos", account))
+	g := e.start()
+	g.authorize(account)
+	release := make(chan struct{})
+	defer func() {
+		if release != nil {
+			close(release)
+		}
+	}()
+	e.olist.script(account, fault{hang: true, release: release}, fault{hang: true, release: release})
+	blockers := make(chan response, 2)
+	for index := range cap(blockers) {
+		block := g.writeRequest(token, account, http.MethodPost, "/orcamentos", fmt.Sprintf("hold-slot-%d", index), `{}`)
+		go func() { blockers <- try(block) }()
+		await(t, e.olist.arrived)
+	}
+	duplicates := make(chan response, 8)
+	for index := range cap(duplicates) {
+		request := g.writeRequest(token, account, http.MethodPost, "/orcamentos", "one-winner", fmt.Sprintf(`{"observacao":"fixture %d"}`, index))
+		go func() { duplicates <- try(request) }()
+	}
+	deadline := time.After(2 * time.Second)
+	for range cap(duplicates) - 1 {
+		select {
+		case got := <-duplicates:
+			e.assertError(got, http.StatusConflict, "idempotency_conflict")
+		case <-deadline:
+			t.Fatal("duplicate writes waited for an upstream slot")
+		}
+	}
+	close(release)
+	release = nil
+	for range cap(blockers) {
+		if got := await(t, blockers); got.status != http.StatusOK {
+			t.Fatalf("slot holder = %d, %v", got.status, got.err)
+		}
+	}
+	if got := await(t, duplicates); got.status != http.StatusOK {
+		t.Fatalf("winning write = %d, %v", got.status, got.err)
+	}
+	if got := len(e.olist.writesOf(account)); got != 3 {
+		t.Fatalf("Olist writes = %d, want two slot holders and one winner", got)
 	}
 }

@@ -1,6 +1,6 @@
 # 0052: Fixes from the gremlin QA
 
-- status: open
+- status: in-progress
 - agent: agent-1
 - branch: issue/0052-qa-fixes
 - depends-on: 0047, 0051
@@ -28,6 +28,8 @@ A gremlin QA run (2026-11-29, fake Olist, fictional data) found no crash, auth b
 - Clients never see Gateway internals (D0058): new error messages describe the request, not the Gateway.
 
 ## Log
+
+- M1: XERJ found `internal/writes/service.go:98` and `internal/writes/log.go:1`. The request claims the durable key before it waits for a token or budget. A confirmed pre-send failure releases the claim so the same request can retry. Exact replays and uncertain results follow D0055. The concurrent regression failed before the fix and passed with the mirror write tests under `-race`.
 
 ## Follow-ups
 
