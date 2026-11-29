@@ -3,7 +3,9 @@ package web
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/Su3h7aM/olist-mcp/internal/web/components"
@@ -60,9 +62,54 @@ func TestAssetCaching(t *testing.T) {
 			t.Errorf("%s: CDN-Cache-Control = %q", target, got)
 		}
 	}
-	for _, target := range []string{"/operator/assets", "/operator/assets/", "/operator/assets/missing/", "/operator/assets/dashboard.css/"} {
+	for _, target := range []string{"/operator/assets", "/operator/assets/", "/operator/assets/missing/", "/operator/assets/dashboard.css/", "/operator/assets/theme.js", "/operator/assets/form.js", "/operator/assets/copy.js"} {
 		if res := get(target); res.Code != http.StatusNotFound {
 			t.Errorf("%s: status = %d, want 404", target, res.Code)
 		}
+	}
+}
+
+func TestNativeThemeForm(t *testing.T) {
+	_, users := testUsers(t)
+	handler := New(Options{Base: "/operator", Secure: true, Users: users})
+	for _, test := range []struct {
+		page, action, next, wantLocation string
+		status                           int
+	}{
+		{"/operator/login?next=%2Foperator%2Fcredentials", "/operator/theme?from=login", "/operator/credentials", "/operator/login?next=%2Foperator%2Fcredentials", http.StatusOK},
+		{"/operator/missing?test=1", "/operator/theme", "/operator/missing?test=1", "/operator/missing?test=1", http.StatusNotFound},
+	} {
+		t.Run(test.page, func(t *testing.T) {
+			page := sendForm(handler, http.MethodGet, test.page, nil)
+			cookie := cookieNamed(page.Result(), "login")
+			if page.Code != test.status || cookie == nil || strings.Contains(page.Header().Get("Content-Security-Policy"), "unsafe-eval") {
+				t.Fatalf("native theme page: status %d, CSP %q", page.Code, page.Header().Get("Content-Security-Policy"))
+			}
+			mustContain(t, "native theme form", page.Body.String(), `method="post" action="`+test.action+`"`, `form="theme-form" name="theme"`, `value="`+test.next+`"`)
+			mustNotContain(t, "strict CSP page", page.Body.String(), "<script")
+
+			form := url.Values{"theme": {"dark"}, "next": {test.next}}
+			if res := sendForm(handler, http.MethodPost, test.action, form, cookie); res.Code != http.StatusForbidden {
+				t.Fatalf("theme without CSRF token = %d", res.Code)
+			}
+			form.Set("csrf", cookie.Value)
+			res := sendForm(handler, http.MethodPost, test.action, form, cookie)
+			theme := cookieNamed(res.Result(), components.ThemeCookie)
+			if res.Code != http.StatusSeeOther || res.Header().Get("Location") != test.wantLocation || theme == nil ||
+				theme.Value != "dark" || theme.MaxAge != components.ThemeMaxAge || !theme.Secure || theme.Path != "/" || theme.SameSite != http.SameSiteLaxMode {
+				t.Fatalf("save theme: status %d, location %q, theme cookie %v", res.Code, res.Header().Get("Location"), theme)
+			}
+			form.Set("theme", "system")
+			form.Set("next", "//example.invalid")
+			res = sendForm(handler, http.MethodPost, test.action, form, cookie)
+			theme = cookieNamed(res.Result(), components.ThemeCookie)
+			if res.Code != http.StatusSeeOther || !strings.HasPrefix(res.Header().Get("Location"), "/operator/") || theme == nil || theme.MaxAge != -1 {
+				t.Fatalf("reset theme: status %d, location %q, theme cookie %v", res.Code, res.Header().Get("Location"), theme)
+			}
+			form.Set("theme", "unknown")
+			if res := sendForm(handler, http.MethodPost, test.action, form, cookie); res.Code != http.StatusBadRequest || cookieNamed(res.Result(), components.ThemeCookie) != nil {
+				t.Fatalf("unknown theme: status %d", res.Code)
+			}
+		})
 	}
 }

@@ -4,7 +4,7 @@ import "github.com/Su3h7aM/olist-mcp/internal/web/components"
 
 // signIn is the sign-in page. next is the page that follows the sign-in.
 templ signIn(base, csrf, next, username, problem string, note notice) {
-	@layout(page{base: base, title: "Sign in"}) {
+	@layout(page{base: base, title: "Sign in", themeForm: themeForm{csrf: csrf, next: next, login: true}}) {
 		<div class="grid min-h-[70vh] place-items-center">
 			@components.Card("w-full max-w-sm", nil) {
 				@components.CardHeader("") {

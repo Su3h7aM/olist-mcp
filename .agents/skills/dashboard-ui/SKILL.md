@@ -27,7 +27,7 @@ Datastar is the only JavaScript of the dashboard. Behaviour is a Datastar attrib
 
 - A `data-on:*` attribute holds plain JavaScript. Its names `el`, `evt` and `$` are taken, so declare others (`const d = evt.detail`). Keep one expression in one Go constant or function (`navigate.go`), not copied into templates. A long expression is a sign that the server should send the result.
 - A Datastar action that changes state is written with `post` (`forms.go`), which adds `retry: 'never'`, so a lost connection cannot repeat a create or a change. `TestStateChangingActionsNeverRetry` fails on any other `@post`, `@put`, `@patch` or `@delete`.
-- An exception needs a reason that Datastar, HTML and CSS cannot cover, a short file, a line here that names it, and the coordinator's acceptance. Today the files `theme.js`, `form.js` and `copy.js` are older code under assessment; do not extend them.
+- A script exception needs coordinator approval and a reason that Datastar, HTML and CSS cannot cover. Record it here.
 
 ## Old devices (good practice)
 
@@ -76,8 +76,8 @@ The dashboard should stay usable on old browsers (for example an old iPad), with
 ## Forms
 
 - Persistent labels. Placeholders start with "e.g." so they never look like values.
-- Validate in the browser with the same texts the server uses (`assets/form.js`); no native validation bubbles (`novalidate`). Errors go under the field, with `aria-invalid`, and focus moves to the first invalid field.
-- After a rejected submit keep every value except secrets. Clear secrets and say so under the field ("Enter the client secret again." only when a typed value was cleared).
+- Use `novalidate`. Validate on the server before writing. Show all field errors in form order with `aria-invalid` and focus the first invalid field.
+- For a rejected Datastar submit, patch notes and update ARIA and focus on the existing inputs. This keeps typed values, including secrets. A plain POST restores non-secret values on the full page and tells the operator when to type a secret again.
 - A stored secret is optional on edit: "A secret is stored. Type a new one to replace it."
 - Cancel returns to where the operator came from. Warn before leaving a changed form. Hide navigation that points to the current page.
 - An empty sign-in submit says "Enter your username and password." and makes no login attempt.
@@ -109,7 +109,8 @@ Every list opens the detail of a row in a dialog over the list (`showDetail`, `r
 - The row is a real link to the address of the detail. Without scripts, with a modifier key or from a bookmark, that address shows the list with the dialog.
 - While the dialog is open, the address bar holds the address of the detail; closing restores the list's address. Use `history.replaceState`; do not manage a history stack.
 - A change inside the dialog ends on the address of the object, with the notice inside the dialog.
-- A detail that leads to an editor (credential, permission editor) shows the editor in the same dialog at the same size (`openInDialog`, `components.WideDialog`). Save and Cancel return to the detail with the saved state, and a confirmation opens above it (D0059). A dialog with a changed form asks before it closes or leaves the form (`data-warn-unsaved`, `data-leaves`). The address of the editor is still a page of its own, for a direct link and without scripts. The two add forms are own views: they are not the detail of a row.
+- A detail that leads to an editor (credential, permission editor) shows the editor in the same dialog at the same size (`openInDialog`, `components.WideDialog`). Save and Cancel return to the detail with the saved state, and a confirmation opens above it (D0059). A dialog with a changed form asks before it closes or leaves the form (`data-warn-unsaved`, `data-leaves`). The address of the editor is still a page of its own, for a direct link and without scripts.
+- Open Add account and Add credential in the detail dialog from their lists. Cancel returns to the source list. Success shows the new account or the token in the dialog. Each Add address also serves a full page.
 
 ## Dialogs
 
@@ -121,7 +122,7 @@ Light, Dark and System (default). The choice persists, applies on every page inc
 
 - The first byte carries the theme: the server reads the `gateway_theme` cookie and renders `data-theme` on `<html>`, `<meta name="color-scheme">` and the pressed theme button. No script takes part in the first paint.
 - System is CSS (`prefers-color-scheme` in the `dark` variant of `styles/theme.css`), so it follows the device live and works without JavaScript. Do not toggle a theme class from a script. Define each token once, in the `:root` block.
-- `assets/theme.js` only saves a new choice and applies it.
+- Use a Datastar click to save and apply the signed-in theme choice. Strict-CSP views with a theme control use a CSRF-protected native POST.
 - Nothing may repaint after load: render the initial state (pressed, hidden, selected) on the server, not from a script.
 - Address assets with `assetURL`. Its content hash lets the browser keep them, so a change of page waits for the page alone. Pages stay `no-store`.
 

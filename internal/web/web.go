@@ -69,6 +69,7 @@ func New(options Options) http.Handler {
 	mux.Handle("GET /assets/", http.StripPrefix("/assets", assets()))
 	mux.HandleFunc("GET /login", d.loginPage)
 	mux.HandleFunc("POST /login", d.login)
+	mux.HandleFunc("POST /theme", d.setTheme)
 	mux.HandleFunc("POST /logout", d.authenticated(d.logout))
 	mux.HandleFunc("GET /{$}", d.authenticated(d.home))
 	mux.HandleFunc("GET /add", d.authenticated(d.addPage))
@@ -193,11 +194,14 @@ func (d dashboard) notFound(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	csrf := ""
+	var theme themeForm
 	if current, ok := d.session(r); ok {
 		csrf = current.csrf
 		d.datastarPolicy(w)
+	} else if isSafeMethod(r.Method) {
+		theme = themeForm{csrf: d.loginFormToken(w, r), next: addressOf(r.Context())}
 	}
-	render(w, r, http.StatusNotFound, notFound(d.base, csrf))
+	render(w, r, http.StatusNotFound, notFound(d.base, csrf, theme))
 }
 
 func serverError(w http.ResponseWriter) {

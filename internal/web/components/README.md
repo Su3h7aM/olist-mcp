@@ -3,7 +3,7 @@ These components adapt [DatastarUI](https://github.com/coreycole/datastarui/tree
 Changes from the source:
 
 - One package instead of one package per component, and a plain class join (`cn`) instead of tailwind-merge: callers add only classes that do not conflict.
-- `ThemeToggle` has three choices (Light, Dark, System) and uses `assets/theme.js`, not Datastar, so it also works on the sign-in page.
+- `ThemeToggle` has three choices (Light, Dark, System). Signed-in pages use a Datastar click action. Sign-in and signed-out 404 pages use a native POST form.
 - `Toast` starts open, because the server renders it only for a one-time notice.
 - `Badge` is not in DatastarUI; it uses the shadcn/ui badge classes with semantic tones.
 - `Dialog` and `Modal` use the native `<dialog>` element instead of the library's overlay: `showModal` makes the page inert, traps focus, closes on Escape and returns focus, so no script file is needed. A dialog that the server sends open stays in the page when scripts or `showModal` are not available.

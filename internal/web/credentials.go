@@ -77,6 +77,10 @@ func (d dashboard) noCredential(r *http.Request) (bool, error) {
 	return len(list) == 0, err
 }
 
+const copyToken = "const source = document.getElementById(el.dataset.copy); if (!source) return; " +
+	"const copy = navigator.clipboard ? navigator.clipboard.writeText(source.textContent.trim()) : Promise.reject(); " +
+	"copy.then(() => $_copyStatus = 'Copied.').catch(() => { window.getSelection().selectAllChildren(source); $_copyStatus = 'Press Ctrl+C or ⌘C to copy the selected token.' })"
+
 // createCredential answers with the token. The answer is the only place that
 // ever holds it, so it is not a redirect.
 func (d dashboard) createCredential(w http.ResponseWriter, r *http.Request, current session) {

@@ -13,6 +13,7 @@ type page struct {
 	base  string
 	title string
 	csrf  string
+	themeForm themeForm
 	// section marks the current entry of the main navigation.
 	section     section
 	refresh     string
@@ -72,10 +73,8 @@ templ document(p page) {
 			@pageTitle(p)
 			<link rel="stylesheet" href={ assetURL(p.base, "dashboard.css") }/>
 			<link rel="icon" type="image/svg+xml" href={ assetURL(p.base, "favicon.svg") }/>
-			<script src={ assetURL(p.base, "theme.js") } defer></script>
 			if p.interactive {
 				<script type="module" src={ assetURL(p.base, "datastar.js") }></script>
-				<script src={ assetURL(p.base, "copy.js") } defer></script>
 			}
 		</head>
 		<body
@@ -89,7 +88,15 @@ templ document(p page) {
 						Olist Gateway
 					</a>
 					<div class="flex items-center gap-1 sm:gap-2">
-						@components.ThemeToggle(theme)
+						if p.interactive {
+							@components.ThemeToggle(theme, "")
+						} else if p.themeForm.csrf != "" {
+							<form id={ themeFormID } method="post" action={ templ.SafeURL(p.themeForm.action(p.base)) }>
+								@formToken(p.themeForm.csrf)
+								<input type="hidden" name={ returnField } value={ p.themeForm.next }/>
+							</form>
+							@components.ThemeToggle(theme, themeFormID)
+						}
 						if p.csrf != "" {
 							<form method="post" action={ templ.SafeURL(p.base + "/logout") }>
 								@formToken(p.csrf)
@@ -169,8 +176,8 @@ templ formToken(csrf string) {
 	<input type="hidden" name="csrf" value={ csrf }/>
 }
 
-templ notFound(base, csrf string) {
-	@layout(page{base: base, title: "Page not found", csrf: csrf, interactive: csrf != ""}) {
+templ notFound(base, csrf string, theme themeForm) {
+	@layout(page{base: base, title: "Page not found", csrf: csrf, interactive: csrf != "", themeForm: theme}) {
 		<div class="grid min-h-[60vh] place-items-center text-center">
 			<div class="space-y-3">
 				<p class="font-mono text-sm text-muted-foreground">404</p>

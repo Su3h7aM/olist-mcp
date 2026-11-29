@@ -65,13 +65,18 @@ func (d dashboard) loginPage(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, next, http.StatusSeeOther)
 		return
 	}
+	csrf := d.loginFormToken(w, r)
+	note := d.takeNotice(w, r, nil)
+	render(w, r, http.StatusOK, signIn(d.base, csrf, next, "", "", note))
+}
+
+func (d dashboard) loginFormToken(w http.ResponseWriter, r *http.Request) string {
 	csrf := d.readCookie(r, "login")
 	if csrf == "" {
 		csrf = rand.Text()
 	}
 	d.writeCookie(w, "login", csrf, loginLifetime)
-	note := d.takeNotice(w, r, nil)
-	render(w, r, http.StatusOK, signIn(d.base, csrf, next, "", "", note))
+	return csrf
 }
 
 func (d dashboard) login(w http.ResponseWriter, r *http.Request) {
