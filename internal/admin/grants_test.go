@@ -49,7 +49,7 @@ func TestGrantScopesAccountsAndCleansFilters(t *testing.T) {
 func TestPermissionFormValidation(t *testing.T) {
 	var write catalog.Operation
 	for _, op := range catalog.Operations() {
-		if op.Method != http.MethodGet {
+		if op.Method != http.MethodGet && !op.MirrorWrite() {
 			write = op
 			break
 		}
@@ -67,7 +67,7 @@ func TestPermissionFormValidation(t *testing.T) {
 		{"bad account", PermissionDraft{Accounts: []string{"Bad Slug"}, Operations: []string{receivables}}, FieldAccounts, "Choose accounts from the list."},
 		{"no operation", PermissionDraft{Accounts: valid}, FieldOperations, "Choose at least one operation."},
 		{"unknown operation", PermissionDraft{Accounts: valid, Operations: []string{"Nope"}}, FieldOperations, "not in the Olist catalog"},
-		{"write operation", PermissionDraft{Accounts: valid, Operations: []string{write.ID}}, FieldOperations, "only read operations"},
+		{"unsupported write operation", PermissionDraft{Accounts: valid, Operations: []string{write.ID}}, FieldOperations, "this write is not supported yet"},
 		{"non-JSON operation", PermissionDraft{Accounts: valid, Operations: []string{"ObterComprovanteNotaFiscalAction"}}, FieldOperations, "not JSON"},
 		{"filter without operation", PermissionDraft{Accounts: valid, Filters: filter("situacao", "pago")}, FilterField(receivables, "situacao"), "Select this operation"},
 		{"enum", PermissionDraft{Accounts: valid, Operations: []string{receivables}, Filters: filter("situacao", "late")}, FilterField(receivables, "situacao"), "listed values"},

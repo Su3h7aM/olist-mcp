@@ -233,7 +233,7 @@ func validateOperations(accounts []string, operations []storage.OperationGrant) 
 		if !ok {
 			return nil, fmt.Errorf("admin: unknown catalog operation %q", grant.OperationID)
 		}
-		if reason := Ungrantable(op); reason != "" && !op.MirrorWrite() {
+		if reason := Ungrantable(op); reason != "" {
 			return nil, fmt.Errorf("admin: operation %q (%s) cannot be granted: %s", op.ID, op.Method, reason)
 		}
 		if err := policy.ValidateParameters(op, grant.FixedFilters); err != nil {

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"errors"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -136,6 +137,27 @@ func TestActivityQueriesPostgres(t *testing.T) {
 	}
 	if want := []Usage{{first, "First", 2, 1, 1}, {second, "Second", 2, 1, 0}}; !slices.Equal(byAccount, want) {
 		t.Errorf("by account = %+v, want %+v", byAccount, want)
+	}
+
+	const orderCreate = "CriarPedidoAction"
+	var denied []AccessLogEntry
+	for index, account := range []string{first, first, first, second, first + "," + second} {
+		entry := row("olist-denial-"+string(rune('a'+index)), 50+index, account, http.StatusForbidden, true)
+		entry.OperationID, entry.Method, entry.Attempts = orderCreate, http.MethodPost, 1
+		if index == 2 {
+			entry.Attempts, entry.ErrorCode = 0, "operation_not_allowed"
+		}
+		denied = append(denied, entry)
+	}
+	if err := s.InsertAccessLogs(ctx, denied); err != nil {
+		t.Fatal(err)
+	}
+	for i, account := range []string{first, second} {
+		want := denied[1+2*i].OccurredAt.Truncate(time.Microsecond)
+		denials, err := s.OlistDenials(ctx, account)
+		if err != nil || len(denials) != 1 || !denials[orderCreate].Equal(want) {
+			t.Fatalf("denials for %s = %v, %v; want %s", account, denials, err, want)
+		}
 	}
 
 	for _, target := range []string{accountID, userID, "00000000-0000-0000-0000-000000000000", ""} {

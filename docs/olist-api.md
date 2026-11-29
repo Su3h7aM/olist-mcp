@@ -23,7 +23,9 @@ Do not add a fact here without a source. Facts that need a live test are marked 
 
 ## Route allowlist of the gateway
 
-The gateway forwards only catalog operations whose method is `GET` and whose `200` response has `application/json` as its only content type. The reviewed contract has 88 such operations. The catalog also lists write operations for the dashboard, but the gateway does not forward them.
+The Gateway serves catalog `GET` operations whose `200` response has `application/json` as its only content type (88 in the reviewed contract). It also forwards the catalog writes under `/pedidos` and `/orcamentos`, including deletes. The dashboard shows which operations are available and why an operation is unavailable. Each grant applies to one credential, account and operation. New credentials have no grants.
+
+A mirror write requires exactly one account and an `Idempotency-Key` header. Use 1 to 128 ASCII letters, digits, `-`, `.`, or `_`. Reuse the key with the same request to replay the recorded Olist response. The matching MCP tools require an `idempotency_key` argument.
 
 | excluded operation | reason |
 | --- | --- |

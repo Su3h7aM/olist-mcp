@@ -60,6 +60,12 @@ func seedAccessLog(ctx context.Context, env *demo.Env) error {
 		}
 		entries = append(entries, entry)
 	}
+	writer := ids["Reporting agent"]
+	entries = append(entries, storage.AccessLogEntry{
+		OccurredAt: now.Add(-time.Minute), RequestID: "demo-order-denied", CredentialID: &writer.ID,
+		CredentialName: writer.Name, TokenPrefix: writer.TokenPrefix, AccountSlug: "central", OperationID: "CriarPedidoAction",
+		Method: http.MethodPost, Path: "/v1/pedidos", Status: http.StatusForbidden, Attempts: 1,
+	})
 	return env.Store.InsertAccessLogs(ctx, entries)
 }
 

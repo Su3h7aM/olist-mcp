@@ -18,6 +18,7 @@ const (
 type ActivityStore interface {
 	ListAccessLogs(context.Context, storage.AccessLogFilter) ([]storage.AccessLogEntry, error)
 	AccessLog(context.Context, int64) (storage.AccessLogEntry, error)
+	OlistDenials(context.Context, string) (map[string]time.Time, error)
 	LatestAccessLogID(context.Context) (int64, error)
 	UsageByCredential(context.Context, time.Time) ([]storage.Usage, error)
 	UsageByAccount(context.Context, time.Time) ([]storage.Usage, error)
@@ -49,6 +50,11 @@ func (a *Activity) Requests(ctx context.Context, filter storage.AccessLogFilter)
 // storage.ErrNotFound when there is none.
 func (a *Activity) Request(ctx context.Context, id int64) (storage.AccessLogEntry, error) {
 	return a.store.AccessLog(ctx, id)
+}
+
+// OlistDenials returns the last recorded Olist denial for each operation of an account.
+func (a *Activity) OlistDenials(ctx context.Context, account string) (map[string]time.Time, error) {
+	return a.store.OlistDenials(ctx, account)
 }
 
 // Usage is the summary of the requests of a period.

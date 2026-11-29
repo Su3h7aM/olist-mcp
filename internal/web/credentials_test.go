@@ -234,9 +234,9 @@ func TestPermissionEditor(t *testing.T) {
 		"Edit access to North Store", `name="edit" value="north"`,
 		`name="account" value="north" checked`, `name="op" value="`+listReceivables+`" checked`,
 		`<option value="atrasadas" selected`, "2 operations selected", "A fixed filter does not limit every route",
-		"Remove access to North Store?", "Write operations cannot be granted yet.")
-	// Writes show, disabled and unchecked.
-	mustContain(t, "write operations", body, `name="op" value="CriarContaReceberAction" disabled`)
+		"Remove access to North Store?", "Select the operations that this credential can use.")
+	mustContain(t, "write operations", body, `name="op" value="CriarContaReceberAction" disabled`, "this write is not supported yet", `name="op" value="CriarPedidoAction"`, `name="op" value="ExcluirOrcamentoAction"`, "Destructive")
+	mustNotContain(t, "supported write operations", body, `name="op" value="CriarPedidoAction" disabled`, `name="op" value="CriarPedidoAction" checked`, `name="op" value="ExcluirOrcamentoAction" disabled`, `name="op" value="ExcluirOrcamentoAction" checked`)
 	if strings.Contains(body, `name="f.CriarContaReceberAction.`) {
 		t.Error("a write operation offers filters")
 	}
@@ -288,7 +288,7 @@ func TestSavePermissions(t *testing.T) {
 	}{
 		"no account":             {url.Values{"op": {listReceivables}}, "Choose at least one account."},
 		"no operation":           {url.Values{"account": {"north"}}, "Choose at least one operation."},
-		"write":                  {url.Values{"account": {"north"}, "op": {"CriarContaReceberAction"}}, "cannot be granted"},
+		"unsupported write":      {url.Values{"account": {"north"}, "op": {"CriarContaReceberAction"}}, "cannot be granted"},
 		"filter of no operation": {url.Values{"account": {"north"}, "op": {getReceivable}, tags: {"vip"}}, "Select this operation"},
 		"unknown enum":           {url.Values{"account": {"north"}, "op": {listReceivables}, admin.FilterField(listReceivables, "situacao"): {"late"}}, "Choose one of the listed values."},
 	} {

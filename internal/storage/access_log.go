@@ -200,6 +200,29 @@ func (s *Store) ListAccessLogs(ctx context.Context, filter AccessLogFilter) ([]A
 	return result, nil
 }
 
+// OlistDenials returns the most recent observed 403 per operation for an
+// account. A local refusal or a replay sends no request to Olist. A row for
+// several accounts does not identify the account that Olist refused.
+func (s *Store) OlistDenials(ctx context.Context, account string) (map[string]time.Time, error) {
+	rows, err := s.pool.Query(ctx, `SELECT operation_id, max(occurred_at) FROM access_log
+		WHERE account_slug = $1 AND status = 403 AND attempts > 0 AND operation_id <> ''
+		GROUP BY operation_id`, account)
+	if err != nil {
+		return nil, fmt.Errorf("list Olist denials: %w", err)
+	}
+	defer rows.Close()
+	denials := make(map[string]time.Time)
+	for rows.Next() {
+		var operation string
+		var when time.Time
+		if err := rows.Scan(&operation, &when); err != nil {
+			return nil, fmt.Errorf("scan Olist denial: %w", err)
+		}
+		denials[operation] = when
+	}
+	return denials, rows.Err()
+}
+
 // AccessLog returns one row of the access log. The error is ErrNotFound when
 // there is none, for example after the retention purge.
 func (s *Store) AccessLog(ctx context.Context, id int64) (AccessLogEntry, error) {

@@ -60,6 +60,10 @@ func (s *activityStore) AccessLog(_ context.Context, id int64) (storage.AccessLo
 	return storage.AccessLogEntry{}, storage.ErrNotFound
 }
 
+func (s *activityStore) OlistDenials(context.Context, string) (map[string]time.Time, error) {
+	return nil, nil
+}
+
 func (s *activityStore) LatestAccessLogID(context.Context) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -130,6 +130,12 @@ type writeResult struct {
 
 func presentWrite(res *olist.Response, report proxy.Report, message string) *sdk.CallToolResult {
 	result := writeResult{Account: report.Account, Filters: report.FixedFilters, Status: report.Status, Code: report.Code, Message: message}
+	if res != nil && res.Status == http.StatusForbidden {
+		result.Code = "permission_denied"
+		result.Message = "Olist denied this operation. Ask the account administrator to check the application permissions in Olist and authorize the account again."
+		response, _, _ := encodeResult(result, true)
+		return response
+	}
 	if res != nil && len(res.Body) > 0 && len(res.Body) <= maxResultBytes {
 		if json.Valid(res.Body) {
 			result.Body = res.Body

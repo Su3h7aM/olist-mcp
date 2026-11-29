@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
@@ -33,7 +34,7 @@ type accountChoice struct {
 	slug, name string
 	status     accounts.Status
 	checked    bool
-	// operations counts what the credential can read on the account now.
+	// operations counts what the credential can do on the account now.
 	operations int
 }
 
@@ -46,8 +47,10 @@ type operationGroup struct {
 
 type operationChoice struct {
 	id, summary, route string
+	method             string
 	// blocked says why the operation cannot be granted.
 	blocked     string
+	deniedOn    string
 	checked     bool
 	filtersOpen bool
 	filters     []filterChoice
@@ -63,7 +66,7 @@ type filterChoice struct {
 
 // buildPermissionForm builds the editor from the form values: the stored
 // grants on the first visit, the submitted values after a rejection.
-func buildPermissionForm(credential storage.Credential, list []storage.AccountSummary, values url.Values, problem admin.FormError) permissionForm {
+func buildPermissionForm(credential storage.Credential, list []storage.AccountSummary, values url.Values, problem admin.FormError, denials map[string]time.Time) permissionForm {
 	draft := parseDraft(values)
 	form := permissionForm{credential: credential, selected: draft.Selected(), problem: problem}
 	for _, account := range sortedAccounts(list) {
@@ -85,7 +88,10 @@ func buildPermissionForm(credential storage.Credential, list []storage.AccountSu
 		group := operationGroup{tag: tag.tag}
 		for _, op := range tag.operations {
 			choice := buildOperationChoice(op, chosen[op.ID], values, problem)
-			group.open = group.open || choice.checked || choice.filtersOpen
+			if when, ok := denials[op.ID]; ok {
+				choice.deniedOn = when.UTC().Format(time.DateOnly)
+			}
+			group.open = group.open || choice.checked || choice.filtersOpen || choice.deniedOn != ""
 			group.operations = append(group.operations, choice)
 		}
 		form.groups = append(form.groups, group)
@@ -95,7 +101,7 @@ func buildPermissionForm(credential storage.Credential, list []storage.AccountSu
 
 func buildOperationChoice(op catalog.Operation, chosen bool, values url.Values, problem admin.FormError) operationChoice {
 	blocked := admin.Ungrantable(op)
-	choice := operationChoice{id: op.ID, summary: op.Summary, route: op.Method + " " + op.Path, blocked: blocked, checked: chosen && blocked == ""}
+	choice := operationChoice{id: op.ID, summary: op.Summary, route: op.Method + " " + op.Path, method: op.Method, blocked: blocked, checked: chosen && blocked == ""}
 	if blocked != "" {
 		return choice
 	}
@@ -195,7 +201,15 @@ func (d dashboard) showPermissions(w http.ResponseWriter, r *http.Request, curre
 		serverError(w)
 		return
 	}
-	form := buildPermissionForm(credential, list, values, problem)
+	var denials map[string]time.Time
+	if slug := values.Get("edit"); d.activity != nil && slices.Contains(credential.Accounts, slug) {
+		denials, err = d.activity.OlistDenials(r.Context(), slug)
+		if err != nil {
+			serverError(w)
+			return
+		}
+	}
+	form := buildPermissionForm(credential, list, values, problem, denials)
 	status := http.StatusOK
 	if problem.Field != "" {
 		status = http.StatusBadRequest

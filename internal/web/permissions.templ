@@ -1,6 +1,7 @@
 package web
 
 import (
+	"net/http"
 	"strconv"
 
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
@@ -81,7 +82,7 @@ templ permissionsFields(path, csrf string, form permissionForm) {
 				<legend class="sr-only">Operations</legend>
 				<div class={ components.Section }>
 					<h2 aria-hidden="true" class="text-sm font-semibold">Operations</h2>
-					<p class="mt-1 text-xs text-muted-foreground">Nothing is granted until you select it. Write operations cannot be granted yet.</p>
+					<p class="mt-1 text-xs text-muted-foreground">Select the operations that this credential can use.</p>
 					@groupProblem("operations-note", form.problem, admin.FieldOperations)
 				</div>
 				for _, group := range form.groups {
@@ -126,10 +127,23 @@ templ operationGroupView(group operationGroup, problem admin.FormError) {
 					<label class={ "flex min-h-11 items-center gap-3 py-1.5 text-sm", templ.KV("text-muted-foreground", op.blocked != "") }>
 						@components.Checkbox("op", op.id, op.checked, op.blocked != "")
 						<span class="min-w-0">
-							<span class="block break-words">{ op.summary }</span>
+							<span class="flex flex-wrap items-center gap-x-2 gap-y-1">
+								<span class="min-w-0 break-words">{ op.summary }</span>
+								if op.method == http.MethodDelete {
+									@components.Badge("destructive") { Destructive }
+								} else if op.method != http.MethodGet {
+									@components.Badge("muted") { Write }
+								}
+							</span>
 							<code class="block font-mono text-xs text-muted-foreground break-all">{ op.route }</code>
+							if op.blocked != "" {
+								<span class="block text-xs text-muted-foreground">{ op.blocked }.</span>
+							}
 						</span>
 					</label>
+					if op.deniedOn != "" {
+						<p class="ml-8 pb-2 text-xs text-warning">Olist denied this operation on <time datetime={ op.deniedOn }>{ op.deniedOn }</time>. Check the application permissions in Olist and authorize this account again.</p>
+					}
 					if len(op.filters) > 0 {
 						@filterList(op, problem)
 					}
@@ -212,7 +226,7 @@ templ removeAccessDialog(path, csrf string, form permissionForm) {
 	@components.Dialog(id, id+"-title", id+"-text", false) {
 		@components.DialogTitle(id + "-title") { Remove access to { form.edit.name }? }
 		@components.DialogDescription(id + "-text") {
-			{ form.credential.Name } can no longer read { form.edit.name }. The operations and fixed filters of this account are deleted.
+			{ form.credential.Name } loses access to { form.edit.name }. The operations and fixed filters of this account are deleted.
 		}
 		@components.DialogFooter() {
 			@components.Button(components.ButtonArgs{Variant: "outline", Attributes: templ.Attributes{"data-on:click": components.DialogClose, "autofocus": true}}) { Cancel }

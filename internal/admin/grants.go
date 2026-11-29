@@ -37,13 +37,14 @@ func ParseFilterField(field string) (operationID, parameter string, ok bool) {
 	return operationID, parameter, ok && operationID != "" && parameter != ""
 }
 
-// Ungrantable says why no credential can be granted op. It is empty for a
-// grantable operation: the Gateway forwards only reads that answer JSON
-// (D0041).
+// Ungrantable returns the reason an operation cannot be granted. JSON reads
+// and operations supported by the mirror write path are grantable.
 func Ungrantable(op catalog.Operation) string {
 	switch {
+	case op.MirrorWrite():
+		return ""
 	case op.Method != http.MethodGet:
-		return "only read operations can be granted"
+		return "this write is not supported yet"
 	case !op.JSON:
 		return "the response is not JSON"
 	}
@@ -172,7 +173,7 @@ func UnfilteredRoutes(grants []storage.OperationGrant) []Exposure {
 	var lists, routes []catalog.Operation
 	for _, grant := range grants {
 		op, ok := catalog.ByID(grant.OperationID)
-		if !ok {
+		if !ok || op.Method != http.MethodGet {
 			continue
 		}
 		if op.List && len(grant.FixedFilters) > 0 {
