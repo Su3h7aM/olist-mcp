@@ -1,4 +1,4 @@
-package main
+package fixture
 
 import (
 	"context"
@@ -48,9 +48,8 @@ func everyResource(state demoSync) map[replica.Resource]demoSync {
 	return states
 }
 
-// seedSync records each state of the sync page. north, north_annex and west
-// keep no coverage, and neither does a resource of valley: their sync never
-// started.
+// seedSync records the sync page states. North, north_annex and west
+// have no coverage because sync has never started for them.
 func seedSync(ctx context.Context, pool *pgxpool.Pool, ids map[string]string) error {
 	queue := jobs.NewQueue(pool)
 	// The demo Gateway runs the real sync worker. A job that is not due for a
@@ -120,7 +119,11 @@ func seedResource(ctx context.Context, pool *pgxpool.Pool, account string, resou
 			return err
 		}
 	}
-	if spec, ok := replica.ResourceByName(resource.Name); ok && spec.Singleton {
+	spec, ok := replica.ResourceByName(resource.Name)
+	if !ok {
+		return fmt.Errorf("resource %q is missing from the replica registry", resource.Name)
+	}
+	if spec.Singleton {
 		state.records, state.loaded, state.recent = min(state.records, 1), min(state.loaded, 1), min(state.recent, 1)
 	}
 	// A list leaves every detail pending; the detail stage loads them.
@@ -128,16 +131,19 @@ func seedResource(ctx context.Context, pool *pgxpool.Pool, account string, resou
 	if state.stage != "" {
 		loaded = state.loaded
 	}
-	// Reference tables keep a detail flag; the other tables keep the detail body.
-	detailColumns, detailValues := "detail_loaded", "n<=$2"
-	if resource.HasDetailStage() {
-		detailColumns = "detail,detail_pending,detail_checked_at"
-		detailValues = "CASE WHEN n<=$2 THEN '{}'::jsonb END,n>$2,CASE WHEN n<=$2 THEN statement_timestamp()-interval '2 hours' END"
+	var detailColumns, detailValues string
+	if spec.Reference {
+		detailColumns += ",detail_loaded"
+		detailValues += ",n<=loaded"
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO `+resource.Table()+` (account_id,olist_id,raw,revision,list_item,`+detailColumns+`,synced_at)
- SELECT $1,n,'{}',1,'{}',`+detailValues+`,
+	if resource.HasDetailStage() {
+		detailColumns += ",detail,detail_pending,detail_checked_at"
+		detailValues += ",CASE WHEN n<=loaded THEN '{}'::jsonb END,n>loaded,CASE WHEN n<=loaded THEN statement_timestamp()-interval '2 hours' END"
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO `+resource.Table()+` (account_id,olist_id,raw,revision,list_item`+detailColumns+`,synced_at)
+ SELECT $1,n,'{}',1,'{}'`+detailValues+`,
  statement_timestamp()-CASE WHEN n<=$3 THEN (n%9)*interval '1 minute' ELSE interval '1 day' END
- FROM generate_series(1,$4::int) n`, account, loaded, state.recent, state.records); err != nil {
+ FROM generate_series(1,$4::int) n CROSS JOIN (SELECT $2::int AS loaded) detail_state`, account, loaded, state.recent, state.records); err != nil {
 		return err
 	}
 	// A finished load has a checkpoint between two full cycles.
@@ -154,9 +160,9 @@ func seedResource(ctx context.Context, pool *pgxpool.Pool, account string, resou
 	return err
 }
 
-// keepCurrent keeps the healthy account current and preserves the estimates of
+// KeepCurrent keeps the healthy account current and preserves the estimates of
 // the demo loads.
-func keepCurrent(ctx context.Context, pool *pgxpool.Pool) {
+func KeepCurrent(ctx context.Context, pool *pgxpool.Pool) {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 	for {

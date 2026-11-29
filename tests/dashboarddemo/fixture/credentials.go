@@ -1,18 +1,20 @@
-package main
+package fixture
 
 import (
 	"context"
 	"errors"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
-	"github.com/Su3h7aM/olist-mcp/tests/demo"
+	"github.com/Su3h7aM/olist-mcp/internal/storage"
 )
 
 // seedCredentials creates a credential in every state through the use cases, so
 // that the audit page shows what an operator does. It returns the token of each
 // credential by name, for the demo traffic.
-func seedCredentials(ctx context.Context, env *demo.Env, operator admin.Actor) (map[string]string, error) {
-	credentials := admin.NewCredentials(env.Store)
+func seedCredentials(ctx context.Context, pool *pgxpool.Pool, store *storage.Store, operator admin.Actor) (map[string]string, error) {
+	credentials := admin.NewCredentials(store)
 	const receivables = "ListarContasReceberAction"
 	overdue := map[string]map[string][]string{receivables: {"situacao": {"atrasadas"}}}
 	partnerReads := []string{"receivables:read"}
@@ -76,7 +78,7 @@ func seedCredentials(ctx context.Context, env *demo.Env, operator admin.Actor) (
 			}
 		}
 	}
-	if _, err := env.Pool().Exec(ctx, `UPDATE credentials SET grant_migration_losses =
+	if _, err := pool.Exec(ctx, `UPDATE credentials SET grant_migration_losses =
 		'[{"account":"central","operation":"ListarPedidosAction","module":"orders","capability":"read","reason":"incomplete_scope"}]'::jsonb
 		WHERE name = 'Reporting agent'`); err != nil {
 		return nil, err
