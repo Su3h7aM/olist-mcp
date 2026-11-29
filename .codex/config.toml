@@ -3,6 +3,8 @@
 [mcp_servers.xerj]
 command = "xerj"
 args = ["mcp", "--disable-feedback"]
+# Memory, second-brain and feedback tools are off for this project.
+disabled_tools = ["xerj_memory_store", "xerj_memory_recall", "xerj_brain_ego", "xerj_brain_link", "xerj_brain_unlink", "xerj_brain_overview", "xerj_field_report", "xerj_corpus_feedback"]
 
 [mcp_servers.xerj.env]
 XERJ_URL = "http://127.0.0.1:9200"

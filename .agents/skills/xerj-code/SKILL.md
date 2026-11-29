@@ -21,6 +21,7 @@ Retrieval helps on material the model did not memorise: this repository, the Oli
 | MCP protocol (Streamable HTTP, sessions, annotations) | `xerj code mcp-go "<words>"` | `xerj_code_search` |
 | dashboard component or Datastar pattern | `xerj code dashboard-ui "<words>"` (with the `dashboard-ui` skill) | `xerj_code_search` |
 | known vulnerability in a Go module we use | `xerj code go-vulndb "<module> <words>"` | `xerj_code_search` |
+| how a typed query surface, one SQL statement and module-scoped permissions are built in Go | `xerj code deeporg "<words>"` | `xerj_code_search` (`corpus`) |
 | none of these | `xerj hub find "<topic>"`, then see "Add a reference" | `xerj_hub_find` |
 
 `--prefix olistmcp` searches both project prefixes. Ranking is lexical (BM25), not semantic: use the identifiers and words that the source uses (`ObterPedidoAction`, `idPedido`, `paginacao`), not a paraphrase. Ask for few, small passages: `-k 3 --full 600`. Each hit gives `path:line` and, for code, the enclosing definition.
@@ -54,6 +55,7 @@ Retrieval helps on material the model did not memorise: this repository, the Oli
 | `olist-erp` | mcp-dir/olist-mcp (MIT), ErickSantos2002/DataCore (no licence) | DataCore: approach only, never copy code. MIT: copy only with attribution. |
 | `mcp-go` | modelcontextprotocol/go-sdk (Apache-2.0) | Adapt the approach; we write our own MCP server (`ARCH.md`). |
 | `dashboard-ui` | DatastarUI (MIT), Impeccable (Apache-2.0), datastar-go (MIT) | As in `.refs/REFERENCES.md` and the `dashboard-ui` skill. |
+| `deeporg` | dosco/deeporg (Apache-2.0) | Adapt the approach; never copy the engine (review A4). |
 | `go-vulndb` | Go vulnerability database (BSD-3-Clause) | Facts with attribution. |
 
 A hit line that starts with `!!` means: adapt the approach, do not copy the code. When code follows a reference, cite it in the issue log as `corpus path:line (commit)`.
