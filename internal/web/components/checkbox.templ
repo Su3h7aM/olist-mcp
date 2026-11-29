@@ -20,3 +20,23 @@ templ Checkbox(name, value string, checked, disabled bool) {
 		<svg aria-hidden="true" class="pointer-events-none absolute hidden size-3.5 text-primary-foreground peer-checked:block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"></path></svg>
 	</span>
 }
+
+// CheckMark draws the state of a control that stands for several checkboxes,
+// as aria-checked writes it: "true", "false" or "mixed". The control around it
+// has the role and the name.
+templ CheckMark(state string) {
+	<span
+		aria-hidden="true"
+		class={ "grid size-5 shrink-0 place-items-center rounded-sm border", templ.KV("border-primary bg-primary text-primary-foreground", state != "false"), templ.KV("border-muted-foreground bg-background shadow-xs dark:bg-input/10", state == "false") }
+	>
+		if state != "false" {
+			<svg class="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+				if state == "true" {
+					<path d="M20 6 9 17l-5-5"></path>
+				} else {
+					<path d="M5 12h14"></path>
+				}
+			</svg>
+		}
+	</span>
+}

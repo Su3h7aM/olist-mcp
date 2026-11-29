@@ -173,7 +173,7 @@ func TestDashboardCredentialWorkflow(t *testing.T) {
 		t.Fatal("the MCP resent a denied write")
 	}
 	stamp := waitForOlistDenial(t, e, company, createOrder)
-	const notice = "Olist denied this operation on"
+	const notice = "Olist denied this operation for"
 	page(http.MethodGet, path+"/permissions?account="+company, nil, http.StatusOK, notice, stamp,
 		`name="op" value="CriarPedidoAction" checked`)
 	otherEditor := page(http.MethodGet, path+"/permissions?account="+otherCompany, nil, http.StatusOK)
@@ -317,8 +317,8 @@ func TestDashboardPermissionSaveKeepsUnseenFixedFilters(t *testing.T) {
 	}
 
 	// A change of a filter that the editor loaded waits too.
-	reviewField := "reviewed." + field
-	revision := regexp.MustCompile(`name="` + regexp.QuoteMeta(reviewField) + `" value="([a-f0-9]+)"`)
+	const reviewField = "reviewed"
+	revision := regexp.MustCompile(`name="` + reviewField + `" value="([a-f0-9]+)"`)
 	openSecond := func(value string) url.Values {
 		t.Helper()
 		status, body := request(http.MethodGet, "?account="+second, nil)
@@ -362,6 +362,66 @@ func TestDashboardPermissionSaveKeepsUnseenFixedFilters(t *testing.T) {
 	if count := audit(added, parameter); count != initialAudit+3 {
 		t.Fatalf("audit row count = %d, want %d", count, initialAudit+3)
 	}
+}
+
+// TestDashboardBulkGrant grants every read to two accounts with one button and
+// saves it without a confirmation. No write comes with it.
+func TestDashboardBulkGrant(t *testing.T) {
+	e := newEnv(t, nil)
+	g := e.start()
+	const first, second = "empresa_01", "empresa_02"
+	g.authorize(first, second)
+	_, session := e.operator()
+	created, err := e.creds.Create(t.Context(), admin.Actor{}, "Fictional reader")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.tokens = append(e.tokens, created.Token)
+	post := func(form url.Values, status int) string {
+		t.Helper()
+		form.Set("csrf", admin.SessionCSRF(session))
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, g.callback+"/credentials/"+created.Credential.ID+"/permissions", strings.NewReader(form.Encode()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(&http.Cookie{Name: "gateway_session", Value: session})
+		res, err := client.Transport.RoundTrip(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		body, err := io.ReadAll(res.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.StatusCode != status {
+			t.Fatalf("save status %d, want %d", res.StatusCode, status)
+		}
+		return string(body)
+	}
+	allReads := admin.BulkChange{Mode: admin.BulkSelect, Levels: []admin.Level{admin.LevelRead}}
+	shown := post(url.Values{"account": {first, second}, "set": {allReads.String()}}, http.StatusOK)
+	var operations []string
+	for _, found := range regexp.MustCompile(`name="op" value="([A-Za-z]+)" checked`).FindAllStringSubmatch(shown, -1) {
+		operations = append(operations, found[1])
+	}
+	post(url.Values{"account": {first, second}, "op": operations}, http.StatusSeeOther)
+	stored, err := e.creds.Get(t.Context(), created.Credential.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := len(allReads.Apply(admin.Resources(), nil))
+	if want == 0 || len(stored.Operations) != 2*want {
+		t.Fatalf("stored %d grants, want %d for each account", len(stored.Operations), want)
+	}
+	for _, grant := range stored.Operations {
+		if grant.Method != http.MethodGet {
+			t.Fatalf("all reads granted %s %s", grant.Method, grant.OperationID)
+		}
+	}
+	e.assertData(g.getAs(created.Token, second, "/contas-receber"), second, "/contas-receber")
+	e.assertError(g.send(g.writeRequest(created.Token, first, http.MethodPost, "/pedidos", "bulk-fixture", `{}`)), http.StatusForbidden, "operation_not_allowed")
 }
 
 // confirmToken reads the token of the confirmation that a page shows.

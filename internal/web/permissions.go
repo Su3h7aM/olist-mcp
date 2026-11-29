@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,19 +18,43 @@ import (
 	"github.com/starfederation/datastar-go/datastar"
 )
 
+// Names of the editor's form fields beside the accounts, operations and fixed
+// filters of a draft.
+const (
+	// fieldLoaded names each account whose stored access the editor showed,
+	// and fieldReviewed holds the revisions of the fixed filters it showed.
+	fieldLoaded   = "edit"
+	fieldReviewed = "reviewed"
+	// fieldChoice is the button that changes the form without saving it: a
+	// bulk change of admin, or one of the choices below.
+	fieldChoice = "set"
+	// fieldCopy names the account whose access choiceCopy loads.
+	fieldCopy = "copy"
+
+	choiceAccounts = "accounts"
+	choiceCopy     = "copy"
+	// choiceCancel leaves a confirmation. With scripts the button only closes
+	// the dialog; without them it shows the form again.
+	choiceCancel = "cancel"
+)
+
 // permissionForm is the permission editor of one credential.
 type permissionForm struct {
 	credential storage.Credential
-	// edit is the account whose access the operator opened; empty for new
-	// access.
-	edit     *accountChoice
+	// loaded are the accounts whose stored access the operator opened; empty
+	// for new access.
+	loaded   []accountChoice
 	accounts []accountChoice
-	groups   []operationGroup
-	// selected are the grants that the form would save on each account.
-	selected []storage.OperationGrant
-	problem  admin.FormError
+	reviewed []string
+	// reads holds each resource with its reads and with the operations that
+	// cannot be granted; changes holds the writes and deletes that can.
+	reads, changes []resourceChoice
+	selection      selection
+	problem        admin.FormError
 	// confirm is set while a save waits for the operator.
 	confirm *confirmation
+	// dirty marks values that differ from the page that the operator opened.
+	dirty bool
 }
 
 type accountChoice struct {
@@ -40,19 +65,63 @@ type accountChoice struct {
 	operations int
 }
 
-// operationGroup is the operations of one catalog tag.
-type operationGroup struct {
-	tag        string
-	open       bool
-	operations []operationChoice
+// selection is what the form would save on each selected account.
+type selection struct {
+	accounts    int
+	allAccounts bool
+	// levels is the chosen access at each level, in the order of levels.
+	levels    []levelAccess
+	filters   int
+	exposures []exposureNote
+}
+
+func (s selection) level(level admin.Level) levelAccess {
+	return s.levels[slices.Index(levels, level)]
+}
+
+// operations counts the chosen operations.
+func (s selection) operations() int {
+	var n int
+	for _, access := range s.levels {
+		n += access.granted()
+	}
+	return n
+}
+
+// resourceChoice is the operations of one resource in one zone of the editor.
+type resourceChoice struct {
+	// key names the elements of the resource in the page.
+	key, name        string
+	open             bool
+	filtered, denied bool
+	toggles          []levelToggle
+	operations       []operationChoice
+}
+
+// levelToggle selects or clears the operations of one level of a resource.
+type levelToggle struct {
+	level          admin.Level
+	granted, total int
+	value          string
+}
+
+// state is the toggle as aria-checked writes it.
+func (t levelToggle) state() string {
+	switch t.granted {
+	case 0:
+		return "false"
+	case t.total:
+		return "true"
+	}
+	return "mixed"
 }
 
 type operationChoice struct {
 	id, summary, route string
-	method             string
+	level              admin.Level
 	// blocked says why the operation cannot be granted.
 	blocked     string
-	deniedOn    string
+	denials     []denial
 	checked     bool
 	filtersOpen bool
 	filters     []filterChoice
@@ -60,17 +129,33 @@ type operationChoice struct {
 
 // filterChoice is the fixed filter on one query parameter.
 type filterChoice struct {
-	field, name, help, value, reviewed string
+	field, name, help, value string
 	// options are the allowed values; empty for a free value.
 	options []string
 	list    bool
 }
 
+// denial is the latest refusal by Olist of one operation on one account.
+type denial struct{ operation, account, date string }
+
+// denialsOf lists the denials of one operation on the accounts, in their order.
+// byAccount holds the latest denial of each operation of an account.
+func denialsOf(operation string, list []accountChoice, byAccount map[string]map[string]time.Time) []denial {
+	var found []denial
+	for _, account := range list {
+		if when, ok := byAccount[account.slug][operation]; ok {
+			found = append(found, denial{operation: operation, account: account.name, date: when.UTC().Format(time.DateOnly)})
+		}
+	}
+	return found
+}
+
 // buildPermissionForm builds the editor from the form values: the stored
-// grants on the first visit, the submitted values after a rejection.
-func buildPermissionForm(credential storage.Credential, list []storage.AccountSummary, values url.Values, problem admin.FormError, denials map[string]time.Time) permissionForm {
+// grants on the first visit, the submitted values afterwards.
+func buildPermissionForm(credential storage.Credential, list []storage.AccountSummary, values url.Values, problem admin.FormError, denials map[string]map[string]time.Time) permissionForm {
 	draft := parseDraft(values)
-	form := permissionForm{credential: credential, selected: draft.Selected(), problem: problem}
+	form := permissionForm{credential: credential, reviewed: values[fieldReviewed], problem: problem}
+	var selected []accountChoice
 	for _, account := range sortedAccounts(list) {
 		choice := accountChoice{
 			slug: account.Slug, name: account.Name, status: account.Status,
@@ -78,52 +163,102 @@ func buildPermissionForm(credential storage.Credential, list []storage.AccountSu
 			operations: len(admin.GrantsOf(credential, account.Slug)),
 		}
 		form.accounts = append(form.accounts, choice)
-		if values.Get("edit") == account.Slug && slices.Contains(credential.Accounts, account.Slug) {
-			form.edit = &choice
+		if choice.checked {
+			selected = append(selected, choice)
+		}
+		if slices.Contains(values[fieldLoaded], account.Slug) && slices.Contains(credential.Accounts, account.Slug) {
+			form.loaded = append(form.loaded, choice)
 		}
 	}
-	chosen := map[string]bool{}
-	for _, id := range draft.Operations {
-		chosen[id] = true
-	}
-	for _, resource := range admin.Resources() {
-		group := operationGroup{tag: resource.Name}
+	resources := admin.Resources()
+	chosen := idSet(draft.Operations)
+	for index, resource := range resources {
+		var reads, changes []operationChoice
 		for _, op := range resource.Operations {
 			choice := buildOperationChoice(op, chosen[op.ID], values, problem)
-			if when, ok := denials[op.ID]; ok {
-				choice.deniedOn = when.UTC().Format(time.DateOnly)
+			choice.denials = denialsOf(op.ID, selected, denials)
+			if choice.blocked == "" && choice.level != admin.LevelRead {
+				changes = append(changes, choice)
+			} else {
+				reads = append(reads, choice)
 			}
-			group.open = group.open || choice.checked || choice.filtersOpen || choice.deniedOn != ""
-			group.operations = append(group.operations, choice)
 		}
-		form.groups = append(form.groups, group)
+		key := strconv.Itoa(index)
+		form.reads = append(form.reads, buildResourceChoice("read-"+key, resource, reads, admin.LevelRead))
+		if len(changes) > 0 {
+			form.changes = append(form.changes, buildResourceChoice("change-"+key, resource, changes, admin.LevelWrite, admin.LevelDelete))
+		}
+	}
+	// An operation that cannot be granted never counts, whatever the form says.
+	grants := slices.DeleteFunc(draft.Selected(), func(grant storage.OperationGrant) bool {
+		op, ok := catalog.ByID(grant.OperationID)
+		return !ok || admin.Ungrantable(op) != ""
+	})
+	form.selection = selection{accounts: len(selected), allAccounts: len(selected) == len(form.accounts), exposures: exposureNotes(grants)}
+	for _, level := range levels {
+		form.selection.levels = append(form.selection.levels, accessAt(resources, chosen, level))
+	}
+	for _, grant := range grants {
+		form.selection.filters += len(grant.FixedFilters)
 	}
 	return form
 }
 
+// buildResourceChoice gives the operations of one zone their toggles. A
+// resource starts open when the operator must see something in it.
+func buildResourceChoice(key string, resource admin.Resource, operations []operationChoice, zone ...admin.Level) resourceChoice {
+	choice := resourceChoice{key: key, name: resource.Name, operations: operations}
+	for _, op := range operations {
+		choice.open = choice.open || op.filtersOpen || len(op.denials) > 0
+		choice.denied = choice.denied || len(op.denials) > 0
+		choice.filtered = choice.filtered || op.checked && slices.ContainsFunc(op.filters, func(filter filterChoice) bool { return filter.value != "" })
+	}
+	for _, level := range zone {
+		toggle := levelToggle{level: level, value: admin.BulkChange{Mode: admin.BulkToggle, Levels: []admin.Level{level}, Resource: resource.Name}.String()}
+		for _, op := range operations {
+			if op.level == level && op.blocked == "" {
+				toggle.total++
+				if op.checked {
+					toggle.granted++
+				}
+			}
+		}
+		// A level that the resource does not have has no toggle, except the
+		// reads: their row keeps its place.
+		if toggle.total > 0 || level == admin.LevelRead {
+			choice.toggles = append(choice.toggles, toggle)
+		}
+	}
+	return choice
+}
+
+// filterOptions are the values that the control of a parameter offers; none
+// for a free value.
+func filterOptions(parameter catalog.Parameter) []string {
+	if len(parameter.Enum) == 0 && parameter.Type == "boolean" {
+		return []string{"true", "false"}
+	}
+	return parameter.Enum
+}
+
 func buildOperationChoice(op catalog.Operation, chosen bool, values url.Values, problem admin.FormError) operationChoice {
 	blocked := admin.Ungrantable(op)
-	choice := operationChoice{id: op.ID, summary: op.Summary, route: op.Method + " " + op.Path, method: op.Method, blocked: blocked, checked: chosen && blocked == ""}
+	choice := operationChoice{id: op.ID, summary: op.Summary, route: op.Method + " " + op.Path, level: admin.LevelOf(op), blocked: blocked, checked: chosen && blocked == ""}
 	if blocked != "" {
 		return choice
 	}
 	for _, parameter := range policy.Filterable(op) {
 		field := admin.FilterField(op.ID, parameter.Name)
-		filter := filterChoice{field: field, name: parameter.Name, help: parameter.Description, value: values.Get(field), reviewed: values.Get(reviewedFilterField(field)), options: parameter.Enum, list: parameter.Array}
-		if len(filter.options) == 0 && parameter.Type == "boolean" {
-			filter.options = []string{"true", "false"}
-		}
-		choice.filters = append(choice.filters, filter)
+		choice.filters = append(choice.filters, filterChoice{field: field, name: parameter.Name, help: parameter.Description, value: values.Get(field), options: filterOptions(parameter), list: parameter.Array})
 	}
 	// A value for a parameter that is gone from the catalog keeps its field,
 	// so the operator sees the restriction and removes it knowingly.
 	for _, field := range slices.Sorted(maps.Keys(values)) {
 		operationID, name, ok := admin.ParseFilterField(field)
-		value, reviewed := values.Get(field), values.Get(reviewedFilterField(field))
-		if !ok || operationID != op.ID || (value == "" && reviewed == "") || slices.ContainsFunc(choice.filters, func(filter filterChoice) bool { return filter.field == field }) {
+		if !ok || operationID != op.ID || values.Get(field) == "" || slices.ContainsFunc(choice.filters, func(filter filterChoice) bool { return filter.field == field }) {
 			continue
 		}
-		choice.filters = append(choice.filters, filterChoice{field: field, name: name, help: admin.UnknownFilter, value: value, reviewed: reviewed})
+		choice.filters = append(choice.filters, filterChoice{field: field, name: name, help: admin.UnknownFilter, value: values.Get(field)})
 	}
 	choice.filtersOpen = slices.ContainsFunc(choice.filters, func(filter filterChoice) bool {
 		return filter.value != "" || problem.Field == filter.field
@@ -131,14 +266,12 @@ func buildOperationChoice(op catalog.Operation, chosen bool, values url.Values, 
 	return choice
 }
 
-func reviewedFilterField(field string) string { return "reviewed." + field }
-
 // parseDraft reads the permission form. A filter on a list parameter holds its
 // values separated by commas.
 func parseDraft(form url.Values) admin.PermissionDraft {
 	draft := admin.PermissionDraft{
 		Accounts: form["account"], Operations: form["op"], Filters: map[string]map[string][]string{},
-		Loaded: form["edit"], Confirmed: form.Get("confirm"),
+		Loaded: form[fieldLoaded], ReviewedFilters: form[fieldReviewed], Confirmed: form.Get("confirm"),
 	}
 	for field, values := range form {
 		operationID, name, ok := admin.ParseFilterField(field)
@@ -154,44 +287,94 @@ func parseDraft(form url.Values) admin.PermissionDraft {
 			draft.Filters[operationID] = map[string][]string{}
 		}
 		draft.Filters[operationID][name] = values
-		if reviewed := form.Get(reviewedFilterField(field)); reviewed != "" {
-			draft.ReviewedFilters = append(draft.ReviewedFilters, reviewed)
-		}
 	}
 	return draft
 }
 
 // storedValues are the form values that show the stored access of a credential
-// to one account; no account starts an empty form.
-func storedValues(credential storage.Credential, slug string) url.Values {
+// to the requested accounts. The form holds one access, so it loads the first
+// granted account and those with the same access. No granted account starts an
+// empty form.
+func storedValues(credential storage.Credential, requested []string) url.Values {
 	values := url.Values{}
-	if !slices.Contains(credential.Accounts, slug) {
-		return values
+	var first []storage.OperationGrant
+	for _, slug := range requested {
+		if !slices.Contains(credential.Accounts, slug) || slices.Contains(values[fieldLoaded], slug) {
+			continue
+		}
+		grants := admin.GrantsOf(credential, slug)
+		if len(values[fieldLoaded]) == 0 {
+			first = grants
+			setAccess(values, grants)
+		} else if !admin.SameAccess(first, grants) {
+			continue
+		}
+		values.Add(fieldLoaded, slug)
+		values.Add("account", slug)
+		values[fieldReviewed] = append(values[fieldReviewed], shownRevisions(credential.ID, slug, grants)...)
 	}
-	values.Set("edit", slug)
-	values.Set("account", slug)
-	stored := make(map[string]map[string][]string)
-	for _, grant := range admin.GrantsOf(credential, slug) {
+	return values
+}
+
+// setAccess puts the operations and fixed filters of grants into the form
+// values, in place of those that it holds. A grant that no longer works has no
+// field.
+func setAccess(values url.Values, grants []storage.OperationGrant) {
+	values.Del("op")
+	maps.DeleteFunc(values, func(field string, _ []string) bool {
+		_, _, filter := admin.ParseFilterField(field)
+		return filter
+	})
+	for _, grant := range grants {
+		if op, ok := catalog.ByID(grant.OperationID); !ok || admin.Ungrantable(op) != "" {
+			continue
+		}
 		values.Add("op", grant.OperationID)
-		stored[grant.OperationID] = grant.FixedFilters
 		for name, filter := range grant.FixedFilters {
 			values.Set(admin.FilterField(grant.OperationID, name), strings.Join(filter, ", "))
 		}
 	}
-	// Mark only filters the editor can show and submit without changing.
-	for _, grant := range parseDraft(values).Selected() {
+}
+
+// shownRevisions names the stored filters of an account that the editor can
+// show and submit without changing.
+func shownRevisions(credentialID, slug string, grants []storage.OperationGrant) []string {
+	var revisions []string
+	for _, grant := range grants {
 		op, ok := catalog.ByID(grant.OperationID)
-		if !ok || len(grant.FixedFilters) == 0 {
+		if !ok || admin.Ungrantable(op) != "" {
 			continue
 		}
-		for _, filter := range buildOperationChoice(op, true, values, admin.FormError{}).filters {
-			old, shown := stored[op.ID][filter.name]
-			if shown && slices.Equal(old, grant.FixedFilters[filter.name]) && (len(filter.options) == 0 || slices.Contains(filter.options, filter.value)) {
-				values.Set(reviewedFilterField(filter.field), storage.FixedFilterRevision(credential.ID, slug, op.ID, filter.name, old))
+		for _, name := range slices.Sorted(maps.Keys(grant.FixedFilters)) {
+			stored, value := grant.FixedFilters[name], strings.Join(grant.FixedFilters[name], ", ")
+			submitted := parseDraft(url.Values{"op": {op.ID}, admin.FilterField(op.ID, name): {value}}).Selected()
+			parameter, _ := op.QueryParameter(name)
+			options := filterOptions(parameter)
+			if slices.Equal(submitted[0].FixedFilters[name], stored) && (len(options) == 0 || slices.Contains(options, value)) {
+				revisions = append(revisions, storage.FixedFilterRevision(credentialID, slug, op.ID, name, stored))
 			}
 		}
 	}
-	return values
+	return revisions
+}
+
+// applyChoice changes the form values as a button of the editor asks.
+func applyChoice(values url.Values, choice string, credential storage.Credential, list []storage.AccountSummary) {
+	switch choice {
+	case choiceAccounts:
+		values.Del("account")
+		for _, account := range list {
+			values.Add("account", account.Slug)
+		}
+	case choiceCopy:
+		if source := values.Get(fieldCopy); slices.Contains(credential.Accounts, source) {
+			setAccess(values, admin.GrantsOf(credential, source))
+		}
+	default:
+		if change, ok := admin.ParseBulkChange(choice); ok {
+			values["op"] = change.Apply(admin.Resources(), values["op"])
+		}
+	}
 }
 
 func (d dashboard) permissionsPage(w http.ResponseWriter, r *http.Request, current session) {
@@ -199,7 +382,7 @@ func (d dashboard) permissionsPage(w http.ResponseWriter, r *http.Request, curre
 	if !ok {
 		return
 	}
-	d.showPermissions(w, r, current, credential, storedValues(credential, r.URL.Query().Get("account")), admin.FormError{})
+	d.showPermissions(w, r, current, credential, storedValues(credential, r.URL.Query()["account"]), admin.FormError{})
 }
 
 // editable returns the credential of the path when its access can change; else
@@ -219,29 +402,52 @@ func (d dashboard) editable(w http.ResponseWriter, r *http.Request) (storage.Cre
 	return storage.Credential{}, false
 }
 
-// editorForm reads what the editor shows beside the form values.
-func (d dashboard) editorForm(r *http.Request, credential storage.Credential, values url.Values, problem admin.FormError) (permissionForm, []storage.AccountSummary, error) {
-	list, err := d.accounts.List(r.Context())
-	if err != nil {
-		return permissionForm{}, nil, err
+// olistDenials reads the latest denials of each account.
+func (d dashboard) olistDenials(r *http.Request, slugs []string) (map[string]map[string]time.Time, error) {
+	denials := map[string]map[string]time.Time{}
+	if d.activity == nil {
+		return denials, nil
 	}
-	var denials map[string]time.Time
-	if slug := values.Get("edit"); d.activity != nil && slices.Contains(credential.Accounts, slug) {
-		if denials, err = d.activity.OlistDenials(r.Context(), slug); err != nil {
-			return permissionForm{}, nil, err
+	for _, slug := range slugs {
+		found, err := d.activity.OlistDenials(r.Context(), slug)
+		if err != nil {
+			return nil, err
+		}
+		denials[slug] = found
+	}
+	return denials, nil
+}
+
+// editorForm reads what the editor shows beside the form values.
+func (d dashboard) editorForm(r *http.Request, credential storage.Credential, list []storage.AccountSummary, values url.Values, problem admin.FormError) (permissionForm, error) {
+	var selected []string
+	for _, account := range list {
+		if slices.Contains(values["account"], account.Slug) {
+			selected = append(selected, account.Slug)
 		}
 	}
-	return buildPermissionForm(credential, list, values, problem, denials), list, nil
+	denials, err := d.olistDenials(r, selected)
+	if err != nil {
+		return permissionForm{}, err
+	}
+	return buildPermissionForm(credential, list, values, problem, denials), nil
 }
 
 // showPermissions renders the editor: the page, or after a rejection the form
 // for Datastar.
 func (d dashboard) showPermissions(w http.ResponseWriter, r *http.Request, current session, credential storage.Credential, values url.Values, problem admin.FormError) {
-	form, _, err := d.editorForm(r, credential, values, problem)
+	list, err := d.accounts.List(r.Context())
 	if err != nil {
 		serverError(w)
 		return
 	}
+	form, err := d.editorForm(r, credential, list, values, problem)
+	if err != nil {
+		serverError(w)
+		return
+	}
+	// A POST shows values that are not saved yet.
+	form.dirty = r.Method == http.MethodPost
 	status := http.StatusOK
 	if problem.Field != "" {
 		status = http.StatusBadRequest
@@ -257,15 +463,20 @@ func (d dashboard) showPermissions(w http.ResponseWriter, r *http.Request, curre
 	showAgain(w, r, permissionsFields(d.credentialPath(credential.ID), current.csrf, form), page)
 }
 
-// choiceCancel is the button that leaves a confirmation. With scripts it only
-// closes the dialog; without them it shows the form again.
-const choiceCancel = "cancel"
-
 func (d dashboard) savePermissions(w http.ResponseWriter, r *http.Request, current session) {
-	if r.PostForm.Get("set") != "" {
-		if credential, ok := d.editable(w, r); ok {
-			d.showPermissions(w, r, current, credential, r.PostForm, admin.FormError{})
+	// Without scripts, every button of the editor sends the form here.
+	if choice := r.PostForm.Get(fieldChoice); choice != "" {
+		credential, ok := d.editable(w, r)
+		if !ok {
+			return
 		}
+		list, err := d.accounts.List(r.Context())
+		if err != nil {
+			serverError(w)
+			return
+		}
+		applyChoice(r.PostForm, choice, credential, list)
+		d.showPermissions(w, r, current, credential, r.PostForm, admin.FormError{})
 		return
 	}
 	id := r.PathValue("id")
@@ -289,22 +500,62 @@ func (d dashboard) savePermissions(w http.ResponseWriter, r *http.Request, curre
 // askConfirmation shows what the posted form would change: Datastar gets the
 // dialog, a plain POST the form with it.
 func (d dashboard) askConfirmation(w http.ResponseWriter, r *http.Request, current session, credential storage.Credential, plan admin.SavePlan) {
-	form, list, err := d.editorForm(r, credential, r.PostForm, admin.FormError{})
+	list, err := d.accounts.List(r.Context())
 	if err != nil {
 		serverError(w)
 		return
 	}
-	form.confirm = buildConfirmation(credential, list, plan)
+	view := buildConfirmation(credential, list, plan)
 	if datastarRequest(r) {
-		_ = datastar.NewSSE(w, r).PatchElementTempl(confirmationOutlet(form.confirm))
+		_ = datastar.NewSSE(w, r).PatchElementTempl(confirmationOutlet(view))
 		return
 	}
+	form, err := d.editorForm(r, credential, list, r.PostForm, admin.FormError{})
+	if err != nil {
+		serverError(w)
+		return
+	}
+	form.confirm, form.dirty = view, true
 	d.datastarPolicy(w)
 	render(w, r, http.StatusOK, permissionsView(d.base, current.csrf, form))
 }
 
-// checkPermissions shows what the form would grant, with its warnings, while
-// the operator edits. It changes nothing.
-func (d dashboard) checkPermissions(w http.ResponseWriter, r *http.Request, _ session) {
-	_ = datastar.NewSSE(w, r).PatchElementTempl(grantReview(parseDraft(r.PostForm).Selected()))
+// checkPermissions answers a change of the editor and saves nothing. A change
+// by the operator gets the counts and warnings of the new values. A bulk
+// button gets the checkboxes too, and a copy of access the whole form: a patch
+// replaces them, because a morph keeps the checked state and the values that
+// the browser holds.
+func (d dashboard) checkPermissions(w http.ResponseWriter, r *http.Request, current session) {
+	credential, ok := d.editable(w, r)
+	if !ok {
+		return
+	}
+	list, err := d.accounts.List(r.Context())
+	if err != nil {
+		serverError(w)
+		return
+	}
+	choice := r.Form.Get(fieldChoice)
+	if choice != "" {
+		applyChoice(r.PostForm, choice, credential, list)
+	}
+	form, err := d.editorForm(r, credential, list, r.PostForm, admin.FormError{})
+	if err != nil {
+		serverError(w)
+		return
+	}
+	sse := datastar.NewSSE(w, r)
+	replace := datastar.WithMode(datastar.ElementPatchModeReplace)
+	switch choice {
+	case choiceCopy:
+		form.dirty = true
+		_ = sse.PatchElementTempl(permissionsFields(d.credentialPath(credential.ID), current.csrf, form), replace)
+		return
+	case "":
+	default:
+		if err := sse.PatchElementTempl(editorChecks(form), replace); err != nil {
+			return
+		}
+	}
+	_ = sse.PatchElementTempl(editorStatus(d.credentialPath(credential.ID), form))
 }

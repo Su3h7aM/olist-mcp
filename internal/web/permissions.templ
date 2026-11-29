@@ -1,11 +1,9 @@
 package web
 
 import (
-	"net/http"
 	"strconv"
 
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
-	"github.com/Su3h7aM/olist-mcp/internal/storage"
 	"github.com/Su3h7aM/olist-mcp/internal/web/components"
 )
 
@@ -14,27 +12,21 @@ templ permissionsView(base, csrf string, form permissionForm) {
 	@layout(page{base: base, title: "Access of " + form.credential.Name, csrf: csrf, section: sectionCredentials, interactive: true}) {
 		<section aria-labelledby="permissions-title" class={ components.WideFormPage, "rounded-xl border bg-card shadow-sm" }>
 			<div class={ components.Section }>
-				<h1 id="permissions-title" class="text-xl font-semibold tracking-tight break-words">
-					if form.edit != nil {
-						Edit access to { form.edit.name }
-					} else {
-						Add access
-					}
-				</h1>
+				<h1 id="permissions-title" class="text-xl font-semibold tracking-tight break-words">{ editorTitle(form.loaded) }</h1>
 				<p class="mt-2 text-sm text-muted-foreground break-words">
-					Credential <span class="font-medium text-foreground">{ form.credential.Name }</span>. Saving replaces the operations of every selected account.
+					Credential <span class="font-medium text-foreground">{ form.credential.Name }</span>. Saving replaces the access of every selected account. Other accounts keep theirs.
 				</p>
 			</div>
 			@permissionsFields(path, csrf, form)
-			if form.edit != nil {
+			if len(form.loaded) == 1 {
 				<div class={ components.Section, components.Separated, components.ActionRow }>
-					<p class="text-sm text-muted-foreground break-words">Removing hides { form.edit.name } from this credential.</p>
+					<p class="text-sm text-muted-foreground break-words">Removing hides { form.loaded[0].name } from this credential.</p>
 					@components.Button(components.ButtonArgs{Variant: "outline", Class: components.Action + " text-destructive hover:text-destructive", Attributes: templ.Attributes{"data-on:click": components.DialogOpen("remove")}}) { Remove access… }
 				</div>
 			}
 		</section>
-		if form.edit != nil {
-			@removeAccessDialog(path, csrf, form)
+		if len(form.loaded) == 1 {
+			@removeAccessDialog(path, csrf, form.credential.Name, form.loaded[0])
 		}
 	}
 }
@@ -49,59 +41,339 @@ templ permissionsFields(path, csrf string, form permissionForm) {
 		action={ templ.SafeURL(path + "/permissions") }
 		novalidate
 		autocomplete="off"
+		class="sm:[&_:focus-visible]:scroll-mb-40"
 		data-warn-unsaved
-		data-dirty?={ form.problem.Field != "" }
+		data-dirty?={ form.dirty }
 		data-on:submit__prevent={ postForm(path + "/permissions") }
 	>
-		<div data-on:change__debounce.300ms={ postForm(path + "/permissions/check") }>
-			@formToken(csrf)
-			if form.edit != nil {
-				<input type="hidden" name="edit" value={ form.edit.slug }/>
-			}
-			// The first submit button is the one that Enter in a field
-			// presses, so it saves: no other button of the form.
-			<button type="submit" hidden></button>
-			@confirmationOutlet(form.confirm)
-			<fieldset class={ components.Section, components.Separated } aria-describedby="accounts-note">
-				<legend class="float-left mb-1 w-full text-sm font-semibold">Accounts</legend>
-				<div class="clear-left grid sm:grid-cols-2 sm:gap-x-6 lg:grid-cols-3">
-					for _, account := range form.accounts {
-						<label class="flex min-h-11 min-w-0 items-center gap-3 py-1.5 text-sm">
-							@components.Checkbox("account", account.slug, account.checked, false)
-							<span class="min-w-0">
-								<span class="block break-words">{ account.name }</span>
-								<span class="block text-xs text-muted-foreground break-all">
-									<code class="font-mono">{ account.slug }</code>
-									if account.operations > 0 {
-										· { operationCount(account.operations) } now
-									}
-								</span>
-							</span>
-						</label>
-					}
-				</div>
-				@groupProblem("accounts-note", form.problem, admin.FieldAccounts)
-			</fieldset>
-			<fieldset class={ components.Separated } aria-describedby="operations-note">
-				<legend class="sr-only">Operations</legend>
-				<div class={ components.Section }>
-					<h2 aria-hidden="true" class="text-sm font-semibold">Operations</h2>
-					<p class="mt-1 text-xs text-muted-foreground">Select the operations that this credential can use.</p>
-					@groupProblem("operations-note", form.problem, admin.FieldOperations)
-				</div>
-				for _, group := range form.groups {
-					@operationGroupView(group, form.problem)
-				}
-			</fieldset>
+		@formToken(csrf)
+		for _, account := range form.loaded {
+			<input type="hidden" name={ fieldLoaded } value={ account.slug }/>
+		}
+		for _, revision := range form.reviewed {
+			<input type="hidden" name={ fieldReviewed } value={ revision }/>
+		}
+		// The first submit button is the one that Enter in a field presses, so
+		// it saves: no other button of the form.
+		<button type="submit" hidden></button>
+		@confirmationOutlet(form.confirm)
+		<div data-on:change={ postForm(path + "/permissions/check") }>
+			@accountFields(path, form)
+			@readZone(path, form)
+			@changeZone(path, form)
 		</div>
-		<div class={ components.Section, components.Separated }>
-			@grantReview(form.selected)
-			<div class="mt-5 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+		@grantWarnings(form.selection)
+		<div class={ components.Section, components.Separated, "flex flex-col gap-3 bg-card sm:sticky sm:bottom-0 sm:z-10 lg:flex-row lg:items-center lg:justify-between lg:gap-6", templ.KV("rounded-b-xl", len(form.loaded) != 1) }>
+			@saveSummary(form.selection)
+			<div class="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end lg:shrink-0">
 				@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(path), Variant: "outline", Class: components.Action}) { Cancel }
 				@components.Button(components.ButtonArgs{Type: "submit", Class: components.Action, Attributes: templ.Attributes{"data-indicator:granting": true, "data-attr:disabled": "$granting"}}) { Save access }
 			</div>
 		</div>
 	</form>
+}
+
+templ accountFields(path string, form permissionForm) {
+	{{ copyPath := path + "/permissions/check?" + fieldChoice + "=" + choiceCopy }}
+	<fieldset class={ components.Section, components.Separated } aria-describedby="accounts-note">
+		<legend class="sr-only">Accounts</legend>
+		<div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
+			<h2 aria-hidden="true" class="text-sm font-semibold">Accounts</h2>
+			<div class="flex flex-col gap-3 sm:flex-row">
+				@selectAccountsButton(path, form.selection)
+				if sources := copySources(form.accounts); len(sources) > 0 {
+					<label for="copy-access" class="sr-only">Copy access from an account</label>
+					@components.Select(components.InputArgs{ID: "copy-access", Name: fieldCopy, Class: "sm:w-64", Attributes: templ.Attributes{"data-on:change__stop": "el.value && " + postForm(copyPath)}}) {
+						@components.Option("", "", "Copy access from…")
+						for _, account := range sources {
+							@components.Option(account.slug, "", account.name+" ("+account.slug+")")
+						}
+					}
+					<noscript>
+						@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: components.Action, Attributes: templ.Attributes{"name": fieldChoice, "value": choiceCopy}}) { Copy }
+					</noscript>
+				}
+			</div>
+		</div>
+		<div class="mt-3 grid sm:grid-cols-2 sm:gap-x-6 lg:grid-cols-3">
+			for _, account := range form.accounts {
+				<label class="flex min-h-11 min-w-0 items-center gap-3 py-1.5 text-sm">
+					@accountBox(account)
+					<span class="min-w-0">
+						<span class="block break-words">{ account.name }</span>
+						<span class="block text-xs text-muted-foreground break-all">
+							<code class="font-mono">{ account.slug }</code>
+							if account.operations > 0 {
+								· { count(account.operations, "operation") } now
+							}
+						</span>
+					</span>
+				</label>
+			}
+		</div>
+		@groupProblem("accounts-note", form.problem, admin.FieldAccounts)
+	</fieldset>
+}
+
+// accountBox and operationBox have IDs, so that a bulk change replaces them.
+templ accountBox(account accountChoice) {
+	<span id={ "box-account-" + account.slug } class="inline-flex">
+		@components.Checkbox("account", account.slug, account.checked, false)
+	</span>
+}
+
+templ operationBox(op operationChoice) {
+	<span
+		if op.blocked == "" {
+			id={ "box-op-" + op.id }
+		}
+		class="inline-flex"
+	>
+		@components.Checkbox("op", op.id, op.checked, op.blocked != "")
+	</span>
+}
+
+// editorChecks are the checkboxes of the form, which a bulk change replaces.
+templ editorChecks(form permissionForm) {
+	for _, account := range form.accounts {
+		@accountBox(account)
+	}
+	for _, zone := range [][]resourceChoice{form.reads, form.changes} {
+		for _, resource := range zone {
+			for _, op := range resource.operations {
+				if op.blocked == "" {
+					@operationBox(op)
+				}
+			}
+		}
+	}
+}
+
+// editorStatus is every part of the editor that follows from the chosen
+// values, except the controls that the operator sets.
+templ editorStatus(path string, form permissionForm) {
+	@selectAccountsButton(path, form.selection)
+	@readZoneStatus(form.selection)
+	@changeZoneStatus(form.selection)
+	for _, button := range zoneButtons(form.selection) {
+		@bulkButton(path, button)
+	}
+	for _, resource := range form.reads {
+		@resourceBadges(resource)
+		@resourceCount(resource)
+		for _, toggle := range resource.toggles {
+			@readToggle(path, resource, toggle)
+		}
+	}
+	for _, resource := range form.changes {
+		@resourceBadges(resource)
+		for _, toggle := range resource.toggles {
+			@changeToggle(path, resource, toggle)
+		}
+	}
+	@grantWarnings(form.selection)
+	@saveSummary(form.selection)
+}
+
+templ selectAccountsButton(path string, selected selection) {
+	@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: idleChoice, Attributes: idleAttributes(choiceAttributes(path, "choose-accounts", choiceAccounts), selected.allAccounts)}) { Select all accounts }
+}
+
+templ bulkButton(path string, button zoneButton) {
+	@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: idleChoice + " " + button.class, Attributes: idleAttributes(choiceAttributes(path, button.id, button.change.String()), button.idle)}) { { button.label } }
+}
+
+templ zoneHead(title, text string, status templ.Component) {
+	<div class="min-w-0">
+		<div class="flex flex-wrap items-center gap-2">
+			<h2 class="text-sm font-semibold">{ title }</h2>
+			@status
+		</div>
+		<p class="mt-1 text-xs text-muted-foreground">{ text }</p>
+	</div>
+}
+
+templ readZoneStatus(selected selection) {
+	{{ reads := selected.level(admin.LevelRead) }}
+	<span id="status-reads" class="inline-flex">
+		@components.Badge("muted") { { strconv.Itoa(reads.granted()) } of { strconv.Itoa(reads.total) } }
+	</span>
+}
+
+templ changeZoneStatus(selected selection) {
+	<span id="status-changes" class="inline-flex flex-wrap gap-2">
+		for _, level := range []admin.Level{admin.LevelWrite, admin.LevelDelete} {
+			if n := selected.level(level).granted(); n > 0 {
+				@components.Badge(levelTone(level)) { { levelNoun(level, n) } }
+			}
+		}
+		if selected.level(admin.LevelWrite).granted()+selected.level(admin.LevelDelete).granted() == 0 {
+			@components.Badge("muted") { None }
+		}
+	</span>
+}
+
+templ readZone(path string, form permissionForm) {
+	{{ half := (len(form.reads) + 1) / 2 }}
+	<fieldset class={ components.Separated } aria-describedby="operations-note">
+		<legend class="sr-only">Read</legend>
+		<div class={ components.Section, "flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6" }>
+			<div class="min-w-0">
+				@zoneHead("Read", "See data. Nothing changes in Olist.", readZoneStatus(form.selection))
+				@groupProblem("operations-note", form.problem, admin.FieldOperations)
+			</div>
+			<div class="grid grid-cols-2 gap-3 sm:flex sm:shrink-0">
+				for _, button := range zoneButtons(form.selection) {
+					if button.zone == admin.LevelRead {
+						@bulkButton(path, button)
+					}
+				}
+			</div>
+		</div>
+		// Two lists side by side: opening a resource moves only its column.
+		<div class="grid border-t lg:grid-cols-2 lg:items-start lg:gap-x-6">
+			<ul class="min-w-0 divide-y">
+				for _, resource := range form.reads[:half] {
+					@readResource(path, resource, form.problem)
+				}
+			</ul>
+			<ul class="min-w-0 divide-y border-t lg:border-t-0">
+				for _, resource := range form.reads[half:] {
+					@readResource(path, resource, form.problem)
+				}
+			</ul>
+		</div>
+	</fieldset>
+}
+
+// readResource is one resource of the read zone: its toggle, and the reads and
+// unsupported operations behind a disclosure.
+templ readResource(path string, resource resourceChoice, problem admin.FormError) {
+	<li class="relative min-w-0">
+		<div class="absolute top-0.5 left-2 sm:left-4">
+			for _, toggle := range resource.toggles {
+				@readToggle(path, resource, toggle)
+			}
+		</div>
+		<details open?={ resource.open }>
+			<summary class="flex min-h-11 cursor-pointer list-none items-center gap-2 py-1 pr-4 pl-14 text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset sm:pr-6 sm:pl-16 [&::-webkit-details-marker]:hidden">
+				<span class="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+					<span class="min-w-0 font-medium break-words">{ resource.name }</span>
+					@resourceBadges(resource)
+				</span>
+				@resourceCount(resource)
+				@chevron()
+			</summary>
+			<ul class="grid border-t bg-background/60 px-4 py-2 sm:px-6">
+				for _, op := range resource.operations {
+					@operationRow(op, problem)
+				}
+			</ul>
+		</details>
+	</li>
+}
+
+templ resourceBadges(resource resourceChoice) {
+	<span id={ "badges-" + resource.key } class="inline-flex flex-wrap gap-2 empty:hidden">
+		if resource.filtered {
+			@components.Badge("info") { Filtered }
+		}
+		if resource.denied {
+			@components.Badge("warning") { Denied by Olist }
+		}
+	</span>
+}
+
+templ resourceCount(resource resourceChoice) {
+	<span id={ "count-" + resource.key } class="text-xs whitespace-nowrap text-muted-foreground">
+		for _, toggle := range resource.toggles {
+			{ strconv.Itoa(toggle.granted) } of { strconv.Itoa(toggle.total) }
+		}
+	</span>
+}
+
+templ readToggle(path string, resource resourceChoice, toggle levelToggle) {
+	<button
+		type="submit"
+		role="checkbox"
+		aria-checked={ toggle.state() }
+		aria-label={ "All reads of " + resource.name }
+		disabled?={ toggle.total == 0 }
+		class={ components.IconControl, "grid place-items-center rounded-md outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50" }
+		{ choiceAttributes(path, "toggle-"+resource.key, toggle.value)... }
+	>
+		@components.CheckMark(toggle.state())
+	</button>
+}
+
+templ changeZone(path string, form permissionForm) {
+	<fieldset class={ components.Separated }>
+		<legend class="sr-only">Change data</legend>
+		<div class={ components.Section, "flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6" }>
+			@zoneHead("Change data", "Create, change and delete records in Olist.", changeZoneStatus(form.selection))
+			<div class="grid grid-cols-2 gap-3 sm:flex sm:shrink-0">
+				for _, button := range zoneButtons(form.selection) {
+					if button.zone != admin.LevelRead {
+						@bulkButton(path, button)
+					}
+				}
+			</div>
+		</div>
+		<ul class="divide-y border-t">
+			for _, resource := range form.changes {
+				@changeResource(path, resource, form.problem)
+			}
+		</ul>
+		if note := unsupportedNote(form); note != "" {
+			<p class={ components.Section, components.Separated, "text-xs text-muted-foreground" }>{ note }</p>
+		}
+	</fieldset>
+}
+
+templ changeResource(path string, resource resourceChoice, problem admin.FormError) {
+	<li class="min-w-0">
+		<div class="flex flex-col gap-2 px-4 pt-2 sm:flex-row sm:items-center sm:gap-6 sm:px-6">
+			<div class="flex min-h-10 min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+				<h3 class="min-w-0 text-sm font-medium break-words">{ resource.name }</h3>
+				@resourceBadges(resource)
+			</div>
+			<div class="grid grid-cols-2 gap-3 sm:flex">
+				for _, toggle := range resource.toggles {
+					@changeToggle(path, resource, toggle)
+				}
+			</div>
+		</div>
+		<details open?={ resource.open }>
+			<summary class="flex min-h-11 cursor-pointer list-none items-center gap-2 px-4 text-sm text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset sm:px-6 [&::-webkit-details-marker]:hidden">
+				@chevron()
+				{ count(len(resource.operations), "operation") }
+				<span class="sr-only">of { resource.name }</span>
+			</summary>
+			<ul class="grid border-t bg-background/60 px-4 py-2 sm:px-6 lg:grid-cols-2 lg:items-start lg:gap-x-6">
+				for _, op := range resource.operations {
+					@operationRow(op, problem)
+				}
+			</ul>
+		</details>
+	</li>
+}
+
+templ changeToggle(path string, resource resourceChoice, toggle levelToggle) {
+	{{
+		class := components.Action + " justify-start"
+		if toggle.level == admin.LevelDelete {
+			class += " text-destructive hover:text-destructive"
+		}
+		attributes := choiceAttributes(path, "toggle-"+resource.key+"-"+string(toggle.level), toggle.value)
+		attributes["role"] = "checkbox"
+		attributes["aria-checked"] = toggle.state()
+	}}
+	@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: class, Attributes: attributes}) {
+		@components.CheckMark(toggle.state())
+		{ levelTitle(toggle.level) }
+		<span class="sr-only">of { resource.name }:</span>
+		<span class="ml-auto text-xs text-muted-foreground">{ strconv.Itoa(toggle.granted) } of { strconv.Itoa(toggle.total) }</span>
+	}
 }
 
 templ groupProblem(id string, problem admin.FormError, field string) {
@@ -114,47 +386,30 @@ templ chevron() {
 	<svg aria-hidden="true" class="size-4 shrink-0 text-muted-foreground transition-transform [details[open]>summary>&]:rotate-90" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"></path></svg>
 }
 
-// operationGroupView is one tag. Its summary shows "Selected" while one of its
-// operations is checked.
-templ operationGroupView(group operationGroup, problem admin.FormError) {
-	<details class="group/tag border-t" open?={ group.open }>
-		<summary class="flex min-h-11 cursor-pointer list-none items-center gap-2 px-4 text-sm font-medium outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset sm:px-6 [&::-webkit-details-marker]:hidden">
-			@chevron()
-			<span class="min-w-0 break-words">{ group.tag }</span>
-			<span class="ml-auto hidden group-has-[input[name=op]:checked]/tag:inline-flex">
-				@components.Badge("success") { Selected }
+templ operationRow(op operationChoice, problem admin.FormError) {
+	<li class="group/op min-w-0">
+		<label class={ "flex min-h-11 items-center gap-3 py-1.5 text-sm", templ.KV("text-muted-foreground", op.blocked != "") }>
+			@operationBox(op)
+			<span class="min-w-0">
+				<span class="flex flex-wrap items-center gap-x-2 gap-y-1">
+					<span class="min-w-0 break-words">{ op.summary }</span>
+					if op.level != admin.LevelRead {
+						@components.Badge(levelTone(op.level)) { { levelTitle(op.level) } }
+					}
+				</span>
+				<code class="block font-mono text-xs text-muted-foreground break-all">{ op.route }</code>
+				if op.blocked != "" {
+					<span class="block text-xs text-muted-foreground">{ op.blocked }.</span>
+				}
 			</span>
-		</summary>
-		<ul class="grid border-t bg-background/60 px-4 py-2 sm:px-6">
-			for _, op := range group.operations {
-				<li class="group/op min-w-0">
-					<label class={ "flex min-h-11 items-center gap-3 py-1.5 text-sm", templ.KV("text-muted-foreground", op.blocked != "") }>
-						@components.Checkbox("op", op.id, op.checked, op.blocked != "")
-						<span class="min-w-0">
-							<span class="flex flex-wrap items-center gap-x-2 gap-y-1">
-								<span class="min-w-0 break-words">{ op.summary }</span>
-								if op.method == http.MethodDelete {
-									@components.Badge("destructive") { Destructive }
-								} else if op.method != http.MethodGet {
-									@components.Badge("muted") { Write }
-								}
-							</span>
-							<code class="block font-mono text-xs text-muted-foreground break-all">{ op.route }</code>
-							if op.blocked != "" {
-								<span class="block text-xs text-muted-foreground">{ op.blocked }.</span>
-							}
-						</span>
-					</label>
-					if op.deniedOn != "" {
-						<p class="ml-8 pb-2 text-xs text-warning">Olist denied this operation on <time datetime={ op.deniedOn }>{ op.deniedOn }</time>. Check the application permissions in Olist and authorize this account again.</p>
-					}
-					if len(op.filters) > 0 {
-						@filterList(op, problem)
-					}
-				</li>
-			}
-		</ul>
-	</details>
+		</label>
+		for _, refused := range op.denials {
+			<p class="ml-8 pb-2 text-xs text-warning">Olist denied this operation for { refused.account } on <time datetime={ refused.date }>{ refused.date }</time>. { denialRecovery }</p>
+		}
+		if len(op.filters) > 0 {
+			@filterList(op, problem)
+		}
+	</li>
 }
 
 // filterList holds the fixed filters of an operation. It shows while the
@@ -184,9 +439,6 @@ templ filterInput(filter filterChoice, problem admin.FormError) {
 	}}
 	<div class={ components.Field, "min-w-0" }>
 		@components.Label(filter.field, "font-mono break-all") { { filter.name } }
-		if filter.reviewed != "" {
-			<input type="hidden" name={ reviewedFilterField(filter.field) } value={ filter.reviewed }/>
-		}
 		if len(filter.options) > 0 {
 			@components.Select(args) {
 				@components.Option("", filter.value, "Any")
@@ -209,45 +461,52 @@ templ filterInput(filter filterChoice, problem admin.FormError) {
 	</div>
 }
 
-// grantReview is what the form would grant on each selected account.
-templ grantReview(selected []storage.OperationGrant) {
-	<div id="grant-review">
-		<p role="status" class="text-sm font-semibold">
-			if len(selected) == 0 {
-				No operation selected
-			} else {
-				{ operationCount(len(selected)) } selected
+// grantWarnings are the warnings of what the form would grant.
+templ grantWarnings(selected selection) {
+	if len(selected.exposures) == 0 {
+		<div id="grant-warnings" hidden></div>
+	} else {
+		<div id="grant-warnings" class={ components.Section, components.Separated, "grid gap-3" }>
+			@exposureWarnings(selected.exposures)
+		</div>
+	}
+}
+
+// saveSummary says what Save access would give each selected account.
+templ saveSummary(selected selection) {
+	<div id="save-summary" role="status" class="flex min-w-0 flex-wrap items-center gap-2 text-sm">
+		if selected.accounts == 0 {
+			<span class="font-semibold">No account selected</span>
+		} else {
+			<span class="font-semibold">On { count(selected.accounts, "account") }:</span>
+		}
+		if selected.operations() == 0 {
+			<span class="text-muted-foreground">No operation selected</span>
+		}
+		for _, access := range selected.levels {
+			if access.granted() > 0 {
+				@components.Badge(levelTone(access.level)) { { levelNoun(access.level, access.granted()) } }
 			}
-		</p>
-		if len(selected) > 0 {
-			@grantList(grantLines(selected))
-			<div class="mt-3 grid gap-3 empty:hidden">
-				@exposureWarnings(exposureNotes(selected))
-			</div>
+		}
+		if selected.filters > 0 {
+			@components.Badge("info") { { count(selected.filters, "fixed filter") } }
 		}
 	</div>
 }
 
-templ removeAccessDialog(path, csrf string, form permissionForm) {
+templ removeAccessDialog(path, csrf, credential string, account accountChoice) {
 	{{ id := "remove" }}
 	@components.Dialog(id, id+"-title", id+"-text", false) {
-		@components.DialogTitle(id + "-title") { Remove access to { form.edit.name }? }
+		@components.DialogTitle(id + "-title") { Remove access to { account.name }? }
 		@components.DialogDescription(id + "-text") {
-			{ form.credential.Name } loses access to { form.edit.name }. The operations and fixed filters of this account are deleted.
+			{ credential } loses access to { account.name }. The operations and fixed filters of this account are deleted.
 		}
 		@components.DialogFooter() {
 			@components.Button(components.ButtonArgs{Variant: "outline", Attributes: templ.Attributes{"data-on:click": components.DialogClose, "autofocus": true}}) { Cancel }
-			<form method="post" action={ templ.SafeURL(path + "/accounts/" + form.edit.slug + "/remove") }>
+			<form method="post" action={ templ.SafeURL(path + "/accounts/" + account.slug + "/remove") }>
 				@formToken(csrf)
 				@components.Button(components.ButtonArgs{Type: "submit", Variant: "destructive", Class: "w-full"}) { Remove access }
 			</form>
 		}
 	}
-}
-
-func operationCount(n int) string {
-	if n == 1 {
-		return "1 operation"
-	}
-	return strconv.Itoa(n) + " operations"
 }

@@ -8,5 +8,6 @@ Changes from the source:
 - `Badge` is not in DatastarUI; it uses the shadcn/ui badge classes with semantic tones.
 - `Dialog` and `Modal` use the native `<dialog>` element instead of the library's overlay: `showModal` makes the page inert, traps focus, closes on Escape and returns focus, so no script file is needed. A dialog that the server sends open stays in the page when scripts or `showModal` are not available.
 - `Progress` is the native `<progress>` element: the library bar needs an inline style, which the CSP blocks.
+- `CheckMark` is not in DatastarUI: it draws a checked, mixed or empty box inside a button that stands for several checkboxes.
 - `Checkbox` and `Select` are native controls with the DatastarUI classes: the source components need scripts and inline styles that the CSP blocks.
 - The border of a field uses `--input` at 3:1 or more against the page and the card. The dark field fill is `bg-input/10` (source: `/30`) and the dark hover of the outline button is `input/20` (source: `/50`), so the fills stay as quiet as before with the stronger token.

@@ -35,10 +35,12 @@ templ confirmationDialog(view *confirmation) {
 		OnShow:     "el.closest('form').toggleAttribute('data-dirty', true)",
 		Attributes: templ.Attributes{"data-on:close": "el.remove()"},
 	}) {
-		<div class="p-6">
+		// Only the changes scroll, so that the question and the buttons stay in
+		// view and the focus on Cancel moves nothing.
+		<div class="flex max-h-[calc(100dvh-3rem)] flex-col p-6">
 			@components.DialogTitle(id + "-title") { { view.title } }
 			@components.DialogDescription(id + "-text") { Check what this save changes. Nothing is saved yet. }
-			<div class="mt-4 grid gap-3">
+			<div tabindex="0" role="group" aria-label="Changes" class="mt-4 grid min-h-0 content-start gap-3 overflow-y-auto rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring">
 				for _, group := range view.groups {
 					@changeBlock(group)
 				}
@@ -63,13 +65,13 @@ templ changeBlock(group changeGroup) {
 		for _, added := range group.added {
 			<div class="min-w-0">
 				@components.Badge(levelTone(added.level)) { Adds { levelNoun(added.level, added.granted()) } }
-				@operationLines(added)
+				@changedOperations(added)
 			</div>
 		}
 		for _, removed := range group.removed {
 			<div class="min-w-0">
 				@components.Badge("muted") { Removes { levelNoun(removed.level, removed.granted()) } }
-				@operationLines(removed)
+				@changedOperations(removed)
 			</div>
 		}
 		for _, filter := range group.filters {
@@ -104,6 +106,14 @@ templ changeBlock(group changeGroup) {
 			@exposureWarnings(group.exposures)
 		}
 	</section>
+}
+
+templ changedOperations(access levelAccess) {
+	if access.summarized() {
+		<p class="mt-1 text-muted-foreground">{ access.extent() }</p>
+	} else {
+		@operationLines(access)
+	}
 }
 
 // operationLines names the operations of an access by resource, or counts them

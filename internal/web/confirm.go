@@ -50,7 +50,8 @@ func buildConfirmation(credential storage.Credential, accountList []storage.Acco
 			continue
 		}
 		group := changeGroup{accounts: []string{account.Name}, replaced: change.Replaced, filters: change.Filters, invalid: change.Invalid, exposures: notesOf(change.Exposures)}
-		for _, level := range levels {
+		// What can change data comes first.
+		for _, level := range []admin.Level{admin.LevelDelete, admin.LevelWrite, admin.LevelRead} {
 			if added := accessAt(resources, idSet(change.Added), level); added.granted() > 0 {
 				group.added = append(group.added, added)
 			}
@@ -62,6 +63,15 @@ func buildConfirmation(credential storage.Credential, accountList []storage.Acco
 		view.groups = append(view.groups, group)
 	}
 	return view
+}
+
+// extent says how far an access that is too large to name reaches. The dialog
+// asks about writes and filters; many reads need no list there.
+func (a levelAccess) extent() string {
+	if a.granted() == a.total {
+		return "Every read, in every resource."
+	}
+	return "In " + count(len(a.resources), "resource") + "."
 }
 
 // filterValues writes the values of a fixed filter.

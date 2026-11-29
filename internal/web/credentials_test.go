@@ -14,6 +14,7 @@ import (
 
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
+	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 )
 
@@ -235,17 +236,18 @@ func TestPermissionEditor(t *testing.T) {
 	mustContain(t, "edit access", body,
 		"Edit access to North Store", `name="edit" value="north"`,
 		`name="account" value="north" checked`, `name="op" value="`+listReceivables+`" checked`,
-		`<option value="atrasadas" selected`, "2 operations selected", "A fixed filter does not limit every route",
-		"Remove access to North Store?", "Select the operations that this credential can use.")
-	mustContain(t, "write operations", body, `name="op" value="CriarContaReceberAction" disabled`, "this write is not supported yet", `name="op" value="CriarPedidoAction"`, `name="op" value="ExcluirOrcamentoAction"`, "Destructive")
+		`<option value="atrasadas" selected`, `name="reviewed" value="`, "On 1 account:", "2 reads", "1 fixed filter",
+		"A fixed filter does not limit every route", "Remove access to North Store?", "See data. Nothing changes in Olist.",
+		"The Gateway supports writes only for Orcamentos and Pedidos.")
+	mustContain(t, "write operations", body, `name="op" value="CriarContaReceberAction" disabled`, "this write is not supported yet", `name="op" value="CriarPedidoAction"`, `name="op" value="ExcluirOrcamentoAction"`, ">Delete")
 	mustNotContain(t, "supported write operations", body, `name="op" value="CriarPedidoAction" disabled`, `name="op" value="CriarPedidoAction" checked`, `name="op" value="ExcluirOrcamentoAction" disabled`, `name="op" value="ExcluirOrcamentoAction" checked`)
 	if strings.Contains(body, `name="f.CriarContaReceberAction.`) {
 		t.Error("a write operation offers filters")
 	}
 
 	body = f.get("/credentials/empty/permissions", http.StatusOK)
-	mustContain(t, "new access", body, ">Add access", "No operation selected")
-	mustNotContain(t, "new access", body, `" checked`, "Remove access to", `name="edit"`)
+	mustContain(t, "new access", body, ">Add access", "No account selected", "No operation selected")
+	mustNotContain(t, "new access", body, `" checked`, "Remove access to", `name="edit"`, `name="copy"`)
 
 	// An account that is not granted starts an empty form.
 	body = f.get("/credentials/partner/permissions?account=south", http.StatusOK)
@@ -352,6 +354,9 @@ func TestSavePermissionsAsksBeforeASensitiveChange(t *testing.T) {
 		"Let Collection partner change data in Olist?", "North Store", "Adds 1 write", "Criar pedido", "Adds 1 delete", "Excluir orçamento",
 		"Removes a fixed filter", "situacao=atrasadas", "can then read the records that this filter hides", `name="op" value="CriarPedidoAction" checked`)
 	mustNotContain(t, "confirmation", body, "Replaces the stored access")
+	if strings.Index(body, "Adds 1 delete") > strings.Index(body, "Adds 1 write") {
+		t.Error("the confirmation does not show the delete first")
+	}
 	token := confirmToken(t, body)
 
 	// Cancel shows the form again and saves nothing.
@@ -383,15 +388,139 @@ func TestSavePermissionsAsksBeforeASensitiveChange(t *testing.T) {
 	}
 }
 
+// datastar posts the form as a button or a change of the editor does and
+// returns the patches.
+func (f credentialsFixture) datastar(path string, values url.Values) string {
+	f.t.Helper()
+	values.Set("csrf", f.csrf)
+	req := newFormRequest(http.MethodPost, "/operator"+path, values, f.session)
+	req.Header.Set("Datastar-Request", "true")
+	res := serve(f.handler, req)
+	if res.Code != http.StatusOK {
+		f.t.Fatalf("POST %s = %d", path, res.Code)
+	}
+	return res.Body.String()
+}
+
+// grantable counts the operations of the catalog that can be granted at a
+// level.
+func grantable(level admin.Level) int {
+	var n int
+	for _, resource := range admin.Resources() {
+		n += len(resource.Grantable(level))
+	}
+	return n
+}
+
+// checkedOperations reads the operations that the checkboxes of a page or a
+// patch hold.
+func checkedOperations(body string) map[admin.Level][]string {
+	checked := map[admin.Level][]string{}
+	for _, found := range regexp.MustCompile(`name="op" value="([A-Za-z]+)" checked`).FindAllStringSubmatch(body, -1) {
+		if op, ok := catalog.ByID(found[1]); ok {
+			checked[admin.LevelOf(op)] = append(checked[admin.LevelOf(op)], op.ID)
+		}
+	}
+	return checked
+}
+
 func TestCheckPermissionsPreviewsWithoutSaving(t *testing.T) {
 	f := newCredentialsFixture(t)
-	_, _, body := f.post("/credentials/partner/permissions/check", url.Values{
-		"op": {listReceivables, getReceivable}, admin.FilterField(listReceivables, "situacao"): {"atrasadas"},
+	const check = "/credentials/partner/permissions/check"
+	body := f.datastar(check, url.Values{
+		"account": {"north"}, "op": {listReceivables, getReceivable}, admin.FilterField(listReceivables, "situacao"): {"atrasadas"},
 	})
-	mustContain(t, "preview", body, `id="grant-review"`, "2 operations selected", "situacao=atrasadas", "A fixed filter does not limit every route")
+	mustContain(t, "preview", body, `id="save-summary"`, "On 1 account:", "2 reads", "1 fixed filter", "A fixed filter does not limit every route",
+		`id="count-read-`, `aria-checked="mixed"`)
+	// A change by the operator replaces no control that holds a value.
+	mustNotContain(t, "preview", body, `name="op"`, `name="account"`, `id="permissions-form"`)
 	if len(f.store.changes) != 0 {
 		t.Fatalf("a preview changed the store: %v", f.store.changes)
 	}
+}
+
+func TestBulkChoicesChangeTheFormWithoutSaving(t *testing.T) {
+	f := newCredentialsFixture(t)
+	const check = "/credentials/partner/permissions/check"
+	reads, writes, deletes := grantable(admin.LevelRead), grantable(admin.LevelWrite), grantable(admin.LevelDelete)
+	zone := func(mode admin.BulkMode, resource string, levels ...admin.Level) string {
+		return admin.BulkChange{Mode: mode, Levels: levels, Resource: resource}.String()
+	}
+	// Each case posts the operations that the form holds with one button.
+	press := func(choice string, held ...string) map[admin.Level][]string {
+		t.Helper()
+		return checkedOperations(f.datastar(check, url.Values{"account": {"north"}, "op": held, "set": {choice}}))
+	}
+	for name, tc := range map[string]struct {
+		choice                 string
+		held                   []string
+		reads, writes, deletes int
+	}{
+		"all reads":    {zone(admin.BulkSelect, "", admin.LevelRead), []string{"CriarPedidoAction"}, reads, 1, 0},
+		"all writes":   {zone(admin.BulkSelect, "", admin.LevelWrite), []string{getReceivable}, 1, writes, 0},
+		"all deletes":  {zone(admin.BulkSelect, "", admin.LevelDelete), nil, 0, 0, deletes},
+		"no changes":   {zone(admin.BulkClear, "", admin.LevelWrite, admin.LevelDelete), []string{getReceivable, "CriarPedidoAction", "ExcluirOrcamentoAction"}, 1, 0, 0},
+		"one resource": {zone(admin.BulkToggle, "Contas a receber", admin.LevelRead), []string{getReceivable}, 4, 0, 0},
+	} {
+		got := press(tc.choice, tc.held...)
+		if len(got[admin.LevelRead]) != tc.reads || len(got[admin.LevelWrite]) != tc.writes || len(got[admin.LevelDelete]) != tc.deletes {
+			t.Errorf("%s: %d reads, %d writes, %d deletes", name, len(got[admin.LevelRead]), len(got[admin.LevelWrite]), len(got[admin.LevelDelete]))
+		}
+	}
+
+	body := f.datastar(check, url.Values{"set": {"accounts"}})
+	mustContain(t, "all accounts", body, `value="north" checked`, `value="south" checked`, "On 2 accounts:")
+
+	// A copy replaces the whole form with the operations and filters of the
+	// source, and keeps the chosen accounts.
+	body = f.datastar(check+"?set=copy", url.Values{"copy": {"north"}, "account": {"south"}, "op": {"CriarPedidoAction"}})
+	mustContain(t, "copy", body, `id="permissions-form"`, "data-dirty", `value="south" checked`, `<option value="atrasadas" selected`, "On 1 account:", "2 reads")
+	mustNotContain(t, "copy", body, `value="CriarPedidoAction" checked`, `value="north" checked`)
+
+	// Without scripts the buttons send the form to the save, which only shows
+	// it again.
+	code, _, body := f.post("/credentials/partner/permissions", url.Values{"account": {"north"}, "set": {zone(admin.BulkSelect, "", admin.LevelRead)}})
+	if code != http.StatusOK || len(checkedOperations(body)[admin.LevelRead]) != reads {
+		t.Fatalf("bulk without scripts = %d", code)
+	}
+	mustContain(t, "bulk without scripts", body, "data-dirty", "<!doctype html>")
+	if len(f.store.changes) != 0 {
+		t.Fatalf("a bulk choice changed the store: %v", f.store.changes)
+	}
+}
+
+// Enter in a field presses the first submit button of the form, which must
+// save and change nothing else.
+func TestEditorSavesOnEnter(t *testing.T) {
+	f := newCredentialsFixture(t)
+	body := f.get("/credentials/partner/permissions?account=north", http.StatusOK)
+	form := body[strings.Index(body, `id="permissions-form"`):]
+	first := regexp.MustCompile(`<button[^>]*type="submit"[^>]*>`).FindString(form)
+	if first != `<button type="submit" hidden>` {
+		t.Fatalf("first submit button = %q", first)
+	}
+}
+
+func TestPermissionEditorLoadsAccountsWithEqualAccess(t *testing.T) {
+	f := newCredentialsFixture(t)
+	partner := &f.store.list[0]
+	partner.Accounts = []string{"north", "south"}
+	for _, grant := range slices.Clone(partner.Operations) {
+		grant.AccountSlug = "south"
+		partner.Operations = append(partner.Operations, grant)
+	}
+	const path = "/credentials/partner/permissions?account=north&account=south"
+	body := f.get(path, http.StatusOK)
+	mustContain(t, "equal access", body, "Edit access to North Store and South Store", `name="edit" value="north"`, `name="edit" value="south"`, `value="south" checked`)
+	if got := strings.Count(body, `name="reviewed"`); got != 2 {
+		t.Errorf("revisions = %d, want one for each loaded filter", got)
+	}
+	mustNotContain(t, "equal access", body, "Remove access to")
+
+	partner.Operations = partner.Operations[:3]
+	body = f.get(path, http.StatusOK)
+	mustContain(t, "other access", body, "Edit access to North Store<", "Remove access to North Store?")
+	mustNotContain(t, "other access", body, `name="edit" value="south"`, `value="south" checked`)
 }
 
 func TestRemoveAccess(t *testing.T) {
