@@ -18,10 +18,13 @@ Each task is a POSIX script in `scripts/` with `#MISE` annotations. Run it direc
 | validate base, backup, and example Compose files | `mise run compose-check` |
 | test the local S3 example backup and restore with Podman | `timeout 18m mise run postgres-restore-drill` |
 | scan the working tree for secrets | `mise run secret-scan` |
+| report pins behind the latest stable release (needs the network) | `mise run outdated` |
 | gate | `mise run gate` |
 | board of issues | `mise run board` |
 
 Every script sets a timeout for the Go tools (`go test -timeout`). Run a manual step that can hang with `timeout` as well.
+
+The `outdated` check reads every pin from the file that holds it (`.mise/config.toml`, `go.mod`, the `Containerfile`, the Compose files, the bundle README and `.refs/REFERENCES.md`) and reports the ones behind the latest stable release (D0048). It needs the network, so it is not part of the gate; the coordinator runs it at the start of each round. The version comparison and the pre-release filter are unit tests, which run offline.
 
 ## Layers
 

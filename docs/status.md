@@ -35,6 +35,7 @@ Run this on one authorized Olist account with a disposable orçamento. Use a tem
 
 ## Facts to keep in mind
 
+- Pins (D0048): `mise run outdated` reports every pin that is behind the latest stable release, each read from the file that holds it. It needs the network and is not part of the gate; run it at the start of a round.
 - The `mcp-go` XERJ corpus is pinned at `13d3c71f`; D0053 pins the SDK at `v1.8.0`. Move the corpus to `v1.8.0` (`xerjctl ref update mcp-go`, then `.refs/REFERENCES.md`).
 - XERJ (D0052): first Codex session must confirm that the `xerj` MCP tools load (`codex mcp list` shows the server as enabled, but does not connect). Claude Code, pi and opencode were checked on 2026-11-28. Open agent sessions need a restart to load the tools.
 - Olist API facts with sources: `docs/olist-api.md`.

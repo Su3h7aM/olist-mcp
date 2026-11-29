@@ -44,19 +44,20 @@ Choose the harness, model and effort for each task by its kind (developer rule, 
 
 ## Developer feedback
 
-- 2026-11-29: gpt-6.2-sol is better than gpt-6.1-terra. Default implementation model is now sol (medium; low for small work). Terra only on evidence that sol fails a task.
+- 2026-11-29: gpt-6.2-sol is better than gpt-6.1-terra.
+- 2026-11-29: every allowed model is capable. deepseek-v4.1-flash is about as capable as terra, and hungerg-free is also good. Give the most important or complex tasks to sol; give other implementation work, complex work included, to deepseek, hungerg-free or terra.
 
-## Current routing (hypothesis, refine with evidence below)
+## Current routing (refine with evidence below)
 
-| task kind | first choice | why |
+| task kind | first choice | alternatives |
 | --- | --- | --- |
-| design-heavy code: schema, migrations, query compiler, policy, concurrency | codex gpt-6.2-sol medium (was terra high) | most judgment needed; costly errors |
-| well-specified feature slice with clear acceptance criteria | codex gpt-6.2-sol medium | spec carries the design |
-| small fix, review finding, rename, wiring | codex gpt-6.2-sol low | little judgment |
-| bulk data or text work (translation tables, override files, fixtures, docs) | pi deepseek-v4.1-flash high | volume, low cost; output is checked by tests |
-| read-only research, triage, second-opinion review | opencode hungerg-free (effort by depth) | free; no write risk |
+| most important or complex: query compiler, policy, schema, concurrency | codex gpt-6.2-sol medium | - |
+| feature slice with clear acceptance criteria | pi deepseek-v4.1-flash high or opencode hungerg-free | sol medium, terra |
+| small fix, review finding, rename, wiring | codex gpt-6.2-sol low | deepseek, hungerg-free |
+| large reviewed data or text (translations, overrides, fixtures, docs) | opencode hungerg-free or pi deepseek | terra |
+| read-only research, triage, second-opinion review | any model that did not write the change | - |
 
-Split an issue when its parts differ in kind (for example 0059: generator code to terra, the 291-label and name override file to deepseek).
+Spread parallel issues across harnesses. Split an issue when its parts differ in kind (0059: generator code to sol, the translation pass to hungerg-free).
 
 ## Record per run
 
@@ -69,6 +70,8 @@ Fields: issue, harness/model/effort, kind, result (gate first pass y/n), coordin
 | 0064 | codex terra medium | feature slice (sol medium was a better fit) | n/a | none | none | short | Good: found the issue premise was wrong (no Go S3 client; backup is pgBackRest), found the `layout` parameter, stopped with proposal P0064-1 instead of adding a dependency. |
 | 0065 | codex sol medium | schema/migration, after coordinator answer | y | none (nit: new columns mix English `phone`/`brand` with Portuguese `preco`; 0063 renames) | none reported | one run | Data-driven index loop over `pg_constraint`, catalog check without a Go relation list, measured index plans. Good. |
 | 0064 | codex sol low | feature slice after coordinator rewrite | y | none (accepted: operation-ID special case in 3 places until module grants, 0060) | none reported | one run | Reused the mirror route instead of a new one, added CSP sandbox for upstream HTML unasked. Good for low effort. |
+| 0059 step 1 | codex sol medium | generator + tests + review files | n/a (red by design: 1151 pending rows) | none | none reported | one run | Clean handoff: TSV review files, `--list-missing`, found a 292nd label the old lookup hid. |
+| 0066 | pi deepseek high | tooling feature slice | y | none (accepted `internal/tooling/outdated` outside `touches:`, announced) | none reported | one run | Careful version-identity rule, offline tests, real findings (PostgreSQL 19.0 released; the issue note was wrong). Large for a tool (~1050 Go lines without tests). |
 
 ## Parallelism
 - Parallel only when `touches:` are disjoint or the overlap is small, additive and announced to both agents.
