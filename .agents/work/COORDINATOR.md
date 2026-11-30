@@ -125,6 +125,7 @@ Fields: issue, harness/model/effort, kind, result (gate first pass y/n), coordin
 | 0125 | codex sol medium | live check of Olist list date filters, 214 read-only GET via pilot mirror; 10 mappings usable | n/a | coordinator read; round 2 sent for empty and tied cases | none | two runs | Invoice filter is dataEmissao (contract says creation). Service order status partitions overlap (0 and 3). |
 | 0127 | codex sol medium | order items collection observation, backfill queue, generated gross line_total (mig 054) | y | coordinator summary check | none | one run | MCP root follows dimensions and admission. |
 | 0129 | codex sol low | parts_total rename (mig 056); policy checks grant before parameters | y | coordinator summary check | none | one run | - |
+| 0126 | codex sol medium | typed date sort, period groups, group pages (75), metric rank, versioned cursor, total | y | terra review after merge (cursor and keyset risk) | none | one run | Follow-up: transactional change counters for cursor stability. |
 
 ## Parallelism
 - Parallel only when `touches:` are disjoint or the overlap is small, additive and announced to both agents.

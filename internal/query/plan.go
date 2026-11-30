@@ -13,14 +13,15 @@ import (
 )
 
 type readRequest struct {
-	Entity  string      `json:"entity"`
-	ID      int64       `json:"id,omitempty"`
-	Offset  int         `json:"offset,omitempty"`
-	After   *readKey    `json:"-"`
-	OrderBy []readOrder `json:"order_by,omitempty"`
-	GroupBy []string    `json:"group_by,omitempty"`
-	Count   bool        `json:"count,omitempty"`
-	Sum     []string    `json:"sum,omitempty"`
+	Entity  string        `json:"entity"`
+	ID      int64         `json:"id,omitempty"`
+	Offset  int           `json:"offset,omitempty"`
+	After   *readBoundary `json:"-"`
+	OrderBy []readOrder   `json:"order_by,omitempty"`
+	GroupBy []readGroup   `json:"group_by,omitempty"`
+	Total   bool          `json:"total,omitempty"`
+	Count   bool          `json:"count,omitempty"`
+	Sum     []string      `json:"sum,omitempty"`
 	readSelection
 }
 
@@ -48,7 +49,7 @@ type readKey struct {
 	AccountID string
 	OlistID   int64
 	Date      json.RawMessage `json:",omitempty"`
-	NullDate  bool            `json:",omitempty"`
+	NullDate  bool
 }
 
 // One grant per selected account. Policy supplies only read capabilities and
@@ -84,10 +85,13 @@ type readPlan struct {
 	AccountSlugs []string
 	ID           int64
 	Offset       int
-	After        *readKey
+	After        *readBoundary
 	EstRows      int
 	Sort         *fieldDescriptor
 	Descending   bool
+	GroupPeriods []string
+	MetricSort   *readOrder
+	Total        bool
 	Count        bool
 	Sum          []fieldDescriptor
 }
@@ -134,14 +138,17 @@ func (m readModel) planRead(tableFor func(string) (string, bool), request readRe
 		switch {
 		case request.ID != 0:
 			return plan, invalidArgument(request.Entity, "id", hint, nil)
-		case request.After != nil:
-			return plan, invalidArgument(request.Entity, "cursor", hint, nil)
 		case len(request.Include) != 0:
 			return plan, invalidArgument(request.Entity, "include", hint, nil)
 		case len(request.Fields) != 0:
 			return plan, invalidArgument(request.Entity, "fields", hint, nil)
 		}
-		request.Fields = request.GroupBy
+		if len(request.GroupBy) > limits.Nodes {
+			return plan, nodeLimit(limits.Nodes)
+		}
+		for _, group := range request.GroupBy {
+			request.Fields = append(request.Fields, group.Field)
+		}
 		fieldArg, allowedField = "group_by", groupField
 	} else if len(request.GroupBy) != 0 {
 		return plan, invalidArgument(request.Entity, "group_by", "Add count or sum to group records.", nil)
@@ -161,6 +168,8 @@ func (m readModel) planRead(tableFor func(string) (string, bool), request readRe
 		return plan, invalidArgument(request.Entity, "offset", "Remove the offset when you use id or a cursor.", nil)
 	case request.ID > 0 && request.After != nil:
 		return plan, invalidArgument(request.Entity, "cursor", "Remove the cursor when you use id.", nil)
+	case request.ID > 0 && request.Total:
+		return plan, invalidArgument(request.Entity, "total", "Remove total when you use id.", nil)
 	case request.ID > 0 && len(request.OrderBy) != 0:
 		return plan, invalidArgument(request.Entity, "order_by", "Remove order_by when you use id.", nil)
 	case request.ID > 0 && request.Limit > 1:
@@ -179,9 +188,6 @@ func (m readModel) planRead(tableFor func(string) (string, bool), request readRe
 		plan.AccountIDs = append(plan.AccountIDs, grant.AccountID)
 		plan.AccountSlugs = append(plan.AccountSlugs, grant.AccountSlug)
 	}
-	if request.After != nil && (request.After.OlistID < 1 || !slices.Contains(plan.AccountIDs, request.After.AccountID)) {
-		return readPlan{}, invalidCursor
-	}
 	entity := slices.IndexFunc(m.entities, func(entity entityDescriptor) bool { return entity.name == request.Entity })
 	if entity == -1 || m.entities[entity].operationFor(request.ID) == "" {
 		return readPlan{}, invalidArgument(request.Entity, "entity", "Select an entity that supports this read.", nil)
@@ -191,20 +197,18 @@ func (m readModel) planRead(tableFor func(string) (string, bool), request readRe
 	if err != nil {
 		return readPlan{}, err
 	}
-	if len(request.OrderBy) != 0 {
-		if aggregate || len(request.OrderBy) != 1 {
-			return readPlan{}, invalidArgument(request.Entity, "order_by", "Select one date field for a record list.", nil)
+	plan.Root, plan.ID, plan.Offset, plan.After, plan.EstRows = root, request.ID, request.Offset, request.After, p.rows
+	plan.Count, plan.Total = request.Count, request.Total
+	for i, group := range request.GroupBy {
+		if group.Period != "" {
+			if !dateOrderField(root.Fields[i]) {
+				return readPlan{}, invalidArgument(request.Entity, argumentIndex("group_by", i)+".field", "Select a date field that supports periods.", fieldChoices(root.Entity, dateOrderField))
+			}
+			if !slices.Contains(groupPeriods, group.Period) {
+				return readPlan{}, invalidArgument(request.Entity, argumentIndex("group_by", i)+".period", "Select a period.", groupPeriods)
+			}
 		}
-		order := request.OrderBy[0]
-		field, ok := queryField(root.Entity, order.Field)
-		if order.Metric != "" || !ok || !dateOrderField(field) {
-			return readPlan{}, invalidArgument(request.Entity, "order_by[0].field", "Select a date field that supports sorting.", fieldChoices(root.Entity, dateOrderField))
-		}
-		if order.Direction != "asc" && order.Direction != "desc" {
-			return readPlan{}, invalidArgument(request.Entity, "order_by[0].direction", "Select asc or desc.", nil)
-		}
-		root.requireFor(field.observed, "field "+field.name)
-		plan.Sort, plan.Descending = &field, order.Direction == "desc"
+		plan.GroupPeriods = append(plan.GroupPeriods, group.Period)
 	}
 	if len(request.Sum)+len(request.OrderBy) > p.limits.Nodes-p.nodes {
 		return readPlan{}, nodeLimit(p.limits.Nodes)
@@ -220,9 +224,35 @@ func (m readModel) planRead(tableFor func(string) (string, bool), request readRe
 		root.requireFor(field.observed, "sum of "+field.name)
 		plan.Sum = append(plan.Sum, field)
 	}
-	plan.Root, plan.ID, plan.Offset, plan.After, plan.EstRows = root, request.ID, request.Offset, request.After, p.rows
-	plan.Count = request.Count
+	if len(request.OrderBy) > 1 {
+		return readPlan{}, invalidArgument(request.Entity, "order_by", "Select one sort key.", nil)
+	}
+	if len(request.OrderBy) == 1 {
+		if err := plan.bindOrder(request.OrderBy[0]); err != nil {
+			return readPlan{}, err
+		}
+	}
+	if plan.After != nil && !plan.validBoundary() {
+		return readPlan{}, invalidCursor
+	}
 	return plan, nil
+}
+
+func (p *readPlan) bindOrder(order readOrder) error {
+	if p.grouped() {
+		return p.bindGroupOrder(order)
+	}
+	entity := p.Root.Entity
+	field, ok := queryField(entity, order.Field)
+	if order.Metric != "" || !ok || !dateOrderField(field) {
+		return invalidArgument(entity.name, "order_by[0].field", "Select a date field that supports sorting.", fieldChoices(entity, dateOrderField))
+	}
+	if order.Direction != "asc" && order.Direction != "desc" {
+		return invalidArgument(entity.name, "order_by[0].direction", "Select asc or desc.", nil)
+	}
+	p.Root.requireFor(field.observed, "field "+field.name)
+	p.Sort, p.Descending = &field, order.Direction == "desc"
+	return nil
 }
 
 func (p *planner) selector(index int, s readSelection, prefix, fieldArg string, allowedField func(fieldDescriptor) bool, depth, parentRows int, toOne bool) (*selectorPlan, error) {
@@ -236,6 +266,9 @@ func (p *planner) selector(index int, s readSelection, prefix, fieldArg string, 
 	}
 	limitPath := prefix + "limit"
 	maxLimit := p.limits.SelectorRows
+	if fieldArg == "group_by" {
+		maxLimit = maxGroupLimit
+	}
 	if toOne {
 		maxLimit = 1
 		if s.Limit == 0 {
@@ -480,16 +513,4 @@ func accountLimit(maximum int) readRefusal {
 
 func nodeLimit(maximum int) readRefusal {
 	return queryLimit("The query node limit is %d. Select fewer fields, filters, or relations.", maximum)
-}
-
-func groupLimit(limit int) readRefusal {
-	unit := "groups"
-	if limit == 1 {
-		unit = "group"
-	}
-	action := "Add a filter."
-	if limit < runtimeReadLimits.SelectorRows {
-		action = fmt.Sprintf("Raise limit up to %d or add a filter.", runtimeReadLimits.SelectorRows)
-	}
-	return queryLimit("This query has more than %d %s. %s", limit, unit, action)
 }

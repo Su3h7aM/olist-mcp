@@ -14,9 +14,9 @@ func TestPageCursorVersionAndScope(t *testing.T) {
 	r := &TypedReader{cursor: cipher}
 	scope := [32]byte{1}
 	key := readKey{OlistID: 7, AccountID: accountA, NullDate: true}
-	current := r.signCursor(pageCursor{Key: key}, scope)
+	current := r.signCursor(pageCursor{Key: readBoundary{Row: &key}}, scope)
 	decoded, err := r.parseCursor(current, scope)
-	if err != nil || decoded.Key.OlistID != key.OlistID || decoded.Key.AccountID != key.AccountID || !decoded.Key.NullDate {
+	if err != nil || decoded.Key.Row.OlistID != key.OlistID || decoded.Key.Row.AccountID != key.AccountID || !decoded.Key.Row.NullDate {
 		t.Fatalf("cursor round trip = %+v, %v", decoded, err)
 	}
 	if _, err := r.parseCursor(current, [32]byte{2}); err != invalidCursor {

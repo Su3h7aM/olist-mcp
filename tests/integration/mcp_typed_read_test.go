@@ -153,7 +153,6 @@ func TestTypedMCPRead(t *testing.T) {
 		{`{"entity":"orders","accounts":["empresa_01"],"fields":["id"],"include":[{"relation":"items","fields":["quantity"]}]}`, "query_limit", "include[0].limit is required"},
 		{`{"entity":"orders","accounts":["empresa_01"],"fields":["id"],"limit":26}`, "query_limit", "limit must be from 1 to 25"},
 		{`{"entity":"orders","accounts":["empresa_01"],"fields":["id"],"include":[{"relation":"items","fields":["quantity"],"limit":9}]}`, "query_limit", "The row budget is 100. Set include[0].limit to 7 or less."},
-		{`{"entity":"orders","accounts":["empresa_01"],"count":true,"group_by":["id"],"limit":1}`, "query_limit", "more than 1 group. Raise limit up to 25 or add a filter."},
 		{`{"entity":"orders","accounts":["empresa_01"],"id":42,"fields":["id"],"where":[{"field":"id","operator":"eq","values":[43]}]}`, "not_found", "No record matches the ID and filters"},
 		{`{"entity":"orders","accounts":["empresa_01"],"fields":["olist_updated_at"]}`, "invalid_arguments", "fields[0]"},
 	} {

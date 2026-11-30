@@ -97,7 +97,7 @@ func TestPlanReadRefusals(t *testing.T) {
 		change     func(*readRequest, *readGrant, *readLimits)
 	}{
 		{"unindexed field", "invalid_arguments", func(q *readRequest, _ *readGrant, _ *readLimits) {
-			q.Where = []readPredicate{{"created_at", "eq", []json.RawMessage{json.RawMessage(`"2026-11-29"`)}}}
+			q.Where = []readPredicate{{"amount", "eq", []json.RawMessage{json.RawMessage(`"12.00"`)}}}
 		}},
 		{"payload", "invalid_arguments", func(q *readRequest, _ *readGrant, _ *readLimits) { q.Fields[0] = "raw" }},
 		{"unknown enum", "invalid_arguments", func(q *readRequest, _ *readGrant, _ *readLimits) {
@@ -148,7 +148,7 @@ func TestReadArgumentDiagnostics(t *testing.T) {
 		{`{"fields":["id"],"include":[{"relation":"items","fields":["quantity"],"limit":1,"include":[{"relation":"product","fields":["missing"]}]}]}`, "include[0].include[0].fields[0]", "Allowed values are id, description."},
 		{`{"fields":["id"],"include":[{"relation":"unknown"}]}`, "include[0].relation", "Select an allowed relation."},
 		{`{"fields":["id"],"include":[{"relation":"items","fields":["quantity"],"limit":1},{"relation":"items"}]}`, "include[1].relation", "Select each relation once."},
-		{`{"fields":["id"],"where":[{"field":"created_at","operator":"eq","values":[1]}]}`, "where[0].field", "Allowed values are id, order_number, status."},
+		{`{"fields":["id"],"where":[{"field":"amount","operator":"eq","values":[1]}]}`, "where[0].field", "Allowed values are id, order_number, status, created_at."},
 		{`{"fields":["id"],"where":[{"field":"status","operator":"gte","values":["open"]}]}`, "where[0].operator", "Allowed values are eq, in."},
 		{`{"fields":["id"],"where":[{"field":"id","operator":"other","values":[1]}]}`, "where[0].operator", "Allowed values are eq, in, gte, lte."},
 		{`{"fields":["id"],"where":[{"field":"id","operator":"eq","values":[1,2]}]}`, "where[0].values", "Supply one filter value"},

@@ -87,10 +87,12 @@ func (p readPlan) statement() readStatement {
 	if p.ID == 0 {
 		limit++
 	}
-	if p.Count || len(p.Sum) != 0 {
+	if p.grouped() {
 		statement := b.groupStatement(p, alias, predicates, limit)
 		return readStatement{SQL: statement, Args: b.args, ScanRevisions: generation}
 	}
+	source := replicaTable(p.Root.Table) + " " + alias
+	matched := source + where(predicates)
 	columns := scanColumns(p.Root)
 	ordering := " ORDER BY " + alias + ".account_id," + alias + ".olist_id"
 	key := "NULL::jsonb"
@@ -105,66 +107,48 @@ func (p readPlan) statement() readStatement {
 		key = "to_jsonb(" + expr + ")"
 		if p.After != nil {
 			boundary := "NULL::" + string(p.Sort.kind)
-			if !p.After.NullDate {
-				boundary = "(" + b.arg(string(p.After.Date), "text") + "::jsonb #>> '{}')::" + string(p.Sort.kind)
+			if !p.After.Row.NullDate {
+				boundary = b.keyArgument(p.Sort.kind, p.After.Row.Date)
 			}
-			predicates = append(predicates, afterKeys([]sortKey{dateKey}, []string{boundary}, tie+">"+b.rowTieKey(p.After)))
+			predicates = append(predicates, afterKeys([]sortKey{dateKey}, []string{boundary}, tie+">"+b.rowTieKey(p.After.Row)))
 		}
 	} else if p.After != nil {
-		predicates = append(predicates, tie+">"+b.rowTieKey(p.After))
+		predicates = append(predicates, tie+">"+b.rowTieKey(p.After.Row))
 	}
 	var page strings.Builder
-	page.WriteString("WITH root_page AS MATERIALIZED (SELECT " + columnList(columns, alias))
-	page.WriteString(" FROM " + replicaTable(p.Root.Table) + " " + alias + where(predicates))
+	page.WriteString("WITH " + totalCTE(p.Total, matched) + "root_page AS MATERIALIZED (SELECT " + columnList(columns, alias))
+	page.WriteString(" FROM " + source + where(predicates))
 	page.WriteString(ordering + " LIMIT " + b.arg(limit, "bigint"))
 	if p.Offset > 0 {
 		page.WriteString(" OFFSET " + b.arg(p.Offset, "bigint"))
 	}
 	page.WriteString(") ")
 	projection, joins, issue := b.projection(p.Root, alias)
-	page.WriteString("SELECT " + alias + ".account_id::text," + alias + ".olist_id," + projection + "," + issue + "," + key)
-	page.WriteString(" FROM root_page " + alias + joins + ordering)
+	page.WriteString("SELECT " + alias + ".account_id::text," + alias + ".olist_id," + projection + "," + issue + "," + key + "," + totalValue(p.Total))
+	page.WriteString(" FROM " + pageSource(p.Total, "root_page "+alias) + joins + ordering)
 	return readStatement{SQL: page.String(), Args: b.args, ScanRevisions: generation}
 }
 
-func (b *sqlRead) groupStatement(plan readPlan, alias string, predicates []string, limit int) string {
-	source := replicaTable(plan.Root.Table) + " " + alias
-	groupColumns := []string{alias + ".account_id"}
-	for _, field := range plan.Root.Fields {
-		groupColumns = append(groupColumns, alias+"."+ident(field.column))
+func totalCTE(requested bool, source string) string {
+	if !requested {
+		return ""
 	}
-	if len(plan.Root.Fields) == 0 {
-		groupColumns[0] = "selected.account_id"
-		// One row per authorized account also when its matching count is zero.
-		source = "unnest(" + accountArray + ") AS selected(account_id) LEFT JOIN " + source +
-			" ON " + alias + ".account_id=selected.account_id AND " + strings.Join(predicates, " AND ")
-	} else {
-		source += where(predicates)
+	return "total_rows AS (SELECT count(*) AS total FROM " + source + "),"
+}
+
+func totalValue(requested bool) string {
+	if !requested {
+		return "NULL::bigint"
 	}
-	group, _, issue := b.projection(plan.Root, alias)
-	var metrics []string
-	if plan.Count {
-		metrics = append(metrics, "'count'", "count("+alias+".olist_id)")
+	return "total_rows.total"
+}
+
+// A left join keeps the total available even when paging returns no rows.
+func pageSource(requested bool, page string) string {
+	if !requested {
+		return page
 	}
-	if len(plan.Sum) != 0 {
-		var sums []string
-		for _, field := range plan.Sum {
-			sum := "sum(" + alias + "." + ident(field.column) + ")"
-			if field.unit != "" {
-				sum = "round(" + sum + ",2)"
-			}
-			sums = append(sums, b.arg(field.name, "text"), b.decimalValue(sum, field.unit))
-		}
-		metrics = append(metrics, "'sum'", jsonObject(sums))
-	}
-	data := "jsonb_build_object('group'," + group + ",'metrics'," + jsonObject(metrics) + ")"
-	keys := strings.Join(groupColumns, ",")
-	statement := "SELECT " + groupColumns[0] + "::text,NULL::bigint," + data + "," + issue + ",NULL::jsonb" +
-		" FROM " + source + " GROUP BY " + keys + " ORDER BY " + keys + " LIMIT " + b.arg(limit, "bigint")
-	if plan.Offset > 0 {
-		statement += " OFFSET " + b.arg(plan.Offset, "bigint")
-	}
-	return statement
+	return "total_rows LEFT JOIN " + page + " ON true"
 }
 
 func (b *sqlRead) rowTieKey(key *readKey) string {
@@ -239,15 +223,9 @@ func (b *sqlRead) projection(plan *selectorPlan, alias string) (string, string, 
 	var joins strings.Builder
 	for _, field := range plan.Fields {
 		column := alias + "." + ident(field.column)
-		value := column
-		switch {
-		case field.documentPath != "":
-			value = "replace(" + b.arg(field.documentPath, "text") + ",'{id}'," + column + "::text)||'?contas='||(" + b.arg(b.slugs, "text[]") + ")[array_position(" + accountArray + "," + alias + ".account_id)]"
-		case field.enumScope != "":
-			value = b.enumValue(field, column)
-			issues = append(issues, "CASE WHEN "+column+" IS NOT NULL AND "+value+" IS NULL THEN 'unknown_enum' END")
-		case field.kind == decimal:
-			value = b.decimalValue(column, field.unit)
+		value, issue := b.fieldValue(field, column, alias)
+		if issue != "" {
+			issues = append(issues, issue)
 		}
 		pairs = append(pairs, b.arg(field.name, "text"), value)
 	}
@@ -280,11 +258,28 @@ func (b *sqlRead) projection(plan *selectorPlan, alias string) (string, string, 
 		pairs = append(pairs, b.arg(edge.name, "text"), result+".data")
 		issues = append(issues, result+".issue")
 	}
-	issue := "NULL::text"
-	if len(issues) != 0 {
-		issue = "COALESCE(" + strings.Join(issues, ",") + ")"
+	return jsonObject(pairs), joins.String(), projectionIssue(issues)
+}
+
+func (b *sqlRead) fieldValue(field fieldDescriptor, column, alias string) (value, issue string) {
+	switch {
+	case field.documentPath != "":
+		return "replace(" + b.arg(field.documentPath, "text") + ",'{id}'," + column + "::text)||'?contas='||(" + b.arg(b.slugs, "text[]") + ")[array_position(" + accountArray + "," + alias + ".account_id)]", ""
+	case field.enumScope != "":
+		value = b.enumValue(field, column)
+		return value, "CASE WHEN " + column + " IS NOT NULL AND " + value + " IS NULL THEN 'unknown_enum' END"
+	case field.kind == decimal:
+		return b.decimalValue(column, field.unit), ""
+	default:
+		return column, ""
 	}
-	return jsonObject(pairs), joins.String(), issue
+}
+
+func projectionIssue(issues []string) string {
+	if len(issues) == 0 {
+		return "NULL::text"
+	}
+	return "COALESCE(" + strings.Join(issues, ",") + ")"
 }
 
 func (b *sqlRead) decimalValue(value, unit string) string {

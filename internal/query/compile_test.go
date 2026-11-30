@@ -72,7 +72,7 @@ func TestCompileReadGroupAndKnownID(t *testing.T) {
 	}
 	grants := []readGrant{{AccountID: accountA, ReadModules: map[string]bool{"orders": true}}}
 	limits := readLimits{Accounts: 2, Nodes: 8, SelectorRows: 5, SelectedRows: 10, Offset: 2, InValues: 2}
-	request := readRequest{Entity: "orders", GroupBy: []string{"status"}, Count: true, Sum: []string{"amount"}, readSelection: readSelection{Limit: 3}}
+	request := readRequest{Entity: "orders", GroupBy: []readGroup{{Field: "status"}}, Count: true, Sum: []string{"amount"}, readSelection: readSelection{Limit: 3}}
 	statement, _, _, err := model.compileRead(queryTestTable, request, grants, limits)
 	if err != nil || !strings.Contains(statement.SQL, `GROUP BY root.account_id,root."status"`) || !strings.Contains(statement.SQL, `sum(root."total_value")`) {
 		t.Fatalf("wrong grouped statement: %+v, %v", statement, err)
@@ -159,5 +159,33 @@ func TestCompileStockRead(t *testing.T) {
 	delete(grants[0].ReadModules, "deposits")
 	if _, _, _, err := model.compileRead(queryTestTable, request, grants, limits); err != deniedReadModule {
 		t.Fatalf("ungranted deposit module was compiled: %v", err)
+	}
+}
+
+func TestCompileOptionalTotal(t *testing.T) {
+	model, err := testReadModel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	grants := []readGrant{{AccountID: accountA, ReadModules: map[string]bool{"orders": true}}}
+	for _, request := range []readRequest{
+		{Entity: "orders", OrderBy: []readOrder{{Field: "created_at", Direction: "desc"}}, readSelection: readSelection{Fields: []string{"id"}, Limit: 3}},
+		{Entity: "orders", GroupBy: []readGroup{{Field: "created_at", Period: "month"}}, Sum: []string{"amount"}, readSelection: readSelection{Limit: 70}},
+	} {
+		statement, _, plan, err := model.compileRead(queryTestTable, request, grants, runtimeReadLimits)
+		if err != nil || strings.Contains(statement.SQL, "count(") || strings.Contains(statement.SQL, "total_rows") {
+			t.Fatalf("unexpected count work: %s, %v", statement.SQL, err)
+		}
+		if plan.EstRows != request.Limit+1 {
+			t.Fatalf("row budget = %d, want %d with lookahead", plan.EstRows, request.Limit+1)
+		}
+		if !plan.grouped() && strings.Count(statement.SQL, `ORDER BY root."created_at" DESC NULLS LAST,root.account_id ASC NULLS LAST,root.olist_id ASC NULLS LAST`) != 2 {
+			t.Fatalf("row order differs inside and outside the page: %s", statement.SQL)
+		}
+		request.Total = true
+		statement, _, _, err = model.compileRead(queryTestTable, request, grants, runtimeReadLimits)
+		if err != nil || strings.Count(statement.SQL, "count(*)") != 1 || !strings.Contains(statement.SQL, "total_rows LEFT JOIN") {
+			t.Fatalf("missing optional count: %s, %v", statement.SQL, err)
+		}
 	}
 }

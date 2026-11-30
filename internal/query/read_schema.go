@@ -40,8 +40,9 @@ func (r *TypedReader) ReadSchema(credential *policy.Credential) map[string]any {
 	))
 	selection["include"] = arraySchema(schemaRef("include"), runtimeReadLimits.Nodes)
 	root := maps.Clone(selection)
+	root["limit"] = maps.Clone(selection["limit"].(schema))
 	addRootProperties(root, enumSchema(entities), schema{"type": "string"}, true, true)
-	root["group_by"] = stringChoices
+	addGroupProperties(root, schema{"type": "string"}, schema{"type": "string"}, schema{"type": "string"}, runtimeReadLimits.Nodes)
 	root["sum"] = stringChoices
 	addRelationProperties(selection, schema{"type": "string"})
 	result := objectSchema(root, "entity")
@@ -90,11 +91,15 @@ func (r *TypedReader) DescribeRead(credential *policy.Credential, name string, p
 	addRootProperties(props, enumSchema([]string{name}), enumSchema(slices.Sorted(maps.Keys(accounts))), entity.demand.operation != "", entity.listOperation != "")
 	if entity.listOperation != "" {
 		groupFields := fieldChoices(entity, groupField)
-		props["group_by"] = arraySchema(enumSchema(groupFields), len(groupFields))
-		measures := fieldChoices(entity, sumField)
-		if len(measures) > 0 {
-			props["sum"] = arraySchema(enumSchema(measures), len(measures))
+		var dates, sums schema
+		if names := fieldChoices(entity, dateOrderField); len(names) != 0 {
+			dates = enumSchema(names)
 		}
+		if measures := fieldChoices(entity, sumField); len(measures) != 0 {
+			sums = enumSchema(measures)
+			props["sum"] = arraySchema(sums, len(measures))
+		}
+		addGroupProperties(props, enumSchema(groupFields), dates, sums, len(groupFields))
 	}
 	root["required"] = []string{"entity"}
 	root["$defs"] = b.definitions
@@ -121,7 +126,8 @@ func addRootProperties(props, entity, account schema, knownID, list bool) {
 	limit := props["limit"].(schema)
 	if list {
 		limit["default"] = defaultReadLimit
-		limit["description"] = fmt.Sprintf("Default %d for lists and totals, or 1 with id. has_more signals more rows.", defaultReadLimit)
+		limit["maximum"] = maxGroupLimit
+		limit["description"] = fmt.Sprintf("Default %d. Maximum %d for record lists, %d with count or sum, and 1 with id. has_more signals more rows or groups.", defaultReadLimit, runtimeReadLimits.SelectorRows, maxGroupLimit)
 	} else {
 		setSingleLimit(limit)
 	}
@@ -129,10 +135,30 @@ func addRootProperties(props, entity, account schema, knownID, list bool) {
 		props["id"] = schema{"type": "integer", "minimum": 1, "description": "Read one ID. Select one account."}
 	}
 	if list {
-		props["cursor"] = schema{"type": "string", "maxLength": 2048, "description": "Resume the same record list when has_more is true and a cursor is returned."}
+		props["cursor"] = schema{"type": "string", "maxLength": maxCursorLength, "description": "Resume the same record or group query when has_more is true. Omit offset when you use a cursor."}
 		props["offset"] = schema{"type": "integer", "minimum": 0, "maximum": runtimeReadLimits.Offset}
-		props["count"] = schema{"type": "boolean"}
+		props["count"] = schema{"type": "boolean", "description": "Return a record count in each group."}
+		props["total"] = schema{"type": "boolean", "description": "Count all matching records or groups before paging. Omit for a read with id."}
 	}
+}
+
+func addGroupProperties(props, fields, dates, sums schema, maximum int) {
+	groups := fields
+	desc := enumSchema([]string{"desc"})
+	orders := []schema{objectSchema(schema{"metric": enumSchema([]string{"count"}), "direction": desc}, "metric", "direction")}
+	if dates != nil {
+		bucket := objectSchema(schema{"field": dates, "period": enumSchema(groupPeriods)}, "field", "period")
+		bucket["description"] = "Bucket starts are calendar dates in America/Sao_Paulo. Weeks start on Monday."
+		groups = schema{"oneOf": []schema{fields, bucket}}
+		orders = append(orders, objectSchema(schema{"field": dates, "direction": enumSchema([]string{"asc", "desc"})}, "field", "direction"))
+	}
+	if sums != nil {
+		orders = append(orders, objectSchema(schema{"metric": enumSchema([]string{"sum"}), "field": sums, "direction": desc}, "metric", "field", "direction"))
+	}
+	props["group_by"] = arraySchema(groups, maximum)
+	order := arraySchema(schema{"oneOf": orders}, 1)
+	order["description"] = "Sort a record list by an indexed date or a group page by a selected metric. Nulls sort last."
+	props["order_by"] = order
 }
 
 func selectorProperties() schema {

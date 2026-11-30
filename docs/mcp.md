@@ -16,9 +16,15 @@ The result contains `input_schema` in `structuredContent` and in the JSON text c
 
 ## Read pages
 
-Supply `fields` for a record read and for each include. For a root read with `count` or `sum`, omit `fields`. A root list or aggregate uses `limit: 10` by default. A known-ID read or to-one include uses `limit: 1`. Each collection include needs an explicit `limit`. A collection can return at most 25 rows, subject to the 100-row query budget.
+Supply `fields` for a record read and for each include. For a root read with `count` or `sum`, omit `fields`. A root list or aggregate uses `limit: 10` by default. A list can return up to 25 records. An aggregate can return up to 75 groups. A known-ID read or to-one include uses `limit: 1`. Each collection include needs an explicit limit of up to 25 rows. The query budget is 100 rows, including the extra row that checks for another page.
 
-Each page has `rows` and a boolean `has_more`. A root record list gives a `cursor` when `has_more` is true. Send the cursor with the same query to read the next root page. Each included collection has its own `rows` and `has_more`. To get more of an included collection, increase its `limit` within the query budget or add filters to the collection. To return only orders with at least one matching item, put `"match":true` on the `items` include. If an aggregate has too many groups, raise `limit` up to 25 or add a filter.
+Each page has `rows` and a boolean `has_more`. A root list or aggregate gives a `cursor` when `has_more` is true. Send it with the same query and omit `offset`. An `invalid_cursor` error means you must start again without the cursor. Each included collection has its own `rows` and `has_more`. To get more of an included collection, increase its limit within the query budget or add collection filters. To return only orders with at least one matching item, put `"match":true` on the `items` include.
+
+Use `order_by: [{"field":"created_at","direction":"desc"}]` to sort an order list by date. The entity schema lists sortable date and timestamp fields. Use `asc` or `desc`. Null dates come last. The account and record ID break ties. Omit `order_by` for a read with `id`.
+
+To group by a calendar period, use an object in `group_by`. For example, `group_by: [{"field":"created_at","period":"month"},"status"]` groups by order month and status for each account. The supported periods are `day`, `week`, and `month`. The Gateway converts timestamps to `America/Sao_Paulo` before grouping. Weeks start on Monday. The group contains the start date as `YYYY-MM-DD` under the field name. Groups sort by account and the group fields, with nulls last. To rank groups by a selected metric, use `order_by: [{"metric":"sum","field":"amount","direction":"desc"}]` or `order_by: [{"metric":"count","direction":"desc"}]`. The group keys break ties.
+
+Set `total: true` to get the number of matching records or groups before the cursor, offset and limit. The `total` is present even when the page is empty. `count: true` gives a count of records within each group.
 
 A `data_not_ready` error gives the requested data and the recommended wait in seconds. Retry the same request after that wait. Monetary values carry `amount` and `currency`. A monetary sum gives `amount` with two decimal places. A numeric field that represents a quantity, dimension or rate gives a decimal string.
 

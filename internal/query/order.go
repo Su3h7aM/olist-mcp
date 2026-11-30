@@ -47,10 +47,14 @@ func afterKeys(keys []sortKey, boundaries []string, next string) string {
 	return next
 }
 
-func (b *sqlRead) afterValues(keys []sortKey, values []json.RawMessage) string {
-	boundary := make([]string, 0, len(keys))
-	for i, key := range keys {
-		boundary = append(boundary, "("+b.arg(string(values[i]), "text")+"::jsonb #>> '{}')::"+string(key.kind))
+func keyExpressions(keys []sortKey) []string {
+	expressions := make([]string, 0, len(keys))
+	for _, key := range keys {
+		expressions = append(expressions, key.expr)
 	}
-	return afterKeys(keys, boundary, "false")
+	return expressions
+}
+
+func (b *sqlRead) keyArgument(kind fieldType, value json.RawMessage) string {
+	return "(" + b.arg(string(value), "text") + "::jsonb #>> '{}')::" + string(kind)
 }

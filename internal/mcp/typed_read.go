@@ -40,7 +40,7 @@ func (t *tools) registerTypedRead(service *sdk.Server) {
 	if t.typed.Reader == nil {
 		return
 	}
-	spec := tool{name: readTool, description: "Read records or totals. Call describe with an entity to see its fields, filters and relations."}
+	spec := tool{name: readTool, description: "Read records or groups. Call describe with an entity to see its fields, filters, sort options and relations."}
 	t.byName[spec.name] = spec
 	service.AddTool(&sdk.Tool{
 		Name: spec.name, Description: spec.description,

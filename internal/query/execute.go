@@ -89,6 +89,7 @@ type ReadPage struct {
 	Rows    []ReadRow `json:"rows"`
 	Cursor  string    `json:"cursor,omitempty"`
 	HasMore bool      `json:"has_more"`
+	Total   *int64    `json:"total,omitempty"`
 }
 
 type ReadError struct {
@@ -254,23 +255,23 @@ func (r *TypedReader) collect(ctx context.Context, tx pgx.Tx, plan readPlan, sta
 	}
 	defer rows.Close()
 	page := ReadPage{Rows: make([]ReadRow, 0, plan.Root.Limit)}
-	var last readKey
+	var last readBoundary
 	var bytes int
 	for rows.Next() {
 		if len(page.Rows) == plan.Root.Limit {
-			if last.OlistID == 0 {
-				return ReadPage{}, groupLimit(plan.Root.Limit)
-			}
 			page.HasMore = true
 			page.Cursor = r.signCursor(pageCursor{Key: last, Proof: proof}, scope)
 			break
 		}
-		var account string
+		var account *string
 		var id *int64
 		var data, boundary json.RawMessage
 		var issue *string
-		if err := rows.Scan(&account, &id, &data, &issue, &boundary); err != nil {
+		if err := rows.Scan(&account, &id, &data, &issue, &boundary, &page.Total); err != nil {
 			return ReadPage{}, err
+		}
+		if account == nil {
+			break
 		}
 		if issue != nil {
 			switch *issue {
@@ -281,17 +282,22 @@ func (r *TypedReader) collect(ctx context.Context, tx pgx.Tx, plan readPlan, sta
 			}
 		}
 		if id != nil {
-			last = readKey{AccountID: account, OlistID: *id, Date: boundary, NullDate: plan.Sort != nil && boundary == nil}
+			last = readBoundary{Row: &readKey{AccountID: *account, OlistID: *id, Date: boundary, NullDate: plan.Sort != nil && boundary == nil}}
+		} else {
+			last = readBoundary{Group: boundary}
 		}
 		bytes += len(data)
 		if bytes > MaxResultBytes {
 			return ReadPage{}, oversizedRead
 		}
-		page.Rows = append(page.Rows, ReadRow{Account: slugs[account], Data: data})
+		page.Rows = append(page.Rows, ReadRow{Account: slugs[*account], Data: data})
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return ReadPage{}, err
+	}
+	if plan.grouped() && plan.After != nil && len(page.Rows) == 0 {
+		return ReadPage{}, invalidCursor
 	}
 	if plan.ID > 0 && len(page.Rows) == 0 {
 		return ReadPage{}, plan.missingRecord()

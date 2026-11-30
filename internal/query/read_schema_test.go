@@ -143,3 +143,42 @@ func TestReadDiscoveryLimitsAndRelations(t *testing.T) {
 		t.Fatal("discovery exposed an ungranted relation")
 	}
 }
+
+func TestReadDiscoveryDateAndGroupOptions(t *testing.T) {
+	model, err := testReadModel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := TypedReader{model: model}
+	credential := &policy.Credential{ID: "test", Accounts: map[string]map[catalog.Scope]policy.Grant{
+		"test": {catalog.ParseScope("orders:read"): nil},
+	}}
+	compact := reader.ReadSchema(credential)
+	include := compact["$defs"].(schema)["include"].(schema)["properties"].(schema)
+	if limit := include["limit"].(schema)["maximum"]; limit != runtimeReadLimits.SelectorRows {
+		t.Fatalf("compact include maximum = %v", limit)
+	}
+	discovered := decodeReadSchema(t, reader.DescribeRead(credential, "orders"))
+	resolved, err := discovered.Resolve(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		args string
+		ok   bool
+	}{
+		{`{"entity":"orders","fields":["id"],"order_by":[{"field":"created_at","direction":"asc"}]}`, true},
+		{`{"entity":"orders","fields":["id"],"order_by":[{"field":"order_number","direction":"asc"}]}`, false},
+		{`{"entity":"orders","sum":["amount"],"group_by":[{"field":"created_at","period":"month"},"status"],"limit":75,"total":true,"order_by":[{"metric":"sum","field":"amount","direction":"desc"}]}`, true},
+		{`{"entity":"orders","count":true,"group_by":[{"field":"created_at","period":"year"}]}`, false},
+		{`{"entity":"orders","count":true,"limit":76}`, false},
+	} {
+		var value map[string]any
+		if err := json.Unmarshal([]byte(tc.args), &value); err != nil {
+			t.Fatal(err)
+		}
+		if err := resolved.Validate(value); (err == nil) != tc.ok {
+			t.Errorf("schema validity for %s = %v", tc.args, err)
+		}
+	}
+}
