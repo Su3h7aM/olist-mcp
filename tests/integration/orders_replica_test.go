@@ -4,31 +4,18 @@ package integration
 
 import (
 	"errors"
-	"os"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
-	"github.com/Su3h7aM/olist-mcp/internal/storage"
 )
 
 func newOrderReplicaPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	dsn := os.Getenv("GATEWAY_TEST_DSN")
-	if dsn == "" {
-		t.Skip("GATEWAY_TEST_DSN is not set")
-	}
 	ctx := t.Context()
-	pool, err := pgxpool.New(ctx, createDatabase(t, ctx, dsn))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if err := storage.Migrate(ctx, pool); err != nil {
-		t.Fatal(err)
-	}
+	pool := openMigratedPool(t, ctx)
 	if _, err := pool.Exec(ctx, `INSERT INTO accounts (id,slug,name) VALUES ($1,'first','First'),($2,'second','Second')`, firstReplicaAccount, secondReplicaAccount); err != nil {
 		t.Fatal(err)
 	}

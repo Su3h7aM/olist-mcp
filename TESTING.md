@@ -30,7 +30,7 @@ The `outdated` check reads every pin from the file that holds it (`.mise/config.
 ## Layers
 
 1. **Unit tests**: `*_test.go` next to the code. Use fakes for Olist and the clock. No network, no database.
-2. **Behavior and integration tests**: `tests/integration`, behind the build tag `integration`. They run the whole Gateway in one process against a fake Olist server and a fake identity provider (`httptest`), and against PostgreSQL. `GATEWAY_TEST_DSN` is a `postgres://` URL of a user that can create databases: each test creates its own database and drops it. Without the variable, the tests skip and the script says so. Every test also searches the whole log for the fake credentials, query values and response data. `scripts/integration` also checks the format and runs `go vet` on these files. The gate also runs `go vet` with the integration tag. For a throwaway server:
+2. **Behavior and integration tests**: `tests/integration`, behind the build tag `integration`. They run the whole Gateway in one process against a fake Olist server and a fake identity provider (`httptest`), and against PostgreSQL. `GATEWAY_TEST_DSN` is a `postgres://` URL of a user that can create databases. Each test creates and drops its own database. The behavior fixtures clone a database that each test process migrates once. Migration tests and the CLI startup test start with an empty database. Without the variable, the tests skip and the script says so. Every test also searches the whole log for the fake credentials, query values and response data. `scripts/integration` checks the format and runs `go vet` on these files. It divides the tests between two processes so each can use its own environment and default loggers. Both processes run with `-race` and use `GOMAXPROCS=4` unless the caller sets it. The gate also runs `go vet` with the integration tag. For a throwaway server:
 
     ```sh
     (
@@ -42,6 +42,27 @@ The `outdated` check reads every pin from the file that holds it (`.mise/config.
         GATEWAY_TEST_DSN="postgres://postgres@127.0.0.1:$database_port/postgres?sslmode=disable" scripts/integration
     )
     ```
+
+On Linux with rootless Podman, the published port can add latency to PostgreSQL replies. For a faster local run, use the host network and bind PostgreSQL to `127.0.0.1`. Choose an unused port for each test container. The example uses port `55432`.
+
+```sh
+(
+    set -eu
+    . scripts/lib/postgres.sh
+    runtime=podman
+    database_port=55432
+    trap stop_postgres EXIT
+    container=$(timeout 180 podman run --detach --rm --name "gateway-test-pg-$$" \
+        --network host -e POSTGRES_HOST_AUTH_METHOD=trust "$(postgres_image)" \
+        -h 127.0.0.1 -p "$database_port")
+    timeout 40 sh -c '
+        until podman exec "$1" pg_isready -q -h 127.0.0.1 -p "$2" -U postgres; do
+            sleep 1
+        done
+    ' sh "$container" "$database_port"
+    GATEWAY_TEST_DSN="postgres://postgres@127.0.0.1:$database_port/postgres?sslmode=disable" scripts/integration
+)
+```
 
 Fixtures use fictional data only: slugs such as `empresa_01`, fake IDs, and fake tokens. Real credentials never enter the repository.
 

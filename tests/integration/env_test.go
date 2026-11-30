@@ -36,7 +36,6 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/ratelimit"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
-	"github.com/Su3h7aM/olist-mcp/tests/integration/testdb"
 )
 
 const (
@@ -109,14 +108,10 @@ type env struct {
 // settings replace the defaults of the test.
 func newEnv(t *testing.T, settings map[string]string) *env {
 	t.Helper()
-	dsn := os.Getenv("GATEWAY_TEST_DSN")
-	if dsn == "" {
-		t.Skip("GATEWAY_TEST_DSN is not set: the integration tests need PostgreSQL")
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
 	e := &env{t: t, logs: &logBuffer{}, ids: map[string]string{}}
-	databaseURL := createDatabase(t, ctx, dsn)
+	databaseURL := createMigratedDatabase(t, ctx)
 	e.provider = newFakeProvider(t)
 	e.olist = newFakeOlist(t, e.provider)
 
@@ -176,9 +171,6 @@ func newEnv(t *testing.T, settings map[string]string) *env {
 		t.Fatal("invalid test database URL")
 	}
 	e.pool = e.openPool()
-	if err := storage.Migrate(ctx, e.pool); err != nil {
-		t.Fatal(err)
-	}
 	e.store = storage.New(e.pool, e.config.EncryptionKeys)
 	e.creds = admin.NewCredentials(e.store)
 	for _, company := range companies {
@@ -217,7 +209,10 @@ func newEnv(t *testing.T, settings map[string]string) *env {
 // URL to connect to it.
 func createDatabase(t *testing.T, ctx context.Context, dsn string) string {
 	t.Helper()
-	return testdb.Create(t, ctx, dsn)
+	if err := startDatabaseRun(dsn); err != nil {
+		t.Fatalf("start integration database run: %v", err)
+	}
+	return databaseRun.Create(t, ctx)
 }
 
 func (e *env) openPool() *pgxpool.Pool {

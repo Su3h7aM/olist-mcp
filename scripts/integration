@@ -11,10 +11,46 @@ if [ -n "$unformatted" ]; then
     exit 1
 fi
 timeout 300 go vet -tags integration ./tests/integration
+
+run_tests() {
+    exec timeout 660 go test -tags integration -race -count=1 -p 1 -timeout 600s "$@" ./tests/integration
+}
+
 if [ -z "${GATEWAY_TEST_DSN:-}" ]; then
     echo "integration: GATEWAY_TEST_DSN is not set: the tests need PostgreSQL and skip" >&2
-else
-    . scripts/lib/contract.sh
-    contract_prepare "${CI:-}"
+    run_tests
 fi
-go test -tags integration -race -count=1 -timeout 600s ./tests/integration
+. scripts/lib/contract.sh
+contract_prepare "${CI:-}"
+
+# Gateway tests change the process environment and default loggers. Separate
+# processes can run these tests at the same time and keep each log private.
+export GOMAXPROCS=${GOMAXPROCS:-4}
+listed=$(timeout 300 go test -tags integration -race -p 1 -list '^(Test|Example|Fuzz)' ./tests/integration)
+names=$(printf '%s\n' "$listed" | LC_ALL=C sort)
+test_group() {
+    printf '%s\n' "$names" | awk -v group="$1" '
+        /^(Test|Example|Fuzz)[[:alnum:]_]*$/ {
+            if (test_number++ % 2 == group) {
+                printf "%s%s", separator, $0
+                separator = "|"
+            }
+        }
+    '
+}
+first=$(test_group 0)
+second=$(test_group 1)
+if [ -z "$second" ]; then
+    (run_tests)
+    exit 0
+fi
+
+run_tests -run "^($first)$" &
+first_pid=$!
+run_tests -run "^($second)$" &
+second_pid=$!
+trap 'kill "$first_pid" "$second_pid" 2>/dev/null || :; exit 1' HUP INT TERM
+status=0
+wait "$first_pid" || status=$?
+wait "$second_pid" || status=$?
+exit "$status"

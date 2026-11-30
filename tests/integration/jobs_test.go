@@ -7,14 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Su3h7aM/olist-mcp/internal/jobs"
-	"github.com/Su3h7aM/olist-mcp/internal/storage"
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
@@ -27,20 +25,9 @@ type jobsDB struct {
 
 func newJobsDB(t *testing.T) *jobsDB {
 	t.Helper()
-	dsn := os.Getenv("GATEWAY_TEST_DSN")
-	if dsn == "" {
-		t.Skip("GATEWAY_TEST_DSN is not set: the integration tests need PostgreSQL")
-	}
 	ctx, cancel := context.WithTimeout(t.Context(), wait)
 	t.Cleanup(cancel)
-	pool, err := pgxpool.New(ctx, createDatabase(t, ctx, dsn))
-	if err != nil {
-		t.Fatal("invalid test database URL")
-	}
-	t.Cleanup(pool.Close)
-	if err := storage.Migrate(ctx, pool); err != nil {
-		t.Fatal(err)
-	}
+	pool := openMigratedPool(t, ctx)
 	db := &jobsDB{ctx: ctx, pool: pool, queue: jobs.NewQueue(pool)}
 	for index, slug := range companies[:len(db.accounts)] {
 		if err := pool.QueryRow(ctx, `INSERT INTO accounts (slug, name) VALUES ($1, $1) RETURNING id::text`, slug).Scan(&db.accounts[index]); err != nil {

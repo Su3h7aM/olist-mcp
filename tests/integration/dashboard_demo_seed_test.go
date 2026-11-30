@@ -5,11 +5,8 @@ package integration
 import (
 	"crypto/rand"
 	"encoding/base64"
-	"os"
 	"slices"
 	"testing"
-
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Su3h7aM/olist-mcp/internal/keyring"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
@@ -18,19 +15,8 @@ import (
 )
 
 func TestDashboardDemoSeed(t *testing.T) {
-	dsn := os.Getenv("GATEWAY_TEST_DSN")
-	if dsn == "" {
-		t.Skip("GATEWAY_TEST_DSN is not set")
-	}
 	ctx := t.Context()
-	pool, err := pgxpool.New(ctx, createDatabase(t, ctx, dsn))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if err := storage.Migrate(ctx, pool); err != nil {
-		t.Fatal(err)
-	}
+	pool := openMigratedPool(t, ctx)
 	var key [32]byte
 	rand.Read(key[:])
 	keys, err := keyring.Parse("test:" + base64.StdEncoding.EncodeToString(key[:]))
