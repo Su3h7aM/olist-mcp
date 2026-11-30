@@ -60,7 +60,7 @@ func TestGatewayMCP(t *testing.T) {
 		res := sendMCP(t, g, token, "tools/list", "", `{}`)
 		tools := parseMCP(t, res).Tools
 		t.Logf("tools/list (%s): %d bytes", map[bool]string{true: "full", false: "orders"}[token == e.serviceToken], len(res.body))
-		if len(tools) != 1 || tools[0].Name != "read" || !tools[0].Annotations.ReadOnlyHint || res.header.Get("Mcp-Session-Id") != "" {
+		if len(tools) != 2 || tools[0].Name != "describe" || tools[1].Name != "read" || !tools[0].Annotations.ReadOnlyHint || !tools[1].Annotations.ReadOnlyHint || res.header.Get("Mcp-Session-Id") != "" {
 			t.Fatalf("tool list = %s", res.body)
 		}
 	}
@@ -237,7 +237,7 @@ func sendMCP(t *testing.T, g *instance, token, method, name, arguments string) r
 		t.Fatal(err)
 	}
 	defer res.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(res.Body, 145<<10))
+	data, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if err != nil {
 		t.Fatal(err)
 	}

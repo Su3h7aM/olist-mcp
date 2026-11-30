@@ -138,26 +138,14 @@ func TestTypedMCPRead(t *testing.T) {
 	if !found || !slices.Contains(choices, "items") || slices.Contains(choices, "customer") {
 		t.Fatalf("granted relation choices = %+v", badRelation)
 	}
-	res := sendMCP(t, g, partner.Token, "tools/list", "", `{}`)
-	var listed struct {
-		Result struct {
-			Tools []struct {
-				Name        string
-				InputSchema json.RawMessage
-			}
-		}
+	compact := listMCPSchemas(t, g, partner.Token)["read"].InputSchema
+	if !slices.Equal(compact.Properties["entity"].Enum, []any{"orders"}) {
+		t.Fatal("compact read schema includes entities outside the grant")
 	}
-	if err := json.Unmarshal([]byte(res.body), &listed); err != nil {
-		t.Fatal(err)
-	}
-	var discovered json.RawMessage
-	for _, tool := range listed.Result.Tools {
-		if tool.Name == "read" {
-			discovered = tool.InputSchema
-		}
-	}
-	if !strings.Contains(string(discovered), `"orders"`) || strings.Contains(string(discovered), `"product"`) || strings.Contains(string(discovered), `"contacts"`) || !strings.Contains(string(discovered), `"items"`) {
-		t.Fatalf("discovery grants = %s", discovered)
+	discovered := describeMCPSchema(t, g, partner.Token, "entity", "orders")
+	paths := parityReadPaths(t, discovered)
+	if len(paths["order_items"]) == 0 || len(paths["products"]) != 0 || len(paths["contacts"]) != 0 {
+		t.Fatal("describe returned incorrect relation grants")
 	}
 	if limited := call(strings.Replace(base+`}`, `"limit":2`, `"limit":1`, 1)); limited.Error == nil || limited.Error.Code != "query_limit" || len(limited.Rows) != 0 {
 		t.Fatalf("child limit = %+v", limited)

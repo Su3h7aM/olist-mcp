@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"iter"
 	"net/http"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -29,6 +30,7 @@ type tools struct {
 type tool struct {
 	name, title, description, operation string
 	write                               bool
+	fullSchema                          *jsonschema.Schema
 }
 
 func New(typed TypedRead, accounts Accounts, writer Writer, origin string) (http.Handler, error) {
@@ -44,18 +46,21 @@ func New(typed TypedRead, accounts Accounts, writer Writer, origin string) (http
 	if writer != nil {
 		registerWriteTools(tools, service)
 	}
+	if typed.Reader != nil || writer != nil {
+		tools.registerDescribe(service)
+	}
 	service.AddReceivingMiddleware(tools.filterTools)
 	return transport(service, tools.byName, origin)
 }
 
-func registerTool(tools *tools, service *sdk.Server, spec tool, schema *jsonschema.Schema, annotations *sdk.ToolAnnotations, call func(context.Context, json.RawMessage) *sdk.CallToolResult) {
-	resolved, err := schema.Resolve(nil)
+func registerTool(tools *tools, service *sdk.Server, spec tool, validation, listing *jsonschema.Schema, annotations *sdk.ToolAnnotations, call func(context.Context, json.RawMessage) *sdk.CallToolResult) {
+	resolved, err := validation.Resolve(nil)
 	if err != nil {
 		panic(err)
 	}
 	tools.byName[spec.name] = spec
 	service.AddTool(&sdk.Tool{
-		Name: spec.name, Title: spec.title, Description: spec.description, InputSchema: schema,
+		Name: spec.name, Title: spec.title, Description: spec.description, InputSchema: listing,
 		Annotations: annotations,
 	}, func(ctx context.Context, request *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
 		raw := request.Params.Arguments
@@ -64,7 +69,7 @@ func registerTool(tools *tools, service *sdk.Server, spec tool, schema *jsonsche
 		}
 		var data map[string]any
 		if err := json.Unmarshal(raw, &data); err != nil || data == nil || resolved.Validate(data) != nil {
-			return toolError("invalid arguments"), nil
+			return spec.invalidArguments(), nil
 		}
 		return call(ctx, raw), nil
 	})
@@ -93,7 +98,7 @@ func (t *tools) filterTools(next sdk.MethodHandler) sdk.MethodHandler {
 					}
 					continue
 				}
-				if spec.available(credential) {
+				if t.available(spec, credential) {
 					list.Tools = append(list.Tools, spec.listing(item))
 				}
 			}
@@ -137,14 +142,23 @@ func (spec tool) listing(item *sdk.Tool) any {
 }
 
 func (spec tool) available(credential *policy.Credential) bool {
-	if credential != nil {
+	for range spec.grantedAccounts(credential) {
+		return true
+	}
+	return false
+}
+
+func (spec tool) grantedAccounts(credential *policy.Credential) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		if credential == nil {
+			return
+		}
 		for slug := range credential.Accounts {
-			if spec.allowed(credential, slug) {
-				return true
+			if spec.allowed(credential, slug) && !yield(slug) {
+				return
 			}
 		}
 	}
-	return false
 }
 
 func (spec tool) allowed(credential *policy.Credential, slug string) bool {
@@ -153,8 +167,20 @@ func (spec tool) allowed(credential *policy.Credential, slug string) bool {
 }
 
 func (t *tools) available(spec tool, credential *policy.Credential) bool {
-	if spec.name == readTool {
+	switch spec.name {
+	case readTool:
 		return t.typed.Reader.ReadSchema(credential) != nil
+	case describeTool:
+		if t.typed.Reader != nil && t.typed.Reader.ReadSchema(credential) != nil {
+			return true
+		}
+		for _, candidate := range t.byName {
+			if candidate.write && candidate.available(credential) {
+				return true
+			}
+		}
+		return false
+	default:
+		return spec.available(credential)
 	}
-	return spec.available(credential)
 }

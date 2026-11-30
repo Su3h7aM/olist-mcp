@@ -123,7 +123,7 @@ func TestReadArgumentDiagnostics(t *testing.T) {
 		{`{"fields":["id"],"where":[{"field":"id","operator":"eq","values":[1,2]}]}`, "where[0].values", "Supply one filter value"},
 		{`{"fields":["id"],"where":[{"field":"id","operator":"in","values":[]}]}`, "where[0].values", "Supply at least one filter value."},
 		{`{"fields":["id"],"where":[{"field":"id","operator":"in","values":[1,0]}]}`, "where[0].values[1]", "Use a positive integer."},
-		{`{"fields":["id"],"where":[{"field":"status","operator":"eq","values":["unknown"]}]}`, "where[0].values[0]", "See the read schema for allowed values."},
+		{`{"fields":["id"],"where":[{"field":"status","operator":"eq","values":["unknown"]}]}`, "where[0].values[0]", "Call describe for the allowed values."},
 		{`{"count":true,"group_by":["unknown"]}`, "group_by[0]", "Select an allowed field."},
 		{`{"sum":["id"]}`, "sum[0]", "Allowed values are amount."},
 		{`{"sum":["amount","amount"]}`, "sum[1]", "Select each field once."},

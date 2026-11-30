@@ -79,21 +79,23 @@ func check(ctx context.Context, contract *olistfake.Contract, state string) erro
 	if read == nil {
 		return errors.New("the sandbox credential cannot discover read")
 	}
-	for _, branch := range read.OneOf {
-		property := branch.property("entity")
-		if len(property.Enum) == 1 {
-			var name string
-			if json.Unmarshal(property.Enum[0], &name) == nil {
-				c.entities[name] = branch
-			}
-		}
-	}
-	if len(c.entities) == 0 {
+	entities := read.property("entity").Enum
+	if len(entities) == 0 {
 		return errors.New("the sandbox credential has no readable entities")
 	}
 	failures := 0
-	for _, entity := range slices.Sorted(maps.Keys(c.entities)) {
-		_, err := c.read(ctx, entity, 0)
+	for _, value := range entities {
+		var entity string
+		if err := json.Unmarshal(value, &entity); err != nil {
+			return errors.New("invalid entity name in the MCP read schema")
+		}
+		root, err := c.mcp.describe(ctx, "entity", entity)
+		if err != nil {
+			failures += printCheck("describe/"+entity, err)
+			continue
+		}
+		c.entities[entity] = root
+		_, err = c.read(ctx, entity, 0)
 		failures += printCheck("read/"+entity, err)
 	}
 	for _, item := range expectedWrites() {
@@ -300,6 +302,10 @@ func expectedWrites() []expectedWrite {
 }
 
 func (c *checker) write(ctx context.Context, op catalog.Operation, tool sandboxTool) error {
+	inputSchema, err := c.mcp.describe(ctx, "tool", tool.Name)
+	if err != nil {
+		return err
+	}
 	ids, path := c.writeTarget(ctx, op)
 	if len(ids) != len(op.PathParams) {
 		return errors.New("no matching record in the sandbox seed")
@@ -315,11 +321,11 @@ func (c *checker) write(ctx context.Context, op catalog.Operation, tool sandboxT
 		}
 		args[name] = pathParameterID(op.Path, path, param.Name)
 	}
-	if schema := tool.InputSchema.property("query"); len(schema.Required) != 0 {
+	if schema := inputSchema.property("query"); len(schema.Required) != 0 {
 		args["query"] = requiredQuery(op, schema)
 	}
 	fields := c.fixtureFields(ctx, op)
-	if tool.InputSchema.Properties["body"] != nil {
+	if inputSchema.Properties["body"] != nil {
 		body, valid := c.contract.SampleBody(op.ID, c.bodyID(ids), c.writeFields(fields, op, path))
 		if !valid {
 			return errors.New("cannot generate a valid contract body")

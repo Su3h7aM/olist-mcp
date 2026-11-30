@@ -23,7 +23,20 @@ type mcpResult struct {
 
 type schemaNode struct {
 	Properties map[string]json.RawMessage
-	OneOf      []*schemaNode
+}
+
+func (c mcpClient) describe(ctx context.Context, kind, name string) (*schemaNode, error) {
+	var result mcpResult
+	if err := c.request(ctx, "tools/call", "describe", map[string]any{kind: name}, &result); err != nil {
+		return nil, err
+	}
+	var details struct {
+		InputSchema *schemaNode `json:"input_schema"`
+	}
+	if result.IsError || json.Unmarshal(result.StructuredContent, &details) != nil || details.InputSchema == nil {
+		return nil, errors.New("cannot discover the full MCP input schema")
+	}
+	return details.InputSchema, nil
 }
 
 type schemaProperty struct {

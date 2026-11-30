@@ -828,3 +828,15 @@ A retry after an uncertain result is safe because its worst outcome (`invalid_gr
 
 **Consequences.** A wrong contract declaration fails the gate. CI needs network access to the contract URL; a new upstream contract fails CI until the pin moves (D0048).
 
+### D0077: MCP tools list compact schemas; `describe` returns the full schema on demand
+
+- Date: 2026-11-30
+- Issue: 0115 (P0115-1)
+- Category: Architecture
+- Status: accepted (coordinator)
+
+**Context.** The full-grant `tools/list` was 360 KB (read 145 KB, 143 writes 215 KB) and grew with every entity and write. Every client paid it in context per session.
+
+**Decision.** `tools/list` keeps each tool's name, description, annotations and required argument names, and the read tool's root entity enum, with compact argument shapes. A read-only `describe` tool returns the full schema of one entity or one write tool, filtered by the caller's grants (D0065); an ungranted name answers like an unknown one. Server validation is unchanged (D0064 to D0066, write validation and stable keys). Compact and full forms come from one generator over the read model and the write catalog.
+
+**Consequences.** Clients lose list-time validation and autocomplete for fields, predicates, relations and write bodies until they call `describe`. Errors name the entity or tool and point to `describe`. The listing grows by about one enum value or one compact tool per addition.

@@ -11,6 +11,7 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 
 	"github.com/Su3h7aM/olist-mcp/internal/catalog"
+	"github.com/Su3h7aM/olist-mcp/internal/policy"
 )
 
 func TestWriteToolsCoverMirrorOperations(t *testing.T) {
@@ -23,6 +24,15 @@ func TestWriteToolsCoverMirrorOperations(t *testing.T) {
 		}
 		covered[op.ID], names[spec.name] = true, true
 		schema := mutation.schema()
+		spec.fullSchema = describeWriteSchema(schema)
+		credential := &policy.Credential{ID: "test", Accounts: map[string]map[catalog.Scope]policy.Grant{"test": {op.Scope(): nil}}}
+		full := spec.describeWrite(credential)
+		if full == nil {
+			t.Fatalf("%s has no described schema for a granted credential", spec.name)
+		}
+		if compact := compactWriteSchema(schema); !slices.Equal(compact.Required, full.Required) {
+			t.Errorf("%s compact required names = %v, want %v", spec.name, compact.Required, full.Required)
+		}
 		if op.WriteMedia == multipartMedia && len(multipartFields(schema)) == 0 {
 			t.Errorf("%s has no multipart fields", op.ID)
 		}

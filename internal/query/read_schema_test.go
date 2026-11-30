@@ -1,0 +1,107 @@
+package query
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/google/jsonschema-go/jsonschema"
+
+	"github.com/Su3h7aM/olist-mcp/internal/catalog"
+	"github.com/Su3h7aM/olist-mcp/internal/policy"
+)
+
+func TestDescribeReadExtendsCompactListing(t *testing.T) {
+	model, err := testReadModel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := TypedReader{model: model}
+	var roots []any
+	scopes := make(map[catalog.Scope]policy.Grant)
+	for _, entity := range model.entities {
+		scopes[catalog.Scope{Module: entity.module, Capability: catalog.Read}] = nil
+		if entity.demand.operation != "" || entity.listOperation != "" {
+			roots = append(roots, entity.name)
+		}
+	}
+	credential := &policy.Credential{ID: "test", Accounts: map[string]map[catalog.Scope]policy.Grant{"test": scopes}}
+	compact := decodeReadSchema(t, reader.ReadSchema(credential))
+	if got := compact.Properties["entity"].Enum; !slices.Equal(got, roots) {
+		t.Fatalf("compact root entities = %v, want %v", got, roots)
+	}
+	compactResolved, err := compact.Resolve(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliases := 0
+	for _, entity := range compact.Properties["entity"].Enum {
+		name := entity.(string)
+		t.Run(name, func(t *testing.T) {
+			full := decodeReadSchema(t, reader.DescribeRead(credential, name))
+			resolved, err := full.Resolve(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(full.Required, compact.Required) {
+				t.Errorf("required names = %v, want %v", full.Required, compact.Required)
+			}
+			for key := range full.Properties {
+				if compact.Properties[key] == nil {
+					t.Errorf("property %q is missing from the compact listing", key)
+				}
+			}
+			for key, def := range full.Defs {
+				if !strings.HasSuffix(key, "_fields") || def.Ref == "" {
+					continue
+				}
+				aliases++
+				target := full.Defs[strings.TrimPrefix(def.Ref, "#/$defs/")]
+				if target == nil || target.Items == nil || len(target.Items.Enum) == 0 {
+					t.Errorf("field alias %q does not point to field choices: %q", key, def.Ref)
+				}
+			}
+			fields := full.Defs[name+"_fields"]
+			if fields == nil || full.Properties["fields"] == nil || full.Properties["fields"].Ref != "#/$defs/"+name+"_fields" {
+				t.Fatal("full schema lacks entity field choices")
+			}
+			if fields.Ref != "" {
+				fields = full.Defs[strings.TrimPrefix(fields.Ref, "#/$defs/")]
+			}
+			if fields == nil || fields.Items == nil || len(fields.Items.Enum) == 0 {
+				t.Fatal("root field choices are empty")
+			}
+			args := map[string]any{"entity": name, "accounts": []any{"test"}, "fields": []any{fields.Items.Enum[0]}}
+			if err := resolved.Validate(args); err != nil {
+				t.Fatalf("full schema rejects its own field choice: %v", err)
+			}
+			if err := compactResolved.Validate(args); err != nil {
+				t.Errorf("compact listing rejects arguments from the full schema: %v", err)
+			}
+		})
+	}
+	if aliases == 0 {
+		t.Error("the fixture did not exercise deduplicated field definitions")
+	}
+	credential.Accounts["test"] = nil
+	if reader.DescribeRead(credential, "orders") != nil || reader.DescribeRead(credential, "unknown_entity") != nil {
+		t.Error("describe disclosed an unknown or ungranted entity")
+	}
+}
+
+func decodeReadSchema(t *testing.T, raw map[string]any) *jsonschema.Schema {
+	t.Helper()
+	if raw == nil {
+		t.Fatal("missing schema")
+	}
+	data, err := json.Marshal(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result jsonschema.Schema
+	if err := json.Unmarshal(data, &result); err != nil {
+		t.Fatal(err)
+	}
+	return &result
+}

@@ -21,7 +21,7 @@ func invalidArgument(entity, path, hint string, choices []string) readRefusal {
 	}
 	switch {
 	case len(choices) > maxArgumentChoices:
-		message += " See the read schema for allowed values."
+		message += " Call describe for the allowed values."
 	case len(choices) != 0:
 		message += " Allowed values are " + strings.Join(choices, ", ") + "."
 	}
@@ -91,7 +91,10 @@ func filterOperators(field fieldDescriptor) []string {
 }
 
 func filterOperatorChoices(field fieldDescriptor) []string {
-	operators := filterOperators(field)
+	return operatorNames(filterOperators(field))
+}
+
+func operatorNames(operators []string) []string {
 	choices := make([]string, len(operators))
 	for i, op := range operators {
 		choices[i], _ = vocabulary.English(vocabulary.Filter, "", op)

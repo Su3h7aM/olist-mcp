@@ -30,7 +30,7 @@ func (r *TypedReader) Read(ctx context.Context, credential *policy.Credential, r
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&input); err != nil {
-		return ReadPage{}, invalidArgument(header.Entity, rejectedArgumentPath(raw), "Use the argument names and types in the read schema.", nil)
+		return ReadPage{}, invalidArgument(header.Entity, rejectedArgumentPath(raw), "Call describe for the argument names and types.", nil)
 	}
 	if input.ID != 0 && len(input.Accounts) != 1 {
 		return ReadPage{}, invalidArgument(input.Entity, "accounts", "Select one account when you use id.", nil)

@@ -22,8 +22,8 @@ func TestGatewayMCPWrites(t *testing.T) {
 	)
 	g := e.start()
 	g.authorize(first, second)
-	if readOnly := parseMCP(t, sendMCP(t, g, e.serviceToken, "tools/list", "", `{}`)); len(readOnly.Tools) != 1 || readOnly.Tools[0].Name != "read" {
-		t.Fatalf("read credential received %d tools, want the read tool only", len(readOnly.Tools))
+	if readOnly := parseMCP(t, sendMCP(t, g, e.serviceToken, "tools/list", "", `{}`)); len(readOnly.Tools) != 2 || readOnly.Tools[0].Name != "describe" || readOnly.Tools[1].Name != "read" {
+		t.Fatalf("read credential received %d tools, want read and describe", len(readOnly.Tools))
 	}
 	var listing struct {
 		Result struct {
@@ -39,7 +39,7 @@ func TestGatewayMCPWrites(t *testing.T) {
 	}
 	wantTools := []string{
 		"add_order_markers", "add_quote_markers", "convert_quote_to_order", "create_order", "create_order_invoice",
-		"create_order_production", "create_quote", "delete_quote", "delete_quote_markers", "post_order_accounts",
+		"create_order_production", "create_quote", "delete_quote", "delete_quote_markers", "describe", "post_order_accounts",
 		"post_order_stock", "replace_order_items", "reverse_order_accounts", "reverse_order_stock", "set_order_status",
 		"set_quote_status", "update_order", "update_order_markers", "update_order_tracking", "update_quote",
 	}
@@ -51,6 +51,12 @@ func TestGatewayMCPWrites(t *testing.T) {
 		t.Fatalf("write tools = %v, want %v", names, wantTools)
 	}
 	for _, tool := range listing.Result.Tools {
+		if tool.Name == "describe" {
+			if !tool.Annotations["readOnlyHint"] {
+				t.Fatal("describe lacks the read-only annotation")
+			}
+			continue
+		}
 		if _, present := tool.Annotations["readOnlyHint"]; present || !tool.Annotations["idempotentHint"] {
 			t.Errorf("%s annotations = %v", tool.Name, tool.Annotations)
 		}

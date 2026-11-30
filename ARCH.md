@@ -99,6 +99,7 @@ All in one module, `github.com/Su3h7aM/olist-mcp`, one binary (`cmd/gateway`).
 
 - The read surface is a typed query, not one tool per API route: root entity, typed predicates, declared relations with their own predicates, grouping, metrics, a row limit and a cursor, compiled to one SQL statement over the replica (D0064). Relations are part of the model, so a question that needs a join is one call, and a long range is one statement.
 - A query is admitted only when every table and relation belongs to a module the credential may read (D0065); the tool input is cut by the same grant, so an out-of-slice name does not exist.
+- `tools/list` advertises the tools and root entities granted to the credential, and the read-only `describe` tool returns the full input schema for one granted read entity or write tool; an ungranted name answers like an unknown one (D0077).
 - Structural limits (depth 5, nodes, selected rows, offsets, lookahead) are checked before execution, and runtime bounds (statement timeout, request deadline, upstream-call cap, encoded bytes) stop a query that is too heavy; an over-limit query is refused with the limit it reached (D0066).
 - A call ends in an answer or in an error that says what to do. The client cannot tell a replica answer from an answer that required loading, and no replica, sync or upstream state appears in a result (D0058, D0064).
 - Codes become English slugs (D0063). The client sends and receives the slug, never an Olist code; an unmapped code is reported to the operator and never guessed.

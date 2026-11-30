@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -26,38 +25,48 @@ func TestMCPReadParity(t *testing.T) {
 	seedReadParity(t, e, account, specs)
 	before := e.olist.callCount()
 
-	res := sendMCP(t, g, e.serviceToken, "tools/list", "", `{}`)
-	var listed struct {
-		Result struct {
-			Tools []struct {
-				Name        string
-				InputSchema json.RawMessage
-			}
-		}
+	listing := listMCPSchemas(t, g, e.serviceToken)
+	if len(listing) != 2 || !listing["describe"].Annotations.ReadOnlyHint || listing["read"].InputSchema == nil {
+		t.Fatal("read credential cannot discover read and describe")
 	}
-	if res.status != http.StatusOK || json.Unmarshal([]byte(res.body), &listed) != nil || len(listed.Result.Tools) != 1 || listed.Result.Tools[0].Name != "read" {
-		t.Fatalf("unexpected tools/list response (HTTP %d)", res.status)
-	}
-	var discovery jsonschema.Schema
-	if err := json.Unmarshal(listed.Result.Tools[0].InputSchema, &discovery); err != nil {
-		t.Fatal(err)
-	}
-	resolved, err := discovery.Resolve(nil)
+	compact := listing["read"].InputSchema
+	compactValidator, err := compact.Resolve(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	paths := parityReadPaths(t, &discovery)
+	type discoveredPath struct {
+		schema   *jsonschema.Schema
+		resolved *jsonschema.Resolved
+		steps    []*jsonschema.Schema
+	}
+	paths := make(map[string]discoveredPath)
+	for _, name := range compact.Properties["entity"].Enum {
+		schema := describeMCPSchema(t, g, e.serviceToken, "entity", name.(string))
+		if !slices.Equal(schema.Properties["entity"].Enum, []any{name}) {
+			t.Fatalf("describe returned an incorrect entity for %v", name)
+		}
+		resolved, err := schema.Resolve(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for entity, steps := range parityReadPaths(t, schema) {
+			if prev, found := paths[entity]; !found || len(steps) < len(prev.steps) {
+				paths[entity] = discoveredPath{schema, resolved, steps}
+			}
+		}
+	}
 	columns, err := replica.ReadColumns(t.Context(), e.pool, specs)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, spec := range specs {
 		t.Run(spec.TableName(), func(t *testing.T) {
-			path := paths[spec.TableName()]
+			entry := paths[spec.TableName()]
+			path, discovery := entry.steps, entry.schema
 			if len(path) == 0 {
 				t.Fatal("registered entity missing from discovery")
 			}
-			fields := parityFields(t, &discovery, path[len(path)-1])
+			fields := parityFields(t, discovery, path[len(path)-1])
 			count := 0
 			for _, column := range columns[spec.TableName()] {
 				if spec.IsReadDataColumn(column.Name) && column.Type != "jsonb" {
@@ -77,8 +86,11 @@ func TestMCPReadParity(t *testing.T) {
 				t.Logf("%d fields require multiple reads within the node budget", len(fields))
 			}
 			for batch := range slices.Chunk(fields, maxFields) {
-				args := parityRequest(t, &discovery, path, account, batch)
-				if err := resolved.Validate(args); err != nil {
+				args := parityRequest(t, discovery, path, account, batch)
+				if err := entry.resolved.Validate(args); err != nil {
+					t.Fatal(err)
+				}
+				if err := compactValidator.Validate(args); err != nil {
 					t.Fatal(err)
 				}
 				body, err := json.Marshal(args)
@@ -144,10 +156,7 @@ func TestMCPReadParity(t *testing.T) {
 
 func parityReadPaths(t *testing.T, discovery *jsonschema.Schema) map[string][]*jsonschema.Schema {
 	t.Helper()
-	var queue [][]*jsonschema.Schema
-	for _, root := range discovery.OneOf {
-		queue = append(queue, []*jsonschema.Schema{root})
-	}
+	queue := [][]*jsonschema.Schema{{discovery}}
 	paths := make(map[string][]*jsonschema.Schema)
 	visited := make(map[*jsonschema.Schema]bool)
 	for len(queue) != 0 {
@@ -179,6 +188,9 @@ func parityReadPaths(t *testing.T, discovery *jsonschema.Schema) map[string][]*j
 func parityFields(t *testing.T, discovery, selector *jsonschema.Schema) []string {
 	t.Helper()
 	def := discovery.Defs[strings.TrimPrefix(selector.Properties["fields"].Ref, "#/$defs/")]
+	if def != nil && def.Ref != "" {
+		def = discovery.Defs[strings.TrimPrefix(def.Ref, "#/$defs/")]
+	}
 	if def == nil || def.Items == nil {
 		t.Fatal("selector has no field definition")
 	}

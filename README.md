@@ -18,13 +18,13 @@ A grant can fix an official query parameter for one account and operation. The G
 
 Connect a Streamable HTTP client to `/mcp` on the API listener. Send a Gateway bearer credential in `Authorization` on each request. This endpoint uses JSON POST requests and does not issue session IDs. For a public API listener behind Cloudflare Tunnel, set `GATEWAY_MCP_ORIGIN` to its HTTPS origin and preserve that host in the request to the Gateway. For example, use `https://api.example.test` as the origin and `https://api.example.test/mcp` as the client endpoint. The Gateway accepts loopback hosts for local clients and checks any `Origin` header against the corresponding origin.
 
-`tools/list` returns one page. The `read` tool schema shows the entities, fields and relations available to the credential. For example, call `read` with `{"entity":"orders","accounts":["a"],"fields":["id","status"],"limit":10}`. For one record, specify one account and an `id`. For totals, use `count` or `sum`, with optional `group_by`. Fixed filters apply to the selected accounts. The Gateway refuses a filter override or a grant it cannot apply to the query.
+`tools/list` returns one page. The compact `read` schema lists the root entities available to the credential and shows the common argument shapes. Call `describe` with `{"entity":"orders"}` for the full schema, including fields, filters and relations. For example, call `read` with `{"entity":"orders","accounts":["a"],"fields":["id","status"],"limit":10}`. For one record, specify one account and an `id`. For totals, use `count` or `sum`, with optional `group_by`. Fixed filters apply to the selected accounts. The Gateway refuses a filter override or a grant it cannot apply to the query.
 
 Each row has an `account` and a `data` object. If the result has a `cursor`, send it with the same query to get the next page. If a list cannot be answered in full, the result gives `data_not_ready`, a `retry_after` delay in seconds, and a way to narrow the request.
 
-Use `include` for related records. For example, `{"entity":"orders","fields":["id"],"include":[{"relation":"items","fields":["quantity"],"limit":3}],"limit":1}` requests order items with each order. If a request returns `invalid_arguments`, use the entity and argument path in the message to find the argument to change. For example, `include[0].fields[1]` points to the second field of the first include. The message lists allowed values for short lists. Use the read schema for all choices.
+Use `include` for related records. For example, `{"entity":"orders","fields":["id"],"include":[{"relation":"items","fields":["quantity"],"limit":3}],"limit":1}` requests order items with each order. If a request returns `invalid_arguments`, use the entity and argument path in the message to find the argument to change. For example, `include[0].fields[1]` points to the second field of the first include. The message lists allowed values for short lists. Call `describe` for the entity to see all available choices.
 
-Write tools cover orders and sales quotes (`orçamentos`). Each call requires one granted `account` and an `idempotency_key` of 1 to 128 ASCII letters, digits, hyphens, periods or underscores. Supply `id` for an existing record and `body` with the Olist fields when the tool schema requires it. For example, `create_quote` takes an Olist quote object as its `body`. Delete tools have the destructive annotation so the host can ask for confirmation.
+Write tools cover orders and sales quotes (`orçamentos`). Each call requires one granted `account` and an `idempotency_key` of 1 to 128 ASCII letters, digits, hyphens, periods or underscores. Call `describe` with `{"tool":"create_quote"}` or another listed write tool name for its full input schema. Supply `id` for an existing record and `body` with the Olist fields when the schema requires it. For example, `create_quote` takes an Olist quote object as its `body`. Delete tools have the destructive annotation so the host can ask for confirmation.
 
 Generate one key per intended write. Reuse the same key and arguments if you retry. The Gateway sends the write to Olist and records the result in the same log as the HTTP mirror. A different request on the same key returns `idempotency_conflict`. If the result is `write_uncertain`, check Olist before starting a new write. The recorded key cannot send a second request. The result gives the account, Olist status on a completed write and response body when it fits. An order write uses the same replica refresh as the mirror.
 
@@ -53,6 +53,7 @@ See `TESTING.md`.
 
 ## Further reading
 
+- [MCP guide](docs/mcp.md) for tool discovery, reads and writes.
 - `PLAN.md`: the plan, phases and backlog.
 - `ARCH.md`: the architecture.
 - `TESTING.md`: how the project is tested.

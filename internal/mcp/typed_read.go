@@ -21,6 +21,7 @@ const readTool = "read"
 
 type TypedReader interface {
 	ReadSchema(*policy.Credential) map[string]any
+	DescribeRead(*policy.Credential, string) map[string]any
 	Read(context.Context, *policy.Credential, json.RawMessage, query.ReadActions) (query.ReadPage, error)
 }
 
@@ -38,7 +39,7 @@ func (t *tools) registerTypedRead(service *sdk.Server) {
 	if t.typed.Reader == nil {
 		return
 	}
-	spec := tool{name: readTool, description: "Read records or totals. Select fields, filters and related records from the schema."}
+	spec := tool{name: readTool, description: "Read records or totals. Call describe with an entity to see its fields, filters and relations."}
 	t.byName[spec.name] = spec
 	service.AddTool(&sdk.Tool{
 		Name: spec.name, Description: spec.description,

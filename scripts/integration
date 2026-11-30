@@ -13,5 +13,8 @@ fi
 timeout 300 go vet -tags integration ./tests/integration
 if [ -z "${GATEWAY_TEST_DSN:-}" ]; then
     echo "integration: GATEWAY_TEST_DSN is not set: the tests need PostgreSQL and skip" >&2
+else
+    . scripts/lib/contract.sh
+    contract_prepare "${CI:-}"
 fi
 go test -tags integration -race -count=1 -timeout 600s ./tests/integration

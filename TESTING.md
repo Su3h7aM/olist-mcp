@@ -72,6 +72,8 @@ The GitHub Actions workflow runs the gate and starts a disposable PostgreSQL con
 
 A plain `go test` skips the contract tests if `OLIST_SPEC` is unset. To run them directly, set `OLIST_SPEC` to an absolute path. The gate always runs them and fails if it cannot provide the pinned contract.
 
+When `GATEWAY_TEST_DSN` is set, `scripts/integration` uses the same contract setup for the MCP test that runs against the sandbox fake.
+
 ## Iterating
 
 Run only what your change can break. Run the full gate once, at merge time.

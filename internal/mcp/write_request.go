@@ -6,8 +6,10 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -64,14 +66,15 @@ func registerWriteTools(tools *tools, service *sdk.Server) {
 		if mutation.op.WriteMedia == multipartMedia {
 			files = multipartFields(schema)
 		}
+		mutation.spec.fullSchema = describeWriteSchema(schema)
 		op := mutation.op
 		destructive := op.Method == http.MethodDelete || op.Method == http.MethodPut || op.Method == http.MethodPatch ||
 			strings.Contains(op.Path, "/estornar") || strings.HasSuffix(op.Path, "/cancelar")
 		annotations := &sdk.ToolAnnotations{DestructiveHint: &destructive, IdempotentHint: true}
-		registerTool(tools, service, mutation.spec, schema, annotations, func(ctx context.Context, raw json.RawMessage) *sdk.CallToolResult {
+		registerTool(tools, service, mutation.spec, schema, compactWriteSchema(schema), annotations, func(ctx context.Context, raw json.RawMessage) *sdk.CallToolResult {
 			input, err := mutation.request(raw, files)
 			if err != nil {
-				return toolError("invalid arguments")
+				return mutation.spec.invalidArguments()
 			}
 			cred, _ := proxy.CredentialFromContext(ctx)
 			res, report, message := tools.writer.WriteTool(ctx, cred, input)
@@ -80,6 +83,46 @@ func registerWriteTools(tools *tools, service *sdk.Server) {
 			return presentWrite(res, report, message)
 		})
 	}
+}
+
+func (spec tool) invalidArguments() *sdk.CallToolResult {
+	if spec.write {
+		return toolError("invalid arguments for " + spec.name + ". Call describe with this tool name for its input schema.")
+	}
+	return toolError("invalid arguments")
+}
+
+func compactWriteSchema(full *jsonschema.Schema) *jsonschema.Schema {
+	compact := &jsonschema.Schema{Type: full.Type, Required: full.Required, Properties: make(map[string]*jsonschema.Schema, len(full.Properties))}
+	for name := range full.Properties {
+		compact.Properties[name] = &jsonschema.Schema{}
+	}
+	return compact
+}
+
+func describeWriteSchema(full *jsonschema.Schema) *jsonschema.Schema {
+	if len(full.Defs) < 2 {
+		return full
+	}
+	result := *full
+	result.Defs = maps.Clone(full.Defs)
+	shapes := make(map[string]string)
+	for _, name := range slices.Sorted(maps.Keys(full.Defs)) {
+		encoded, err := json.Marshal(full.Defs[name])
+		if err != nil {
+			panic(err)
+		}
+		shape := string(encoded)
+		if canonical, ok := shapes[shape]; ok {
+			// Catalog references point to top-level definitions by name.
+			// Keep each name so other references retain their targets.
+			pointer := strings.NewReplacer("~", "~0", "/", "~1").Replace(canonical)
+			result.Defs[name] = &jsonschema.Schema{Ref: "#/$defs/" + pointer}
+		} else {
+			shapes[shape] = name
+		}
+	}
+	return &result
 }
 
 func (mutation writeTool) schema() *jsonschema.Schema {
