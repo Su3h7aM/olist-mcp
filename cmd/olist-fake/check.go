@@ -1,0 +1,438 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"net/http"
+	"net/url"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Su3h7aM/olist-mcp/internal/catalog"
+	"github.com/Su3h7aM/olist-mcp/internal/olistfake"
+	"github.com/Su3h7aM/olist-mcp/internal/query"
+	"github.com/Su3h7aM/olist-mcp/internal/replica"
+	"github.com/Su3h7aM/olist-mcp/internal/vocabulary"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+type checker struct {
+	mcp                mcpClient
+	contract           *olistfake.Contract
+	pool               *pgxpool.Pool
+	account, accountID string
+	seed               olistfake.Seed
+	entities           map[string]*schemaNode
+	resources          map[string]replica.ResourceSpec
+	tracked            map[string]bool
+}
+
+func check(ctx context.Context, contract *olistfake.Contract, state string) error {
+	secret, err := os.ReadFile(stateFile(state, "token"))
+	if err != nil {
+		return errors.New("cannot read the sandbox credential file")
+	}
+	account, err := os.ReadFile(stateFile(state, "account"))
+	if err != nil {
+		return errors.New("cannot read the sandbox account file")
+	}
+	seed, err := olistfake.ReadSeed(stateFile(state, "seed.json"))
+	if err != nil {
+		return err
+	}
+	pool, err := sandboxPool(ctx)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	c := checker{
+		mcp:      mcpClient{client: localHTTP(), token: strings.TrimSpace(string(secret))},
+		contract: contract, pool: pool, account: strings.TrimSpace(string(account)), seed: seed,
+		entities: make(map[string]*schemaNode), resources: make(map[string]replica.ResourceSpec), tracked: make(map[string]bool),
+	}
+	if err := pool.QueryRow(ctx, "SELECT id::text FROM accounts WHERE slug = $1", c.account).Scan(&c.accountID); err != nil {
+		return stageError("look up the sandbox account", err)
+	}
+	var listing struct{ Tools []sandboxTool }
+	if err := c.mcp.request(ctx, "tools/list", "", nil, &listing); err != nil {
+		return err
+	}
+	for _, spec := range replica.Registry() {
+		c.resources[spec.Name] = spec
+	}
+	available := make(map[string]sandboxTool)
+	for _, tool := range listing.Tools {
+		available[tool.Name] = tool
+	}
+	read := available["read"].InputSchema
+	if read == nil {
+		return errors.New("the sandbox credential cannot discover read")
+	}
+	for _, branch := range read.OneOf {
+		property := branch.property("entity")
+		if len(property.Enum) == 1 {
+			var name string
+			if json.Unmarshal(property.Enum[0], &name) == nil {
+				c.entities[name] = branch
+			}
+		}
+	}
+	if len(c.entities) == 0 {
+		return errors.New("the sandbox credential has no readable entities")
+	}
+	failures := 0
+	for _, entity := range slices.Sorted(maps.Keys(c.entities)) {
+		_, err := c.read(ctx, entity, 0)
+		failures += printCheck("read/"+entity, err)
+	}
+	for _, item := range expectedWrites() {
+		tool, ok := available[item.name]
+		if !ok {
+			tool, ok = available[legacyNames[item.op.ID]]
+		}
+		if !ok {
+			fmt.Printf("%s missing\n", item.name)
+			continue
+		}
+		delete(available, tool.Name)
+		failures += printCheck(tool.Name, c.write(ctx, item.op, tool))
+	}
+	for _, name := range slices.Sorted(maps.Keys(available)) {
+		if name != "read" && !available[name].Annotations.ReadOnlyHint {
+			failures += printCheck(name, errors.New("no pinned operation mapping"))
+		}
+	}
+	if failures != 0 {
+		return fmt.Errorf("%d sandbox checks failed", failures)
+	}
+	return nil
+}
+
+func printCheck(name string, err error) int {
+	if err != nil {
+		fmt.Printf("%s fail %s\n", name, err)
+		return 1
+	}
+	fmt.Printf("%s ok\n", name)
+	return 0
+}
+
+func (c *checker) read(ctx context.Context, entity string, id int64) (query.ReadPage, error) {
+	root := c.entities[entity]
+	if root == nil {
+		return query.ReadPage{}, errors.New("entity is absent from the MCP read schema")
+	}
+	args := map[string]any{"entity": entity, "accounts": []string{c.account}, "fields": []string{"id"}}
+	if root.Properties["count"] != nil {
+		args["limit"] = 1
+	}
+	if root.Properties["id"] != nil {
+		if id == 0 {
+			id = c.exampleID(ctx, entity)
+			if id == 0 && root.Properties["count"] == nil {
+				return query.ReadPage{}, errors.New("no seeded ID for the detail-only entity")
+			}
+		}
+		if id > 0 {
+			args["id"] = id
+		}
+	} else if id > 0 && root.Properties["where"] != nil {
+		args["where"] = []map[string]any{{"field": "id", "operator": "eq", "values": []int64{id}}}
+	}
+	var res mcpResult
+	for attempt := 0; ; attempt++ {
+		res = mcpResult{}
+		if err := c.mcp.request(ctx, "tools/call", "read", args, &res); err != nil {
+			return query.ReadPage{}, err
+		}
+		if !res.IsError {
+			break
+		}
+		var problem struct{ Error query.ReadError }
+		_ = json.Unmarshal(res.StructuredContent, &problem)
+		if problem.Error.Code != "data_not_ready" || attempt >= 2 {
+			return query.ReadPage{}, query.ReadError{Code: problem.Error.Code, Message: "read returned " + publicCode(problem.Error.Code)}
+		}
+		wait := time.NewTimer(time.Duration(max(2, min(problem.Error.RetryAfter, 10))) * time.Second)
+		select {
+		case <-ctx.Done():
+			wait.Stop()
+			return query.ReadPage{}, errors.New("read deadline expired")
+		case <-wait.C:
+		}
+	}
+	var page query.ReadPage
+	if json.Unmarshal(res.StructuredContent, &page) != nil || page.Rows == nil {
+		return query.ReadPage{}, errors.New("invalid read result")
+	}
+	return page, nil
+}
+
+func publicCode(code string) string {
+	if code == "" || len(code) > 64 || strings.ContainsFunc(code, func(r rune) bool { return r != '_' && (r < 'a' || r > 'z') }) {
+		return "an unspecified error"
+	}
+	return code
+}
+
+func (c *checker) exampleID(ctx context.Context, entity string) int64 {
+	var id int64
+	if spec := c.resources[entity]; spec.Name != "" {
+		_ = c.pool.QueryRow(ctx, `SELECT olist_id FROM `+tableName(spec.Name)+` row WHERE account_id = $1 AND olist_id > 0 AND to_jsonb(row)->>'deleted_at' IS NULL ORDER BY olist_id LIMIT 1`, c.accountID).Scan(&id)
+	}
+	return id
+}
+
+func tableName(table string) string { return pgx.Identifier{"replica", table}.Sanitize() }
+
+func (c *checker) snapshot(ctx context.Context, entity string, id int64) []byte {
+	if id <= 0 || c.resources[entity].Name == "" {
+		return nil
+	}
+	var snapshot []byte
+	// Child writes can change a child table while leaving the parent payload intact.
+	fields := []string{"j->'raw'", "j->'detail'", "j->'list_item'", "j->'markers'", "j->'deleted_at'"}
+	for _, name := range slices.Sorted(maps.Keys(c.resources)) {
+		child := c.resources[name]
+		if child.Parent.Name != entity {
+			continue
+		}
+		column, ok := child.ParentColumn()
+		if ok {
+			fields = append(fields, `(SELECT jsonb_agg(jsonb_build_array(k->'raw', k->'detail', k->'list_item', k->'deleted_at') ORDER BY k->'raw') FROM (SELECT to_jsonb(child) AS k FROM `+tableName(name)+` child WHERE child.account_id = $1 AND child.`+pgx.Identifier{column}.Sanitize()+` = s.local_id) children)`)
+		}
+	}
+	_ = c.pool.QueryRow(ctx, `SELECT jsonb_build_array(`+strings.Join(fields, ",")+`)
+ FROM (SELECT r.id AS local_id, to_jsonb(r) AS j FROM `+tableName(entity)+` r WHERE account_id = $1 AND olist_id = $2) s`, c.accountID, id).Scan(&snapshot)
+	return snapshot
+}
+
+type expectedWrite struct {
+	name string
+	op   catalog.Operation
+}
+
+func expectedWrites() []expectedWrite {
+	var writes []expectedWrite
+	for _, op := range catalog.Operations() {
+		if op.Method == http.MethodGet {
+			continue
+		}
+		if name, ok := vocabulary.English(vocabulary.Operation, "", op.ID); ok {
+			writes = append(writes, expectedWrite{name, op})
+		}
+	}
+	rank := func(op catalog.Operation) int {
+		switch op.Method {
+		case http.MethodPost:
+			if len(op.PathParams) == 0 {
+				return 0
+			}
+			return 1 + len(op.PathParams)
+		case http.MethodDelete:
+			if strings.Contains(op.Path, "}/") {
+				return 7
+			}
+			return 10
+		}
+		return 5
+	}
+	slices.SortFunc(writes, func(left, right expectedWrite) int {
+		if diff := rank(left.op) - rank(right.op); diff != 0 {
+			return diff
+		}
+		return strings.Compare(left.name, right.name)
+	})
+	return writes
+}
+
+func (c *checker) write(ctx context.Context, op catalog.Operation, tool sandboxTool) error {
+	ids, path := c.writeTarget(op)
+	if len(ids) != len(op.PathParams) {
+		return errors.New("no matching record in the sandbox seed")
+	}
+	args := map[string]any{"account": c.account, "idempotency_key": rand.Text()}
+	for i, param := range op.PathParams {
+		name := "id"
+		if len(op.PathParams) != 1 {
+			name, _ = vocabulary.English(vocabulary.PathParameter, op.Path, param.Name)
+			if name == "" {
+				return errors.New("no reviewed path parameter")
+			}
+		}
+		args[name] = ids[i]
+	}
+	if schema := tool.InputSchema.property("query"); len(schema.Required) != 0 {
+		args["query"] = requiredQuery(op, schema)
+	}
+	if tool.InputSchema.Properties["body"] != nil {
+		body, valid := c.contract.SampleBody(op.ID, c.bodyID(ids), c.fixtureFields(ctx, op))
+		if !valid {
+			return errors.New("cannot generate a valid contract body")
+		}
+		args["body"] = body
+	}
+	entity := c.entityFor(op.Path)
+	var id int64
+	if len(ids) > 0 {
+		id = ids[len(ids)-1]
+		if entity != "" {
+			for _, opID := range []string{c.resources[entity].Detail.Operation, c.resources[entity].ListOperation} {
+				if readOp, ok := catalog.ByID(opID); ok && len(readOp.PathParams) > 0 && len(readOp.PathParams) < len(ids) {
+					id = ids[len(readOp.PathParams)-1]
+					break
+				}
+			}
+		}
+	}
+	before := c.snapshot(ctx, entity, id)
+	countBefore, err := c.acceptedWrites(ctx, op.ID)
+	if err != nil {
+		return err
+	}
+	var res mcpResult
+	if err := c.mcp.request(ctx, "tools/call", tool.Name, args, &res); err != nil {
+		return err
+	}
+	var write struct {
+		Status int
+		Code   string
+		Body   json.RawMessage
+	}
+	_ = json.Unmarshal(res.StructuredContent, &write)
+	if res.IsError || write.Status < 200 || write.Status >= 300 {
+		if write.Status != 0 {
+			if write.Code != "" {
+				return fmt.Errorf("write returned HTTP %d (%s)", write.Status, publicCode(write.Code))
+			}
+			return fmt.Errorf("write returned HTTP %d", write.Status)
+		}
+		return errors.New("MCP rejected the write arguments")
+	}
+	countAfter, err := c.acceptedWrites(ctx, op.ID)
+	if err != nil {
+		return err
+	}
+	if countAfter != countBefore+1 {
+		return errors.New("fake did not record exactly one successful write")
+	}
+	if newID := responseID(write.Body); newID > 0 && (id == 0 || op.Method == http.MethodPost) {
+		newPath, newEntity := c.createdTarget(path, op, newID)
+		if newPath != "" {
+			c.tracked[newPath] = true
+			entity, id = newEntity, newID
+			before = nil
+		}
+	}
+	if op.Method == http.MethodDelete && numericTail(path) {
+		delete(c.tracked, path)
+		delete(c.seed.Records, path)
+	}
+	if entity == "" || id == 0 {
+		return errors.New("write succeeded, but no replica record can be read back")
+	}
+	deletesRecord := op.Method == http.MethodDelete && numericTail(path) && len(op.PathParams) == 1
+	page, err := c.read(ctx, entity, id)
+	var readErr query.ReadError
+	if err != nil && !(deletesRecord && errors.As(err, &readErr) && readErr.Code == "not_found") {
+		return fmt.Errorf("write succeeded, but %w", err)
+	}
+	after := c.snapshot(ctx, entity, id)
+	if bytes.Equal(before, after) {
+		return errors.New("write succeeded, but the replica snapshot did not change")
+	}
+	found := slices.ContainsFunc(page.Rows, func(row query.ReadRow) bool {
+		var record struct{ ID int64 }
+		return json.Unmarshal(row.Data, &record) == nil && record.ID == id
+	})
+	if deletesRecord && found {
+		return errors.New("deleted record is still visible through read")
+	}
+	if !deletesRecord && !found {
+		return errors.New("write changed the replica, but read did not return the affected record")
+	}
+	return nil
+}
+
+func (c *checker) entityFor(path string) string {
+	best, length := "", 0
+	for _, spec := range c.resources {
+		if c.entities[spec.Name] == nil {
+			continue
+		}
+		for _, id := range []string{spec.ListOperation, spec.Detail.Operation, spec.MarkerOperation} {
+			op, ok := catalog.ByID(id)
+			if ok && len(op.Path) > length && (path == op.Path || strings.HasPrefix(path, op.Path+"/")) {
+				best, length = spec.Name, len(op.Path)
+			}
+		}
+	}
+	return best
+}
+
+func (c *checker) createdTarget(path string, op catalog.Operation, id int64) (string, string) {
+	base := path
+	switch {
+	case path == "/categorias":
+		return path + "/" + strconv.FormatInt(id, 10), "product_categories"
+	case strings.HasSuffix(path, "/venda"):
+		return "/pedidos/" + strconv.FormatInt(id, 10), "orders"
+	case strings.HasSuffix(path, "/gerar-nota-fiscal"), strings.HasPrefix(path, "/notas/xml"), path == "/notas/nota-fiscal-consumidor/xml":
+		return "/notas/" + strconv.FormatInt(id, 10), "invoices"
+	case strings.HasSuffix(path, "/transformar-produto"):
+		return "/produtos/" + strconv.FormatInt(id, 10), "products"
+	case numericTail(path):
+		return "", ""
+	}
+	return base + "/" + strconv.FormatInt(id, 10), c.entityFor(op.Path)
+}
+
+func numericTail(path string) bool {
+	id, err := strconv.ParseInt(path[strings.LastIndexByte(path, '/')+1:], 10, 64)
+	return err == nil && id > 0
+}
+
+func (c *checker) acceptedWrites(ctx context.Context, operation string) (int, error) {
+	endpoint := "http://127.0.0.1:8788/_sandbox/calls?operation=" + url.QueryEscape(operation)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return 0, errors.New("cannot build the fake call history request")
+	}
+	res, err := c.mcp.client.Do(req)
+	if err != nil {
+		return 0, errors.New("cannot reach the fake call history")
+	}
+	defer res.Body.Close()
+	var history struct{ Succeeded int }
+	if res.StatusCode != http.StatusOK || json.NewDecoder(res.Body).Decode(&history) != nil {
+		return 0, errors.New("cannot read the fake call history")
+	}
+	return history.Succeeded, nil
+}
+
+func responseID(body json.RawMessage) int64 {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(body, &fields) != nil {
+		return 0
+	}
+	for _, key := range []string{"id", "idNota", "idAcao"} {
+		var id int64
+		if json.Unmarshal(fields[key], &id) == nil && id > 0 {
+			return id
+		}
+	}
+	var rows []json.RawMessage
+	if json.Unmarshal(fields["tags"], &rows) == nil && len(rows) == 1 {
+		return responseID(rows[0])
+	}
+	return 0
+}

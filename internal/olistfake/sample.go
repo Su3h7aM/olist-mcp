@@ -1,7 +1,10 @@
 package olistfake
 
 import (
+	"encoding/base64"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -47,9 +50,33 @@ func (c *Contract) SampleBody(operationID string, id int64, fields map[string]an
 		return nil, true
 	}
 	body := c.sample(op.requestBody, id, false, 0)
-	if obj, ok := body.(object); ok {
-		for name, value := range fields {
-			obj[name] = value
+	shape := c.shape(op.requestBody)
+	value, _ := body.(object)
+	if items, ok := body.([]any); ok && len(items) > 0 {
+		value, _ = items[0].(object)
+		shape = c.shape(shape.items)
+	}
+	if value != nil {
+		for _, name := range slices.Sorted(maps.Keys(fields)) {
+			if shape.properties[name] == nil {
+				continue
+			}
+			previous, existed := value[name]
+			value[name] = fields[name]
+			if op.request.Validate(body) != nil {
+				if existed {
+					value[name] = previous
+				} else {
+					delete(value, name)
+				}
+			}
+		}
+		if op.mediaType == "multipart/form-data" {
+			for name, property := range shape.properties {
+				if property["format"] == "binary" {
+					value[name] = base64.StdEncoding.EncodeToString([]byte("Fictional sandbox file"))
+				}
+			}
 		}
 	}
 	return body, op.request.Validate(body) == nil
@@ -89,7 +116,14 @@ func (c *Contract) sample(schema object, id int64, output bool, depth int) any {
 		case "uri", "url":
 			return "https://example.invalid/fixture"
 		}
-		return "Sandbox"
+		const text = "Fictional sandbox value"
+		if n, ok := schema["minLength"].(float64); ok && n > float64(len(text)) {
+			return text + strings.Repeat("x", int(n)-len(text))
+		}
+		if n, ok := schema["maxLength"].(float64); ok && n >= 0 && int(n) < len(text) {
+			return text[:int(n)]
+		}
+		return text
 	default:
 		value := object{}
 		names := shape.required

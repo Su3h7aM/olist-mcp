@@ -19,6 +19,7 @@ type seedReader interface {
 type seedRow struct {
 	ids                 []int64
 	fallbackID          int64
+	categoryParentID    int64
 	raw, detail, listed json.RawMessage
 	markers             json.RawMessage
 }
@@ -51,7 +52,7 @@ func (c *Contract) SeedReplica(ctx context.Context, db seedReader, account, acce
 		}
 		// A row carries its ancestors' upstream IDs in path order.
 		var row seedRow
-		_, err = pgx.ForEachRow(rows, []any{&row.ids, &row.fallbackID, &row.raw, &row.detail, &row.listed, &row.markers}, func() error {
+		_, err = pgx.ForEachRow(rows, []any{&row.ids, &row.fallbackID, &row.raw, &row.detail, &row.listed, &row.markers, &row.categoryParentID}, func() error {
 			for _, id := range operations {
 				if op, ok := c.operations[id]; ok {
 					if path := s.seedRoute(spec, row, op); path != "" {
@@ -123,7 +124,7 @@ func resourceQuery(spec replica.ResourceSpec, specs map[string]replica.ResourceS
 		if cols[resource.Name]["deleted_at"] {
 			where += " AND " + alias + "deleted_at IS NULL"
 		}
-		ids = append(ids, optionalColumn(cols[resource.Name], alias, "olist_id", "0::bigint"))
+		ids = append(ids, "COALESCE("+optionalColumn(cols[resource.Name], alias, "olist_id", "NULL::bigint")+",0)")
 		if resource.Parent.Name == "" {
 			break
 		}
@@ -135,11 +136,16 @@ func resourceQuery(spec replica.ResourceSpec, specs map[string]replica.ResourceS
 		join += fmt.Sprintf(" JOIN %s r%d ON r%d.id = %s%s AND r%d.account_id = r0.account_id", relationName(parent), i+1, i+1, alias, ident(column), i+1)
 		resource = specs[parent]
 	}
+	categoryParent := "0::bigint"
+	if spec.Resource == replica.ProductCategories {
+		join += " LEFT JOIN " + relationName(spec.Name) + " category_parent ON category_parent.id=r0.product_category_id AND category_parent.account_id=r0.account_id"
+		categoryParent = "COALESCE(category_parent.olist_id,0)"
+	}
 	slices.Reverse(ids)
 	return "SELECT ARRAY[" + strings.Join(ids, ",") + "], r0.id, r0.raw, " +
 		optionalColumn(cols[spec.Name], "r0.", "detail", "NULL::jsonb") + ", " +
 		optionalColumn(cols[spec.Name], "r0.", "list_item", "NULL::jsonb") + ", " +
-		optionalColumn(cols[spec.Name], "r0.", "markers", "NULL::jsonb") + join + where
+		optionalColumn(cols[spec.Name], "r0.", "markers", "NULL::jsonb") + ", " + categoryParent + join + where
 }
 
 func optionalColumn(columns map[string]bool, alias, name, fallback string) string {
@@ -155,7 +161,7 @@ func ident(name string) string         { return pgx.Identifier{name}.Sanitize() 
 func (s *Server) seedRoute(spec replica.ResourceSpec, row seedRow, op operation) string {
 	id := row.ids[len(row.ids)-1]
 	if id == 0 {
-		id = row.fallbackID
+		id = -row.fallbackID
 	}
 	detail := decodeObject(row.detail)
 	if detail == nil {
@@ -187,6 +193,9 @@ func (s *Server) seedRoute(spec replica.ResourceSpec, row seedRow, op operation)
 		if len(item) != 0 {
 			if schema := s.contract.itemSchema(op); schema != nil {
 				item = s.contract.project(schema, item)
+			}
+			if spec.Resource == replica.ProductCategories {
+				item["idCategoriaPai"] = row.categoryParentID
 			}
 			s.putList(path, id, item)
 			if len(row.ids) == 1 || row.ids[len(row.ids)-1] > 0 {

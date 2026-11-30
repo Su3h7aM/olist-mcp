@@ -1,0 +1,91 @@
+#!/bin/sh
+#MISE description="Copy the pilot database and start an isolated Gateway and fake Olist"
+set -eu
+
+cd -- "$(dirname -- "$0")/.."
+. scripts/lib/sandbox.sh
+. scripts/lib/postgres.sh
+sandbox_guard "$@"
+sandbox_spec
+umask 077
+mkdir -p .agents/scratch
+exec 9>.agents/scratch/sandbox.lock
+flock -n 9 || sandbox_die 'Another command is changing the sandbox.'
+
+case ${1-} in
+    '') sandbox_reset=false ;;
+    --reset) sandbox_reset=true ;;
+    *) sandbox_die 'Expected no argument or --reset.' ;;
+esac
+if "$sandbox_reset"; then
+    [ -f "$sandbox_data/pilot.dump" ] || sandbox_die 'Run sandbox-up before sandbox-reset.'
+    sandbox_stop
+    sandbox_guard_free_ports
+else
+    if sandbox_pod_exists; then
+        sandbox_die 'Run sandbox-reset or sandbox-down first.'
+    fi
+    [ ! -e "$sandbox_data" ] || sandbox_die 'Run sandbox-down to remove the previous state.'
+fi
+if sandbox_podman network exists "$sandbox_name"; then
+    sandbox_die 'Run sandbox-down to remove the previous network.'
+fi
+mkdir -p "$sandbox_data"
+chmod 700 "$sandbox_data"
+sandbox_cleanup() {
+    sandbox_exit=$?
+    if [ "$sandbox_exit" -ne 0 ]; then
+        sandbox_stop
+        rm -f -- "$sandbox_data/seed.json" "$sandbox_data/token" "$sandbox_data/keyring" "$sandbox_data/account"
+        if ! "$sandbox_reset"; then
+            rm -rf -- "$sandbox_data"
+        fi
+    fi
+}
+trap sandbox_cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' HUP TERM
+rm -f -- "$sandbox_data/seed.json" "$sandbox_data/token" "$sandbox_data/keyring" "$sandbox_data/account"
+
+CGO_ENABLED=0 timeout 180 go build -buildvcs=false -o "$sandbox_data/olist-fake" ./cmd/olist-fake
+CGO_ENABLED=0 timeout 180 go build -buildvcs=false -o "$sandbox_data/gateway" ./cmd/gateway
+cp -- "$sandbox_contract" "$sandbox_data/swagger.json"
+if ! "$sandbox_reset"; then
+    timeout 300 podman exec "$sandbox_pilot" pg_dump -U postgres -d gateway --format=custom --no-owner > "$sandbox_data/pilot.dump" 2>/dev/null || sandbox_die 'Could not copy the pilot database.'
+fi
+
+sandbox_image=$(postgres_image)
+sandbox_podman network create --internal --label "org.olist.sandbox.workspace=$PWD" "$sandbox_name" >/dev/null
+sandbox_podman pod create --name "$sandbox_name" --label "org.olist.sandbox.workspace=$PWD" --network "$sandbox_name" \
+    -p "127.0.0.1:$sandbox_api_port:8080" -p "127.0.0.1:$sandbox_web_port:8787" -p "127.0.0.1:$sandbox_fake_port:8788" >/dev/null
+sandbox_podman run -d --rm --pod "$sandbox_name" --name "$sandbox_name-db" --log-driver=none \
+    -e POSTGRES_HOST_AUTH_METHOD=trust -e "POSTGRES_DB=$sandbox_database" "$sandbox_image" >/dev/null
+sandbox_wait_database
+sandbox_podman exec "$sandbox_name-db" psql -X -v ON_ERROR_STOP=1 -U postgres -d "$sandbox_database" \
+    -c 'CREATE ROLE gateway_replica_reader NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS' >/dev/null 2>&1 || sandbox_die 'Could not prepare the sandbox database roles.'
+timeout 300 podman exec -i "$sandbox_name-db" pg_restore --exit-on-error --no-owner -U postgres -d "$sandbox_database" \
+    < "$sandbox_data/pilot.dump" >/dev/null 2>&1 || sandbox_die 'Could not restore the sandbox database.'
+
+timeout 270 podman run 9>&- --rm --pod "$sandbox_name" --name "$sandbox_name-bootstrap" --log-driver=none \
+    -v "$sandbox_data:/sandbox:rw,z" --entrypoint /sandbox/olist-fake "$sandbox_image" \
+    bootstrap -state /sandbox -spec /sandbox/swagger.json -account "${SANDBOX_ACCOUNT:-}"
+
+sandbox_podman run -d --rm --pod "$sandbox_name" --name "$sandbox_name-fake" --log-driver=none \
+    -v "$sandbox_data/olist-fake:/sandbox/olist-fake:ro,z" -v "$sandbox_data/swagger.json:/sandbox/swagger.json:ro,z" \
+    -v "$sandbox_data/seed.json:/sandbox/seed.json:ro,z" --entrypoint /sandbox/olist-fake "$sandbox_image" \
+    serve -state /sandbox -spec /sandbox/swagger.json -listen 0.0.0.0:8788 >/dev/null
+sandbox_wait_http "http://127.0.0.1:$sandbox_fake_port/healthz" 'fake Olist'
+
+sandbox_podman run -d --rm --pod "$sandbox_name" --name "$sandbox_name-gateway" --log-driver=none \
+    -v "$sandbox_data/gateway:/sandbox/gateway:ro,z" -v "$sandbox_data/keyring:/sandbox/keyring:ro,z" \
+    -e "GATEWAY_DATABASE_URL=$sandbox_database_url" -e GATEWAY_ENCRYPTION_KEYS_FILE=/sandbox/keyring \
+    -e "GATEWAY_API_URL=$sandbox_api_url" -e "GATEWAY_TOKEN_URL=$sandbox_token_url" \
+    -e GATEWAY_AUTHORIZATION_URL=http://127.0.0.1:8788/oauth/authorize \
+    -e GATEWAY_BUDGET_PER_MINUTE=240 -e GATEWAY_BUDGET_WRITE_PER_MINUTE=240 \
+    -e GATEWAY_LISTEN_ADDR=0.0.0.0:8080 -e GATEWAY_CALLBACK_LISTEN_ADDR=0.0.0.0:8787 \
+    -e "GATEWAY_PUBLIC_URL=http://127.0.0.1:$sandbox_web_port" \
+    --entrypoint /sandbox/gateway "$sandbox_image" serve >/dev/null
+sandbox_wait_http "http://127.0.0.1:$sandbox_api_port/healthz" 'Gateway'
+
+printf 'Sandbox MCP at http://127.0.0.1:%s/mcp\n' "$sandbox_api_port"
+printf 'Credential file at .agents/scratch/sandbox/token\n'

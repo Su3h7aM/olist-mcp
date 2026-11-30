@@ -33,3 +33,12 @@ func TestRejectUnpinnedContract(t *testing.T) {
 		t.Fatal("accepted an unpinned contract")
 	}
 }
+
+func TestMutationSamplesFitPinnedContract(t *testing.T) {
+	c := fixtureContract(t)
+	for _, op := range catalog.Operations() {
+		if _, valid := c.SampleBody(op.ID, 1, nil); !valid {
+			t.Errorf("%s has no valid example", op.ID)
+		}
+	}
+}

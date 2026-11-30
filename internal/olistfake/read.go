@@ -65,7 +65,7 @@ func listResponse(op operation, rows map[int64]object, query url.Values) respons
 		return problem(http.StatusBadRequest, "invalid page")
 	}
 	total := len(items)
-	if op.paged || query.Has("offset") || query.Has("limit") {
+	if _, hasLimit := op.QueryParameter("limit"); op.paged || hasLimit {
 		start := min(offset, total)
 		items = items[start:min(start+limit, total)]
 	}
@@ -97,8 +97,8 @@ func productTags(parent object, items []object) object {
 func categoryTree(rows []object) []object {
 	children := make(map[int64][]object)
 	for _, row := range rows {
-		parent, _ := row["categoriaPai"].(object)
-		children[asID(parent["id"])] = append(children[asID(parent["id"])], row)
+		parentID := asID(field(row, "categoriaPai.id", "idCategoriaPai"))
+		children[parentID] = append(children[parentID], row)
 	}
 	seen := make(map[int64]bool)
 	var branch func(int64) []object
@@ -215,7 +215,7 @@ func document(format string) response {
 		return response{200, []byte("<!doctype html><title>Sandbox</title><p>Fictional invoice</p>"), "text/html"}
 	case "png":
 		var b bytes.Buffer
-		_ = png.Encode(&b, image.NewGray(image.Rect(0, 0, 1, 1)))
+		_ = png.Encode(&b, image.NewGray(image.Rect(0, 0, 384, 8)))
 		return response{200, b.Bytes(), "image/png"}
 	default:
 		return response{200, fictionalPDF(), "application/pdf"}

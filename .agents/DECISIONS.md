@@ -782,3 +782,16 @@ A retry after an uncertain result is safe because its worst outcome (`invalid_gr
 - The parent relation comes first in `Relations`; the registry tests lock `ParentColumn` per child.
 
 **Consequences.** Both foreign keys and both joins stay. No per-table branch in `internal/query`.
+
+### D0075: The sandbox fake serves fictional documents
+
+- Date: 2026-11-30
+- Issue: 0101 (P0101-1)
+- Category: Testing
+- Status: accepted (coordinator)
+
+**Context.** The 0101 sandbox fake answers every contract GET from the copied replica. The replica stores no document bytes (D0068).
+
+**Decision.** For invoice IDs that exist in the seed, the fake serves fixed fictional document bytes with the content type of the contract. No document bytes come from real data.
+
+**Consequences.** The sandbox tests document transport, not document content.

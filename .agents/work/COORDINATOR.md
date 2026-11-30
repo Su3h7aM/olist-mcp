@@ -107,6 +107,7 @@ Fields: issue, harness/model/effort, kind, result (gate first pass y/n), coordin
 | 0097 | coordinator | service-order reference 0 means unset; shared numeric cast reads a decimal comma | y | none | - | one commit | Second pilot-only detail failure in a row; both from fixtures that did not use live forms. |
 | 0098 | codex sol medium | clear `last_error` in the checkpoint transaction after a successful Olist read, not only at cycle end | y | none | - | one commit | Developer saw a stale failure notice for hours after recovery. Authorization errors clear only after a real read. |
 | 0108 | codex sol medium (1st: terra medium, stopped on scope) | newest-first detail load; olist_calls, olist_429s, rate_limit_wait_ms per job and cycle | y | muse review: no blockers, 5 minor (index NULLS LAST, per-lease restart line) | none | one run | Terra stopped on a scope question with an obvious answer; sol finished in one run. |
+| 0101 | codex sol medium (1st: terra high, stopped on P0101-1) | sandbox: pilot copy, new keyring, contract-driven fake Olist on internal network, read/write credential, sandbox-check | y | muse review: no leak; criteria 2+4 handed to 0110; 4 minors fixed | P0101-1 (D0075) | two runs + minors | First combined check: 64/143 writes verified. Isolation done in two layers as briefed. |
 | 0075 (1st) | codex terra high | naming data | n/a | none | none | short | Stopped on a partial-scope question with a clear answer (2nd terra stop of this kind). Prefer sol or deepseek for scoped work. |
 
 ## Parallelism

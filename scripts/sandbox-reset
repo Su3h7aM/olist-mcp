@@ -1,0 +1,5 @@
+#!/bin/sh
+#MISE description="Restore the original sandbox copy and replace its fake credentials"
+set -eu
+
+exec "$(dirname -- "$0")/sandbox-up" --reset

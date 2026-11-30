@@ -1,0 +1,18 @@
+#!/bin/sh
+#MISE description="Check every discovered MCP entity and write against the sandbox"
+set -eu
+
+cd -- "$(dirname -- "$0")/.."
+. scripts/lib/sandbox.sh
+. scripts/lib/postgres.sh
+mkdir -p .agents/scratch
+exec 9>.agents/scratch/sandbox.lock
+flock -n 9 || sandbox_die 'Another command is changing the sandbox.'
+sandbox_pod_exists || sandbox_die 'Run sandbox-up first.'
+sandbox_is_owner
+[ -f "$sandbox_data/token" ] || sandbox_die 'The sandbox credential file is missing.'
+sandbox_image=$(postgres_image)
+CGO_ENABLED=0 timeout 180 go build -buildvcs=false -o "$sandbox_data/olist-check" ./cmd/olist-fake
+timeout 910 podman run --rm --pod "$sandbox_name" --name "$sandbox_name-check" --log-driver=none 9>&- \
+    -v "$sandbox_data:/sandbox:ro,z" --entrypoint /sandbox/olist-check "$sandbox_image" \
+    check -state /sandbox -spec /sandbox/swagger.json

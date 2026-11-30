@@ -129,6 +129,15 @@ func (s *Server) dispatch(r *http.Request) response {
 	case "GET /healthz":
 		return result(http.StatusNoContent, nil)
 	case "GET /_sandbox/calls":
+		if op := r.URL.Query().Get("operation"); op != "" {
+			count := 0
+			for _, call := range s.calls {
+				if call.Operation == op && call.Status >= 200 && call.Status < 300 {
+					count++
+				}
+			}
+			return result(http.StatusOK, object{"succeeded": count})
+		}
 		return result(http.StatusOK, append([]Call{}, s.calls...))
 	case "POST /_sandbox/rate-limit":
 		var input struct {

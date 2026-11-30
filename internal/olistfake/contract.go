@@ -98,7 +98,7 @@ func parseContract(data []byte) (*Contract, error) {
 			response := c.shape(route.response)
 			_, route.paged = response.properties["itens"]
 			route.paged = route.paged && response.properties["paginacao"] != nil
-			route.paged = route.paged || op.ID == "ListarOrdemServicoAction"
+			route.paged = route.paged || op.List || op.ID == "ListarOrdemServicoAction"
 			route.array = response.kind == "array"
 		}
 		c.operations[op.ID] = route

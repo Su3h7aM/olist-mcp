@@ -1,0 +1,11 @@
+#!/bin/sh
+#MISE description="Remove the local sandbox and its copied state"
+set -eu
+
+cd -- "$(dirname -- "$0")/.."
+. scripts/lib/sandbox.sh
+mkdir -p .agents/scratch
+exec 9>.agents/scratch/sandbox.lock
+flock -n 9 || sandbox_die 'Another command is changing the sandbox.'
+sandbox_stop
+rm -rf -- "$sandbox_data"
