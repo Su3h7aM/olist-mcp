@@ -73,8 +73,8 @@ Source column: file under `olist-api-v3/operations/` in the `olist-api` corpus. 
 | `ListarEstoqueAction` | `/estoque` | list | none | `stock_items` | missing | get_estoque.md:1 |
 | `ObterProdutoEstoqueAction` | `/estoque/{idProduto}` | detail | none | `stock_items` + `stock_item_deposits` | missing | get_estoque-idProduto.md:1 |
 | `ListarLogsMovimentacaoEstoqueAction` | `/estoque/{idProduto}/logs-movimentacao` | child list | none | `stock_movement_logs` | missing | get_estoque-idProduto-logs-movimentacao.md:1 |
-| `ListarAgrupamentosAction` | `/expedicao` | list | none | `shipments` | missing | get_expedicao.md:1 |
-| `ObterAgrupamentoAction` | `/expedicao/{idAgrupamento}` | detail | none | `shipments` + `shipment_packages` | missing | get_expedicao-idAgrupamento.md:1 |
+| `ListarAgrupamentosAction` | `/expedicao` | list | `shipments` | `shipments` | replicated | get_expedicao.md:1 |
+| `ObterAgrupamentoAction` | `/expedicao/{idAgrupamento}` | detail | `shipments` + `shipment_packages` | `shipments` + `shipment_packages` | replicated | get_expedicao-idAgrupamento.md:1 |
 | `ObterEtiquetasAgrupamentoAction` | `/expedicao/{idAgrupamento}/etiquetas` | other | none | none | exclude: label URLs, expire | get_expedicao-idAgrupamento-etiquetas.md:1 |
 | `ObterEtiquetasExpedicaoAgrupamentoAction` | `/expedicao/{idAgrupamento}/expedicao/{idExpedicao}/etiquetas` | other | none | none | exclude: label URLs, expire | get_expedicao-idAgrupamento-expedicao-idExpedicao-etiquetas.md:1 |
 | `ListarExtratosBancariosAction` | `/extratos-bancarios` | list | `bank_statements` | `bank_statements` | replicated | get_extratos-bancarios.md:1 |
@@ -178,7 +178,7 @@ Migration 023 landed before this file (`internal/storage/migrations/023_english_
 | purchase_orders | none | `purchase_orders`, `purchase_order_items` | `ListarOrdensCompraAction` | `ObterOrdemCompraAction` | missing |
 | service_orders | `service_orders` | `service_orders` | `ListarOrdemServicoAction` ‡ | `ObterOrdemServicoAction` | replicated |
 | picking_orders | none | `picking_orders`, `picking_order_items` | `ListarSeparacaoAction` | `ObterSeparacaoAction` | replicated |
-| shipments | none | `shipments`, `shipment_packages` | `ListarAgrupamentosAction` | `ObterAgrupamentoAction` | missing |
+| shipments | none | `shipments`, `shipment_packages` | `ListarAgrupamentosAction` | `ObterAgrupamentoAction` | replicated |
 | cash_entries | `cash_entries`, `cash_entry_attachments` | `cash_entries`, `cash_entry_attachments` | `ListarLancamentosCaixaAction` | `ObterLancamentoCaixaAction` | replicated |
 | bank_statements | `bank_statements`, `bank_statement_movements` | `bank_statements`, `bank_statement_movements` | `ListarExtratosBancariosAction` | `ObterExtratoBancarioAction` | replicated |
 | financial_accounts | `financial_accounts` | `financial_accounts` | `ListarContasFinanceirasAction` | — | replicated |

@@ -246,6 +246,7 @@ func init() {
 	registry = append(registry, contactParitySpecs()...)
 	registry = append(registry, registryG()...)
 	registry = append(registry, parityGroupO()...)
+	registry = append(registry, parityGroupI()...)
 	registry = append(registry, parityGroupE()...)
 	registry = append(registry, parityGroupJ()...)
 	registry = append(registry, parityGroupP()...)

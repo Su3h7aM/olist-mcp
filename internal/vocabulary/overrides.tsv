@@ -467,6 +467,7 @@ field	-	"xmlNfe"	invoice_xml
 field	gateway	"conta"	account
 field	gateway	"origem.id"	origin_id
 field	gateway	"origem.tipo"	origin_type
+enum	#/components/schemas/EmbalagemResponseModel/properties/tipo	"2"	box
 filter	-	"eq"	eq
 filter	-	"gte"	gte
 filter	-	"in"	in

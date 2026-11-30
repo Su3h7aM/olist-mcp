@@ -55,6 +55,19 @@ func (r Resource) storeChildPage(ctx context.Context, tx Tx, account string, par
 		// The pending flag compares the list item of two collections.
 		return telemetry.NewCause("child collection tracks a detail without its list item")
 	}
+	// Validate every identity before the first write. A duplicate must not
+	// partially replace rows or reconcile the collection.
+	seen := make(map[int64]bool, len(page.Items))
+	for _, body := range page.Items {
+		_, id, err := collection.identify(body)
+		if err != nil {
+			return err
+		}
+		if seen[id] {
+			return telemetry.NewCause("duplicate child identity")
+		}
+		seen[id] = true
+	}
 	localID, ok, err := resolveChildParent(ctx, tx, spec, account, parentID, parentRevision, revision, collection.parentCheck)
 	if err != nil || !ok {
 		return err
