@@ -900,3 +900,40 @@ A retry after an uncertain result is safe because its worst outcome (`invalid_gr
 
 **Consequences.** Each document read costs one Olist call on the live lane. An agent finds the kinds through the tool listing and `describe`.
 
+### D0082: MCP read surface after the agent usage report
+
+- Date: 2026-11-30
+- Issue: 0122, 0123
+- Category: Architecture
+- Status: accepted (developer)
+
+**Context.** An agent tested the MCP on the pilot with about 280 calls (`.agents/scratch/report-review/`). Two reviews (gpt-6.2-sol, sonnet) found message and schema defects, and query gaps for business questions: dates, sort, period groups, seller, customer and product dimensions. The developer accepted the coordinator's recommendations and added the multiempresa identity rule.
+
+**Decision.**
+1. Pages state `has_more` explicitly. `total` is sent only when the caller asks for it (it costs a count). Refines D0063.
+2. Replica bookkeeping (`olist_updated_at`) leaves the read surface. A public data-age field, if needed, comes with range coverage.
+3. `describe` gives a flat relation map per entity (name, target, cardinality, default limit) and the full selector schema of a relation on demand. Detail-only fields are marked.
+4. Date and status predicates, period groups (`day`, `week`, `month`), a group limit above 25, `order_by` on typed dates with the immutable ID as tie-breaker inside the cursor (refines D0064 paging), and answers per covered date range are one design (issue 0123, a proposal before code).
+5. Seller and customer dimensions group and filter through the to-one relation; no copied columns. Order items become a root entity; the line total is quantity times unit price unless the Olist contract gives a total or discount per line.
+6. Multiempresa identity. Under Olist multiempresa, accounts share contacts and products, but each account has its own Olist ID for the same record. The cross-account identity is the product `sku`, the contact `tax_id` (CPF or CNPJ) and, for a seller, the seller's CPF. Records stay one copy per account (D0050). A read over more than one account filters and groups by these business keys, never by an Olist ID. An Olist ID is valid only with its account.
+7. A compact response (no `account` per row for a single-account read; no duplicate text copy when the client reads the structured result) is decided after a client check.
+
+**Consequences.** Issue 0122 fixes the messages, money marks and schema text. Issue 0123 writes the design for item 4 to 6 and splits it into issues. Data that Olist v3 does not expose (bank account balance, commission on orders and sellers) stays out; the MCP says so.
+
+### D0083: Business dates, window coverage and dimensions in MCP reads
+
+- Date: 2026-11-30
+- Issue: 0123 (answers P0123-1)
+- Category: Architecture
+- Status: accepted (developer, with changes)
+
+**Context.** P0123-1 designs D0082 item 4 to 6: typed date and key predicates, coverage per calendar window, sort, period groups, group paging, dimensions through to-one relations, multiempresa keys, an `order_items` root, `total` on request and a compact `describe`.
+
+**Decision.** P0123-1 is accepted, with these changes from the developer:
+1. Personal data is returned as stored. `tax_id` is a normal field under the module grants (D0065): no opaque group identifier, no redaction in echoes. A separate proxy of the developer masks personal data before agents see it; the Gateway does not duplicate that.
+2. A seller is the same person across accounts when the seller's CPF is the same. Seller groups and filters across accounts use that CPF. If the replica does not store it, the implementation adds it from the documented seller or contact model.
+3. No `group_scope: "combined"`. A read over several accounts returns its groups per account, keyed by business keys (`sku`, `tax_id`, seller CPF); the agent adds totals across accounts. Stock is per account. The MCP does not compute what an agent can add.
+4. The developer authorizes the live checks of the window mappings with the pilot credential, which Olist limits to reads. Each check is a manual, read-only step outside tests and the gate, recorded in `docs/status.md` with dates, counts and page facts only, never record values. A mapping proves coverage only after its check.
+5. An invoice has a creation date and an authorization date (SEFAZ). The live check finds which date the list filter uses and which field holds each date. A window applies only to the date the filter really uses; the other date uses whole-list proof.
+
+**Consequences.** Implementation follows the P0123-1 split (A to H), without the redaction and combined-scope parts. ARCH.md gains the window coverage, sort and dimension rules. Refines D0063 (total), D0064 (paging order) and D0072 (coverage unit).

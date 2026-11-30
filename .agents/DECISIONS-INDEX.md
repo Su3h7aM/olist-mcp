@@ -20,6 +20,8 @@ Rules:
 - [D0062](DECISIONS.md#d0062-our-api-has-the-capabilities-of-the-olist-api-under-our-own-names) Our API has the capabilities of the Olist API, under our own names. accepted.
 - [D0063](DECISIONS.md#d0063-identifiers-are-english-in-snake_case-account-values-stay-as-they-are) Identifiers are English in `snake_case`; account values stay as they are. accepted.
 - [D0064](DECISIONS.md#d0064-mcp-reads-are-typed-queries-over-the-replica-the-olist-api-only-loads-data) MCP reads are typed queries over the replica; the Olist API only loads data. accepted.
+- [D0082](DECISIONS.md#d0082-mcp-read-surface-after-the-agent-usage-report) MCP read surface after the agent usage report; multiempresa identity by SKU, CPF/CNPJ and seller CPF. accepted.
+- [D0083](DECISIONS.md#d0083-business-dates-window-coverage-and-dimensions-in-mcp-reads) Business dates, window coverage and dimensions in MCP reads (answers P0123-1). accepted.
 - [D0072](DECISIONS.md#d0072-a-list-read-stays-answerable-while-its-resource-syncs) A list read stays answerable while its resource syncs. accepted.
 - [D0067](DECISIONS.md#d0067-a-relation-exists-only-when-the-database-can-prove-it-and-the-compiler-uses-it) A relation exists only when the database can prove it, and the compiler uses it. accepted.
 - [D0073](DECISIONS.md#d0073-only-the-parent-column-owns-a-child-collection) Only the parent column owns a child collection. accepted.

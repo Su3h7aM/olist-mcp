@@ -17,6 +17,7 @@ Rules:
 
 
 ## Accepted
+- [P0123-1](PROPOSALS.md#p0123-1-add-business-dates-window-coverage-and-dimensions-to-mcp-reads) Add business dates, window coverage and dimensions to MCP reads. Issue 0123. accepted (D0083).
 - [P0121-1](PROPOSALS.md#p0121-1-return-live-documents-through-mcp) Return live documents through MCP. Issue 0121. accepted as D0081.
 - [P0114-1](PROPOSALS.md#p0114-1-answer-list-only-reads-and-refresh-the-list-during-the-first-detail-load) Answer list-only reads and refresh the list during the first detail load. Issue 0114. accepted as D0078.
 - [P0115-1](PROPOSALS.md#p0115-1-discover-mcp-argument-schemas-on-demand) Discover MCP argument schemas on demand. Issue 0115. accepted (D0077).
