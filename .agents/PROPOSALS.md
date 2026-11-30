@@ -569,3 +569,18 @@ Remove all three scripts. No new script of our own (D0060).
 A collection with a separate fetch must have a completed fetch within the interval of its sync stage. For receivable and payable receipts, the parent detail refresh policy sets this interval at one hour. Use the resource interval when the stage has no separate interval. Known-ID reads retain their existing age limits and load on demand.
 
 **Architecture amendment.** Update the coverage rule at `ARCH.md:119` to distinguish list completion checks, separately fetched collections, and known-ID detail age. Keep the existing list generation for paging.
+
+### P0115-1: Discover MCP argument schemas on demand
+
+- Date: 2026-11-30
+- Issue: 0115
+- Author: agent-6
+- Status: accepted (D0077)
+
+**Context.** A local `tools/list` with two fictional accounts and all module capabilities returns 360,039 bytes. The read tool uses 145,133 bytes across 30 root entities. Include definitions use about 79,897 bytes, field choices 16,746 bytes, and predicates 16,693 bytes. The 143 write tools use 214,691 bytes, of which 125,837 bytes are body schemas and their definitions.
+
+**Options.** (1) Deduplicate identical `$defs`. Clients retain schema validation and autocomplete. The list still grows with each entity and each write. (2) Publish a compact read schema with an entity enum and shared argument shapes. Add a read-only `describe` tool that returns the full, grant-filtered schema for one entity, including its permitted paths. Keep full write schemas in the list. (3) Extend option 2 to writes. Keep each tool name, description, annotations and required argument names in the list. Return the full input schema for one granted write tool on request. MCP resources could carry these schemas, but a tool works through the same discovery and call flow the Gateway already supports.
+
+**Recommendation.** Option 3. Clients still get root-entity autocomplete and common argument validation. They get field, predicate, relation and write-body validation and autocomplete from the full schema after discovery, if their host uses it. The read planner keeps its typed validation, permission proof and budgets (D0064–D0066). Read `invalid_arguments` names the entity and argument path and gives a correction. Invalid write inputs identify the tool and direct the caller to its full schema. Write validation, stable keys and tool annotations still apply. Derive both forms from the model and the write catalog so that new entries appear automatically.
+
+**Answer (coordinator).** Option 3. Keep the full-grant list under 50 KB. Describe one granted entity or mutation at a time. Use the same response for unknown and ungranted names. Preserve server validation and write annotations.

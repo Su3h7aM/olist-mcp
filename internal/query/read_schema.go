@@ -1,6 +1,7 @@
 package query
 
 import (
+	"encoding/json"
 	"maps"
 	"slices"
 	"strconv"
@@ -19,7 +20,7 @@ func (r *TypedReader) ReadSchema(credential *policy.Credential) map[string]any {
 		return nil
 	}
 	var roots []schema
-	b := discovery{model: r.model, definitions: make(schema), selectors: make(map[selectorKey]string)}
+	b := discovery{model: r.model, definitions: make(schema), selectors: make(map[selectorKey]string), shapes: make(map[string]string)}
 	for index, entity := range r.model.entities {
 		if entity.demand.operation == "" && entity.listOperation == "" {
 			continue
@@ -73,6 +74,7 @@ type discovery struct {
 	model       readModel
 	definitions schema
 	selectors   map[selectorKey]string
+	shapes      map[string]string
 }
 
 type selectorKey struct {
@@ -160,14 +162,25 @@ func (b *discovery) relation(edge relationDescriptor, accounts map[string]map[ca
 	key := selectorKey{edge.to, depth, strings.Join(slices.Sorted(maps.Keys(accounts)), ","), edge.name}
 	name, ok := b.selectors[key]
 	if !ok {
-		name = "include_" + edge.name + "_" + strconv.Itoa(len(b.selectors))
-		b.selectors[key] = name
 		child := b.selector(edge.to, accounts, depth)
 		child["required"] = []string{"relation", "fields"}
 		props := child["properties"].(schema)
 		props["relation"] = enumSchema([]string{edge.name})
 		props["match"] = schema{"type": "boolean", "description": "Require at least one matching related row."}
-		b.definitions[name] = child
+		// Child definitions already share references, so identical shapes
+		// compare equal even when their grants or remaining depth differ.
+		encoded, err := json.Marshal(child)
+		if err != nil {
+			panic(err)
+		}
+		shape := string(encoded)
+		name, ok = b.shapes[shape]
+		if !ok {
+			name = "include_" + edge.name + "_" + strconv.Itoa(len(b.shapes))
+			b.shapes[shape] = name
+			b.definitions[name] = child
+		}
+		b.selectors[key] = name
 	}
 	return schemaRef(name)
 }
