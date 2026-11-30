@@ -88,6 +88,19 @@ func (r Resource) completeSweep(ctx context.Context, tx Tx, account string, revi
 	if tag.RowsAffected() != 1 {
 		return 0, ErrSweepChanged
 	}
+	// Publication can exclude a row without changing the row itself. Count that
+	// change before replacing the revision used to admit it.
+	_, err = tx.Exec(ctx, `SELECT replica.count_table_change($1,$2)
+ WHERE EXISTS (SELECT FROM replica_coverage c
+ WHERE c.account_id=$1 AND c.resource=$2 AND c.list_revision IS NOT NULL AND c.list_revision<>$3
+ AND EXISTS (SELECT FROM `+r.Table()+` p
+  WHERE p.account_id=$1 AND p.deleted_at IS NULL AND p.missed_scans=0
+  AND COALESCE(replica.list_membership(p.scan_revision,p.list_revision,c.list_revision),false)
+      IS DISTINCT FROM COALESCE(replica.list_membership(p.scan_revision,p.list_revision,$3),false))
+ )`, account, r.Name, revision)
+	if err != nil {
+		return 0, err
+	}
 	_, err = tx.Exec(ctx, `INSERT INTO replica_coverage (account_id,resource,list_revision) VALUES ($1,$2,$3)
  ON CONFLICT (account_id,resource) DO UPDATE SET list_revision=excluded.list_revision`, account, r.Name, revision)
 	if err == nil && len(windowMappings[r]) > 0 {
