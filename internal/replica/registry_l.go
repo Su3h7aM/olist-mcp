@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -21,9 +20,6 @@ const (
 )
 
 var ServiceOrders = Resource{Name: "service_orders", Label: "Service orders", Interval: 15 * time.Minute}
-
-var serviceOrderListFields = strings.Fields("id situacao data dataPrevista valor numeroOrdemServico cliente marcadores")
-var serviceOrderDetailFields = strings.Fields("id situacao data dataPrevista totalServicos totalOrdemServico totalPecas numeroOrdemServico equipamento equipamentoSerie descricaoProblema observacoes orcar orcado observacoesServico observacoesInternas alqComissao vlrComissao idForma idContaContabil desconto idListaPreco idLocalPrestacao idDeposito dataConclusao vendedor contato tecnico categoria formaRecebimento")
 
 var serviceOrderTypedFields = []typedField{
 	{column: "status", detailPath: "situacao"},
@@ -72,15 +68,12 @@ func parityGroupL() []ResourceSpec {
 	}}
 }
 
-func serviceOrderFields(body []byte, allowed []string) (fields, int64, error) {
+// serviceOrderFields accepts keys that the contract does not document: Olist
+// adds fields (live: formaPagamento), and raw keeps them.
+func serviceOrderFields(body []byte) (fields, int64, error) {
 	var item fields
 	if json.Unmarshal(body, &item) != nil || item.id("id") <= 0 {
 		return nil, 0, telemetry.NewCause("invalid service order identity")
-	}
-	for name := range item {
-		if !slices.Contains(allowed, name) {
-			return nil, 0, telemetry.NewCause("unknown service order field")
-		}
 	}
 	return item, item.id("id"), nil
 }
@@ -89,7 +82,7 @@ func serviceOrderFields(body []byte, allowed []string) (fields, int64, error) {
 // live shape. The contract gap is recorded in docs/olist-api.md.
 func DecodeServiceOrderPage(body []byte, limit, offset int64) (ListPage, error) {
 	page, err := decodeResourcePage(body, limit, offset, func(item []byte) (int64, error) {
-		_, id, err := serviceOrderFields(item, serviceOrderListFields)
+		_, id, err := serviceOrderFields(item)
 		return id, err
 	})
 	if err == nil {
@@ -98,7 +91,7 @@ func DecodeServiceOrderPage(body []byte, limit, offset int64) (ListPage, error) 
 	if offset != 0 || limit < 1 {
 		return ListPage{}, telemetry.NewCause("invalid service order list")
 	}
-	if _, _, recordErr := serviceOrderFields(body, serviceOrderListFields); recordErr != nil {
+	if _, _, recordErr := serviceOrderFields(body); recordErr != nil {
 		return ListPage{}, recordErr
 	}
 	page.Items = []json.RawMessage{body}
@@ -143,7 +136,7 @@ func serviceOrderReferences(item fields, detail bool) ([]reference, error) {
 }
 
 func serviceOrderDependencies(body []byte) ([]Dependency, error) {
-	item, _, err := serviceOrderFields(body, serviceOrderDetailFields)
+	item, _, err := serviceOrderFields(body)
 	if err != nil {
 		return nil, err
 	}
@@ -204,7 +197,7 @@ func storeServiceOrderPage(ctx context.Context, tx Tx, account string, page List
  WHERE (s.deleted_at IS NULL OR s.revision < excluded.revision)
   AND replica.observation_is_current(COALESCE(s.list_revision,0),excluded.list_revision,NULL,NULL)`
 	for i, body := range page.Items {
-		item, id, err := serviceOrderFields(body, serviceOrderListFields)
+		item, id, err := serviceOrderFields(body)
 		if err != nil {
 			return err
 		}
@@ -240,7 +233,7 @@ func storeServiceOrderPage(ctx context.Context, tx Tx, account string, page List
 }
 
 func storeServiceOrderDetail(ctx context.Context, tx Tx, account string, upstreamID, revision int64, body []byte) error {
-	item, id, err := serviceOrderFields(body, serviceOrderDetailFields)
+	item, id, err := serviceOrderFields(body)
 	if err != nil || id != upstreamID {
 		return telemetry.NewCause("invalid service order detail")
 	}

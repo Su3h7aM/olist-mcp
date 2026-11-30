@@ -31,8 +31,6 @@ func TestDecodeServiceOrderPageRejectsInvalidShapes(t *testing.T) {
 		`{}`,
 		`[]`,
 		`{"id":0}`,
-		`{"id":42,"unknown":true}`,
-		`{"id":42,"totalServicos":1}`,
 		`{"itens":[{"id":42},{"id":42}],"paginacao":{"limit":100,"offset":0,"total":2}}`,
 		`{"itens":[{"id":42}],"paginacao":{"limit":100,"offset":0,"total":2}}`,
 		`{"itens":[],"paginacao":{"limit":100,"offset":0,"total":0},"extra":true}`,
@@ -104,5 +102,17 @@ func TestServiceOrderDependencies(t *testing.T) {
 		if deps[i] != want[i] {
 			t.Fatalf("dependency %d = %+v, want %+v", i, deps[i], want[i])
 		}
+	}
+}
+
+// Olist sends fields that the contract does not document; the decoder keeps
+// them in raw and must not refuse the record.
+func TestServiceOrderAcceptsUndocumentedFields(t *testing.T) {
+	body := []byte(`{"id":42,"situacao":"3","formaPagamento":null,"unlisted":{"a":1}}`)
+	if _, id, err := serviceOrderFields(body); err != nil || id != 42 {
+		t.Fatalf("detail with undocumented fields: id %d, err %v", id, err)
+	}
+	if page, err := DecodeServiceOrderPage([]byte(`{"itens":[{"id":42,"formaPagamento":null}],"paginacao":{"limit":100,"offset":0,"total":1}}`), 100, 0); err != nil || len(page.Items) != 1 {
+		t.Fatalf("list with undocumented fields: %+v, %v", page, err)
 	}
 }
