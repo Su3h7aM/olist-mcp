@@ -23,7 +23,8 @@ func (r *TypedReader) Read(ctx context.Context, credential *policy.Credential, r
 	ctx, cancel := context.WithTimeout(ctx, ReadTimeout)
 	defer cancel()
 	var header struct {
-		Entity string `json:"entity"`
+		Entity string          `json:"entity"`
+		Offset json.RawMessage `json:"offset"`
 	}
 	_ = json.Unmarshal(raw, &header)
 	var input readInput
@@ -31,6 +32,9 @@ func (r *TypedReader) Read(ctx context.Context, credential *policy.Credential, r
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&input); err != nil {
 		return ReadPage{}, invalidArgument(header.Entity, rejectedArgumentPath(raw), "Call describe for the argument names and types.", nil)
+	}
+	if input.Cursor != "" && header.Offset != nil {
+		return ReadPage{}, invalidArgument(input.Entity, "offset", "Remove the offset when you use a cursor.", nil)
 	}
 	if input.Accounts != nil && len(input.Accounts) == 0 {
 		return ReadPage{}, invalidArgument(input.Entity, "accounts", "Select at least one account or omit accounts.", nil)
@@ -88,14 +92,15 @@ func (r *TypedReader) Read(ctx context.Context, credential *policy.Credential, r
 	input.Accounts = accountScopes
 	cursorValue := input.Cursor
 	input.Cursor = ""
-	scope := cursorScope(credential, input, grants)
+	scoped := input
+	scoped.Offset = 0
+	scope := cursorScope(credential, scoped, grants)
 	cursor, err := r.parseCursor(cursorValue, scope)
 	if err != nil {
 		return ReadPage{}, err
 	}
 	if cursorValue != "" {
 		input.After = &cursor.Key
-		input.Offset = 0
 	}
 	return r.execute(ctx, input.readRequest, grants, slugs, cursor, scope, actions)
 }

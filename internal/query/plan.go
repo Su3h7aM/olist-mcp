@@ -13,13 +13,14 @@ import (
 )
 
 type readRequest struct {
-	Entity  string   `json:"entity"`
-	ID      int64    `json:"id,omitempty"`
-	Offset  int      `json:"offset,omitempty"`
-	After   *readKey `json:"-"`
-	GroupBy []string `json:"group_by,omitempty"`
-	Count   bool     `json:"count,omitempty"`
-	Sum     []string `json:"sum,omitempty"`
+	Entity  string      `json:"entity"`
+	ID      int64       `json:"id,omitempty"`
+	Offset  int         `json:"offset,omitempty"`
+	After   *readKey    `json:"-"`
+	OrderBy []readOrder `json:"order_by,omitempty"`
+	GroupBy []string    `json:"group_by,omitempty"`
+	Count   bool        `json:"count,omitempty"`
+	Sum     []string    `json:"sum,omitempty"`
 	readSelection
 }
 
@@ -46,6 +47,8 @@ type readPredicate struct {
 type readKey struct {
 	AccountID string
 	OlistID   int64
+	Date      json.RawMessage `json:",omitempty"`
+	NullDate  bool            `json:",omitempty"`
 }
 
 // One grant per selected account. Policy supplies only read capabilities and
@@ -83,6 +86,8 @@ type readPlan struct {
 	Offset       int
 	After        *readKey
 	EstRows      int
+	Sort         *fieldDescriptor
+	Descending   bool
 	Count        bool
 	Sum          []fieldDescriptor
 }
@@ -156,6 +161,8 @@ func (m readModel) planRead(tableFor func(string) (string, bool), request readRe
 		return plan, invalidArgument(request.Entity, "offset", "Remove the offset when you use id or a cursor.", nil)
 	case request.ID > 0 && request.After != nil:
 		return plan, invalidArgument(request.Entity, "cursor", "Remove the cursor when you use id.", nil)
+	case request.ID > 0 && len(request.OrderBy) != 0:
+		return plan, invalidArgument(request.Entity, "order_by", "Remove order_by when you use id.", nil)
 	case request.ID > 0 && request.Limit > 1:
 		return plan, invalidArgument(request.Entity, "limit", "Use a limit of 1 when you use id.", nil)
 	}
@@ -184,7 +191,22 @@ func (m readModel) planRead(tableFor func(string) (string, bool), request readRe
 	if err != nil {
 		return readPlan{}, err
 	}
-	if len(request.Sum) > p.limits.Nodes-p.nodes {
+	if len(request.OrderBy) != 0 {
+		if aggregate || len(request.OrderBy) != 1 {
+			return readPlan{}, invalidArgument(request.Entity, "order_by", "Select one date field for a record list.", nil)
+		}
+		order := request.OrderBy[0]
+		field, ok := queryField(root.Entity, order.Field)
+		if order.Metric != "" || !ok || !dateOrderField(field) {
+			return readPlan{}, invalidArgument(request.Entity, "order_by[0].field", "Select a date field that supports sorting.", fieldChoices(root.Entity, dateOrderField))
+		}
+		if order.Direction != "asc" && order.Direction != "desc" {
+			return readPlan{}, invalidArgument(request.Entity, "order_by[0].direction", "Select asc or desc.", nil)
+		}
+		root.requireFor(field.observed, "field "+field.name)
+		plan.Sort, plan.Descending = &field, order.Direction == "desc"
+	}
+	if len(request.Sum)+len(request.OrderBy) > p.limits.Nodes-p.nodes {
 		return readPlan{}, nodeLimit(p.limits.Nodes)
 	}
 	for i, name := range request.Sum {

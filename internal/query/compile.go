@@ -83,11 +83,6 @@ func (p readPlan) statement() readStatement {
 		revision := "(" + revisions + ")[array_position(" + accountArray + "," + alias + ".account_id)]"
 		predicates = append(predicates, listMembership(alias, revision))
 	}
-	if p.After != nil {
-		account := b.arg(p.After.AccountID, "text") + "::uuid"
-		id := b.arg(p.After.OlistID, "bigint")
-		predicates = append(predicates, "("+alias+".account_id,"+alias+".olist_id)>("+account+","+id+")")
-	}
 	limit := p.Root.Limit
 	if p.ID == 0 {
 		limit++
@@ -97,17 +92,38 @@ func (p readPlan) statement() readStatement {
 		return readStatement{SQL: statement, Args: b.args, ScanRevisions: generation}
 	}
 	columns := scanColumns(p.Root)
+	ordering := " ORDER BY " + alias + ".account_id," + alias + ".olist_id"
+	key := "NULL::jsonb"
+	tie := "(" + alias + ".account_id," + alias + ".olist_id)"
+	if p.Sort != nil {
+		if !slices.Contains(columns, p.Sort.column) {
+			columns = append(columns, p.Sort.column)
+		}
+		expr := alias + "." + ident(p.Sort.column)
+		dateKey := sortKey{expr: expr, kind: p.Sort.kind, desc: p.Descending}
+		ordering = orderBy([]sortKey{dateKey, {expr: alias + ".account_id"}, {expr: alias + ".olist_id"}})
+		key = "to_jsonb(" + expr + ")"
+		if p.After != nil {
+			boundary := "NULL::" + string(p.Sort.kind)
+			if !p.After.NullDate {
+				boundary = "(" + b.arg(string(p.After.Date), "text") + "::jsonb #>> '{}')::" + string(p.Sort.kind)
+			}
+			predicates = append(predicates, afterKeys([]sortKey{dateKey}, []string{boundary}, tie+">"+b.rowTieKey(p.After)))
+		}
+	} else if p.After != nil {
+		predicates = append(predicates, tie+">"+b.rowTieKey(p.After))
+	}
 	var page strings.Builder
 	page.WriteString("WITH root_page AS MATERIALIZED (SELECT " + columnList(columns, alias))
 	page.WriteString(" FROM " + replicaTable(p.Root.Table) + " " + alias + where(predicates))
-	page.WriteString(" ORDER BY " + alias + ".account_id," + alias + ".olist_id LIMIT " + b.arg(limit, "bigint"))
+	page.WriteString(ordering + " LIMIT " + b.arg(limit, "bigint"))
 	if p.Offset > 0 {
 		page.WriteString(" OFFSET " + b.arg(p.Offset, "bigint"))
 	}
 	page.WriteString(") ")
 	projection, joins, issue := b.projection(p.Root, alias)
-	page.WriteString("SELECT " + alias + ".account_id::text," + alias + ".olist_id," + projection + "," + issue)
-	page.WriteString(" FROM root_page " + alias + joins + " ORDER BY " + alias + ".account_id," + alias + ".olist_id")
+	page.WriteString("SELECT " + alias + ".account_id::text," + alias + ".olist_id," + projection + "," + issue + "," + key)
+	page.WriteString(" FROM root_page " + alias + joins + ordering)
 	return readStatement{SQL: page.String(), Args: b.args, ScanRevisions: generation}
 }
 
@@ -143,12 +159,16 @@ func (b *sqlRead) groupStatement(plan readPlan, alias string, predicates []strin
 	}
 	data := "jsonb_build_object('group'," + group + ",'metrics'," + jsonObject(metrics) + ")"
 	keys := strings.Join(groupColumns, ",")
-	statement := "SELECT " + groupColumns[0] + "::text,NULL::bigint," + data + "," + issue +
+	statement := "SELECT " + groupColumns[0] + "::text,NULL::bigint," + data + "," + issue + ",NULL::jsonb" +
 		" FROM " + source + " GROUP BY " + keys + " ORDER BY " + keys + " LIMIT " + b.arg(limit, "bigint")
 	if plan.Offset > 0 {
 		statement += " OFFSET " + b.arg(plan.Offset, "bigint")
 	}
 	return statement
+}
+
+func (b *sqlRead) rowTieKey(key *readKey) string {
+	return "(" + b.arg(key.AccountID, "text") + "::uuid," + b.arg(key.OlistID, "bigint") + ")"
 }
 
 const accountArray = "($1::text[])::uuid[]"

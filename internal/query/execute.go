@@ -223,7 +223,8 @@ func (r *TypedReader) snapshot(ctx context.Context, plan readPlan, demand readDe
 	if err != nil {
 		return ReadPage{}, nil, err
 	}
-	if cursor.Key.OlistID != 0 && (gap != nil || !slices.Equal(cursor.Generations, generations)) {
+	proof := cursorProof(generations)
+	if cursor.Version != 0 && (gap != nil || cursor.Proof != proof) {
 		return ReadPage{}, nil, invalidCursor
 	}
 	if gap != nil {
@@ -239,14 +240,14 @@ func (r *TypedReader) snapshot(ctx context.Context, plan readPlan, demand readDe
 			return ReadPage{}, nil, err
 		}
 	}
-	page, err := r.collect(ctx, tx, plan, statement, slugs, generations, scope)
+	page, err := r.collect(ctx, tx, plan, statement, slugs, proof, scope)
 	if err != nil {
 		return ReadPage{}, nil, err
 	}
 	return page, nil, tx.Commit(ctx)
 }
 
-func (r *TypedReader) collect(ctx context.Context, tx pgx.Tx, plan readPlan, statement readStatement, slugs map[string]string, generations []readGeneration, scope [32]byte) (ReadPage, error) {
+func (r *TypedReader) collect(ctx context.Context, tx pgx.Tx, plan readPlan, statement readStatement, slugs map[string]string, proof [32]byte, scope [32]byte) (ReadPage, error) {
 	rows, err := tx.Query(ctx, statement.SQL, statement.Args...)
 	if err != nil {
 		return ReadPage{}, err
@@ -261,14 +262,14 @@ func (r *TypedReader) collect(ctx context.Context, tx pgx.Tx, plan readPlan, sta
 				return ReadPage{}, groupLimit(plan.Root.Limit)
 			}
 			page.HasMore = true
-			page.Cursor = r.signCursor(pageCursor{Key: last, Generations: generations}, scope)
+			page.Cursor = r.signCursor(pageCursor{Key: last, Proof: proof}, scope)
 			break
 		}
 		var account string
 		var id *int64
-		var data json.RawMessage
+		var data, boundary json.RawMessage
 		var issue *string
-		if err := rows.Scan(&account, &id, &data, &issue); err != nil {
+		if err := rows.Scan(&account, &id, &data, &issue, &boundary); err != nil {
 			return ReadPage{}, err
 		}
 		if issue != nil {
@@ -280,7 +281,7 @@ func (r *TypedReader) collect(ctx context.Context, tx pgx.Tx, plan readPlan, sta
 			}
 		}
 		if id != nil {
-			last = readKey{AccountID: account, OlistID: *id}
+			last = readKey{AccountID: account, OlistID: *id, Date: boundary, NullDate: plan.Sort != nil && boundary == nil}
 		}
 		bytes += len(data)
 		if bytes > MaxResultBytes {

@@ -3,6 +3,7 @@ package query
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 )
@@ -13,9 +14,13 @@ type readGeneration struct {
 	Related  string
 }
 
+const cursorVersion = 1
+const maxCursorLength = 2048
+
 type pageCursor struct {
-	Key         readKey
-	Generations []readGeneration
+	Version int
+	Key     readKey
+	Proof   [32]byte
 }
 
 func newCursorCipher(key []byte) (cipher.AEAD, error) {
@@ -27,6 +32,7 @@ func newCursorCipher(key []byte) (cipher.AEAD, error) {
 }
 
 func (r *TypedReader) signCursor(cursor pageCursor, scope [32]byte) string {
+	cursor.Version = cursorVersion
 	body, _ := json.Marshal(cursor)
 	return base64.RawURLEncoding.EncodeToString(r.cursor.Seal(nil, nil, body, scope[:]))
 }
@@ -36,7 +42,7 @@ func (r *TypedReader) parseCursor(value string, scope [32]byte) (pageCursor, err
 	if value == "" {
 		return cursor, nil
 	}
-	if len(value) > 2048 {
+	if len(value) > maxCursorLength {
 		return cursor, invalidCursor
 	}
 	data, err := base64.RawURLEncoding.DecodeString(value)
@@ -44,8 +50,14 @@ func (r *TypedReader) parseCursor(value string, scope [32]byte) (pageCursor, err
 		return cursor, invalidCursor
 	}
 	body, err := r.cursor.Open(nil, nil, data, scope[:])
-	if err != nil || json.Unmarshal(body, &cursor) != nil || cursor.Key.OlistID < 1 {
+	if err != nil || json.Unmarshal(body, &cursor) != nil || cursor.Version != cursorVersion || cursor.Key.OlistID < 1 {
 		return pageCursor{}, invalidCursor
 	}
 	return cursor, nil
+}
+
+// The cursor compares proof identities independently of how the extent was proved.
+func cursorProof(generations []readGeneration) [32]byte {
+	body, _ := json.Marshal(generations)
+	return sha256.Sum256(body)
 }
