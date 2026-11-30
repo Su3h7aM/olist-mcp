@@ -40,7 +40,11 @@ func TestServiceOrderSync(t *testing.T) {
 			if err != nil || query.Get("limit") != "100" || query.Get("offset") != "0" {
 				return nil, fmt.Errorf("invalid service order pagination: %q", req.RawQuery)
 			}
-			if omit.Load() && account == firstReplicaAccount {
+			partition := query.Get("situacao")
+			if partition == "" {
+				return &olist.Response{Status: http.StatusBadRequest}, nil
+			}
+			if partition != "6" || omit.Load() && account == firstReplicaAccount {
 				body = `{"itens":[],"paginacao":{"limit":100,"offset":0,"total":0}}`
 			} else {
 				body = fmt.Sprintf(`{"itens":[{"id":42,"situacao":6,"data":"2026-11-29","dataPrevista":"2026-12-01 09:30:00","valor":123.45,"numeroOrdemServico":"OS-42","cliente":{"id":7,"nome":"Customer %s"},"marcadores":[{"descricao":"Listed"}]}],"paginacao":{"limit":100,"offset":0,"total":1}}`, name)

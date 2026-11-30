@@ -25,18 +25,20 @@ func registryG() []ResourceSpec {
 		{
 			Resource: ReceivableReceipts, Parent: Receivables, typedFields: receiptTypedFields,
 			Detail: DetailPolicy{
-				Operation:  GetReceivableReceipts,
-				Store:      ReceivableReceipts.storeReceiptDetail,
-				StoreChild: ReceivableReceipts.storeReceiptChild,
+				Operation:        GetReceivableReceipts,
+				Store:            ReceivableReceipts.storeReceiptDetail,
+				StoreChild:       ReceivableReceipts.storeReceiptChild,
+				EmptyOnNoContent: true,
 			},
 			Relations: []ResourceRelation{{"receivable_id", Receivables}},
 		},
 		{
 			Resource: PayableReceipts, Parent: Payables, typedFields: receiptTypedFields,
 			Detail: DetailPolicy{
-				Operation:  GetPayableReceipts,
-				Store:      PayableReceipts.storeReceiptDetail,
-				StoreChild: PayableReceipts.storeReceiptChild,
+				Operation:        GetPayableReceipts,
+				Store:            PayableReceipts.storeReceiptDetail,
+				StoreChild:       PayableReceipts.storeReceiptChild,
+				EmptyOnNoContent: true,
 			},
 			Relations: []ResourceRelation{{"payable_id", Payables}},
 		},

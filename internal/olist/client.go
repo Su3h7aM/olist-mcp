@@ -7,22 +7,23 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
 var (
 	// ErrTimeout reports that the request passed its time limit.
-	ErrTimeout = errors.New("olist: request timed out")
+	ErrTimeout = telemetry.NewCause("olist: request timed out")
 	// ErrTooLarge reports a response body above the size limit.
-	ErrTooLarge = errors.New("olist: response body is too large")
+	ErrTooLarge = telemetry.NewCause("olist: response body is too large")
 	// ErrTransport reports that the request or the response did not get through.
-	ErrTransport = errors.New("olist: transport failure")
+	ErrTransport = telemetry.NewCause("olist: transport failure")
 )
 
 // Config holds the settings of a Client.
@@ -49,13 +50,13 @@ type Client struct {
 func New(cfg Config) (*Client, error) {
 	base, err := url.Parse(cfg.BaseURL)
 	if err != nil || base.Host == "" || (base.Scheme != "https" && base.Scheme != "http") || base.User != nil {
-		return nil, errors.New("olist: BaseURL must be an HTTP URL without credentials")
+		return nil, telemetry.NewCause("olist: BaseURL must be an HTTP URL without credentials")
 	}
 	if cfg.Timeout <= 0 {
-		return nil, errors.New("olist: Timeout must be positive")
+		return nil, telemetry.NewCause("olist: Timeout must be positive")
 	}
 	if cfg.MaxResponseBytes <= 0 {
-		return nil, errors.New("olist: MaxResponseBytes must be positive")
+		return nil, telemetry.NewCause("olist: MaxResponseBytes must be positive")
 	}
 	return &Client{
 		base:    *base,
@@ -107,7 +108,7 @@ func (c *Client) Write(ctx context.Context, method string, r Request, body []byt
 	switch method {
 	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
 	default:
-		return nil, errors.New("olist: invalid write method")
+		return nil, telemetry.NewCause("olist: invalid write method")
 	}
 	r.Header = r.Header.Clone()
 	r.Header.Del("Idempotency-Key")
@@ -117,10 +118,10 @@ func (c *Client) Write(ctx context.Context, method string, r Request, body []byt
 
 func (c *Client) send(ctx context.Context, method string, r Request, payload []byte) (*Response, error) {
 	if !strings.HasPrefix(r.Path, "/") {
-		return nil, errors.New("olist: path must start with a slash")
+		return nil, telemetry.NewCause("olist: path must start with a slash")
 	}
 	if r.Token == "" {
-		return nil, errors.New("olist: token is required")
+		return nil, telemetry.NewCause("olist: token is required")
 	}
 	target, err := c.target(r)
 	if err != nil {
@@ -135,7 +136,7 @@ func (c *Client) send(ctx context.Context, method string, r Request, payload []b
 	}
 	req, err := http.NewRequestWithContext(attempt, method, target, bodyReader)
 	if err != nil {
-		return nil, errors.New("olist: invalid request")
+		return nil, telemetry.NewCause("olist: invalid request")
 	}
 	if r.Header != nil {
 		req.Header = r.Header.Clone()
@@ -166,7 +167,7 @@ func (c *Client) send(ctx context.Context, method string, r Request, payload []b
 func (c *Client) target(r Request) (string, error) {
 	path, err := url.PathUnescape(r.Path)
 	if err != nil {
-		return "", errors.New("olist: invalid path")
+		return "", telemetry.NewCause("olist: invalid path")
 	}
 	u := c.base
 	u.RawPath = strings.TrimRight(c.base.EscapedPath(), "/") + r.Path
@@ -179,7 +180,7 @@ func (c *Client) target(r Request) (string, error) {
 // failure classifies a transport error and removes the URL from it.
 func failure(ctx context.Context, err error) error {
 	if ended := ctx.Err(); ended != nil {
-		return fmt.Errorf("olist: %w", ended)
+		return telemetry.WrapCause("olist", ended)
 	}
 	var urlErr *url.Error
 	if errors.As(err, &urlErr) {
@@ -189,5 +190,5 @@ func failure(ctx context.Context, err error) error {
 	if errors.Is(err, context.DeadlineExceeded) || errors.As(err, &netErr) && netErr.Timeout() {
 		return ErrTimeout
 	}
-	return fmt.Errorf("%w: %w", ErrTransport, err)
+	return errors.Join(ErrTransport, err)
 }

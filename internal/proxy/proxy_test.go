@@ -400,3 +400,19 @@ func TestNewRejectsBadOptions(t *testing.T) {
 		}
 	}
 }
+
+func TestCategoryTreeMirror(t *testing.T) {
+	const root = `{"id":1,"descricao":"Root","filhas":[{"id":2}]}`
+	const tagged = `{"conta":"empresa_01","descricao":"Root","filhas":[{"id":2}],"id":1}`
+	for _, test := range []struct{ body, want string }{
+		{root, tagged},
+		{"[" + root + "]", "[" + tagged + "]"},
+		{`[]`, `[]`},
+	} {
+		h := newHarness(reply{status: http.StatusOK, body: test.body})
+		w := get(t, h.handler(t), "/v1/categorias/todas?contas=empresa_01")
+		if w.Code != http.StatusOK || w.Body.String() != test.want {
+			t.Errorf("mirror category tree: status %d, body %q, want %q", w.Code, w.Body.String(), test.want)
+		}
+	}
+}

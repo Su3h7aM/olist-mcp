@@ -3,8 +3,9 @@ package replica
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"time"
+
+	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
 // Parity group A holds the catalogue lookups of docs/replica-parity.md
@@ -112,7 +113,7 @@ func catalogueLookups() []ResourceSpec {
 func decodeReferenceItems(body []byte, _, offset int64) (ListPage, error) {
 	var page ListPage
 	if offset != 0 {
-		return page, errors.New("invalid unpaginated list")
+		return page, telemetry.NewCause("invalid unpaginated list")
 	}
 	items, total, err := objectItems(paymentMethods.Name, body)
 	if err != nil {
@@ -129,7 +130,7 @@ func decodeReferenceItems(body []byte, _, offset int64) (ListPage, error) {
 // invoice or a quote can name it too.
 func (r Resource) StoreDetailWithFreight(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
 	if id <= 0 || ReferenceID(body) != id {
-		return errors.New("invalid shipping method detail")
+		return telemetry.NewCause("invalid shipping method detail")
 	}
 	row, err := StoreReference(ctx, tx, account, r.Name, revision, body, true)
 	if err != nil || row == nil {
@@ -137,17 +138,17 @@ func (r Resource) StoreDetailWithFreight(ctx context.Context, tx Tx, account str
 	}
 	var f fields
 	if json.Unmarshal(body, &f) != nil {
-		return errors.New("invalid shipping method detail")
+		return telemetry.NewCause("invalid shipping method detail")
 	}
 	var listed []json.RawMessage
 	if data := f["formasFrete"]; len(data) != 0 && string(data) != "null" && json.Unmarshal(data, &listed) != nil {
-		return errors.New("invalid shipping method freight list")
+		return telemetry.NewCause("invalid shipping method freight list")
 	}
 	ids := make([]int64, 0, len(listed))
 	for _, item := range listed {
 		freight := ReferenceID(item)
 		if freight <= 0 {
-			return errors.New("invalid freight method")
+			return telemetry.NewCause("invalid freight method")
 		}
 		ids = append(ids, freight)
 		if _, err := StoreReference(ctx, tx, account, freightMethods.Name, revision, item, true); err != nil {

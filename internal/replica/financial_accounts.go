@@ -3,12 +3,13 @@ package replica
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
 	_ "time/tzdata"
+
+	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
 const (
@@ -52,14 +53,14 @@ func FormatReceivableUpdate(t time.Time) string {
 func receivableUpdatedAt(f fields) (*time.Time, error) {
 	var value string
 	if raw := f["dataAtualizacao"]; raw != nil && json.Unmarshal(raw, &value) != nil {
-		return nil, errors.New("invalid receivable update timestamp")
+		return nil, telemetry.NewCause("invalid receivable update timestamp")
 	}
 	if value == "" {
 		return nil, nil
 	}
 	updated, err := time.ParseInLocation(receivableUpdateLayout, value, brasilia)
 	if err != nil {
-		return nil, errors.New("invalid receivable update timestamp")
+		return nil, telemetry.NewCause("invalid receivable update timestamp")
 	}
 	return &updated, nil
 }
@@ -67,11 +68,11 @@ func receivableUpdatedAt(f fields) (*time.Time, error) {
 func financialFields(body []byte, allowed []string) (fields, int64, error) {
 	var f fields
 	if json.Unmarshal(body, &f) != nil || f.id("id") <= 0 {
-		return nil, 0, errors.New("invalid financial account identity")
+		return nil, 0, telemetry.NewCause("invalid financial account identity")
 	}
 	for name := range f {
 		if !slices.Contains(allowed, name) {
-			return nil, 0, errors.New("unknown financial account field")
+			return nil, 0, telemetry.NewCause("unknown financial account field")
 		}
 	}
 	return f, f.id("id"), nil
@@ -151,7 +152,7 @@ func (r FinancialAccount) StorePage(ctx context.Context, tx Tx, account string, 
 func (r FinancialAccount) StoreDetail(ctx context.Context, tx Tx, account string, upstreamID, revision int64, body []byte) error {
 	f, id, err := financialFields(body, r.detailFields)
 	if err != nil || id != upstreamID {
-		return errors.New("invalid financial account detail")
+		return telemetry.NewCause("invalid financial account detail")
 	}
 	if err := lockResource(ctx, tx, account); err != nil {
 		return err

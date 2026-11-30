@@ -49,7 +49,7 @@ func TestFinancialFoundationsSync(t *testing.T) {
 		case "/usuarios":
 			body = page(`{"id":7,"nome":"Example user","emailComunicacao":"notice@example.test","tipo":""}`)
 		case "/servicos":
-			body = page(`{"id":7,"nome":"Example service","preco":1.1,"situacao":"A"}`)
+			body = page(`{"id":7,"nome":"Example service","preco":1.1,"situacao":"ATIVO"}`)
 		case "/servicos/7":
 			body = `{"id":7,"nome":"Example service","preco":12.345,"situacao":"I","codigoListaServicos":"01.01"}`
 		case "/info":
@@ -66,7 +66,7 @@ func TestFinancialFoundationsSync(t *testing.T) {
 		case "/crm/estagios/7":
 			body = `{"id":7,"descricao":"Detailed stage","ordem":5}`
 		case "/crm/assuntos":
-			body = page(`{"id":7,"assunto":"Listed subject","estagio":{"id":7,"descricao":"Embedded stage"},"totalAcoes":2,"proximaAcao":{"tipo":"D","data":"2026-11-30"}}`)
+			body = page(`{"id":7,"assunto":"Listed subject","estagio":{"id":7,"descricao":"Embedded stage"},"totalAcoes":2,"proximaAcao":{"tipo":"D","data":"2026-11-30 01:23:45"}}`)
 		case "/crm/assuntos/7":
 			body = `{"id":7,"assunto":"Detailed subject","cliente":{"id":7,"nome":"Customer","statusCrm":"L"},"estagio":{"id":7,"descricao":"Embedded stage"},"data":"2026-11-29","dataAtualizacao":"2026-11-29 12:00:00","acoesRecentes":{"limit":5,"total":2,"itens":[]}}`
 		default:

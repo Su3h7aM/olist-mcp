@@ -193,6 +193,9 @@ func (o *Observer) record(ctx context.Context, rt route, id string, status int, 
 	}
 	if report.Cause != nil {
 		attrs = append(attrs, slog.String("cause", telemetry.Describe(report.Cause)))
+		if telemetry.StageOf(report.Cause) != "" {
+			attrs = append(attrs, slog.GroupAttrs("replica_failure", telemetry.FailureFields(report.Cause)...))
+		}
 	}
 	// The line must be written also when the caller is gone.
 	o.logger.LogAttrs(context.WithoutCancel(ctx), level, "request", attrs...)

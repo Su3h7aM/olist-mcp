@@ -3,14 +3,15 @@ package sync
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/Su3h7aM/olist-mcp/internal/jobs"
+	"github.com/Su3h7aM/olist-mcp/internal/olist"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
+	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
 func (s *cycle) detail(ctx context.Context, work *jobs.Work, state Checkpoint, now time.Time) error {
@@ -23,7 +24,7 @@ func (s *cycle) detail(ctx context.Context, work *jobs.Work, state Checkpoint, n
 	return s.loadDetail(ctx, work, state, now, false)
 }
 
-func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoint, now time.Time, rolling bool) error {
+func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoint, now time.Time, rolling bool) (failure error) {
 	policy := s.spec.Detail
 	var id int64
 	var listRevision *int64
@@ -52,6 +53,8 @@ func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoin
 	if err != nil {
 		return err
 	}
+	var res *olist.Response
+	defer func() { failure = observationFailure(failure, policy.Operation, res, id, nil) }()
 	revision, err := replica.ReserveRevision(ctx, s.pool)
 	if err != nil {
 		return err
@@ -65,7 +68,7 @@ func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoin
 		}
 		pathValues = []int64{parent, id}
 	}
-	res, err := s.read(ctx, work.AccountID, policy.Operation, pathValues, nil)
+	res, err = s.read(ctx, work.AccountID, policy.Operation, pathValues, nil)
 	if err != nil {
 		return err
 	}
@@ -81,7 +84,7 @@ func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoin
 		})
 	}
 	if res.Status != http.StatusOK {
-		return fmt.Errorf("%s detail status %d", s.spec.Resource.Name, res.Status)
+		return errUpstreamStatus
 	}
 	var deps []observation
 	if policy.Dependencies != nil {
@@ -110,7 +113,7 @@ func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoin
 	return save(work, state, now, func(ctx context.Context, tx jobs.Tx) error {
 		for _, dep := range deps {
 			if _, err := replica.StoreReference(ctx, tx, work.AccountID, dep.resource, dep.revision, dep.body, true); err != nil {
-				return err
+				return dep.failure(err)
 			}
 		}
 		if err := policy.Store(ctx, tx, work.AccountID, id, revision, res.Body); err != nil {
@@ -119,10 +122,10 @@ func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoin
 		for _, child := range children {
 			spec, ok := replica.ResourceByName(child.resource)
 			if !ok || spec.Detail.StoreChild == nil {
-				return errors.New("unknown child observation")
+				return telemetry.NewCause("unknown child observation")
 			}
 			if err := spec.Detail.StoreChild(ctx, tx, work.AccountID, child.id, child.parentRevision, child.revision, child.body); err != nil {
-				return err
+				return child.failure(err)
 			}
 		}
 		if rolling && policy.Refresh.InvalidateMarkers {

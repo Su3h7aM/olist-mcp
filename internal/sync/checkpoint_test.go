@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -35,5 +36,28 @@ func TestReportedTotal(t *testing.T) {
 		if known != test.known || known && total != test.checkpoint.Total {
 			t.Errorf("%s: total %d, known %t", name, total, known)
 		}
+	}
+}
+
+func TestPartitionedListProgress(t *testing.T) {
+	var state Checkpoint
+	var finished bool
+	for index, test := range []struct{ offset, total, rows, position int64 }{
+		{0, 3, 2, 0}, {2, 3, 1, 2}, {0, 0, 0, 3}, {0, 1, 1, 3},
+	} {
+		if offset := state.Offset - state.Partition.Base; offset != test.offset {
+			t.Fatalf("page %d offset = %d, want %d", index, offset, test.offset)
+		}
+		var page replica.ListPage
+		page.Items = make([]json.RawMessage, test.rows)
+		page.Page.Total = test.total
+		complete, err := state.advanceList(&page, test.offset, 3, false)
+		if err != nil || page.Page.Offset != test.position || complete != (index == 3) {
+			t.Fatalf("page %d position = %d, complete = %t: %v", index, page.Page.Offset, complete, err)
+		}
+		finished = complete
+	}
+	if !finished || state.Offset != 4 || state.Total != 4 {
+		t.Fatalf("completed sweep: %+v", state)
 	}
 }

@@ -2,18 +2,25 @@ package sync
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 
+	"github.com/Su3h7aM/olist-mcp/internal/olist"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
+	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
 type observation struct {
 	resource       string
+	operation      string
 	id             int64
 	revision       int64
 	body           []byte
 	parentRevision int64
+	status         int
+}
+
+func (o observation) failure(err error) error {
+	return observationFailure(err, o.operation, &olist.Response{Status: o.status}, o.id, nil)
 }
 
 func (s *cycle) loadDependencies(ctx context.Context, account string, dependencies []replica.Dependency) ([]observation, error) {
@@ -41,12 +48,14 @@ func (s *cycle) loadDependencies(ctx context.Context, account string, dependenci
 	return records, nil
 }
 
-func (s *cycle) reference(ctx context.Context, account string, dep replica.Dependency, operation string) (*observation, error) {
+func (s *cycle) reference(ctx context.Context, account string, dep replica.Dependency, operation string) (_ *observation, failure error) {
+	var res *olist.Response
+	defer func() { failure = observationFailure(failure, operation, res, dep.ID, nil) }()
 	revision, err := replica.ReserveOrderRevision(ctx, s.pool)
 	if err != nil {
 		return nil, err
 	}
-	res, err := s.read(ctx, account, operation, []int64{dep.ID}, nil)
+	res, err = s.read(ctx, account, operation, []int64{dep.ID}, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -57,10 +66,10 @@ func (s *cycle) reference(ctx context.Context, account string, dep replica.Depen
 		return nil, nil
 	case http.StatusOK:
 		if replica.ReferenceID(res.Body) != dep.ID {
-			return nil, fmt.Errorf("%s detail has the wrong ID", dep.Resource)
+			return nil, telemetry.NewCause("reference detail identity does not match the request")
 		}
-		return &observation{resource: dep.Resource, id: dep.ID, revision: revision, body: res.Body}, nil
+		return &observation{resource: dep.Resource, operation: operation, id: dep.ID, revision: revision, body: res.Body, status: res.Status}, nil
 	default:
-		return nil, fmt.Errorf("%s detail status %d", dep.Resource, res.Status)
+		return nil, errUpstreamStatus
 	}
 }

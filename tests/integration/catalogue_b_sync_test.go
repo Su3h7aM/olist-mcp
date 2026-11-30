@@ -52,6 +52,9 @@ func TestProductCatalogueSync(t *testing.T) {
 				return nil, fmt.Errorf("unexpected category paging %q", req.RawQuery)
 			}
 			body = `{"id":9,"descricao":"Root category","filhas":[{"id":10,"descricao":"Child category","filhas":[]}]}`
+			if account == secondReplicaAccount {
+				body = "[" + body + "]"
+			}
 		case "/categorias/9":
 			categoryDetails.Add(1)
 			body = `{"id":9,"descricao":"Root detail","categoriaPai":null,"filhas":[{"id":10,"descricao":"Child category","filhas":[]}]}`

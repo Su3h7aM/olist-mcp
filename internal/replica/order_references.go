@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
 type reference struct {
@@ -91,7 +93,7 @@ func OrderDependencies(body []byte) ([]Dependency, error) {
 	}
 	var items []fields
 	if data := f["itens"]; data != nil && json.Unmarshal(data, &items) != nil {
-		return nil, errors.New("invalid order items")
+		return nil, telemetry.NewCause("invalid order items")
 	}
 	for _, item := range items {
 		add(Products.Name, item["produto"])
@@ -120,7 +122,7 @@ func ReferenceID(body []byte) int64 {
 func ReferenceLoaded(ctx context.Context, db OrderTx, account string, dep Dependency) (bool, error) {
 	spec, ok := ResourceByName(dep.Resource)
 	if !ok || !spec.Reference {
-		return false, errors.New("unknown order reference resource")
+		return false, telemetry.NewCause("unknown order reference resource")
 	}
 	var loaded bool
 	guard := ""
@@ -136,12 +138,12 @@ func ReferenceLoaded(ctx context.Context, db OrderTx, account string, dep Depend
 func StoreReference(ctx context.Context, tx OrderTx, account, resource string, revision int64, body []byte, detail bool) (*int64, error) {
 	spec, ok := ResourceByName(resource)
 	if !ok || !spec.Reference {
-		return nil, errors.New("unknown order reference resource")
+		return nil, telemetry.NewCause("unknown order reference resource")
 	}
 	var f fields
 	if json.Unmarshal(body, &f) != nil || f.id("id") <= 0 {
 		if detail {
-			return nil, errors.New("invalid order reference")
+			return nil, telemetry.NewCause("invalid order reference")
 		}
 		return nil, nil
 	}

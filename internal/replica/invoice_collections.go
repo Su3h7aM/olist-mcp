@@ -3,9 +3,10 @@ package replica
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
 type invoiceCollection struct {
@@ -48,7 +49,7 @@ func (c invoiceCollection) store(ctx context.Context, tx Tx, account string, par
 	}
 	var bodies []json.RawMessage
 	if json.Unmarshal(raw, &bodies) != nil {
-		return errors.New("invalid invoice collection")
+		return telemetry.NewCause("invalid invoice collection")
 	}
 	typed := projectFields(c.typedFields, true, "p", "raw")
 	var columns, values, assignments strings.Builder
@@ -66,7 +67,7 @@ func (c invoiceCollection) store(ctx context.Context, tx Tx, account string, par
 	for ordinal, body := range bodies {
 		var entry fields
 		if json.Unmarshal(body, &entry) != nil || entry == nil {
-			return errors.New("invalid invoice collection entry")
+			return telemetry.NewCause("invalid invoice collection entry")
 		}
 		args := []any{account, parent, ordinal, body, revision}
 		for _, ref := range c.references {

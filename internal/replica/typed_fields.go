@@ -13,6 +13,8 @@ type typedField struct {
 	column, cast, detailPath, listPath string
 	detailOnly, listOnly               bool
 	enum, listEnum                     string
+	// enumAliases normalize observed spellings to contract codes before lookup.
+	enumAliases map[string]string
 	// Custom enum writers apply their own observation guards.
 	customEnum bool
 	enumSQL    func(string) string

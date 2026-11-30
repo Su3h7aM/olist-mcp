@@ -3,11 +3,12 @@ package replica
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
 // BeginRead opens a read-only transaction for the account IDs granted by policy.
@@ -25,7 +26,7 @@ func BeginSnapshotRead(ctx context.Context, pool *pgxpool.Pool, accountIDs []str
 func beginRead(ctx context.Context, pool *pgxpool.Pool, accountIDs []string, isolation pgx.TxIsoLevel) (pgx.Tx, error) {
 	tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: isolation, AccessMode: pgx.ReadOnly})
 	if err != nil {
-		return nil, fmt.Errorf("begin replica read: %w", err)
+		return nil, telemetry.WrapCause("begin replica read", err)
 	}
 	if _, err = tx.Exec(ctx, "SET LOCAL ROLE gateway_replica_reader"); err == nil {
 		if accountIDs == nil {
@@ -37,7 +38,7 @@ func beginRead(ctx context.Context, pool *pgxpool.Pool, accountIDs []string, iso
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		_ = tx.Rollback(cleanup)
-		return nil, fmt.Errorf("set replica read scope: %w", err)
+		return nil, telemetry.WrapCause("set replica read scope", err)
 	}
 	return tx, nil
 }

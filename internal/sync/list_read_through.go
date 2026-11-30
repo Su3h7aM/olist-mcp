@@ -30,7 +30,7 @@ func recordPage(ctx context.Context, tx pgx.Tx, account string, revision int64, 
 	}
 	// Only an unfiltered, complete response can establish the default ordering.
 	var scan int64
-	if offset == 0 && (spec.Unpaginated || !page.TotalUnknown && page.Page.Total <= limit) && len(params) == pagingParameters(params) {
+	if spec.PartitionFilter == "" && offset == 0 && (spec.Unpaginated || !page.TotalUnknown && page.Page.Total <= limit) && len(params) == pagingParameters(params) {
 		started, err := spec.StartSweep(ctx, tx, account, revision, false)
 		if err != nil {
 			return err

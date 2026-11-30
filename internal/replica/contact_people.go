@@ -6,6 +6,8 @@ import (
 	"errors"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
 // observedContactPeople returns the people of a contact detail and whether the response
@@ -18,12 +20,12 @@ func observedContactPeople(f fields) ([]json.RawMessage, bool, error) {
 	}
 	var people []json.RawMessage
 	if json.Unmarshal(data, &people) != nil || people == nil {
-		return nil, false, errors.New("invalid contact people")
+		return nil, false, telemetry.NewCause("invalid contact people")
 	}
 	for _, person := range people {
 		var row fields
 		if json.Unmarshal(person, &row) != nil || row == nil {
-			return nil, false, errors.New("invalid contact person")
+			return nil, false, telemetry.NewCause("invalid contact person")
 		}
 		if _, err := contactPersonID(row); err != nil {
 			return nil, false, err
@@ -40,7 +42,7 @@ func contactPersonID(person fields) (int64, error) {
 	}
 	var id int64
 	if json.Unmarshal(data, &id) != nil || id <= 0 {
-		return 0, errors.New("invalid contact person identity")
+		return 0, telemetry.NewCause("invalid contact person identity")
 	}
 	return id, nil
 }
@@ -50,7 +52,7 @@ func contactPersonID(person fields) (int64, error) {
 func StoreContactDetail(ctx context.Context, tx Tx, account string, upstreamID, revision int64, body []byte) error {
 	var f fields
 	if json.Unmarshal(body, &f) != nil || upstreamID <= 0 || f.id("id") != upstreamID {
-		return errors.New("invalid contact detail")
+		return telemetry.NewCause("invalid contact detail")
 	}
 	people, observed, err := observedContactPeople(f)
 	if err != nil {
@@ -89,7 +91,7 @@ func StoreContactDetail(ctx context.Context, tx Tx, account string, upstreamID, 
 func storeContactPeople(ctx context.Context, tx Tx, account string, contactID, revision int64, people []json.RawMessage) error {
 	spec, ok := ResourceByName(contactPeople.Name)
 	if !ok {
-		return errors.New("contact people are not registered")
+		return telemetry.NewCause("contact people are not registered")
 	}
 	table, typed := spec.Table(), projectInsert(spec.typedFields)
 	if _, err := tx.Exec(ctx, "DELETE FROM "+table+" WHERE contact_id=$1", contactID); err != nil {

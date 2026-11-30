@@ -4,16 +4,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
-	"maps"
-	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
+)
+
+const (
+	causeItems     = "expected an array in itens"
+	causeListCount = "the page total does not match its records"
 )
 
 // ListPage is an upstream list page. The metadata must agree with the records.
@@ -25,15 +27,27 @@ type ListPage struct {
 }
 
 // DecodeListPage validates pagination and detects short upstream pages.
-func DecodeListPage(body []byte, limit, offset int64) (ListPage, error) {
-	var p ListPage
+func DecodeListPage(body []byte, limit, offset int64) (p ListPage, failure error) {
+	defer func() { failure = responseShapeFailure(failure, body) }()
 	var shape map[string]json.RawMessage
 	var metadata struct{ Limit, Offset, Total *int64 }
-	if json.Unmarshal(body, &shape) != nil || len(shape) != 2 ||
-		json.Unmarshal(shape["paginacao"], &metadata) != nil || metadata.Limit == nil || metadata.Offset == nil || metadata.Total == nil ||
-		json.Unmarshal(shape["itens"], &p.Items) != nil || p.Items == nil ||
-		*metadata.Limit != limit || *metadata.Offset != offset || *metadata.Total < 0 || int64(len(p.Items)) != min(limit, max(*metadata.Total-offset, 0)) {
-		return p, errors.New("invalid list page")
+	if err := json.Unmarshal(body, &shape); err != nil || shape == nil {
+		return p, telemetry.WrapCause("expected a paginated list object", err)
+	}
+	if len(shape) != 2 {
+		return p, telemetry.NewCause("expected only itens and paginacao in the list object")
+	}
+	if err := json.Unmarshal(shape["paginacao"], &metadata); err != nil || metadata.Limit == nil || metadata.Offset == nil || metadata.Total == nil {
+		return p, telemetry.WrapCause("expected integer limit, offset and total in paginacao", err)
+	}
+	if err := json.Unmarshal(shape["itens"], &p.Items); err != nil || p.Items == nil {
+		return p, telemetry.WrapCause(causeItems, err)
+	}
+	if *metadata.Limit != limit || *metadata.Offset != offset || *metadata.Total < 0 {
+		return p, telemetry.NewCause("list pagination does not match the request")
+	}
+	if int64(len(p.Items)) != min(limit, max(*metadata.Total-offset, 0)) {
+		return p, telemetry.NewCause(causeListCount)
 	}
 	p.Page.Limit, p.Page.Offset, p.Page.Total = limit, offset, *metadata.Total
 	return p, nil
@@ -44,13 +58,13 @@ func decodeResourcePage(body []byte, limit, offset int64, identify func([]byte) 
 	if err != nil {
 		return p, err
 	}
-	return p, validateListIDs(p.Items, identify)
+	return p, responseShapeFailure(validateListIDs(p.Items, identify), body)
 }
 
-func decodeResourceArray(body []byte, offset int64, identify func([]byte) (int64, error)) (ListPage, error) {
-	var page ListPage
+func decodeResourceArray(body []byte, offset int64, identify func([]byte) (int64, error)) (page ListPage, failure error) {
+	defer func() { failure = responseShapeFailure(failure, body) }()
 	if offset != 0 || json.Unmarshal(body, &page.Items) != nil || page.Items == nil {
-		return page, errors.New("invalid unpaginated list")
+		return page, telemetry.NewCause("invalid unpaginated list")
 	}
 	page.Page.Total = int64(len(page.Items))
 	return page, validateListIDs(page.Items, identify)
@@ -66,7 +80,7 @@ func decodeResourceList(name string, body []byte, offset int64, identify func([]
 	}
 	var page ListPage
 	if offset != 0 {
-		return page, listShape(name, "got an offset for an unpaginated list")
+		return page, listShape(name, "got an offset for an unpaginated list", "", telemetry.NewCause("unpaginated list cannot have an offset"))
 	}
 	items, total, err := objectItems(name, body)
 	if err != nil {
@@ -82,25 +96,26 @@ func decodeResourceList(name string, body []byte, offset int64, identify func([]
 func objectItems(name string, body []byte) ([]json.RawMessage, int64, error) {
 	var shape map[string]json.RawMessage
 	if json.Unmarshal(body, &shape) != nil || shape == nil {
-		return nil, 0, listShape(name, "got "+jsonKind(body))
+		return nil, 0, listShape(name, "got ", jsonKind(body), telemetry.NewCause("expected an array or a list object"))
 	}
 	items := shape["itens"]
 	if items == nil {
-		return nil, 0, listShape(name, "got object with keys "+objectKeys(shape))
+		keys, _ := objectKeys(shape)
+		return nil, 0, listShape(name, "got object with keys ", keys, errListItemsMissing)
 	}
 	var records []json.RawMessage
 	if json.Unmarshal(items, &records) != nil || records == nil {
-		return nil, 0, listShape(name, "got itens of "+jsonKind(items))
+		return nil, 0, listShape(name, "got itens of ", jsonKind(items), telemetry.NewCause(causeItems))
 	}
 	total := int64(len(records))
 	if pagination := shape["paginacao"]; pagination != nil {
 		var metadata struct{ Total *int64 }
 		if json.Unmarshal(pagination, &metadata) != nil {
-			return nil, 0, listShape(name, "got paginacao of "+jsonKind(pagination))
+			return nil, 0, listShape(name, "got paginacao of ", jsonKind(pagination), telemetry.NewCause("expected an object in paginacao"))
 		}
 		if metadata.Total != nil {
 			if *metadata.Total != total {
-				return nil, 0, listShape(name, "the page total does not match its records")
+				return nil, 0, listShape(name, causeListCount, "", telemetry.NewCause(causeListCount))
 			}
 			total = *metadata.Total
 		}
@@ -110,15 +125,35 @@ func objectItems(name string, body []byte) ([]json.RawMessage, int64, error) {
 
 // listShape names a problem of a response shape. It holds the keys of an object
 // and no value of it, so a log line can print it (see telemetry.Failure).
-func listShape(name, problem string) error {
-	return &telemetry.Failure{Detail: name + " list: expected array or page, " + problem}
+var errListItemsMissing = telemetry.NewCause("list object is missing itens")
+
+func listShape(name, problem, shape string, cause error) error {
+	return &telemetry.Failure{Detail: name + " list: expected array or page, " + problem + shape, Cause: cause}
+}
+
+func responseShapeFailure(err error, body []byte) error {
+	if err == nil {
+		return nil
+	}
+	shape := "response is " + jsonKind(body)
+	var object map[string]json.RawMessage
+	if json.Unmarshal(body, &object) == nil && object != nil {
+		keys, unknown := objectKeys(object)
+		shape += " with keys " + keys
+		if unknown != 0 {
+			shape += " and " + strconv.Itoa(unknown) + " unrecognized keys"
+		}
+	}
+	return &telemetry.Failure{Detail: shape, Cause: err}
 }
 
 // jsonKind names the kind of a JSON value without its content.
 func jsonKind(body []byte) string {
 	switch trimmed := bytes.TrimSpace(body); {
 	case len(trimmed) == 0:
-		return "nothing"
+		return "empty"
+	case !json.Valid(trimmed):
+		return "invalid JSON"
 	case trimmed[0] == '[':
 		return "an array"
 	case trimmed[0] == '{':
@@ -134,22 +169,26 @@ func jsonKind(body []byte) string {
 	}
 }
 
-// objectKeys names the keys of an object, never its values. It caps the count, so
-// that a hostile response cannot make a long log line.
-func objectKeys(shape map[string]json.RawMessage) string {
-	keys := slices.Sorted(maps.Keys(shape))
-	if len(keys) > 8 {
-		keys = append(keys[:8:8], fmt.Sprintf("+%d", len(keys)-8))
+// objectKeys reports only recognized schema keys. Arbitrary keys can hold data.
+func objectKeys(shape map[string]json.RawMessage) (string, int) {
+	var keys []string
+	for _, key := range []string{"conta", "dados", "descricao", "filhas", "id", "itens", "mensagem", "paginacao"} {
+		if _, ok := shape[key]; ok {
+			keys = append(keys, key)
+		}
 	}
-	return "[" + strings.Join(keys, " ") + "]"
+	return "[" + strings.Join(keys, " ") + "]", len(shape) - len(keys)
 }
 
 func validateListIDs(items []json.RawMessage, identify func([]byte) (int64, error)) error {
 	ids := make(map[int64]bool, len(items))
 	for _, item := range items {
 		id, err := identify(item)
-		if err != nil || ids[id] {
-			return errors.New("invalid or duplicate list item")
+		if err != nil {
+			return err
+		}
+		if ids[id] {
+			return telemetry.NewCause("duplicate list item identity")
 		}
 		ids[id] = true
 	}
@@ -181,7 +220,7 @@ func ReserveRevision(ctx context.Context, db interface {
 // that the documented marker item carries.
 func (r Resource) storeMarkers(ctx context.Context, tx Tx, account string, id, revision int64, body []byte, guard string, keys []string) error {
 	if id <= 0 || !validMarkers(body, keys) {
-		return errors.New("invalid resource markers")
+		return telemetry.NewCause("invalid resource markers")
 	}
 	return r.storeMarkerArray(ctx, tx, account, id, revision, body, guard)
 }

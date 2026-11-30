@@ -23,12 +23,27 @@ func TestDecodeCategoryTree(t *testing.T) {
 	if _, err := DecodeCategoryTree([]byte(`{"id":1,"descricao":"Root","filhas":null}`), 100, 0); err != nil {
 		t.Fatalf("tree with null children: %v", err)
 	}
+	for _, test := range []struct {
+		body  string
+		roots int
+		total int64
+	}{
+		{`[]`, 0, 0},
+		{`[{"id":1,"filhas":[{"id":2}]},{"id":3}]`, 2, 3},
+	} {
+		page, err := DecodeCategoryTree([]byte(test.body), 100, 0)
+		if err != nil || len(page.Items) != test.roots || page.Page.Total != test.total {
+			t.Errorf("forest has %d roots and %d nodes: %v", len(page.Items), page.Page.Total, err)
+		}
+	}
+
 }
 
 func TestDecodeCategoryTreeRejectsInvalidShapes(t *testing.T) {
 	for _, body := range []string{
 		`null`,
-		`[]`,
+		`[null]`,
+		`[{"id":1},{"id":1}]`,
 		`{}`,
 		`{"id":0,"descricao":"Root"}`,
 		`{"id":1,"descricao":"Root","filhas":{}}`,

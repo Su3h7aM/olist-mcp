@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strconv"
 	"time"
+
+	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
 const (
@@ -76,13 +78,13 @@ func storeInvoiceDetailFields(ctx context.Context, tx Tx, account string, id, re
 func storeInvoiceMarkers(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
 	var markers []fields
 	if id <= 0 || json.Unmarshal(body, &markers) != nil || markers == nil {
-		return fmt.Errorf("invalid invoice markers")
+		return telemetry.NewCause("invalid invoice markers")
 	}
 	for _, marker := range markers {
 		var description, color string
 		if marker == nil || marker["descricao"] != nil && json.Unmarshal(marker["descricao"], &description) != nil ||
 			marker["cor"] != nil && json.Unmarshal(marker["cor"], &color) != nil {
-			return fmt.Errorf("invalid invoice marker")
+			return telemetry.NewCause("invalid invoice marker")
 		}
 	}
 	return invoices.storeMarkerArray(ctx, tx, account, id, revision, body, "")
@@ -116,7 +118,7 @@ func storeInvoiceRelated(ctx context.Context, tx Tx, account string, id, parentR
 	case getInvoiceItem:
 		return storeInvoiceItemDetail(ctx, tx, account, parent, read.PathIDs["idItem"], revision, body)
 	default:
-		return fmt.Errorf("unknown invoice related operation %s", read.Operation)
+		return telemetry.NewCause("unknown invoice related operation")
 	}
 }
 

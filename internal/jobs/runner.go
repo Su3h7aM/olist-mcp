@@ -3,16 +3,17 @@ package jobs
 import (
 	"context"
 	"errors"
-	"fmt"
 	"maps"
 	"slices"
 	"time"
+
+	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
 // ErrStopTimeout means the handler was canceled at the end of the drain period.
-var ErrStopTimeout = errors.New("job stop timeout")
+var ErrStopTimeout = telemetry.NewCause("job stop timeout")
 
-var errStartCanceled = errors.New("job canceled before handler start")
+var errStartCanceled = telemetry.NewCause("job canceled before handler start")
 
 // Handler processes a job. It must stop when its context is canceled. It may
 // resume from a saved checkpoint and must make external side effects idempotent.
@@ -27,7 +28,7 @@ type Config struct {
 	// MaxAttempts counts handler failures. Pauses and interrupted runs do not count.
 	MaxAttempts int
 	StopTimeout time.Duration
-	// OnFailure receives every handler failure, before the runner records it.
+	// OnFailure receives handler, lease, and shutdown failures. Handler failures are reported before they are recorded.
 	// Report it with telemetry.Describe: the text of an error can hold data.
 	OnFailure func(Job, error)
 }
@@ -65,14 +66,14 @@ type Runner struct {
 func NewRunner(queue *Queue, config Config, handlers map[string]Handler) (*Runner, error) {
 	if config.LeaseDuration < 3*time.Microsecond || config.PollInterval <= 0 || config.StopTimeout <= 0 ||
 		config.RetryBase < time.Microsecond || config.RetryMax < config.RetryBase || config.MaxAttempts <= 0 || config.MaxAttempts > 1<<31-1 {
-		return nil, errors.New("invalid job runner limits")
+		return nil, telemetry.NewCause("invalid job runner limits")
 	}
 	if len(handlers) == 0 || queue == nil {
-		return nil, errors.New("job runner requires a queue and handlers")
+		return nil, telemetry.NewCause("job runner requires a queue and handlers")
 	}
 	for kind, handler := range handlers {
 		if kind == "" || handler == nil {
-			return nil, errors.New("invalid job handler")
+			return nil, telemetry.NewCause("invalid job handler")
 		}
 	}
 	return &Runner{queue: queue, config: config, handlers: maps.Clone(handlers), kinds: slices.Sorted(maps.Keys(handlers))}, nil
@@ -87,7 +88,7 @@ func (r *Runner) Run(ctx context.Context) error {
 			if ctx.Err() != nil {
 				return nil
 			}
-			return fmt.Errorf("claim job: %w", err)
+			return &telemetry.Failure{Stage: "claim", Cause: telemetry.WrapCause("claim job", err)}
 		}
 		if lease != nil {
 			if err := r.runLease(ctx, lease); err != nil {
@@ -106,11 +107,17 @@ func (r *Runner) Run(ctx context.Context) error {
 }
 
 func (r *Runner) runLease(parent context.Context, lease *lease) error {
+	report := func(stage string, err error) error {
+		if err != nil && r.config.OnFailure != nil {
+			r.config.OnFailure(lease.job, &telemetry.Failure{Stage: stage, Cause: err})
+		}
+		return err
+	}
 	if parent.Err() != nil {
-		defer lease.close()
+		defer func() { report("release", lease.close()) }()
 		ctx, cancel := context.WithTimeout(context.Background(), r.config.StopTimeout)
 		defer cancel()
-		return lease.release(ctx, r.queue.pool)
+		return report("release", lease.release(ctx, r.queue.pool))
 	}
 	ctx, cancel := context.WithCancelCause(context.WithoutCancel(parent))
 	defer cancel(nil)
@@ -130,7 +137,7 @@ func (r *Runner) runLease(parent context.Context, lease *lease) error {
 				err := lease.heartbeat(beatCtx)
 				stop()
 				if err != nil {
-					cancel(fmt.Errorf("renew job lease: %w", err))
+					cancel(telemetry.WrapCause("renew job lease", err))
 					return
 				}
 			}
@@ -170,7 +177,7 @@ func (r *Runner) runLease(parent context.Context, lease *lease) error {
 	cleanup := func() {
 		<-handlerDone
 		<-beatsDone
-		lease.close()
+		report("release", lease.close())
 	}
 	if cause != nil {
 		go cleanup()
@@ -185,20 +192,21 @@ func (r *Runner) runLease(parent context.Context, lease *lease) error {
 	finishCtx, stop := context.WithDeadline(context.Background(), stopDeadline)
 	defer stop()
 	if errors.Is(cause, ErrStopTimeout) {
+		report("stop", cause)
 		if err := lease.release(finishCtx, r.queue.pool); err != nil {
-			return errors.Join(cause, err)
+			return errors.Join(cause, report("release", err))
 		}
 		return cause
 	}
 	if cause != nil {
-		return cause
+		return report("heartbeat", cause)
 	}
 	if result == errStartCanceled {
-		return lease.release(finishCtx, r.queue.pool)
+		return report("release", lease.release(finishCtx, r.queue.pool))
 	}
 	if result != nil && r.config.OnFailure != nil {
 		// One line for each attempt that failed, before the job is rescheduled.
 		r.config.OnFailure(lease.job, result)
 	}
-	return lease.finish(finishCtx, result, r.config)
+	return report("finish", lease.finish(finishCtx, result, r.config))
 }

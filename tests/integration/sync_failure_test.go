@@ -10,6 +10,7 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/jobs"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
 	replicasync "github.com/Su3h7aM/olist-mcp/internal/sync"
+	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
 // depositItems is a deposit list in the shape that the fake Olist serves.
@@ -23,9 +24,12 @@ const depositLive = `{"itens":[
 
 // startDeposit runs the deposit sync once in a new gateway and returns what the
 // test needs to read its result.
-func startDeposit(t *testing.T, body string) (e *env, company, kind string) {
+func startDeposit(t *testing.T, body string, setup func(*env)) (e *env, company, kind string) {
 	t.Helper()
 	e, company = newEnv(t, nil), companies[0]
+	if setup != nil {
+		setup(e)
+	}
 	e.olist.reply("/depositos", body)
 	g := e.start()
 	g.authorize(company)
@@ -50,7 +54,7 @@ func TestDepositListShapes(t *testing.T) {
 		"live":  depositLive,
 	} {
 		t.Run(name, func(t *testing.T) {
-			e, company, kind := startDeposit(t, body)
+			e, company, kind := startDeposit(t, body, nil)
 			var names string
 			for deadline := time.Now().Add(wait); names != loaded && time.Now().Before(deadline); {
 				if err := e.pool.QueryRow(t.Context(), `SELECT string_agg(name,',' ORDER BY olist_id) FROM replica.deposits WHERE account_id=$1`,
@@ -65,6 +69,13 @@ func TestDepositListShapes(t *testing.T) {
 					Scan(&state, &lastError)
 				t.Fatalf("the deposit list gave %q: job %s, %s", names, state, lastError)
 			}
+			line := waitSyncLog(t, e, "replica sync cycle completed")
+			if line["resource"] != "deposits" || line["records"] != float64(2) || line["duration_ms"] == nil {
+				t.Errorf("unexpected cycle log: %v", line)
+			}
+			if lines := e.logs.entries(t, "replica sync cycle completed"); len(lines) != 1 {
+				t.Errorf("cycle completion logs = %d, want 1", len(lines))
+			}
 			if failures := e.logs.entries(t, "replica sync job failed"); len(failures) != 0 {
 				t.Fatalf("a deposit sync of a valid shape logged a failure: %v", failures)
 			}
@@ -75,19 +86,11 @@ func TestDepositListShapes(t *testing.T) {
 // TestFailedSyncJobIsLogged reports a shape problem in one log line, with the
 // job, the account and the stage, and never with a value of the response.
 func TestFailedSyncJobIsLogged(t *testing.T) {
-	e, company, kind := startDeposit(t, `{"conta":"`+privateData+`"}`)
-	var line map[string]any
-	for deadline := time.Now().Add(wait); line == nil && time.Now().Before(deadline); {
-		if lines := e.logs.entries(t, "replica sync job failed"); len(lines) > 0 {
-			line = lines[0]
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	if line == nil {
-		t.Fatal("the failed deposit sync wrote no log line")
-	}
-	if line["kind"] != kind || line["account_id"] != e.ids[company] || line["stage"] != "list" {
+	e, company, kind := startDeposit(t, `{"conta":"`+privateData+`","`+privateData+`":"fictional"}`, nil)
+	line := waitSyncLog(t, e, "replica sync job failed")
+	if line["kind"] != kind || line["account_id"] != e.ids[company] || line["resource"] != "deposits" ||
+		line["stage"] != "list" || line["operation_id"] != "ListarDepositosAction" ||
+		line["attempt"] != float64(1) || line["offset"] != float64(0) || line["http_status"] != float64(200) {
 		t.Errorf("the log line does not name the job, the account and the stage: %v", line)
 	}
 	text, _ := line["error"].(string)
@@ -97,10 +100,61 @@ func TestFailedSyncJobIsLogged(t *testing.T) {
 		}
 	}
 	resource := replica.SyncedResource("deposits")
-	var lastError string
-	if err := e.pool.QueryRow(t.Context(), `SELECT last_error FROM replica_coverage WHERE account_id=$1 AND resource=$2`,
-		e.ids[company], resource.Name).Scan(&lastError); err != nil || lastError != resource.SyncFailure() {
-		t.Errorf("the coverage row says %q: %v", lastError, err)
+	spec, _ := replica.ResourceByName(resource.Name)
+	_, decodeErr := spec.DecodePage([]byte(`{"conta":"`+privateData+`"}`), 100, 0)
+	wantReason := telemetry.CauseText(decodeErr)
+	var coverageError, jobError string
+	for deadline := time.Now().Add(wait); time.Now().Before(deadline); {
+		err := e.pool.QueryRow(t.Context(), `SELECT c.last_error, j.last_error
+ FROM replica_coverage c JOIN jobs j ON j.account_id=c.account_id AND j.kind=$3
+ WHERE c.account_id=$1 AND c.resource=$2`, e.ids[company], resource.Name, kind).Scan(&coverageError, &jobError)
+		if err == nil && jobError != "" {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if wantReason == "" || coverageError != wantReason || jobError != wantReason {
+		t.Errorf("failure descriptions: coverage %q, job %q, want %q", coverageError, jobError, wantReason)
 	}
 	e.assertNoSecretsIn("the log", e.logs.String())
+}
+
+func TestSyncDatabaseFailureIsLogged(t *testing.T) {
+	e, company, kind := startDeposit(t, `[{"id":8,"descricao":"`+privateData+`"}]`, func(e *env) {
+		if _, err := e.pool.Exec(t.Context(), `CREATE FUNCTION reject_deposit() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN
+  RAISE EXCEPTION 'fictional private database value %', NEW.raw
+   USING ERRCODE='23514', CONSTRAINT='deposit_check', COLUMN='raw';
+ END
+ $$;
+ CREATE TRIGGER reject_deposit BEFORE INSERT ON replica.deposits FOR EACH ROW EXECUTE FUNCTION reject_deposit()`); err != nil {
+			t.Fatal(err)
+		}
+	})
+	line := waitSyncLog(t, e, "replica sync job failed")
+	for key, want := range map[string]any{
+		"kind": kind, "resource": "deposits", "account_id": e.ids[company], "stage": "list", "attempt": float64(1),
+		"operation_id": "ListarDepositosAction", "http_status": float64(200), "offset": float64(0), "sqlstate": "23514",
+		"constraint": "deposit_check", "column": "raw",
+	} {
+		if line[key] != want {
+			t.Errorf("%s = %v, want %v", key, line[key], want)
+		}
+	}
+	e.assertNoSecretsIn("the log", e.logs.String())
+	if strings.Contains(e.logs.String(), "fictional private database value") {
+		t.Error("database error text appeared in the log")
+	}
+}
+
+func waitSyncLog(t *testing.T, e *env, message string) map[string]any {
+	t.Helper()
+	for deadline := time.Now().Add(wait); time.Now().Before(deadline); {
+		if lines := e.logs.entries(t, message); len(lines) > 0 {
+			return lines[0]
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("no log line for %q", message)
+	return nil
 }

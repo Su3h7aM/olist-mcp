@@ -3,8 +3,9 @@ package replica
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"time"
+
+	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
 const (
@@ -30,7 +31,7 @@ func (r Resource) StoreReferencePage(ctx context.Context, tx Tx, account string,
 	for i, body := range page.Items {
 		var item fields
 		if err := json.Unmarshal(body, &item); err != nil || item.id("id") <= 0 {
-			return errors.New("invalid contact or product list item")
+			return telemetry.NewCause("invalid contact or product list item")
 		}
 		id := item.id("id")
 		if scan == 0 {
@@ -72,7 +73,7 @@ func (r Resource) StoreReferencePage(ctx context.Context, tx Tx, account string,
 
 func (r Resource) StoreReferenceDetail(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
 	if id <= 0 || ReferenceID(body) != id {
-		return errors.New("invalid contact or product detail")
+		return telemetry.NewCause("invalid contact or product detail")
 	}
 	_, err := StoreReference(ctx, tx, account, r.Name, revision, body, true)
 	return err

@@ -5,7 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -40,10 +40,11 @@ const (
 type Fetch func(context.Context, string, olist.Request) (*olist.Response, error)
 
 type cycle struct {
-	now   func() time.Time
-	pool  *pgxpool.Pool
-	fetch Fetch
-	spec  replica.ResourceSpec
+	now    func() time.Time
+	pool   *pgxpool.Pool
+	fetch  Fetch
+	spec   replica.ResourceSpec
+	logger *slog.Logger
 }
 
 // run commits one page or detail per lease so another account can make progress.
@@ -51,7 +52,7 @@ func (s *cycle) run(ctx context.Context, work *jobs.Work) error {
 	var state Checkpoint
 	if work.Checkpoint != nil {
 		if err := json.Unmarshal(work.Checkpoint, &state); err != nil {
-			return stageFailure(stageCheckpoint, err)
+			return stageFailure(stageCheckpoint, telemetry.WrapCause("read sync checkpoint", err))
 		}
 	}
 	now := s.now().UTC()
@@ -60,7 +61,11 @@ func (s *cycle) run(ctx context.Context, work *jobs.Work) error {
 	case "":
 		err = s.start(ctx, work, state, now)
 	case StageList:
-		err = s.list(ctx, work, state, now)
+		if s.spec.PartitionFilter != "" && !state.Partition.Active {
+			err = s.start(ctx, work, state, now)
+		} else {
+			err = s.list(ctx, work, state, now)
+		}
 	case StageDetail:
 		err = s.detail(ctx, work, state, now)
 	case StageChildren:
@@ -68,30 +73,38 @@ func (s *cycle) run(ctx context.Context, work *jobs.Work) error {
 	case stageReference:
 		// Older order checkpoints refreshed contacts and products in this stage.
 		if s.spec.Resource != replica.Orders {
-			err = errors.New("unexpected sync reference stage")
+			err = telemetry.NewCause("unexpected sync reference stage")
 			break
 		}
 		err = s.finish(ctx, work, state)
 	default:
-		err = errors.New("unknown sync checkpoint")
+		err = telemetry.NewCause("unknown sync checkpoint")
 	}
 	if err != nil {
 		err = stageFailure(stageWord(state.Stage), err)
 	}
 	if errors.Is(err, replica.ErrSweepChanged) {
 		state.Stage, state.LastFull = "", time.Time{}
-		return save(work, state, now.Add(time.Minute), nil)
+		if restartErr := save(work, state, now.Add(time.Minute), nil); restartErr != nil {
+			return stageFailure(stageCheckpoint, telemetry.WrapCause("restart changed list sweep", restartErr))
+		}
+		return nil
 	}
 	if err != nil && ctx.Err() == nil {
-		message := s.spec.Resource.SyncFailure()
+		message := telemetry.CauseText(err)
+		if message == "" {
+			message = s.spec.Resource.SyncFailure()
+		}
 		if errors.Is(err, jobs.ErrPauseAccount) {
 			message = replica.CoverageAuthorizationRequired
 		}
-		_ = work.Save(jobs.Progress{}, func(ctx context.Context, tx jobs.Tx) error {
+		if saveErr := work.Save(jobs.Progress{}, func(ctx context.Context, tx jobs.Tx) error {
 			_, e := tx.Exec(ctx, `INSERT INTO replica_coverage (account_id,resource,last_error) VALUES ($1,$2,$3)
    ON CONFLICT (account_id,resource) DO UPDATE SET last_error=excluded.last_error`, work.AccountID, s.spec.Resource.Name, message)
 			return e
-		})
+		}); saveErr != nil {
+			err = errors.Join(stageFailure(stageCheckpoint, telemetry.WrapCause("record sync coverage failure", saveErr)), err)
+		}
 	}
 	return err
 }
@@ -117,7 +130,7 @@ func stageWord(stage string) string {
 func save(work *jobs.Work, state Checkpoint, next time.Time, write func(context.Context, jobs.Tx) error) error {
 	body, err := json.Marshal(state)
 	if err != nil {
-		return err
+		return telemetry.WrapCause("encode sync checkpoint", err)
 	}
 	return work.Save(jobs.Progress{Checkpoint: body, NextRun: next}, write)
 }
@@ -127,6 +140,7 @@ func (s *cycle) start(ctx context.Context, work *jobs.Work, previous Checkpoint,
 	state.Stage, state.Started = StageList, now
 	state.Offset, state.Total, state.Sweep, state.Refreshed = 0, 0, 0, 0
 	state.Related = nil
+	state.Partition = listPartition{Active: s.spec.PartitionFilter != ""}
 	state.Parent, state.ParentCursor, state.ParentOffset, state.ParentTotal, state.ParentRevision = 0, 0, 0, 0, 0
 	if s.spec.StoreParentPage != nil {
 		// A list that names its parent sweeps the parents instead of one list.
@@ -154,11 +168,17 @@ func (s *cycle) start(ctx context.Context, work *jobs.Work, previous Checkpoint,
 	})
 }
 
-func (s *cycle) list(ctx context.Context, work *jobs.Work, state Checkpoint, now time.Time) error {
+func (s *cycle) list(ctx context.Context, work *jobs.Work, state Checkpoint, now time.Time) (failure error) {
 	params := make(url.Values)
+	offset, partitions, err := s.listParameters(state, params)
+	if err != nil {
+		return err
+	}
+	var res *olist.Response
+	defer func() { failure = observationFailure(failure, s.spec.ListOperation, res, 0, &offset) }()
 	if !s.spec.Unpaginated {
 		params.Set("limit", strconv.Itoa(PageSize))
-		params.Set("offset", strconv.FormatInt(state.Offset, 10))
+		params.Set("offset", strconv.FormatInt(offset, 10))
 	}
 	incremental := state.Sweep == 0
 	if incremental {
@@ -168,26 +188,21 @@ func (s *cycle) list(ctx context.Context, work *jobs.Work, state Checkpoint, now
 	if err != nil {
 		return err
 	}
-	res, err := s.read(ctx, work.AccountID, s.spec.ListOperation, nil, params)
+	res, err = s.read(ctx, work.AccountID, s.spec.ListOperation, nil, params)
 	if err != nil {
 		return err
 	}
 	if res.Status != http.StatusOK {
-		return fmt.Errorf("%s list status %d", s.spec.Resource.Name, res.Status)
+		return errUpstreamStatus
 	}
-	page, err := s.spec.DecodePage(res.Body, PageSize, state.Offset)
+	page, err := s.spec.DecodePage(res.Body, PageSize, offset)
 	if err != nil {
 		return err
 	}
-	if state.Offset != 0 && state.Total >= 0 && (page.TotalUnknown || page.Page.Total != state.Total) {
-		return replica.ErrSweepChanged
+	done, err := state.advanceList(&page, offset, partitions, s.spec.Unpaginated)
+	if err != nil {
+		return err
 	}
-	state.Total = page.Page.Total
-	state.Offset += int64(len(page.Items))
-	if page.TotalUnknown {
-		state.Total = -1
-	}
-	done := !page.TotalUnknown && (s.spec.Unpaginated || state.Offset >= state.Total)
 	if done {
 		state.Stage = StageDetail
 	}
@@ -229,10 +244,31 @@ func (s *cycle) finish(ctx context.Context, work *jobs.Work, state Checkpoint) e
 		state.LastFull = time.Time{}
 		next = now
 	}
-	return save(work, state, next, func(ctx context.Context, tx jobs.Tx) error {
+	err = save(work, state, next, func(ctx context.Context, tx jobs.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE replica_coverage SET initial_load_done=true,last_sync=statement_timestamp(),last_error=NULL WHERE account_id=$1 AND resource=$2`, work.AccountID, s.spec.Resource.Name)
 		return err
 	})
+	if err == nil && s.logger != nil {
+		s.logger.InfoContext(ctx, "replica sync cycle completed", "resource", s.spec.Resource.Name,
+			"account_id", work.AccountID, "records", state.Total, "duration_ms", float64(max(0, now.Sub(state.Started)).Microseconds())/1000)
+	}
+	return err
+}
+
+var errUpstreamStatus = telemetry.NewCause("unexpected Olist response status")
+
+func observationFailure(err error, operation string, res *olist.Response, id int64, offset *int64) error {
+	if err == nil {
+		return nil
+	}
+	failure := &telemetry.Failure{Cause: err, RecordID: id, Offset: offset}
+	if _, valid := catalog.ByID(operation); valid {
+		failure.Operation = operation
+	}
+	if res != nil {
+		failure.Status = res.Status
+	}
+	return failure
 }
 
 // pathParameter matches one path parameter of a documented route.
@@ -253,7 +289,7 @@ func (s *cycle) read(ctx context.Context, account, operation string, pathValues 
 	op, ok := catalog.ByID(operation)
 	names := pathParameterNames(op.Path)
 	if !ok || op.Method != http.MethodGet || len(pathValues) != len(names) {
-		return nil, errors.New("missing Olist sync operation")
+		return nil, telemetry.NewCause("missing Olist sync operation")
 	}
 	path := op.Path
 	for i, name := range names {

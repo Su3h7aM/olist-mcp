@@ -3,11 +3,11 @@ package jobs
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
 // Tx lets a handler write data while the runner controls commit and rollback.
@@ -39,7 +39,7 @@ type Progress struct {
 // it for short database operations and make external calls before Save.
 func (w *Work) Save(progress Progress, write func(context.Context, Tx) error) error {
 	if progress.Done && !progress.NextRun.IsZero() {
-		return errors.New("job cannot complete and reschedule together")
+		return telemetry.NewCause("job cannot complete and reschedule together")
 	}
 	l := w.lease
 	if err := l.lock(w.ctx); err != nil {
@@ -65,7 +65,7 @@ func (w *Work) Save(progress Progress, write func(context.Context, Tx) error) er
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit job checkpoint: %w", err)
+		return telemetry.WrapCause("commit job checkpoint", err)
 	}
 	l.done = progress.Done || !progress.NextRun.IsZero()
 	return nil

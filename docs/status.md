@@ -18,6 +18,11 @@ Pending items and blocked steps. Phase progress is in the checkboxes of `PLAN.md
 
 Issue 0080 records the 2026-11-29 developer decision to keep the seven Olist tag assignments from 0073 and use the application screen for module capabilities.
 
+## Pilot sync checks
+
+- The pilot plan restricts service-order issue-date filters to a rolling period of approximately 12 months. Each of the eight `situacao` filters returned HTTP 200. After deployment of 0093, verify that the full status sweep publishes coverage.
+- Verify the category-tree response shape and the recovery of the four original syncs after deployment of 0093. For a category failure, read the declared cause and JSON shape from the worker log.
+
 ## Manual mirror write check
 
 Run this on one authorized Olist account with a disposable orçamento. Use a temporary Gateway credential with the Quotes read, insert/edit and delete capabilities on that account.

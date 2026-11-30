@@ -15,6 +15,7 @@ import (
 
 	"github.com/Su3h7aM/olist-mcp/internal/jobs"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
+	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
 type jobsDB struct {
@@ -252,6 +253,12 @@ func TestJobsRecoverAfterLostSession(t *testing.T) {
 	config := testJobsConfig()
 	config.LeaseDuration = 900 * time.Millisecond
 	id := db.enqueue(t, 0, "restart")
+	type failureReport struct {
+		job jobs.Job
+		err error
+	}
+	failures := make(chan failureReport, 2)
+	config.OnFailure = func(job jobs.Job, err error) { failures <- failureReport{job, err} }
 	started := make(chan error, 1)
 	first := db.start(t, config, func(ctx context.Context, work *jobs.Work) error {
 		started <- work.Save(jobs.Progress{Checkpoint: json.RawMessage(`7`)}, nil)
@@ -279,6 +286,13 @@ func TestJobsRecoverAfterLostSession(t *testing.T) {
 	})
 	if err := first.wait(t, db.ctx); err == nil {
 		t.Fatal("lost session did not interrupt the worker")
+	}
+	reported := awaitJobValue(t, db.ctx, failures)
+	if telemetry.StageOf(reported.err) == "release" {
+		reported = awaitJobValue(t, db.ctx, failures)
+	}
+	if reported.job.ID != id || reported.job.Attempts != 0 || telemetry.StageOf(reported.err) != "heartbeat" || telemetry.CauseText(reported.err) == "" {
+		t.Fatalf("lost session report: job %d, prior attempts %d, cause %s", reported.job.ID, reported.job.Attempts, telemetry.Describe(reported.err))
 	}
 	if job := awaitJobValue(t, db.ctx, resumed); job.ID != id || string(job.Checkpoint) != "7" || job.Attempts != 0 {
 		t.Fatalf("wrong job or checkpoint after restart: %+v", job)
@@ -401,6 +415,12 @@ func TestJobsShutdownReleasesLease(t *testing.T) {
 	defer close(finish)
 	config := testJobsConfig()
 	config.StopTimeout = 240 * time.Millisecond
+	reports := make(chan error, 3)
+	config.OnFailure = func(job jobs.Job, err error) {
+		if job.ID == id {
+			reports <- err
+		}
+	}
 	worker := db.start(t, config, func(ctx context.Context, _ *jobs.Work) error {
 		started <- struct{}{}
 		<-ctx.Done()
@@ -413,6 +433,14 @@ func TestJobsShutdownReleasesLease(t *testing.T) {
 	worker.stop()
 	if err := worker.wait(t, stopCtx); err != jobs.ErrStopTimeout {
 		t.Fatalf("shutdown returned %v, want stop timeout", err)
+	}
+	select {
+	case err := <-reports:
+		if telemetry.StageOf(err) != "stop" || !errors.Is(err, jobs.ErrStopTimeout) {
+			t.Fatalf("shutdown failure report: %s", telemetry.Describe(err))
+		}
+	default:
+		t.Fatal("shutdown did not report the stop timeout")
 	}
 	if row := db.row(t, id); row.state != "pending" || row.attempts != 0 || row.expiry != nil {
 		t.Fatalf("shutdown did not release the lease: %+v", row)

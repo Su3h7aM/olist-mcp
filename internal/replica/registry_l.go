@@ -3,11 +3,12 @@ package replica
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
 const (
@@ -55,7 +56,7 @@ var serviceOrderTypedFields = []typedField{
 func parityGroupL() []ResourceSpec {
 	return []ResourceSpec{{
 		Resource: ServiceOrders, typedFields: serviceOrderTypedFields,
-		ListOperation: ListServiceOrders, DecodePage: DecodeServiceOrderPage, StorePage: storeServiceOrderPage,
+		ListOperation: ListServiceOrders, PartitionFilter: "situacao", DecodePage: DecodeServiceOrderPage, StorePage: storeServiceOrderPage,
 		MarkerOperation: GetServiceOrderMarkers, StoreMarkers: StoreServiceOrderMarkers,
 		Detail: DetailPolicy{
 			Operation: GetServiceOrder, PendingPredicate: detailPending,
@@ -74,11 +75,11 @@ func parityGroupL() []ResourceSpec {
 func serviceOrderFields(body []byte, allowed []string) (fields, int64, error) {
 	var item fields
 	if json.Unmarshal(body, &item) != nil || item.id("id") <= 0 {
-		return nil, 0, errors.New("invalid service order identity")
+		return nil, 0, telemetry.NewCause("invalid service order identity")
 	}
 	for name := range item {
 		if !slices.Contains(allowed, name) {
-			return nil, 0, errors.New("unknown service order field")
+			return nil, 0, telemetry.NewCause("unknown service order field")
 		}
 	}
 	return item, item.id("id"), nil
@@ -95,7 +96,7 @@ func DecodeServiceOrderPage(body []byte, limit, offset int64) (ListPage, error) 
 		return page, nil
 	}
 	if offset != 0 || limit < 1 {
-		return ListPage{}, errors.New("invalid service order list")
+		return ListPage{}, telemetry.NewCause("invalid service order list")
 	}
 	if _, _, recordErr := serviceOrderFields(body, serviceOrderListFields); recordErr != nil {
 		return ListPage{}, recordErr
@@ -114,7 +115,7 @@ func serviceOrderIDBody(raw json.RawMessage) (json.RawMessage, error) {
 	}
 	var id int64
 	if json.Unmarshal(raw, &id) != nil || id <= 0 {
-		return nil, errors.New("invalid service order reference")
+		return nil, telemetry.NewCause("invalid service order reference")
 	}
 	return json.Marshal(fields{"id": raw})
 }
@@ -165,7 +166,7 @@ func serviceOrderDependencies(body []byte) ([]Dependency, error) {
 func storeServiceOrderStatus(ctx context.Context, tx Tx, account string, id, revision int64, body []byte, scope, guard string) error {
 	var item fields
 	if json.Unmarshal(body, &item) != nil {
-		return errors.New("invalid service order")
+		return telemetry.NewCause("invalid service order")
 	}
 	raw, present := item["situacao"]
 	if !present {
@@ -219,7 +220,7 @@ func storeServiceOrderPage(ctx context.Context, tx Tx, account string, page List
 		var markers json.RawMessage
 		if raw := item["marcadores"]; len(raw) != 0 && string(raw) != "null" {
 			if !json.Valid(raw) {
-				return errors.New("invalid service order markers")
+				return telemetry.NewCause("invalid service order markers")
 			}
 			markers = raw
 		}
@@ -241,7 +242,7 @@ func storeServiceOrderPage(ctx context.Context, tx Tx, account string, page List
 func storeServiceOrderDetail(ctx context.Context, tx Tx, account string, upstreamID, revision int64, body []byte) error {
 	item, id, err := serviceOrderFields(body, serviceOrderDetailFields)
 	if err != nil || id != upstreamID {
-		return errors.New("invalid service order detail")
+		return telemetry.NewCause("invalid service order detail")
 	}
 	if err := lockResource(ctx, tx, account); err != nil {
 		return err

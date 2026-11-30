@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
 const (
@@ -48,11 +50,11 @@ func (f fields) nested(name string) fields {
 func orderFields(body []byte, allowed []string) (fields, int64, error) {
 	var f fields
 	if json.Unmarshal(body, &f) != nil || f.id("id") <= 0 || len(f["numeroPedido"]) == 0 {
-		return nil, 0, errors.New("invalid order record")
+		return nil, 0, telemetry.NewCause("invalid order record")
 	}
 	for name := range f {
 		if !slices.Contains(allowed, name) {
-			return nil, 0, errors.New("unknown order field")
+			return nil, 0, telemetry.NewCause("unknown order field")
 		}
 	}
 	return f, f.id("id"), nil
@@ -142,11 +144,11 @@ WHERE p.write_revision <= excluded.revision AND (p.deleted_at IS NULL OR p.revis
 func StoreOrderDetail(ctx context.Context, tx OrderTx, account string, upstreamID, revision int64, body []byte) error {
 	f, id, err := orderFields(body, detailFields)
 	if err != nil || id != upstreamID {
-		return errors.New("invalid order detail")
+		return telemetry.NewCause("invalid order detail")
 	}
 	var items []json.RawMessage
 	if data := f["itens"]; data != nil && json.Unmarshal(data, &items) != nil {
-		return errors.New("invalid order items")
+		return telemetry.NewCause("invalid order items")
 	}
 	if err := lockOrders(ctx, tx, account); err != nil {
 		return err
@@ -195,7 +197,7 @@ RETURNING id`, args...).Scan(&localID)
 	for ordinal, item := range items {
 		var row fields
 		if json.Unmarshal(item, &row) != nil || row == nil {
-			return errors.New("invalid order item")
+			return telemetry.NewCause("invalid order item")
 		}
 		product, err := StoreReference(ctx, tx, account, Products.Name, revision, row["produto"], false)
 		if err != nil {

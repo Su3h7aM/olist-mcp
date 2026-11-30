@@ -6,21 +6,22 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
 const cleanupTimeout = 5 * time.Second
 
 // ErrLeaseLost means the worker can no longer commit work for this job.
-var ErrLeaseLost = errors.New("job lease lost")
+var ErrLeaseLost = telemetry.NewCause("job lease lost")
 
 // ErrPauseAccount tells the runner to pause the account and release the job.
-var ErrPauseAccount = errors.New("pause job account")
+var ErrPauseAccount = telemetry.NewCause("pause job account")
 
 // Request describes a job. A zero NextRun makes the job ready now.
 type Request struct {
@@ -186,7 +187,7 @@ func (l *lease) lock(ctx context.Context) error {
 
 func (l *lease) unlock() { <-l.access }
 
-func (l *lease) close() {
+func (l *lease) close() error {
 	l.access <- struct{}{}
 	conn := l.conn
 	l.conn = nil
@@ -196,10 +197,11 @@ func (l *lease) close() {
 	if l.job.ID != 0 {
 		if _, err := conn.Exec(ctx, `SELECT pg_advisory_unlock(-$1::bigint)`, l.job.ID); err != nil {
 			_ = conn.Hijack().Close(ctx)
-			return
+			return telemetry.WrapCause("unlock job lease", err)
 		}
 	}
 	conn.Release()
+	return nil
 }
 
 func rollback(tx pgx.Tx) {
@@ -302,13 +304,16 @@ func (l *lease) finish(ctx context.Context, result error, config Config) error {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit job result: %w", err)
+		return telemetry.WrapCause("commit job result", err)
 	}
 	l.done = true
 	return nil
 }
 
 func failureReason(err error) string {
+	if reason := telemetry.CauseText(err); reason != "" {
+		return reason
+	}
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		return "handler deadline exceeded"

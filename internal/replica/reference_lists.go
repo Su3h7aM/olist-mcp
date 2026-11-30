@@ -2,14 +2,15 @@ package replica
 
 import (
 	"context"
-	"errors"
 	"slices"
+
+	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
 func referenceListID(item []byte) (int64, error) {
 	id := ReferenceID(item)
 	if id <= 0 {
-		return 0, errors.New("invalid reference identity")
+		return 0, telemetry.NewCause("invalid reference identity")
 	}
 	return id, nil
 }

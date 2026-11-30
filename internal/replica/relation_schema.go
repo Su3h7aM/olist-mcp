@@ -5,6 +5,8 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
 // Relation identifies a foreign key between replica tables and the fields
@@ -25,27 +27,33 @@ func CheckRelations(ctx context.Context, db interface {
 	for _, relation := range relations {
 		name := fmt.Sprintf("replica.%s.%s -> replica.%s.id", relation.SourceTable, relation.SourceColumn, relation.TargetTable)
 		if len(relation.TargetFields) == 0 {
-			return fmt.Errorf("check relation %s: no target fields declared", name)
+			return relationFailure(name, telemetry.NewCause("no target fields declared"))
 		}
 		var foreignKey, index, trigger bool
 		var wrongFields []string
 		err := db.QueryRow(ctx, relationSchema, relation.SourceTable, relation.SourceColumn, relation.TargetTable, relation.TargetFields).
 			Scan(&foreignKey, &index, &trigger, &wrongFields)
 		if err != nil {
-			return fmt.Errorf("check relation %s: %w", name, err)
+			return relationFailure(name, telemetry.WrapCause("inspect replica relation schema", err))
 		}
 		switch {
 		case !foreignKey:
-			return fmt.Errorf("check relation %s: missing enforced foreign key", name)
+			return relationFailure(name, telemetry.NewCause("missing enforced foreign key"))
 		case !index:
-			return fmt.Errorf("check relation %s: missing index on (account_id, %s)", name, relation.SourceColumn)
+			return fmt.Errorf("check relation %s: %w on (account_id, %s)", name, telemetry.NewCause("missing index"), relation.SourceColumn)
 		case !trigger:
-			return fmt.Errorf("check relation %s: missing enabled same-account trigger", name)
+			return relationFailure(name, telemetry.NewCause("missing enabled same-account trigger"))
 		case len(wrongFields) != 0:
-			return fmt.Errorf("check relation %s: missing or incorrect typed target columns %v", name, wrongFields)
+			return fmt.Errorf("check relation %s: %w %v", name, telemetry.NewCause("missing or incorrect typed target columns"), wrongFields)
 		}
 	}
 	return nil
+}
+
+// The returned text identifies the relation for startup checks. The declared
+// cause gives telemetry the fixed description.
+func relationFailure(name string, err error) error {
+	return fmt.Errorf("check relation %s: %w", name, err)
 }
 
 // pg_index exposes the ordered key column numbers without parsing pg_indexes.indexdef.

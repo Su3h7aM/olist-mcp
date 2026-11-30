@@ -19,6 +19,7 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
 	"github.com/Su3h7aM/olist-mcp/internal/policy"
 	"github.com/Su3h7aM/olist-mcp/internal/ratelimit"
+	"github.com/Su3h7aM/olist-mcp/internal/replica"
 	"github.com/Su3h7aM/olist-mcp/internal/writes"
 )
 
@@ -235,6 +236,9 @@ func (h *Handler) serve(r *http.Request, report *Report) (*olist.Response, *fail
 	res, f := h.readAccount(ctx, cred, accountIDs[0], target, url.Values(selection.Parameters), report)
 	if f != nil || res.Status != http.StatusOK {
 		return res, f
+	}
+	if target.op.ID == replica.ListCategoryTree {
+		return tagCategoryTree(res, selection.Account)
 	}
 	if target.op.List {
 		return tagList(res, selection.Account)

@@ -2,13 +2,14 @@ package replica
 
 import (
 	"context"
-	"errors"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
 // ErrSweepChanged means that the upstream list changed during pagination.
-var ErrSweepChanged = errors.New("list changed during sweep")
+var ErrSweepChanged = telemetry.NewCause("list changed during sweep")
 
 // StartSweep records a generation before fetching its pages. A complete
 // read-through page can seed an account that has no sweep yet.

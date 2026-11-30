@@ -3,10 +3,11 @@ package replica
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
 var receiptFieldNames = strings.Fields("id data idConta tipo valorPago valorTaxa valorJuro valorDesconto valorAcrescimo")
@@ -21,11 +22,11 @@ func decodeReceiptArray(body []byte) (ListPage, error) {
 func receiptFields(body []byte) (fields, int64, error) {
 	var f fields
 	if json.Unmarshal(body, &f) != nil || f.id("id") <= 0 {
-		return nil, 0, errors.New("invalid receipt identity")
+		return nil, 0, telemetry.NewCause("invalid receipt identity")
 	}
 	for name := range f {
 		if !slices.Contains(receiptFieldNames, name) {
-			return nil, 0, errors.New("unknown receipt field")
+			return nil, 0, telemetry.NewCause("unknown receipt field")
 		}
 	}
 	return f, f.id("id"), nil
@@ -38,7 +39,7 @@ func validateReceiptParent(f fields, parentID int64) error {
 	}
 	var value string
 	if json.Unmarshal(raw, &value) != nil || value != strconv.FormatInt(parentID, 10) {
-		return errors.New("receipt parent does not match its route")
+		return telemetry.NewCause("receipt parent does not match its route")
 	}
 	return nil
 }

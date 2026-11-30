@@ -23,8 +23,9 @@ type failure struct {
 	retryAfter time.Duration
 	// cause is the internal error behind the failure. It goes to the Report
 	// only, never to the caller.
-	cause    error
-	upstream *olist.Response
+	cause          error
+	upstream       *olist.Response
+	upstreamStatus int
 }
 
 func (f *failure) Error() string { return f.message }

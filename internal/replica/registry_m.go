@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
 var (
@@ -230,7 +232,7 @@ func storeCashAttachments(ctx context.Context, tx Tx, account string, parentID, 
 	for ordinal, body := range children {
 		var attachment fields
 		if json.Unmarshal(body, &attachment) != nil || attachment == nil {
-			return errors.New("invalid cash attachment")
+			return telemetry.NewCause("invalid cash attachment")
 		}
 		if _, err := tx.Exec(ctx, statement, account, parentID, ordinal, revision, body); err != nil {
 			return err

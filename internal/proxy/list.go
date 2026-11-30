@@ -11,6 +11,7 @@ import (
 
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
 	"github.com/Su3h7aM/olist-mcp/internal/policy"
+	"github.com/Su3h7aM/olist-mcp/internal/replica"
 )
 
 type page struct {
@@ -77,6 +78,35 @@ func tagList(res *olist.Response, slug string) (*olist.Response, *failure) {
 	return res, failure
 }
 
+func decodeCategoryList(body []byte, slug string) (listResponse, *failure) {
+	page, err := replica.DecodeCategoryTree(body, 0, 0)
+	if err != nil {
+		return listResponse{}, errBadResponse.because(err)
+	}
+	result := listResponse{items: make([]json.RawMessage, 0, len(page.Items))}
+	for _, root := range page.Items {
+		tagged, failure := tagDetail(&olist.Response{Body: root}, slug)
+		if failure != nil {
+			return listResponse{}, failure
+		}
+		result.items = append(result.items, tagged.Body)
+	}
+	return result, nil
+}
+
+func tagCategoryTree(res *olist.Response, slug string) (*olist.Response, *failure) {
+	list, failure := decodeCategoryList(res.Body, slug)
+	if failure != nil {
+		return nil, failure
+	}
+	if bytes.HasPrefix(bytes.TrimSpace(res.Body), []byte("{")) {
+		res.Body = list.items[0]
+	} else {
+		res.Body, failure = list.body()
+	}
+	return res, failure
+}
+
 func tagDetail(res *olist.Response, slug string) (*olist.Response, *failure) {
 	var record map[string]json.RawMessage
 	if err := json.Unmarshal(res.Body, &record); err != nil {
@@ -137,7 +167,11 @@ func (h *Handler) merge(ctx context.Context, cred *policy.Credential, target tar
 		if invalidPage {
 			return nil, errQuery.because(nil)
 		}
-		list, failure := decodeList(res.Body, selection.Account)
+		decode := decodeList
+		if target.op.ID == replica.ListCategoryTree {
+			decode = decodeCategoryList
+		}
+		list, failure := decode(res.Body, selection.Account)
 		if failure != nil {
 			return nil, failure
 		}

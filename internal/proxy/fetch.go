@@ -10,6 +10,7 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/policy"
 	"github.com/Su3h7aM/olist-mcp/internal/ratelimit"
 	"github.com/Su3h7aM/olist-mcp/internal/retry"
+	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
 // FetchForSync applies the same token renewal and retry rules on the sync lane.
@@ -18,14 +19,17 @@ func (h *Handler) FetchForSync(ctx context.Context, accountID string, request ol
 	if f == nil {
 		return res, nil
 	}
-	switch f.code {
-	case errAccountInactive.code:
-		return nil, jobs.ErrPauseAccount
-	case errPermission.code:
-		return &olist.Response{Status: f.status}, nil
-	default:
-		return nil, errors.New(f.code)
+	cause := f.cause
+	if telemetry.CauseText(cause) == "" {
+		cause = telemetry.WrapCause("Olist read failed", cause)
 	}
+	if f.code == errAccountInactive.code {
+		cause = jobs.ErrPauseAccount
+	}
+	if f.code == errPermission.code {
+		return &olist.Response{Status: f.status}, nil
+	}
+	return nil, &telemetry.Failure{Detail: f.message, Status: f.upstreamStatus, Cause: cause}
 }
 
 // fetch reads from Olist for one account until it has a response to forward or
@@ -52,6 +56,7 @@ func (h *Handler) fetch(ctx context.Context, cred *policy.Credential, accountID 
 			}
 			if renewed {
 				failure := errCredential.because(nil)
+				failure.upstreamStatus = res.Status
 				if err == nil && !res.EchoesToken(token) {
 					failure.upstream = res
 				}
@@ -59,6 +64,7 @@ func (h *Handler) fetch(ctx context.Context, cred *policy.Credential, accountID 
 			}
 			renewed = true
 			if token, f = h.renew(ctx, accountID, token); f != nil {
+				f.upstreamStatus = res.Status
 				if err == nil && !res.EchoesToken(request.Token) {
 					f.upstream = res
 				}
@@ -70,17 +76,25 @@ func (h *Handler) fetch(ctx context.Context, cred *policy.Credential, accountID 
 		f, transient := h.classify(ctx, res, limited, err)
 		if f == nil {
 			if res.EchoesToken(token) {
-				return nil, errBadResponse.because(nil)
+				f := errBadResponse.because(telemetry.NewCause("Olist response echoes its authorization token"))
+				f.upstreamStatus = res.Status
+				return nil, f
 			}
 			return res, nil
 		}
-		if err == nil && res != nil && res.Status >= http.StatusBadRequest && !res.EchoesToken(token) {
-			f.upstream = res
+		if res != nil {
+			f.upstreamStatus = res.Status
+			if err == nil && res.Status >= http.StatusBadRequest && !res.EchoesToken(token) {
+				f.upstream = res
+			}
 		}
 		if limited {
 			limitedResponse = f.upstream
 		} else if f.code == errRateLimited.code && res == nil {
 			f.upstream = limitedResponse
+			if limitedResponse != nil {
+				f.upstreamStatus = limitedResponse.Status
+			}
 		}
 		failures++
 		if !transient || failures >= h.retry.Attempts {
@@ -94,7 +108,9 @@ func (h *Handler) fetch(ctx context.Context, cred *policy.Credential, accountID 
 		}
 		if !retry.Pause(ctx, max(h.retry.Backoff(failures, h.jitter), f.retryAfter)) {
 			if ctx.Err() != nil {
-				return nil, contextFailure(ctx).because(f.cause)
+				stopped := contextFailure(ctx).because(f.cause)
+				stopped.upstreamStatus = f.upstreamStatus
+				return nil, stopped
 			}
 			return nil, f
 		}
@@ -162,7 +178,7 @@ func (h *Handler) classify(ctx context.Context, res *olist.Response, limited boo
 		return final(errInternal)
 	// A redirect is not followed, and its target stays inside the gateway.
 	case res.Status < http.StatusOK || res.Status >= http.StatusMultipleChoices && res.Status < http.StatusBadRequest:
-		return final(errBadResponse)
+		return errBadResponse.because(telemetry.NewCause("unexpected Olist informational or redirect response")), false
 	}
 	return nil, false
 }

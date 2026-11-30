@@ -1,31 +1,47 @@
 package replica
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
+
+	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
-// DecodeCategoryTree flattens the documented category object for the sync
-// checkpoint. StoreCategoryTreePage walks the same roots to rebuild parent keys.
-func DecodeCategoryTree(body []byte, limit, offset int64) (ListPage, error) {
-	var page ListPage
+// DecodeCategoryTree accepts one root or an array of roots. StoreCategoryTreePage
+// walks the roots again to rebuild parent keys.
+func DecodeCategoryTree(body []byte, limit, offset int64) (page ListPage, failure error) {
+	defer func() { failure = responseShapeFailure(failure, body) }()
 	if offset != 0 {
-		return page, errors.New("invalid category tree offset")
+		return page, telemetry.NewCause("invalid category tree offset")
 	}
-	total, err := countCategoryNodes(body, make(map[int64]bool))
-	if err != nil {
-		return page, err
+	body = bytes.TrimSpace(body)
+	switch {
+	case bytes.HasPrefix(body, []byte("{")):
+		page.Items = []json.RawMessage{body}
+	case bytes.HasPrefix(body, []byte("[")):
+		if err := json.Unmarshal(body, &page.Items); err != nil {
+			return page, telemetry.WrapCause("invalid array of category roots", err)
+		}
+	default:
+		return page, telemetry.NewCause("expected a category root or an array of roots")
 	}
-	page.Items = []json.RawMessage{json.RawMessage(body)}
-	page.Page.Limit, page.Page.Offset, page.Page.Total = limit, 0, total
+	seen := make(map[int64]bool)
+	for _, root := range page.Items {
+		count, err := countCategoryNodes(root, seen)
+		if err != nil {
+			return page, err
+		}
+		page.Page.Total += count
+	}
+	page.Page.Limit = limit
 	return page, nil
 }
 
 func countCategoryNodes(body []byte, seen map[int64]bool) (int64, error) {
 	var node fields
 	if json.Unmarshal(body, &node) != nil || node.id("id") <= 0 || seen[node.id("id")] {
-		return 0, errors.New("invalid or duplicate category")
+		return 0, telemetry.NewCause("invalid or duplicate category")
 	}
 	seen[node.id("id")] = true
 	children, err := categoryChildren(node)
@@ -46,14 +62,14 @@ func countCategoryNodes(body []byte, seen map[int64]bool) (int64, error) {
 func categoryChildren(node fields) ([]json.RawMessage, error) {
 	var children []json.RawMessage
 	if data := node["filhas"]; data != nil && json.Unmarshal(data, &children) != nil {
-		return nil, errors.New("invalid category children")
+		return nil, telemetry.NewCause("invalid category children")
 	}
 	return children, nil
 }
 
 func (r Resource) storeCataloguePage(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64, incremental bool) error {
 	if r != Brands && r != TagGroups && r != Tags {
-		return errors.New("unknown catalogue resource")
+		return telemetry.NewCause("unknown catalogue resource")
 	}
 	if err := r.storeStandaloneReferencePage(ctx, tx, account, page, revision, scan, incremental); err != nil {
 		return err
@@ -61,7 +77,7 @@ func (r Resource) storeCataloguePage(ctx context.Context, tx Tx, account string,
 	for _, body := range page.Items {
 		var item fields
 		if json.Unmarshal(body, &item) != nil {
-			return errors.New("invalid catalogue item")
+			return telemetry.NewCause("invalid catalogue item")
 		}
 		switch r {
 		case Brands:
@@ -86,7 +102,7 @@ func storeBrandFields(ctx context.Context, tx Tx, account string, id, revision i
 func storeTagFields(ctx context.Context, tx Tx, account string, id, revision int64, body []byte, guard string) error {
 	var item fields
 	if json.Unmarshal(body, &item) != nil {
-		return errors.New("invalid tag")
+		return telemetry.NewCause("invalid tag")
 	}
 	var applied bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM replica.tags
@@ -119,7 +135,7 @@ func storeTagFields(ctx context.Context, tx Tx, account string, id, revision int
 
 func (r Resource) storeCategoryTreePage(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64, incremental bool) error {
 	if r != ProductCategories || page.Page.Offset != 0 || incremental {
-		return errors.New("invalid category tree page")
+		return telemetry.NewCause("invalid category tree page")
 	}
 	if err := lockResource(ctx, tx, account); err != nil {
 		return err
@@ -132,11 +148,11 @@ func (r Resource) storeCategoryTreePage(ctx context.Context, tx Tx, account stri
 	walk = func(body []byte, parent int64) error {
 		var node fields
 		if json.Unmarshal(body, &node) != nil {
-			return errors.New("invalid category")
+			return telemetry.NewCause("invalid category")
 		}
 		id := node.id("id")
 		if id <= 0 || seen[id] {
-			return errors.New("invalid or duplicate category")
+			return telemetry.NewCause("invalid or duplicate category")
 		}
 		seen[id] = true
 		if scan == 0 {
@@ -184,7 +200,7 @@ func (r Resource) storeCategoryTreePage(ctx context.Context, tx Tx, account stri
 		}
 	}
 	if position != page.Page.Total {
-		return errors.New("category tree count changed")
+		return telemetry.NewCause("category tree count changed")
 	}
 	for _, link := range links {
 		if link.parent == 0 {
@@ -207,7 +223,7 @@ func (r Resource) storeCategoryTreePage(ctx context.Context, tx Tx, account stri
 func storeProductCatalogueReferences(ctx context.Context, tx Tx, account string, revision int64, body []byte) error {
 	var product fields
 	if json.Unmarshal(body, &product) != nil {
-		return errors.New("invalid product detail")
+		return telemetry.NewCause("invalid product detail")
 	}
 	brand, category := product.nested("marca"), product.nested("categoria")
 	if brand.id("id") > 0 {
@@ -222,13 +238,13 @@ func storeProductCatalogueReferences(ctx context.Context, tx Tx, account string,
 	}
 	var tags []json.RawMessage
 	if data := product["tags"]; data != nil && json.Unmarshal(data, &tags) != nil {
-		return errors.New("invalid product tags")
+		return telemetry.NewCause("invalid product tags")
 	}
 	seen := make(map[int64]bool)
 	for _, body := range tags {
 		id := ReferenceID(body)
 		if id <= 0 || seen[id] {
-			return errors.New("invalid or duplicate product tag")
+			return telemetry.NewCause("invalid or duplicate product tag")
 		}
 		seen[id] = true
 		if _, err := StoreReference(ctx, tx, account, Tags.Name, revision, body, false); err != nil {
@@ -245,12 +261,12 @@ func storeProductCatalogueReferences(ctx context.Context, tx Tx, account string,
 func storeCategoryDetailReferences(ctx context.Context, tx Tx, account string, upstreamID int64, revision int64, body []byte) error {
 	var category fields
 	if json.Unmarshal(body, &category) != nil {
-		return errors.New("invalid category detail")
+		return telemetry.NewCause("invalid category detail")
 	}
 	parent := category.nested("categoriaPai")
 	parentID := parent.id("id")
 	if parentID == upstreamID {
-		return errors.New("category cannot be its own parent")
+		return telemetry.NewCause("category cannot be its own parent")
 	}
 	if parentID > 0 {
 		parentBody := category["categoriaPai"]
@@ -278,11 +294,11 @@ func storeCategoryDetailReferences(ctx context.Context, tx Tx, account string, u
 		for _, body := range nodes {
 			var node fields
 			if json.Unmarshal(body, &node) != nil {
-				return errors.New("invalid category child")
+				return telemetry.NewCause("invalid category child")
 			}
 			id := node.id("id")
 			if id <= 0 || seen[id] {
-				return errors.New("invalid or duplicate category child")
+				return telemetry.NewCause("invalid or duplicate category child")
 			}
 			seen[id] = true
 			if _, err := StoreReference(ctx, tx, account, ProductCategories.Name, revision, body, false); err != nil {

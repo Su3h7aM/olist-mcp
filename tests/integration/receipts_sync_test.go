@@ -67,7 +67,7 @@ func testFinancialReceiptsSync(t *testing.T, parent, child replica.Resource, par
 				paid = "2.12"
 			}
 			if phase.Load() > 0 {
-				body = `[]`
+				return &olist.Response{Status: http.StatusNoContent}, nil
 			} else {
 				body = fmt.Sprintf(`[{"id":100,"data":"2026-01-02","idConta":"%d","tipo":1,"valorPago":%s,"valorTaxa":0.10,"valorJuro":0.20,"valorDesconto":0.30,"valorAcrescimo":0.40}]`, parentID, paid)
 			}

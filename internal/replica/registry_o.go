@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
 // Parity group O holds the CRM detail of docs/replica-parity.md section 4: the
@@ -88,11 +90,11 @@ func attachMarkers(name, operation string, store func(context.Context, Tx, strin
 func crmActionFields(body []byte, allowed []string) (fields, int64, error) {
 	var f fields
 	if json.Unmarshal(body, &f) != nil || f.id("id") <= 0 {
-		return nil, 0, errors.New("invalid CRM action identity")
+		return nil, 0, telemetry.NewCause("invalid CRM action identity")
 	}
 	for name := range f {
 		if !slices.Contains(allowed, name) {
-			return nil, 0, errors.New("unknown CRM action field")
+			return nil, 0, telemetry.NewCause("unknown CRM action field")
 		}
 	}
 	return f, f.id("id"), nil
@@ -101,11 +103,11 @@ func crmActionFields(body []byte, allowed []string) (fields, int64, error) {
 func crmAnnotationFields(body []byte, allowed []string) (fields, int64, error) {
 	var f fields
 	if json.Unmarshal(body, &f) != nil || f.id("id") <= 0 {
-		return nil, 0, errors.New("invalid CRM annotation identity")
+		return nil, 0, telemetry.NewCause("invalid CRM annotation identity")
 	}
 	for name := range f {
 		if !slices.Contains(allowed, name) {
-			return nil, 0, errors.New("unknown CRM annotation field")
+			return nil, 0, telemetry.NewCause("unknown CRM annotation field")
 		}
 	}
 	return f, f.id("id"), nil
@@ -191,7 +193,7 @@ func storeCRMAnnotationFields(ctx context.Context, tx Tx, account string, id, re
 func storeCRMActionDetail(ctx context.Context, tx Tx, account string, upstreamID, revision int64, body []byte) error {
 	item, id, err := crmActionFields(body, crmActionDetailFieldNames)
 	if err != nil || id != upstreamID {
-		return errors.New("invalid CRM action detail")
+		return telemetry.NewCause("invalid CRM action detail")
 	}
 	if err := lockResource(ctx, tx, account); err != nil {
 		return err

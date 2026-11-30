@@ -21,6 +21,7 @@ type Checkpoint struct {
 	// Offset is the number of records that the list stage read, of Total, the
 	// number that Olist reports for the list. Total is -1 while the size of an array list is unknown.
 	Offset, Total int64
+	Partition     listPartition `json:",omitzero"`
 	// Sweep is the revision of a full list; zero for a list of changes only.
 	Sweep                        int64
 	Started, Watermark, LastFull time.Time

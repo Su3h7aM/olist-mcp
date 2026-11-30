@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -22,15 +23,24 @@ func jobKind(spec replica.ResourceSpec) string { return "sync-" + spec.TableName
 
 // Handlers returns the sync jobs that the worker schedules for each active account.
 func Handlers(pool *pgxpool.Pool, fetch Fetch) map[string]jobs.Handler {
-	return HandlersWithClock(pool, fetch, time.Now)
+	return handlers(pool, fetch, time.Now, nil)
+}
+
+// HandlersWithLogger reports complete cycles after the checkpoint commits.
+func HandlersWithLogger(pool *pgxpool.Pool, fetch Fetch, logger *slog.Logger) map[string]jobs.Handler {
+	return handlers(pool, fetch, time.Now, logger)
 }
 
 // HandlersWithClock sets the clock used to measure list coverage and schedule cycles.
 func HandlersWithClock(pool *pgxpool.Pool, fetch Fetch, now func() time.Time) map[string]jobs.Handler {
+	return handlers(pool, fetch, now, nil)
+}
+
+func handlers(pool *pgxpool.Pool, fetch Fetch, now func() time.Time, logger *slog.Logger) map[string]jobs.Handler {
 	handlers := make(map[string]jobs.Handler)
 	for _, spec := range replica.Registry() {
 		if spec.ListOperation != "" {
-			service := cycle{pool: pool, fetch: fetch, spec: spec, now: now}
+			service := cycle{pool: pool, fetch: fetch, spec: spec, now: now, logger: logger}
 			handlers[jobKind(spec)] = service.run
 		}
 	}

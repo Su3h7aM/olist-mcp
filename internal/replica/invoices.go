@@ -3,9 +3,10 @@ package replica
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
 type invoiceItem struct {
@@ -17,11 +18,11 @@ type invoiceItem struct {
 func invoiceObservation(body []byte) (fields, []invoiceItem, error) {
 	var invoice fields
 	if json.Unmarshal(body, &invoice) != nil || invoice == nil {
-		return nil, nil, errors.New("invalid invoice")
+		return nil, nil, telemetry.NewCause("invalid invoice")
 	}
 	var bodies []json.RawMessage
 	if raw := invoice["itens"]; raw != nil && json.Unmarshal(raw, &bodies) != nil {
-		return nil, nil, errors.New("invalid invoice items")
+		return nil, nil, telemetry.NewCause("invalid invoice items")
 	}
 	var items []invoiceItem
 	if bodies != nil {
@@ -32,13 +33,13 @@ func invoiceObservation(body []byte) (fields, []invoiceItem, error) {
 		var item fields
 		var id int64
 		if json.Unmarshal(body, &item) != nil || item == nil {
-			return nil, nil, errors.New("invalid invoice item")
+			return nil, nil, telemetry.NewCause("invalid invoice item")
 		}
 		if raw := item["idItem"]; raw != nil && (json.Unmarshal(raw, &id) != nil || id < 0) {
-			return nil, nil, errors.New("invalid invoice item ID")
+			return nil, nil, telemetry.NewCause("invalid invoice item ID")
 		}
 		if id > 0 && seen[id] {
-			return nil, nil, errors.New("repeated invoice item ID")
+			return nil, nil, telemetry.NewCause("repeated invoice item ID")
 		}
 		seen[id] = id > 0
 		items = append(items, invoiceItem{id, body, item["idProduto"]})
@@ -137,7 +138,7 @@ func reconcileInvoiceChildren(ctx context.Context, tx Tx, account string, parent
 func storeInvoiceItemDetail(ctx context.Context, tx Tx, account string, parent, id, revision int64, body []byte) error {
 	var item fields
 	if json.Unmarshal(body, &item) != nil || item.id("id") != id {
-		return errors.New("invalid invoice item detail")
+		return telemetry.NewCause("invalid invoice item detail")
 	}
 	product, err := StoreReference(ctx, tx, account, Products.Name, revision, invoiceReferenceBody(item["idProduto"], true), false)
 	if err != nil {

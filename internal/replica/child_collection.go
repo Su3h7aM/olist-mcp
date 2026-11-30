@@ -6,6 +6,8 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
 // childCollection describes how a child table stores the records that one
@@ -42,7 +44,7 @@ func (r Resource) storeChildPage(ctx context.Context, tx Tx, account string, par
 	page ListPage, complete bool, collection childCollection) error {
 	spec, ok := ResourceByName(r.Name)
 	if !ok || spec.Parent.Name == "" {
-		return errors.New("child resource has no registered parent")
+		return telemetry.NewCause("child resource has no registered parent")
 	}
 	column := ""
 	for _, relation := range spec.Relations {
@@ -52,11 +54,11 @@ func (r Resource) storeChildPage(ctx context.Context, tx Tx, account string, par
 		}
 	}
 	if column == "" {
-		return errors.New("child resource has no registered parent relation")
+		return telemetry.NewCause("child resource has no registered parent relation")
 	}
 	if collection.pending && !collection.listed {
 		// The pending flag compares the list item of two collections.
-		return errors.New("child collection tracks a detail without its list item")
+		return telemetry.NewCause("child collection tracks a detail without its list item")
 	}
 	if err := lockResource(ctx, tx, account); err != nil {
 		return err
@@ -69,7 +71,7 @@ func (r Resource) storeChildPage(ctx context.Context, tx Tx, account string, par
 	err := tx.QueryRow(ctx, `SELECT id,revision,`+checkColumn+` FROM `+spec.Parent.Table()+`
   WHERE account_id=$1 AND olist_id=$2 AND deleted_at IS NULL`, account, parentID).Scan(&localID, &currentRevision, &checkedRevision)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return errors.New("child parent is not replicated")
+		return telemetry.NewCause("child parent is not replicated")
 	}
 	if err != nil {
 		return err

@@ -3,7 +3,6 @@ package sync
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -12,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/Su3h7aM/olist-mcp/internal/jobs"
+	"github.com/Su3h7aM/olist-mcp/internal/olist"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
 )
 
@@ -21,7 +21,7 @@ import (
 // page of one collection shares an observation revision, and the last page
 // completes it: a complete collection tombstones the children it did not
 // return.
-func (s *cycle) children(ctx context.Context, work *jobs.Work, state Checkpoint, now time.Time) error {
+func (s *cycle) children(ctx context.Context, work *jobs.Work, state Checkpoint, now time.Time) (failure error) {
 	if state.Parent == 0 {
 		parent, err := nextParent(ctx, s.pool, work.AccountID, s.spec.Parent, state.ParentCursor)
 		if err != nil {
@@ -41,15 +41,19 @@ func (s *cycle) children(ctx context.Context, work *jobs.Work, state Checkpoint,
 		state.Parent, state.ParentRevision, state.ParentOffset, state.ParentTotal = parent, revision, 0, 0
 		return save(work, state, now, nil)
 	}
+	parent, revision, offset := state.Parent, state.ParentRevision, state.ParentOffset
+	var res *olist.Response
+	defer func() { failure = observationFailure(failure, s.spec.ListOperation, res, parent, &offset) }()
 	params := make(url.Values)
 	params.Set("limit", strconv.Itoa(PageSize))
 	params.Set("offset", strconv.FormatInt(state.ParentOffset, 10))
-	res, err := s.read(ctx, work.AccountID, s.spec.ListOperation, []int64{state.Parent}, params)
+	var err error
+	res, err = s.read(ctx, work.AccountID, s.spec.ListOperation, []int64{state.Parent}, params)
 	if err != nil {
 		return err
 	}
 	if res.Status != http.StatusOK {
-		return fmt.Errorf("%s child list status %d", s.spec.Resource.Name, res.Status)
+		return errUpstreamStatus
 	}
 	page, err := s.spec.DecodePage(res.Body, PageSize, state.ParentOffset)
 	if err != nil {
@@ -60,8 +64,8 @@ func (s *cycle) children(ctx context.Context, work *jobs.Work, state Checkpoint,
 	}
 	state.ParentTotal = page.Page.Total
 	state.ParentOffset += int64(len(page.Items))
+	state.Total += int64(len(page.Items))
 	complete := !page.TotalUnknown && state.ParentOffset >= state.ParentTotal
-	parent, revision := state.Parent, state.ParentRevision
 	if complete {
 		state.ParentCursor, state.Parent, state.ParentRevision, state.ParentOffset, state.ParentTotal = parent, 0, 0, 0, 0
 	}

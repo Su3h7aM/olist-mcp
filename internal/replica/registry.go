@@ -16,15 +16,14 @@ type ResourceSpec struct {
 	// Singleton marks a resource with one record per account, Olist ID 1.
 	Singleton     bool
 	ListOperation string
-	Unpaginated   bool
-	UpdateFilter  string
-	FormatUpdate  func(time.Time) string
-	DecodePage    func([]byte, int64, int64) (ListPage, error)
-	StorePage     func(context.Context, Tx, string, ListPage, int64, int64, bool) error
-	// StoreParentPage stores one page of a list whose route names its parent
-	// (crm/assuntos/{idAssunto}/acoes). Its presence makes the sync sweep the
-	// parents instead of reading one account-wide list: one page per step, and
-	// the last page of a parent completes its collection.
+	// PartitionFilter is a required enum filter. A sweep covers every enum value.
+	PartitionFilter string
+	Unpaginated     bool
+	UpdateFilter    string
+	FormatUpdate    func(time.Time) string
+	DecodePage      func([]byte, int64, int64) (ListPage, error)
+	StorePage       func(context.Context, Tx, string, ListPage, int64, int64, bool) error
+	// StoreParentPage stores one page of a list whose route names its parent.
 	StoreParentPage func(context.Context, Tx, string, int64, int64, ListPage, bool) error
 	Detail          DetailPolicy
 	typedFields     []typedField
@@ -60,9 +59,11 @@ type DetailPolicy struct {
 	Children                    []string
 	Store                       func(context.Context, Tx, string, int64, int64, []byte) error
 	StoreChild                  ChildStore
-	Related                     func(int64, []byte) ([]RelatedRead, error)
-	StoreRelated                func(context.Context, Tx, string, int64, int64, RelatedRead, int64, []byte) error
-	Refresh                     DetailRefresh
+	// EmptyOnNoContent applies only to an endpoint that uses HTTP 204 for an empty collection.
+	EmptyOnNoContent bool
+	Related          func(int64, []byte) ([]RelatedRead, error)
+	StoreRelated     func(context.Context, Tx, string, int64, int64, RelatedRead, int64, []byte) error
+	Refresh          DetailRefresh
 }
 
 // RelatedRead loads a response whose identity depends on a parent detail.

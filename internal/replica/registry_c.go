@@ -3,8 +3,9 @@ package replica
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"time"
+
+	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
 var (
@@ -20,7 +21,7 @@ var (
 var (
 	financialStatus       = typedField{column: "status", detailPath: "situacao", enum: schemaProperties + "ListagemContasFinanceirasResponseModel/properties/situacao", customEnum: true}
 	userType              = typedField{column: "type", detailPath: "tipo", enum: schemaProperties + "UsuarioModelResponse/properties/tipo", customEnum: true}
-	serviceStatus         = typedField{column: "status", detailPath: "situacao", enum: "query/ListarServicosAction/situacao", customEnum: true}
+	serviceStatus         = typedField{column: "status", detailPath: "situacao", enum: "query/ListarServicosAction/situacao", enumAliases: map[string]string{"ATIVO": "A"}, customEnum: true}
 	companyTaxRegime      = typedField{column: "tax_regime", detailPath: "regimeTributario", enum: schemaProperties + "ObterInfoContaModelResponse/properties/regimeTributario", customEnum: true}
 	crmNextActionType     = typedField{column: "next_action_type", detailPath: "proximaAcao,tipo", enum: schemaProperties + "CrmProximaAcaoModel/properties/tipo", customEnum: true, listOnly: true}
 	crmCustomerPersonType = typedField{column: "customer_person_type", detailPath: "cliente,tipoPessoa", enum: schemaProperties + "CrmClienteResumoModel/properties/tipoPessoa", customEnum: true}
@@ -79,7 +80,7 @@ func decodeCRMStagePage(body []byte, limit, offset int64) (ListPage, error) {
 		return decodeReferencePage(body, limit, offset)
 	}
 	if page.Items == nil || int64(len(page.Items)) > limit {
-		return ListPage{}, errors.New("invalid CRM stage array page")
+		return ListPage{}, telemetry.NewCause("invalid CRM stage array page")
 	}
 	page.Page.Limit, page.Page.Offset = limit, offset
 	page.Page.Total = offset + int64(len(page.Items))
@@ -91,14 +92,14 @@ func decodeCRMStagePage(body []byte, limit, offset int64) (ListPage, error) {
 func companyDetailsID(body []byte) (int64, error) {
 	var item fields
 	if json.Unmarshal(body, &item) != nil || item == nil {
-		return 0, errors.New("invalid company details")
+		return 0, telemetry.NewCause("invalid company details")
 	}
 	return 1, nil
 }
 
 func decodeCompanyDetails(body []byte, _, offset int64) (ListPage, error) {
 	if offset != 0 {
-		return ListPage{}, errors.New("invalid company details offset")
+		return ListPage{}, telemetry.NewCause("invalid company details offset")
 	}
 	if _, err := companyDetailsID(body); err != nil {
 		return ListPage{}, err

@@ -3,17 +3,24 @@ package replica
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"strings"
 	"time"
 
+	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 	"github.com/Su3h7aM/olist-mcp/internal/vocabulary"
 )
 
-const schemaProperties = "#/components/schemas/"
+const (
+	schemaProperties  = "#/components/schemas/"
+	causeCRMDate      = "invalid CRM date"
+	causeCRMTimestamp = "invalid CRM timestamp"
+)
 
 func observationEnum(raw json.RawMessage, scope string) (*string, error) {
+	return normalizeEnum(raw, scope, nil)
+}
+
+func normalizeEnum(raw json.RawMessage, scope string, aliases map[string]string) (*string, error) {
 	if len(raw) == 0 || string(raw) == "null" {
 		return nil, nil
 	}
@@ -21,13 +28,16 @@ func observationEnum(raw json.RawMessage, scope string) (*string, error) {
 	if err := json.Unmarshal(raw, &code); err != nil {
 		var number int64
 		if err := json.Unmarshal(raw, &number); err != nil {
-			return nil, fmt.Errorf("invalid enum for %s", scope)
+			return nil, telemetry.WrapCause("invalid Olist enum type", err)
 		}
 		code = string(raw)
 	}
+	if alias, ok := aliases[code]; ok {
+		code = alias
+	}
 	slug, ok := vocabulary.English(vocabulary.Enum, scope, code)
 	if !ok {
-		return nil, fmt.Errorf("unmapped enum for %s", scope)
+		return nil, telemetry.NewCause("unmapped Olist enum code")
 	}
 	return &slug, nil
 }
@@ -40,7 +50,7 @@ func (field typedField) enumValue(item fields, detail bool) (*string, error) {
 	for {
 		key, rest, nested := strings.Cut(path, ",")
 		if !nested {
-			return observationEnum(item[key], scope)
+			return normalizeEnum(item[key], scope, field.enumAliases)
 		}
 		item = item.nested(key)
 		path = rest
@@ -92,15 +102,20 @@ func storeServiceDetail(ctx context.Context, tx Tx, account string, id, revision
 func crmDate(raw json.RawMessage) (*time.Time, error) {
 	var value string
 	if raw != nil && json.Unmarshal(raw, &value) != nil {
-		return nil, errors.New("invalid CRM date")
+		return nil, telemetry.NewCause(causeCRMDate)
 	}
 	if crmUnset(value) {
 		return nil, nil
 	}
-	date, err := time.Parse(time.DateOnly, value)
-	if err != nil {
-		return nil, errors.New("invalid CRM date")
+	if date, err := time.Parse(time.DateOnly, value); err == nil {
+		return &date, nil
 	}
+	instant, err := time.ParseInLocation(time.DateTime, value, brasilia)
+	if err != nil {
+		return nil, telemetry.WrapCause(causeCRMDate, err)
+	}
+	year, month, day := instant.Date()
+	date := time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
 	return &date, nil
 }
 
@@ -123,7 +138,7 @@ func crmTime(raw json.RawMessage) (*time.Time, error) {
 	}
 	var value string
 	if json.Unmarshal(raw, &value) != nil {
-		return nil, errors.New("invalid CRM timestamp")
+		return nil, telemetry.NewCause(causeCRMTimestamp)
 	}
 	if crmUnset(value) {
 		return nil, nil
@@ -136,7 +151,7 @@ func crmTime(raw json.RawMessage) (*time.Time, error) {
 			return &instant, nil
 		}
 	}
-	return nil, errors.New("invalid CRM timestamp")
+	return nil, telemetry.NewCause(causeCRMTimestamp)
 }
 
 func storeCRMSubjectPage(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64, _ bool) error {

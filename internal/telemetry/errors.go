@@ -17,9 +17,13 @@ import (
 // that failed, and Detail may name the keys of a response but never a value of
 // it, a token or personal data. Never build Detail with the text of Cause.
 type Failure struct {
-	Stage  string
-	Detail string
-	Cause  error
+	Stage     string
+	Detail    string
+	Operation string
+	Status    int
+	Offset    *int64
+	RecordID  int64
+	Cause     error
 }
 
 // Error returns the declared words, or the description of the cause.
@@ -77,6 +81,9 @@ func Describe(err error) string {
 		if failure.Detail != "" {
 			add("%s", failure.Detail)
 		}
+	}
+	if text := CauseText(err); text != "" {
+		add("%s", text)
 	}
 	if errors.Is(err, context.Canceled) {
 		add("canceled")
