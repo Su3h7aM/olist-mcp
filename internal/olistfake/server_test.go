@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -33,6 +34,56 @@ func TestSeedRequired(t *testing.T) {
 	}
 	if _, err := NewServer(&Contract{}, Seed{}); err == nil {
 		t.Fatal("started without a seed")
+	}
+}
+
+func TestFictionalDocumentFields(t *testing.T) {
+	contract := fixtureContract(t)
+	seed := Seed{Access: "test-access", Refresh: "test-refresh", Records: map[string]object{
+		"/notas/8":                 {"id": 8.0},
+		"/expedicao/3":             {"id": 3.0},
+		"/expedicao/3/expedicao/9": {"id": 9.0},
+	}, Lists: map[string]map[int64]object{}}
+	server, err := NewServer(contract, seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		path, missing, operation string
+		body                     object
+	}{
+		{"/notas/8/link", "/notas/99/link", "ObterLinkNotaFiscalAction", object{"link": "https://example.invalid/sandbox/invoice.pdf"}},
+		{"/notas/8/xml", "/notas/99/xml", "ObterXmlNotaFiscalAction", object{
+			"xmlNfe":          "<NFe><infNFe>Fictional invoice</infNFe></NFe>",
+			"xmlCancelamento": "<evento><infEvento>Fictional cancellation</infEvento></evento>",
+		}},
+		{"/expedicao/3/etiquetas", "/expedicao/99/etiquetas", "ObterEtiquetasAgrupamentoAction", object{"urls": []any{"https://example.invalid/sandbox/label.pdf"}}},
+		{"/expedicao/3/expedicao/9/etiquetas", "/expedicao/3/expedicao/99/etiquetas", "ObterEtiquetasExpedicaoAgrupamentoAction", object{"urls": []any{"https://example.invalid/sandbox/label.pdf"}}},
+	} {
+		t.Run(test.operation, func(t *testing.T) {
+			get := func(path string) *httptest.ResponseRecorder {
+				req := httptest.NewRequest(http.MethodGet, APIPath+path, nil)
+				req.Header.Set("Authorization", "Bearer "+seed.Access)
+				res := httptest.NewRecorder()
+				server.ServeHTTP(res, req)
+				return res
+			}
+			res := get(test.path)
+			body := decodeObject(res.Body.Bytes())
+			if res.Code != http.StatusOK || res.Header().Get("Content-Type") != "application/json" || !reflect.DeepEqual(body, test.body) {
+				t.Fatalf("unexpected response %d: %s", res.Code, res.Body)
+			}
+			validate, err := contract.validator(contract.operations[test.operation].response)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := validate.Validate(body); err != nil {
+				t.Fatal(err)
+			}
+			if res := get(test.missing); res.Code != http.StatusNotFound {
+				t.Fatalf("missing owner returned %d", res.Code)
+			}
+		})
 	}
 }
 

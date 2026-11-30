@@ -17,11 +17,13 @@ import (
 )
 
 func (s *Server) read(query url.Values, path string, op operation) response {
-	if op.ID == catalog.InvoiceDocument {
+	switch op.ID {
+	case catalog.InvoiceDocument, "ObterLinkNotaFiscalAction", "ObterXmlNotaFiscalAction",
+		"ObterEtiquetasAgrupamentoAction", "ObterEtiquetasExpedicaoAgrupamentoAction":
 		if s.seed.Records[parentPath(path)] == nil {
-			return problem(http.StatusNotFound, "invoice not in seed")
+			return problem(http.StatusNotFound, "document owner not in seed")
 		}
-		return document(query.Get("format"))
+		return fictionalDocument(op.ID, query.Get("format"))
 	}
 	rows, seeded := s.seed.Lists[path]
 	if op.paged || op.array || seeded || op.ID == "ListarMeiosRecebimentoAction" || op.ID == "ListarArvoreCategoriasAction" {
@@ -209,7 +211,19 @@ func filterValue(row object, key string) (any, string) {
 	return field(row, key), ""
 }
 
-func document(format string) response {
+func fictionalDocument(operation, format string) response {
+	const baseURL = "https://example.invalid/sandbox/"
+	switch operation {
+	case "ObterLinkNotaFiscalAction":
+		return result(http.StatusOK, object{"link": baseURL + "invoice.pdf"})
+	case "ObterXmlNotaFiscalAction":
+		return result(http.StatusOK, object{
+			"xmlNfe":          "<NFe><infNFe>Fictional invoice</infNFe></NFe>",
+			"xmlCancelamento": "<evento><infEvento>Fictional cancellation</infEvento></evento>",
+		})
+	case "ObterEtiquetasAgrupamentoAction", "ObterEtiquetasExpedicaoAgrupamentoAction":
+		return result(http.StatusOK, object{"urls": []string{baseURL + "label.pdf"}})
+	}
 	switch format {
 	case "html":
 		return response{200, []byte("<!doctype html><title>Sandbox</title><p>Fictional invoice</p>"), "text/html"}
