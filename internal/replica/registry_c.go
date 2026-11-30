@@ -57,7 +57,7 @@ func groupCResources() []ResourceSpec {
 	stages := withDetail(crmStages, "ListarCrmEstagiosAction", "ObterCrmEstagioAction", "descricao")
 	stages.DecodePage = decodeCRMStagePage
 	service := withDetail(services, "ListarServicosAction", "ObterServicoAction", "nome")
-	service.typedFields = append(service.typedFields, serviceStatus)
+	service.typedFields = append(service.typedFields, serviceStatus, typedField{column: "price", detailPath: "preco", cast: "numeric", money: true, generated: true})
 	service.StorePage, service.Detail.Store = storeServicePage, storeServiceDetail
 	subjects := withDetail(crmSubjects, "ListarCrmAssuntosAction", "ObterCrmAssuntoAction", "assunto")
 	subjects.typedFields = append(subjects.typedFields, crmNextActionType, crmCustomerPersonType, crmCustomerStatus)

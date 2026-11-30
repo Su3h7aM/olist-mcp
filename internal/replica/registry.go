@@ -327,7 +327,7 @@ func init() {
 			Relations:          []ResourceRelation{financialListContact.ResourceRelation, {"revenue_expense_category_id", revenueExpenseCategories}, {PayableAccount.methodColumn, paymentTypes}},
 			listReferencePaths: payloadListReferencePaths(financialListContact),
 		},
-		{Resource: orderItems, Parent: Orders, Relations: []ResourceRelation{{"order_id", Orders}, {"product_id", Products}}},
+		{Resource: orderItems, Parent: Orders, typedFields: orderItemFields, Relations: []ResourceRelation{{"order_id", Orders}, {"product_id", Products}}},
 		{Resource: sellers, Reference: true, ListOperation: "ListarVendedoresAction",
 			DecodePage: decodeReferencePage, StorePage: sellers.storeStandaloneReferencePage},
 		{Resource: deposits, Reference: true, ListOperation: "ListarDepositosAction", Unpaginated: true,

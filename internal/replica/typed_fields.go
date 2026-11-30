@@ -15,7 +15,9 @@ type typedField struct {
 	// money marks a numeric field that carries money in the contract. Every
 	// other numeric field is a quantity, a rate or a dimension, and the read
 	// model publishes it as an exact decimal string.
-	money          bool
+	money bool
+	// generated fields are calculated by PostgreSQL from the stored payload.
+	generated      bool
 	enum, listEnum string
 	// enumAliases normalize observed spellings to contract codes before lookup.
 	enumAliases map[string]string
@@ -34,7 +36,7 @@ type typedProjection struct {
 func projectFields(fields []typedField, detail bool, alias, payload string) typedProjection {
 	var p typedProjection
 	for _, field := range fields {
-		if field.customEnum || (detail && field.listOnly) {
+		if field.generated || field.customEnum || (detail && field.listOnly) {
 			continue
 		}
 		path := field.detailPath
@@ -66,7 +68,7 @@ func projectFields(fields []typedField, detail bool, alias, payload string) type
 func selectedAssignments(fields []typedField, alias string) string {
 	var assignments string
 	for _, field := range fields {
-		if field.customEnum {
+		if field.generated || field.customEnum {
 			continue
 		}
 		if field.clearWhenObserved {
@@ -86,6 +88,9 @@ func selectedAssignments(fields []typedField, alias string) string {
 func updateAssignments(fields []typedField, alias string) string {
 	var assignments string
 	for _, field := range fields {
+		if field.generated {
+			continue
+		}
 		assignments += "," + field.column + "=COALESCE(" + payloadValue(field, field.detailPath) + "," + alias + "." + field.column + ")"
 	}
 	return assignments
@@ -96,7 +101,7 @@ func updateAssignments(fields []typedField, alias string) string {
 func projectInsert(fields []typedField) typedProjection {
 	var p typedProjection
 	for _, field := range fields {
-		if field.customEnum {
+		if field.generated || field.customEnum {
 			continue
 		}
 		p.columns += "," + field.column

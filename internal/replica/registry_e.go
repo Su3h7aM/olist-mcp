@@ -49,7 +49,7 @@ var productCostFields = []typedField{
 	{column: "cost_price", cast: "numeric", detailPath: "precoCusto", money: true},
 	{column: "average_cost", cast: "numeric", detailPath: "custoMedio", money: true},
 	{column: "sales_price", cast: "numeric", detailPath: "precoVenda", money: true},
-	{column: "recoverable_taxes", cast: "numeric", detailPath: "impostosRecuperaveis"},
+	{column: "recoverable_taxes", cast: "numeric", detailPath: "impostosRecuperaveis", money: true},
 }
 
 func parityGroupE() []ResourceSpec {

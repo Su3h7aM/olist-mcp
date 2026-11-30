@@ -245,7 +245,7 @@ RETURNING id`, args...).Scan(&localID)
 // shared numeric cast like every other number (0109 rule 3).
 var orderItemFields = []typedField{
 	{column: "quantity", cast: "numeric", detailPath: "quantidade"},
-	{column: "unit_price", cast: "numeric", detailPath: "valorUnitario"},
+	{column: "unit_price", cast: "numeric", detailPath: "valorUnitario", money: true},
 }
 
 var orderItemProjection = projectInsert(orderItemFields)

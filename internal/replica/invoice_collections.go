@@ -22,7 +22,7 @@ var invoiceCollections = []invoiceCollection{
 			Relations: []ResourceRelation{{"invoice_id", invoices}}, typedFields: []typedField{
 				{column: "days", detailPath: "dias", cast: "bigint"},
 				{column: "date", detailPath: "data", cast: "date"},
-				{column: "amount", detailPath: "valor", cast: "numeric"},
+				{column: "amount", detailPath: "valor", cast: "numeric", money: true},
 				{column: "notes", detailPath: "observacoes"},
 			}},
 		references: []invoiceReference{
@@ -34,7 +34,7 @@ var invoiceCollections = []invoiceCollection{
 		key: "pagamentosIntegrados",
 		ResourceSpec: ResourceSpec{Resource: Resource{Name: "invoice_integrated_payments"}, Parent: invoices,
 			Relations: []ResourceRelation{{"invoice_id", invoices}}, typedFields: []typedField{
-				{column: "amount", detailPath: "valor", cast: "numeric"},
+				{column: "amount", detailPath: "valor", cast: "numeric", money: true},
 				{column: "payment_type", detailPath: "tipoPagamento", cast: "bigint"},
 				{column: "intermediary_cnpj", detailPath: "cnpjIntermediador"},
 				{column: "authorization_code", detailPath: "codigoAutorizacao"},
