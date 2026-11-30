@@ -209,6 +209,9 @@ RETURNING id`, args...).Scan(&localID)
 			return err
 		}
 	}
+	if err := storeOrderInstallments(ctx, tx, account, id, revision, f); err != nil {
+		return err
+	}
 	return nil
 }
 

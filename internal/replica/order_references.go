@@ -103,6 +103,18 @@ func OrderDependencies(body []byte) ([]Dependency, error) {
 	for _, item := range items {
 		add(Products.Name, item["produto"])
 	}
+	rows, err := orderInstallmentRows(f)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		var entry fields
+		if json.Unmarshal(row, &entry) != nil {
+			return nil, telemetry.NewCause("invalid order installments")
+		}
+		add(receivingMethods.Name, entry["formaRecebimento"])
+		add(paymentMethods.Name, entry["meioPagamento"])
+	}
 	return deps, nil
 }
 

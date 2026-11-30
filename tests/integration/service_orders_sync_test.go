@@ -75,7 +75,7 @@ func TestServiceOrderSync(t *testing.T) {
 		case "/formas-recebimento/6":
 			body = `{"id":6,"nome":"Receiving method","situacao":"A"}`
 		case "/listas-precos/9":
-			body = `{"id":9,"nome":"Price list"}`
+			body = `{"id":9,"descricao":"Price list"}`
 		case "/depositos/10":
 			body = `{"id":10,"descricao":"Deposit"}`
 		default:

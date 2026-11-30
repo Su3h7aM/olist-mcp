@@ -6,7 +6,6 @@ ListarAgrupamentosAction	pending	parity backlog
 ObterAgrupamentoAction	pending	parity backlog
 ObterEtiquetasAgrupamentoAction	excluded	expiring shipping label URLs
 ObterEtiquetasExpedicaoAgrupamentoAction	excluded	expiring shipping label URLs
-ListarListasDePrecosAction	pending	parity backlog
 ObterComprovanteNotaFiscalAction	excluded	invoice proof document fetched on demand under D0068
 ObterLinkNotaFiscalAction	excluded	invoice link fetched on demand under D0068
 ObterXmlNotaFiscalAction	excluded	invoice XML document fetched on demand under D0068

@@ -151,7 +151,7 @@ var (
 var (
 	sellers                  = Resource{Name: "sellers", Label: "Sellers", Interval: 15 * time.Minute}
 	deposits                 = Resource{Name: "deposits", Label: "Deposits", Interval: 15 * time.Minute}
-	priceLists               = Resource{Name: "price_lists"}
+	priceLists               = Resource{Name: "price_lists", Label: "Price lists", Interval: 15 * time.Minute}
 	intermediaries           = Resource{Name: "intermediaries", Label: "Intermediaries", Interval: 15 * time.Minute}
 	revenueExpenseCategories = Resource{Name: "revenue_expense_categories", Label: "Revenue and expense categories", Interval: 15 * time.Minute}
 	orderItems               = Resource{Name: "order_items"}
@@ -236,7 +236,6 @@ func init() {
 			DecodePage: decodeReferencePage, StorePage: sellers.storeStandaloneReferencePage},
 		{Resource: deposits, Reference: true, ListOperation: "ListarDepositosAction", Unpaginated: true,
 			DecodePage: deposits.decodeReferenceArray, StorePage: deposits.storeStandaloneReferencePage, Detail: DetailPolicy{Operation: "ObterDepositoAction"}},
-		{Resource: priceLists, Reference: true, Detail: DetailPolicy{Operation: "ObterListaDePrecosAction"}},
 	}
 	registry = append(registry, groupFResources()...)
 	registry = append(registry, groupCResources()...)
@@ -248,6 +247,7 @@ func init() {
 	registry = append(registry, registryG()...)
 	registry = append(registry, parityGroupO()...)
 	registry = append(registry, parityGroupE()...)
+	registry = append(registry, parityGroupJ()...)
 }
 
 var contactsTypedFields = []typedField{

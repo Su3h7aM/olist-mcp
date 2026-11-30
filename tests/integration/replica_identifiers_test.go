@@ -23,11 +23,11 @@ brand brands card carrier carriers cash categories category cbs cfop change chan
 children city class cnpj code cofins commission communication company complement completed contact contacts
 control cost costs count country coverage cpf created credit crm cst current customer date days debit deferred
 deleted delivery department deposit deposits description destination detail details discount document due
-ecommerce email entries entry equipment expected expense extension external father fcp fee file financial fkey
+ecommerce email entries entry equipment exception exceptions expected expense extension external father fcp fee file financial fkey
 form freight full gateway grid gross group groups gtin history ibs icms id idx included info installments
 insurance integrated interest intermediaries intermediary internal invoice invoices ipi is isolation issqn
 issue item items keep key kit legal limit list lists loaded location logistics logs made manufacturing marital
-mark markers maximum method methods minimum missed mobile mother movements municipality name nationality nbs
+mark markers markup maximum method methods minimum missed mobile mother movements municipality name nationality nbs
 ncm neighborhood net next not note notes null number observation olist order orders ordinal origin other
 packaging paid parent path payable payables payer payment payments pending people percentage person phone
 piece pis pkey position postal preparation previous price problem product products profession profile

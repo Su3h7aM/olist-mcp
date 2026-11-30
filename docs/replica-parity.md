@@ -86,8 +86,8 @@ Source column: file under `olist-api-v3/operations/` in the `olist-api` corpus. 
 | `ListarGruposTagsAction` | `/grupos-tags` | list | none | `tag_groups` | replicated | get_grupos-tags.md:1 |
 | `ListarIntermediadoresAction` | `/intermediadores` | list | `intermediaries` | `intermediaries` | replicated | get_intermediadores.md:1 |
 | `ObterIntermediadorAction` | `/intermediadores/{idIntermediador}` | detail | `intermediaries` | `intermediaries` | replicated | get_intermediadores-idIntermediador.md:1 |
-| `ListarListasDePrecosAction` | `/listas-precos` | list | `price_lists` | `price_lists` | partial: reference row only; no list sync | get_listas-precos.md:1 |
-| `ObterListaDePrecosAction` | `/listas-precos/{idListaDePreco}` | detail | `price_lists` | `price_lists` + `price_list_exceptions` | partial: reference row only; no list sync | get_listas-precos-idListaDePreco.md:1 |
+| `ListarListasDePrecosAction` | `/listas-precos` | list | `price_lists` | `price_lists` | replicated | get_listas-precos.md:1 |
+| `ObterListaDePrecosAction` | `/listas-precos/{idListaDePreco}` | detail | `price_lists` | `price_lists` + `price_list_exceptions` | replicated | get_listas-precos-idListaDePreco.md:1 |
 | `ListarFormasEnvioAction` | `/formas-envio` | list | `shipping_methods` | `shipping_methods` | partial: reference row only; no list sync | get_formas-envio.md:1 |
 | `ObterFormaEnvioAction` | `/formas-envio/{idFormaEnvio}` | detail | `shipping_methods` | `shipping_methods` + `freight_methods` | partial: reference row only; no list sync | get_formas-envio-idFormaEnvio.md:1 |
 | `ListarMarcasAction` | `/marcas` | list | none | `brands` | replicated | get_marcas.md:1 |
@@ -110,7 +110,7 @@ Source column: file under `olist-api-v3/operations/` in the `olist-api` corpus. 
 | `ObterOrdemServicoAction` | `/ordem-servico/{idOrdemServico}` | detail | `service_orders` | `service_orders` | replicated | get_ordem-servico-idOrdemServico.md:1 |
 | `ObterMarcadoresOrdemServicoAction` | `/ordem-servico/{idOrdemServico}/marcadores` | child list † | `service_orders.markers` | `service_orders.markers` | replicated | get_ordem-servico-idOrdemServico-marcadores.md:1 |
 | `ListarPedidosAction` | `/pedidos` | list | `orders` | `orders` | replicated | get_pedidos.md:1 |
-| `ObterPedidoAction` | `/pedidos/{idPedido}` | detail | `orders` | `orders` + `order_items` + `order_installments` | partial: installments only in `detail` | get_pedidos-idPedido.md:1 |
+| `ObterPedidoAction` | `/pedidos/{idPedido}` | detail | `orders` | `orders` + `order_items` + `order_installments` | partial: items money and totals not typed; `created_at` still text | get_pedidos-idPedido.md:1 |
 | `ObterMarcadoresPedidoAction` | `/pedidos/{idPedido}/marcadores` | child list † | `orders.markers` | `orders.markers` | replicated | get_pedidos-idPedido-marcadores.md:1 |
 | `ListarProdutosAction` | `/produtos` | list | `products` | `products` | replicated | get_produtos.md:1 |
 | `ObterProdutoAction` | `/produtos/{idProduto}` | detail | `products` + the eight child tables | `products` + `product_variants` + `product_variant_costs` + `product_costs` + `product_tags` + `product_kit_items` + `product_manufacturing` + `product_attachments` + `product_change_logs` | replicated | get_produtos-idProduto.md:1 |
@@ -146,11 +146,11 @@ The other resources marked `missing` in section 1 have no replica row. The mirro
 
 A proposed table name is the reviewed table name in `internal/vocabulary/overrides.tsv` (the `table` rows, from line 1071). `—` means the contract has no such operation. A name in this file that the vocabulary does not review fails `TestParityNames`.
 
-Migration 023 landed before this file (`internal/storage/migrations/023_english_replica_identifiers.sql:2`), so today's table already carries the proposed name for the five synced resources and the fourteen reference tables. Where the two columns are equal, the work is to give that table typed columns and a sync, not to rename it. The proposed column adds only the child tables that do not exist yet.
+Migration 023 landed before this file (`internal/storage/migrations/023_english_replica_identifiers.sql:2`), so today's table already carries the proposed name for the five synced resources and the thirteen reference tables. Where the two columns are equal, the work is to give that table typed columns and a sync, not to rename it. The proposed column adds only the child tables that do not exist yet.
 
 | resource | tables today | proposed tables | list operation | detail operation | status |
 | --- | --- | --- | --- | --- | --- |
-| orders | `orders`, `order_items`, `orders_scan` | `orders`, `order_items`, `order_installments`, `orders_scan` | `ListarPedidosAction` | `ObterPedidoAction` | partial |
+| orders | `orders`, `order_items`, `order_installments`, `orders_scan` | `orders`, `order_items`, `order_installments`, `orders_scan` | `ListarPedidosAction` | `ObterPedidoAction` | partial |
 | receivables | `receivables`, `receivable_receipts`, `receivables_scan` | `receivables`, `receivable_receipts`, `receivables_scan` | `ListarContasReceberAction` | `ObterContaReceberAction` | replicated |
 | payables | `payables`, `payable_receipts`, `payables_scan` | `payables`, `payable_receipts`, `payables_scan` | `ListarContasPagarAction` | `ObterContaPagarAction` | replicated |
 | contacts | `contacts`, `contact_people`, `contacts_scan` | `contacts`, `contact_people`, `contacts_scan` | `ListarContatosAction` | `ObterContatoAction` | partial |
@@ -160,7 +160,7 @@ Migration 023 landed before this file (`internal/storage/migrations/023_english_
 | brands | none | `brands` | `ListarMarcasAction` | — (the only other route is `PUT`) | replicated |
 | tags | none | `tags` | `ListarTagsAction` | — | replicated |
 | tag_groups | none | `tag_groups` | `ListarGruposTagsAction` | — | replicated |
-| price_lists | `price_lists` | `price_lists`, `price_list_exceptions` | `ListarListasDePrecosAction` | `ObterListaDePrecosAction` | partial |
+| price_lists | `price_lists`, `price_list_exceptions`, `price_lists_scan` | `price_lists`, `price_list_exceptions`, `price_lists_scan` | `ListarListasDePrecosAction` | `ObterListaDePrecosAction` | replicated |
 | sellers | `sellers` | `sellers` | `ListarVendedoresAction` | — | partial |
 | carriers | `carriers` | `carriers` | — | — | replicated |
 | deposits | `deposits` | `deposits` | `ListarDepositosAction` † | `ObterDepositoAction` | partial |
@@ -339,14 +339,13 @@ List operations with a creation-date filter only, therefore full scan for parity
 
 | resource | what is missing | source |
 | --- | --- | --- |
-| orders | installments: `pagamento.parcelas[]` (receiving method, payment method, value, due date, transaction) exist only in the `detail` payload; there is no child table | `internal/storage/migrations/008_orders.sql:32`, `internal/replica/order_references.go:18` |
 | orders | no typed column for the items' money or the totals; `created_at` is still text and `total_value` is one number | `internal/storage/migrations/008_orders.sql:32`, `internal/storage/migrations/023_english_replica_identifiers.sql:69`, `internal/storage/migrations/023_english_replica_identifiers.sql:84` |
 | contacts | contact types (`tipos[]`) exist only in `raw`: they are an array, and the reviewed relation names one column (P0083-1). The people are rows of `contact_people` since 0083 | `internal/storage/migrations/029_contact_people.sql`, `internal/vocabulary/overrides.tsv` |
 | products | the eight child tables carry the variants (with their grid), their costs, the cost history, tags, kit lines, production lines, attachments and change logs. `fornecedores[]` (no readable target) and `seo` stay in `raw`; the typed columns of the product row are `name`, `sku`, `status`, `type`, and the virtual `price` and `brand` | `internal/storage/migrations/034_product_children.sql`, `internal/storage/migrations/023_english_replica_identifiers.sql:90` |
 | products | a kit line and a production line name two products: the parent that carries the list and the component. Both are relations; the parent relation comes first, so `ResourceSpec.ParentColumn` names it, and the read model gives the collection edge to the parent relation only. The two forward edges are told apart by their columns (`parent_product`, `product`) when a table names one target twice (D0073) | `internal/replica/registry_e.go`, `internal/query/read_model.go` |
 | products | no list of variants exists upstream, so a variant change appears only through the product update filter `dataAlteracao` | section 2.1 remark |
-| the fourteen reference-only resources | id, name, `raw`, `detail_loaded`; no typed columns, no own list sync; a row appears only when a parent detail names it, and the sync does not refresh it after the first load | `internal/storage/migrations/008_orders.sql:10`, `internal/sync/order_dependencies.go:11`, `internal/replica/order_references.go:112` |
-| price_lists, deposits, shipping_methods, payment_types, receiving_methods, payment_methods, intermediaries, revenue_expense_categories, sellers, carriers, freight_methods, transaction_types, ecommerce_channels | as the previous row, and no `dataAtualizacao` or `dataAlteracao` filter exists for them, so a change to a name or a status is found only by a full scan | section 2.3 |
+| the thirteen reference-only resources | id, name, `raw`, `detail_loaded`; no typed columns, no own list sync; a row appears only when a parent detail names it, and the sync does not refresh it after the first load | `internal/storage/migrations/008_orders.sql:10`, `internal/sync/order_dependencies.go:11`, `internal/replica/order_references.go:112` |
+| deposits, shipping_methods, payment_types, receiving_methods, payment_methods, intermediaries, revenue_expense_categories, sellers, carriers, freight_methods, transaction_types, ecommerce_channels | as the previous row, and no `dataAtualizacao` or `dataAlteracao` filter exists for them, so a change to a name or a status is found only by a full scan | section 2.3 |
 
 ### 2.5 Names
 
