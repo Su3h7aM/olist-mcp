@@ -204,9 +204,21 @@ func (m *readModel) addRelations(specs []replica.ResourceSpec, index map[string]
 					}
 				}
 				checkedAt, operation := spec.ReadCollectionCheck()
+				embedded, parent := false, ""
+				if owned {
+					// An owned collection carries its own observation on the parent
+					// (D0079), and the response that refreshes it is the parent's.
+					if collection, ok := specs[to].Collection(spec.Resource); ok {
+						embedded, parent = true, specs[to].Name
+						checkedAt = collection.ObservationColumn("checked_at")
+						if operation = specs[to].Detail.Operation; operation == "" {
+							operation = specs[to].ListOperation
+						}
+					}
+				}
 				m.relations = append(m.relations, relationDescriptor{name: name, module: source.module,
-					from: to, to: from, foreignKey: ref.Column, collection: true, fkObservation: detailObservation,
-					checkedAt: checkedAt, collectionOperation: operation})
+					from: to, to: from, foreignKey: ref.Column, collection: true, embedded: embedded, parent: parent,
+					fkObservation: detailObservation, checkedAt: checkedAt, collectionOperation: operation})
 			}
 		}
 	}

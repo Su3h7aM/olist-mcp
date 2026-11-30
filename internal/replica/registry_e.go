@@ -150,6 +150,7 @@ func storeProductDetail(ctx context.Context, tx Tx, account string, id, revision
 	if json.Unmarshal(normalized, &product) != nil || product == nil {
 		return errors.New("invalid product detail")
 	}
+	productSpec, _ := ResourceByName(Products.Name)
 	// An observation that another detail replaced keeps the children it wrote.
 	var productID int64
 	err = tx.QueryRow(ctx, `SELECT id FROM replica.products
@@ -174,8 +175,15 @@ func storeProductDetail(ctx context.Context, tx Tx, account string, id, revision
 		if !rows.Present() {
 			continue
 		}
+		collection, ok := productSpec.Collection(embedded.resource)
+		if !ok {
+			return errors.New("undeclared product collection")
+		}
 		if err := embedded.resource.storeChildPage(ctx, tx, account, id, revision, revision, ListPage{Items: rows.Rows()}, true,
 			childCollection{detail: true, identify: identifyChild}); err != nil {
+			return err
+		}
+		if err := markCollectionObserved(ctx, tx, Products, account, id, collection, revision); err != nil {
 			return err
 		}
 	}
@@ -194,7 +202,11 @@ func storeProductDetail(ctx context.Context, tx Tx, account string, id, revision
 		if !rows.Present() {
 			continue
 		}
-		if err := linked.resource.replaceChildLinks(ctx, tx, account, id, revision, revision, rows.Rows(), linked.write); err != nil {
+		collection, ok := productSpec.Collection(linked.resource)
+		if !ok {
+			return errors.New("undeclared product collection")
+		}
+		if err := linked.resource.replaceCollection(ctx, tx, account, id, revision, revision, collection, rows.Rows(), linked.write); err != nil {
 			return err
 		}
 	}
@@ -242,7 +254,11 @@ func storeProductDetail(ctx context.Context, tx Tx, account string, id, revision
 	manufacturing := func(ctx context.Context, tx Tx, account string, productID, ordinal, revision int64, body []byte) (bool, error) {
 		return storeProductManufacturingRow(ctx, tx, account, productID, ordinal, revision, body, stages, stagesObserved)
 	}
-	return productManufacturing.replaceChildLinks(ctx, tx, account, id, revision, revision, rows.Rows(), manufacturing)
+	collection, ok := productSpec.Collection(productManufacturing)
+	if !ok {
+		return errors.New("undeclared product collection")
+	}
+	return productManufacturing.replaceCollection(ctx, tx, account, id, revision, revision, collection, rows.Rows(), manufacturing)
 }
 
 // childLinkWriter upserts one row of a child collection without an Olist

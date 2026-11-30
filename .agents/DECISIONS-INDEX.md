@@ -27,6 +27,7 @@ Rules:
 - [D0075](DECISIONS.md#d0075-the-sandbox-fake-serves-fictional-documents) The sandbox fake serves fictional documents (answers P0101-1). accepted.
 - [D0076](DECISIONS.md#d0076-the-gate-runs-every-contract-test-against-the-pinned-contract) The gate runs every contract test against the pinned contract. accepted.
 - [D0077](DECISIONS.md#d0077-mcp-tools-list-compact-schemas-describe-returns-the-full-schema-on-demand) MCP tools list compact schemas; `describe` returns the full schema on demand (answers P0115-1). accepted.
+- [D0079](DECISIONS.md#d0079-each-owned-collection-carries-its-own-observation) Each owned collection carries its own observation. accepted.
 - [D0066](DECISIONS.md#d0066-every-read-has-a-hard-budget-depth-nodes-rows-and-time) Every read has a hard budget: depth, nodes, rows and time. accepted.
 
 ## Build and tooling
@@ -52,6 +53,7 @@ Rules:
 - [D0032](DECISIONS.md#d0032-gateway-budget-follows-the-olist-rate-limit-headers) Gateway budget follows the Olist rate-limit headers. accepted.
 - [D0039](DECISIONS.md#d0039-refresh-retry-policy-after-an-uncertain-result) Refresh retry policy after an uncertain result (answers P0007-1). accepted.
 - [D0057](DECISIONS.md#d0057-the-gateway-share-of-the-olist-limit-is-set-per-account-sync-uses-what-clients-leave) The Gateway share of the Olist limit is set per account; sync uses what clients leave. accepted.
+- [D0080](DECISIONS.md#d0080-one-budget-setting-per-account-its-share-with-an-environment-default) One budget setting per account: its share, with an environment default. accepted.
 - [D0040](DECISIONS.md#d0040-the-budget-adapts-only-to-the-per-minute-limit) The budget adapts only to the per-minute limit (short limit found live). accepted.
 - [D0044](DECISIONS.md#d0044-operation-catalog-generated-from-the-openapi-document) Operation catalog generated from the OpenAPI document. accepted.
 

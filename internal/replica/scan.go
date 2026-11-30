@@ -11,6 +11,15 @@ import (
 // ErrSweepChanged means that the upstream list changed during pagination.
 var ErrSweepChanged = telemetry.NewCause("list changed during sweep")
 
+// currentRow returns the local key of the row that one observation wrote, or
+// zero when a newer observation replaced it.
+func currentRow(ctx context.Context, tx Tx, r Resource, account string, id, revision int64) (int64, error) {
+	var localID int64
+	err := tx.QueryRow(ctx, `SELECT COALESCE((SELECT id FROM `+r.Table()+`
+ WHERE account_id=$1 AND olist_id=$2 AND revision=$3 AND deleted_at IS NULL),0)`, account, id, revision).Scan(&localID)
+	return localID, err
+}
+
 // StartSweep records a generation before fetching its pages. A complete
 // read-through page can seed an account that has no sweep yet.
 func (r Resource) StartSweep(ctx context.Context, tx Tx, account string, revision int64, replace bool) (bool, error) {

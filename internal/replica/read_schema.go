@@ -89,7 +89,7 @@ func (r ResourceSpec) IsReadDataColumn(name string) bool {
 	case "id", "account_id", "ordinal", "raw", "list_item", "detail", "detail_loaded", "detail_pending", "detail_checked_at", "receipts_checked_at", "synced_at", "deleted_at", "missed_scans", "list_position", "revision":
 		return false
 	}
-	if strings.HasSuffix(name, "_revision") {
+	if strings.HasSuffix(name, "_revision") || strings.HasSuffix(name, "_checked_at") {
 		return false
 	}
 	for _, relation := range r.Relations {

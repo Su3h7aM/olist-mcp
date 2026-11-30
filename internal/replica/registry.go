@@ -24,8 +24,11 @@ type ResourceSpec struct {
 	DecodePage      func([]byte, int64, int64) (ListPage, error)
 	StorePage       func(context.Context, Tx, string, ListPage, int64, int64, bool) error
 	// StoreParentPage stores one page of a list whose route names its parent.
-	StoreParentPage    func(context.Context, Tx, string, int64, int64, ListPage, bool) error
-	Detail             DetailPolicy
+	StoreParentPage func(context.Context, Tx, string, int64, int64, ListPage, bool) error
+	Detail          DetailPolicy
+	// Collections are the owned collections that a response of this resource
+	// carries. A collection without a declaration has no observation (D0079).
+	Collections        []Collection
 	typedFields        []typedField
 	listReferencePaths map[string]string
 	// ChildOperations are the routes of a child whose identity is the parent
@@ -42,6 +45,21 @@ type ResourceRelation struct {
 	Column string
 	Target Resource
 }
+
+// Collection describes an owned collection of a parent response (D0073): the
+// child table that holds its rows, the reviewed relation name that prefixes its
+// observation columns, and what an absent field means (D0079).
+type Collection struct {
+	Child Resource
+	// Column is the reviewed relation name of the child ("items", "kit").
+	Column string
+	// AbsentEmpty marks an absent field as a complete empty collection. Only the
+	// contract or a live capture can prove that; the default is no observation.
+	AbsentEmpty bool
+}
+
+// ObservationColumn names one bookkeeping column of the collection.
+func (c Collection) ObservationColumn(suffix string) string { return c.Column + "_" + suffix }
 
 type payloadRelation struct {
 	ResourceRelation
@@ -213,6 +231,12 @@ func init() {
 				{column: "type", detailPath: "tipo", enum: schemaProperties + "ObterProdutoModelResponse/properties/tipo"},
 				{column: "price", cast: "numeric", detailPath: "precos,preco"},
 				{column: "brand", detailPath: "marca,nome", detailOnly: true},
+			}, Collections: []Collection{
+				{Child: productVariants, Column: "variants"},
+				{Child: productAttachments, Column: "attachments"},
+				{Child: productTags, Column: "tags"},
+				{Child: productKitItems, Column: "kit_items"},
+				{Child: productManufacturing, Column: "manufacturing"},
 			}, ListOperation: ListProducts, UpdateFilter: "dataAlteracao", FormatUpdate: dateTime,
 			DecodePage: DecodeContactProductPage, StorePage: Products.StoreReferencePage,
 			Detail: DetailPolicy{Operation: GetProduct, ActivePredicate: "(list_item->>'situacao' = 'A')", PendingPredicate: detailPending,
@@ -241,6 +265,7 @@ func init() {
 	registry = append(registry, groupCResources()...)
 	registry = append(registry, groupMResources()...)
 	registry = append(registry, parityGroupL()...)
+	registry = append(registry, parityGroupK()...)
 	registry = append(registry, catalogueLookups()...)
 	registry = append(registry, parityGroupB()...)
 	registry = append(registry, contactParitySpecs()...)
@@ -320,6 +345,16 @@ func ResourceByName(name string) (ResourceSpec, bool) {
 		}
 	}
 	return ResourceSpec{}, false
+}
+
+// Collection returns the declared owned collection that holds the rows of a child.
+func (spec ResourceSpec) Collection(child Resource) (Collection, bool) {
+	for _, collection := range spec.Collections {
+		if collection.Child == child {
+			return collection, true
+		}
+	}
+	return Collection{}, false
 }
 
 // ParentColumn returns the column that names the parent of a child resource.

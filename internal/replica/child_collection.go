@@ -1,6 +1,7 @@
 package replica
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/Su3h7aM/olist-mcp/internal/replica/decoded"
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
@@ -150,7 +152,24 @@ func (r Resource) replaceChildLinks(ctx context.Context, tx Tx, account string, 
 		return err
 	}
 	keys := make([]int64, 0, len(rows))
+	identities := make(map[int64]bool, len(rows))
 	for ordinal, body := range rows {
+		// A record that supplies an identity cannot appear twice in the same
+		// collection, and the identity is normalized first: 7 and "7" are the same.
+		var row fields
+		if json.Unmarshal(body, &row) != nil {
+			return telemetry.NewCause("invalid child row")
+		}
+		identity, err := decoded.ReferenceOf(row["id"])
+		if err != nil {
+			return err
+		}
+		if identity.ID() > 0 {
+			if identities[identity.ID()] {
+				return telemetry.NewCause("repeated child identity")
+			}
+			identities[identity.ID()] = true
+		}
 		written, err := write(ctx, tx, account, localID, int64(ordinal), revision, body)
 		if err != nil {
 			return err
@@ -202,4 +221,77 @@ func resolveChildParent(ctx context.Context, tx Tx, spec ResourceSpec, account s
 		return 0, false, nil
 	}
 	return localID, true, nil
+}
+
+// ownedRows reads the rows of one owned collection. The second result says
+// whether the response carries the collection: only an array does, and an absent
+// field does only when the registry says it means no rows (D0079). A null value
+// is no observation of the collection.
+func ownedRows(value json.RawMessage, absentEmpty bool) ([]json.RawMessage, bool, error) {
+	if len(value) == 0 {
+		return nil, absentEmpty, nil
+	}
+	if string(bytes.TrimSpace(value)) == "null" {
+		return nil, false, nil
+	}
+	var rows []json.RawMessage
+	if json.Unmarshal(value, &rows) != nil || rows == nil {
+		return nil, false, telemetry.NewCause("expected an array in a child field")
+	}
+	return rows, true, nil
+}
+
+// childItems returns the rows of a nested owned collection, so a caller that
+// reached the field through another object keeps one decoder.
+func childItems(item fields, path string) ([]json.RawMessage, bool, error) {
+	return ownedRows(item[path], false)
+}
+
+// markCollectionObserved stores the observation of one owned collection: the
+// revision of the response that carried its array (D0079).
+func markCollectionObserved(ctx context.Context, tx Tx, parent Resource, account string, parentID int64,
+	collection Collection, revision int64) error {
+	if collection.Column == "" {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `UPDATE `+parent.Table()+` SET `+
+		collection.ObservationColumn("checked_at")+`=statement_timestamp(),`+
+		collection.ObservationColumn("revision")+`=$3 WHERE account_id=$1 AND olist_id=$2`,
+		account, parentID, revision)
+	return err
+}
+
+// storeCollection stores one owned collection of a parent row from a field of
+// its response. Only an array sets the collection observation and replaces the
+// rows; a null value does neither (D0079).
+func (r Resource) storeCollection(ctx context.Context, tx Tx, account string, parentID, parentRevision, revision int64,
+	item fields, field string, child Resource, write childLinkWriter) error {
+	spec, ok := ResourceByName(r.Name)
+	if !ok {
+		return telemetry.NewCause("unknown parent resource")
+	}
+	collection, ok := spec.Collection(child)
+	if !ok {
+		return telemetry.NewCause("undeclared owned collection")
+	}
+	rows, observed, err := ownedRows(item[field], collection.AbsentEmpty)
+	if err != nil || !observed {
+		return err
+	}
+	return child.replaceCollection(ctx, tx, account, parentID, parentRevision, revision, collection, rows, write)
+}
+
+// replaceCollection replaces one owned collection and records its observation.
+func (r Resource) replaceCollection(ctx context.Context, tx Tx, account string, parentID, parentRevision, revision int64,
+	collection Collection, rows []json.RawMessage, write childLinkWriter) error {
+	spec, ok := ResourceByName(r.Name)
+	if !ok || spec.Parent.Name == "" {
+		return telemetry.NewCause("child resource has no registered parent")
+	}
+	// The rows of a collection with no identity of its own are replaced through
+	// the shared store, and the observation belongs to the parent row.
+	if err := r.replaceChildLinks(ctx, tx, account, parentID, parentRevision, revision, rows, write); err != nil {
+		return err
+	}
+	return markCollectionObserved(ctx, tx, spec.Parent, account, parentID, collection, revision)
 }

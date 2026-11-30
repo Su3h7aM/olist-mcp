@@ -80,6 +80,24 @@ func (f *Writes) Serve(w http.ResponseWriter, r *http.Request, account, path str
 	return false
 }
 
+// QuoteDetail answers the read-back of a created quote, so a confirmed quote
+// write reaches the replica the way it does upstream. A deleted quote is gone.
+func (f *Writes) QuoteDetail(w http.ResponseWriter, r *http.Request, account, path string) bool {
+	id, suffix, ok := fixtureID(path, "/orcamentos/")
+	if !ok || suffix != "" {
+		return false
+	}
+	a := f.accounts[account]
+	if a == nil || !a.quotes[id] {
+		// A quote that the fixture deleted is gone upstream.
+		http.NotFound(w, r)
+		return true
+	}
+	writeJSON(w, object{"id": id, "numeroProposta": strconv.Itoa(accountSeed(account)*1000 + id),
+		"situacao": "Rascunho", "data": "2026-01-01"})
+	return true
+}
+
 func (f *Writes) OrderDetail(w http.ResponseWriter, account, path string) bool {
 	id, suffix, ok := fixtureID(path, "/pedidos/")
 	a := f.accounts[account]

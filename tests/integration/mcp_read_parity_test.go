@@ -308,6 +308,15 @@ func seedReadParity(t *testing.T, e *env, account string, specs []replica.Resour
 					return err
 				}
 			}
+			// Every owned collection carries its own observation (D0079), and the
+			// fixture is the response that carries it.
+			for _, collection := range spec.Collections {
+				checkedAt := pgx.Identifier{collection.ObservationColumn("checked_at")}.Sanitize()
+				revision := pgx.Identifier{collection.ObservationColumn("revision")}.Sanitize()
+				if _, err := tx.Exec(ctx, `UPDATE `+spec.Table()+` SET `+checkedAt+`=now(),`+revision+`=1 WHERE id=$1`, ids[spec.Name]); err != nil {
+					return err
+				}
+			}
 			if spec.ListOperation != "" {
 				if _, err := tx.Exec(ctx, `INSERT INTO replica_coverage (account_id,resource,list_observed_at,list_revision) VALUES ($1,$2,now(),1)`, e.ids[account], spec.Name); err != nil {
 					return err

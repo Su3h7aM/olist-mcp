@@ -120,7 +120,7 @@ func (s *Service) observeRelatedDeletion(ctx context.Context, tx executor, inten
 		}
 		target := refreshTarget{refreshRoute: refreshRoute{spec: spec}, path: path, mutationPath: mutation}
 		if id := absentDeletedChild(target, page); id > 0 {
-			return deleteObservation(ctx, tx, intent.AccountID, spec, id, ids[op.PathParams[len(op.PathParams)-1].Name], revision)
+			return DeleteObservation(ctx, tx, intent.AccountID, spec, id, ids[op.PathParams[len(op.PathParams)-1].Name], revision)
 		}
 	}
 	return nil

@@ -146,19 +146,29 @@ func (l *Log) RecordLookup(ctx context.Context, k Key, status int) error {
 	return err
 }
 
-func deleteObservation(ctx context.Context, db executor, account string, spec replica.ResourceSpec, id, parentID, revision int64) error {
-	query := `UPDATE ` + spec.Table() + ` SET deleted_at=statement_timestamp(),revision=$3
- WHERE account_id=$1 AND olist_id=$2 AND revision<=$3 AND deleted_at IS NULL`
-	args := []any{account, id, revision}
+// DeleteObservation stores a confirmed delete. The tombstone carries the
+// revision of the observation, so a list page that started before the delete
+// cannot insert or revive the deleted record, even when the replica holds no row
+// for it yet. A child cannot exist without its parent, so it only updates. An
+// observation older than the stored row never deletes it, so a re-created
+// record survives a delayed read-back of an earlier delete.
+func DeleteObservation(ctx context.Context, db executor, account string, spec replica.ResourceSpec, id, parentID, revision int64) error {
 	if spec.Parent.Name != "" {
 		column, ok := spec.ParentColumn()
 		if !ok || parentID <= 0 {
 			return errors.New("writes: missing parent identity for child deletion")
 		}
-		query += ` AND ` + column + ` IN (SELECT id FROM ` + spec.Parent.Table() + ` WHERE account_id=$1 AND olist_id=$4)`
-		args = append(args, parentID)
+		_, err := db.Exec(ctx, `UPDATE `+spec.Table()+` SET deleted_at=statement_timestamp(),revision=$3
+ WHERE account_id=$1 AND olist_id=$2 AND revision<=$3 AND deleted_at IS NULL
+ AND `+column+` IN (SELECT id FROM `+spec.Parent.Table()+` WHERE account_id=$1 AND olist_id=$4)`,
+			account, id, revision, parentID)
+		return err
 	}
-	_, err := db.Exec(ctx, query, args...)
+	_, err := db.Exec(ctx, `INSERT INTO `+spec.Table()+` AS r0 (account_id,olist_id,raw,revision,deleted_at)
+ VALUES ($1,$2,'{}'::jsonb,$3,statement_timestamp())
+ ON CONFLICT (account_id,olist_id) DO UPDATE
+ SET deleted_at=statement_timestamp(),revision=excluded.revision
+ WHERE r0.revision IS NULL OR r0.revision <= excluded.revision`, account, id, revision)
 	return err
 }
 
@@ -177,7 +187,7 @@ func (l *Log) recordParentPage(ctx context.Context, account string, target refre
 		}
 		if deleting && complete {
 			if id := absentDeletedChild(target, page); id > 0 {
-				return deleteObservation(ctx, tx, account, spec, id, target.id, revision)
+				return DeleteObservation(ctx, tx, account, spec, id, target.id, revision)
 			}
 		}
 		return nil

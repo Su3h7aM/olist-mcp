@@ -134,7 +134,7 @@ func (o *fakeOlist) serveWrites(w http.ResponseWriter, r *http.Request, company,
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if r.Method == http.MethodGet {
-		return o.writes.OrderDetail(w, company, path)
+		return o.writes.OrderDetail(w, company, path) || o.writes.QuoteDetail(w, r, company, path)
 	}
 	if !o.writes.Serve(w, r, company, path) {
 		w.WriteHeader(http.StatusMethodNotAllowed)

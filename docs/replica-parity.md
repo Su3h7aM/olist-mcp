@@ -99,10 +99,10 @@ Source column: file under `olist-api-v3/operations/` in the `olist-api` corpus. 
 | `ObterLinkNotaFiscalAction` | `/notas/{idNota}/link` | other | none | none | exclude: link, fetched live (D0068) | get_notas-idNota-link.md:1 |
 | `ObterMarcadoresNotaFiscalAction` | `/notas/{idNota}/marcadores` | child list † | `invoices.markers` | `invoices.markers` | replicated | get_notas-idNota-marcadores.md:1 |
 | `ObterXmlNotaFiscalAction` | `/notas/{idNota}/xml` | other | none | none | exclude: document body, fetched live (D0068) | get_notas-idNota-xml.md:1 |
-| `ListarOrcamentosAction` | `/orcamentos` | list | none | `quotes` | missing | get_orcamentos.md:1 |
-| `ListarModelosOrcamentoAction` | `/orcamentos/modelos` | list † | none | `quote_templates` | missing | get_orcamentos-modelos.md:1 |
-| `ObterOrcamentoAction` | `/orcamentos/{idOrcamento}` | detail | none | `quotes` + `quote_items` | missing | get_orcamentos-idOrcamento.md:1 |
-| `ListarMarcadoresOrcamentoAction` | `/orcamentos/{idOrcamento}/marcadores` | child list † | none | `quotes.markers` | missing | get_orcamentos-idOrcamento-marcadores.md:1 |
+| `ListarOrcamentosAction` | `/orcamentos` | list | none | `quotes` | replicated | get_orcamentos.md:1 |
+| `ListarModelosOrcamentoAction` | `/orcamentos/modelos` | list † | none | `quote_templates` + `quote_template_items` | replicated | get_orcamentos-modelos.md:1 |
+| `ObterOrcamentoAction` | `/orcamentos/{idOrcamento}` | detail | none | `quotes` + `quote_items` | replicated | get_orcamentos-idOrcamento.md:1 |
+| `ListarMarcadoresOrcamentoAction` | `/orcamentos/{idOrcamento}/marcadores` | child list † | none | `quotes.markers` | replicated | get_orcamentos-idOrcamento-marcadores.md:1 |
 | `ListarOrdensCompraAction` | `/ordem-compra` | list | none | `purchase_orders` | missing | get_ordem-compra.md:1 |
 | `ObterOrdemCompraAction` | `/ordem-compra/{idOrdemCompra}` | detail | none | `purchase_orders` + `purchase_order_items` | missing | get_ordem-compra-idOrdemCompra.md:1 |
 | `ObterMarcadoresOrdemCompraAction` | `/ordem-compra/{idOrdemCompra}/marcadores` | child list † | none | `purchase_orders.markers` | missing | get_ordem-compra-idOrdemCompra-marcadores.md:1 |
@@ -174,7 +174,7 @@ Migration 023 landed before this file (`internal/storage/migrations/023_english_
 | intermediaries | `intermediaries` | `intermediaries` | `ListarIntermediadoresAction` | `ObterIntermediadorAction` | replicated |
 | revenue_expense_categories | `revenue_expense_categories` | `revenue_expense_categories` | `ListarCategoriasReceitaDespesaAction` | — | replicated |
 | stock_items | none | `stock_items`, `stock_item_deposits`, `stock_movement_logs` | `ListarEstoqueAction` | `ObterProdutoEstoqueAction` | missing |
-| quotes | none | `quotes`, `quote_items`, `quote_templates` | `ListarOrcamentosAction` | `ObterOrcamentoAction` | missing |
+| quotes | none | `quotes`, `quote_items`, `quote_templates`, `quote_template_items` | `ListarOrcamentosAction` | `ObterOrcamentoAction` | replicated |
 | purchase_orders | none | `purchase_orders`, `purchase_order_items` | `ListarOrdensCompraAction` | `ObterOrdemCompraAction` | missing |
 | service_orders | `service_orders` | `service_orders` | `ListarOrdemServicoAction` ‡ | `ObterOrdemServicoAction` | replicated |
 | picking_orders | none | `picking_orders`, `picking_order_items` | `ListarSeparacaoAction` | `ObterSeparacaoAction` | replicated |

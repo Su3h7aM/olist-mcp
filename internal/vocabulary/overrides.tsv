@@ -903,6 +903,7 @@ relation	notas/parcelas	"idFormaPagamento"	payment_type	payment_types
 relation	notas/parcelas	"idMeioPagamento"	payment_method	payment_methods
 relation	orcamentos	"contato"	contact	contacts
 relation	orcamentos	"itens"	items	quote_items
+relation	orcamentos/modelos	"itens"	items	quote_template_items
 relation	orcamentos	"listaPreco"	price_list	price_lists
 relation	orcamentos	"naturezaOperacao"	transaction_type	transaction_types
 relation	orcamentos	"transportador"	carrier	carriers
@@ -1133,6 +1134,7 @@ table	notas	"itens"	invoice_items
 table	notas	"pagamentosIntegrados"	invoice_integrated_payments
 table	notas	"parcelas"	invoice_installments
 table	orcamentos	"itens"	quote_items
+table	orcamentos/modelos	"itens"	quote_template_items
 table	ordem-compra	"itens"	purchase_order_items
 table	pedidos	"itens"	order_items
 table	pedidos	"pagamento.parcelas"	order_installments

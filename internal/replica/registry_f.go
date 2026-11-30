@@ -130,10 +130,7 @@ func storeInvoiceRelated(ctx context.Context, tx Tx, account string, id, parentR
 }
 
 func currentInvoice(ctx context.Context, tx Tx, account string, id, revision int64) (int64, error) {
-	var parent int64
-	err := tx.QueryRow(ctx, `SELECT COALESCE((SELECT id FROM replica.invoices
- WHERE account_id=$1 AND olist_id=$2 AND revision=$3 AND deleted_at IS NULL),0)`, account, id, revision).Scan(&parent)
-	return parent, err
+	return currentRow(ctx, tx, invoices, account, id, revision)
 }
 
 // Olist date-time strings can carry their own offset. A local timestamp uses

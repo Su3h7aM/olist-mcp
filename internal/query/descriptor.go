@@ -68,7 +68,12 @@ type relationDescriptor struct {
 	foreignKey   string
 	// A collection stores the foreign key on the destination table. A
 	// reference stores it on the source. The other end always uses id.
-	collection                     bool
+	collection bool
+	// embedded marks a collection that a parent response carries, so its
+	// observation is not an age check on the read (D0079). parent names the
+	// entity that holds the observation column.
+	embedded                       bool
+	parent                         string
 	fkObservation                  observation
 	checkedAt, collectionOperation string
 }

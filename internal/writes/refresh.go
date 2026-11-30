@@ -216,7 +216,7 @@ func (s *Service) refreshReplica(ctx context.Context, intent Intent, target refr
 		return
 	}
 	if response.Status == http.StatusNotFound && deleting && target.detail {
-		result.refreshError(deleteObservation(ctx, s.log.pool, intent.AccountID, target.spec, target.id, target.parentID, revision))
+		result.refreshError(DeleteObservation(ctx, s.log.pool, intent.AccountID, target.spec, target.id, target.parentID, revision))
 		return
 	}
 	media, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))

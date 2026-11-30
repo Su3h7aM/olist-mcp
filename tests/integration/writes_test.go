@@ -182,8 +182,22 @@ func TestMirrorQuoteCreateAndDelete(t *testing.T) {
 			t.Fatalf("quote deletion = %d %q, want empty 204", res.status, res.body)
 		}
 	}
-	if got := e.olist.callCount(); got != 2 {
-		t.Fatalf("upstream calls = %d, want create and delete", got)
+	// The quote is a replica resource, so a confirmed write refreshes it: one
+	// read-back after the create and one after the delete.
+	calls := e.olist.callsOf(account)
+	want := []struct{ method, path string }{
+		{http.MethodPost, "/orcamentos"},
+		{http.MethodGet, fmt.Sprintf("/orcamentos/%d", quote.ID)},
+		{http.MethodDelete, fmt.Sprintf("/orcamentos/%d", quote.ID)},
+		{http.MethodGet, fmt.Sprintf("/orcamentos/%d", quote.ID)},
+	}
+	if len(calls) != len(want) {
+		t.Fatalf("upstream calls = %d, want create, its read-back, the delete and its read-back", len(calls))
+	}
+	for i, expected := range want {
+		if calls[i].method != expected.method || calls[i].path != expected.path {
+			t.Errorf("call %d = %s %s, want %s %s", i, calls[i].method, calls[i].path, expected.method, expected.path)
+		}
 	}
 }
 

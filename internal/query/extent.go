@@ -148,14 +148,24 @@ func (r *TypedReader) proveRelations(ctx context.Context, tx pgx.Tx, selector *s
 		}
 	}
 	for _, relation := range selector.Include {
-		if edge := relation.Edge; edge.checkedAt != "" {
-			interval := spec.Interval
-			if !knownID && spec.Detail.Refresh.Interval > 0 {
-				interval = spec.Detail.Refresh.Interval
+		// An embedded collection holds a known-ID read and a read that uses it to
+		// select or filter rows. A list read answers, because the sweep completes
+		// the collection (D0079).
+		if edge := relation.Edge; edge.checkedAt != "" && (!edge.embedded || knownID || includeFilters(relation)) {
+			// A list read needs the observation to exist: the sweep completes it.
+			// A known-ID read and a separately fetched collection take the age check.
+			predicate := alias + "." + ident(edge.checkedAt) + " IS NOT NULL"
+			checkArgs := append([]any{}, args...)
+			if knownID || !edge.embedded {
+				interval := spec.Interval
+				if !knownID && spec.Detail.Refresh.Interval > 0 {
+					interval = spec.Detail.Refresh.Interval
+				}
+				predicate = alias + "." + ident(edge.checkedAt) + " >= statement_timestamp() - " + fmt.Sprintf("$%d::interval", len(args)+1)
+				checkArgs = append(checkArgs, interval)
 			}
-			predicate := alias + "." + ident(edge.checkedAt) + " >= statement_timestamp() - " + fmt.Sprintf("$%d::interval", len(args)+1)
 			gap := readGap{account: account, operation: edge.collectionOperation, resource: spec.Resource}
-			if missing, err := findStaleObservation(ctx, tx, gap, alias, from, conditions, predicate, append(args, interval)); err != nil || missing != nil {
+			if missing, err := findStaleObservation(ctx, tx, gap, alias, from, conditions, predicate, checkArgs); err != nil || missing != nil {
 				return missing, err
 			}
 		}
@@ -168,6 +178,20 @@ func (r *TypedReader) proveRelations(ctx context.Context, tx pgx.Tx, selector *s
 		}
 	}
 	return nil, nil
+}
+
+// includeFilters reports whether an include uses the collection to select or
+// filter the parent rows, so its observation must gate the read.
+func includeFilters(relation includePlan) bool {
+	if relation.Match || len(relation.Child.Where) != 0 {
+		return true
+	}
+	for _, fixed := range relation.Child.Fixed {
+		if len(fixed) != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func findStaleObservation(ctx context.Context, tx pgx.Tx, gap readGap, alias, from, conditions, predicate string, args []any) (*readGap, error) {

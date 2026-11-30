@@ -840,3 +840,36 @@ A retry after an uncertain result is safe because its worst outcome (`invalid_gr
 **Decision.** `tools/list` keeps each tool's name, description, annotations and required argument names, and the read tool's root entity enum, with compact argument shapes. A read-only `describe` tool returns the full schema of one entity or one write tool, filtered by the caller's grants (D0065); an ungranted name answers like an unknown one. Server validation is unchanged (D0064 to D0066, write validation and stable keys). Compact and full forms come from one generator over the read model and the write catalog.
 
 **Consequences.** Clients lose list-time validation and autocomplete for fields, predicates, relations and write bodies until they call `describe`. Errors name the entity or tool and point to `describe`. The listing grows by about one enum value or one compact tool per addition.
+
+### D0079: Each owned collection carries its own observation
+
+- Date: 2026-11-30
+- Issue: 0105 (re-checks 3 to 5; applies to every owned collection)
+- Category: Architecture
+- Status: accepted (coordinator)
+
+**Context.** The first rule (a null owned collection keeps the parent `detail_pending`) made a parent pending forever when an optional array is always omitted (simple products omit `kit`), and it did not cover list-only parents (quote templates), whose items stayed readable after `itens: null`.
+
+**Decision.**
+
+- Each owned collection (D0073) has its own observation per parent row: the time and revision of the last response that carried an array for it (`[]` included). Only an array sets it and may replace rows; `null` sets nothing and replaces nothing. An absent key is registry data per collection: `unknown` (default: no observation) or `empty` (only where the contract or a live capture shows Olist omits empty arrays). `detail_pending` covers the parent's own fields only.
+- A read requires a collection's observation when it reads by known ID (with the age limit, D0074) or when it uses the collection to select or filter rows. A projection-only include in a list read returns every parent; embedded collections prove a list read by presence of the observation, not by age. A collection fetched by its own route keeps its stage interval.
+- A sweep that leaves a collection without an observation keeps its normal schedule; demand does not loop on it.
+- Rows stored before the observation columns existed take the parent's detail check time and revision in the migration; a parent never detailed stays unobserved.
+- References: in a list item, an object without `id` (a partial summary) is no observation and keeps the stored key; in a detail it fails the observation. `null`, `0`, `"0"` and `{"id":0}` clear; numeric text is normalized.
+- The mechanism is shared and registry-driven (`ResourceSpec.Collections`, `internal/replica/decoded`).
+
+**Consequences.** One missing optional array no longer blocks reads of the parent. Follow-ups: shipment packages and other collections added before this rule adopt it; a per-row "unknown" marker for unobserved collections in projection-only includes.
+
+### D0080: One budget setting per account: its share, with an environment default
+
+- Date: 2026-11-30
+- Issue: 0119 (developer decision)
+- Category: Olist API
+- Status: accepted (developer)
+
+**Context.** The per-account share in the dashboard (D0057) was cut by a separate per-minute ceiling and a reserve from the environment, so the pilot share of 75% gave 30 calls per minute.
+
+**Decision.** The budget of an account has one setting: its read and write share of the limit Olist reports. `GATEWAY_BUDGET_DEFAULT_READ_PERCENT` and `GATEWAY_BUDGET_DEFAULT_WRITE_PERCENT` (default 50) set the share of an account with no dashboard value; a share set in the dashboard overrides it, up to 100%. No ceiling or reserve applies. Before Olist reports a limit, the base is the lowest documented Olist plan limit, a code constant. The removed variables (`GATEWAY_BUDGET_PER_MINUTE`, `GATEWAY_BUDGET_WRITE_PER_MINUTE`, `GATEWAY_BUDGET_RESERVE`) stop the Gateway at start.
+
+**Consequences.** Room for other applications on the account is set by lowering the share. Refines D0032 and D0057.
