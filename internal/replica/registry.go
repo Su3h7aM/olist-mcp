@@ -428,11 +428,15 @@ func ResourceByName(name string) (ResourceSpec, bool) {
 // before the update, so a row that this sweep does not tombstone keeps its
 // observation (D0079).
 func (spec ResourceSpec) ClearCollectionsSQL() string {
+	return spec.clearCollectionsSQL("missed_scans>=1")
+}
+
+func (spec ResourceSpec) clearCollectionsSQL(condition string) string {
 	var assignments string
 	for _, collection := range spec.Collections {
 		for _, suffix := range []string{"checked_at", "revision"} {
 			column := collection.ObservationColumn(suffix)
-			assignments += "," + column + "=CASE WHEN missed_scans>=1 THEN NULL ELSE " + column + " END"
+			assignments += "," + column + "=CASE WHEN " + condition + " THEN NULL ELSE " + column + " END"
 		}
 	}
 	return assignments
