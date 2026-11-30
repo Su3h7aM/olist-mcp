@@ -133,6 +133,8 @@ func payloadValue(field typedField, path string) string {
 		value = "to_date(" + olistTemporal(value) + ",'YYYY-MM-DD')"
 	case "timestamp", "timestamptz":
 		value = olistTemporal(value) + "::" + field.cast
+	case "numeric":
+		value = olistNumeric(value) + "::numeric"
 	default:
 		value = "NULLIF(" + value + ",'')::" + field.cast
 	}
@@ -149,6 +151,13 @@ func payloadValue(field typedField, path string) string {
 // 0000-00) that Olist writes when a date is not set; PostgreSQL has no year 0.
 func olistTemporal(value string) string {
 	return "NULLIF(regexp_replace(" + value + ",'^0000-00.*$',''),'')"
+}
+
+// olistNumeric reads a number that Olist sends as text with a decimal comma
+// (live: service order desconto "0,00"; also "1.234,56"). A JSON number and a
+// text without a comma pass unchanged.
+func olistNumeric(value string) string {
+	return "(CASE WHEN " + value + " ~ '^-?[0-9.]*,[0-9]+$' THEN replace(replace(" + value + ",'.',''),',','.') ELSE NULLIF(" + value + ",'') END)"
 }
 
 func (r Resource) typedProjection(detail bool, alias, payload string) typedProjection {

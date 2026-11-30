@@ -116,3 +116,23 @@ func TestServiceOrderAcceptsUndocumentedFields(t *testing.T) {
 		t.Fatalf("list with undocumented fields: %+v, %v", page, err)
 	}
 }
+
+// Olist writes 0 for an unset price list or deposit; that is no reference.
+func TestServiceOrderZeroReferenceIsUnset(t *testing.T) {
+	item, _, err := serviceOrderFields([]byte(`{"id":42,"idListaPreco":0,"idDeposito":0,"contato":{"id":7}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs, err := serviceOrderReferences(item, true)
+	if err != nil {
+		t.Fatalf("zero reference refused: %v", err)
+	}
+	for _, ref := range refs {
+		if (ref.column == "price_list_id" || ref.column == "deposit_id") && ReferenceID(ref.body) != 0 {
+			t.Fatalf("%s kept a reference for 0", ref.column)
+		}
+	}
+	if _, err := serviceOrderIDBody([]byte(`-1`)); err == nil {
+		t.Fatal("accepted a negative reference")
+	}
+}

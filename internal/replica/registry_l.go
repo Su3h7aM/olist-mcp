@@ -107,8 +107,12 @@ func serviceOrderIDBody(raw json.RawMessage) (json.RawMessage, error) {
 		return json.RawMessage("null"), nil
 	}
 	var id int64
-	if json.Unmarshal(raw, &id) != nil || id <= 0 {
+	if json.Unmarshal(raw, &id) != nil || id < 0 {
 		return nil, telemetry.NewCause("invalid service order reference")
+	}
+	if id == 0 {
+		// Olist writes 0 for an unset price list or deposit (live).
+		return json.RawMessage("null"), nil
 	}
 	return json.Marshal(fields{"id": raw})
 }
