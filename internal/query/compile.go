@@ -58,7 +58,7 @@ func (p readPlan) demands() []readDemand {
 }
 
 func appendReadDemands(out []readDemand, selector *selectorPlan, path []string) []readDemand {
-	for _, include := range selector.Include {
+	for _, include := range selector.relations() {
 		child := include.Child
 		childPath := append(slices.Clone(path), include.Edge.name)
 		out = append(out, readDemand{
@@ -77,7 +77,8 @@ func (p readPlan) statement() readStatement {
 func (p readPlan) statementForExtent(proofs []readGeneration, resource string) readStatement {
 	b := sqlRead{args: []any{p.AccountIDs}, accounts: p.AccountIDs, slugs: p.AccountSlugs}
 	const alias = "root"
-	predicates := b.conditions(p.Root, alias)
+	from, aliases := b.source(p.Root, alias)
+	predicates := b.conditions(p.Root, alias, aliases)
 	generation := 0
 	if p.ID > 0 {
 		predicates = append(predicates, alias+".olist_id="+b.arg(p.ID, "bigint"))
@@ -92,11 +93,10 @@ func (p readPlan) statementForExtent(proofs []readGeneration, resource string) r
 		limit++
 	}
 	if p.grouped() {
-		statement := b.groupStatement(p, alias, predicates, limit)
+		statement := b.groupStatement(p, alias, from, aliases, predicates, limit)
 		return readStatement{SQL: statement, Args: b.args, ScanRevisions: generation}
 	}
-	source := replicaTable(p.Root.Table) + " " + alias
-	matched := source + where(predicates)
+	matched := from + where(predicates)
 	columns := scanColumns(p.Root)
 	ordering := " ORDER BY " + alias + ".account_id," + alias + ".olist_id"
 	key := "NULL::jsonb"
@@ -121,7 +121,7 @@ func (p readPlan) statementForExtent(proofs []readGeneration, resource string) r
 	}
 	var page strings.Builder
 	page.WriteString("WITH " + totalCTE(p.Total, matched) + "root_page AS MATERIALIZED (SELECT " + columnList(columns, alias))
-	page.WriteString(" FROM " + source + where(predicates))
+	page.WriteString(" FROM " + from + where(predicates))
 	page.WriteString(ordering + " LIMIT " + b.arg(limit, "bigint"))
 	if p.Offset > 0 {
 		page.WriteString(" OFFSET " + b.arg(p.Offset, "bigint"))
@@ -202,33 +202,76 @@ func (b *sqlRead) alias() string {
 	return "q" + strconv.Itoa(b.aliases)
 }
 
-func (b *sqlRead) conditions(plan *selectorPlan, alias string) []string {
+type dimensionAliases map[*selectorPlan]string
+
+func (a dimensionAliases) column(root string, field fieldReference) string {
+	if field.target != nil {
+		root = a[field.target]
+	}
+	return root + "." + ident(field.column)
+}
+
+func (b *sqlRead) source(plan *selectorPlan, alias string) (string, dimensionAliases) {
+	from := replicaTable(plan.Table) + " " + alias
+	if len(plan.Dimensions) == 0 {
+		return from, nil
+	}
+	var joins strings.Builder
+	aliases := make(dimensionAliases)
+	b.dimensionJoins(&joins, aliases, plan, alias)
+	return "(" + from + joins.String() + ")", aliases
+}
+
+func (b *sqlRead) dimensionJoins(joins *strings.Builder, aliases dimensionAliases, plan *selectorPlan, parent string) {
+	for _, relation := range plan.Dimensions {
+		child := relation.Child
+		alias := b.alias()
+		aliases[child] = alias
+		conditions := []string{joinOn(relation.Edge, parent, alias), visibleRow(child, alias)}
+		conditions = append(conditions, b.fixedConditions(child, alias)...)
+		joins.WriteString(" LEFT JOIN " + replicaTable(child.Table) + " " + alias + " ON " + strings.Join(conditions, " AND "))
+		b.dimensionJoins(joins, aliases, child, alias)
+	}
+}
+
+func (b *sqlRead) conditions(plan *selectorPlan, alias string, aliases dimensionAliases) []string {
 	predicates := []string{alias + ".account_id=ANY(" + accountArray + ")", visibleRow(plan, alias)}
 	for _, filter := range plan.Where {
-		predicates = append(predicates, b.filter(alias, filter))
+		predicates = append(predicates, b.filter(aliases.column(alias, filter.Field), filter))
 	}
-	for _, account := range b.accounts {
-		if filters := plan.Fixed[account]; len(filters) > 0 {
-			scope := alias + ".account_id<>" + b.arg(account, "text") + "::uuid"
-			var fixed []string
-			for _, filter := range filters {
-				fixed = append(fixed, b.filter(alias, filter))
-			}
-			predicates = append(predicates, "("+scope+" OR ("+strings.Join(fixed, " AND ")+"))")
-		}
-	}
+	predicates = append(predicates, b.fixedConditions(plan, alias)...)
 	for _, include := range plan.Include {
 		if include.Match {
 			child := b.alias()
-			conditions := append(b.conditions(include.Child, child), joinOn(include.Edge, alias, child))
-			predicates = append(predicates, "EXISTS (SELECT FROM "+replicaTable(include.Child.Table)+" "+child+where(conditions)+")")
+			from, aliases := b.source(include.Child, child)
+			conditions := append(b.conditions(include.Child, child, aliases), joinOn(include.Edge, alias, child))
+			predicates = append(predicates, "EXISTS (SELECT FROM "+from+where(conditions)+")")
 		}
 	}
 	return predicates
 }
 
-func (b *sqlRead) filter(alias string, filter boundPredicate) string {
-	column := alias + "." + ident(filter.Field.column)
+func (b *sqlRead) fixedConditions(plan *selectorPlan, alias string) []string {
+	var predicates []string
+	for _, account := range b.accounts {
+		if filters := plan.Fixed[account]; len(filters) > 0 {
+			scope := alias + ".account_id<>" + b.arg(account, "text") + "::uuid"
+			fixed := b.accountFilters(filters, alias)
+			predicates = append(predicates, "("+scope+" OR ("+strings.Join(fixed, " AND ")+"))")
+		}
+	}
+	return predicates
+}
+
+func (b *sqlRead) accountFilters(filters []boundPredicate, alias string) []string {
+	predicates := make([]string, 0, len(filters))
+	for _, filter := range filters {
+		predicates = append(predicates, b.filter(alias+"."+ident(filter.Field.column), filter))
+	}
+	return predicates
+}
+
+func (b *sqlRead) filter(column string, filter boundPredicate) string {
 	kind := string(filter.Field.kind)
 	switch filter.Operator {
 	case "in":
@@ -251,7 +294,7 @@ func (b *sqlRead) projection(plan *selectorPlan, alias string) (string, string, 
 	var joins strings.Builder
 	for _, field := range plan.Fields {
 		column := alias + "." + ident(field.column)
-		value, issue := b.fieldValue(field, column, alias)
+		value, issue := b.fieldValue(field.fieldDescriptor, column, alias)
 		if issue != "" {
 			issues = append(issues, issue)
 		}
@@ -260,13 +303,14 @@ func (b *sqlRead) projection(plan *selectorPlan, alias string) (string, string, 
 	for _, include := range plan.Include {
 		edge, child := include.Edge, include.Child
 		source, nested, result := b.alias(), b.alias(), b.alias()
-		conditions := append(b.conditions(child, source), joinOn(edge, alias, source))
+		from, aliases := b.source(child, source)
+		conditions := append(b.conditions(child, source, aliases), joinOn(edge, alias, source))
 		key := ident(child.Entity.orderKey)
 		limit := child.Limit
 		if edge.collection {
 			limit++
 		}
-		rows := "SELECT " + columnList(scanColumns(child), source) + " FROM " + replicaTable(child.Table) + " " + source +
+		rows := "SELECT " + columnList(scanColumns(child), source) + " FROM " + from +
 			where(conditions) + " ORDER BY " + source + "." + key + " LIMIT " + b.arg(limit, "bigint")
 		var page, hasMore string
 		if edge.collection {

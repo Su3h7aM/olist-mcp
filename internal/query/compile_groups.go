@@ -5,9 +5,8 @@ import (
 	"strings"
 )
 
-func (b *sqlRead) groupStatement(plan readPlan, root string, predicates []string, limit int) string {
+func (b *sqlRead) groupStatement(plan readPlan, root, source string, aliases dimensionAliases, predicates []string, limit int) string {
 	const alias = "g"
-	source := replicaTable(plan.Root.Table) + " " + root
 	account := root + ".account_id"
 	if len(plan.Root.Fields) == 0 {
 		// Ungrouped aggregates return one row per account, even when no record matches.
@@ -22,7 +21,7 @@ func (b *sqlRead) groupStatement(plan readPlan, root string, predicates []string
 	keys := []sortKey{{expr: alias + ".account_id", kind: "uuid"}}
 	var group, issues, metrics []string
 	for i, field := range plan.Root.Fields {
-		expr := root + "." + ident(field.column)
+		expr := aliases.column(root, field)
 		if period := plan.GroupPeriods[i]; period != "" {
 			expr = b.periodStart(expr, field.kind, period)
 			field.kind = date
@@ -32,7 +31,12 @@ func (b *sqlRead) groupStatement(plan readPlan, root string, predicates []string
 		columns = append(columns, expr+" AS "+name)
 		key := sortKey{expr: alias + "." + name, kind: field.kind}
 		keys = append(keys, key)
-		value, issue := b.fieldValue(field, key.expr, alias)
+		value, issue := b.fieldValue(field.fieldDescriptor, key.expr, alias)
+		if field.label.name != "" {
+			label := "label" + strconv.Itoa(i)
+			columns = append(columns, "min("+aliases[field.target]+"."+ident(field.label.column)+") AS "+label)
+			value = "CASE WHEN " + key.expr + " IS NOT NULL THEN jsonb_build_object('id'," + value + ",'label'," + alias + "." + label + ") END"
+		}
 		group = append(group, b.arg(field.name, "text"), value)
 		if issue != "" {
 			issues = append(issues, issue)

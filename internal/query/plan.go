@@ -76,6 +76,7 @@ func (r readRefusal) Error() string { return r.Message }
 
 var (
 	deniedReadModule     = readRefusal{"permission_denied", "Select resources you can read in all selected accounts."}
+	fixedFilterOverride  = readRefusal{"fixed_filter_override", "Remove the filter set by your access permissions."}
 	unsupportedReadGrant = readRefusal{"unsupported_fixed_filter", "Select an account with supported fixed filters."}
 )
 
@@ -99,13 +100,15 @@ type readPlan struct {
 type selectorPlan struct {
 	Entity                 entityDescriptor
 	Table                  string
-	Fields                 []fieldDescriptor
+	Fields                 []fieldReference
 	Where                  []boundPredicate
 	Fixed                  map[string][]boundPredicate
-	Include                []includePlan
+	Include, Dimensions    []includePlan
 	Limit                  int
 	Observation            observation
 	listInput, detailInput string
+	dimensionInput         string
+	dimensionLabel         string
 }
 
 type includePlan struct {
@@ -115,7 +118,7 @@ type includePlan struct {
 }
 
 type boundPredicate struct {
-	Field    fieldDescriptor
+	Field    fieldReference
 	Operator string
 	Values   []any
 }
@@ -201,7 +204,7 @@ func (m readModel) planRead(tableFor func(string) (string, bool), request readRe
 	plan.Count, plan.Total = request.Count, request.Total
 	for i, group := range request.GroupBy {
 		if group.Period != "" {
-			if !dateOrderField(root.Fields[i]) {
+			if !dateOrderField(root.Fields[i].fieldDescriptor) {
 				return readPlan{}, invalidArgument(request.Entity, argumentIndex("group_by", i)+".field", "Select a date field that supports periods.", fieldChoices(root.Entity, dateOrderField))
 			}
 			if !slices.Contains(groupPeriods, group.Period) {
@@ -256,14 +259,11 @@ func (p *readPlan) bindOrder(order readOrder) error {
 }
 
 func (p *planner) selector(index int, s readSelection, prefix, fieldArg string, allowedField func(fieldDescriptor) bool, depth, parentRows int, toOne bool) (*selectorPlan, error) {
-	entity := p.model.entities[index]
-	if !p.allowsModule(entity.module) {
-		return nil, deniedReadModule
+	plan, err := p.newSelector(index, 0)
+	if err != nil {
+		return nil, err
 	}
-	table, ok := p.tableFor(entity.name)
-	if !ok || !columnName(table) {
-		return nil, readRefusal{"resource_unavailable", "Select another resource and try again."}
-	}
+	entity := plan.Entity
 	limitPath := prefix + "limit"
 	maxLimit := p.limits.SelectorRows
 	if fieldArg == "group_by" {
@@ -309,46 +309,46 @@ func (p *planner) selector(index int, s readSelection, prefix, fieldArg string, 
 		return nil, nodeLimit(p.limits.Nodes)
 	}
 	p.nodes += len(s.Fields)
-	plan := &selectorPlan{Entity: entity, Table: table, Limit: s.Limit}
+	plan.Limit = s.Limit
 	seenFields := make(map[string]bool, len(s.Fields))
 	for i, name := range s.Fields {
-		field, ok := queryField(entity, name)
-		if !ok || !allowedField(field) {
-			return nil, invalidArgument(p.rootEntity, argumentIndex(prefix+fieldArg, i), "Select an allowed field.", fieldChoices(entity, allowedField))
+		field, err := p.bindField(plan, index, name, argumentIndex(prefix+fieldArg, i), depth, allowedField, fieldArg == "group_by")
+		if err != nil {
+			return nil, err
+		}
+		if field.target != nil {
+			field.target.requireFor(field.label.observed, "field "+name)
+			if field.label.column != "" && field.label.column == field.target.Entity.categoryLabel.column {
+				field.target.dimensionLabel = field.label.column
+			}
 		}
 		if seenFields[name] {
 			return nil, invalidArgument(p.rootEntity, argumentIndex(prefix+fieldArg, i), "Select each field once.", nil)
 		}
 		seenFields[name] = true
 		plan.Fields = append(plan.Fields, field)
-		plan.requireFor(field.observed, "field "+field.name)
 	}
 	for i, pred := range s.Where {
-		bound, err := p.predicate(entity, pred, argumentIndex(prefix+"where", i))
+		path := argumentIndex(prefix+"where", i)
+		field, err := p.bindField(plan, index, pred.Field, path+".field", depth, filterField, true)
+		if err != nil {
+			return nil, err
+		}
+		bound, err := p.predicate(field, pred, path)
 		if err != nil {
 			return nil, err
 		}
 		plan.Where = append(plan.Where, bound)
-		plan.requireFor(bound.Field.observed, "field "+bound.Field.name)
+		if field.target != nil {
+			for _, filters := range field.target.Fixed {
+				if slices.ContainsFunc(filters, func(f boundPredicate) bool { return f.Field.column == field.column }) {
+					return nil, fixedFilterOverride
+				}
+			}
+		}
 	}
-	for _, grant := range p.grants {
-		if len(grant.Fixed[entity.name]) == 0 {
-			continue
-		}
-		if plan.Fixed == nil {
-			plan.Fixed = make(map[string][]boundPredicate)
-		}
-		for _, pred := range grant.Fixed[entity.name] {
-			if slices.ContainsFunc(s.Where, func(caller readPredicate) bool { return caller.Field == pred.Field }) {
-				return nil, readRefusal{"fixed_filter_override", "Remove the filter set by your access permissions."}
-			}
-			bound, err := p.predicate(entity, pred, "")
-			if err != nil {
-				return nil, unsupportedReadGrant
-			}
-			plan.Fixed[grant.AccountID] = append(plan.Fixed[grant.AccountID], bound)
-			plan.require(bound.Field.observed)
-		}
+	if err := p.bindFixed(plan, s.Where); err != nil {
+		return nil, err
 	}
 	seenEdges := make(map[string]bool, len(s.Include))
 	for i, include := range s.Include {
@@ -374,6 +374,45 @@ func (p *planner) selector(index int, s readSelection, prefix, fieldArg string, 
 	return plan, nil
 }
 
+func (p *planner) newSelector(index, limit int) (*selectorPlan, error) {
+	entity := p.model.entities[index]
+	if !p.allowsModule(entity.module) {
+		return nil, deniedReadModule
+	}
+	table, ok := p.tableFor(entity.name)
+	if !ok || !columnName(table) {
+		return nil, readRefusal{"resource_unavailable", "Select another resource and try again."}
+	}
+	return &selectorPlan{Entity: entity, Table: table, Limit: limit}, nil
+}
+
+func (p *planner) bindFixed(plan *selectorPlan, caller []readPredicate) error {
+	for _, grant := range p.grants {
+		if len(grant.Fixed[plan.Entity.name]) == 0 {
+			continue
+		}
+		if plan.Fixed == nil {
+			plan.Fixed = make(map[string][]boundPredicate)
+		}
+		for _, pred := range grant.Fixed[plan.Entity.name] {
+			if slices.ContainsFunc(caller, func(caller readPredicate) bool { return caller.Field == pred.Field }) {
+				return fixedFilterOverride
+			}
+			field, ok := queryField(plan.Entity, pred.Field)
+			if !ok || !filterField(field) {
+				return unsupportedReadGrant
+			}
+			bound, err := p.predicate(fieldReference{fieldDescriptor: field}, pred, "")
+			if err != nil {
+				return unsupportedReadGrant
+			}
+			plan.Fixed[grant.AccountID] = append(plan.Fixed[grant.AccountID], bound)
+			plan.require(bound.Field.observed)
+		}
+	}
+	return nil
+}
+
 func (s *selectorPlan) require(o observation) {
 	s.Observation |= o
 }
@@ -397,11 +436,8 @@ func queryField(entity entityDescriptor, name string) (fieldDescriptor, bool) {
 	return fieldDescriptor{}, false
 }
 
-func (p *planner) predicate(entity entityDescriptor, input readPredicate, path string) (boundPredicate, error) {
-	field, exists := queryField(entity, input.Field)
-	if !exists || !filterField(field) {
-		return boundPredicate{}, invalidArgument(p.rootEntity, path+".field", "Select a field that supports filters.", fieldChoices(entity, filterField))
-	}
+func (p *planner) predicate(ref fieldReference, input readPredicate, path string) (boundPredicate, error) {
+	field := ref.fieldDescriptor
 	operator, known := vocabulary.Olist(vocabulary.Filter, "", input.Operator)
 	if !known || !slices.Contains(filterOperators(field), operator) {
 		return boundPredicate{}, invalidArgument(p.rootEntity, path+".operator", "Select an operator for this field.", filterOperatorChoices(field))
@@ -420,7 +456,7 @@ func (p *planner) predicate(entity entityDescriptor, input readPredicate, path s
 		return boundPredicate{}, nodeLimit(p.limits.Nodes)
 	}
 	p.nodes++
-	bound := boundPredicate{Field: field, Operator: operator, Values: make([]any, 0, len(input.Values))}
+	bound := boundPredicate{Field: ref, Operator: operator, Values: make([]any, 0, len(input.Values))}
 	for i, input := range input.Values {
 		value, ok := predicateValue(field, input)
 		if !ok {

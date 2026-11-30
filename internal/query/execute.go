@@ -173,6 +173,7 @@ type ReadActions struct {
 type readGap struct {
 	account, operation, input string
 	resource                  replica.Resource
+	related                   bool
 	id                        int64
 	windows                   []replica.Window
 }
@@ -219,6 +220,9 @@ func (r *TypedReader) execute(ctx context.Context, request readRequest, grants [
 			return ReadPage{}, err
 		}
 		if !found {
+			if gap.related {
+				return ReadPage{}, gap.notReady(time.Second)
+			}
 			return ReadPage{}, plan.missingRecord()
 		}
 	}

@@ -97,6 +97,12 @@ func registryEntity(spec replica.ResourceSpec, columns []replica.ReadColumn, enu
 	enumFields := spec.ReadEnums()
 	for _, column := range columns {
 		switch column.Name {
+		case replica.CategoryTreePath:
+			if entity.name != "product_categories" || column.Type != "text" {
+				return entity, fmt.Errorf("invalid category label %s.%s", entity.name, column.Name)
+			}
+			entity.categoryLabel = fieldDescriptor{name: "full_path", column: column.Name, kind: text, storageType: column.Type, observed: listObservation}
+			continue
 		case "detail":
 			entity.detailPresent = "detail IS NOT NULL"
 		case "detail_loaded":

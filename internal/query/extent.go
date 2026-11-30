@@ -98,7 +98,7 @@ func (r *TypedReader) relationGenerations(ctx context.Context, tx pgx.Tx, accoun
 	resources := make(map[string]struct{})
 	var visit func(*selectorPlan)
 	visit = func(parent *selectorPlan) {
-		for _, include := range parent.Include {
+		for _, include := range parent.relations() {
 			child := include.Child
 			spec := r.resources[child.Entity.name]
 			if spec.ListOperation != "" {
@@ -135,45 +135,78 @@ func (r *TypedReader) relationGenerations(ctx context.Context, tx pgx.Tx, accoun
 // field could both hide a valid row and introduce an invalid row in the page.
 func (r *TypedReader) proveRelations(ctx context.Context, tx pgx.Tx, selector *selectorPlan, alias, from, conditions, account string, args []any, knownID, root bool) (*readGap, error) {
 	spec := r.resources[selector.Entity.name]
+	dimension := selector.dimensionInput != ""
+	available := "true"
+	if dimension {
+		available = alias + ".id IS NOT NULL AND " + visibleRow(selector, alias)
+	}
 	needsList := selector.Observation&listObservation != 0
 	// Known-ID reads already prove the record through its detail load.
 	needsList = needsList || !knownID && selector.Observation&listKeyObservation != 0
 	if needsList && spec.ListOperation != "" && (!root || knownID) {
 		// A known-ID load can prove the detail while leaving list-only fields empty.
 		coverage := "replica.read_coverage($1," + fmt.Sprintf("$%d)", len(args)+1)
-		predicate := "EXISTS (SELECT FROM " + coverage + " coverage WHERE coverage.list_observed_at >= statement_timestamp() - " +
+		predicate := available + " AND EXISTS (SELECT FROM " + coverage + " coverage WHERE coverage.list_observed_at >= statement_timestamp() - " +
 			fmt.Sprintf("$%d::interval", len(args)+2) + " AND " + listMembership(alias, "coverage.list_revision") + ")"
-		gap := readGap{account: account, resource: spec.Resource, input: selector.listInput}
+		gap := readGap{account: account, resource: spec.Resource, input: selector.listInput, related: dimension}
 		if missing, err := findStaleObservation(ctx, tx, gap, alias, from, conditions, predicate, append(args, spec.Name, spec.Interval)); err != nil || missing != nil {
 			return missing, err
 		}
+	} else if dimension {
+		gap := readGap{account: account, resource: spec.Resource, input: selector.dimensionInput, related: true}
+		if missing, err := findStaleObservation(ctx, tx, gap, alias, from, conditions, available, args); err != nil || missing != nil {
+			return missing, err
+		}
 	}
+	fixed := selector.Fixed[account]
+	scoped, scopedArgs := conditions, args
+	if (dimension || len(selector.Dimensions) != 0) && len(fixed) != 0 {
+		b := sqlRead{args: slices.Clone(args)}
+		scoped += " AND " + strings.Join(b.accountFilters(fixed, alias), " AND ")
+		scopedArgs = b.args
+	}
+
 	requiresDetail := selector.Observation&detailObservation != 0
 	if knownID && !root {
 		// A known-ID read can use the reference identity without loading the target.
 		// It still checks the target detail before using its data or relations.
 		usesTargetData := func(f fieldDescriptor) bool { return !f.positiveID && f.documentPath == "" }
-		requiresDetail = requiresDetail || len(selector.Include) != 0 || slices.ContainsFunc(selector.Fields, usesTargetData) ||
-			slices.ContainsFunc(selector.Where, func(p boundPredicate) bool { return usesTargetData(p.Field) }) ||
-			slices.ContainsFunc(selector.Fixed[account], func(p boundPredicate) bool { return usesTargetData(p.Field) })
+		requiresDetail = requiresDetail || len(selector.Include) != 0 || slices.ContainsFunc(selector.Fields, func(f fieldReference) bool { return usesTargetData(f.fieldDescriptor) }) ||
+			slices.ContainsFunc(selector.Where, func(p boundPredicate) bool { return usesTargetData(p.Field.fieldDescriptor) }) ||
+			slices.ContainsFunc(selector.Fixed[account], func(p boundPredicate) bool { return usesTargetData(p.Field.fieldDescriptor) })
 	}
-	if requiresDetail && spec.Parent.Name == "" && spec.HasDetailStage() && !(root && knownID) {
-		checkArgs := args
-		predicate := detailReady(selector.Entity, alias)
-		if knownID {
-			predicate = detailFresh(selector.Entity, alias, len(args)+1, true)
-			checkArgs = append(args, spec.Interval)
+	if requiresDetail && spec.Parent.Name == "" && (spec.HasDetailStage() || dimension && spec.ListOperation == "") && !(root && knownID) {
+		detailScope, checkArgs := conditions, args
+		// A fixed filter from an observed list can exclude a target before
+		// the detail is examined. A detail-only filter needs that proof first.
+		if dimension && !slices.ContainsFunc(fixed, func(p boundPredicate) bool { return p.Field.observed&detailObservation != 0 }) {
+			detailScope, checkArgs = scoped, scopedArgs
 		}
-		gap := readGap{account: account, operation: spec.Detail.Operation, resource: spec.Resource, input: selector.detailInput}
+		var predicate string
+		if knownID || !spec.HasDetailStage() {
+			predicate = detailFresh(selector.Entity, alias, len(checkArgs)+1, spec.HasDetailStage())
+			checkArgs = append(checkArgs, spec.Interval)
+		} else {
+			predicate = detailReady(selector.Entity, alias)
+		}
+		gap := readGap{account: account, operation: spec.Detail.Operation, resource: spec.Resource, input: selector.detailInput, related: dimension}
 		if gap.input == "" && knownID && !root {
-			if field := slices.IndexFunc(selector.Fields, func(f fieldDescriptor) bool { return !f.positiveID && f.documentPath == "" }); field >= 0 {
+			if field := slices.IndexFunc(selector.Fields, func(f fieldReference) bool { return !f.positiveID && f.documentPath == "" }); field >= 0 {
 				gap.input = "field " + selector.Fields[field].name
 			}
 		}
-		if missing, err := findStaleObservation(ctx, tx, gap, alias, from, conditions, predicate, checkArgs); err != nil || missing != nil {
+		if missing, err := findStaleObservation(ctx, tx, gap, alias, from, detailScope, predicate, checkArgs); err != nil || missing != nil {
 			return missing, err
 		}
 	}
+	if selector.dimensionLabel != "" {
+		gap := readGap{account: account, resource: spec.Resource, input: selector.dimensionInput, related: true}
+		predicate := alias + "." + ident(selector.dimensionLabel) + " IS NOT NULL"
+		if missing, err := findStaleObservation(ctx, tx, gap, alias, from, scoped, predicate, scopedArgs); err != nil || missing != nil {
+			return missing, err
+		}
+	}
+
 	for _, relation := range selector.Include {
 		// An embedded collection holds a known-ID read and a read that uses it to
 		// select or filter rows. A list read answers, because the sweep completes
@@ -204,6 +237,18 @@ func (r *TypedReader) proveRelations(ctx context.Context, tx pgx.Tx, selector *s
 			return missing, err
 		}
 	}
+	for _, relation := range selector.Dimensions {
+		child := relation.Child
+		next := alias + "_dimension"
+		joined := from + " LEFT JOIN " + replicaTable(child.Table) + " " + next + " ON " + joinOn(relation.Edge, alias, next)
+		// A populated FK must resolve to an observed target. A NULL FK is
+		// an absent reference and requires no target observation.
+		scope := scoped + " AND " + alias + "." + ident(relation.Edge.foreignKey) + " IS NOT NULL"
+		if missing, err := r.proveRelations(ctx, tx, child, next, joined, scope, account, scopedArgs, knownID, false); err != nil || missing != nil {
+			return missing, err
+		}
+	}
+
 	return nil, nil
 }
 
@@ -222,7 +267,7 @@ func includeFilters(relation includePlan) bool {
 }
 
 func findStaleObservation(ctx context.Context, tx pgx.Tx, gap readGap, alias, from, conditions, predicate string, args []any) (*readGap, error) {
-	query := "SELECT " + alias + ".olist_id FROM " + from + " WHERE " + conditions + " AND NOT COALESCE((" + predicate + "),false) LIMIT 1"
+	query := "SELECT COALESCE(" + alias + ".olist_id,0) FROM " + from + " WHERE " + conditions + " AND NOT COALESCE((" + predicate + "),false) LIMIT 1"
 	if gap.input == "" {
 		gap.input = gap.resource.Name + " read"
 	}

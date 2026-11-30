@@ -22,7 +22,7 @@ func TestPlanRead(t *testing.T) {
 	}
 	request := readRequest{Entity: "orders", readSelection: readSelection{
 		Fields: []string{"id"}, Limit: 2,
-		Where: []readPredicate{{Field: "id", Operator: "gte", Values: []json.RawMessage{json.RawMessage("9007199254740993")}}},
+		Where: []readPredicate{{Field: "order_number", Operator: "gte", Values: []json.RawMessage{json.RawMessage("9007199254740993")}}},
 		Include: []readInclude{{Relation: "items", Match: true, readSelection: readSelection{
 			Fields: []string{"quantity"}, Limit: 3,
 			Include: []readInclude{{Relation: "product", readSelection: readSelection{Fields: []string{"id"}}}},

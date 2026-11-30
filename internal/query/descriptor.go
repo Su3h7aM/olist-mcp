@@ -52,6 +52,7 @@ type entityDescriptor struct {
 	detailPresent           string
 	orderKey                string
 	fields                  []fieldDescriptor
+	categoryLabel           fieldDescriptor
 	// A known record uses a catalog GET and binds the entity's Olist ID
 	// to its sole path parameter. Owned records use the parent's demand.
 	listOperation string
@@ -108,6 +109,9 @@ func (m readModel) relationRequirements(tableFor func(string) (string, bool)) ([
 			if field.documentPath == "" {
 				fields[field.column] = field.storageType
 			}
+		}
+		if label := target.categoryLabel; label.column != "" {
+			fields[label.column] = label.storageType
 		}
 		checks = append(checks, replica.Relation{
 			SourceTable: sourceTable, SourceColumn: edge.foreignKey,
