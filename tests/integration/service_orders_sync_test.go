@@ -174,7 +174,7 @@ func TestServiceOrderSync(t *testing.T) {
 	}
 	defer tx.Rollback(ctx)
 	rows, err := tx.Query(ctx, `SELECT s.account_id::text,c.name,se.name,cat.name,rm.name,pl.name,d.name,
- s.status,s.date::text,s.expected_date::text,s.amount::text,s.service_order_number,s.service_total::text,s.service_order_total::text,s.piece_count::text,
+ s.status,s.date::text,s.expected_date::text,s.amount::text,s.service_order_number,s.service_total::text,s.service_order_total::text,s.parts_total::text,
  s.equipment,s.equipment_serial_number,s.problem_description,s.notes,s.quote,s.quoted,s.service_notes,s.internal_notes,
  s.commission_rate::text,s.commission_amount::text,s.form_id::text,s.accounting_account_id::text,s.discount::text,s.service_location_id,s.completed_at::text,s.technician,
  s.markers->0->>'descricao',s.detail IS NOT NULL,s.detail_pending
@@ -191,7 +191,7 @@ func TestServiceOrderSync(t *testing.T) {
 	}
 	type serviceOrderRow struct {
 		Account, Contact, Seller, Category, Method, PriceList, Deposit                            string
-		Status, Date, ExpectedDate, Amount, Number, ServiceTotal, OrderTotal, PieceCount          string
+		Status, Date, ExpectedDate, Amount, Number, ServiceTotal, OrderTotal, PartsTotal          string
 		Equipment, Serial, Problem, Notes                                                         string
 		Quote, Quoted                                                                             bool
 		ServiceNotes, InternalNotes, CommissionRate, CommissionAmount, Form, Accounting, Discount string
@@ -210,7 +210,7 @@ func TestServiceOrderSync(t *testing.T) {
 		if row.Account == "" || row.Contact != "Customer "+name || row.Seller != "Seller "+name || row.Category != "Category" || row.Method != "Receiving method" || row.PriceList != "Price list" || row.Deposit != "Deposit" {
 			t.Fatalf("service order references for %s: %+v", name, row)
 		}
-		if row.Status != "completed" || row.Date != "2026-11-29" || row.ExpectedDate != "2026-12-01 12:30:00+00" || row.Amount != "123.45" || row.Number != "OS-42" || row.ServiceTotal != "100.25" || row.OrderTotal != "456.78" || row.PieceCount != "2.5" {
+		if row.Status != "completed" || row.Date != "2026-11-29" || row.ExpectedDate != "2026-12-01 12:30:00+00" || row.Amount != "123.45" || row.Number != "OS-42" || row.ServiceTotal != "100.25" || row.OrderTotal != "456.78" || row.PartsTotal != "2.5" {
 			t.Fatalf("service order totals for %s: %+v", name, row)
 		}
 		if row.Equipment != "Equipment" || row.Serial != "SN-42" || row.Problem != "Problem" || row.Notes != "Notes" || row.Quote || !row.Quoted || row.ServiceNotes != "Service notes" || row.InternalNotes != "Internal notes" || row.CommissionRate != "10.5" || row.CommissionAmount != "45" || row.Form != "99" || row.Accounting != "88" || row.Discount != "5.25" || row.Location != "LOC-1" || row.Completed != "2026-11-29" || row.Technician != "Technician" || row.Marker != "Listed" || !row.Detail || row.Pending {

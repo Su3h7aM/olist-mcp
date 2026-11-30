@@ -71,7 +71,7 @@ func TestParityGroupLRegistry(t *testing.T) {
 	}
 	wantFields := []string{
 		"status", "date", "expected_date", "amount", "service_order_number", "service_total", "service_order_total",
-		"piece_count", "equipment", "equipment_serial_number", "problem_description", "notes", "quote", "quoted",
+		"parts_total", "equipment", "equipment_serial_number", "problem_description", "notes", "quote", "quoted",
 		"service_notes", "internal_notes", "commission_rate", "commission_amount", "form_id", "accounting_account_id",
 		"discount", "service_location_id", "completed_at", "technician",
 	}

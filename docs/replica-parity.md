@@ -203,6 +203,8 @@ Remarks on the registry:
 - `payment_methods` returns `itens` with no pagination object (`ListagemMeioRecebimento` has no `paginacao`; the 200 schema of `get_meios-recebimento.md` has a single property `itens`).
 - `company_details` is one row per account, from a route with no identifier (`ObterInfoContaAction`, `/info`).
 
+The service order detail stores Olist `totalPecas` in `service_orders.parts_total`. It is a monetary amount.
+
 ### 2.2 References
 
 A reference is a field in a response that names another resource. Two facts hold for the whole table and come from the contract itself:

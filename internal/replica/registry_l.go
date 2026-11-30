@@ -30,7 +30,7 @@ var serviceOrderTypedFields = []typedField{
 	{column: "service_order_number", detailPath: "numeroOrdemServico"},
 	{column: "service_total", cast: "numeric", detailPath: "totalServicos", detailOnly: true, money: true},
 	{column: "service_order_total", cast: "numeric", detailPath: "totalOrdemServico", detailOnly: true, money: true},
-	{column: "piece_count", cast: "numeric", detailPath: "totalPecas", detailOnly: true, money: true},
+	{column: "parts_total", cast: "numeric", detailPath: "totalPecas", detailOnly: true, money: true},
 	{column: "equipment", detailPath: "equipamento", detailOnly: true},
 	{column: "equipment_serial_number", detailPath: "equipamentoSerie", detailOnly: true},
 	{column: "problem_description", detailPath: "descricaoProblema", detailOnly: true},
