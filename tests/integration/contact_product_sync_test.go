@@ -45,7 +45,7 @@ func TestContactProductSync(t *testing.T) {
 					t.Fatal(err)
 				}
 				if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-					_, err := replica.StoreReference(ctx, tx, account, test.resource.Name, revision, detail(1, name), true)
+					_, err := replica.StoreRecord(ctx, tx, account, test.resource.Name, revision, detail(1, name), true)
 					return err
 				}); err != nil {
 					t.Fatal(err)
@@ -163,7 +163,7 @@ func TestContactProductSync(t *testing.T) {
 				t.Fatalf("incremental window = %q: %v", from, err)
 			}
 			if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-				_, err := replica.StoreReference(ctx, tx, account, test.resource.Name, stale, detail(1, "late older detail"), true)
+				_, err := replica.StoreRecord(ctx, tx, account, test.resource.Name, stale, detail(1, "late older detail"), true)
 				return err
 			}); err != nil {
 				t.Fatal(err)

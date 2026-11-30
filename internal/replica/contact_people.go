@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -18,11 +20,11 @@ func observedContactPeople(f fields) ([]json.RawMessage, bool, error) {
 	if !present || string(data) == "null" {
 		return nil, false, nil
 	}
-	var people []json.RawMessage
-	if json.Unmarshal(data, &people) != nil || people == nil {
-		return nil, false, telemetry.NewCause("invalid contact people")
+	people, err := collectionOf(data, nil)
+	if err != nil {
+		return nil, false, err
 	}
-	for _, person := range people {
+	for _, person := range people.Rows() {
 		var row fields
 		if json.Unmarshal(person, &row) != nil || row == nil {
 			return nil, false, telemetry.NewCause("invalid contact person")
@@ -31,7 +33,7 @@ func observedContactPeople(f fields) ([]json.RawMessage, bool, error) {
 			return nil, false, err
 		}
 	}
-	return people, true, nil
+	return people.Rows(), true, nil
 }
 
 // contactPersonID reads the documented, nullable identity of a person.
@@ -58,21 +60,44 @@ func StoreContactDetail(ctx context.Context, tx Tx, account string, upstreamID, 
 	if err != nil {
 		return err
 	}
-	if _, err := StoreReference(ctx, tx, account, Contacts.Name, revision, body, true); err != nil {
+	if _, err := storeRecord(ctx, tx, account, Contacts.Name, revision, body, true); err != nil {
 		return err
 	}
-	references := []reference{
+	references := make([]reference, 0, 2)
+	for _, pair := range []struct {
+		column, resource string
+		raw              []byte
+	}{
 		{"seller_id", sellers.Name, f["vendedor"]},
 		{"price_list_id", priceLists.Name, f["listaPreco"]},
+	} {
+		ref, err := referenceOf(pair.column, pair.resource, pair.raw)
+		if err != nil {
+			return err
+		}
+		references = append(references, ref)
 	}
 	refs, err := storeReferences(ctx, tx, account, references, revision)
 	if err != nil {
 		return err
 	}
+	// An absent key keeps the stored seller or price list; a present 0 clears it.
+	assignments := make([]string, 0, len(references))
+	args := []any{account, upstreamID, revision}
+	for _, ref := range references {
+		if !ref.value.Present() {
+			continue
+		}
+		args = append(args, refs[ref.column])
+		assignments = append(assignments, ref.column+"=$"+strconv.Itoa(len(args)))
+	}
+	if len(assignments) == 0 {
+		assignments = append(assignments, "seller_id=seller_id")
+	}
 	var contactID int64
-	err = tx.QueryRow(ctx, `UPDATE replica.contacts SET seller_id=COALESCE($4,seller_id),price_list_id=COALESCE($5,price_list_id)
+	err = tx.QueryRow(ctx, `UPDATE replica.contacts SET `+strings.Join(assignments, ",")+`
  WHERE account_id=$1 AND olist_id=$2 AND revision=$3 AND deleted_at IS NULL RETURNING id`,
-		account, upstreamID, revision, refs["seller_id"], refs["price_list_id"]).Scan(&contactID)
+		args...).Scan(&contactID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// A newer observation holds the row; its people are its own.
 		return nil

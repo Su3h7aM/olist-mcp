@@ -2,10 +2,7 @@ package replica
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"slices"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -41,12 +38,9 @@ var (
 )
 
 // The two responses document the same action with a different property set: the
-// detail adds the contact and the subject, which the route already names.
-var (
-	crmActionListFieldNames   = strings.Fields("id descricao dataCriacao tipoData data idUsuario idUsuarioResponsavel acaoConcluida dataConcluida")
-	crmActionDetailFieldNames = strings.Fields("id idContato idAssunto dataCriacao tipoData data idUsuario idUsuarioResponsavel descricao acaoConcluida dataConcluida")
-	crmAnnotationFieldNames   = strings.Fields("id data anotacao usuario")
-)
+// detail adds the contact and the subject, which the route already names. The
+// decoder checks the identity only, so a property that the contract does not
+// list stays in raw (0109 rule 1).
 
 const (
 	crmActionListType   = schemaProperties + "ListagemCrmAssuntoAcoesResponseModel/properties/tipoData"
@@ -87,42 +81,26 @@ func attachMarkers(name, operation string, store func(context.Context, Tx, strin
 	}
 }
 
-func crmActionFields(body []byte, allowed []string) (fields, int64, error) {
-	var f fields
-	if json.Unmarshal(body, &f) != nil || f.id("id") <= 0 {
-		return nil, 0, telemetry.NewCause("invalid CRM action identity")
-	}
-	for name := range f {
-		if !slices.Contains(allowed, name) {
-			return nil, 0, telemetry.NewCause("unknown CRM action field")
-		}
-	}
-	return f, f.id("id"), nil
+// crmActionFields reads one CRM action and its identity.
+func crmActionFields(body []byte) (fields, int64, error) {
+	return decodeIdentified(body, telemetry.NewCause("invalid CRM action identity"))
 }
 
-func crmAnnotationFields(body []byte, allowed []string) (fields, int64, error) {
-	var f fields
-	if json.Unmarshal(body, &f) != nil || f.id("id") <= 0 {
-		return nil, 0, telemetry.NewCause("invalid CRM annotation identity")
-	}
-	for name := range f {
-		if !slices.Contains(allowed, name) {
-			return nil, 0, telemetry.NewCause("unknown CRM annotation field")
-		}
-	}
-	return f, f.id("id"), nil
+// crmAnnotationFields reads one CRM annotation and its identity.
+func crmAnnotationFields(body []byte) (fields, int64, error) {
+	return decodeIdentified(body, telemetry.NewCause("invalid CRM annotation identity"))
 }
 
 func decodeCRMActionPage(body []byte, limit, offset int64) (ListPage, error) {
 	return decodeResourcePage(body, limit, offset, func(item []byte) (int64, error) {
-		_, id, err := crmActionFields(item, crmActionListFieldNames)
+		_, id, err := crmActionFields(item)
 		return id, err
 	})
 }
 
 func decodeCRMAnnotationPage(body []byte, limit, offset int64) (ListPage, error) {
 	return decodeResourcePage(body, limit, offset, func(item []byte) (int64, error) {
-		_, id, err := crmAnnotationFields(item, crmAnnotationFieldNames)
+		_, id, err := crmAnnotationFields(item)
 		return id, err
 	})
 }
@@ -132,7 +110,7 @@ func storeCRMActionPage(ctx context.Context, tx Tx, account string, parentID, re
 		listed:  true,
 		pending: true,
 		identify: func(body []byte) (fields, int64, error) {
-			return crmActionFields(body, crmActionListFieldNames)
+			return crmActionFields(body)
 		},
 		observe: storeCRMActionFields,
 	})
@@ -142,7 +120,7 @@ func storeCRMAnnotationPage(ctx context.Context, tx Tx, account string, parentID
 	return crmAnnotations.storeChildPage(ctx, tx, account, parentID, 0, revision, page, complete, childCollection{
 		listed: true,
 		identify: func(body []byte) (fields, int64, error) {
-			return crmAnnotationFields(body, crmAnnotationFieldNames)
+			return crmAnnotationFields(body)
 		},
 		observe: storeCRMAnnotationFields,
 	})
@@ -191,7 +169,7 @@ func storeCRMAnnotationFields(ctx context.Context, tx Tx, account string, id, re
 // names the contact of the action. The listed row keeps the list item in raw, so
 // a later collection can still see that the summary did not change.
 func storeCRMActionDetail(ctx context.Context, tx Tx, account string, upstreamID, revision int64, body []byte) error {
-	item, id, err := crmActionFields(body, crmActionDetailFieldNames)
+	item, id, err := crmActionFields(body)
 	if err != nil || id != upstreamID {
 		return telemetry.NewCause("invalid CRM action detail")
 	}
@@ -207,25 +185,30 @@ func storeCRMActionDetail(ctx context.Context, tx Tx, account string, upstreamID
 	if err != nil {
 		return err
 	}
-	contact, err := StoreReference(ctx, tx, account, Contacts.Name, revision, numberedReference(item["idContato"]), false)
+	contactRef, err := olistReference(item["idContato"])
 	if err != nil {
 		return err
+	}
+	contact, err := StoreReference(ctx, tx, account, Contacts.Name, revision, contactRef, false)
+	if err != nil {
+		return err
+	}
+	// An absent contact keeps the stored one; a present 0 clears it.
+	contactAssignment := "contact_id=COALESCE($3,c.contact_id)"
+	if contactRef.Present() {
+		contactAssignment = "contact_id=$3"
 	}
 	if err := storeCRMActionFields(ctx, tx, account, rowID, revision, item); err != nil {
 		return err
 	}
 	_, err = tx.Exec(ctx, `UPDATE replica.crm_actions AS c SET detail=$2,detail_pending=false,
- detail_checked_at=statement_timestamp(),contact_id=COALESCE($3,c.contact_id)`+
+ detail_checked_at=statement_timestamp(),`+contactAssignment+
 		updateAssignments(crmActionTypedFields, "c")+`
  FROM (SELECT $4::jsonb r) item WHERE c.id=$1`, rowID, body, contact, body)
 	return err
 }
 
-// crmMarkerKeys are the properties of the documented marker item of a CRM
-// subject: a description and an optional colour.
-var crmMarkerKeys = []string{"descricao", "cor"}
-
 func storeCRMSubjectMarkers(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
 	return crmSubjects.storeMarkers(ctx, tx, account, id, revision, body,
-		" AND (p.list_revision IS NULL OR p.list_revision < excluded.markers_revision)", crmMarkerKeys)
+		" AND (p.list_revision IS NULL OR p.list_revision < excluded.markers_revision)")
 }

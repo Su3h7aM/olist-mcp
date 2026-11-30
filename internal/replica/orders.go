@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -23,13 +24,10 @@ type OrderPage = ListPage
 
 func DecodeOrderPage(body []byte, limit, offset int64) (OrderPage, error) {
 	return decodeResourcePage(body, limit, offset, func(item []byte) (int64, error) {
-		_, id, err := orderFields(item, listFields)
+		_, id, err := orderFields(item)
 		return id, err
 	})
 }
-
-var listFields = strings.Fields("id situacao numeroPedido ecommerce dataCriacao dataPrevista dataLimiteDespacho cliente valor vendedor transportador origemPedido")
-var detailFields = strings.Fields("id numeroPedido idNotaFiscal dataFaturamento valorTotalProdutos valorTotalPedido listaPreco cliente enderecoEntrega ecommerce transportador deposito vendedor naturezaOperacao intermediador pagamento itens pagamentosIntegrados situacao data dataEntrega numeroOrdemCompra valorDesconto valorFrete valorFretePagoEmpresa valorOutrasDespesas dataPrevista dataEnvio dataLimiteDespacho observacoes observacoesInternas origemPedido notaFiscal marcadores")
 
 type fields map[string]json.RawMessage
 
@@ -47,17 +45,18 @@ func (f fields) nested(name string) fields {
 	return value
 }
 
-func orderFields(body []byte, allowed []string) (fields, int64, error) {
-	var f fields
-	if json.Unmarshal(body, &f) != nil || f.id("id") <= 0 || len(f["numeroPedido"]) == 0 {
+// orderFields reads one order record. It checks the identity and the order
+// number, not the key set: raw keeps a key that the contract does not list
+// (0109 rule 1).
+func orderFields(body []byte) (fields, int64, error) {
+	f, id, err := decodeIdentified(body, telemetry.NewCause("invalid order record"))
+	if err != nil {
+		return nil, 0, err
+	}
+	if len(f["numeroPedido"]) == 0 {
 		return nil, 0, telemetry.NewCause("invalid order record")
 	}
-	for name := range f {
-		if !slices.Contains(allowed, name) {
-			return nil, 0, telemetry.NewCause("unknown order field")
-		}
-	}
-	return f, f.id("id"), nil
+	return f, id, nil
 }
 
 type OrderTx = Tx
@@ -99,7 +98,7 @@ func StoreOrderPage(ctx context.Context, tx OrderTx, account string, page OrderP
 	}
 	typed := Orders.typedProjection(false, "p", "list_item")
 	for i, body := range page.Items {
-		f, id, err := orderFields(body, listFields)
+		f, id, err := orderFields(body)
 		if err != nil {
 			return err
 		}
@@ -108,7 +107,11 @@ func StoreOrderPage(ctx context.Context, tx OrderTx, account string, page OrderP
 				return err
 			}
 		}
-		refs, err := storeReferences(ctx, tx, account, orderReferences(f, false), revision)
+		references, err := orderReferences(f, false)
+		if err != nil {
+			return err
+		}
+		refs, err := storeReferences(ctx, tx, account, references, revision)
 		if err != nil {
 			return err
 		}
@@ -142,25 +145,31 @@ WHERE p.write_revision <= excluded.revision AND (p.deleted_at IS NULL OR p.revis
 
 // StoreOrderDetail saves the detail and replaces its items in the same transaction.
 func StoreOrderDetail(ctx context.Context, tx OrderTx, account string, upstreamID, revision int64, body []byte) error {
-	f, id, err := orderFields(body, detailFields)
+	f, id, err := orderFields(body)
 	if err != nil || id != upstreamID {
 		return telemetry.NewCause("invalid order detail")
 	}
-	var items []json.RawMessage
-	if data := f["itens"]; data != nil && json.Unmarshal(data, &items) != nil {
-		return telemetry.NewCause("invalid order items")
+	items, err := f.collection("itens")
+	if err != nil {
+		return err
 	}
 	if err := lockOrders(ctx, tx, account); err != nil {
 		return err
 	}
-	references := orderReferences(f, true)
+	references, err := orderReferences(f, true)
+	if err != nil {
+		return err
+	}
 	refs, err := storeReferences(ctx, tx, account, references, revision)
 	if err != nil {
 		return err
 	}
 	columns, values, assignments := []string{}, []string{}, []string{}
+	// A detail that carries no marker array is no marker observation, so it keeps
+	// the stored markers. An empty array is an observation that clears them.
 	var markers json.RawMessage
-	if validMarkers(f["marcadores"], markerKeys) {
+	markersObserved := validMarkers(f["marcadores"])
+	if markersObserved {
 		markers = f["marcadores"]
 	}
 	args := []any{account, id, body, revision, markers}
@@ -169,18 +178,21 @@ func StoreOrderDetail(ctx context.Context, tx OrderTx, account string, upstreamI
 		columns = append(columns, column)
 		args = append(args, refs[column])
 		values = append(values, fmt.Sprintf("$%d", len(args)))
-		if ref.body != nil {
+		if ref.value.Present() {
 			assignments = append(assignments, ","+column+"=excluded."+column)
 		}
 	}
+	args = append(args, markersObserved)
+	markersParam := len(args)
 	typed := Orders.typedProjection(true, "p", "detail")
 	var localID int64
 	err = tx.QueryRow(ctx, `INSERT INTO replica.orders AS p (account_id, olist_id, detail, raw, revision, markers, markers_revision, `+strings.Join(columns, ",")+typed.columns+`,detail_checked_at)
-SELECT $1,$2,$3,$3,$4,$5,$4,`+strings.Join(values, ",")+typed.values+`,statement_timestamp() FROM (SELECT $3::jsonb r) s
+SELECT $1,$2,$3,$3,$4,$5,CASE WHEN $`+strconv.Itoa(markersParam)+` THEN $4::bigint END,`+strings.Join(values, ",")+typed.values+`,statement_timestamp() FROM (SELECT $3::jsonb r) s
 ON CONFLICT (account_id,olist_id) DO UPDATE SET detail=excluded.detail, raw=excluded.raw, revision=excluded.revision,
  synced_at=excluded.synced_at, deleted_at=NULL, missed_scans=0, detail_pending=false,
- markers=CASE WHEN p.markers_revision > excluded.revision THEN p.markers ELSE excluded.markers END,
- markers_revision=GREATEST(p.markers_revision,excluded.markers_revision)`+strings.Join(assignments, "")+typed.assignments+`,detail_checked_at=excluded.detail_checked_at
+ markers=CASE WHEN p.markers_revision > excluded.revision THEN p.markers
+  WHEN $`+strconv.Itoa(markersParam)+` THEN excluded.markers ELSE p.markers END,
+ markers_revision=CASE WHEN $`+strconv.Itoa(markersParam)+` THEN GREATEST(p.markers_revision,excluded.markers_revision) ELSE p.markers_revision END`+strings.Join(assignments, "")+typed.assignments+`,detail_checked_at=excluded.detail_checked_at
 WHERE p.write_revision <= excluded.revision AND COALESCE(p.list_revision,0) <= excluded.revision
  AND (replica.observation_is_current(p.revision, excluded.revision, p.olist_updated_at, excluded.olist_updated_at)
  OR (p.detail IS NULL AND p.deleted_at IS NULL AND excluded.revision = p.revision))
@@ -191,55 +203,68 @@ RETURNING id`, args...).Scan(&localID)
 	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, "DELETE FROM replica.order_items WHERE order_id=$1", localID); err != nil {
-		return err
-	}
-	for ordinal, item := range items {
-		var row fields
-		if json.Unmarshal(item, &row) != nil || row == nil {
-			return telemetry.NewCause("invalid order item")
+	// A key that the detail omits, or carries as null, is no observation of the
+	// items: the stored rows stay. The installments are an independent collection
+	// and are always stored.
+	if items.Present() {
+		for ordinal, item := range items.Rows() {
+			var row fields
+			if json.Unmarshal(item, &row) != nil || row == nil {
+				return telemetry.NewCause("invalid order item")
+			}
+			productRef, err := olistReference(row["produto"])
+			if err != nil {
+				return err
+			}
+			product, err := StoreReference(ctx, tx, account, Products.Name, revision, productRef, false)
+			if err != nil {
+				return err
+			}
+			// An item that omits the product keeps the stored one; a present 0
+			// clears it.
+			if _, err := tx.Exec(ctx, `INSERT INTO replica.order_items AS oi (account_id,order_id,product_id,ordinal,raw,revision`+orderItemProjection.columns+`)
+ SELECT $1,$2,CASE WHEN $7 THEN $3::bigint END,$4,$5,$6`+orderItemProjection.values+` FROM (SELECT $5::jsonb r) item
+ ON CONFLICT (order_id,ordinal) DO UPDATE SET raw=excluded.raw,revision=excluded.revision,
+ product_id=CASE WHEN $7 THEN excluded.product_id ELSE oi.product_id END,
+ quantity=excluded.quantity,unit_price=excluded.unit_price
+ WHERE replica.observation_is_current(oi.revision,excluded.revision,NULL,NULL)`,
+				account, localID, product, ordinal, item, revision, productRef.Present()); err != nil {
+				return err
+			}
 		}
-		product, err := StoreReference(ctx, tx, account, Products.Name, revision, row["produto"], false)
-		if err != nil {
+		// An item that the collection no longer carries is gone.
+		if _, err := tx.Exec(ctx, `DELETE FROM replica.order_items WHERE order_id=$1 AND ordinal >= $2`,
+			localID, len(items.Rows())); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO replica.order_items (account_id,order_id,product_id,ordinal,raw,revision,quantity,unit_price)
- VALUES ($1,$2,$3,$4,$5,$6,($5::jsonb->>'quantidade')::numeric,($5::jsonb->>'valorUnitario')::numeric)`,
-			account, localID, product, ordinal, item, revision); err != nil {
-			return err
-		}
 	}
-	if err := storeOrderInstallments(ctx, tx, account, id, revision, f); err != nil {
-		return err
-	}
-	return nil
+	return storeOrderInstallments(ctx, tx, account, id, revision, f)
 }
 
-// markerKeys are the properties of a documented marker item of an order and of a
-// financial account.
-var markerKeys = []string{"descricao"}
+// orderItemFields are the numeric columns of an order item. They pass the
+// shared numeric cast like every other number (0109 rule 3).
+var orderItemFields = []typedField{
+	{column: "quantity", cast: "numeric", detailPath: "quantidade"},
+	{column: "unit_price", cast: "numeric", detailPath: "valorUnitario"},
+}
 
-// validMarkers reports whether body is a marker array whose items carry only the
-// documented properties.
-func validMarkers(body []byte, keys []string) bool {
+var orderItemProjection = projectInsert(orderItemFields)
+
+// validMarkers reports whether body is a marker array whose items carry the
+// documented description. A key that the contract does not list stays in raw
+// (0109 rule 1). A null body is no observation: it must not replace the markers
+// that the replica holds.
+func validMarkers(body []byte) bool {
 	var markers []fields
 	if json.Unmarshal(body, &markers) != nil || markers == nil {
 		return false
 	}
 	return !slices.ContainsFunc(markers, func(f fields) bool {
-		if f == nil || f["descricao"] == nil {
-			return true
-		}
-		for name := range f {
-			if !slices.Contains(keys, name) {
-				return true
-			}
-		}
-		return false
+		return f == nil || f["descricao"] == nil
 	})
 }
 
 // StoreMarkers stores the independent order markers response, which has its own revision.
 func StoreMarkers(ctx context.Context, tx OrderTx, account string, id, revision int64, body []byte) error {
-	return Orders.storeMarkers(ctx, tx, account, id, revision, body, " AND p.write_revision <= excluded.markers_revision", markerKeys)
+	return Orders.storeMarkers(ctx, tx, account, id, revision, body, " AND p.write_revision <= excluded.markers_revision")
 }

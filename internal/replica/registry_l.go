@@ -70,14 +70,11 @@ func parityGroupL() []ResourceSpec {
 	}}
 }
 
-// serviceOrderFields accepts keys that the contract does not document: Olist
-// adds fields (live: formaPagamento), and raw keeps them.
+// serviceOrderFields reads one service-order record. It checks the identity, not
+// the key set: Olist adds fields that the contract does not document (live:
+// formaPagamento), and raw keeps them (0109 rule 1).
 func serviceOrderFields(body []byte) (fields, int64, error) {
-	var item fields
-	if json.Unmarshal(body, &item) != nil || item.id("id") <= 0 {
-		return nil, 0, telemetry.NewCause("invalid service order identity")
-	}
-	return item, item.id("id"), nil
+	return decodeIdentified(body, telemetry.NewCause("invalid service order identity"))
 }
 
 // DecodeServiceOrderPage accepts the documented single record and the paged
@@ -101,44 +98,44 @@ func DecodeServiceOrderPage(body []byte, limit, offset int64) (ListPage, error) 
 	return page, nil
 }
 
-func serviceOrderIDBody(raw json.RawMessage) (json.RawMessage, error) {
-	if len(raw) == 0 {
-		return nil, nil
-	}
-	if string(raw) == "null" {
-		return json.RawMessage("null"), nil
-	}
-	var id int64
-	if json.Unmarshal(raw, &id) != nil || id < 0 {
-		return nil, telemetry.NewCause("invalid service order reference")
-	}
-	if id == 0 {
-		// Olist writes 0 for an unset price list or deposit (live).
-		return json.RawMessage("null"), nil
-	}
-	return json.Marshal(fields{"id": raw})
-}
-
 func serviceOrderReferences(item fields, detail bool) ([]reference, error) {
 	if !detail {
-		return []reference{{serviceOrderListContact.Column, serviceOrderListContact.Target.Name, item[serviceOrderListContact.path]}}, nil
+		ref, err := referenceOf(serviceOrderListContact.Column, serviceOrderListContact.Target.Name, item[serviceOrderListContact.path])
+		if err != nil {
+			return nil, err
+		}
+		return []reference{ref}, nil
 	}
-	priceList, err := serviceOrderIDBody(item["idListaPreco"])
+	// Olist writes 0 for a price list or deposit that is not set (live, 0097).
+	// The key stays present, so the store clears the old foreign key.
+	priceList, err := olistReference(item["idListaPreco"])
 	if err != nil {
 		return nil, err
 	}
-	deposit, err := serviceOrderIDBody(item["idDeposito"])
+	deposit, err := olistReference(item["idDeposito"])
 	if err != nil {
 		return nil, err
 	}
-	return []reference{
+	refs := make([]reference, 0, 6)
+	for _, pair := range []struct {
+		column, resource string
+		raw              json.RawMessage
+	}{
 		{"contact_id", Contacts.Name, item["contato"]},
 		{"seller_id", sellers.Name, item["vendedor"]},
 		{"revenue_expense_category_id", revenueExpenseCategories.Name, item["categoria"]},
 		{"receiving_method_id", receivingMethods.Name, item["formaRecebimento"]},
-		{"price_list_id", priceLists.Name, priceList},
-		{"deposit_id", deposits.Name, deposit},
-	}, nil
+	} {
+		ref, err := referenceOf(pair.column, pair.resource, pair.raw)
+		if err != nil {
+			return nil, err
+		}
+		refs = append(refs, ref)
+	}
+	return append(refs,
+		reference{column: "price_list_id", resource: priceLists.Name, value: priceList},
+		reference{column: "deposit_id", resource: deposits.Name, value: deposit},
+	), nil
 }
 
 func serviceOrderDependencies(body []byte) ([]Dependency, error) {
@@ -153,7 +150,7 @@ func serviceOrderDependencies(body []byte) ([]Dependency, error) {
 	var deps []Dependency
 	seen := make(map[Dependency]bool)
 	for _, ref := range refs {
-		dep := Dependency{Resource: ref.resource, ID: ReferenceID(ref.body)}
+		dep := Dependency{Resource: ref.resource, ID: ref.value.ID()}
 		if dep.ID > 0 && !seen[dep] {
 			seen[dep] = true
 			deps = append(deps, dep)
@@ -212,7 +209,11 @@ func storeServiceOrderPage(ctx context.Context, tx Tx, account string, page List
 				return err
 			}
 		}
-		contact, err := StoreReference(ctx, tx, account, serviceOrderListContact.Target.Name, revision, item[serviceOrderListContact.path], false)
+		contactRef, err := olistReference(item[serviceOrderListContact.path])
+		if err != nil {
+			return err
+		}
+		contact, err := StoreReference(ctx, tx, account, serviceOrderListContact.Target.Name, revision, contactRef, false)
 		if err != nil {
 			return err
 		}
@@ -263,7 +264,7 @@ func storeServiceOrderDetail(ctx context.Context, tx Tx, account string, upstrea
 		columns = append(columns, ref.column)
 		args = append(args, keys[ref.column])
 		values = append(values, fmt.Sprintf("$%d", len(args)))
-		if ref.body != nil {
+		if ref.value.Present() {
 			assignments = append(assignments, ","+ref.column+"=excluded."+ref.column)
 		}
 	}
@@ -283,5 +284,5 @@ func storeServiceOrderDetail(ctx context.Context, tx Tx, account string, upstrea
 }
 
 func StoreServiceOrderMarkers(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
-	return ServiceOrders.storeMarkers(ctx, tx, account, id, revision, body, " AND (p.list_revision IS NULL OR p.list_revision < excluded.markers_revision)", markerKeys)
+	return ServiceOrders.storeMarkers(ctx, tx, account, id, revision, body, " AND (p.list_revision IS NULL OR p.list_revision < excluded.markers_revision)")
 }

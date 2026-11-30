@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/Su3h7aM/olist-mcp/internal/catalog"
+	"github.com/Su3h7aM/olist-mcp/internal/replica/decoded"
 	"github.com/Su3h7aM/olist-mcp/internal/vocabulary"
 )
 
@@ -138,62 +139,68 @@ func TestParityGroupPTableNames(t *testing.T) {
 }
 
 // An integer reference of 0 is unset (0097). The order is a full resource, so a
-// missing row leaves the key unset too and the next sweep fills it.
+// missing row leaves the key unset too and the next sweep fills it. The rule is
+// the shared decoder's (0109).
 func TestPickingOrderReferenceRules(t *testing.T) {
 	ctx := context.Background()
 	for _, test := range []struct {
-		raw    string
-		scalar bool
-		want   string
-		err    bool
+		name    string
+		raw     string
+		present bool
+		id      int64
+		err     bool
 	}{
-		{"", true, "", false},
-		{"", false, "", false},
-		{"null", true, "", false},
-		{"null", false, "", false},
-		{"0", true, "", false},
-		{"0", false, "", false},
-		{`"0"`, false, "", false},
-		{`{"id":0}`, false, "", false},
-		{`{"id":"0"}`, false, "", false},
-		{`{"id":null}`, false, "", false},
-		{`{}`, false, "", true},
-		{`"7"`, true, `{"id":7}`, false},
-		{"7", false, `{"id":7}`, false},
-		{`"7"`, false, `{"id":7}`, false},
-		{`{"id":7}`, false, `{"id":7}`, false},
-		{`{"id":"7"}`, false, `{"id":"7"}`, false},
-		{"-1", true, "", true},
-		{"-1", false, "", true},
-		{`"-1"`, false, "", true},
-		{`"abc"`, false, "", true},
-		{`{"id":-1}`, false, "", true},
-		{`{"id":"-1"}`, false, "", true},
-		{`"abc"`, true, "", true},
-		{`{"id":"abc"}`, false, "", true},
+		{name: "absent", raw: ""},
+		{name: "null", raw: "null", present: true},
+		{name: "zero", raw: "0", present: true},
+		{name: "zero text", raw: `"0"`, present: true},
+		{name: "zero record", raw: `{"id":0}`, present: true},
+		{name: "zero text record", raw: `{"id":"0"}`, present: true},
+		{name: "null id", raw: `{"id":null}`, present: true},
+		{name: "no id", raw: `{}`, err: true},
+		{name: "id text", raw: `"7"`, present: true, id: 7},
+		{name: "id", raw: "7", present: true, id: 7},
+		{name: "record", raw: `{"id":7}`, present: true, id: 7},
+		{name: "record text id", raw: `{"id":"7"}`, present: true, id: 7},
+		{name: "negative", raw: "-1", err: true},
+		{name: "negative record", raw: `{"id":-1}`, err: true},
+		{name: "text", raw: `"abc"`, err: true},
+		{name: "record text", raw: `{"id":"abc"}`, err: true},
 	} {
-		body, err := pickingReferenceBody(json.RawMessage(test.raw), test.scalar)
-		if (err != nil) != test.err {
-			t.Errorf("%q scalar %t: error %v, want error %t", test.raw, test.scalar, err, test.err)
-			continue
-		}
-		if string(body) != test.want {
-			t.Errorf("%q scalar %t: body %q, want %q", test.raw, test.scalar, body, test.want)
-		}
+		t.Run(test.name, func(t *testing.T) {
+			value, err := olistReference(json.RawMessage(test.raw))
+			if (err != nil) != test.err {
+				t.Fatalf("%q: error %v, want error %t", test.raw, err, test.err)
+			}
+			if test.err {
+				return
+			}
+			if value.Present() != test.present || value.ID() != test.id {
+				t.Fatalf("%q: present %t id %d, want %t and %d", test.raw, value.Present(), value.ID(), test.present, test.id)
+			}
+		})
 	}
 
+	reference := func(raw string) decoded.Reference {
+		t.Helper()
+		value, err := olistReference(json.RawMessage(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
 	missing := &fakePickingTx{row: fakePickingRow{err: pgx.ErrNoRows}}
-	key, err := storePickingReference(ctx, missing, "account", Orders.Name, 1, []byte(`{"id":7}`))
+	key, err := storePickingReference(ctx, missing, "account", Orders.Name, 1, reference(`{"id":7}`))
 	if err != nil || key != nil || len(missing.queries) != 1 {
 		t.Fatalf("missing order: key %v, err %v, queries %d", key, err, len(missing.queries))
 	}
 	found := &fakePickingTx{row: fakePickingRow{id: 77}}
-	key, err = storePickingReference(ctx, found, "account", Orders.Name, 1, []byte(`{"id":7}`))
+	key, err = storePickingReference(ctx, found, "account", Orders.Name, 1, reference(`{"id":7}`))
 	if err != nil || key == nil || *key != 77 {
 		t.Fatalf("stored order: key %v, err %v", key, err)
 	}
 	zero := &fakePickingTx{}
-	if key, err := storePickingReference(ctx, zero, "account", Orders.Name, 1, []byte(`{"id":0}`)); err != nil || key != nil || len(zero.queries) != 0 {
+	if key, err := storePickingReference(ctx, zero, "account", Orders.Name, 1, reference(`{"id":0}`)); err != nil || key != nil || len(zero.queries) != 0 {
 		t.Fatalf("zero order: key %v, err %v, queries %d", key, err, len(zero.queries))
 	}
 }
@@ -212,7 +219,7 @@ func TestPickingOrderTextReferences(t *testing.T) {
 			t.Errorf("parent %s used %d queries", value, len(parent.queries))
 		}
 		tx := &fakePickingTx{}
-		if err := storePickingOrderItem(ctx, tx, "account", 1, 0, 1, []byte(`{"produto":`+value+`,"quantidade":1}`)); err != nil {
+		if _, err := storePickingOrderItem(ctx, tx, "account", 1, 0, 1, []byte(`{"produto":`+value+`,"quantidade":1}`)); err != nil {
 			t.Errorf("item did not accept %s: %v", value, err)
 		}
 		if len(tx.queries) != 0 {
@@ -228,7 +235,7 @@ func TestPickingOrderTextReferences(t *testing.T) {
 			t.Errorf("parent %s used %d queries", value, len(parent.queries))
 		}
 		tx := &fakePickingTx{row: fakePickingRow{id: 21}}
-		if err := storePickingOrderItem(ctx, tx, "account", 1, 0, 1, []byte(`{"produto":`+value+`,"quantidade":1}`)); err != nil {
+		if _, err := storePickingOrderItem(ctx, tx, "account", 1, 0, 1, []byte(`{"produto":`+value+`,"quantidade":1}`)); err != nil {
 			t.Errorf("item did not accept %s: %v", value, err)
 		}
 		if len(tx.queries) != 1 {
@@ -242,7 +249,7 @@ func TestPickingOrderTextReferences(t *testing.T) {
 		}
 		tx := &fakePickingTx{}
 		body := []byte(`{"produto":` + value + `,"quantidade":1}`)
-		if err := storePickingOrderItem(ctx, tx, "account", 1, 0, 1, body); err == nil {
+		if _, err := storePickingOrderItem(ctx, tx, "account", 1, 0, 1, body); err == nil {
 			t.Errorf("item accepted %s", value)
 		}
 		if len(tx.queries) != 0 {

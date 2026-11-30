@@ -171,7 +171,7 @@ func seedMCP(t *testing.T, e *env, slug string, number int, name string) {
 			if err := row.resource.ObserveList(ctx, tx, account, time.Now().UTC(), nil); err != nil {
 				return err
 			}
-			if _, err := replica.StoreReference(ctx, tx, account, row.resource.Name, detailRevision, []byte(row.data), true); err != nil {
+			if _, err := replica.StoreRecord(ctx, tx, account, row.resource.Name, detailRevision, []byte(row.data), true); err != nil {
 				return err
 			}
 		}

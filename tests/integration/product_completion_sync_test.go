@@ -66,8 +66,8 @@ func TestProductChildrenSync(t *testing.T) {
 			body = fmt.Sprintf(`{"id":800,"descricao":"Kit product","sku":"K","situacao":"A","tipo":"K","variacoes":[%s],
  "tags":[{"id":11,"nome":"Tag %s","idGrupoTag":3,"nomeGrupoTag":"Group %s"}],
  "anexos":[{"id":55,"url":"https://example.invalid/a.pdf","externo":true},{"id":56,"url":"https://example.invalid/b.png","externo":false}],
- "kit":[{"produto":{"id":802,"sku":"C","descricao":"Component","tipo":"P"},"quantidade":2}],
- "producao":{"produtos":[{"produto":{"id":802,"sku":"C","descricao":"Component","tipo":"P"},"quantidade":3}],"etapas":["cut","paint"]}}`,
+ "kit":[{"produto":{"id":802,"sku":"C","descricao":"Component","tipo":"P"},"quantidade":"2,5"}],
+ "producao":{"produtos":[{"produto":{"id":802,"sku":"C","descricao":"Component","tipo":"P"},"quantidade":"3,5"}],"etapas":["cut","paint"]}}`,
 				variants, name, name)
 		case "/produtos/801":
 			body = `{"id":801,"descricao":"Simple product","sku":"S","situacao":"A","tipo":"S"}`
@@ -194,7 +194,7 @@ func TestProductChildrenSync(t *testing.T) {
 			t.Fatalf("child rows for %s: costs %d, variant costs %d, tags %d, kit %d, manufacturing %d, attachments %d, logs %d",
 				account, costs, variantCosts, tags, kit, manufacturing, attachments, logs)
 		}
-		var tagGroup, action, stages, component string
+		var tagGroup, action, stages string
 		if err := pool.QueryRow(ctx, `SELECT g.name FROM replica.product_tags t
  JOIN replica.tags r ON r.account_id=t.account_id AND r.id=t.tag_id
  JOIN replica.tag_groups g ON g.account_id=r.account_id AND g.id=r.tag_group_id
@@ -231,14 +231,16 @@ func TestProductChildrenSync(t *testing.T) {
 		if stages != `["cut", "paint"]` {
 			t.Fatalf("manufacturing stages for %s = %s", account, stages)
 		}
-		if err := pool.QueryRow(ctx, `SELECT c.sku FROM replica.product_kit_items k
+		var component, kitQuantity string
+		if err := pool.QueryRow(ctx, `SELECT c.sku,k.quantity::text FROM replica.product_kit_items k
  JOIN replica.products p ON p.account_id=k.account_id AND p.id=k.parent_product_id
  JOIN replica.products c ON c.account_id=k.account_id AND c.id=k.product_id
- WHERE k.account_id=$1 AND p.olist_id=800`, account).Scan(&component); err != nil {
+ WHERE k.account_id=$1 AND p.olist_id=800`, account).Scan(&component, &kitQuantity); err != nil {
 			t.Fatal(err)
 		}
-		if component != "C" {
-			t.Fatalf("kit component for %s = %q", account, component)
+		// The kit line sends its quantity with a decimal comma (0109 rule 3).
+		if component != "C" || kitQuantity != "2.5" {
+			t.Fatalf("kit component for %s = %q quantity %q", account, component, kitQuantity)
 		}
 	}
 

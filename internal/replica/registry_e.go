@@ -1,11 +1,14 @@
 package replica
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
 // The child routes of a product. The product detail carries five of them; the
@@ -30,6 +33,11 @@ var (
 	productManufacturing = Resource{Name: "product_manufacturing"}
 	productAttachments   = Resource{Name: "product_attachments"}
 	productChangeLogs    = Resource{Name: "product_change_logs"}
+
+	// productQuantity is the numeric quantity of a kit line and of a production
+	// line. The row writers below use the same field as the read model, so the
+	// live decimal comma reaches both (0109 rule 3).
+	productQuantity = typedField{column: "quantity", cast: "numeric", detailPath: "quantidade"}
 )
 
 // ProductCostFields are the money columns of the cost history of a product and
@@ -86,7 +94,7 @@ func parityGroupE() []ResourceSpec {
 		},
 		{
 			Resource: productKitItems, Parent: Products,
-			typedFields: []typedField{{column: "quantity", cast: "numeric", detailPath: "quantidade"}},
+			typedFields: []typedField{productQuantity},
 			// The parent relation comes first: ParentColumn names it (D0073).
 			Relations:       []ResourceRelation{{"parent_product_id", Products}, {"product_id", Products}},
 			ChildOperations: []string{GetProductKit},
@@ -94,7 +102,7 @@ func parityGroupE() []ResourceSpec {
 		{
 			Resource: productManufacturing, Parent: Products,
 			// stages copies producao.etapas and is not a path of the line.
-			typedFields: []typedField{{column: "quantity", cast: "numeric", detailPath: "quantidade"}},
+			typedFields: []typedField{productQuantity},
 			// The parent relation comes first: ParentColumn names it (D0073).
 			Relations:       []ResourceRelation{{"parent_product_id", Products}, {"product_id", Products}},
 			ChildOperations: []string{GetProductManufacturing},
@@ -134,17 +142,18 @@ func identifyChild(body []byte) (fields, int64, error) {
 // product detail is one complete collection of each, so the shared child store
 // applies the two-collection tombstone of the parity work.
 func storeProductDetail(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
-	if err := Products.StoreReferenceDetail(ctx, tx, account, id, revision, body); err != nil {
+	normalized, err := storeParentObservation(ctx, tx, account, Products.Name, revision, body)
+	if err != nil {
 		return err
 	}
 	var product fields
-	if json.Unmarshal(body, &product) != nil || product == nil {
+	if json.Unmarshal(normalized, &product) != nil || product == nil {
 		return errors.New("invalid product detail")
 	}
 	// An observation that another detail replaced keeps the children it wrote.
 	var productID int64
-	err := tx.QueryRow(ctx, `SELECT id FROM replica.products
- WHERE account_id=$1 AND olist_id=$2 AND revision=$3 AND detail=$4`, account, id, revision, body).Scan(&productID)
+	err = tx.QueryRow(ctx, `SELECT id FROM replica.products
+ WHERE account_id=$1 AND olist_id=$2 AND revision=$3 AND detail=$4`, account, id, revision, normalized).Scan(&productID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -158,14 +167,14 @@ func storeProductDetail(ctx context.Context, tx Tx, account string, id, revision
 		{productVariants, "variacoes"},
 		{productAttachments, "anexos"},
 	} {
-		rows, err := childItems(product, embedded.path)
-		if err != nil || rows == nil {
-			if err != nil {
-				return err
-			}
+		rows, err := product.collection(embedded.path)
+		if err != nil {
+			return err
+		}
+		if !rows.Present() {
 			continue
 		}
-		if err := embedded.resource.storeChildPage(ctx, tx, account, id, revision, revision, ListPage{Items: rows}, true,
+		if err := embedded.resource.storeChildPage(ctx, tx, account, id, revision, revision, ListPage{Items: rows.Rows()}, true,
 			childCollection{detail: true, identify: identifyChild}); err != nil {
 			return err
 		}
@@ -178,14 +187,14 @@ func storeProductDetail(ctx context.Context, tx Tx, account string, id, revision
 		{productTags, "tags", storeProductTagRow},
 		{productKitItems, "kit", storeProductKitRow},
 	} {
-		rows, err := childItems(product, linked.path)
-		if err != nil || rows == nil {
-			if err != nil {
-				return err
-			}
+		rows, err := product.collection(linked.path)
+		if err != nil {
+			return err
+		}
+		if !rows.Present() {
 			continue
 		}
-		if err := linked.resource.replaceChildLinks(ctx, tx, account, id, revision, revision, rows, linked.write); err != nil {
+		if err := linked.resource.replaceChildLinks(ctx, tx, account, id, revision, revision, rows.Rows(), linked.write); err != nil {
 			return err
 		}
 	}
@@ -193,27 +202,53 @@ func storeProductDetail(ctx context.Context, tx Tx, account string, id, revision
 	if production == nil {
 		return nil
 	}
-	rows, err := childItems(production, "produtos")
+	rows, err := production.collection("produtos")
 	if err != nil {
 		return err
 	}
+	// The steps are their own observation: write them only when the process
+	// carries them, and keep the stored ones when it does not.
 	var stages json.RawMessage
-	if raw := production["etapas"]; raw != nil {
-		stages = raw
+	stagesObserved := false
+	if raw := production["etapas"]; len(raw) != 0 && string(bytes.TrimSpace(raw)) != "null" {
+		stages, stagesObserved = raw, true
 	}
-	if rows == nil {
-		// A process with steps and no component keeps one row for its steps.
-		rows = []json.RawMessage{json.RawMessage(`{}`)}
+	if !rows.Present() {
+		// A null or absent component collection is no observation of it: the
+		// stored lines stay.
+		if !stagesObserved {
+			return nil
+		}
+		tag, err := tx.Exec(ctx, `UPDATE `+productManufacturing.Table()+` m SET stages=$3
+ FROM replica.products p
+ WHERE m.account_id=$1 AND m.parent_product_id=p.id AND p.account_id=$1 AND p.olist_id=$2
+ AND m.deleted_at IS NULL`, account, id, stages)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			// A process with steps and no component keeps one row for its steps,
+			// and no component collection is reconciled.
+			var localID int64
+			if err := tx.QueryRow(ctx, `SELECT id FROM replica.products
+ WHERE account_id=$1 AND olist_id=$2 AND deleted_at IS NULL`, account, id).Scan(&localID); err != nil {
+				return err
+			}
+			_, err = storeProductManufacturingRow(ctx, tx, account, localID, 0, revision, []byte(`{}`), stages, true)
+			return err
+		}
+		return nil
 	}
-	manufacturing := func(ctx context.Context, tx Tx, account string, productID, ordinal, revision int64, body []byte) error {
-		return storeProductManufacturingRow(ctx, tx, account, productID, ordinal, revision, body, stages)
+	manufacturing := func(ctx context.Context, tx Tx, account string, productID, ordinal, revision int64, body []byte) (bool, error) {
+		return storeProductManufacturingRow(ctx, tx, account, productID, ordinal, revision, body, stages, stagesObserved)
 	}
-	return productManufacturing.replaceChildLinks(ctx, tx, account, id, revision, revision, rows, manufacturing)
+	return productManufacturing.replaceChildLinks(ctx, tx, account, id, revision, revision, rows.Rows(), manufacturing)
 }
 
 // childLinkWriter upserts one row of a child collection without an Olist
-// identity, keyed by (account_id, parent, ordinal).
-type childLinkWriter func(context.Context, Tx, string, int64, int64, int64, []byte) error
+// identity, keyed by (account_id, parent, ordinal). It reports whether it wrote
+// the row of that position.
+type childLinkWriter func(context.Context, Tx, string, int64, int64, int64, []byte) (bool, error)
 
 // storeProductChild replaces one child collection of a product from its own
 // route. The child route answers one complete collection of the parent.
@@ -237,12 +272,12 @@ func productRelatedReads(id int64, body []byte) ([]RelatedRead, error) {
 	if json.Unmarshal(body, &product) != nil || product == nil {
 		return nil, errors.New("invalid product detail")
 	}
-	var variants []json.RawMessage
-	if raw := product["variacoes"]; raw != nil && json.Unmarshal(raw, &variants) != nil {
-		return nil, errors.New("invalid product variants")
+	variants, err := product.collection("variacoes")
+	if err != nil {
+		return nil, err
 	}
-	reads := make([]RelatedRead, 0, len(variants))
-	for _, variant := range variants {
+	reads := make([]RelatedRead, 0, len(variants.Rows()))
+	for _, variant := range variants.Rows() {
 		var row fields
 		if json.Unmarshal(variant, &row) != nil || row.id("id") <= 0 {
 			return nil, errors.New("invalid product variant")
@@ -265,82 +300,120 @@ func storeProductRelated(ctx context.Context, tx Tx, account string, id, parentR
 		page, true, childCollection{identify: identifyChild})
 }
 
-func storeProductTagRow(ctx context.Context, tx Tx, account string, productID, ordinal, revision int64, body []byte) error {
-	tag, err := StoreReference(ctx, tx, account, Tags.Name, revision, body, false)
+func storeProductTagRow(ctx context.Context, tx Tx, account string, productID, ordinal, revision int64, body []byte) (bool, error) {
+	tag, err := storeRecord(ctx, tx, account, Tags.Name, revision, body, false)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if tag == nil {
-		return errors.New("invalid product tag")
+		return false, errors.New("invalid product tag")
 	}
+	item, err := decodeObject(body, telemetry.NewCause("invalid product tag"))
+	if err != nil {
+		return false, err
+	}
+	groupRef, err := olistReference(item["idGrupoTag"])
+	if err != nil {
+		return false, err
+	}
+	group, err := StoreReference(ctx, tx, account, TagGroups.Name, revision, groupRef, false)
+	if err != nil {
+		return false, err
+	}
+	// An absent tag group keeps the stored one; a present 0 or null clears it.
 	_, err = tx.Exec(ctx, `INSERT INTO replica.product_tags AS t
  (account_id,product_id,ordinal,raw,revision,synced_at,missed_scans,tag_id,tag_group_id,name,tag_group_name)
- SELECT $1,$2,$3,r,$5,statement_timestamp(),0,$6,(SELECT id FROM replica.tag_groups
-  WHERE account_id=$1 AND olist_id=(r->>'idGrupoTag')::bigint),r#>>'{nome}',r#>>'{nomeGrupoTag}'
+ SELECT $1,$2,$3,r,$5,statement_timestamp(),0,$6,$7,r#>>'{nome}',r#>>'{nomeGrupoTag}'
  FROM (SELECT $4::jsonb r) s
  ON CONFLICT (account_id,product_id,ordinal) DO UPDATE SET raw=excluded.raw,revision=excluded.revision,
  synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0,tag_id=excluded.tag_id,
- tag_group_id=excluded.tag_group_id,name=excluded.name,tag_group_name=excluded.tag_group_name
+ tag_group_id=CASE WHEN $8 THEN excluded.tag_group_id ELSE t.tag_group_id END,
+ name=excluded.name,tag_group_name=excluded.tag_group_name
  WHERE replica.observation_is_current(t.revision,excluded.revision,NULL,NULL)`,
-		account, productID, ordinal, body, revision, *tag)
-	return err
+		account, productID, ordinal, body, revision, *tag, group, groupRef.Present())
+	return true, err
 }
 
-func storeProductKitRow(ctx context.Context, tx Tx, account string, productID, ordinal, revision int64, body []byte) error {
-	component, err := childProduct(ctx, tx, account, revision, body)
+func storeProductKitRow(ctx context.Context, tx Tx, account string, productID, ordinal, revision int64, body []byte) (bool, error) {
+	component, present, err := childProduct(ctx, tx, account, revision, body)
 	if err != nil {
-		return err
+		return false, err
 	}
+	if present && component == nil {
+		// A present 0 or null names no component, and the column rejects NULL:
+		// the position writes no row and retires after two collections without it.
+		return false, nil
+	}
+	quantity := projectInsert([]typedField{productQuantity})
+	// An omitted component is no observation of the key: the row of this position
+	// keeps its product, stores the other fields and resets its miss count. A row
+	// that does not exist yet is not created from an omitted reference.
 	_, err = tx.Exec(ctx, `INSERT INTO replica.product_kit_items AS k
- (account_id,parent_product_id,ordinal,raw,revision,synced_at,missed_scans,product_id,quantity)
- SELECT $1,$2,$3,r,$5,statement_timestamp(),0,$6,NULLIF(r#>>'{quantidade}','')::numeric
+ (account_id,parent_product_id,ordinal,raw,revision,synced_at,missed_scans,product_id`+quantity.columns+`)
+ SELECT $1,$2,$3,r,$5,statement_timestamp(),0,
+  CASE WHEN $7 THEN $6::bigint ELSE (SELECT product_id FROM replica.product_kit_items k0
+   WHERE k0.account_id=$1 AND k0.parent_product_id=$2 AND k0.ordinal=$3 AND k0.deleted_at IS NULL) END`+quantity.values+`
  FROM (SELECT $4::jsonb r) s
+ WHERE $7 OR EXISTS (SELECT FROM replica.product_kit_items k0
+  WHERE k0.account_id=$1 AND k0.parent_product_id=$2 AND k0.ordinal=$3 AND k0.deleted_at IS NULL)
  ON CONFLICT (account_id,parent_product_id,ordinal) DO UPDATE SET raw=excluded.raw,revision=excluded.revision,
- synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0,product_id=excluded.product_id,quantity=excluded.quantity
- WHERE replica.observation_is_current(k.revision,excluded.revision,NULL,NULL)`,
-		account, productID, ordinal, body, revision, *component)
-	return err
+ synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0,
+ product_id=CASE WHEN $7 THEN excluded.product_id ELSE k.product_id END,
+ quantity=excluded.quantity
+ WHERE replica.observation_is_current(k.revision,excluded.revision,NULL,NULL)
+ AND ($7 OR k.deleted_at IS NULL)`,
+		account, productID, ordinal, body, revision, component, present)
+	return true, err
 }
 
 // storeProductManufacturingRow keeps one line of a production process. The
 // steps belong to the parent, so every line copies them.
-func storeProductManufacturingRow(ctx context.Context, tx Tx, account string, productID, ordinal, revision int64, body []byte, stages json.RawMessage) error {
-	var component *int64
-	var row fields
-	if json.Unmarshal(body, &row) != nil || row == nil {
-		return errors.New("invalid manufacturing row")
+func storeProductManufacturingRow(ctx context.Context, tx Tx, account string, productID, ordinal, revision int64, body []byte, stages json.RawMessage, stagesObserved bool) (bool, error) {
+	component, present, err := childProduct(ctx, tx, account, revision, body)
+	if err != nil {
+		return false, err
 	}
-	if row.nested("produto").id("id") > 0 {
-		kept, err := childProduct(ctx, tx, account, revision, body)
-		if err != nil {
-			return err
-		}
-		component = kept
-	}
-	_, err := tx.Exec(ctx, `INSERT INTO replica.product_manufacturing AS m
- (account_id,parent_product_id,ordinal,raw,revision,synced_at,missed_scans,product_id,quantity,stages)
- SELECT $1,$2,$3,r,$5,statement_timestamp(),0,$6,NULLIF(r#>>'{quantidade}','')::numeric,$7
+	quantity := projectInsert([]typedField{productQuantity})
+	// An absent component keeps the stored product; a present 0 or null clears it.
+	_, err = tx.Exec(ctx, `INSERT INTO replica.product_manufacturing AS m
+ (account_id,parent_product_id,ordinal,raw,revision,synced_at,missed_scans,product_id`+quantity.columns+`,stages)
+ SELECT $1,$2,$3,r,$5,statement_timestamp(),0,CASE WHEN $7 THEN $6::bigint END`+quantity.values+`,CASE WHEN $9 THEN $8::jsonb END
  FROM (SELECT $4::jsonb r) s
  ON CONFLICT (account_id,parent_product_id,ordinal) DO UPDATE SET raw=excluded.raw,revision=excluded.revision,
- synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0,product_id=excluded.product_id,
- quantity=excluded.quantity,stages=excluded.stages
+ synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0,
+ product_id=CASE WHEN $7 THEN excluded.product_id ELSE m.product_id END,
+ quantity=excluded.quantity,
+ stages=CASE WHEN $9 THEN excluded.stages ELSE m.stages END
  WHERE replica.observation_is_current(m.revision,excluded.revision,NULL,NULL)`,
-		account, productID, ordinal, body, revision, component, stages)
-	return err
+		account, productID, ordinal, body, revision, component, present, stages, stagesObserved)
+	return true, err
 }
 
-// childProduct keeps the product that a kit line or a production line names.
-func childProduct(ctx context.Context, tx Tx, account string, revision int64, body []byte) (*int64, error) {
-	var row fields
-	if json.Unmarshal(body, &row) != nil || row.nested("produto").id("id") <= 0 {
-		return nil, errors.New("invalid product child")
-	}
-	product, err := StoreReference(ctx, tx, account, Products.Name, revision, row["produto"], false)
+// childProduct reads the component product that a kit line or a production line
+// names, and reports whether the line carried the reference at all. An absent
+// reference is no observation; a present one that names no product (0 or null)
+// is an explicit unset reference (0109 rule 2).
+func childProduct(ctx context.Context, tx Tx, account string, revision int64, body []byte) (*int64, bool, error) {
+	row, err := decodeObject(body, telemetry.NewCause("invalid product child"))
 	if err != nil {
-		return product, err
+		return nil, false, err
+	}
+	productRef, err := olistReference(row["produto"])
+	if err != nil {
+		return nil, false, err
+	}
+	if !productRef.Present() {
+		return nil, false, nil
+	}
+	if productRef.Body() == nil {
+		return nil, true, nil
+	}
+	product, err := StoreReference(ctx, tx, account, Products.Name, revision, productRef, false)
+	if err != nil {
+		return nil, true, err
 	}
 	if product == nil {
-		return nil, errors.New("invalid product child reference")
+		return nil, true, errors.New("invalid product child reference")
 	}
-	return product, nil
+	return product, true, nil
 }

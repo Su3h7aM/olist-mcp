@@ -33,7 +33,6 @@ func TestDecodeServiceOrderPageRejectsInvalidShapes(t *testing.T) {
 		`{"id":0}`,
 		`{"itens":[{"id":42},{"id":42}],"paginacao":{"limit":100,"offset":0,"total":2}}`,
 		`{"itens":[{"id":42}],"paginacao":{"limit":100,"offset":0,"total":2}}`,
-		`{"itens":[],"paginacao":{"limit":100,"offset":0,"total":0},"extra":true}`,
 	} {
 		if _, err := DecodeServiceOrderPage([]byte(body), 100, 0); err == nil {
 			t.Errorf("accepted %s", body)
@@ -128,11 +127,11 @@ func TestServiceOrderZeroReferenceIsUnset(t *testing.T) {
 		t.Fatalf("zero reference refused: %v", err)
 	}
 	for _, ref := range refs {
-		if (ref.column == "price_list_id" || ref.column == "deposit_id") && ReferenceID(ref.body) != 0 {
+		if (ref.column == "price_list_id" || ref.column == "deposit_id") && ReferenceID(ref.value.Body()) != 0 {
 			t.Fatalf("%s kept a reference for 0", ref.column)
 		}
 	}
-	if _, err := serviceOrderIDBody([]byte(`-1`)); err == nil {
+	if _, err := olistReference([]byte(`-1`)); err == nil {
 		t.Fatal("accepted a negative reference")
 	}
 }

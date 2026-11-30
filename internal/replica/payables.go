@@ -1,7 +1,5 @@
 package replica
 
-import "strings"
-
 const (
 	ListPayables      = "ListarContasPagarAction"
 	GetPayable        = "ObterContaPagarAction"
@@ -10,7 +8,5 @@ const (
 
 var PayableAccount = FinancialAccount{
 	Resource: Payables, ListOperation: ListPayables, DetailOperation: GetPayable, MarkerOperation: GetPayableMarkers,
-	listFields:    strings.Fields(financialListFields + " marcadores"),
-	detailFields:  strings.Fields(financialDetailFields + " contato formaPagamento marcadores"),
 	detailContact: "contato", methodField: "formaPagamento", methodResource: paymentTypes.Name, methodColumn: "payment_type_id",
 }

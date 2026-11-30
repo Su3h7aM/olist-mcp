@@ -91,10 +91,11 @@ func financeResource(r Resource, list, detail string, typed []typedField, refs [
 		Detail: DetailPolicy{
 			Operation: detail, PendingPredicate: detailPending, PendingDate: recordDate, OrderBy: referenceOrder, MissingFields: ",detail_loaded=false", Refresh: standardDetailRefresh,
 			Store: func(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
-				if err := r.StoreReferenceDetail(ctx, tx, account, id, revision, body); err != nil {
+				normalized, err := storeParentObservation(ctx, tx, account, r.Name, revision, body)
+				if err != nil {
 					return err
 				}
-				return storeFinanceFields(ctx, tx, r, account, id, revision, body, refs, entryType, children)
+				return storeFinanceFields(ctx, tx, r, account, id, revision, normalized, refs, entryType, children)
 			},
 		},
 	}
@@ -150,7 +151,11 @@ func storeFinanceFields(ctx context.Context, tx Tx, r Resource, account string, 
 func storePayloadLinks(ctx context.Context, tx Tx, r Resource, account string, id, revision int64, item fields, refs []payloadRelation) error {
 	for _, ref := range refs {
 		if payload := item[ref.path]; payload != nil {
-			key, err := StoreReference(ctx, tx, account, ref.Target.Name, revision, payload, false)
+			value, err := olistReference(payload)
+			if err != nil {
+				return err
+			}
+			key, err := StoreReference(ctx, tx, account, ref.Target.Name, revision, value, false)
 			if err != nil {
 				return err
 			}
@@ -162,23 +167,12 @@ func storePayloadLinks(ctx context.Context, tx Tx, r Resource, account string, i
 	return nil
 }
 
-func financeChildItems(item fields, path string) ([]json.RawMessage, error) {
-	if item[path] == nil {
-		return nil, nil
-	}
-	var children []json.RawMessage
-	if json.Unmarshal(item[path], &children) != nil || children == nil {
-		return nil, errors.New("invalid " + path + " array")
-	}
-	return children, nil
-}
-
 func storeStatementMovements(ctx context.Context, tx Tx, account string, parentID, revision int64, item fields) error {
-	children, err := financeChildItems(item, "movimentacoes")
-	if err != nil || children == nil {
+	children, err := item.collection("movimentacoes")
+	if err != nil || !children.Present() {
 		return err
 	}
-	if err := validateListIDs(children, referenceListID); err != nil {
+	if err := validateListIDs(children.Rows(), referenceListID); err != nil {
 		return err
 	}
 	projection := statementMovements.typedProjection(true, "m", "raw")
@@ -189,7 +183,7 @@ func storeStatementMovements(ctx context.Context, tx Tx, account string, parentI
  revision=excluded.revision,raw=excluded.raw,type=excluded.type,status=excluded.status,
  synced_at=excluded.synced_at,deleted_at=NULL` + projection.assignments + `
  WHERE replica.observation_is_current(m.revision,excluded.revision,NULL,NULL) RETURNING id`
-	for _, body := range children {
+	for _, body := range children.Rows() {
 		var movement fields
 		if err := json.Unmarshal(body, &movement); err != nil {
 			return err
@@ -218,8 +212,8 @@ func storeStatementMovements(ctx context.Context, tx Tx, account string, parentI
 }
 
 func storeCashAttachments(ctx context.Context, tx Tx, account string, parentID, revision int64, item fields) error {
-	children, err := financeChildItems(item, "anexos")
-	if err != nil || children == nil {
+	children, err := item.collection("anexos")
+	if err != nil || !children.Present() {
 		return err
 	}
 	projection := cashAttachments.typedProjection(true, "a", "raw")
@@ -228,7 +222,7 @@ func storeCashAttachments(ctx context.Context, tx Tx, account string, parentID, 
  ON CONFLICT (cash_entry_id,ordinal) DO UPDATE SET revision=excluded.revision,raw=excluded.raw,
  synced_at=excluded.synced_at,deleted_at=NULL,olist_id=excluded.olist_id,url=excluded.url,external=excluded.external
  WHERE replica.observation_is_current(a.revision,excluded.revision,NULL,NULL)`
-	for ordinal, body := range children {
+	for ordinal, body := range children.Rows() {
 		var attachment fields
 		if json.Unmarshal(body, &attachment) != nil || attachment == nil {
 			return telemetry.NewCause("invalid cash attachment")

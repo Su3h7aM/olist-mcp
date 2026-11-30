@@ -16,20 +16,20 @@ type invoiceItem struct {
 }
 
 func invoiceObservation(body []byte) (fields, []invoiceItem, error) {
-	var invoice fields
-	if json.Unmarshal(body, &invoice) != nil || invoice == nil {
-		return nil, nil, telemetry.NewCause("invalid invoice")
+	invoice, err := decodeObject(body, telemetry.NewCause("invalid invoice"))
+	if err != nil {
+		return nil, nil, err
 	}
-	var bodies []json.RawMessage
-	if raw := invoice["itens"]; raw != nil && json.Unmarshal(raw, &bodies) != nil {
-		return nil, nil, telemetry.NewCause("invalid invoice items")
+	bodies, err := invoice.collection("itens")
+	if err != nil {
+		return nil, nil, err
 	}
 	var items []invoiceItem
-	if bodies != nil {
-		items = make([]invoiceItem, 0, len(bodies))
+	if bodies.Present() {
+		items = make([]invoiceItem, 0, len(bodies.Rows()))
 	}
 	seen := make(map[int64]bool)
-	for _, body := range bodies {
+	for _, body := range bodies.Rows() {
 		var item fields
 		var id int64
 		if json.Unmarshal(body, &item) != nil || item == nil {
@@ -62,7 +62,11 @@ func storeInvoiceObservation(ctx context.Context, tx Tx, account string, id, rev
 		if (!detail && !ref.list) || invoice[ref.key] == nil {
 			continue
 		}
-		target, err := StoreReference(ctx, tx, account, ref.Target.Name, revision, invoiceReferenceBody(invoice[ref.key], ref.scalar), false)
+		value, err := olistReference(invoice[ref.key])
+		if err != nil {
+			return err
+		}
+		target, err := StoreReference(ctx, tx, account, ref.Target.Name, revision, value, false)
 		if err != nil {
 			return err
 		}
@@ -97,7 +101,11 @@ func storeInvoiceObservation(ctx context.Context, tx Tx, account string, id, rev
 func storeInvoiceItems(ctx context.Context, tx Tx, account string, parent, revision int64, items []invoiceItem, detail bool) error {
 	typed := invoiceItems.typedProjection(false, "p", "raw")
 	for ordinal, item := range items {
-		product, err := StoreReference(ctx, tx, account, Products.Name, revision, invoiceReferenceBody(item.product, true), false)
+		productRef, err := olistReference(item.product)
+		if err != nil {
+			return err
+		}
+		product, err := StoreReference(ctx, tx, account, Products.Name, revision, productRef, false)
 		if err != nil {
 			return err
 		}
@@ -140,7 +148,11 @@ func storeInvoiceItemDetail(ctx context.Context, tx Tx, account string, parent, 
 	if json.Unmarshal(body, &item) != nil || item.id("id") != id {
 		return telemetry.NewCause("invalid invoice item detail")
 	}
-	product, err := StoreReference(ctx, tx, account, Products.Name, revision, invoiceReferenceBody(item["idProduto"], true), false)
+	productRef, err := olistReference(item["idProduto"])
+	if err != nil {
+		return err
+	}
+	product, err := StoreReference(ctx, tx, account, Products.Name, revision, productRef, false)
 	if err != nil {
 		return err
 	}

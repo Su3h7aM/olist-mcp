@@ -101,7 +101,7 @@ func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoin
 	}
 	return s.save(work, state, now, true, func(ctx context.Context, tx jobs.Tx) error {
 		for _, dep := range deps {
-			if _, err := replica.StoreReference(ctx, tx, work.AccountID, dep.resource, dep.revision, dep.body, true); err != nil {
+			if _, err := replica.StoreRecord(ctx, tx, work.AccountID, dep.resource, dep.revision, dep.body, true); err != nil {
 				return dep.failure(err)
 			}
 		}

@@ -60,7 +60,7 @@ func (r *ReadThrough) Record(ctx context.Context, account, operation string, id,
 				if replica.ReferenceID(body) != id {
 					return telemetry.NewCause("replica reference ID does not match request")
 				}
-				_, err := replica.StoreReference(ctx, tx, account, spec.Name, revision, body, true)
+				_, err := replica.StoreRecord(ctx, tx, account, spec.Name, revision, body, true)
 				return err
 			case operation == spec.MarkerOperation && spec.StoreMarkers != nil && len(params) == 0:
 				stage = "markers"

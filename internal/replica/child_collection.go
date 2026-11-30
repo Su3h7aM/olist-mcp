@@ -116,26 +116,14 @@ func (r Resource) storeChildPage(ctx context.Context, tx Tx, account string, par
 	return err
 }
 
-// childItems returns the rows of an optional child array of a response. A nil
-// result means the response carries no array, because the field is absent or
-// null, which is not an empty collection.
-func childItems(item fields, path string) ([]json.RawMessage, error) {
-	if item[path] == nil {
-		return nil, nil
-	}
-	var children []json.RawMessage
-	if json.Unmarshal(item[path], &children) != nil {
-		return nil, telemetry.NewCause("expected an array in a child field")
-	}
-	return children, nil
-}
-
 // replaceChildLinks replaces the rows of one child collection whose records have
 // no Olist identity: the position in the parent is the key. It applies the same
 // parent fence and the same two-collection tombstone as storeChildPage. write
-// upserts one row, keyed by (account_id, parent, ordinal).
+// upserts one row, keyed by (account_id, parent, ordinal), and reports whether it
+// wrote one: a record that names no row of its own keeps no position, so the row
+// that held that position can retire.
 func (r Resource) replaceChildLinks(ctx context.Context, tx Tx, account string, parentID, parentRevision, revision int64,
-	rows []json.RawMessage, write func(context.Context, Tx, string, int64, int64, int64, []byte) error) error {
+	rows []json.RawMessage, write childLinkWriter) error {
 	spec, ok := ResourceByName(r.Name)
 	if !ok || spec.Parent.Name == "" {
 		return telemetry.NewCause("child resource has no registered parent")
@@ -148,11 +136,14 @@ func (r Resource) replaceChildLinks(ctx context.Context, tx Tx, account string, 
 	if err != nil || !keep {
 		return err
 	}
-	keys := make([]int64, len(rows))
+	keys := make([]int64, 0, len(rows))
 	for ordinal, body := range rows {
-		keys[ordinal] = int64(ordinal)
-		if err := write(ctx, tx, account, localID, int64(ordinal), revision, body); err != nil {
+		written, err := write(ctx, tx, account, localID, int64(ordinal), revision, body)
+		if err != nil {
 			return err
+		}
+		if written {
+			keys = append(keys, int64(ordinal))
 		}
 	}
 	return retireChildren(ctx, tx, r, column, "ordinal", account, localID, revision, keys)

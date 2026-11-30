@@ -26,8 +26,8 @@ var invoiceCollections = []invoiceCollection{
 				{column: "notes", detailPath: "observacoes"},
 			}},
 		references: []invoiceReference{
-			{ResourceRelation{"payment_type_id", paymentTypes}, "idFormaPagamento", true, false},
-			{ResourceRelation{"payment_method_id", paymentMethods}, "idMeioPagamento", true, false},
+			{ResourceRelation{"payment_type_id", paymentTypes}, "idFormaPagamento", false},
+			{ResourceRelation{"payment_method_id", paymentMethods}, "idMeioPagamento", false},
 		},
 	},
 	{
@@ -44,12 +44,15 @@ var invoiceCollections = []invoiceCollection{
 }
 
 func (c invoiceCollection) store(ctx context.Context, tx Tx, account string, parent, revision int64, raw json.RawMessage) error {
-	if raw == nil || string(raw) == "null" {
+	if len(raw) == 0 || string(raw) == "null" {
 		return nil
 	}
-	var bodies []json.RawMessage
-	if json.Unmarshal(raw, &bodies) != nil {
-		return telemetry.NewCause("invalid invoice collection")
+	bodies, err := collectionOf(raw, nil)
+	if err != nil {
+		return err
+	}
+	if !bodies.Present() {
+		return nil
 	}
 	typed := projectFields(c.typedFields, true, "p", "raw")
 	var columns, values, assignments strings.Builder
@@ -64,14 +67,18 @@ func (c invoiceCollection) store(ctx context.Context, tx Tx, account string, par
  ON CONFLICT (invoice_id,ordinal) DO UPDATE SET raw=excluded.raw,revision=excluded.revision,
  synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0` + typed.assignments + assignments.String() + `
  WHERE replica.observation_is_current(p.revision,excluded.revision,NULL,NULL)`
-	for ordinal, body := range bodies {
+	for ordinal, body := range bodies.Rows() {
 		var entry fields
 		if json.Unmarshal(body, &entry) != nil || entry == nil {
 			return telemetry.NewCause("invalid invoice collection entry")
 		}
 		args := []any{account, parent, ordinal, body, revision}
 		for _, ref := range c.references {
-			target, err := StoreReference(ctx, tx, account, ref.Target.Name, revision, invoiceReferenceBody(entry[ref.key], ref.scalar), false)
+			value, err := olistReference(entry[ref.key])
+			if err != nil {
+				return err
+			}
+			target, err := StoreReference(ctx, tx, account, ref.Target.Name, revision, value, false)
 			if err != nil {
 				return err
 			}

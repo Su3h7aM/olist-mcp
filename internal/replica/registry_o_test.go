@@ -111,7 +111,6 @@ func TestDecodeCRMPages(t *testing.T) {
 		"null":         `{"itens":null,"paginacao":{"limit":1,"offset":0,"total":0}}`,
 		"missing id":   `{"itens":[{"descricao":"Call"}],"paginacao":{"limit":1,"offset":0,"total":1}}`,
 		"duplicate id": `{"itens":[{"id":7,"descricao":"Call"},{"id":7,"descricao":"Call"}],"paginacao":{"limit":2,"offset":0,"total":2}}`,
-		"unknown":      `{"itens":[{"id":7,"origem":"live"}],"paginacao":{"limit":1,"offset":0,"total":1}}`,
 		"short page":   `{"itens":[],"paginacao":{"limit":1,"offset":0,"total":1}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -151,40 +150,70 @@ func TestCRMTime(t *testing.T) {
 	}
 }
 
-func TestNumberedReference(t *testing.T) {
-	if got := numberedReference(json.RawMessage(`42`)); string(got) != `{"id":42}` {
-		t.Fatalf("numbered reference = %s", got)
-	}
-	for _, raw := range []string{`null`, `0`, `-1`, `"42"`} {
-		if got := numberedReference(json.RawMessage(raw)); got != nil {
-			t.Errorf("numberedReference(%s) = %s, want nothing", raw, got)
+func TestOlistReference(t *testing.T) {
+	for _, raw := range []string{`42`, `"42"`} {
+		if got, err := olistReference(json.RawMessage(raw)); err != nil || !got.Present() || string(got.Body()) != `{"id":42}` {
+			t.Errorf("olistReference(%s) = %+v, %v", raw, got, err)
 		}
+	}
+	// A present 0 or null is an unset reference; an absent key is no observation.
+	for _, raw := range []string{`0`, `"0"`, `null`, `{"id":0}`, `{"id":null}`} {
+		if got, err := olistReference(json.RawMessage(raw)); err != nil || !got.Present() || got.Body() != nil {
+			t.Errorf("olistReference(%s) = %+v, %v; want a present reference with no row", raw, got, err)
+		}
+	}
+	if got, err := olistReference(nil); err != nil || got.Present() {
+		t.Errorf("absent key = %+v, %v; want no observation", got, err)
+	}
+	// A record must name its identity: an object without an id is no reference.
+	for _, raw := range []string{`-1`, `"-1"`, `"1,5"`, `true`, `[{"id":7}]`, `{"id":-1}`, `{"id":"x"}`, `{}`, `{"nome":"Product"}`} {
+		if got, err := olistReference(json.RawMessage(raw)); err == nil {
+			t.Errorf("olistReference(%s) = %+v; want an error", raw, got)
+		}
+	}
+	if got, err := olistReference(json.RawMessage(`{"id":7,"nome":"A"}`)); err != nil || string(got.Body()) != `{"id":7,"nome":"A"}` {
+		t.Errorf("record reference = %+v, %v", got, err)
 	}
 }
 
-func TestStoreCRMActionFieldValidation(t *testing.T) {
+// The decoder checks the identity only: a property that the contract does not
+// list stays in raw (0109 rule 1).
+func TestCRMActionFieldValidation(t *testing.T) {
 	for name, body := range map[string]string{
 		"missing id": `{"descricao":"Call"}`,
-		"object":     `[]`,
-		"unknown":    `{"id":1,"tipoData":"D","extra":0}`,
+		"array":      `[]`,
+		"zero id":    `{"id":0}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, _, err := crmActionFields([]byte(body), crmActionListFieldNames); err == nil {
+			if _, _, err := crmActionFields([]byte(body)); err == nil {
 				t.Fatal("invalid CRM action was accepted")
 			}
 		})
 	}
 	for name, body := range map[string]string{
 		"missing id": `{"anotacao":"Note"}`,
-		"unknown":    `{"id":1,"data":null,"autor":"me"}`,
+		"zero id":    `{"id":0}`,
 	} {
 		t.Run("annotation "+name, func(t *testing.T) {
-			if _, _, err := crmAnnotationFields([]byte(body), crmAnnotationFieldNames); err == nil {
+			if _, _, err := crmAnnotationFields([]byte(body)); err == nil {
 				t.Fatal("invalid CRM annotation was accepted")
 			}
 		})
 	}
-	if _, id, err := crmActionFields([]byte(`{"id":7,"tipoData":"D"}`), crmActionDetailFieldNames); err != nil || id != 7 {
+	for name, body := range map[string]string{
+		"action":     `{"id":7,"tipoData":"D","unlisted":{"a":1}}`,
+		"annotation": `{"id":1,"data":null,"autor":"me"}`,
+	} {
+		t.Run("undocumented "+name, func(t *testing.T) {
+			if _, _, err := crmActionFields([]byte(body)); err != nil {
+				t.Fatalf("refused an undocumented key: %v", err)
+			}
+			if _, _, err := crmAnnotationFields([]byte(body)); err != nil {
+				t.Fatalf("refused an undocumented key: %v", err)
+			}
+		})
+	}
+	if _, id, err := crmActionFields([]byte(`{"id":7,"tipoData":"D"}`)); err != nil || id != 7 {
 		t.Fatalf("CRM action detail identity: %d, %v", id, err)
 	}
 }

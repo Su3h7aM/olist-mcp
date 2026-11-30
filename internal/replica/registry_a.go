@@ -129,10 +129,11 @@ func decodeReferenceItems(body []byte, _, offset int64) (ListPage, error) {
 // that leaves the list keeps its row and loses the link, because an order, an
 // invoice or a quote can name it too.
 func (r Resource) StoreDetailWithFreight(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
-	if id <= 0 || ReferenceID(body) != id {
+	value, err := olistReference(body)
+	if err != nil || value.ID() != id {
 		return telemetry.NewCause("invalid shipping method detail")
 	}
-	row, err := StoreReference(ctx, tx, account, r.Name, revision, body, true)
+	row, err := StoreReference(ctx, tx, account, r.Name, revision, value, true)
 	if err != nil || row == nil {
 		return err
 	}
@@ -140,18 +141,23 @@ func (r Resource) StoreDetailWithFreight(ctx context.Context, tx Tx, account str
 	if json.Unmarshal(body, &f) != nil {
 		return telemetry.NewCause("invalid shipping method detail")
 	}
-	var listed []json.RawMessage
-	if data := f["formasFrete"]; len(data) != 0 && string(data) != "null" && json.Unmarshal(data, &listed) != nil {
+	listed, err := f.collection("formasFrete")
+	if err != nil {
 		return telemetry.NewCause("invalid shipping method freight list")
 	}
-	ids := make([]int64, 0, len(listed))
-	for _, item := range listed {
-		freight := ReferenceID(item)
-		if freight <= 0 {
+	if !listed.Present() {
+		// The detail does not carry the freight methods, so it cannot unlink one.
+		return nil
+	}
+	ids := make([]int64, 0, len(listed.Rows()))
+	for _, item := range listed.Rows() {
+		value, err := olistReference(item)
+		if err != nil || value.ID() <= 0 {
 			return telemetry.NewCause("invalid freight method")
 		}
+		freight := value.ID()
 		ids = append(ids, freight)
-		if _, err := StoreReference(ctx, tx, account, freightMethods.Name, revision, item, true); err != nil {
+		if _, err := StoreReference(ctx, tx, account, freightMethods.Name, revision, value, true); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE `+freightMethods.Table()+`

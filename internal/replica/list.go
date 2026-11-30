@@ -28,16 +28,14 @@ type ListPage struct {
 	Page           struct{ Limit, Offset, Total int64 } `json:"paginacao"`
 }
 
-// DecodeListPage validates pagination and detects short upstream pages.
+// DecodeListPage validates pagination and detects short upstream pages. It reads
+// the two documented keys and ignores every other key (0109 rule 1).
 func DecodeListPage(body []byte, limit, offset int64) (p ListPage, failure error) {
 	defer func() { failure = responseShapeFailure(failure, body) }()
 	var shape map[string]json.RawMessage
 	var metadata struct{ Limit, Offset, Total *int64 }
 	if err := json.Unmarshal(body, &shape); err != nil || shape == nil {
 		return p, telemetry.WrapCause("expected a paginated list object", err)
-	}
-	if len(shape) != 2 {
-		return p, telemetry.NewCause("expected only itens and paginacao in the list object")
 	}
 	if err := json.Unmarshal(shape["paginacao"], &metadata); err != nil || metadata.Limit == nil || metadata.Offset == nil || metadata.Total == nil {
 		return p, telemetry.WrapCause("expected integer limit, offset and total in paginacao", err)
@@ -218,10 +216,13 @@ func ReserveRevision(ctx context.Context, db interface {
 	return revision, err
 }
 
-// storeMarkers stores the marker list of one record. keys are the properties
-// that the documented marker item carries.
-func (r Resource) storeMarkers(ctx context.Context, tx Tx, account string, id, revision int64, body []byte, guard string, keys []string) error {
-	if id <= 0 || !validMarkers(body, keys) {
+// storeMarkers stores the marker list of one record. A null or empty body is no
+// observation, so the stored markers stay.
+func (r Resource) storeMarkers(ctx context.Context, tx Tx, account string, id, revision int64, body []byte, guard string) error {
+	if trimmed := bytes.TrimSpace(body); len(trimmed) == 0 || string(trimmed) == "null" {
+		return nil
+	}
+	if id <= 0 || !validMarkers(body) {
 		return telemetry.NewCause("invalid resource markers")
 	}
 	return r.storeMarkerArray(ctx, tx, account, id, revision, body, guard)

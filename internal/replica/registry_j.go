@@ -1,11 +1,9 @@
 package replica
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
@@ -106,12 +104,14 @@ func priceListDependencies(body []byte) ([]Dependency, error) {
 		if json.Unmarshal(row, &entry) != nil {
 			return nil, telemetry.NewCause("invalid price list exception")
 		}
-		var id int64
-		_ = json.Unmarshal(entry["idProduto"], &id)
-		if id <= 0 {
+		product, err := olistReference(entry["idProduto"])
+		if err != nil {
+			return nil, err
+		}
+		dep := Dependency{Resource: Products.Name, ID: product.ID()}
+		if dep.ID <= 0 {
 			continue
 		}
-		dep := Dependency{Resource: Products.Name, ID: id}
 		if !seen[dep] {
 			seen[dep] = true
 			deps = append(deps, dep)
@@ -122,24 +122,13 @@ func priceListDependencies(body []byte) ([]Dependency, error) {
 
 // priceListExceptionRows returns the exceptions of a price list detail. The
 // contract pins excecoes as one ExcecaoListaPrecoModel object, but the live
-// detail returns an array of them; both shapes are accepted.
+// detail returns an array of them: the shared helper reads both (0109 rule 4).
 func priceListExceptionRows(item fields) ([]json.RawMessage, error) {
-	raw := item["excecoes"]
-	if raw == nil || string(raw) == "null" {
-		return nil, nil
-	}
-	if trimmed := string(raw); len(trimmed) > 0 && trimmed[0] == '[' {
-		var rows []json.RawMessage
-		if json.Unmarshal(raw, &rows) != nil {
-			return nil, telemetry.NewCause("invalid price list exceptions")
-		}
-		return rows, nil
-	}
-	var single json.RawMessage
-	if json.Unmarshal(raw, &single) != nil {
+	rows, err := item.collection("excecoes")
+	if err != nil {
 		return nil, telemetry.NewCause("invalid price list exceptions")
 	}
-	return []json.RawMessage{single}, nil
+	return rows.Rows(), nil
 }
 
 // storePriceListExceptions replaces the exceptions of one price list
@@ -177,72 +166,6 @@ func relationTarget(spec ResourceSpec, column string) (string, bool) {
 		}
 	}
 	return "", false
-}
-
-// parseChildLinkID reads an Olist identity from a bare value or from the id
-// of a record, with one rule for both shapes: numeric text is accepted, 0
-// and null clear the reference, and a negative or unparseable identity is
-// rejected. It reports whether a usable identity is present.
-func parseChildLinkID(raw json.RawMessage) (int64, bool, error) {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || string(trimmed) == "null" {
-		return 0, false, nil
-	}
-	if trimmed[0] == '{' {
-		var f fields
-		if json.Unmarshal(trimmed, &f) != nil || f == nil {
-			return 0, false, telemetry.NewCause("invalid child reference")
-		}
-		idRaw, ok := f["id"]
-		if !ok {
-			return 0, false, telemetry.NewCause("invalid child reference")
-		}
-		return parseChildLinkIDScalar(bytes.TrimSpace(idRaw))
-	}
-	return parseChildLinkIDScalar(trimmed)
-}
-
-// parseChildLinkIDScalar reads one scalar identity: a JSON number or numeric
-// text is accepted, 0 and null clear the reference, and a negative,
-// non-scalar or unparseable identity is rejected.
-func parseChildLinkIDScalar(trimmed json.RawMessage) (int64, bool, error) {
-	if len(trimmed) == 0 || string(trimmed) == "null" {
-		return 0, false, nil
-	}
-	if trimmed[0] == '{' || trimmed[0] == '[' {
-		return 0, false, telemetry.NewCause("invalid child reference")
-	}
-	var id int64
-	if json.Unmarshal(trimmed, &id) == nil {
-		if id < 0 {
-			return 0, false, telemetry.NewCause("invalid child reference")
-		}
-		return id, id > 0, nil
-	}
-	var text string
-	if json.Unmarshal(trimmed, &text) != nil {
-		return 0, false, telemetry.NewCause("invalid child reference")
-	}
-	id, err := strconv.ParseInt(strings.TrimSpace(text), 10, 64)
-	if err != nil || id < 0 {
-		return 0, false, telemetry.NewCause("invalid child reference")
-	}
-	return id, id > 0, nil
-}
-
-// childLinkBody normalizes a reference record of an ordinal-keyed child row
-// for StoreReference: absent and explicit null stay absent (the SQL keeps the
-// stored key), 0 clears the key, and a usable identity becomes its identity
-// form.
-func childLinkBody(raw json.RawMessage) (json.RawMessage, error) {
-	id, present, err := parseChildLinkID(raw)
-	if err != nil {
-		return nil, err
-	}
-	if !present {
-		return nil, nil
-	}
-	return json.RawMessage(fmt.Sprintf(`{"id":%d}`, id)), nil
 }
 
 // storeOrdinalLinkRow upserts one ordinal-keyed child row from the registry
@@ -285,11 +208,11 @@ func storeOrdinalLinkRow(ctx context.Context, tx Tx, account string, child Resou
  WHERE replica.observation_is_current(c.revision,excluded.revision,NULL,NULL)`
 	args := []any{account, parentID, ordinal, body, revision}
 	for i, key := range keys {
-		normalized, err := childLinkBody(entry[key.key])
+		value, err := olistReference(entry[key.key])
 		if err != nil {
 			return err
 		}
-		target, err := StoreReference(ctx, tx, account, resolved[i], revision, normalized, false)
+		target, err := StoreReference(ctx, tx, account, resolved[i], revision, value, false)
 		if err != nil {
 			return err
 		}
@@ -308,8 +231,8 @@ var orderInstallmentKeys = []linkKey{
 
 // storePriceListExceptionRow upserts one exception, keyed by its position in
 // the price list.
-func storePriceListExceptionRow(ctx context.Context, tx Tx, account string, priceListID, ordinal, revision int64, body []byte) error {
-	return storeOrdinalLinkRow(ctx, tx, account, priceListExceptions, "(account_id,price_list_id,ordinal)",
+func storePriceListExceptionRow(ctx context.Context, tx Tx, account string, priceListID, ordinal, revision int64, body []byte) (bool, error) {
+	return true, storeOrdinalLinkRow(ctx, tx, account, priceListExceptions, "(account_id,price_list_id,ordinal)",
 		priceListID, ordinal, revision, body, priceListExceptionKeys)
 }
 
@@ -320,21 +243,17 @@ func orderInstallmentRows(item fields) ([]json.RawMessage, error) {
 	if payment == nil {
 		return nil, nil
 	}
-	raw := payment["parcelas"]
-	if raw == nil || string(raw) == "null" {
-		return nil, nil
-	}
-	var rows []json.RawMessage
-	if json.Unmarshal(raw, &rows) != nil {
+	rows, err := payment.collection("parcelas")
+	if err != nil {
 		return nil, telemetry.NewCause("invalid order installments")
 	}
-	return rows, nil
+	return rows.Rows(), nil
 }
 
 // storeOrderInstallmentRow upserts one installment, keyed by its position in
 // the order.
-func storeOrderInstallmentRow(ctx context.Context, tx Tx, account string, orderID, ordinal, revision int64, body []byte) error {
-	return storeOrdinalLinkRow(ctx, tx, account, orderInstallments, "(order_id,ordinal)",
+func storeOrderInstallmentRow(ctx context.Context, tx Tx, account string, orderID, ordinal, revision int64, body []byte) (bool, error) {
+	return true, storeOrdinalLinkRow(ctx, tx, account, orderInstallments, "(order_id,ordinal)",
 		orderID, ordinal, revision, body, orderInstallmentKeys)
 }
 

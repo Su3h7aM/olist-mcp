@@ -147,17 +147,27 @@ func payloadValue(field typedField, path string) string {
 	return value
 }
 
-// olistTemporal is NULL for an empty date and for the zero date (0000-00-00,
-// 0000-00) that Olist writes when a date is not set; PostgreSQL has no year 0.
+// The two fragments that make a live Olist form readable. The rules test reads
+// them, so a cast that bypasses the shared helper is visible.
+const (
+	// olistNumericRule matches a text number with a decimal comma (live: service
+	// order desconto "0,00"; also "1.234,56").
+	olistNumericRule = "'^-?[0-9.]*,[0-9]+$'"
+	// olistTemporalRule matches the zero date (0000-00-00, 0000-00) that Olist
+	// writes when a date is not set; PostgreSQL has no year 0.
+	olistTemporalRule = "'^0000-00.*$'"
+)
+
+// olistTemporal is NULL for an empty date and for the zero date that Olist
+// writes when a date is not set.
 func olistTemporal(value string) string {
-	return "NULLIF(regexp_replace(" + value + ",'^0000-00.*$',''),'')"
+	return "NULLIF(regexp_replace(" + value + "," + olistTemporalRule + ",''),'')"
 }
 
-// olistNumeric reads a number that Olist sends as text with a decimal comma
-// (live: service order desconto "0,00"; also "1.234,56"). A JSON number and a
-// text without a comma pass unchanged.
+// olistNumeric reads a number that Olist sends as text with a decimal comma. A
+// JSON number and a text without a comma pass unchanged.
 func olistNumeric(value string) string {
-	return "(CASE WHEN " + value + " ~ '^-?[0-9.]*,[0-9]+$' THEN replace(replace(" + value + ",'.',''),',','.') ELSE NULLIF(" + value + ",'') END)"
+	return "(CASE WHEN " + value + " ~ " + olistNumericRule + " THEN replace(replace(" + value + ",'.',''),',','.') ELSE NULLIF(" + value + ",'') END)"
 }
 
 func (r Resource) typedProjection(detail bool, alias, payload string) typedProjection {

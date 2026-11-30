@@ -248,11 +248,30 @@ func (o *fakeOlist) serve(w http.ResponseWriter, r *http.Request, stop <-chan st
 	}
 	const total = 2
 	items := []map[string]any{}
+	base := childBaseID(path)
 	for index := offset; index < total && len(items) < limit; index++ {
-		items = append(items, map[string]any{"id": index + 1, "caminho": path, "dados": privateData})
+		id := index + 1
+		if base != 0 {
+			id += base
+		}
+		items = append(items, map[string]any{"id": id, "caminho": path, "dados": privateData})
 	}
 	if next != nil && next.shortPage && len(items) > 0 {
 		items = items[:len(items)-1]
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"itens": items, "paginacao": map[string]int{"limit": limit, "offset": offset, "total": total}})
+}
+
+// childBaseID derives the fictional identity of a child row from the parent that
+// its route names, so a page never serves a row of another parent.
+func childBaseID(path string) int {
+	segments := strings.Split(strings.Trim(path, "/"), "/")
+	if len(segments) < 2 {
+		return 0
+	}
+	id, err := strconv.Atoi(segments[len(segments)-2])
+	if err != nil || id <= 0 {
+		return 0
+	}
+	return id * 100
 }

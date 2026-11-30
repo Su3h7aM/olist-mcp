@@ -336,7 +336,7 @@ func TestPriceListExceptionReplacement(t *testing.T) {
 	}
 	// The embedded form (order detail, ListaPrecoResponseModel) carries nome.
 	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		_, err := replica.StoreReference(ctx, tx, account, "price_lists", rev(), []byte(`{"id":9,"nome":"Embedded list"}`), false)
+		_, err := replica.StoreRecord(ctx, tx, account, "price_lists", rev(), []byte(`{"id":9,"nome":"Embedded list"}`), false)
 		return err
 	}); err != nil {
 		t.Fatal(err)

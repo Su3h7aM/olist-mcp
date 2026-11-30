@@ -1,10 +1,9 @@
 package replica
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
-	"strconv"
 	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
@@ -22,21 +21,20 @@ var (
 
 type invoiceReference struct {
 	ResourceRelation
-	key    string
-	scalar bool
-	list   bool
+	key  string
+	list bool
 }
 
 var invoiceReferences = []invoiceReference{
-	{ResourceRelation{"contact_id", Contacts}, "cliente", false, true},
-	{ResourceRelation{"seller_id", sellers}, "vendedor", false, true},
-	{ResourceRelation{"shipping_method_id", shippingMethods}, "idFormaEnvio", true, true},
-	{ResourceRelation{"freight_method_id", freightMethods}, "idFormaFrete", true, true},
-	{ResourceRelation{"intermediary_id", intermediaries}, "idIntermediador", true, false},
-	{ResourceRelation{"transaction_type_id", transactionTypes}, "idNaturezaOperacao", true, false},
-	{ResourceRelation{"payment_type_id", paymentTypes}, "idFormaPagamento", true, false},
-	{ResourceRelation{"payment_method_id", paymentMethods}, "idMeioPagamento", true, false},
-	{ResourceRelation{"ecommerce_channel_id", ecommerce}, "ecommerce", false, true},
+	{ResourceRelation{"contact_id", Contacts}, "cliente", true},
+	{ResourceRelation{"seller_id", sellers}, "vendedor", true},
+	{ResourceRelation{"shipping_method_id", shippingMethods}, "idFormaEnvio", true},
+	{ResourceRelation{"freight_method_id", freightMethods}, "idFormaFrete", true},
+	{ResourceRelation{"intermediary_id", intermediaries}, "idIntermediador", false},
+	{ResourceRelation{"transaction_type_id", transactionTypes}, "idNaturezaOperacao", false},
+	{ResourceRelation{"payment_type_id", paymentTypes}, "idFormaPagamento", false},
+	{ResourceRelation{"payment_method_id", paymentMethods}, "idMeioPagamento", false},
+	{ResourceRelation{"ecommerce_channel_id", ecommerce}, "ecommerce", true},
 }
 
 func groupFResources() []ResourceSpec {
@@ -81,6 +79,10 @@ func storeInvoiceDetailFields(ctx context.Context, tx Tx, account string, id, re
 }
 
 func storeInvoiceMarkers(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
+	// A null or empty body is no observation, so the stored markers stay.
+	if trimmed := bytes.TrimSpace(body); len(trimmed) == 0 || string(trimmed) == "null" {
+		return nil
+	}
 	var markers []fields
 	if id <= 0 || json.Unmarshal(body, &markers) != nil || markers == nil {
 		return telemetry.NewCause("invalid invoice markers")
@@ -132,23 +134,6 @@ func currentInvoice(ctx context.Context, tx Tx, account string, id, revision int
 	err := tx.QueryRow(ctx, `SELECT COALESCE((SELECT id FROM replica.invoices
  WHERE account_id=$1 AND olist_id=$2 AND revision=$3 AND deleted_at IS NULL),0)`, account, id, revision).Scan(&parent)
 	return parent, err
-}
-
-func invoiceReferenceBody(raw json.RawMessage, scalar bool) json.RawMessage {
-	if !scalar || string(raw) == "null" {
-		return raw
-	}
-	var id int64
-	if json.Unmarshal(raw, &id) != nil {
-		var text string
-		if json.Unmarshal(raw, &text) == nil {
-			id, _ = strconv.ParseInt(text, 10, 64)
-		}
-	}
-	if id <= 0 {
-		return nil
-	}
-	return json.RawMessage(fmt.Sprintf(`{"id":%d}`, id))
 }
 
 // Olist date-time strings can carry their own offset. A local timestamp uses

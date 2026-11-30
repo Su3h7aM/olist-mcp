@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"strconv"
+	"strings"
 
+	"github.com/Su3h7aM/olist-mcp/internal/replica/decoded"
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
@@ -39,17 +42,21 @@ func DecodeCategoryTree(body []byte, limit, offset int64) (page ListPage, failur
 }
 
 func countCategoryNodes(body []byte, seen map[int64]bool) (int64, error) {
-	var node fields
-	if json.Unmarshal(body, &node) != nil || node.id("id") <= 0 || seen[node.id("id")] {
+	node, err := decodeObject(body, telemetry.NewCause("invalid or duplicate category"))
+	if err != nil {
+		return 0, err
+	}
+	key, err := olistReference(body)
+	if err != nil || key.ID() <= 0 || seen[key.ID()] {
 		return 0, telemetry.NewCause("invalid or duplicate category")
 	}
-	seen[node.id("id")] = true
+	seen[key.ID()] = true
 	children, err := categoryChildren(node)
 	if err != nil {
 		return 0, err
 	}
 	var total int64 = 1
-	for _, child := range children {
+	for _, child := range children.Rows() {
 		count, err := countCategoryNodes(child, seen)
 		if err != nil {
 			return 0, err
@@ -61,12 +68,8 @@ func countCategoryNodes(body []byte, seen map[int64]bool) (int64, error) {
 
 const categoryChildrenKey = "filhas"
 
-func categoryChildren(node fields) ([]json.RawMessage, error) {
-	var children []json.RawMessage
-	if data := node[categoryChildrenKey]; data != nil && json.Unmarshal(data, &children) != nil {
-		return nil, telemetry.NewCause("invalid category children")
-	}
-	return children, nil
+func categoryChildren(node fields) (decoded.Collection, error) {
+	return node.collection(categoryChildrenKey)
 }
 
 func (r Resource) storeCataloguePage(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64, incremental bool) error {
@@ -119,24 +122,41 @@ func storeTagFields(ctx context.Context, tx Tx, account string, id, revision int
 	if !applied {
 		return nil
 	}
-	groupID := item.id(tagGroupKey)
-	if groupID > 0 {
+	groupRef, err := olistReference(item[tagGroupKey])
+	if err != nil {
+		return err
+	}
+	groupBody := groupRef.Body()
+	if groupBody != nil {
+		// The tag names its group: keep the name with the identity so that the
+		// group row carries it.
+		record, err := decodeObject(groupBody, telemetry.NewCause("invalid tag group"))
+		if err != nil {
+			return err
+		}
 		name := item["grupo"]
 		if len(name) == 0 {
 			name = item["nomeGrupoTag"]
 		}
-		group, err := json.Marshal(fields{"id": item[tagGroupKey], "nome": name})
-		if err != nil {
-			return err
+		if len(name) != 0 {
+			record["nome"] = name
 		}
-		if _, err := StoreReference(ctx, tx, account, TagGroups.Name, revision, group, false); err != nil {
+		if groupBody, err = json.Marshal(record); err != nil {
 			return err
 		}
 	}
-	_, err := tx.Exec(ctx, `UPDATE replica.tags SET "group"=$3::jsonb->>'grupo',
+	groupValue, err := decoded.ReferenceOf(groupBody)
+	if err != nil {
+		return err
+	}
+	group, err := StoreReference(ctx, tx, account, TagGroups.Name, revision, groupValue, false)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `UPDATE replica.tags SET "group"=$3::jsonb->>'grupo',
  tag_group_name=COALESCE($3::jsonb->>'nomeGrupoTag',$3::jsonb->>'grupo'),
- `+tagGroupColumn+`=(SELECT id FROM replica.tag_groups WHERE account_id=$1 AND olist_id=$4)
- WHERE account_id=$1 AND olist_id=$2 AND `+guard+`=$5`, account, id, body, groupID, revision)
+ `+tagGroupColumn+`=CASE WHEN $6 THEN $4 ELSE `+tagGroupColumn+` END
+ WHERE account_id=$1 AND olist_id=$2 AND `+guard+`=$5`, account, id, body, group, revision, groupRef.Present())
 	return err
 }
 
@@ -155,14 +175,15 @@ func (r Resource) storeCategoryTreePage(ctx context.Context, tx Tx, account stri
 	var position int64
 	var walk func([]byte, int64) error
 	walk = func(body []byte, parent int64) error {
-		var node fields
-		if json.Unmarshal(body, &node) != nil {
-			return telemetry.NewCause("invalid category")
+		node, err := decodeObject(body, telemetry.NewCause("invalid category"))
+		if err != nil {
+			return err
 		}
-		id := node.id("id")
-		if id <= 0 || seen[id] {
+		key, err := olistReference(body)
+		if err != nil || key.ID() <= 0 || seen[key.ID()] {
 			return telemetry.NewCause("invalid or duplicate category")
 		}
+		id := key.ID()
 		seen[id] = true
 		if scan == 0 {
 			if err := r.invalidateOrdering(ctx, tx, account, id, body, revision); err != nil {
@@ -196,7 +217,7 @@ func (r Resource) storeCategoryTreePage(ctx context.Context, tx Tx, account stri
 		if err != nil {
 			return err
 		}
-		for _, child := range children {
+		for _, child := range children.Rows() {
 			if err := walk(child, id); err != nil {
 				return err
 			}
@@ -234,36 +255,57 @@ func storeProductCatalogueReferences(ctx context.Context, tx Tx, account string,
 	if json.Unmarshal(body, &product) != nil {
 		return telemetry.NewCause("invalid product detail")
 	}
-	brand, category := product.nested("marca"), product.nested("categoria")
-	if brand.id("id") > 0 {
-		if _, err := StoreReference(ctx, tx, account, Brands.Name, revision, product["marca"], false); err != nil {
-			return err
-		}
+	brandRef, err := olistReference(product["marca"])
+	if err != nil {
+		return err
 	}
-	if category.id("id") > 0 {
-		if _, err := StoreReference(ctx, tx, account, ProductCategories.Name, revision, product["categoria"], false); err != nil {
-			return err
-		}
+	categoryRef, err := olistReference(product["categoria"])
+	if err != nil {
+		return err
 	}
-	var tags []json.RawMessage
-	if data := product["tags"]; data != nil && json.Unmarshal(data, &tags) != nil {
-		return telemetry.NewCause("invalid product tags")
+	brand, err := StoreReference(ctx, tx, account, Brands.Name, revision, brandRef, false)
+	if err != nil {
+		return err
+	}
+	category, err := StoreReference(ctx, tx, account, ProductCategories.Name, revision, categoryRef, false)
+	if err != nil {
+		return err
+	}
+	tags, err := product.collection("tags")
+	if err != nil {
+		return err
 	}
 	seen := make(map[int64]bool)
-	for _, body := range tags {
-		id := ReferenceID(body)
+	for _, body := range tags.Rows() {
+		value, err := olistReference(body)
+		if err != nil {
+			return err
+		}
+		id := value.ID()
 		if id <= 0 || seen[id] {
 			return telemetry.NewCause("invalid or duplicate product tag")
 		}
 		seen[id] = true
-		if _, err := StoreReference(ctx, tx, account, Tags.Name, revision, body, false); err != nil {
+		if _, err := StoreReference(ctx, tx, account, Tags.Name, revision, value, false); err != nil {
 			return err
 		}
 	}
-	_, err := tx.Exec(ctx, `UPDATE replica.products SET
- brand_id=(SELECT id FROM replica.brands WHERE account_id=$1 AND olist_id=$2),
- product_category_id=(SELECT id FROM replica.product_categories WHERE account_id=$1 AND olist_id=$3)
- WHERE account_id=$1 AND olist_id=$4 AND revision=$5`, account, brand.id("id"), category.id("id"), product.id("id"), revision)
+	// An absent brand or category keeps the stored link; a present 0 clears it.
+	var assignments []string
+	args := []any{account, product.id("id"), revision}
+	if brandRef.Present() {
+		args = append(args, brand)
+		assignments = append(assignments, "brand_id=$"+strconv.Itoa(len(args)))
+	}
+	if categoryRef.Present() {
+		args = append(args, category)
+		assignments = append(assignments, "product_category_id=$"+strconv.Itoa(len(args)))
+	}
+	if len(assignments) == 0 {
+		return nil
+	}
+	_, err = tx.Exec(ctx, `UPDATE replica.products SET `+strings.Join(assignments, ",")+`
+ WHERE account_id=$1 AND olist_id=$2 AND revision=$3`, args...)
 	return err
 }
 
@@ -272,45 +314,57 @@ func storeCategoryDetailReferences(ctx context.Context, tx Tx, account string, u
 	if json.Unmarshal(body, &category) != nil {
 		return telemetry.NewCause("invalid category detail")
 	}
-	parent := category.nested("categoriaPai")
-	parentID := parent.id("id")
+	// The parent arrives as a record, with a numeric or a text identity: the
+	// shared decoder normalizes it before the store reads it (0109 review).
+	parent, err := olistReference(category["categoriaPai"])
+	if err != nil {
+		return err
+	}
+	parentID := parent.ID()
 	if parentID == upstreamID {
 		return telemetry.NewCause("category cannot be its own parent")
 	}
 	if parentID > 0 {
-		parentBody := category["categoriaPai"]
-		if _, err := StoreReference(ctx, tx, account, ProductCategories.Name, revision, parentBody, false); err != nil {
+		if _, err := StoreReference(ctx, tx, account, ProductCategories.Name, revision, parent, false); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE replica.product_categories SET
  name=COALESCE($3::jsonb->>'nome',$3::jsonb->>'descricao')
- WHERE account_id=$1 AND olist_id=$2 AND revision=$4`, account, parentID, parentBody, revision); err != nil {
+ WHERE account_id=$1 AND olist_id=$2 AND revision=$4`, account, parentID, parent.Body(), revision); err != nil {
 			return err
 		}
 	}
-	if _, err := tx.Exec(ctx, `UPDATE replica.product_categories SET product_category_id=
+	// A category that does not carry the key keeps the stored parent; a present 0
+	// makes it a root.
+	if parent.Present() {
+		if _, err := tx.Exec(ctx, `UPDATE replica.product_categories SET product_category_id=
  (SELECT id FROM replica.product_categories WHERE account_id=$1 AND olist_id=$2)
  WHERE account_id=$1 AND olist_id=$3 AND revision=$4`, account, parentID, upstreamID, revision); err != nil {
-		return err
+			return err
+		}
 	}
 	children, err := categoryChildren(category)
 	if err != nil {
 		return err
 	}
+	if !children.Present() {
+		return nil
+	}
 	seen := map[int64]bool{upstreamID: true}
 	var walk func([]json.RawMessage, int64) error
 	walk = func(nodes []json.RawMessage, parent int64) error {
 		for _, body := range nodes {
-			var node fields
-			if json.Unmarshal(body, &node) != nil {
-				return telemetry.NewCause("invalid category child")
+			node, err := decodeObject(body, telemetry.NewCause("invalid category child"))
+			if err != nil {
+				return err
 			}
-			id := node.id("id")
-			if id <= 0 || seen[id] {
+			key, err := olistReference(body)
+			if err != nil || key.ID() <= 0 || seen[key.ID()] {
 				return telemetry.NewCause("invalid or duplicate category child")
 			}
+			id := key.ID()
 			seen[id] = true
-			if _, err := StoreReference(ctx, tx, account, ProductCategories.Name, revision, body, false); err != nil {
+			if _, err := StoreReference(ctx, tx, account, ProductCategories.Name, revision, key, false); err != nil {
 				return err
 			}
 			tag, err := tx.Exec(ctx, `UPDATE replica.product_categories SET product_category_id=
@@ -327,11 +381,11 @@ func storeCategoryDetailReferences(ctx context.Context, tx Tx, account string, u
 			if err != nil {
 				return err
 			}
-			if err := walk(children, id); err != nil {
+			if err := walk(children.Rows(), id); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
-	return walk(children, upstreamID)
+	return walk(children.Rows(), upstreamID)
 }

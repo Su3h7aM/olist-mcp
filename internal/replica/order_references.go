@@ -9,14 +9,18 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/Su3h7aM/olist-mcp/internal/replica/decoded"
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
 type reference struct {
 	column, resource string
-	body             json.RawMessage
+	// value is the decoded reference: its presence decides whether a store
+	// assigns the foreign key, and only the decoder builds one.
+	value decoded.Reference
 }
 
+// orderListReferences are the references that the order list response carries.
 var orderListReferences = []payloadRelation{
 	{ResourceRelation{"customer_id", Contacts}, "cliente", true},
 	{ResourceRelation{"carrier_id", carriers}, "transportador", true},
@@ -24,34 +28,63 @@ var orderListReferences = []payloadRelation{
 	{ResourceRelation{"ecommerce_id", ecommerce}, "ecommerce", true},
 }
 
-func orderReferences(f fields, detail bool) []reference {
-	refs := make([]reference, 0, len(orderListReferences))
+func orderReferences(f fields, detail bool) ([]reference, error) {
+	refs := make([]reference, 0, len(orderListReferences)+11)
+	add := func(column, resource string, raw json.RawMessage) error {
+		ref, err := referenceOf(column, resource, raw)
+		if err != nil {
+			return err
+		}
+		refs = append(refs, ref)
+		return nil
+	}
 	for _, ref := range orderListReferences {
-		refs = append(refs, reference{ref.Column, ref.Target.Name, f[ref.path]})
+		// A list item can carry a partial summary without an identity, which
+		// names no row and keeps the stored key (decoded.Optional).
+		value, err := olistReferenceOptional(f[ref.path])
+		if err != nil {
+			return nil, err
+		}
+		refs = append(refs, reference{column: ref.Column, resource: ref.Target.Name, value: value})
 	}
 	if !detail {
-		return refs
+		return refs, nil
 	}
 	freight, payment := f.nested("transportador"), f.nested("pagamento")
-	invoice := f["notaFiscal"]
-	if invoice == nil {
-		invoice = f["idNotaFiscal"]
+	// The invoice arrives as a record or as a bare ID, and a present 0 is an
+	// explicit unset reference that clears the stored one.
+	invoice, err := olistReference(f["notaFiscal"])
+	if err != nil {
+		return nil, err
 	}
-	if id := f.id("idNotaFiscal"); id > 0 && f.nested("notaFiscal").id("id") <= 0 {
-		invoice, _ = json.Marshal(map[string]int64{"id": id})
+	if invoice.ID() <= 0 {
+		bare, err := olistReference(f["idNotaFiscal"])
+		if err != nil {
+			return nil, err
+		}
+		if bare.Present() {
+			invoice = bare
+		}
 	}
-	return append(refs,
-		reference{"deposit_id", deposits.Name, f["deposito"]},
-		reference{"shipping_method_id", shippingMethods.Name, freight["formaEnvio"]},
-		reference{"freight_method_id", freightMethods.Name, freight["formaFrete"]},
-		reference{"price_list_id", priceLists.Name, f["listaPreco"]},
-		reference{"transaction_type_id", transactionTypes.Name, f["naturezaOperacao"]},
-		reference{"intermediary_id", intermediaries.Name, f["intermediador"]},
-		reference{"receiving_method_id", receivingMethods.Name, payment["formaRecebimento"]},
-		reference{"payment_method_id", paymentMethods.Name, payment["meioPagamento"]},
-		reference{"revenue_expense_category_id", revenueExpenseCategories.Name, payment["categoria"]},
-		reference{"invoice_id", invoices.Name, invoice},
-	)
+	for _, pair := range []struct {
+		column, resource string
+		raw              json.RawMessage
+	}{
+		{"deposit_id", deposits.Name, f["deposito"]},
+		{"shipping_method_id", shippingMethods.Name, freight["formaEnvio"]},
+		{"freight_method_id", freightMethods.Name, freight["formaFrete"]},
+		{"price_list_id", priceLists.Name, f["listaPreco"]},
+		{"transaction_type_id", transactionTypes.Name, f["naturezaOperacao"]},
+		{"intermediary_id", intermediaries.Name, f["intermediador"]},
+		{"receiving_method_id", receivingMethods.Name, payment["formaRecebimento"]},
+		{"payment_method_id", paymentMethods.Name, payment["meioPagamento"]},
+		{"revenue_expense_category_id", revenueExpenseCategories.Name, payment["categoria"]},
+	} {
+		if err := add(pair.column, pair.resource, pair.raw); err != nil {
+			return nil, err
+		}
+	}
+	return append(refs, reference{column: "invoice_id", resource: invoices.Name, value: invoice}), nil
 }
 
 // storeReferences keeps the rows that the columns of a payload name, so that
@@ -59,7 +92,7 @@ func orderReferences(f fields, detail bool) []reference {
 func storeReferences(ctx context.Context, tx Tx, account string, references []reference, revision int64) (map[string]*int64, error) {
 	refs := make(map[string]*int64)
 	for _, ref := range references {
-		id, err := StoreReference(ctx, tx, account, ref.resource, revision, ref.body, false)
+		id, err := StoreReference(ctx, tx, account, ref.resource, revision, ref.value, false)
 		if err != nil {
 			return nil, err
 		}
@@ -76,32 +109,40 @@ type Dependency struct {
 
 // OrderDependencies finds referenced rows with standalone detail operations.
 func OrderDependencies(body []byte) ([]Dependency, error) {
-	f, _, err := orderFields(body, detailFields)
+	f, _, err := orderFields(body)
 	if err != nil {
 		return nil, err
 	}
 	var deps []Dependency
 	seen := make(map[Dependency]bool)
-	add := func(resource string, value json.RawMessage) {
-		var row fields
-		if json.Unmarshal(value, &row) != nil {
+	add := func(resource string, raw json.RawMessage) {
+		value, err := olistReference(raw)
+		if err != nil {
 			return
 		}
-		dep := Dependency{resource, row.id("id")}
+		dep := Dependency{resource, value.ID()}
 		if dep.ID > 0 && !seen[dep] {
 			seen[dep] = true
 			deps = append(deps, dep)
 		}
 	}
-	for _, ref := range orderReferences(f, true) {
-		add(ref.resource, ref.body)
+	references, err := orderReferences(f, true)
+	if err != nil {
+		return nil, err
 	}
-	var items []fields
-	if data := f["itens"]; data != nil && json.Unmarshal(data, &items) != nil {
-		return nil, telemetry.NewCause("invalid order items")
+	for _, ref := range references {
+		add(ref.resource, ref.value.Body())
 	}
-	for _, item := range items {
-		add(Products.Name, item["produto"])
+	items, err := f.collection("itens")
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range items.Rows() {
+		var row fields
+		if json.Unmarshal(item, &row) != nil {
+			continue
+		}
+		add(Products.Name, row["produto"])
 	}
 	rows, err := orderInstallmentRows(f)
 	if err != nil {
@@ -118,14 +159,37 @@ func OrderDependencies(body []byte) ([]Dependency, error) {
 	return deps, nil
 }
 
-// numberedReference reads a reference that the payload writes as a bare Olist
-// ID and returns the identity form that StoreReference reads.
-func numberedReference(raw json.RawMessage) json.RawMessage {
-	var id int64
-	if json.Unmarshal(raw, &id) != nil || id <= 0 {
-		return nil
+// storeRecord stores a record that a caller already holds in the shape of the
+// response, such as a resource detail. The identity is validated and a text
+// identity is normalized, so the record reaches the store like any reference.
+func storeRecord(ctx context.Context, tx OrderTx, account, resource string, revision int64, body []byte, detail bool) (*int64, error) {
+	value, err := wholeReference(body)
+	if err != nil {
+		return nil, err
 	}
-	return json.RawMessage(fmt.Sprintf(`{"id":%d}`, id))
+	return StoreReference(ctx, tx, account, resource, revision, value, detail)
+}
+
+// storeParentObservation stores a whole record that a follow-up write depends on,
+// and returns the body that the row holds. A text identity is normalized once, so
+// the follow-up guard compares like with like instead of missing the row.
+func storeParentObservation(ctx context.Context, tx OrderTx, account, resource string, revision int64, body []byte) ([]byte, error) {
+	value, err := wholeReference(body)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := StoreReference(ctx, tx, account, resource, revision, value, true); err != nil {
+		return nil, err
+	}
+	return []byte(value.Body()), nil
+}
+
+// StoreRecord stores a record that the caller holds in the shape of the
+// response, such as a resource detail from the sync. The store validates the
+// identity and normalizes a text one, so no raw payload value reaches
+// StoreReference (0109 review, types over scanning tests).
+func StoreRecord(ctx context.Context, tx OrderTx, account, resource string, revision int64, body []byte, detail bool) (*int64, error) {
+	return storeRecord(ctx, tx, account, resource, revision, body, detail)
 }
 
 // ReferenceID extracts the upstream identity from a referenced record.
@@ -152,11 +216,19 @@ func ReferenceLoaded(ctx context.Context, db OrderTx, account string, dep Depend
 
 // StoreReference can fill an identity from an order or store a standalone
 // record. An embedded observation cannot replace a standalone record.
-func StoreReference(ctx context.Context, tx OrderTx, account, resource string, revision int64, body []byte, detail bool) (*int64, error) {
+func StoreReference(ctx context.Context, tx OrderTx, account, resource string, revision int64, value decoded.Reference, detail bool) (*int64, error) {
 	spec, ok := ResourceByName(resource)
 	if !ok || !spec.Reference {
 		return nil, telemetry.NewCause("unknown order reference resource")
 	}
+	// An absent key, or a present reference that names no row, is no identity.
+	if !value.Present() || value.Body() == nil {
+		if detail {
+			return nil, telemetry.NewCause("invalid order reference")
+		}
+		return nil, nil
+	}
+	body := value.Body()
 	var f fields
 	if json.Unmarshal(body, &f) != nil || f.id("id") <= 0 {
 		if detail {

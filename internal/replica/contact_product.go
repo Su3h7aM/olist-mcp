@@ -39,7 +39,7 @@ func (r Resource) StoreReferencePage(ctx context.Context, tx Tx, account string,
 				return err
 			}
 		}
-		if _, err := StoreReference(ctx, tx, account, r.Name, revision, body, false); err != nil {
+		if _, err := storeRecord(ctx, tx, account, r.Name, revision, body, false); err != nil {
 			return err
 		}
 		updated := referenceUpdatedAt(item, updateField)
@@ -72,10 +72,11 @@ func (r Resource) StoreReferencePage(ctx context.Context, tx Tx, account string,
 }
 
 func (r Resource) StoreReferenceDetail(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
-	if id <= 0 || ReferenceID(body) != id {
+	value, err := olistReference(body)
+	if err != nil || id <= 0 || value.ID() != id {
 		return telemetry.NewCause("invalid contact or product detail")
 	}
-	_, err := StoreReference(ctx, tx, account, r.Name, revision, body, true)
+	_, err = StoreReference(ctx, tx, account, r.Name, revision, value, true)
 	return err
 }
 
@@ -92,7 +93,7 @@ func StorePriceListReferences(ctx context.Context, tx Tx, account string, page L
 		if err != nil {
 			return err
 		}
-		if _, err := StoreReference(ctx, tx, account, Products.Name, revision, body, false); err != nil {
+		if _, err := storeRecord(ctx, tx, account, Products.Name, revision, body, false); err != nil {
 			return err
 		}
 	}

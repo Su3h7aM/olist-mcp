@@ -22,7 +22,9 @@ func TestObservedContactPeople(t *testing.T) {
 			body: `{"id":1,"contatos":[{"id":7,"nome":"A","telefone":"1","ramal":"2","email":"a@example.invalid","setor":"Sales"}]}`},
 		{name: "no identity", body: `{"id":1,"contatos":[{"nome":"A"}]}`, observed: true, rows: 1},
 		{name: "null identity", body: `{"id":1,"contatos":[{"id":null}]}`, observed: true, rows: 1},
-		{name: "object", body: `{"contatos":{}}`, fails: true},
+		// The contract documents an array; one object is one person (0109 rule 4).
+		{name: "one object", body: `{"contatos":{"id":7}}`, observed: true, rows: 1},
+		{name: "object without identity", body: `{"contatos":{}}`, observed: true, rows: 1},
 		{name: "null element", body: `{"contatos":[null]}`, fails: true},
 		{name: "zero identity", body: `{"contatos":[{"id":0}]}`, fails: true},
 		{name: "text identity", body: `{"contatos":[{"id":"7"}]}`, fails: true},

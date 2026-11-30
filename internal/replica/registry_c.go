@@ -92,9 +92,8 @@ func decodeCRMStagePage(body []byte, limit, offset int64) (ListPage, error) {
 
 // The endpoint gives no Olist identifier. Reserve one key within each account.
 func companyDetailsID(body []byte) (int64, error) {
-	var item fields
-	if json.Unmarshal(body, &item) != nil || item == nil {
-		return 0, telemetry.NewCause("invalid company details")
+	if _, err := decodeObject(body, telemetry.NewCause("invalid company details")); err != nil {
+		return 0, err
 	}
 	return 1, nil
 }

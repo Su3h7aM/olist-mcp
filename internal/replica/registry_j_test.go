@@ -17,6 +17,16 @@ func TestDecodePriceListPage(t *testing.T) {
 	}
 }
 
+// A key that the contract does not list is not a reason to refuse a page
+// (0109 rule 1).
+func TestDecodePriceListPageAcceptsUndocumentedKeys(t *testing.T) {
+	body := `{"itens":[{"id":9,"extra":true}],"paginacao":{"limit":100,"offset":0,"total":1},"extra":true}`
+	page, err := DecodePriceListPage([]byte(body), 100, 0)
+	if err != nil || len(page.Items) != 1 {
+		t.Fatalf("page with an undocumented key: %+v, %v", page, err)
+	}
+}
+
 func TestDecodePriceListPageRejectsInvalidShapes(t *testing.T) {
 	for _, body := range []string{
 		`null`,
@@ -25,7 +35,6 @@ func TestDecodePriceListPageRejectsInvalidShapes(t *testing.T) {
 		`{"id":0}`,
 		`{"itens":[{"id":9},{"id":9}],"paginacao":{"limit":100,"offset":0,"total":2}}`,
 		`{"itens":[{"id":9}],"paginacao":{"limit":100,"offset":0,"total":2}}`,
-		`{"itens":[],"paginacao":{"limit":100,"offset":0,"total":0},"extra":true}`,
 	} {
 		if _, err := DecodePriceListPage([]byte(body), 100, 0); err == nil {
 			t.Errorf("accepted %s", body)
@@ -159,36 +168,41 @@ func TestOrderInstallmentRows(t *testing.T) {
 // An absent reference keeps the stored key (the SQL writes excluded only when
 // the payload carries the key), an explicit null or 0 clears it, and a
 // negative ID is rejected.
-func TestChildLinkBody(t *testing.T) {
-	for _, body := range []string{"", "null", "0", `"0"`, " 0 "} {
-		if got, err := childLinkBody(json.RawMessage(body)); err != nil || got != nil {
-			t.Errorf("childLinkBody(%q) = %q, %v", body, got, err)
-		}
-	}
-	for body, want := range map[string]string{
-		"22":                           `{"id":22}`,
-		`"22"`:                         `{"id":22}`,
-		`" 74 "`:                       `{"id":74}`,
-		`{"id":22,"nome":"Receiving"}`: `{"id":22}`,
-		`{"id":"74"}`:                  `{"id":74}`,
+// The child links of a price list and an order installment read through the
+// shared reference decoder (0109): a bare ID, numeric text and a record with a
+// numeric or text id give the identity, 0 and null clear, and a negative or
+// unparseable value is an error.
+func TestChildLinkReferences(t *testing.T) {
+	for _, test := range []struct {
+		name, body string
+		present    bool
+		id         int64
+	}{
+		{name: "absent", body: ""},
+		{name: "null", body: "null", present: true},
+		{name: "zero", body: "0", present: true},
+		{name: "zero text", body: `"0"`, present: true},
+		{name: "zero padded", body: " 0 ", present: true},
+		{name: "zero record", body: `{"id":0}`, present: true},
+		{name: "zero text record", body: `{"id":"0"}`, present: true},
+		{name: "null record", body: `{"id":null}`, present: true},
+		{name: "id", body: "22", present: true, id: 22},
+		{name: "id text", body: `"22"`, present: true, id: 22},
+		{name: "id padded", body: `" 74 "`, present: true, id: 74},
+		{name: "record", body: `{"id":22,"nome":"Receiving"}`, present: true, id: 22},
+		{name: "record text id", body: `{"id":"74"}`, present: true, id: 74},
 	} {
-		got, err := childLinkBody(json.RawMessage(body))
-		if err != nil {
-			t.Errorf("childLinkBody(%q) failed: %v", body, err)
-		} else if string(got) != want {
-			t.Errorf("childLinkBody(%q) = %q, want %q", body, got, want)
-		}
+		t.Run(test.name, func(t *testing.T) {
+			value, err := olistReference(json.RawMessage(test.body))
+			if err != nil || value.Present() != test.present || value.ID() != test.id {
+				t.Fatalf("olistReference(%q) = %+v, %v; want present %t id %d", test.body, value, err, test.present, test.id)
+			}
+		})
 	}
-	// An ID inside an object follows the same rule as a bare ID: 0 and null
-	// clear, a negative or unparseable identity is rejected.
-	for _, body := range []string{"", "null", "0", `"0"`, `{"id":0}`, `{"id":"0"}`, `{"id":null}`, `{"id":0,"nome":"Receiving"}`} {
-		if got, err := childLinkBody(json.RawMessage(body)); err != nil || got != nil {
-			t.Errorf("childLinkBody(%q) = %q, %v, want clear", body, got, err)
-		}
-	}
-	for _, body := range []string{"-5", `"-5"`, `{"id":-5}`, `{"id":"-1"}`, `"nope"`, "[1]", "2.5", `{"id":1.5}`, `{"id":"1.5"}`, `{"noid":1}`, `{"id":{"id":5}}`, "true"} {
-		if got, err := childLinkBody(json.RawMessage(body)); err == nil {
-			t.Errorf("childLinkBody(%q) = %q, want rejection", body, got)
+	// A record must name its identity (0104): an object without an id is no link.
+	for _, body := range []string{"-5", `"-5"`, `{"id":-5}`, `{"id":"-1"}`, `"nope"`, "[1]", "2.5", `{"id":1.5}`, `{"id":"1.5"}`, `{"id":{"id":5}}`, "true", `{"noid":1}`, `{"nome":"Product"}`} {
+		if value, err := olistReference(json.RawMessage(body)); err == nil {
+			t.Errorf("olistReference(%q) = %+v, want a rejection", body, value)
 		}
 	}
 }

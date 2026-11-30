@@ -93,10 +93,11 @@ func storeServicePage(ctx context.Context, tx Tx, account string, page ListPage,
 }
 
 func storeServiceDetail(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
-	if err := services.StoreReferenceDetail(ctx, tx, account, id, revision, body); err != nil {
+	normalized, err := storeParentObservation(ctx, tx, account, services.Name, revision, body)
+	if err != nil {
 		return err
 	}
-	return storeServiceStatus(ctx, tx, account, id, revision, body)
+	return storeServiceStatus(ctx, tx, account, id, revision, normalized)
 }
 
 func crmDate(raw json.RawMessage) (*time.Time, error) {
@@ -185,10 +186,11 @@ func storeCRMSubjectListFields(ctx context.Context, tx Tx, account string, id, r
 }
 
 func storeCRMSubjectDetail(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
-	if err := crmSubjects.StoreReferenceDetail(ctx, tx, account, id, revision, body); err != nil {
+	normalized, err := storeParentObservation(ctx, tx, account, crmSubjects.Name, revision, body)
+	if err != nil {
 		return err
 	}
-	return storeCRMSubjectFields(ctx, tx, account, id, revision, body)
+	return storeCRMSubjectFields(ctx, tx, account, id, revision, normalized)
 }
 
 func storeCRMSubjectFields(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
@@ -218,16 +220,28 @@ func storeCRMSubjectFields(ctx context.Context, tx Tx, account string, id, revis
 	if err != nil {
 		return err
 	}
-	contact, err := StoreReference(ctx, tx, account, crmSubjectContact.Target.Name, revision, item[crmSubjectContact.path], false)
+	contactRef, err := olistReference(item[crmSubjectContact.path])
 	if err != nil {
 		return err
 	}
-	stage, err := StoreReference(ctx, tx, account, crmSubjectStage.Target.Name, revision, item[crmSubjectStage.path], false)
+	contact, err := StoreReference(ctx, tx, account, crmSubjectContact.Target.Name, revision, contactRef, false)
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `UPDATE replica.crm_subjects SET `+crmSubjectContact.Column+`=$3,`+crmSubjectStage.Column+`=$4,date=$5,
- olist_updated_at=GREATEST(olist_updated_at,$6), customer_crm_status=$7,customer_person_type=$8
- WHERE account_id=$1 AND olist_id=$2`, account, id, contact, stage, date, updated, status, person)
+	stageRef, err := olistReference(item[crmSubjectStage.path])
+	if err != nil {
+		return err
+	}
+	stage, err := StoreReference(ctx, tx, account, crmSubjectStage.Target.Name, revision, stageRef, false)
+	if err != nil {
+		return err
+	}
+	// An absent key keeps the stored contact or stage; a present 0 clears it.
+	_, err = tx.Exec(ctx, `UPDATE replica.crm_subjects SET
+ `+crmSubjectContact.Column+`=CASE WHEN $9 THEN $3 ELSE `+crmSubjectContact.Column+` END,
+ `+crmSubjectStage.Column+`=CASE WHEN $10 THEN $4 ELSE `+crmSubjectStage.Column+` END,
+ date=$5, olist_updated_at=GREATEST(olist_updated_at,$6), customer_crm_status=$7, customer_person_type=$8
+ WHERE account_id=$1 AND olist_id=$2`, account, id, contact, stage, date, updated, status, person,
+		contactRef.Present(), stageRef.Present())
 	return err
 }

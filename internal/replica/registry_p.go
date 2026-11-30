@@ -6,12 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/Su3h7aM/olist-mcp/internal/replica/decoded"
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
@@ -147,90 +147,18 @@ func pickingOrderListEnvelope(body []byte) ([]byte, error) {
 	return json.Marshal(map[string]json.RawMessage{"itens": shape["itens"], "paginacao": shape["paginacao"]})
 }
 
-// pickingReferenceBody reads one nested reference. A negative ID is invalid.
-// An absent value, null and 0 are unset (0097). A scalar ID is accepted as a
-// number or as text.
-func pickingReferenceBody(raw json.RawMessage, scalar bool) (json.RawMessage, error) {
-	if len(raw) == 0 || string(raw) == "null" {
-		return nil, nil
-	}
-	if scalar {
-		id, err := pickingReferenceID(raw)
-		if err != nil {
-			return nil, err
-		}
-		if id == 0 {
-			return nil, nil
-		}
-		return json.RawMessage(fmt.Sprintf(`{"id":%d}`, id)), nil
-	}
-	var ref fields
-	if json.Unmarshal(raw, &ref) == nil && ref != nil {
-		idRaw, ok := ref["id"]
-		if !ok {
-			return nil, telemetry.NewCause("invalid picking reference")
-		}
-		id, err := pickingReferenceID(idRaw)
-		if err != nil {
-			return nil, err
-		}
-		if id == 0 {
-			return nil, nil
-		}
-		return raw, nil
-	}
-	// A bare number or numeric text is a reference ID too. Bare 0 and "0" are
-	// unset; a negative or unparseable value is an error.
-	id, err := pickingReferenceID(raw)
-	if err != nil {
-		return nil, err
-	}
-	if id == 0 {
-		return nil, nil
-	}
-	return json.RawMessage(fmt.Sprintf(`{"id":%d}`, id)), nil
-}
-
-// pickingReferenceID reads an Olist reference ID, as a number or as numeric
-// text. An absent or null value is 0. A negative or unparseable value is an
-// error.
-func pickingReferenceID(raw json.RawMessage) (int64, error) {
-	if len(raw) == 0 || string(raw) == "null" {
-		return 0, nil
-	}
-	var id int64
-	if json.Unmarshal(raw, &id) == nil {
-		if id < 0 {
-			return 0, telemetry.NewCause("negative picking reference")
-		}
-		return id, nil
-	}
-	var text string
-	if json.Unmarshal(raw, &text) != nil {
-		return 0, telemetry.NewCause("invalid picking reference")
-	}
-	parsed, err := strconv.ParseInt(text, 10, 64)
-	if err != nil {
-		return 0, telemetry.NewCause("invalid picking reference")
-	}
-	if parsed < 0 {
-		return 0, telemetry.NewCause("negative picking reference")
-	}
-	return parsed, nil
-}
-
 // storePickingReference keeps the key of a reference row. A target with its own
 // typed rows (the order) is linked only when the replica already holds it: a
 // placeholder would not carry the typed columns that D0067 requires.
-func storePickingReference(ctx context.Context, tx Tx, account, resource string, revision int64, body []byte) (*int64, error) {
+func storePickingReference(ctx context.Context, tx Tx, account, resource string, revision int64, value decoded.Reference) (*int64, error) {
 	spec, ok := ResourceByName(resource)
 	if !ok {
 		return nil, telemetry.NewCause("unknown picking reference resource")
 	}
 	if spec.Reference {
-		return StoreReference(ctx, tx, account, resource, revision, body, false)
+		return StoreReference(ctx, tx, account, resource, revision, value, false)
 	}
-	id := ReferenceID(body)
+	id := value.ID()
 	if id <= 0 {
 		return nil, nil
 	}
@@ -248,11 +176,11 @@ func storePickingReference(ctx context.Context, tx Tx, account, resource string,
 func storePickingReferences(ctx context.Context, tx Tx, account string, refs []pickingReference, revision int64, item fields) (map[string]*int64, error) {
 	keys := make(map[string]*int64, len(refs))
 	for _, ref := range refs {
-		body, err := pickingReferenceBody(item[ref.path], ref.scalar)
+		value, err := olistReference(item[ref.path])
 		if err != nil {
 			return nil, err
 		}
-		key, err := storePickingReference(ctx, tx, account, ref.target.Name, revision, body)
+		key, err := storePickingReference(ctx, tx, account, ref.target.Name, revision, value)
 		if err != nil {
 			return nil, err
 		}
@@ -351,25 +279,29 @@ func storePickingOrderDetail(ctx context.Context, tx Tx, account string, upstrea
 	if err != nil {
 		return err
 	}
-	rows, err := childItems(item, "itens")
-	if err != nil || rows == nil {
+	rows, err := item.collection("itens")
+	if err != nil {
 		return err
 	}
-	return pickingOrderItems.replaceChildLinks(ctx, tx, account, id, revision, revision, rows, storePickingOrderItem)
+	if !rows.Present() {
+		// The detail does not carry the items: the stored rows stay.
+		return nil
+	}
+	return pickingOrderItems.replaceChildLinks(ctx, tx, account, id, revision, revision, rows.Rows(), storePickingOrderItem)
 }
 
-func storePickingOrderItem(ctx context.Context, tx Tx, account string, pickingOrderID, ordinal, revision int64, body []byte) error {
+func storePickingOrderItem(ctx context.Context, tx Tx, account string, pickingOrderID, ordinal, revision int64, body []byte) (bool, error) {
 	var item fields
 	if json.Unmarshal(body, &item) != nil || item == nil {
-		return telemetry.NewCause("invalid picking order item")
+		return false, telemetry.NewCause("invalid picking order item")
 	}
-	productBody, err := pickingReferenceBody(item["produto"], false)
+	productRef, err := olistReference(item["produto"])
 	if err != nil {
-		return err
+		return false, err
 	}
-	product, err := StoreReference(ctx, tx, account, Products.Name, revision, productBody, false)
+	product, err := StoreReference(ctx, tx, account, Products.Name, revision, productRef, false)
 	if err != nil {
-		return err
+		return false, err
 	}
 	typed := pickingOrderItems.typedProjection(true, "i", "raw")
 	_, err = tx.Exec(ctx, `INSERT INTO `+pickingOrderItems.Table()+` AS i
@@ -380,5 +312,5 @@ func storePickingOrderItem(ctx context.Context, tx Tx, account string, pickingOr
  revision=excluded.revision,synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0,`+referenceAssignment("i", "product_id", "raw", "produto")+typed.assignments+`
  WHERE replica.observation_is_current(i.revision,excluded.revision,NULL,NULL)`,
 		account, pickingOrderID, ordinal, body, revision, product)
-	return err
+	return true, err
 }
