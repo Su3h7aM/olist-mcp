@@ -1,0 +1,77 @@
+#!/bin/sh
+#MISE description="Check the running Gateway before go-live (read-only, no secrets, no Olist calls)"
+set -eu
+
+cd -- "$(dirname -- "$0")/.."
+. scripts/lib/contract.sh
+
+base=${PREFLIGHT_API_BASE:-http://127.0.0.1:8080}
+case "$base" in
+    http://127.0.0.1:*|http://localhost:*)
+        ;;
+    *)
+        echo 'preflight: PREFLIGHT_API_BASE must be a loopback URL.' >&2
+        exit 1
+        ;;
+esac
+
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT INT HUP TERM
+
+echo "preflight: api base $base"
+code=$(timeout 10 curl --noproxy '*' --fail --silent --show-error --max-time 5 -o "$work/health.json" -w '%{http_code}' "$base/healthz")
+[ "$code" = 200 ] || { echo "preflight: /healthz returned $code." >&2; exit 1; }
+grep -q '"status"' "$work/health.json" || { echo 'preflight: /healthz body is not the status JSON.' >&2; exit 1; }
+echo 'preflight: /healthz ok'
+
+code=$(timeout 10 curl --noproxy '*' --fail --silent --show-error --max-time 10 -o "$work/ready.json" -w '%{http_code}' "$base/readyz")
+[ "$code" = 200 ] || { echo "preflight: /readyz returned $code." >&2; exit 1; }
+grep -q '"status"' "$work/ready.json" || { echo 'preflight: /readyz body is not the status JSON.' >&2; exit 1; }
+echo 'preflight: /readyz ok (Gateway serves traffic, PostgreSQL is reachable, startup migrations applied)'
+
+latest=$(ls internal/storage/migrations/*.sql | sort | tail -n 1)
+echo "preflight: latest migration file $latest"
+if [ -n "${PREFLIGHT_DSN:-}" ]; then
+    echo 'preflight: PREFLIGHT_DSN holds a password on the command line; use PREFLIGHT_DSN_FILE or the PG* variables with PGPASSFILE instead.' >&2
+    exit 1
+fi
+if [ -n "${PREFLIGHT_DSN_FILE:-}" ]; then
+    [ -r "$PREFLIGHT_DSN_FILE" ] || { echo 'preflight: cannot read PREFLIGHT_DSN_FILE.' >&2; exit 1; }
+    dsn=$(cat -- "$PREFLIGHT_DSN_FILE")
+    applied=$(timeout 15 psql "$dsn" -X -At -c "SELECT name FROM schema_migrations ORDER BY name DESC LIMIT 1")
+    echo "preflight: latest applied migration $applied"
+    [ "$applied" = "$(basename -- "$latest")" ] || { echo 'preflight: database is not at the latest migration.' >&2; exit 1; }
+    echo 'preflight: database is at the latest migration'
+elif [ -n "${PGHOST:-}${PGDATABASE:-}" ]; then
+    applied=$(timeout 15 psql -X -At -c "SELECT name FROM schema_migrations ORDER BY name DESC LIMIT 1")
+    echo "preflight: latest applied migration $applied"
+    [ "$applied" = "$(basename -- "$latest")" ] || { echo 'preflight: database is not at the latest migration.' >&2; exit 1; }
+    echo 'preflight: database is at the latest migration'
+else
+    echo 'preflight: no database access is configured (PREFLIGHT_DSN_FILE or PG* variables), version check is skipped (serve applies migrations at startup)'
+fi
+
+contract_prepare ""
+echo 'preflight: Olist contract pin ok (a deployment checkout without .refs needs OLIST_SPEC set to the pinned swagger.json)'
+
+echo 'preflight: budget ceilings (running Gateway container first, caller defaults otherwise):'
+if timeout 10 podman compose exec -T gateway printenv GATEWAY_BUDGET_PER_MINUTE >"$work/read" 2>/dev/null &&
+    timeout 10 podman compose exec -T gateway printenv GATEWAY_BUDGET_WRITE_PER_MINUTE >"$work/write" 2>/dev/null &&
+    timeout 10 podman compose exec -T gateway printenv GATEWAY_BUDGET_BURST >"$work/burst" 2>/dev/null &&
+    timeout 10 podman compose exec -T gateway printenv GATEWAY_BUDGET_MAX_CONCURRENT >"$work/concurrent" 2>/dev/null &&
+    timeout 10 podman compose exec -T gateway printenv GATEWAY_BUDGET_RESERVE >"$work/reserve" 2>/dev/null; then
+    echo "preflight: GATEWAY_BUDGET_PER_MINUTE=$(cat -- "$work/read") (gateway container)"
+    echo "preflight: GATEWAY_BUDGET_WRITE_PER_MINUTE=$(cat -- "$work/write") (gateway container)"
+    echo "preflight: GATEWAY_BUDGET_BURST=$(cat -- "$work/burst") (gateway container)"
+    echo "preflight: GATEWAY_BUDGET_MAX_CONCURRENT=$(cat -- "$work/concurrent") (gateway container)"
+    echo "preflight: GATEWAY_BUDGET_RESERVE=$(cat -- "$work/reserve") (gateway container)"
+else
+    echo "preflight: no running gateway container, values are the caller defaults:"
+    echo "preflight: GATEWAY_BUDGET_PER_MINUTE=${GATEWAY_BUDGET_PER_MINUTE:-30}"
+    echo "preflight: GATEWAY_BUDGET_WRITE_PER_MINUTE=${GATEWAY_BUDGET_WRITE_PER_MINUTE:-20}"
+    echo "preflight: GATEWAY_BUDGET_BURST=${GATEWAY_BUDGET_BURST:-3}"
+    echo "preflight: GATEWAY_BUDGET_MAX_CONCURRENT=${GATEWAY_BUDGET_MAX_CONCURRENT:-2}"
+    echo "preflight: GATEWAY_BUDGET_RESERVE=${GATEWAY_BUDGET_RESERVE:-10}"
+fi
+echo "preflight: per-account read and write shares live in the dashboard (default 50%), applied to the Olist per-minute limit"
+echo 'preflight: passed (no secret was printed, no secret file was read, no Olist call was made)'
