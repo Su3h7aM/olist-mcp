@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/keyring"
@@ -51,6 +52,9 @@ func bootstrap(ctx context.Context, contract *olistfake.Contract, path, account 
 	store := storage.New(pool, keyring)
 	if err := clearPilotAuth(ctx, pool, id); err != nil {
 		return stageError("clear copied authorization", err)
+	}
+	if _, err := store.UpdateBudgetShare(ctx, slug, accounts.BudgetShare{}, storage.AuditEvent{Action: "account.budget"}); err != nil {
+		return stageError("use the sandbox request budget", err)
 	}
 	if err := store.UpdateClientCredentials(ctx, slug, "sandbox", []byte(rand.Text()), storage.AuditEvent{Action: "account.credentials"}); err != nil {
 		return stageError("replace the OAuth client", err)

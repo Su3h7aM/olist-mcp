@@ -113,6 +113,9 @@ func TestFakeContractHTTP(t *testing.T) {
 	call("POST", "/_sandbox/rate-limit", `{"count":1,"operation":"ListarContatosAction"}`, 204)
 	call("GET", APIPath+"/contatos", "", 429)
 	w := call("GET", APIPath+"/contatos?nome=example&offset=1&limit=1", "", 200)
+	if w.Header().Get("X-RateLimit-Limit") != sandboxMinuteLimit {
+		t.Fatal("successful read did not report the sandbox request limit")
+	}
 	if w.Body.String() != `{"itens":[{"id":1,"nome":"Example"}],"paginacao":{"limit":1,"offset":1,"total":2}}` {
 		t.Fatalf("unexpected page: %s", w.Body)
 	}
@@ -124,6 +127,9 @@ func TestFakeContractHTTP(t *testing.T) {
 	}
 	call("GET", APIPath+"/notas/99/comprovante", "", 404)
 	created := call("POST", APIPath+"/pedidos", `{"observacoes":"Fictional"}`, 200)
+	if created.Header().Get("X-RateLimit-Limit") != sandboxMinuteLimit {
+		t.Fatal("successful write did not report the sandbox request limit")
+	}
 	var row struct{ ID int64 }
 	if err := json.Unmarshal(created.Body.Bytes(), &row); err != nil || row.ID <= 0 {
 		t.Fatalf("create response: %s", created.Body)

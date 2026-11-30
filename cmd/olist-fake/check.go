@@ -304,7 +304,7 @@ func expectedWrites() []expectedWrite {
 func (c *checker) write(ctx context.Context, op catalog.Operation, tool sandboxTool) error {
 	inputSchema, err := c.mcp.describe(ctx, "tool", tool.Name)
 	if err != nil {
-		return err
+		return fmt.Errorf("describe write tool: %w", err)
 	}
 	ids, path := c.writeTarget(ctx, op)
 	if len(ids) != len(op.PathParams) {
@@ -388,7 +388,7 @@ func (c *checker) write(ctx context.Context, op catalog.Operation, tool sandboxT
 	}
 	var res mcpResult
 	if err := c.mcp.request(ctx, "tools/call", tool.Name, args, &res); err != nil {
-		return err
+		return fmt.Errorf("call write tool: %w", err)
 	}
 	var write struct {
 		Status int

@@ -213,6 +213,13 @@ func (s *Server) seedRoute(spec replica.ResourceSpec, row seedRow, op operation)
 		item := decodeObject(row.listed)
 		if item == nil {
 			item = detail
+			if spec.Resource == replica.StockItems && item != nil {
+				item = maps.Clone(item)
+				item["idProduto"] = id
+				if code := item["codigo"]; code != nil {
+					item["sku"] = code
+				}
+			}
 		}
 		if len(item) != 0 {
 			if schema := s.contract.itemSchema(op); schema != nil {
@@ -235,6 +242,12 @@ func (s *Server) seedRoute(spec replica.ResourceSpec, row seedRow, op operation)
 		return ""
 	}
 	if path, ok := bindPath(op.Path, row.ids); ok && len(detail) != 0 {
+		if op.ID == replica.GetStockItem && detail["id"] == nil {
+			detail["id"] = id
+			if sku := detail["sku"]; sku != nil {
+				detail["codigo"] = sku
+			}
+		}
 		s.seed.Records[path] = s.contract.project(op.response, detail)
 	}
 	return ""

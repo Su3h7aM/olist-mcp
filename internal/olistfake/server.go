@@ -20,6 +20,9 @@ const (
 	APIPath   = "/public-api/v3"
 	TokenPath = "/oauth/token"
 	maxBody   = 8 << 20
+
+	// Keep the Gateway's request pacing active without inheriting the pilot plan.
+	sandboxMinuteLimit = "240"
 )
 
 // Seed holds one account's isolated OAuth pair and upstream observations.
@@ -114,6 +117,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mutex.Unlock()
 	if res.mime != "" {
 		w.Header().Set("Content-Type", res.mime)
+	}
+	if res.status >= http.StatusOK && res.status < http.StatusMultipleChoices && strings.HasPrefix(r.URL.Path, APIPath+"/") {
+		w.Header().Set("X-RateLimit-Limit", sandboxMinuteLimit)
 	}
 	if res.status == http.StatusTooManyRequests {
 		w.Header().Set("Retry-After", "1")

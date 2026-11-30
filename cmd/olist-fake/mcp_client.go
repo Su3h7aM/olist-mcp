@@ -85,7 +85,14 @@ func (c mcpClient) request(ctx context.Context, method, name string, arguments m
 	}
 	response, err := c.client.Do(req)
 	if err != nil {
-		return errors.New("MCP transport failed or timed out")
+		switch {
+		case errors.Is(ctx.Err(), context.DeadlineExceeded):
+			return errors.New("sandbox check deadline expired")
+		case errors.Is(err, context.DeadlineExceeded):
+			return errors.New("MCP request timed out")
+		default:
+			return errors.New("MCP transport failed")
+		}
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
