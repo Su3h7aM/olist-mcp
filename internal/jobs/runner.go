@@ -15,6 +15,15 @@ var ErrStopTimeout = telemetry.NewCause("job stop timeout")
 
 var errStartCanceled = telemetry.NewCause("job canceled before handler start")
 
+// ReleaseTimeout bounds one lease release after a stop timeout. It never
+// shares the handler drain budget, so the release still reaches the
+// database when the pool is busy or the host is loaded.
+const ReleaseTimeout = 5 * time.Second
+
+func releaseContext() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), ReleaseTimeout)
+}
+
 // Handler processes a job. It must stop when its context is canceled. It may
 // resume from a saved checkpoint and must make external side effects idempotent.
 type Handler func(context.Context, *Work) error
@@ -115,7 +124,7 @@ func (r *Runner) runLease(parent context.Context, lease *lease) error {
 	}
 	if parent.Err() != nil {
 		defer func() { report("release", lease.close()) }()
-		ctx, cancel := context.WithTimeout(context.Background(), r.config.StopTimeout)
+		ctx, cancel := releaseContext()
 		defer cancel()
 		return report("release", lease.release(ctx, r.queue.pool))
 	}
@@ -160,7 +169,8 @@ func (r *Runner) runLease(parent context.Context, lease *lease) error {
 	case <-ctx.Done():
 	case <-parent.Done():
 		stopDeadline = time.Now().Add(r.config.StopTimeout)
-		// Leave time to return the lease after canceling a slow handler.
+		// Cancel a slow handler when the drain budget ends. The release that
+		// follows runs under its own deadline.
 		reserve := min(r.config.StopTimeout/4, 100*time.Millisecond)
 		timer := time.NewTimer(time.Until(stopDeadline.Add(-reserve)))
 		defer timer.Stop()
@@ -186,18 +196,20 @@ func (r *Runner) runLease(parent context.Context, lease *lease) error {
 	} else {
 		defer cleanup()
 	}
+	if errors.Is(cause, ErrStopTimeout) {
+		releaseCtx, releaseStop := releaseContext()
+		defer releaseStop()
+		report("stop", cause)
+		if err := lease.release(releaseCtx, r.queue.pool); err != nil {
+			return errors.Join(cause, report("release", err))
+		}
+		return cause
+	}
 	if stopDeadline.IsZero() {
 		stopDeadline = time.Now().Add(cleanupTimeout)
 	}
 	finishCtx, stop := context.WithDeadline(context.Background(), stopDeadline)
 	defer stop()
-	if errors.Is(cause, ErrStopTimeout) {
-		report("stop", cause)
-		if err := lease.release(finishCtx, r.queue.pool); err != nil {
-			return errors.Join(cause, report("release", err))
-		}
-		return cause
-	}
 	if cause != nil {
 		return report("heartbeat", cause)
 	}

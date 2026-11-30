@@ -128,6 +128,9 @@ func testJobsConfig() jobs.Config {
 	return config
 }
 
+// shutdownMargin covers scheduling delay after the drain and release budgets end.
+const shutdownMargin = 2 * time.Second
+
 type testWorker struct {
 	stop   context.CancelFunc
 	done   chan struct{}
@@ -428,10 +431,12 @@ func TestJobsShutdownReleasesLease(t *testing.T) {
 		return ctx.Err()
 	})
 	awaitJobValue(t, db.ctx, started)
-	stopCtx, cancel := context.WithTimeout(db.ctx, config.StopTimeout+125*time.Millisecond)
-	defer cancel()
 	worker.stop()
-	if err := worker.wait(t, stopCtx); err != jobs.ErrStopTimeout {
+	// The return is synchronized on the worker result, bounded by the drain
+	// and release budgets. The suite backstop still bounds a hung shutdown.
+	shutdown, cancel := context.WithTimeout(db.ctx, config.StopTimeout+jobs.ReleaseTimeout+shutdownMargin)
+	defer cancel()
+	if err := worker.wait(t, shutdown); err != jobs.ErrStopTimeout {
 		t.Fatalf("shutdown returned %v, want stop timeout", err)
 	}
 	select {
@@ -472,26 +477,38 @@ func TestJobsShutdownRollsBackActiveCheckpoint(t *testing.T) {
 	db.exec(t, `CREATE TABLE job_test_data (value integer PRIMARY KEY)`)
 	id := db.enqueue(t, 0, "active-checkpoint")
 	started := make(chan struct{}, 1)
+	ended := make(chan struct{})
 	config := testJobsConfig()
 	config.LeaseDuration = 30 * time.Second
 	config.StopTimeout = 400 * time.Millisecond
 	worker := db.start(t, config, func(_ context.Context, work *jobs.Work) error {
+		defer close(ended)
 		return work.Save(jobs.Progress{Checkpoint: json.RawMessage(`1`)}, func(ctx context.Context, tx jobs.Tx) error {
 			if _, err := tx.Exec(ctx, `INSERT INTO job_test_data (value) VALUES (1)`); err != nil {
 				return err
 			}
 			started <- struct{}{}
 			_, err := tx.Exec(ctx, `SELECT pg_sleep(10)`)
+			if err != nil {
+				// Hold the only connection past the drain budget. A release
+				// that shares the drain deadline misses it every run.
+				time.Sleep(300 * time.Millisecond)
+			}
 			return err
 		})
 	})
 	awaitJobValue(t, db.ctx, started)
-	stopCtx, cancel := context.WithTimeout(db.ctx, config.StopTimeout+125*time.Millisecond)
-	defer cancel()
 	worker.stop()
-	if err := worker.wait(t, stopCtx); err != jobs.ErrStopTimeout {
+	// The return is synchronized on the worker result, bounded by the drain
+	// and release budgets. The suite backstop still bounds a hung shutdown.
+	shutdown, cancel := context.WithTimeout(db.ctx, config.StopTimeout+jobs.ReleaseTimeout+shutdownMargin)
+	defer cancel()
+	if err := worker.wait(t, shutdown); err != jobs.ErrStopTimeout {
 		t.Fatalf("shutdown returned %v, want only the stop timeout", err)
 	}
+	// The handler may still hold its transaction when Run returns. Read the
+	// row and the data only after the handler ends.
+	awaitJobValue(t, db.ctx, ended)
 	if row := db.row(t, id); row.state != "pending" || row.attempts != 0 || row.expiry != nil || len(row.checkpoint) != 0 {
 		t.Fatalf("shutdown left a lease or checkpoint: %+v", row)
 	}
