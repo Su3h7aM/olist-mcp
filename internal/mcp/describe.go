@@ -32,7 +32,7 @@ func (t *tools) registerDescribe(service *sdk.Server) {
 			{Required: []string{"tool"}, Not: &jsonschema.Schema{Required: []string{"relation"}}},
 		},
 	}
-	registerTool(t, service, spec, schema, schema,
+	registerTool(t, service, spec, schema, objectInputSchema(schema),
 		&sdk.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(false), OpenWorldHint: new(false)}, t.describe)
 }
 

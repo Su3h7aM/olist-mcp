@@ -60,6 +60,47 @@ func TestWriteToolsCoverMirrorOperations(t *testing.T) {
 	}
 }
 
+func TestCompactWriteBodyTypes(t *testing.T) {
+	want := map[string]string{"create_order": "object", "add_order_markers": "array"}
+	for _, mutation := range writeTools() {
+		typ, ok := want[mutation.spec.name]
+		if !ok {
+			continue
+		}
+		body := compactWriteSchema(mutation.schema()).Properties["body"]
+		data, err := json.Marshal(body)
+		if err != nil || string(data) != `{"type":"`+typ+`"}` {
+			t.Errorf("%s lists body as %s, want only type %s", mutation.spec.name, data, typ)
+		}
+		delete(want, mutation.spec.name)
+	}
+	if len(want) != 0 {
+		t.Errorf("missing write tools %v", want)
+	}
+}
+
+func TestWriteValidationRejectsUnknownTopLevelArgument(t *testing.T) {
+	for _, mutation := range writeTools() {
+		if mutation.spec.name != "create_order" {
+			continue
+		}
+		resolved, err := mutation.schema().Resolve(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		args := map[string]any{"account": "test", "idempotency_key": "write-fixture", "body": map[string]any{}}
+		if err := resolved.Validate(args); err != nil {
+			t.Fatalf("write fixture is invalid: %v", err)
+		}
+		args["unknown"] = true
+		if err := resolved.Validate(args); err == nil {
+			t.Fatal("write validation accepted an unknown top-level argument")
+		}
+		return
+	}
+	t.Fatal("create_order is absent from the write catalog")
+}
+
 func TestMultipartWriteReplay(t *testing.T) {
 	var root jsonschema.Schema
 	if err := json.Unmarshal([]byte(`{

@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/policy"
 	"github.com/Su3h7aM/olist-mcp/internal/proxy"
 )
@@ -111,5 +113,108 @@ func TestStatelessCapabilities(t *testing.T) {
 				t.Errorf("Cache-Control = %q", cache)
 			}
 		})
+	}
+}
+
+type discoveryReader struct{ TypedReader }
+
+func (discoveryReader) ReadSchema(*policy.Credential) map[string]any {
+	return map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
+		"include": map[string]any{"type": "array", "items": map[string]any{"type": "object", "additionalProperties": false}},
+		"count":   map[string]any{"type": "boolean", "default": false},
+	}}
+}
+
+func TestToolListUsesObjectSchemas(t *testing.T) {
+	grants := make(map[catalog.Scope]policy.Grant)
+	for _, op := range catalog.Operations() {
+		if scope := op.Scope(); scope.Supported() {
+			grants[scope] = nil
+		}
+	}
+	credential := &policy.Credential{ID: "test", Accounts: map[string]map[catalog.Scope]policy.Grant{"test": grants}}
+	handler, err := New(TypedRead{Reader: discoveryReader{}}, nil, struct{ Writer }{}, struct{ DocumentReader }{}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "http://localhost/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Accept", "application/json, text/event-stream")
+	request = request.WithContext(proxy.WithCredential(request.Context(), credential))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	var message struct {
+		Result struct {
+			Tools []struct {
+				Name        string
+				InputSchema any
+			}
+		}
+	}
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &message) != nil {
+		t.Fatalf("invalid tools/list response (HTTP %d)", response.Code)
+	}
+	want := map[string]bool{readTool: true, describeTool: true, documentTool: true}
+	for _, mutation := range writeTools() {
+		want[mutation.spec.name] = true
+	}
+	for _, tool := range message.Result.Tools {
+		if !want[tool.Name] {
+			t.Errorf("unexpected tool %s", tool.Name)
+		}
+		delete(want, tool.Name)
+		checkSchemaObjects(t, tool.Name, tool.InputSchema)
+		switch tool.Name {
+		case readTool:
+			props := tool.InputSchema.(map[string]any)["properties"].(map[string]any)
+			if props["count"].(map[string]any)["default"] != false {
+				t.Error("read schema lost its boolean default")
+			}
+		case "update_order":
+			props := tool.InputSchema.(map[string]any)["properties"].(map[string]any)
+			for _, name := range []string{"account", "idempotency_key", "id"} {
+				object, ok := props[name].(map[string]any)
+				if !ok || len(object) != 0 {
+					t.Errorf("%s.%s must be an empty object, got %v", tool.Name, name, props[name])
+				}
+			}
+		}
+	}
+	if len(want) != 0 {
+		t.Errorf("missing tools %v", want)
+	}
+}
+
+func checkSchemaObjects(t *testing.T, path string, value any) {
+	t.Helper()
+	object, ok := value.(map[string]any)
+	if !ok {
+		t.Errorf("%s must be a schema object, got %v", path, value)
+		return
+	}
+	for key, value := range object {
+		switch key {
+		case "properties", "patternProperties", "dependentSchemas", "$defs", "definitions":
+			children, ok := value.(map[string]any)
+			if !ok {
+				t.Errorf("%s.%s must be an object, got %v", path, key, value)
+				continue
+			}
+			for name, child := range children {
+				checkSchemaObjects(t, path+"."+key+"."+name, child)
+			}
+		case "oneOf", "anyOf", "allOf", "prefixItems":
+			children, ok := value.([]any)
+			if !ok {
+				t.Errorf("%s.%s must be an array, got %v", path, key, value)
+				continue
+			}
+			for index, child := range children {
+				checkSchemaObjects(t, fmt.Sprintf("%s.%s[%d]", path, key, index), child)
+			}
+		case "items", "additionalItems", "unevaluatedItems", "contains", "additionalProperties", "unevaluatedProperties",
+			"propertyNames", "not", "if", "then", "else", "contentSchema":
+			checkSchemaObjects(t, path+"."+key, value)
+		}
 	}
 }

@@ -1,6 +1,6 @@
 # MCP tool discovery
 
-Send `tools/list` to `/mcp` with your Gateway credential. The list shows the tools you can use. The compact `read` schema lists the allowed root entities and the common query arguments. Each write entry lists its top-level arguments, required names, and annotations.
+Send `tools/list` to `/mcp` with your Gateway credential. The list shows the tools you can use. The compact `read` schema lists the allowed root entities and the common query arguments. Each write entry lists its top-level arguments, required names, and annotations. Call `describe` for the full types and constraints of every write argument.
 
 Use `tools/call` with `name` set to `describe` and one of these argument objects.
 

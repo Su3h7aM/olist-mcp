@@ -18,10 +18,10 @@ const multipartMedia = "multipart/form-data"
 
 func multipartFields(root *jsonschema.Schema) map[string]bool {
 	fields := make(map[string]bool)
-	walkMultipartSchema(root, root.Properties["body"], func(schema *jsonschema.Schema) {
+	walkSchemaBranches(root, root.Properties["body"], func(schema *jsonschema.Schema) {
 		for name, field := range schema.Properties {
 			binary := false
-			walkMultipartSchema(root, field, func(part *jsonschema.Schema) {
+			walkSchemaBranches(root, field, func(part *jsonschema.Schema) {
 				if part.Format == "binary" {
 					part.Format = ""
 					part.ContentEncoding = "base64"
@@ -35,7 +35,7 @@ func multipartFields(root *jsonschema.Schema) map[string]bool {
 	return fields
 }
 
-func walkMultipartSchema(root, start *jsonschema.Schema, visit func(*jsonschema.Schema)) {
+func walkSchemaBranches(root, start *jsonschema.Schema, visit func(*jsonschema.Schema)) {
 	seen := make(map[*jsonschema.Schema]bool)
 	var walk func(*jsonschema.Schema)
 	walk = func(schema *jsonschema.Schema) {

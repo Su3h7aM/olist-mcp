@@ -92,10 +92,35 @@ func (spec tool) invalidArguments() *sdk.CallToolResult {
 	return toolError("invalid arguments")
 }
 
-func compactWriteSchema(full *jsonschema.Schema) *jsonschema.Schema {
-	compact := &jsonschema.Schema{Type: full.Type, Required: full.Required, Properties: make(map[string]*jsonschema.Schema, len(full.Properties))}
-	for name := range full.Properties {
-		compact.Properties[name] = &jsonschema.Schema{}
+type compactWriteInput struct {
+	Type       string                     `json:"type"`
+	Required   []string                   `json:"required"`
+	Properties map[string]compactWriteArg `json:"properties"`
+}
+
+type compactWriteArg struct {
+	Type any `json:"type,omitempty"`
+}
+
+func compactWriteSchema(full *jsonschema.Schema) compactWriteInput {
+	compact := compactWriteInput{Type: full.Type, Required: full.Required, Properties: make(map[string]compactWriteArg, len(full.Properties))}
+	for name, property := range full.Properties {
+		var typ any
+		switch {
+		case name == "account", name == "idempotency_key", name == "id":
+			// The full schema has these common types. Empty objects keep the listing small.
+		case property.Types != nil:
+			typ = property.Types
+		case property.Type != "":
+			typ = property.Type
+		default:
+			walkSchemaBranches(full, property, func(part *jsonschema.Schema) {
+				if typ == nil && part.Type != "" {
+					typ = part.Type
+				}
+			})
+		}
+		compact.Properties[name] = compactWriteArg{Type: typ}
 	}
 	return compact
 }

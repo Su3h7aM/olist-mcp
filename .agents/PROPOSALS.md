@@ -751,3 +751,18 @@ Labels below are dependencies for scheduling. The coordinator assigns issue IDs 
 Run A, B's protocol work and C in parallel where their `touches:` stay disjoint. Then run D beside F's storage work and G's MCP response work. Assign migration sequence numbers before parallel migration edits. Merge compiler and discovery edits in dependency order. Record the approved bounds, cursor contract, and coverage model in ARCH.md and the decision log when the coordinator accepts them.
 
 **Answer (coordinator, 2026-11-30).** Accepted as D0083 with the developer's changes: no `tax_id` redaction or opaque group identifier (an outside proxy masks personal data); seller identity across accounts is the seller's CPF; no `group_scope: "combined"`, groups stay per account; live window checks authorized with the read-only pilot credential; invoice windows follow the date the list filter really uses.
+
+### P0138-1: Fit typed write schemas within the tool listing limit
+
+- Date: 2026-11-30
+- Issue: 0138
+- Author: agent-2
+- Status: accepted (coordinator)
+
+**Context.** The full-grant listing uses 55,064 bytes with type-only write properties and no write `$defs`. The existing test requires fewer than 50,000 bytes. D0077 keeps descriptions, annotations, and required argument names in the listing. The write body types come from the pinned catalog. There are 77 object bodies and 26 array bodies.
+
+**Options.** Keep all property types and change the byte limit, which the issue currently forbids. Keep the limit and allow `{}` for selected common arguments, which requires an exception to the type rule. Move discovery details out of the listing, which needs a change to D0077 and could affect clients that use those details.
+
+**Recommendation.** Keep the limit and permit `{}` for enough common write arguments to fit. Keep the body type, required names, annotations, and descriptions. The full schema and call validation retain all types.
+
+**Answer (coordinator, 2026-11-30).** Keep the 50,000-byte bound (do not raise it). In the compact write listing, emit the JSON object `{}` (never the boolean `true`) for the common arguments `account`, `idempotency_key` and path IDs as needed to fit; keep the real top-level `type` of `body`, and of `query` if it fits. Keep the wire regression test (no boolean schema anywhere in `tools/list`) and assert that `{}` stays an object after marshal. Full types stay in `describe`.

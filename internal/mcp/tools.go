@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"iter"
@@ -57,7 +58,7 @@ func New(typed TypedRead, accounts Accounts, writer Writer, documents DocumentRe
 	return transport(service, tools.byName, origin)
 }
 
-func registerTool(tools *tools, service *sdk.Server, spec tool, validation, listing *jsonschema.Schema, annotations *sdk.ToolAnnotations, call func(context.Context, json.RawMessage) *sdk.CallToolResult) {
+func registerTool(tools *tools, service *sdk.Server, spec tool, validation *jsonschema.Schema, listing any, annotations *sdk.ToolAnnotations, call func(context.Context, json.RawMessage) *sdk.CallToolResult) {
 	resolved, err := validation.Resolve(nil)
 	if err != nil {
 		panic(err)
@@ -97,7 +98,7 @@ func (t *tools) filterTools(next sdk.MethodHandler) sdk.MethodHandler {
 				if item.Name == readTool {
 					if schema := t.typed.Reader.ReadSchema(credential); schema != nil {
 						listed := *item
-						listed.InputSchema = schema
+						listed.InputSchema = objectInputSchema(schema)
 						list.Tools = append(list.Tools, &listed)
 					}
 					continue
@@ -105,7 +106,7 @@ func (t *tools) filterTools(next sdk.MethodHandler) sdk.MethodHandler {
 				if item.Name == documentTool {
 					if _, schema, description := documentSchemas(credential); schema != nil {
 						listed := *item
-						listed.InputSchema, listed.Description = schema, description
+						listed.InputSchema, listed.Description = objectInputSchema(schema), description
 						list.Tools = append(list.Tools, &listed)
 					}
 					continue
@@ -200,4 +201,49 @@ func (t *tools) available(spec tool, credential *policy.Credential) bool {
 	default:
 		return spec.available(credential)
 	}
+}
+
+// Some MCP clients require objects for subschemas. Rewrite boolean schemas
+// for discovery only, since describe results and call validation use the originals.
+func objectInputSchema(schema any) any {
+	encoded, err := json.Marshal(schema)
+	if err != nil {
+		panic(err)
+	}
+	var value any
+	decoder := json.NewDecoder(bytes.NewReader(encoded))
+	decoder.UseNumber()
+	if err := decoder.Decode(&value); err != nil {
+		panic(err)
+	}
+	return replaceBooleanSchemas(value)
+}
+
+func replaceBooleanSchemas(value any) any {
+	switch schema := value.(type) {
+	case bool:
+		if schema {
+			return map[string]any{}
+		}
+		return map[string]any{"not": map[string]any{}}
+	case map[string]any:
+		for key, value := range schema {
+			switch key {
+			case "properties", "patternProperties", "dependentSchemas", "$defs", "definitions":
+				children := value.(map[string]any)
+				for name, child := range children {
+					children[name] = replaceBooleanSchemas(child)
+				}
+			case "oneOf", "anyOf", "allOf", "prefixItems":
+				children := value.([]any)
+				for index, child := range children {
+					children[index] = replaceBooleanSchemas(child)
+				}
+			case "items", "additionalItems", "unevaluatedItems", "contains", "additionalProperties", "unevaluatedProperties",
+				"propertyNames", "not", "if", "then", "else", "contentSchema":
+				schema[key] = replaceBooleanSchemas(value)
+			}
+		}
+	}
+	return value
 }
