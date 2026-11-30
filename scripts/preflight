@@ -6,27 +6,35 @@ cd -- "$(dirname -- "$0")/.."
 . scripts/lib/contract.sh
 
 base=${PREFLIGHT_API_BASE:-http://127.0.0.1:8080}
+invalid_base() {
+    echo 'preflight: PREFLIGHT_API_BASE must be an HTTP loopback host with a port from 1 to 65535.' >&2
+    exit 1
+}
 case "$base" in
-    http://127.0.0.1:*|http://localhost:*)
-        ;;
-    *)
-        echo 'preflight: PREFLIGHT_API_BASE must be a loopback URL.' >&2
-        exit 1
-        ;;
+    http://127.0.0.1:*) port=${base#http://127.0.0.1:} ;;
+    http://localhost:*) port=${base#http://localhost:} ;;
+    http://\[::1\]:*) port=${base#http://\[::1\]:} ;;
+    *) invalid_base ;;
 esac
+case "$port" in
+    ''|*[!0123456789]*) invalid_base ;;
+esac
+[ "${#port}" -le 5 ] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || invalid_base
 
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT INT HUP TERM
 
-echo "preflight: api base $base"
-code=$(timeout 10 curl --noproxy '*' --fail --silent --show-error --max-time 5 -o "$work/health.json" -w '%{http_code}' "$base/healthz")
-[ "$code" = 200 ] || { echo "preflight: /healthz returned $code." >&2; exit 1; }
-grep -q '"status"' "$work/health.json" || { echo 'preflight: /healthz body is not the status JSON.' >&2; exit 1; }
+probe() {
+    endpoint=$1
+    if ! code=$(timeout 10 curl -q --noproxy '*' --silent --max-time "$2" -o "$work/status.json" -w '%{http_code}' "$base/$endpoint") || [ "$code" != 200 ]; then
+        printf 'preflight: /%s check failed (HTTP %s).\n' "$endpoint" "${code:-000}" >&2
+        exit 1
+    fi
+    grep -q '"status"' "$work/status.json" || { echo 'preflight: expected a status JSON response.' >&2; exit 1; }
+}
+probe healthz 5
 echo 'preflight: /healthz ok'
-
-code=$(timeout 10 curl --noproxy '*' --fail --silent --show-error --max-time 10 -o "$work/ready.json" -w '%{http_code}' "$base/readyz")
-[ "$code" = 200 ] || { echo "preflight: /readyz returned $code." >&2; exit 1; }
-grep -q '"status"' "$work/ready.json" || { echo 'preflight: /readyz body is not the status JSON.' >&2; exit 1; }
+probe readyz 10
 echo 'preflight: /readyz ok (Gateway serves traffic, PostgreSQL is reachable, startup migrations applied)'
 
 latest=$(ls internal/storage/migrations/*.sql | sort | tail -n 1)
@@ -54,24 +62,21 @@ fi
 contract_prepare ""
 echo 'preflight: Olist contract pin ok (a deployment checkout without .refs needs OLIST_SPEC set to the pinned swagger.json)'
 
-echo 'preflight: budget ceilings (running Gateway container first, caller defaults otherwise):'
-if timeout 10 podman compose exec -T gateway printenv GATEWAY_BUDGET_PER_MINUTE >"$work/read" 2>/dev/null &&
-    timeout 10 podman compose exec -T gateway printenv GATEWAY_BUDGET_WRITE_PER_MINUTE >"$work/write" 2>/dev/null &&
-    timeout 10 podman compose exec -T gateway printenv GATEWAY_BUDGET_BURST >"$work/burst" 2>/dev/null &&
-    timeout 10 podman compose exec -T gateway printenv GATEWAY_BUDGET_MAX_CONCURRENT >"$work/concurrent" 2>/dev/null &&
-    timeout 10 podman compose exec -T gateway printenv GATEWAY_BUDGET_RESERVE >"$work/reserve" 2>/dev/null; then
-    echo "preflight: GATEWAY_BUDGET_PER_MINUTE=$(cat -- "$work/read") (gateway container)"
-    echo "preflight: GATEWAY_BUDGET_WRITE_PER_MINUTE=$(cat -- "$work/write") (gateway container)"
-    echo "preflight: GATEWAY_BUDGET_BURST=$(cat -- "$work/burst") (gateway container)"
-    echo "preflight: GATEWAY_BUDGET_MAX_CONCURRENT=$(cat -- "$work/concurrent") (gateway container)"
-    echo "preflight: GATEWAY_BUDGET_RESERVE=$(cat -- "$work/reserve") (gateway container)"
-else
-    echo "preflight: no running gateway container, values are the caller defaults:"
-    echo "preflight: GATEWAY_BUDGET_PER_MINUTE=${GATEWAY_BUDGET_PER_MINUTE:-30}"
-    echo "preflight: GATEWAY_BUDGET_WRITE_PER_MINUTE=${GATEWAY_BUDGET_WRITE_PER_MINUTE:-20}"
-    echo "preflight: GATEWAY_BUDGET_BURST=${GATEWAY_BUDGET_BURST:-3}"
-    echo "preflight: GATEWAY_BUDGET_MAX_CONCURRENT=${GATEWAY_BUDGET_MAX_CONCURRENT:-2}"
-    echo "preflight: GATEWAY_BUDGET_RESERVE=${GATEWAY_BUDGET_RESERVE:-10}"
+echo 'preflight: budget ceilings (running Gateway container):'
+# Expand the container environment with the defaults in internal/config/proxy.go.
+# shellcheck disable=SC2016
+if ! budgets=$(timeout 10 "${CONTAINER_ENGINE:-podman}" compose \
+    -f "${GATEWAY_COMPOSE_FILE:-compose.yaml}" -f compose.backup.yaml \
+    exec -T gateway sh -c '
+        printf "preflight: GATEWAY_BUDGET_PER_MINUTE=%s\n" "${GATEWAY_BUDGET_PER_MINUTE:-30}"
+        printf "preflight: GATEWAY_BUDGET_WRITE_PER_MINUTE=%s\n" "${GATEWAY_BUDGET_WRITE_PER_MINUTE:-20}"
+        printf "preflight: GATEWAY_BUDGET_BURST=%s\n" "${GATEWAY_BUDGET_BURST:-3}"
+        printf "preflight: GATEWAY_BUDGET_MAX_CONCURRENT=%s\n" "${GATEWAY_BUDGET_MAX_CONCURRENT:-2}"
+        printf "preflight: GATEWAY_BUDGET_RESERVE=%s\n" "${GATEWAY_BUDGET_RESERVE:-10}"
+    ' 2>/dev/null); then
+    echo 'preflight: cannot read the running Gateway budget. Check the deployment Compose files and project.' >&2
+    exit 1
 fi
+printf '%s\n' "$budgets"
 echo "preflight: per-account read and write shares live in the dashboard (default 50%), applied to the Olist per-minute limit"
 echo 'preflight: passed (no secret was printed, no secret file was read, no Olist call was made)'

@@ -64,7 +64,7 @@ Ceilings and defaults (`internal/config/proxy.go:34`, [the Gateway runbook](gate
 | `GATEWAY_BUDGET_MAX_CONCURRENT` | 2 | parallel upstream slots (use 2 to 4) |
 | `GATEWAY_BUDGET_RESERVE` | 10 | remaining quota that forces a wait for the reset |
 
-Inside the share, live requests and writes go first, read-through next, background sync last. Sync uses what clients leave, with a small part kept free for clients. Raise the share only for an account that only the Gateway uses. The **Usage** page shows upstream attempts per account in the last minute. `scripts/preflight` prints the values from the running Gateway container, or the caller defaults when no container runs.
+Inside the share, live requests and writes go first, read-through next, background sync last. Sync uses what clients leave, with a small part kept free for clients. Raise the share only for an account that only the Gateway uses. The **Usage** page shows upstream attempts per account in the last minute. `scripts/preflight` uses the deployment Compose file list to read the running Gateway container. Set `GATEWAY_COMPOSE_FILE` if the deployment uses a different base file. Each unset or empty value uses the Gateway default in the table.
 
 ## 5. First-load expectations
 
@@ -90,14 +90,17 @@ Run the checks on the real account with the short-lived credential. Each row in 
 2. Read back: `GET /v1/orcamentos/<id>?contas=<slug>` and verify the mirror can read the new record.
 3. Update: `PUT /v1/orcamentos/<id>?contas=<slug>` with a new key and a fictional change. Read back and verify the change.
 4. Delete: `DELETE /v1/orcamentos/<id>?contas=<slug>` with a new key. Verify `204` with an empty body. Repeat with the same key and verify the same response. Confirm in Olist that the test record is gone.
-5. For a `fail` row in that table, repeat the sandbox check first and do not run the manual step.
+5. For a `fail` or `candidate` row, wait for the sandbox check on `dev` to pass before you run the manual step.
 6. Revoke the short-lived credential. Record only keys, types, counts and stages, never names, documents, amounts, emails or tokens.
 
 ## 8. Rollback
 
 1. Disable write grants: in **Credentials** remove `insert_edit` and `delete` or revoke the credential. New writes stop at once with `403`. Reads continue.
 2. Stop traffic at the tunnel, then stop writers. Keep PostgreSQL running.
-3. Restore as in [the recovery runbook](postgres-backup.md#recover-after-host-loss): fence the host, pick an explicit UTC target before the bad write, restore to a new empty volume with `pgbackrest restore`, start PostgreSQL with `archive_mode=off`, verify counts and timestamps, reload the independently recovered keyring, verify `/healthz`, `/readyz` and a limited read, take a new full backup, then resume traffic. Never resend writes from the restored log; restored refresh tokens may predate rotation, so reauthorize accounts as needed.
+3. Choose an explicit UTC restore point before the bad write. On the stopped deployment's database, list the `write_log` entries with `intended_at` or `finished_at` at or after that point. Include all unfinished entries, even those started before the restore point. Olist can apply a write before the Gateway records the result. Keep the list on protected storage for the operator. If the database is unavailable, recover a separate copy through the latest available WAL to recover the write list. Keep traffic stopped while you resolve any gap in the list.
+4. Restore PostgreSQL as in [the recovery runbook](postgres-backup.md#recover-after-host-loss). Fence the host, restore to a new empty volume with `pgbackrest restore`, start PostgreSQL with `archive_mode=off`, verify counts and timestamps, and reload the independently recovered keyring. Reauthorize accounts if restored refresh tokens predate a rotation.
+5. Olist keeps any writes it accepted after the restore point. Use the write list to inspect the affected records in each authorized Olist account. Correct each record by hand as needed. Include uncertain results in this review. Never replay writes from either log.
+6. Keep the tunnel closed. Check that the restored credentials have no write grants. Permit Gateway access to Olist for sync. Let the Gateway sync the affected accounts and resources, then verify that the replica reflects the corrected Olist records. Check coverage and errors on the **Sync** page. Verify `/healthz`, `/readyz` and a limited read. Take a new full backup before you resume traffic.
 
 ## 9. What to watch
 
