@@ -30,6 +30,16 @@ For a read within a date range, use `eq`, `in`, or both `gte` and `lte` on a sup
 
 A `data_not_ready` error gives the requested data and the recommended wait in seconds. Retry the same request after that wait. Monetary values carry `amount` and `currency`. A monetary sum gives `amount` with two decimal places. A numeric field that represents a quantity, dimension or rate gives a decimal string.
 
+## Relation dimensions
+
+Use a path from `x-dimensions` in the `where` or `group_by` arguments. Each path follows one or more to-one relations. `group_by` works without an `include`. Account grants and fixed filters apply at each step.
+
+For example, `{"entity":"orders","accounts":["empresa_01"],"group_by":["seller.id"],"count":true}` groups orders by seller. An ID group gives an object such as `"seller.id":{"id":17,"label":"North"}`. Category IDs give the category path as the label for product categories. A label change keeps the same group ID.
+
+For several accounts, use `customer.tax_id`, `seller.cpf` or `product.sku` to identify the related record. `seller.tax_id` also selects the seller CPF. Send CPF and CNPJ values as strings of digits. Send SKUs with their original case and leading zeros. An Olist ID filter or group requires one account. The response gives each account its own groups. If multiple records in one account share a key, the group includes the facts for all of those records.
+
+An absent reference, an excluded target, or a target with a missing business key gives a null group. A predicate on a dimension with a null value matches no records. If the Gateway cannot verify a populated reference, `data_not_ready` names the path.
+
 ## Live documents
 
 Call `describe` with `{"tool":"read_document"}` to see the document kinds and accounts your credential can use. Call `read_document` with `kind`, `account` and `owner_id`. For `shipment_labels`, also give the parent `group_id`.

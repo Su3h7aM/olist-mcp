@@ -205,6 +205,9 @@ func businessPredicates(t *testing.T, pool *pgxpool.Pool) map[string]businessPre
 		}
 		for _, entry := range where.Items.OneOf {
 			name := entry.Properties["field"].Enum[0].(string)
+			if strings.Contains(name, ".") {
+				continue
+			}
 			var operators []string
 			for _, op := range entry.Properties["operator"].Enum {
 				operators = append(operators, op.(string))

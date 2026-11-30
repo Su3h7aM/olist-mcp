@@ -42,7 +42,7 @@ func (r *TypedReader) ReadSchema(credential *policy.Credential) map[string]any {
 	root := maps.Clone(selection)
 	root["limit"] = maps.Clone(selection["limit"].(schema))
 	addRootProperties(root, enumSchema(entities), schema{"type": "string"}, true, true)
-	addGroupProperties(root, schema{"type": "string"}, schema{"type": "string"}, schema{"type": "string"}, runtimeReadLimits.Nodes)
+	addGroupProperties(root, schema{"type": "string"}, schema{"type": "string"}, schema{"type": "string"}, schema{"type": "string"}, runtimeReadLimits.Nodes)
 	root["sum"] = stringChoices
 	addRelationProperties(selection, schema{"type": "string"})
 	result := objectSchema(root, "entity")
@@ -82,24 +82,40 @@ func (r *TypedReader) DescribeRead(credential *policy.Credential, name string, p
 		selector := b.includeSelector(edge, accounts, len(path)+1)
 		selector["$defs"] = b.definitions
 		selector["x-relations"] = b.relationMap(index, accounts, len(path)+1)
+		addDimensions(selector, r.model.entities[index], r.model.describeDimensions(index, accounts, len(path)+1))
 		return selector
 	}
 	entity := r.model.entities[index]
 	root := b.selector(index, accounts, 1)
 	root["x-relations"] = b.relationMap(index, accounts, 1)
+	dimensions := r.model.describeDimensions(index, accounts, 1)
+	addDimensions(root, entity, dimensions)
 	props := root["properties"].(schema)
 	addRootProperties(props, enumSchema([]string{name}), enumSchema(slices.Sorted(maps.Keys(accounts))), entity.demand.operation != "", entity.listOperation != "")
 	if entity.listOperation != "" {
 		groupFields := fieldChoices(entity, groupField)
-		var dates, sums schema
-		if names := fieldChoices(entity, dateOrderField); len(names) != 0 {
-			dates = enumSchema(names)
+		dateFields := fieldChoices(entity, dateOrderField)
+		periodFields := slices.Clone(dateFields)
+		for _, d := range dimensions {
+			if groupField(d.field) {
+				groupFields = append(groupFields, d.name)
+			}
+			if dateOrderField(d.field) {
+				periodFields = append(periodFields, d.name)
+			}
+		}
+		var dates, periods, sums schema
+		if len(periodFields) != 0 {
+			periods = enumSchema(periodFields)
+		}
+		if len(dateFields) != 0 {
+			dates = enumSchema(dateFields)
 		}
 		if measures := fieldChoices(entity, sumField); len(measures) != 0 {
 			sums = enumSchema(measures)
 			props["sum"] = arraySchema(sums, len(measures))
 		}
-		addGroupProperties(props, enumSchema(groupFields), dates, sums, len(groupFields))
+		addGroupProperties(props, enumSchema(groupFields), dates, periods, sums, len(groupFields))
 	}
 	root["required"] = []string{"entity"}
 	root["$defs"] = b.definitions
@@ -142,14 +158,16 @@ func addRootProperties(props, entity, account schema, knownID, list bool) {
 	}
 }
 
-func addGroupProperties(props, fields, dates, sums schema, maximum int) {
+func addGroupProperties(props, fields, dates, periods, sums schema, maximum int) {
 	groups := fields
 	desc := enumSchema([]string{"desc"})
 	orders := []schema{objectSchema(schema{"metric": enumSchema([]string{"count"}), "direction": desc}, "metric", "direction")}
-	if dates != nil {
-		bucket := objectSchema(schema{"field": dates, "period": enumSchema(groupPeriods)}, "field", "period")
+	if periods != nil {
+		bucket := objectSchema(schema{"field": periods, "period": enumSchema(groupPeriods)}, "field", "period")
 		bucket["description"] = "Bucket starts are calendar dates in America/Sao_Paulo. Weeks start on Monday."
 		groups = schema{"oneOf": []schema{fields, bucket}}
+	}
+	if dates != nil {
 		orders = append(orders, objectSchema(schema{"field": dates, "direction": enumSchema([]string{"asc", "desc"})}, "field", "direction"))
 	}
 	if sums != nil {
@@ -254,22 +272,7 @@ func (b *discovery) addFieldProperties(props schema, entity entityDescriptor) {
 			if !filterField(field) {
 				continue
 			}
-			values := schema{"type": "string", "maxLength": 256}
-			switch {
-			case len(choices) != 0:
-				values = enumSchema(choices)
-			case field.kind == integer:
-				values = schema{"type": "integer"}
-			case field.kind == boolType:
-				values = schema{"type": "boolean"}
-			case field.kind == date:
-				values["format"] = "date"
-			case field.kind == timestamp:
-				values["format"] = "date-time"
-			case field.kind == decimal:
-				values["pattern"] = `^-?[0-9]+(\.[0-9]+)?$`
-			}
-			predicates = append(predicates, predicateSchema(enumSchema([]string{field.name}), filterOperatorChoices(field), values))
+			predicates = append(predicates, fieldPredicateSchema(field.name, field))
 		}
 		choices := arraySchema(enumSchema(fields), len(fields))
 		if len(detailFields) != 0 {
@@ -291,6 +294,30 @@ func (b *discovery) addFieldProperties(props schema, entity entityDescriptor) {
 	if _, ok := b.definitions[whereKey]; ok {
 		props["where"] = schemaRef(whereKey)
 	}
+}
+
+func fieldPredicateSchema(name string, field fieldDescriptor) schema {
+	return predicateSchema(enumSchema([]string{name}), filterOperatorChoices(field), fieldValueSchema(field))
+}
+
+func fieldValueSchema(field fieldDescriptor) schema {
+	choices := enumChoices(field)
+	values := schema{"type": "string", "maxLength": 256}
+	switch {
+	case len(choices) != 0:
+		values = enumSchema(choices)
+	case field.kind == integer:
+		values = schema{"type": "integer"}
+	case field.kind == boolType:
+		values = schema{"type": "boolean"}
+	case field.kind == date:
+		values["format"] = "date"
+	case field.kind == timestamp:
+		values["format"] = "date-time"
+	case field.kind == decimal:
+		values["pattern"] = `^-?[0-9]+(\.[0-9]+)?$`
+	}
+	return values
 }
 
 func (b *discovery) relation(edge relationDescriptor, accounts map[string]map[catalog.Scope]policy.Grant, depth int) schema {

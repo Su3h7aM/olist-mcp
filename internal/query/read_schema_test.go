@@ -182,3 +182,42 @@ func TestReadDiscoveryDateAndGroupOptions(t *testing.T) {
 		}
 	}
 }
+
+func TestReadDimensionSchemaUsesCommonAccountGrants(t *testing.T) {
+	model, err := testReadModel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := TypedReader{model: model}
+	orders, contacts := catalog.ParseScope("orders:read"), catalog.ParseScope("contacts:read")
+	credential := &policy.Credential{ID: "test", Accounts: map[string]map[catalog.Scope]policy.Grant{
+		"first": {orders: nil}, "second": {contacts: nil},
+	}}
+	const name = "customer.tax_id"
+	if dimensions, _ := reader.DescribeRead(credential, "orders")["x-dimensions"].(schema); dimensions[name] != nil {
+		t.Fatalf("dimension used grants from different accounts: %v", dimensions[name])
+	}
+	credential.Accounts["first"][contacts] = nil
+	description := reader.DescribeRead(credential, "orders")
+	dimensions := description["x-dimensions"].(schema)
+	entry := dimensions["customer.id"].(schema)
+	if dimensions[name] == nil || entry["business_key"] != name || entry["single_account"] != true || entry["label"] != "name" {
+		t.Fatalf("incorrect contact dimension metadata: %v", dimensions)
+	}
+	resolved, err := decodeReadSchema(t, description).Resolve(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range []string{
+		`{"entity":"orders","count":true,"group_by":["customer.tax_id"]}`,
+		`{"entity":"orders","fields":["id"],"where":[{"field":"customer.tax_id","operator":"eq","values":["01234567890"]}]}`,
+	} {
+		var value map[string]any
+		if err := json.Unmarshal([]byte(args), &value); err != nil {
+			t.Fatal(err)
+		}
+		if err := resolved.Validate(value); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

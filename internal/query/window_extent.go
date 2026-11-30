@@ -29,7 +29,7 @@ axis:
 		var lower, upper *time.Time
 		var points []time.Time
 		for _, filter := range filters {
-			if filter.Field.column != axis.DateField || filter.Field.kind != date || filter.Field.observed&detailObservation != 0 {
+			if filter.Field.target != nil || filter.Field.column != axis.DateField || filter.Field.kind != date || filter.Field.observed&detailObservation != 0 {
 				continue
 			}
 			day := filter.Values[0].(time.Time)

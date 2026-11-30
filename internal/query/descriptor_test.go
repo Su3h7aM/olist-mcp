@@ -22,6 +22,10 @@ func testReadModel() (readModel, error) {
 		replica.ReadColumn{Name: "total_value", Type: "numeric"},
 		replica.ReadColumn{Name: "created_at", Type: "date", Index: "fixture_index"},
 	)
+	columns["contacts"] = append(columns["contacts"],
+		replica.ReadColumn{Name: "name", Type: "text"},
+		replica.ReadColumn{Name: "tax_id", Type: "text", Index: "fixture_index"},
+	)
 	columns["order_items"] = []replica.ReadColumn{{Name: "ordinal", Type: "integer"}, {Name: "quantity", Type: "numeric"}}
 	columns["products"] = append(columns["products"], replica.ReadColumn{Name: "name", Type: "text", Index: "fixture_index"})
 	columns["purchase_orders"] = append(columns["purchase_orders"],
