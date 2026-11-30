@@ -162,6 +162,9 @@ func storeTagFields(ctx context.Context, tx Tx, account string, id, revision int
 
 const categoryTreeParentColumn = "product_category_id"
 
+// CategoryTreePath is the label observed in the full category tree.
+const CategoryTreePath = "category_path"
+
 func (r Resource) storeCategoryTreePage(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64, incremental bool) error {
 	if r != ProductCategories || page.Page.Offset != 0 || incremental {
 		return telemetry.NewCause("invalid category tree page")
@@ -173,8 +176,8 @@ func (r Resource) storeCategoryTreePage(ctx context.Context, tx Tx, account stri
 	var links []link
 	seen := make(map[int64]bool)
 	var position int64
-	var walk func([]byte, int64) error
-	walk = func(body []byte, parent int64) error {
+	var walk func([]byte, int64, string) error
+	walk = func(body []byte, parent int64, path string) error {
 		node, err := decodeObject(body, telemetry.NewCause("invalid category"))
 		if err != nil {
 			return err
@@ -190,12 +193,25 @@ func (r Resource) storeCategoryTreePage(ctx context.Context, tx Tx, account stri
 				return err
 			}
 		}
+		var name string
+		_ = json.Unmarshal(node["nome"], &name)
+		if name == "" {
+			_ = json.Unmarshal(node["descricao"], &name)
+		}
+		switch {
+		case name == "" || parent != 0 && path == "":
+			path = ""
+		case path == "":
+			path = name
+		default:
+			path += " / " + name
+		}
 		if _, err := tx.Exec(ctx, `INSERT INTO replica.product_categories AS p
- (account_id,olist_id,list_item,raw,revision,list_revision,name,description,detail_pending,product_category_id)
- SELECT $1,$2,$3,$3,$4,$4,COALESCE(r->>'nome',r->>'descricao'),r->>'descricao',true,NULL
+ (account_id,olist_id,list_item,raw,revision,list_revision,name,description,detail_pending,product_category_id,`+CategoryTreePath+`)
+ SELECT $1,$2,$3,$3,$4,$4,COALESCE(r->>'nome',r->>'descricao'),r->>'descricao',true,NULL,NULLIF($5,'')
  FROM (SELECT $3::jsonb r) s
  ON CONFLICT (account_id,olist_id) DO UPDATE SET
-  list_item=excluded.list_item,list_revision=excluded.list_revision,name=excluded.name,description=excluded.description,
+  list_item=excluded.list_item,list_revision=excluded.list_revision,name=excluded.name,description=excluded.description,`+CategoryTreePath+`=excluded.`+CategoryTreePath+`,
   `+categoryTreeParentColumn+`=NULL,
   detail_pending=p.detail_pending OR (p.revision<excluded.revision AND
    (p.detail IS NULL OR p.deleted_at IS NOT NULL OR p.list_item IS DISTINCT FROM excluded.list_item)),
@@ -203,7 +219,7 @@ func (r Resource) storeCategoryTreePage(ctx context.Context, tx Tx, account stri
   revision=CASE WHEN p.detail IS NULL OR p.deleted_at IS NOT NULL THEN excluded.revision ELSE p.revision END,
   synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0
  WHERE (p.deleted_at IS NULL OR p.revision<excluded.revision)
-  AND replica.observation_is_current(COALESCE(p.list_revision,0),excluded.list_revision,NULL,NULL)`, account, id, body, revision); err != nil {
+  AND replica.observation_is_current(COALESCE(p.list_revision,0),excluded.list_revision,NULL,NULL)`, account, id, body, revision, path); err != nil {
 			return err
 		}
 		if scan != 0 {
@@ -218,14 +234,14 @@ func (r Resource) storeCategoryTreePage(ctx context.Context, tx Tx, account stri
 			return err
 		}
 		for _, child := range children.Rows() {
-			if err := walk(child, id); err != nil {
+			if err := walk(child, id, path); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
 	for _, root := range page.Items {
-		if err := walk(root, 0); err != nil {
+		if err := walk(root, 0, ""); err != nil {
 			return err
 		}
 	}

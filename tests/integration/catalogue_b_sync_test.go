@@ -172,20 +172,20 @@ func TestProductCatalogueSync(t *testing.T) {
 			t.Fatalf("tag list for %s: group %q, tag %q, tag group %q", account, group, tag, tagGroup)
 		}
 		var count int
-		var child, parent, fullPath string
+		var child, parent, fullPath, treePath string
 		var linked, listItem, pending, loaded bool
 		if err := pool.QueryRow(ctx, `SELECT count(*) FROM replica.product_categories WHERE account_id=$1`, account).Scan(&count); err != nil {
 			t.Fatal(err)
 		}
-		if err := pool.QueryRow(ctx, `SELECT child.description,parent.description,parent.full_path,
+		if err := pool.QueryRow(ctx, `SELECT child.description,parent.description,parent.full_path,child.category_path,
  child.product_category_id=parent.id,child.list_item IS NOT NULL,child.detail_pending,child.detail_loaded
  FROM replica.product_categories child JOIN replica.product_categories parent
   ON parent.account_id=child.account_id AND parent.id=child.product_category_id
- WHERE child.account_id=$1 AND child.olist_id=10`, account).Scan(&child, &parent, &fullPath, &linked, &listItem, &pending, &loaded); err != nil {
+ WHERE child.account_id=$1 AND child.olist_id=10`, account).Scan(&child, &parent, &fullPath, &treePath, &linked, &listItem, &pending, &loaded); err != nil {
 			t.Fatal(err)
 		}
-		if count != 2 || child != "Child detail" || parent != "Root detail" || fullPath != "Root/Child" || !linked || !listItem || pending || !loaded {
-			t.Fatalf("category tree for %s: count %d, child %q, parent %q, path %q, linked %t, list %t, pending %t, loaded %t", account, count, child, parent, fullPath, linked, listItem, pending, loaded)
+		if count != 2 || child != "Child detail" || parent != "Root detail" || fullPath != "Root/Child" || treePath != "Root category / Child category" || !linked || !listItem || pending || !loaded {
+			t.Fatalf("category tree for %s: count %d, child %q, parent %q, path %q, tree path %q, linked %t, list %t, pending %t, loaded %t", account, count, child, parent, fullPath, treePath, linked, listItem, pending, loaded)
 		}
 	}
 
