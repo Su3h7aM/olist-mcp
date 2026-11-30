@@ -29,15 +29,8 @@ func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoin
 	var id int64
 	var listRevision *int64
 	table := s.spec.Resource.Table()
-	condition := policy.PendingPredicate
-	args := []any{work.AccountID}
-	if rolling {
-		condition = "NOT detail_pending AND list_item IS NOT NULL AND (detail_checked_at IS NULL OR detail_checked_at < $2)"
-		args = append(args, state.RefreshBefore)
-	}
-	err := s.pool.QueryRow(ctx, `SELECT olist_id,list_revision FROM `+table+`
- WHERE account_id=$1 AND `+condition+` AND missed_scans=0 AND deleted_at IS NULL
- ORDER BY `+policy.DetailOrder(rolling)+` LIMIT 1`, args...).Scan(&id, &listRevision)
+	query, args := PendingDetailQuery(s.spec, work.AccountID, rolling, state.RefreshBefore)
+	err := s.pool.QueryRow(ctx, query, args...).Scan(&id, &listRevision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if rolling {
 			state.LastRefresh, state.RefreshBefore = state.RefreshBefore, time.Time{}
@@ -132,6 +125,20 @@ func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoin
 		}
 		return nil
 	})
+}
+
+// PendingDetailQuery builds the selector shared by the worker and its schema tests.
+func PendingDetailQuery(spec replica.ResourceSpec, account string, rolling bool, refreshBefore time.Time) (string, []any) {
+	condition := spec.Detail.PendingPredicate
+	args := []any{account}
+	if rolling {
+		condition = "NOT detail_pending AND list_item IS NOT NULL AND (detail_checked_at IS NULL OR detail_checked_at < $2)"
+		args = append(args, refreshBefore)
+	}
+	query := `SELECT olist_id,list_revision FROM ` + spec.Resource.Table() + `
+ WHERE account_id=$1 AND ` + condition + ` AND missed_scans=0 AND deleted_at IS NULL
+ ORDER BY ` + spec.Detail.DetailOrder(rolling) + ` LIMIT 1`
+	return query, args
 }
 
 // parentID reads the Olist ID of the parent of one child row.
