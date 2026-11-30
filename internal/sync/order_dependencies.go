@@ -17,6 +17,10 @@ type observation struct {
 	body           []byte
 	parentRevision int64
 	status         int
+	// bounds are the date ranges that a collection read in windows used: the
+	// request that was sent and the window it covers. The store retires only
+	// inside the window.
+	bounds replica.WindowRange
 }
 
 func (o observation) failure(err error) error {

@@ -39,7 +39,7 @@ func (s *cycle) loadRelated(ctx context.Context, work *jobs.Work, state Checkpoi
 	if err != nil {
 		return err
 	}
-	body, status, err := s.collection(ctx, work.AccountID, request.Operation, ids, false)
+	body, status, err := s.collection(ctx, work.AccountID, request.Operation, ids, false, nil)
 	res = &olist.Response{Status: status, Body: body}
 	if err != nil {
 		return err

@@ -37,6 +37,26 @@ type childCollection struct {
 	// a collection older than the stored revision is refused. The receipts use
 	// "receipts".
 	parentCheck string
+	// parentKey keys a child by its parent and its Olist ID, for a record whose
+	// Olist ID is shared by several parents (the deposit balances of a product).
+	parentKey bool
+	// retire bounds the rows that one collection can retire. A collection that
+	// reads one window of a history must never retire a row outside it.
+	retire *retireWindow
+}
+
+// retireWindow limits the tombstone of a complete collection to the window that
+// the request really read. The bounds are inclusive: the request reaches past the
+// window on each side, so a day on a window bound is fully inside the request and
+// is not a partial answer. A day outside the window is never retired.
+type retireWindow struct {
+	column, from, to string
+}
+
+// spec returns the registered spec of a resource.
+func (r Resource) spec() ResourceSpec {
+	spec, _ := ResourceByName(r.Name)
+	return spec
 }
 
 // storeChildPage replaces one page of the children of one parent. The parent's
@@ -57,21 +77,13 @@ func (r Resource) storeChildPage(ctx context.Context, tx Tx, account string, par
 		// The pending flag compares the list item of two collections.
 		return telemetry.NewCause("child collection tracks a detail without its list item")
 	}
-	// Validate every identity before the first write. A duplicate must not
-	// partially replace rows or reconcile the collection.
-	seen := make(map[int64]bool, len(page.Items))
-	for _, body := range page.Items {
-		_, id, err := collection.identify(body)
-		if err != nil {
-			return err
-		}
-		if seen[id] {
-			return telemetry.NewCause("duplicate child identity")
-		}
-		seen[id] = true
-	}
 	localID, ok, err := resolveChildParent(ctx, tx, spec, account, parentID, parentRevision, revision, collection.parentCheck)
 	if err != nil || !ok {
+		return err
+	}
+	// The page applied, so the parent row observes this collection now (D0079). A
+	// page that a newer parent observation fenced above sets nothing.
+	if err := r.markObservedCollection(ctx, tx, spec, account, parentID, revision); err != nil {
 		return err
 	}
 
@@ -86,25 +98,40 @@ func (r Resource) storeChildPage(ctx context.Context, tx Tx, account string, par
 		pendingColumns, pendingValues = ",detail_pending", ",true"
 		pendingUpdate = ",detail_pending=c.detail_pending OR c.list_item IS DISTINCT FROM excluded.list_item"
 	}
+	conflict := "(account_id,olist_id)"
+	if collection.parentKey {
+		conflict = "(account_id," + column + ",olist_id)"
+	}
 	statement := fmt.Sprintf(`INSERT INTO %s AS c
   (account_id,olist_id,%s,raw,revision,synced_at,missed_scans%s%s%s)
   SELECT $1,$2,$3,$4,$5,statement_timestamp(),0%s%s%s FROM (SELECT $4::jsonb r) s
-  ON CONFLICT (account_id,olist_id) DO UPDATE SET
+  ON CONFLICT `+conflict+` DO UPDATE SET
    %s=excluded.%s,raw=excluded.raw,revision=excluded.revision,synced_at=excluded.synced_at,
    deleted_at=NULL,missed_scans=0%s%s%s
   WHERE replica.observation_is_current(c.revision,excluded.revision,NULL,NULL)
   RETURNING id`,
 		r.Table(), column, listedColumns, pendingColumns, typed.columns, listedValues, pendingValues, typed.values,
 		column, column, listedUpdate, pendingUpdate, typed.assignments)
+	// Validate the whole page before storing a row: a repeated identity is a
+	// malformed answer, and half of it must not replace the collection.
+	items := make([]fields, 0, len(page.Items))
 	ids := make([]int64, 0, len(page.Items))
+	seen := make(map[int64]bool, len(page.Items))
 	for _, body := range page.Items {
 		item, id, err := collection.identify(body)
 		if err != nil {
 			return err
 		}
+		if seen[id] {
+			return telemetry.NewCause("duplicate child identity")
+		}
+		seen[id] = true
+		items = append(items, item)
 		ids = append(ids, id)
+	}
+	for i, body := range page.Items {
 		var rowID int64
-		err = tx.QueryRow(ctx, statement, account, id, localID, body, revision).Scan(&rowID)
+		err = tx.QueryRow(ctx, statement, account, ids[i], localID, body, revision).Scan(&rowID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			continue
 		}
@@ -112,7 +139,7 @@ func (r Resource) storeChildPage(ctx context.Context, tx Tx, account string, par
 			return err
 		}
 		if collection.observe != nil {
-			if err := collection.observe(ctx, tx, account, rowID, revision, item); err != nil {
+			if err := collection.observe(ctx, tx, account, rowID, revision, items[i]); err != nil {
 				return err
 			}
 		}
@@ -120,7 +147,7 @@ func (r Resource) storeChildPage(ctx context.Context, tx Tx, account string, par
 	if !complete {
 		return nil
 	}
-	if err := retireChildren(ctx, tx, r, column, "olist_id", account, localID, revision, ids); err != nil {
+	if err := retireChildren(ctx, tx, r, column, "olist_id", account, localID, revision, ids, collection.retire); err != nil {
 		return err
 	}
 	if collection.parentCheck == "" {
@@ -151,6 +178,10 @@ func (r Resource) replaceChildLinks(ctx context.Context, tx Tx, account string, 
 	if err != nil || !keep {
 		return err
 	}
+	// The rows applied, so the parent row observes this collection now (D0079).
+	if err := r.markObservedCollection(ctx, tx, spec, account, parentID, revision); err != nil {
+		return err
+	}
 	keys := make([]int64, 0, len(rows))
 	identities := make(map[int64]bool, len(rows))
 	for ordinal, body := range rows {
@@ -178,17 +209,27 @@ func (r Resource) replaceChildLinks(ctx context.Context, tx Tx, account string, 
 			keys = append(keys, int64(ordinal))
 		}
 	}
-	return retireChildren(ctx, tx, r, column, "ordinal", account, localID, revision, keys)
+	return retireChildren(ctx, tx, r, column, "ordinal", account, localID, revision, keys, nil)
 }
 
 // retireChildren counts one complete collection. A child that two complete
 // collections in a row do not carry is deleted.
-func retireChildren(ctx context.Context, tx Tx, child Resource, parentColumn, keyColumn, account string, parentID, revision int64, keys []int64) error {
+func retireChildren(ctx context.Context, tx Tx, child Resource, parentColumn, keyColumn, account string,
+	parentID, revision int64, keys []int64, window *retireWindow) error {
+	args := []any{account, parentID, revision, keys}
+	// A date-time column is stored in UTC, so the window compares the local date
+	// that the upstream filter uses.
+	guard := ""
+	if window != nil {
+		local := "(" + window.column + " AT TIME ZONE 'America/Sao_Paulo')::date"
+		guard = " AND " + local + " >= $5::date AND " + local + " <= $6::date"
+		args = append(args, window.from, window.to)
+	}
 	_, err := tx.Exec(ctx, `UPDATE `+child.Table()+` SET missed_scans=missed_scans+1,
  deleted_at=CASE WHEN missed_scans>=1 THEN statement_timestamp() ELSE NULL END,
  revision=CASE WHEN missed_scans>=1 THEN $3 ELSE revision END
  WHERE account_id=$1 AND `+parentColumn+`=$2 AND deleted_at IS NULL AND revision<$3
- AND NOT (`+keyColumn+`=ANY($4::bigint[]))`, account, parentID, revision, keys)
+ AND NOT (`+keyColumn+`=ANY($4::bigint[]))`+guard, args...)
 	return err
 }
 
@@ -247,6 +288,21 @@ func childItems(item fields, path string) ([]json.RawMessage, bool, error) {
 	return ownedRows(item[path], false)
 }
 
+// markObservedCollection marks the declared owned collection of a child, when the
+// parent declares one, with the revision of the response that carried it. A child
+// whose parent declares no collection sets nothing.
+func (r Resource) markObservedCollection(ctx context.Context, tx Tx, spec ResourceSpec, account string, parentID, revision int64) error {
+	parent, ok := ResourceByName(spec.Parent.Name)
+	if !ok {
+		return nil
+	}
+	collection, ok := parent.Collection(r)
+	if !ok {
+		return nil
+	}
+	return markCollectionObserved(ctx, tx, spec.Parent, account, parentID, collection, revision)
+}
+
 // markCollectionObserved stores the observation of one owned collection: the
 // revision of the response that carried its array (D0079).
 func markCollectionObserved(ctx context.Context, tx Tx, parent Resource, account string, parentID int64,
@@ -289,9 +345,7 @@ func (r Resource) replaceCollection(ctx context.Context, tx Tx, account string, 
 		return telemetry.NewCause("child resource has no registered parent")
 	}
 	// The rows of a collection with no identity of its own are replaced through
-	// the shared store, and the observation belongs to the parent row.
-	if err := r.replaceChildLinks(ctx, tx, account, parentID, parentRevision, revision, rows, write); err != nil {
-		return err
-	}
-	return markCollectionObserved(ctx, tx, spec.Parent, account, parentID, collection, revision)
+	// the shared store, which records the observation of the parent row when the
+	// rows apply.
+	return r.replaceChildLinks(ctx, tx, account, parentID, parentRevision, revision, rows, write)
 }

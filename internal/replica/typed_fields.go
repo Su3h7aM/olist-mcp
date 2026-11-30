@@ -12,7 +12,11 @@ import (
 type typedField struct {
 	column, cast, detailPath, listPath string
 	detailOnly, listOnly               bool
-	enum, listEnum                     string
+	// money marks a numeric field that carries money in the contract. Every
+	// other numeric field is a quantity, a rate or a dimension, and the read
+	// model publishes it as an exact decimal string.
+	money          bool
+	enum, listEnum string
 	// enumAliases normalize observed spellings to contract codes before lookup.
 	enumAliases map[string]string
 	// Custom enum writers apply their own observation guards.

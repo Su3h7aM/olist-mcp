@@ -1,7 +1,4 @@
 # operation ID	status	reason
-ListarEstoqueAction	pending	parity backlog
-ObterProdutoEstoqueAction	pending	parity backlog
-ListarLogsMovimentacaoEstoqueAction	pending	parity backlog
 ObterEtiquetasAgrupamentoAction	excluded	expiring shipping label URLs
 ObterEtiquetasExpedicaoAgrupamentoAction	excluded	expiring shipping label URLs
 ObterComprovanteNotaFiscalAction	excluded	invoice proof document fetched on demand under D0068

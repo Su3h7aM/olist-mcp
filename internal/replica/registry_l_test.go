@@ -33,6 +33,8 @@ func TestDecodeServiceOrderPageRejectsInvalidShapes(t *testing.T) {
 		`{"id":0}`,
 		`{"itens":[{"id":42},{"id":42}],"paginacao":{"limit":100,"offset":0,"total":2}}`,
 		`{"itens":[{"id":42}],"paginacao":{"limit":100,"offset":0,"total":2}}`,
+		// paginacao marks a page: a body with one and without itens is not a record.
+		`{"id":42,"paginacao":{"limit":100,"offset":0,"total":1}}`,
 	} {
 		if _, err := DecodeServiceOrderPage([]byte(body), 100, 0); err == nil {
 			t.Errorf("accepted %s", body)

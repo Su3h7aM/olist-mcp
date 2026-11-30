@@ -44,11 +44,11 @@ var (
 // of one of its variants: ListagemProdutoCustosResponseModel of both routes.
 var productCostFields = []typedField{
 	{column: "date", cast: "date", detailPath: "data"},
-	{column: "current_balance", cast: "numeric", detailPath: "saldoAtual"},
-	{column: "previous_balance", cast: "numeric", detailPath: "saldoAnterior"},
-	{column: "cost_price", cast: "numeric", detailPath: "precoCusto"},
-	{column: "average_cost", cast: "numeric", detailPath: "custoMedio"},
-	{column: "sales_price", cast: "numeric", detailPath: "precoVenda"},
+	{column: "current_balance", cast: "numeric", detailPath: "saldoAtual", money: true},
+	{column: "previous_balance", cast: "numeric", detailPath: "saldoAnterior", money: true},
+	{column: "cost_price", cast: "numeric", detailPath: "precoCusto", money: true},
+	{column: "average_cost", cast: "numeric", detailPath: "custoMedio", money: true},
+	{column: "sales_price", cast: "numeric", detailPath: "precoVenda", money: true},
 	{column: "recoverable_taxes", cast: "numeric", detailPath: "impostosRecuperaveis"},
 }
 
@@ -59,10 +59,10 @@ func parityGroupE() []ResourceSpec {
 				{column: "name", detailPath: "descricao"},
 				{column: "sku", detailPath: "sku"},
 				{column: "gtin", detailPath: "gtin"},
-				{column: "price", cast: "numeric", detailPath: "precos,preco"},
-				{column: "promotional_price", cast: "numeric", detailPath: "precos,precoPromocional"},
-				{column: "cost_price", cast: "numeric", detailPath: "precos,precoCusto"},
-				{column: "average_cost_price", cast: "numeric", detailPath: "precos,precoCustoMedio"},
+				{column: "price", cast: "numeric", detailPath: "precos,preco", money: true},
+				{column: "promotional_price", cast: "numeric", detailPath: "precos,precoPromocional", money: true},
+				{column: "cost_price", cast: "numeric", detailPath: "precos,precoCusto", money: true},
+				{column: "average_cost_price", cast: "numeric", detailPath: "precos,precoCustoMedio", money: true},
 				{column: "control", cast: "boolean", detailPath: "estoque,controlar"},
 				{column: "made_to_order", cast: "boolean", detailPath: "estoque,sobEncomenda"},
 				{column: "preparation_days", cast: "bigint", detailPath: "estoque,diasPreparacao"},
@@ -175,15 +175,11 @@ func storeProductDetail(ctx context.Context, tx Tx, account string, id, revision
 		if !rows.Present() {
 			continue
 		}
-		collection, ok := productSpec.Collection(embedded.resource)
-		if !ok {
+		if _, ok := productSpec.Collection(embedded.resource); !ok {
 			return errors.New("undeclared product collection")
 		}
 		if err := embedded.resource.storeChildPage(ctx, tx, account, id, revision, revision, ListPage{Items: rows.Rows()}, true,
 			childCollection{detail: true, identify: identifyChild}); err != nil {
-			return err
-		}
-		if err := markCollectionObserved(ctx, tx, Products, account, id, collection, revision); err != nil {
 			return err
 		}
 	}

@@ -334,7 +334,14 @@ func insertReadParityRow(t *testing.T, tx pgx.Tx, spec replica.ResourceSpec, col
 	values := map[string]string{
 		"account_id": "$1", "olist_id": "1", "ordinal": "0", "revision": "1", "raw": "'{}'",
 		"list_revision": "1", "scan_revision": "1", "list_position": "0", "list_item": "'{}'",
-		"detail": "'{}'", "detail_loaded": "true", "detail_checked_at": "now()", "receipts_checked_at": "now()",
+		"detail": "'{}'", "detail_loaded": "true",
+	}
+	// A fixture row proves every observation that a read can ask for: the detail,
+	// and the own observation of each owned collection (D0079).
+	for name := range columns {
+		if strings.HasSuffix(name, "_checked_at") {
+			values[name] = "now()"
+		}
 	}
 	for _, ref := range spec.Relations {
 		if columns[ref.Column] {

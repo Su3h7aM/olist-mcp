@@ -125,17 +125,29 @@ func TestDecodeChildPage(t *testing.T) {
 	if err != nil || len(page.Items) != 2 || page.Page.Total != 2 {
 		t.Fatalf("standard page: %+v, %v", page, err)
 	}
-	page, err = DecodeChildPage([]byte(`[{"id":3}]`), 100, 0)
+	// The whole collection that the sync assembled proves its total.
+	page, err = DecodeChildPage([]byte(`{"itens":[{"id":3}],"paginacao":{"limit":1,"offset":0,"total":1}}`), 0, 0)
 	if err != nil || len(page.Items) != 1 || page.Page.Total != 1 {
-		t.Fatalf("bare array: %+v, %v", page, err)
+		t.Fatalf("whole collection: %+v, %v", page, err)
 	}
-	for _, invalid := range []string{`null`, `{}`, `{"itens":null}`, `[{"id":1},{"id":1}]`, `[{"id":0}]`} {
+	// A route that the contract reads with pagination must answer a page. A bare
+	// array, or a body that hides a partial answer behind another key, is a
+	// failure: only a route documented without pagination answers an array, and
+	// its store decodes it as one collection.
+	for _, invalid := range []string{
+		`null`, `{}`, `{"itens":null}`, `{"itens":[{"id":1}]}`, `{"itens":[{"id":1}],"total":200}`,
+		`[{"id":3}]`, `[{"id":1},{"id":1}]`, `[{"id":0}]`,
+		`{"itens":[{"id":1},{"id":1}],"paginacao":{"limit":2,"offset":0,"total":2}}`,
+	} {
 		if _, err := DecodeChildPage([]byte(invalid), 100, 0); err == nil {
 			t.Errorf("accepted %s", invalid)
 		}
 	}
 	if _, err := DecodeChildPage([]byte(`[{"id":1}]`), 100, 100); err == nil {
 		t.Error("accepted a bare array at a nonzero offset")
+	}
+	if _, err := DecodeChildPage([]byte(`{"itens":[{"id":1}],"paginacao":{"limit":1,"offset":0,"total":2}}`), 0, 0); err == nil {
+		t.Error("accepted a whole collection whose total does not match its rows")
 	}
 }
 

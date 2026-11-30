@@ -231,6 +231,10 @@ func StoreReference(ctx context.Context, tx OrderTx, account, resource string, r
 	body := value.Body()
 	var f fields
 	if json.Unmarshal(body, &f) != nil || f.id("id") <= 0 {
+		if f.id("id") < 0 {
+			// A negative identity is a malformed reference, not an absent one.
+			return nil, telemetry.NewCause("invalid order reference")
+		}
 		if detail {
 			return nil, telemetry.NewCause("invalid order reference")
 		}

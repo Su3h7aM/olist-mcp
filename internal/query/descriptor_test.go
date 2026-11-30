@@ -29,6 +29,18 @@ func testReadModel() (readModel, error) {
 		replica.ReadColumn{Name: "number", Type: "text", Index: "fixture_index"},
 	)
 	columns["purchase_order_items"] = []replica.ReadColumn{{Name: "ordinal", Type: "integer"}, {Name: "quantity", Type: "numeric"}, {Name: "unit_price", Type: "numeric"}}
+	columns["receivables"] = append(columns["receivables"], replica.ReadColumn{Name: "balance", Type: "numeric", Index: "fixture_index"})
+	columns["stock_items"] = append(columns["stock_items"],
+		replica.ReadColumn{Name: "name", Type: "text", Index: "fixture_index"},
+		replica.ReadColumn{Name: "balance", Type: "numeric", Index: "fixture_index"},
+		replica.ReadColumn{Name: "available", Type: "numeric"},
+	)
+	columns["stock_item_deposits"] = append(columns["stock_item_deposits"], replica.ReadColumn{Name: "balance", Type: "numeric"})
+	columns["stock_movement_logs"] = append(columns["stock_movement_logs"],
+		replica.ReadColumn{Name: "type", Type: "text", Index: "fixture_index"},
+		replica.ReadColumn{Name: "quantity", Type: "numeric"},
+		replica.ReadColumn{Name: "origin_type", Type: "text"},
+	)
 	return buildReadModel(specs, columns)
 }
 

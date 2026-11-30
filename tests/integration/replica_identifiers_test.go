@@ -17,28 +17,30 @@ import (
 // Review new words with the migration. Format alone also accepts names such
 // as conta_receber. The list includes Gateway and database abbreviations.
 var replicaWords = strings.Fields(`
-access account accounting accounts accrual action actions addition additional address allowed alternative amount
-annotation annotations archived at attachments authorization availability average balance bank base billed billing
-birth brand brands card carrier carriers cash categories category cbs cfop change channel channels check checked
-checkout children city class cnpj code cofins commercial commission communication company complement completed
-condition conditions contact contacts control cost costs count country coverage cpf created credit crm cst current
-customer date days debit declared deferred deleted delivery department deposit deposits description destination
-detail details diameter discount document due ecommerce email entries entry equipment exception exceptions expected
-expense extension external extras father fcp fee file financial fkey form freight full gateway general grid gross
-group groups gtin has height history ibs icms id identification idx included info installments insurance integrated
+access account accounting accounts accrual action actions addition additional address allowed alternative
+amount annotation annotations archived at attachments authorization availability available average balance
+bank base billed billing birth brand brands card carrier carriers cash categories category cbs cfop change
+channel channels check checked checkout children city class clear cnpj code cofins collection collections
+commercial commission communication company complement completed condition conditions contact contacts control
+cost costs count country coverage cpf created credit crm cst current customer date days debit declared
+deferred deleted delivery department deposit deposits description destination detail details diameter discount
+disregard document due ecommerce email entries entry equipment exception exceptions expected expense extension
+external extras father fcp fee file financial fkey form freight full gateway general grid gross group groups
+gtin has height history ibs icms id identification idx included info installments insurance integrated
 interest intermediaries intermediary internal introduction invoice invoices ipi is isolation issqn issue item
-items keep key kit legal length limit linked list lists loaded location logistics logs made manufacturing marital
-mark markers markup maximum method methods minimum missed mobile model mother movements municipality name nationality
-nbs ncm neighborhood net next not note notes null number object observation olist order orders ordinal origin
-other package packages packaging paid parent path payable payables payer payment payments pending people percentage
-person phone picking piece pis pkey position postal preparation previous price problem product products profession
-profile promotional protect purchase purpose quantity quote quotes quoted rate raw read ready receipt receipts receivable
-receivables receiving recent recipient reconciled recoverable reference regime registration responsible returned
-revenue revision rg sale sales same scan scans sector seller sellers separated seq serial series service services
-sex share shipment shipments shipping signature simple singleton site sku source sped st stage stages star state
-statement statements status subject subjects subtotal synced table tag tags tax taxes technician template templates
-term terms time to tombstone total tracking trade transaction type types unit updated url user users value variant
-variants volume volumes weight width with write
+items keep key kit legal length limit linked list lists loaded location logistics logs made manufacturing
+marital mark markers markup maximum method methods minimum missed mobile model mother movement movements
+municipality name nationality nbs ncm neighborhood net next not note notes null number object observation
+olist order orders ordinal origin other package packages packaging paid parent path payable payables payer
+payment payments pending people percentage person phone picking piece pis pkey position postal preparation
+previous price problem product products profession profile promotional protect purchase purpose quantity quote
+quoted quotes rate raw read ready receipt receipts receivable receivables receiving recent recipient
+reconciled recoverable reference regime registration reserved responsible returned revenue revision rg sale
+sales same scan scans sector seller sellers separated seq serial series service services sex share shipment
+shipments shipping signature simple singleton site sku source sped st stage stages star state statement
+statements status stock subject subjects subtotal synced table tag tags tax taxes technician template
+templates term terms time to tombstone total tracking trade transaction type types unit updated url user users
+value variant variants volume volumes weight width with write
 `)
 
 var replicaIdentifier = regexp.MustCompile(`^[a-z][a-z0-9]*(_[a-z0-9]+)*$`)

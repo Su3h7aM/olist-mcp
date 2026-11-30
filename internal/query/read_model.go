@@ -115,7 +115,9 @@ func registryEntity(spec replica.ResourceSpec, columns []replica.ReadColumn, enu
 			continue
 		}
 		observed := eitherObservation
+		money := false
 		if observation, ok := observations[column.Name]; ok {
+			money = observation.Money
 			switch {
 			case observation.List && !observation.Detail:
 				observed = listObservation
@@ -123,7 +125,7 @@ func registryEntity(spec replica.ResourceSpec, columns []replica.ReadColumn, enu
 				observed = detailObservation
 			}
 		}
-		field, err := registryField(entity.name, column, observed, enumFields[column.Name], enums)
+		field, err := registryField(entity.name, column, observed, money, enumFields[column.Name], enums)
 		if err != nil {
 			return entity, err
 		}
@@ -225,7 +227,7 @@ func (m *readModel) addRelations(specs []replica.ResourceSpec, index map[string]
 	return nil
 }
 
-func registryField(table string, col replica.ReadColumn, observed observation, enum replica.ReadEnum, enums map[string][]enumValue) (fieldDescriptor, error) {
+func registryField(table string, col replica.ReadColumn, observed observation, money bool, enum replica.ReadEnum, enums map[string][]enumValue) (fieldDescriptor, error) {
 	f := fieldDescriptor{name: col.Name, column: col.Name, kind: fieldType(col.Type), storageType: col.Type, observed: observed}
 	if f.kind == "integer" || f.kind == "smallint" {
 		f.kind = integer
@@ -234,7 +236,9 @@ func registryField(table string, col replica.ReadColumn, observed observation, e
 		f.name = "id"
 		f.positiveID = true
 	}
-	if f.kind == decimal && monetaryColumn(col.Name) {
+	// The registry says whether the contract carries money in this field. The
+	// name of a column says nothing about the units of its value.
+	if f.kind == decimal && money {
 		f.unit = "BRL"
 	}
 	switch f.kind {
@@ -260,22 +264,4 @@ func registryField(table string, col replica.ReadColumn, observed observation, e
 		}
 	}
 	return f, nil
-}
-
-// Replica money columns use the same units as the Olist contract. Counts,
-// percentages, dimensions and quantities remain decimal strings.
-func monetaryColumn(column string) bool {
-	for _, part := range strings.Split(column, "_") {
-		switch part {
-		case "rate", "percent", "percentage", "count", "quantity":
-			return false
-		}
-	}
-	for _, part := range strings.Split(column, "_") {
-		switch part {
-		case "amount", "balance", "base", "cost", "price", "value":
-			return true
-		}
-	}
-	return column == "credit_limit"
 }

@@ -10,13 +10,15 @@ import (
 // FieldObservation describes where a registered projection gets its value.
 type FieldObservation struct {
 	List, Detail bool
+	// Money marks a numeric field that carries money in the contract.
+	Money bool
 }
 
 // FieldObservations returns a copy of the observation metadata for typed fields.
 func (r ResourceSpec) FieldObservations() map[string]FieldObservation {
 	fields := make(map[string]FieldObservation, len(r.typedFields))
 	for _, field := range r.typedFields {
-		fields[field.column] = FieldObservation{List: !field.detailOnly, Detail: !field.listOnly}
+		fields[field.column] = FieldObservation{List: !field.detailOnly, Detail: !field.listOnly, Money: field.money}
 	}
 	return fields
 }
@@ -72,7 +74,8 @@ ORDER BY c.relname,a.attnum`, tables)
 }
 
 // ReadCollectionCheck describes an extent filled by a separate child request.
-// The check column belongs to the parent, so an empty list still has a proof.
+// The check column belongs to the parent, so an empty list still has a proof. A
+// collection with its own observation (D0079) proves it with that observation.
 func (r ResourceSpec) ReadCollectionCheck() (column, operation string) {
 	switch r.Name {
 	case ReceivableReceipts.Name, PayableReceipts.Name:
@@ -86,7 +89,7 @@ func (r ResourceSpec) ReadCollectionCheck() (column, operation string) {
 // foreign keys enter the public model as relations to account-local Olist IDs.
 func (r ResourceSpec) IsReadDataColumn(name string) bool {
 	switch name {
-	case "id", "account_id", "ordinal", "raw", "list_item", "detail", "detail_loaded", "detail_pending", "detail_checked_at", "receipts_checked_at", "synced_at", "deleted_at", "missed_scans", "list_position", "revision":
+	case "id", "account_id", "ordinal", "raw", "list_item", "detail", "detail_loaded", "detail_pending", "synced_at", "deleted_at", "missed_scans", "list_position", "revision":
 		return false
 	}
 	if strings.HasSuffix(name, "_revision") || strings.HasSuffix(name, "_checked_at") {

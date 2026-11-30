@@ -570,6 +570,21 @@ A collection with a separate fetch must have a completed fetch within the interv
 
 **Architecture amendment.** Update the coverage rule at `ARCH.md:119` to distinguish list completion checks, separately fetched collections, and known-ID detail age. Keep the existing list generation for paging.
 
+### P0102-1: The read tool schema grows with the replica registry
+
+- Date: 2026-11-30
+- Issue: 0102
+- Author: agent-4
+- Status: open
+
+**Context.** The `read` tool serves one input schema per credential, cut by its module grants (`TypedReader.ReadSchema`, `internal/query/read_schema.go`). The schema holds one branch of a `oneOf` and one set of definitions per entity, so it grows by about 3.5 KB for each entity the registry gains. A credential that holds every module now receives 155 916 bytes (measured on this line with 44 entities; the orders-only credential receives 10 539 bytes). The stock group took it past the 145 KB bound that the MCP integration test used when it read the answer, and it broke `TestGatewayMCP`, `TestMCPReadParity` and `TestGatewayMCPWrites` until this line raised that bound to 256 KB. The five parity groups that run in parallel add about ten more entities, so the bound will be reached again, and every MCP host loads this schema into the model context at session start.
+
+**Options.** (1) Keep the current shape and raise the bound as the registry grows: no code change, but the schema reaches roughly 200 KB and the context cost of every session grows with it. (2) Keep the `oneOf` but move the per-entity definitions behind one shared generic shape, so an entity is selected by name and its fields are described once: the schema stops growing linearly with the number of entities, at the cost of a weaker per-entity description in the tool input. (3) Serve the schema of one entity on demand (a second tool or a `tools/list` page), so the host loads only what a session uses: the smallest schema, at the cost of a discovery round trip.
+
+**Recommendation.** Option 3 if the MCP host supports a page, otherwise option 2. Both keep the D0065 rule that an ungranted name does not exist, and neither needs the entities to be described in one document. Option 1 alone leaves the growth without a bound.
+
+**Answer.** Written by the coordinator.
+
 ### P0115-1: Discover MCP argument schemas on demand
 
 - Date: 2026-11-30

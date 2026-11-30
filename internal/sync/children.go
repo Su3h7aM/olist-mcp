@@ -46,7 +46,7 @@ func (s *cycle) children(ctx context.Context, work *jobs.Work, state Checkpoint,
 	parent, revision, offset := state.Parent, state.ParentRevision, state.ParentOffset
 	var res *olist.Response
 	defer func() { failure = observationFailure(failure, s.spec.ListOperation, res, parent, &offset) }()
-	res, page, err := s.readChildPage(ctx, work.AccountID, s.spec.ListOperation, []int64{parent}, offset, s.spec.DecodePage)
+	res, page, err := s.readChildPage(ctx, work.AccountID, s.spec.ListOperation, []int64{parent}, offset, nil, s.spec.DecodePage)
 	if err != nil {
 		return err
 	}
@@ -93,12 +93,15 @@ func nextParent(ctx context.Context, db interface {
 // order. The parent-scoped stage reads one page per step, and the detail stage
 // reads a whole collection through the same function.
 func (s *cycle) readChildPage(ctx context.Context, account, operation string, ids []int64, offset int64,
-	decode func([]byte, int64, int64) (replica.ListPage, error)) (*olist.Response, replica.ListPage, error) {
+	extra url.Values, decode func([]byte, int64, int64) (replica.ListPage, error)) (*olist.Response, replica.ListPage, error) {
 	op, ok := catalog.ByID(operation)
 	if !ok || op.Method != http.MethodGet || len(ids) != len(pathParameterNames(op.Path)) {
 		return nil, replica.ListPage{}, telemetry.NewCause("invalid child operation")
 	}
 	params := make(url.Values)
+	for name, values := range extra {
+		params[name] = values
+	}
 	if paged(op) {
 		params.Set("limit", strconv.Itoa(PageSize))
 		params.Set("offset", strconv.FormatInt(offset, 10))

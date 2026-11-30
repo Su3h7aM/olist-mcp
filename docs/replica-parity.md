@@ -70,11 +70,11 @@ Source column: file under `olist-api-v3/operations/` in the `olist-api` corpus. 
 | `ObterInfoContaAction` | `/info` | singleton | `company_details` | `company_details` | replicated | get_info.md:1 |
 | `ListarDepositosAction` | `/depositos` | list † | `deposits` | `deposits` | partial: reference row only; no list sync | get_depositos.md:1 |
 | `ObterDepositoAction` | `/depositos/{idDeposito}` | detail | `deposits` | `deposits` | partial: reference row only; no list sync | get_depositos-idDeposito.md:1 |
-| `ListarEstoqueAction` | `/estoque` | list | none | `stock_items` | missing | get_estoque.md:1 |
-| `ObterProdutoEstoqueAction` | `/estoque/{idProduto}` | detail | none | `stock_items` + `stock_item_deposits` | missing | get_estoque-idProduto.md:1 |
-| `ListarLogsMovimentacaoEstoqueAction` | `/estoque/{idProduto}/logs-movimentacao` | child list | none | `stock_movement_logs` | missing | get_estoque-idProduto-logs-movimentacao.md:1 |
+| `ListarEstoqueAction` | `/estoque` | list | none | `stock_items` | replicated | get_estoque.md:1 |
+| `ObterProdutoEstoqueAction` | `/estoque/{idProduto}` | detail | none | `stock_items` + `stock_item_deposits` | replicated | get_estoque-idProduto.md:1 |
+| `ListarLogsMovimentacaoEstoqueAction` | `/estoque/{idProduto}/logs-movimentacao` | child list | none | `stock_movement_logs` | replicated | get_estoque-idProduto-logs-movimentacao.md:1 |
 | `ListarAgrupamentosAction` | `/expedicao` | list | `shipments` | `shipments` | replicated | get_expedicao.md:1 |
-| `ObterAgrupamentoAction` | `/expedicao/{idAgrupamento}` | detail | `shipments` + `shipment_packages` | `shipments` + `shipment_packages` | replicated | get_expedicao-idAgrupamento.md:1 |
+| `ObterAgrupamentoAction` | `/expedicao/{idAgrupamento}` | detail | `shipments` + `shipment_packages` | `shipments` + `shipment_packages` | replicated | get_expedicao-idAgrupamento.md:1
 | `ObterEtiquetasAgrupamentoAction` | `/expedicao/{idAgrupamento}/etiquetas` | other | none | none | exclude: label URLs, expire | get_expedicao-idAgrupamento-etiquetas.md:1 |
 | `ObterEtiquetasExpedicaoAgrupamentoAction` | `/expedicao/{idAgrupamento}/expedicao/{idExpedicao}/etiquetas` | other | none | none | exclude: label URLs, expire | get_expedicao-idAgrupamento-expedicao-idExpedicao-etiquetas.md:1 |
 | `ListarExtratosBancariosAction` | `/extratos-bancarios` | list | `bank_statements` | `bank_statements` | replicated | get_extratos-bancarios.md:1 |
@@ -173,7 +173,7 @@ Migration 023 landed before this file (`internal/storage/migrations/023_english_
 | payment_methods | `payment_methods` | `payment_methods` | `ListarMeiosRecebimentoAction` (no page) | — | replicated |
 | intermediaries | `intermediaries` | `intermediaries` | `ListarIntermediadoresAction` | `ObterIntermediadorAction` | replicated |
 | revenue_expense_categories | `revenue_expense_categories` | `revenue_expense_categories` | `ListarCategoriasReceitaDespesaAction` | — | replicated |
-| stock_items | none | `stock_items`, `stock_item_deposits`, `stock_movement_logs` | `ListarEstoqueAction` | `ObterProdutoEstoqueAction` | missing |
+| stock_items | `stock_items`, `stock_item_deposits`, `stock_movement_logs`, `stock_items_scan` | `stock_items`, `stock_item_deposits`, `stock_movement_logs` | `ListarEstoqueAction` | `ObterProdutoEstoqueAction` | replicated |
 | quotes | none | `quotes`, `quote_items`, `quote_templates`, `quote_template_items` | `ListarOrcamentosAction` | `ObterOrcamentoAction` | replicated |
 | purchase_orders | `purchase_orders`, `purchase_order_items`, `purchase_order_installments` | `purchase_orders`, `purchase_order_items`, `purchase_order_installments` | `ListarOrdensCompraAction` | `ObterOrdemCompraAction` | replicated |
 | service_orders | `service_orders` | `service_orders` | `ListarOrdemServicoAction` ‡ | `ObterOrdemServicoAction` | replicated |

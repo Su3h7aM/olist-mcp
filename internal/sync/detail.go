@@ -110,10 +110,20 @@ func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoin
 		}
 		for _, child := range children {
 			spec, ok := replica.ResourceByName(child.resource)
-			if !ok || spec.Detail.StoreChild == nil {
+			if !ok {
 				return telemetry.NewCause("unknown child observation")
 			}
-			if err := spec.Detail.StoreChild(ctx, tx, work.AccountID, child.id, child.parentRevision, child.revision, child.body); err != nil {
+			var err error
+			switch window := spec.Detail.Window; {
+			case window != nil && window.Store != nil:
+				err = window.Store(ctx, tx, work.AccountID, child.id, child.parentRevision, child.revision,
+					child.bounds, child.body)
+			case spec.Detail.StoreChild != nil:
+				err = spec.Detail.StoreChild(ctx, tx, work.AccountID, child.id, child.parentRevision, child.revision, child.body)
+			default:
+				return telemetry.NewCause("unknown child observation")
+			}
+			if err != nil {
 				return child.failure(err)
 			}
 		}

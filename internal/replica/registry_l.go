@@ -26,7 +26,7 @@ var serviceOrderTypedFields = []typedField{
 	{column: "date", cast: "date", detailPath: "data"},
 	// Olist sends this local date-time without an offset.
 	{column: "expected_date", detailPath: "dataPrevista", transform: invoiceTimestamp},
-	{column: "amount", cast: "numeric", listPath: "valor", listOnly: true},
+	{column: "amount", cast: "numeric", listPath: "valor", listOnly: true, money: true},
 	{column: "service_order_number", detailPath: "numeroOrdemServico"},
 	{column: "service_total", cast: "numeric", detailPath: "totalServicos", detailOnly: true},
 	{column: "service_order_total", cast: "numeric", detailPath: "totalOrdemServico", detailOnly: true},
@@ -40,7 +40,7 @@ var serviceOrderTypedFields = []typedField{
 	{column: "service_notes", detailPath: "observacoesServico", detailOnly: true},
 	{column: "internal_notes", detailPath: "observacoesInternas", detailOnly: true},
 	{column: "commission_rate", cast: "numeric", detailPath: "alqComissao", detailOnly: true},
-	{column: "commission_amount", cast: "numeric", detailPath: "vlrComissao", detailOnly: true},
+	{column: "commission_amount", cast: "numeric", detailPath: "vlrComissao", detailOnly: true, money: true},
 	{column: "form_id", cast: "bigint", detailPath: "idForma", detailOnly: true},
 	{column: "accounting_account_id", cast: "bigint", detailPath: "idContaContabil", detailOnly: true},
 	{column: "discount", cast: "numeric", detailPath: "desconto", detailOnly: true},
@@ -78,14 +78,18 @@ func serviceOrderFields(body []byte) (fields, int64, error) {
 }
 
 // DecodeServiceOrderPage accepts the documented single record and the paged
-// live shape. The contract gap is recorded in docs/olist-api.md.
+// live shape. The contract gap is recorded in docs/olist-api.md. The answer
+// decides which shape it is: a body that holds itens must be a valid page, so a
+// partial page can never be read as one record.
 func DecodeServiceOrderPage(body []byte, limit, offset int64) (ListPage, error) {
-	page, err := decodeResourcePage(body, limit, offset, func(item []byte) (int64, error) {
-		_, id, err := serviceOrderFields(item)
-		return id, err
-	})
-	if err == nil {
-		return page, nil
+	var shape map[string]json.RawMessage
+	// A body with itens or paginacao is a page, and it must be a valid one: a
+	// partial page never reads as one record.
+	if json.Unmarshal(body, &shape) == nil && (shape["itens"] != nil || shape["paginacao"] != nil) {
+		return decodeResourcePage(body, limit, offset, func(item []byte) (int64, error) {
+			_, id, err := serviceOrderFields(item)
+			return id, err
+		})
 	}
 	if offset != 0 || limit < 1 {
 		return ListPage{}, telemetry.NewCause("invalid service order list")
@@ -93,6 +97,7 @@ func DecodeServiceOrderPage(body []byte, limit, offset int64) (ListPage, error) 
 	if _, _, recordErr := serviceOrderFields(body); recordErr != nil {
 		return ListPage{}, recordErr
 	}
+	var page ListPage
 	page.Items = []json.RawMessage{body}
 	page.Page.Limit, page.Page.Offset, page.Page.Total = limit, 0, 1
 	return page, nil

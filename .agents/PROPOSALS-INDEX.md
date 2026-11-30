@@ -11,6 +11,7 @@ Rules:
 
 ## Open
 - [P0100-1](PROPOSALS.md#p0100-1-use-completed-detail-observations-on-list-reads) Use completed detail observations on list reads. Issue 0100. open.
+- [P0102-1](PROPOSALS.md#p0102-1-the-read-tool-schema-grows-with-the-replica-registry) The read tool schema grows with the replica registry. Issue 0102. open.
 - [P0083-1](PROPOSALS.md#p0083-1-name-the-link-table-for-the-contact-types-of-a-contact) Name the link table for the contact types of a contact. Issue 0083. open.
 
 

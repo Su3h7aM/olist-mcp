@@ -100,6 +100,78 @@ type DetailPolicy struct {
 	Related          func(int64, []byte) ([]RelatedRead, error)
 	StoreRelated     func(context.Context, Tx, string, int64, int64, RelatedRead, int64, []byte) error
 	Refresh          DetailRefresh
+	// Window marks a child list that the contract reads in a date range. The
+	// route returns only the most recent records without one, so a row outside
+	// the range can never be reconciled.
+	Window *ChildWindow
+}
+
+// ChildWindow describes a child list that the contract reads in a date range.
+// The sync reads the whole history from Start until one collection has
+// completed, and the Recent range after that. Only a row inside the range that a
+// complete collection covered can be retired.
+type ChildWindow struct {
+	StartParameter, EndParameter string
+	// Marker names the parent columns that prove one whole-history collection:
+	// <Marker>_checked_at and <Marker>_revision.
+	Marker string
+	// Start is the reviewed beginning of the history, as a calendar date.
+	Start string
+	// Recent is the range that a later observation reads again.
+	Recent time.Duration
+	// Margin is how many days the request reaches beyond the window on each
+	// side. It makes every day of the window fully inside the request, because a
+	// day on the request edge can be a partial answer (a time zone or a day edge),
+	// so the window's own bounds are safe to retire. A day that only the margin
+	// reaches is read and never retired.
+	//
+	// Limitation for V1: a sync that is late by more than Margin days can give a
+	// movement at the window's lower edge only one missed observation, and the
+	// row then stays in the replica. Nothing is lost; a retirement range that is
+	// kept until two complete observations would remove this (issue 0102).
+	Margin int
+	// Store replaces the collection of one window with the bounds of the
+	// observation: the request that was sent and the window it covers. A row is
+	// retired only when its date is inside the window, bounds included, so a day
+	// that only the margin reaches is read and never retired.
+	Store func(ctx context.Context, tx Tx, account string, parentID, parentRevision, revision int64, bounds WindowRange, body []byte) error
+}
+
+// WindowRange holds the bounds of one observation of a windowed collection: the
+// request that was sent, which reaches Margin days past the window, and the
+// window itself, whose boundary days are never retired.
+type WindowRange struct {
+	From, To             string
+	RetireFrom, RetireTo string
+}
+
+// Range returns the window of one observation, in the business time zone: the
+// history from Start, or the recent range.
+func (w ChildWindow) Range(now time.Time, backfilled bool) (from, to string) {
+	local := now.In(brasilia)
+	from = w.Start
+	if backfilled {
+		from = local.Add(-w.Recent).Format(time.DateOnly)
+	}
+	return from, local.AddDate(0, 0, 1).Format(time.DateOnly)
+}
+
+// Request returns the range that one request carries: the window widened by
+// Margin days on each side. A day on a window boundary is then strictly inside
+// the request of this cycle and of the next ones, so a row on it still reaches
+// its two missed observations before the window moves past the day. The widened
+// range only fetches: the tombstone stays inside the window.
+func (w ChildWindow) Request(now time.Time, backfilled bool) (from, to string) {
+	from, to = w.Range(now, backfilled)
+	if w.Margin <= 0 {
+		return from, to
+	}
+	start, startErr := time.Parse(time.DateOnly, from)
+	end, endErr := time.Parse(time.DateOnly, to)
+	if startErr != nil || endErr != nil {
+		return from, to
+	}
+	return start.AddDate(0, 0, -w.Margin).Format(time.DateOnly), end.AddDate(0, 0, w.Margin).Format(time.DateOnly)
 }
 
 // DetailOrder puts dates before missing dates and uses the ID to break ties.
@@ -189,7 +261,7 @@ func init() {
 				{column: "order_number", cast: "bigint", detailPath: "numeroPedido"},
 				{column: "status", cast: "bigint", detailPath: "situacao", enum: schemaProperties + "ObterPedidoModelResponse/properties/situacao"},
 				{column: "origin", cast: "bigint", detailPath: orderOriginPath, enum: schemaProperties + "ListagemPedidoModelResponse/properties/" + orderOriginPath},
-				{column: "total_value", cast: "numeric", detailPath: "valorTotalPedido", listPath: "valor"},
+				{column: "total_value", cast: "numeric", detailPath: "valorTotalPedido", listPath: "valor", money: true},
 				{column: "created_at", detailPath: "data", listPath: "dataCriacao"},
 				{column: "ecommerce_order_number", detailPath: "ecommerce,numeroPedidoEcommerce"},
 			}, ListOperation: ListOrders, UpdateFilter: updateFilter, FormatUpdate: dateOnly,
@@ -229,7 +301,7 @@ func init() {
 				{column: "sku", detailPath: "sku"},
 				{column: "status", detailPath: "situacao", enum: schemaProperties + "ObterProdutoModelResponse/properties/situacao"},
 				{column: "type", detailPath: "tipo", enum: schemaProperties + "ObterProdutoModelResponse/properties/tipo"},
-				{column: "price", cast: "numeric", detailPath: "precos,preco"},
+				{column: "price", cast: "numeric", detailPath: "precos,preco", money: true},
 				{column: "brand", detailPath: "marca,nome", detailOnly: true},
 			}, Collections: []Collection{
 				{Child: productVariants, Column: "variants"},
@@ -274,6 +346,7 @@ func init() {
 	registry = append(registry, parityGroupO()...)
 	registry = append(registry, parityGroupI()...)
 	registry = append(registry, parityGroupE()...)
+	registry = append(registry, parityGroupH()...)
 	registry = append(registry, parityGroupJ()...)
 	registry = append(registry, parityGroupP()...)
 }
@@ -305,7 +378,7 @@ var contactsTypedFields = []typedField{
 	{column: "mother_name", detailPath: "nomeMae", detailOnly: true},
 	{column: "father_cpf", detailPath: "cpfPai", detailOnly: true},
 	{column: "mother_cpf", detailPath: "cpfMae", detailOnly: true},
-	{column: "credit_limit", cast: "numeric", detailPath: "limiteCredito", detailOnly: true},
+	{column: "credit_limit", cast: "numeric", detailPath: "limiteCredito", detailOnly: true, money: true},
 	{column: "notes", detailPath: "observacoes", detailOnly: true},
 	{column: "contact_notes", detailPath: "observacoesDoContato", detailOnly: true},
 	{column: "created_at", cast: "timestamptz", detailPath: "dataCriacao"},
@@ -319,9 +392,9 @@ func financialTypedFields(statusScope string) []typedField {
 		{column: "due_date", cast: "date", detailPath: "dataVencimento"},
 		{column: "document_number", detailPath: "numeroDocumento"},
 		{column: "document_series", detailPath: "serieDocumento"},
-		{column: "value", cast: "numeric", detailPath: "valor"},
-		{column: "balance", cast: "numeric", detailPath: "saldo"},
-		{column: "paid_amount", cast: "numeric", detailPath: "valorPago", detailOnly: true},
+		{column: "value", cast: "numeric", detailPath: "valor", money: true},
+		{column: "balance", cast: "numeric", detailPath: "saldo", money: true},
+		{column: "paid_amount", cast: "numeric", detailPath: "valorPago", detailOnly: true, money: true},
 	}
 }
 
@@ -346,6 +419,21 @@ func ResourceByName(name string) (ResourceSpec, bool) {
 		}
 	}
 	return ResourceSpec{}, false
+}
+
+// ClearCollectionsSQL returns the assignments that end the observation of every
+// owned collection of a row that a sweep tombstones. missed_scans is the value
+// before the update, so a row that this sweep does not tombstone keeps its
+// observation (D0079).
+func (spec ResourceSpec) ClearCollectionsSQL() string {
+	var assignments string
+	for _, collection := range spec.Collections {
+		for _, suffix := range []string{"checked_at", "revision"} {
+			column := collection.ObservationColumn(suffix)
+			assignments += "," + column + "=CASE WHEN missed_scans>=1 THEN NULL ELSE " + column + " END"
+		}
+	}
+	return assignments
 }
 
 // Collection returns the declared owned collection that holds the rows of a child.

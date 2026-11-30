@@ -34,6 +34,8 @@ func TestDecodersTakeUndocumentedKeys(t *testing.T) {
 	candidates := []string{
 		`{"id":1}`,
 		`{"id":1,"numeroPedido":1,"situacao":3,"data":"2026-01-02","cliente":{"id":7}}`,
+		// The stock list names the product instead of itself.
+		`{"idProduto":1}`,
 	}
 	const extra = `,"undocumented":{"live":true}`
 	// The shapes that a registry decoder answers: a page, a bare array, an object

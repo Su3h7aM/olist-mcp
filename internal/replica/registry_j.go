@@ -34,14 +34,14 @@ var priceListTypedFields = []typedField{
 
 var priceListExceptionTypedFields = []typedField{
 	{column: "code", detailPath: "codigo"},
-	{column: "price", detailPath: "preco", cast: "numeric"},
-	{column: "promotional_price", detailPath: "precoPromocional", cast: "numeric"},
+	{column: "price", detailPath: "preco", cast: "numeric", money: true},
+	{column: "promotional_price", detailPath: "precoPromocional", cast: "numeric", money: true},
 }
 
 var orderInstallmentTypedFields = []typedField{
 	{column: "days", detailPath: "dias", cast: "bigint"},
 	{column: "date", detailPath: "data", cast: "date"},
-	{column: "amount", detailPath: "valor", cast: "numeric"},
+	{column: "amount", detailPath: "valor", cast: "numeric", money: true},
 	{column: "notes", detailPath: "observacoes"},
 	{column: "external_id", detailPath: "transacao,idExterno"},
 	{column: "external_payment_id", detailPath: "transacao,idPagamentoExterno"},

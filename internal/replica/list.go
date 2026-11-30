@@ -240,31 +240,31 @@ func (r Resource) storeMarkerArray(ctx context.Context, tx Tx, account string, i
 	return err
 }
 
-// DecodeChildPage decodes one page of a child route. The route may answer with
-// the standard page, with an object that holds the rows in itens, or with a bare
-// array: the contract documents no page schema for two child routes, and their
-// brother child routes answer arrays. An unpaged route is one complete page.
+// DecodeChildPage decodes the answer of a child route. A route that the contract
+// reads with pagination must answer a page: its paging and its count are checked,
+// so a partial page is never read as one complete collection and a route that
+// starts answering something else is a failure. With limit 0 the body is the
+// whole collection that the sync assembled, and its total must equal its rows.
 func DecodeChildPage(body []byte, limit, offset int64) (ListPage, error) {
-	if page, err := DecodeListPage(body, limit, offset); err == nil {
+	var shape map[string]json.RawMessage
+	if json.Unmarshal(body, &shape) != nil || shape == nil || shape["itens"] == nil || shape["paginacao"] == nil {
+		return ListPage{}, telemetry.NewCause("expected a child page with itens and paginacao")
+	}
+	if limit > 0 {
+		page, err := DecodeListPage(body, limit, offset)
+		if err != nil {
+			return ListPage{}, err
+		}
 		return page, validateListIDs(page.Items, referenceListID)
 	}
 	if offset != 0 {
 		return ListPage{}, telemetry.NewCause("unexpected child page offset")
 	}
-	var page ListPage
-	var shape map[string]json.RawMessage
-	if json.Unmarshal(body, &shape) == nil && shape != nil {
-		items, total, err := objectItems("child page", body)
-		if err != nil {
-			return ListPage{}, err
-		}
-		page.Items, page.Page.Total = items, total
-	} else {
-		if json.Unmarshal(body, &page.Items) != nil || page.Items == nil {
-			return ListPage{}, telemetry.NewCause(causeItems)
-		}
-		page.Page.Total = int64(len(page.Items))
+	items, total, err := objectItems("child page", body)
+	if err != nil {
+		return ListPage{}, err
 	}
-	page.Page.Limit, page.Page.Offset = limit, 0
-	return page, validateListIDs(page.Items, referenceListID)
+	var page ListPage
+	page.Items, page.Page.Limit, page.Page.Total = items, limit, total
+	return page, validateListIDs(items, referenceListID)
 }

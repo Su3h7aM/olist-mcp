@@ -42,13 +42,13 @@ var purchaseOrderTypedFields = []typedField{
 	enumSlugNullable(typedField{column: "freight_payer", detailPath: "fretePorConta", enum: purchaseOrderFreightScope}),
 	{column: "notes", detailPath: "observacoes"},
 	{column: "internal_notes", detailPath: "observacoesInternas"},
-	{column: "freight_amount", cast: "numeric", detailPath: "pvFrete", detailOnly: true},
+	{column: "freight_amount", cast: "numeric", detailPath: "pvFrete", detailOnly: true, money: true},
 }
 
 var purchaseOrderItemTypedFields = []typedField{
 	{column: "gtin", detailPath: "gtin"},
 	{column: "quantity", cast: "numeric", detailPath: "quantidade"},
-	{column: "unit_price", cast: "numeric", detailPath: "preco"},
+	{column: "unit_price", cast: "numeric", detailPath: "preco", money: true},
 	{column: "ipi", cast: "numeric", detailPath: "ipi"},
 }
 
@@ -56,7 +56,7 @@ var purchaseOrderInstallmentTypedFields = []typedField{
 	{column: "number", cast: "bigint", detailPath: "numero"},
 	{column: "days", cast: "bigint", detailPath: "dias"},
 	{column: "due_date", cast: "date", detailPath: "dataVencimento"},
-	{column: "amount", cast: "numeric", detailPath: "valor"},
+	{column: "amount", cast: "numeric", detailPath: "valor", money: true},
 	{column: "accounting_account_id", cast: "bigint", detailPath: "contaContabil,id", transform: purchaseOrderZeroUnset},
 	enumSlug(typedField{column: "payment_method", detailPath: "meioPagamento", enum: purchaseOrderMethodScope}),
 	{column: "notes", detailPath: "observacoes"},

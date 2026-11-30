@@ -87,3 +87,77 @@ func TestCompileReadGroupAndKnownID(t *testing.T) {
 		t.Fatalf("wrong known-ID statement: %+v, %+v, %v", statement, demand, err)
 	}
 }
+
+// The stock group of the replica is one entity with two child collections. A
+// read that asks for a balance and its deposit compiles to one statement.
+func TestCompileStockRead(t *testing.T) {
+	model, err := testReadModel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := readRequest{Entity: "stock_items", readSelection: readSelection{
+		Fields: []string{"id", "balance", "available"}, Limit: 3,
+		Include: []readInclude{
+			{Relation: "deposits", readSelection: readSelection{
+				Fields: []string{"balance"}, Limit: 3,
+				Include: []readInclude{{Relation: "deposit", readSelection: readSelection{Fields: []string{"id"}}}},
+			}},
+			{Relation: "movements", readSelection: readSelection{Fields: []string{"type", "quantity", "origin_type"}, Limit: 3}},
+		},
+	}}
+	grants := []readGrant{{AccountID: accountA, ReadModules: map[string]bool{"stock": true, "deposits": true}}}
+	limits := readLimits{Accounts: 2, Nodes: 30, SelectorRows: 10, SelectedRows: 60, Offset: 2, InValues: 2}
+	statement, demand, _, err := model.compileRead(queryTestTable, request, grants, limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(demand) == 0 || !demand[0].Whole || demand[0].Operation != "ListarEstoqueAction" {
+		t.Fatalf("unexpected demand: %+v", demand)
+	}
+	for _, target := range []string{
+		`"stock_items" root`, `"stock_item_deposits"`, `"stock_movement_logs"`,
+		`"stock_item_id"=root."id"`, `root."balance"`, `root."available"`,
+	} {
+		if !strings.Contains(statement.SQL, target) {
+			t.Fatalf("missing %s in %s", target, statement.SQL)
+		}
+	}
+	for _, forbidden := range []string{`"raw"`, `"detail"`, `"list_item"`} {
+		if strings.Contains(statement.SQL, forbidden) {
+			t.Fatalf("unexpected SQL fragment %s", forbidden)
+		}
+	}
+	// The deposit reference is a relation of the balance row, not a payload path.
+	if !strings.Contains(statement.SQL, `"deposits"`) {
+		t.Fatalf("missing the deposit relation in %s", statement.SQL)
+	}
+	// A stock balance is a quantity in the contract, not money: it keeps the
+	// exact decimal form even though its column is called balance.
+	if !strings.Contains(statement.SQL, `root."balance"::text`) || strings.Contains(statement.SQL, `'amount',root."balance"`) {
+		t.Fatalf("the stock balance is not an exact decimal: %s", statement.SQL)
+	}
+	// A financial balance stays money, because its registry field carries money.
+	grantsMoney := []readGrant{{AccountID: accountA, ReadModules: map[string]bool{"receivables": true}}}
+	money, _, _, err := model.compileRead(queryTestTable, readRequest{Entity: "receivables", readSelection: readSelection{
+		Fields: []string{"id", "balance"}, Limit: 1,
+	}}, grantsMoney, limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(money.SQL, `'currency'`) || !strings.Contains(money.SQL, `'amount',root."balance"`) {
+		t.Fatalf("a financial balance is not money: %s", money.SQL)
+	}
+	// An owned collection has its own observation (D0079): a read that uses it
+	// requires the response that carried its array, and never the parent detail.
+	for _, name := range []string{"deposits_checked_at", "movements_checked_at"} {
+		if !slices.ContainsFunc(model.relations, func(edge relationDescriptor) bool {
+			return edge.collection && edge.checkedAt == name && edge.collectionOperation != ""
+		}) {
+			t.Fatalf("no collection edge proves itself with %s", name)
+		}
+	}
+	delete(grants[0].ReadModules, "deposits")
+	if _, _, _, err := model.compileRead(queryTestTable, request, grants, limits); err != deniedReadModule {
+		t.Fatalf("ungranted deposit module was compiled: %v", err)
+	}
+}

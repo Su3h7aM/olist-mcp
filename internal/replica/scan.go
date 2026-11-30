@@ -70,6 +70,9 @@ func (r Resource) completeSweep(ctx context.Context, tx Tx, account string, revi
 		if r.HasDetailStage() {
 			clearPending = ",detail_pending=false"
 		}
+		// A row that this sweep tombstones also ends the observation of its owned
+		// collections, so a restored row reads them again (D0079).
+		clearPending += r.spec().ClearCollectionsSQL()
 		if _, err := tx.Exec(ctx, `UPDATE `+r.Table()+` SET missed_scans=LEAST(missed_scans+1,2),
    deleted_at=CASE WHEN missed_scans>=1 THEN statement_timestamp() ELSE NULL END,
    revision=CASE WHEN missed_scans>=1 THEN $2 ELSE revision END`+clearPending+`
