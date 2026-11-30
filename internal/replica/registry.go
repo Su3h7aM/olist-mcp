@@ -24,9 +24,10 @@ type ResourceSpec struct {
 	DecodePage      func([]byte, int64, int64) (ListPage, error)
 	StorePage       func(context.Context, Tx, string, ListPage, int64, int64, bool) error
 	// StoreParentPage stores one page of a list whose route names its parent.
-	StoreParentPage func(context.Context, Tx, string, int64, int64, ListPage, bool) error
-	Detail          DetailPolicy
-	typedFields     []typedField
+	StoreParentPage    func(context.Context, Tx, string, int64, int64, ListPage, bool) error
+	Detail             DetailPolicy
+	typedFields        []typedField
+	listReferencePaths map[string]string
 	// ChildOperations are the routes of a child whose identity is the parent
 	// ID. The sync fills the rows from the parent response, so it schedules no
 	// job for them; the registry records them for the parity test.
@@ -40,6 +41,22 @@ type ResourceSpec struct {
 type ResourceRelation struct {
 	Column string
 	Target Resource
+}
+
+type payloadRelation struct {
+	ResourceRelation
+	path string
+	list bool
+}
+
+func payloadListReferencePaths(refs ...payloadRelation) map[string]string {
+	paths := make(map[string]string, len(refs))
+	for _, ref := range refs {
+		if ref.list {
+			paths[ref.Column] = ref.path
+		}
+	}
+	return paths
 }
 
 // ChildStore replaces a complete child collection under one parent. The parent
@@ -158,7 +175,7 @@ func init() {
 				{column: "created_at", detailPath: "data", listPath: "dataCriacao"},
 				{column: "ecommerce_order_number", detailPath: "ecommerce,numeroPedidoEcommerce"},
 			}, ListOperation: ListOrders, UpdateFilter: updateFilter, FormatUpdate: dateOnly,
-			DecodePage: DecodeOrderPage, StorePage: StoreOrderPage, MarkerOperation: GetOrderMarkers, StoreMarkers: StoreMarkers,
+			DecodePage: DecodeOrderPage, StorePage: StoreOrderPage, listReferencePaths: payloadListReferencePaths(orderListReferences...), MarkerOperation: GetOrderMarkers, StoreMarkers: StoreMarkers,
 			Detail: DetailPolicy{Operation: GetOrder, ActivePredicate: "(status IN (0,3,4,7))", PendingPredicate: detailPending,
 				PendingDate: createdAt, MissingFields: ",markers=CASE WHEN markers_revision>$4 THEN markers END", MissingGuard: " AND write_revision <= $4",
 				Dependencies: OrderDependencies, Store: StoreOrderDetail, Refresh: standardDetailRefresh},
@@ -177,7 +194,8 @@ func init() {
 			Detail: DetailPolicy{Operation: ReceivableAccount.DetailOperation, ActivePredicate: financialActive, PendingPredicate: detailPending,
 				PendingDate: issueDate, MissingFields: ",markers=CASE WHEN markers_revision>$4 THEN markers END", Dependencies: ReceivableAccount.Dependencies,
 				Children: []string{ReceivableReceipts.Name}, Store: ReceivableAccount.StoreDetail, Refresh: standardDetailRefresh},
-			Relations: []ResourceRelation{{"contact_id", Contacts}, {"revenue_expense_category_id", revenueExpenseCategories}, {ReceivableAccount.methodColumn, receivingMethods}},
+			Relations:          []ResourceRelation{financialListContact.ResourceRelation, {"revenue_expense_category_id", revenueExpenseCategories}, {ReceivableAccount.methodColumn, receivingMethods}},
+			listReferencePaths: payloadListReferencePaths(financialListContact),
 		},
 		{
 			Resource: Contacts, Reference: true, typedFields: contactsTypedFields,
@@ -210,7 +228,8 @@ func init() {
 				PendingDate: issueDate, MissingFields: ",markers=CASE WHEN markers_revision>$4 THEN markers END",
 				Dependencies: PayableAccount.Dependencies, Children: []string{PayableReceipts.Name}, Store: PayableAccount.StoreDetail,
 				Refresh: DetailRefresh{Batch: detailSweepBatch, Interval: detailSweepInterval, InvalidateMarkers: true}},
-			Relations: []ResourceRelation{{"contact_id", Contacts}, {"revenue_expense_category_id", revenueExpenseCategories}, {PayableAccount.methodColumn, paymentTypes}},
+			Relations:          []ResourceRelation{financialListContact.ResourceRelation, {"revenue_expense_category_id", revenueExpenseCategories}, {PayableAccount.methodColumn, paymentTypes}},
+			listReferencePaths: payloadListReferencePaths(financialListContact),
 		},
 		{Resource: orderItems, Parent: Orders, Relations: []ResourceRelation{{"order_id", Orders}, {"product_id", Products}}},
 		{Resource: sellers, Reference: true, ListOperation: "ListarVendedoresAction",

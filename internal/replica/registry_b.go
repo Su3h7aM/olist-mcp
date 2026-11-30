@@ -34,7 +34,8 @@ func parityGroupB() []ResourceSpec {
 				Operation: GetCategory, PendingPredicate: detailPending, OrderBy: "olist_id",
 				MissingFields: ",detail_loaded=false,detail_pending=false", Store: ProductCategories.StoreReferenceDetail, Refresh: standardDetailRefresh,
 			},
-			Relations: []ResourceRelation{{"product_category_id", ProductCategories}},
+			Relations:          []ResourceRelation{{categoryTreeParentColumn, ProductCategories}},
+			listReferencePaths: map[string]string{categoryTreeParentColumn: categoryChildrenKey},
 		},
 		{
 			Resource: TagGroups, Reference: true, ListOperation: ListTagGroups,
@@ -43,7 +44,7 @@ func parityGroupB() []ResourceSpec {
 		{
 			Resource: Tags, Reference: true, ListOperation: ListTags,
 			DecodePage: decodeReferencePage, StorePage: Tags.storeCataloguePage,
-			Relations: []ResourceRelation{{"tag_group_id", TagGroups}},
+			Relations: []ResourceRelation{{tagGroupColumn, TagGroups}}, listReferencePaths: map[string]string{tagGroupColumn: tagGroupKey},
 		},
 	}
 }

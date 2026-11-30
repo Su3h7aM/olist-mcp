@@ -31,16 +31,11 @@ var (
 	movementStatus = typedField{column: "status", detailPath: "situacao", enum: movementScope + "situacao", customEnum: true}
 )
 
-type payloadRelation struct {
-	ResourceRelation
-	path string
-}
-
 var (
-	financeAccount       = payloadRelation{ResourceRelation{"financial_account_id", financialAccounts}, "conta"}
-	financeContact       = payloadRelation{ResourceRelation{"contact_id", Contacts}, "contato"}
-	financeCategory      = payloadRelation{ResourceRelation{"revenue_expense_category_id", revenueExpenseCategories}, "categoria"}
-	movementCashEntry    = payloadRelation{ResourceRelation{"cash_entry_id", cashEntries}, "lancamentoCaixa"}
+	financeAccount       = payloadRelation{ResourceRelation{"financial_account_id", financialAccounts}, "conta", true}
+	financeContact       = payloadRelation{ResourceRelation{"contact_id", Contacts}, "contato", true}
+	financeCategory      = payloadRelation{ResourceRelation{"revenue_expense_category_id", revenueExpenseCategories}, "categoria", false}
+	movementCashEntry    = payloadRelation{ResourceRelation{"cash_entry_id", cashEntries}, "lancamentoCaixa", false}
 	financeHistoryFields = []typedField{
 		{column: "history", detailPath: "historico"},
 		{column: "date", cast: "date", detailPath: "data"},
@@ -74,19 +69,23 @@ func groupMResources() []ResourceSpec {
 type financeChildren func(context.Context, Tx, string, int64, int64, fields) error
 
 func financeResource(r Resource, list, detail string, typed []typedField, refs []payloadRelation, entryType typedField, children financeChildren) ResourceSpec {
-	relations := make([]ResourceRelation, len(refs))
-	for i, ref := range refs {
-		relations[i] = ref.ResourceRelation
+	relations := make([]ResourceRelation, 0, len(refs))
+	listRefs := make([]payloadRelation, 0, len(refs))
+	for _, ref := range refs {
+		relations = append(relations, ref.ResourceRelation)
+		if ref.list {
+			listRefs = append(listRefs, ref)
+		}
 	}
 	if entryType.enum != "" {
 		typed = append(typed, entryType)
 	}
 	return ResourceSpec{
-		Resource: r, Reference: true, ListOperation: list, typedFields: typed, Relations: relations, DecodePage: decodeReferencePage,
+		Resource: r, Reference: true, ListOperation: list, typedFields: typed, Relations: relations, listReferencePaths: payloadListReferencePaths(listRefs...), DecodePage: decodeReferencePage,
 		StorePage: func(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64, _ bool) error {
 			return r.storeReferenceSweep(ctx, tx, account, page, revision, scan, referenceListID,
 				func(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
-					return storeFinanceFields(ctx, tx, r, account, id, revision, body, refs, entryType, nil)
+					return storeFinanceFields(ctx, tx, r, account, id, revision, body, listRefs, entryType, nil)
 				})
 		},
 		Detail: DetailPolicy{

@@ -26,8 +26,8 @@ var invoiceCollections = []invoiceCollection{
 				{column: "notes", detailPath: "observacoes"},
 			}},
 		references: []invoiceReference{
-			{ResourceRelation{"payment_type_id", paymentTypes}, "idFormaPagamento", true},
-			{ResourceRelation{"payment_method_id", paymentMethods}, "idMeioPagamento", true},
+			{ResourceRelation{"payment_type_id", paymentTypes}, "idFormaPagamento", true, false},
+			{ResourceRelation{"payment_method_id", paymentMethods}, "idMeioPagamento", true, false},
 		},
 	},
 	{

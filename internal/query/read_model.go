@@ -176,7 +176,15 @@ func (m *readModel) addRelations(specs []replica.ResourceSpec, index map[string]
 			if choices := names[relationNames{sources[source.name], target.name}]; len(choices) == 1 && duplicated == 1 {
 				name = choices[0]
 			}
-			edge := relationDescriptor{name: name, module: target.module, from: from, to: to, foreignKey: ref.Column, observed: detailObservation}
+			fkObservation := eitherObservation
+			if !hasParent {
+				if spec.ListWritesReference(ref.Column) {
+					fkObservation = listKeyObservation
+				} else {
+					fkObservation = detailObservation
+				}
+			}
+			edge := relationDescriptor{name: name, module: target.module, from: from, to: to, foreignKey: ref.Column, fkObservation: fkObservation}
 			m.relations = append(m.relations, edge)
 
 			// Owned rows and explicitly named inverse links form collections. Only
@@ -197,7 +205,7 @@ func (m *readModel) addRelations(specs []replica.ResourceSpec, index map[string]
 				}
 				checkedAt, operation := spec.ReadCollectionCheck()
 				m.relations = append(m.relations, relationDescriptor{name: name, module: source.module,
-					from: to, to: from, foreignKey: ref.Column, collection: true, observed: detailObservation,
+					from: to, to: from, foreignKey: ref.Column, collection: true, fkObservation: detailObservation,
 					checkedAt: checkedAt, collectionOperation: operation})
 			}
 		}

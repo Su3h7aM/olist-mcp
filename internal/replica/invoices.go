@@ -59,7 +59,7 @@ func storeInvoiceObservation(ctx context.Context, tx Tx, account string, id, rev
 	var columns []string
 	args := []any{account, parent}
 	for _, ref := range invoiceReferences {
-		if invoice[ref.key] == nil {
+		if (!detail && !ref.list) || invoice[ref.key] == nil {
 			continue
 		}
 		target, err := StoreReference(ctx, tx, account, ref.Target.Name, revision, invoiceReferenceBody(invoice[ref.key], ref.scalar), false)

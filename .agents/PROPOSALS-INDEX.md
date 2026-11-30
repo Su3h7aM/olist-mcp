@@ -10,6 +10,7 @@ Rules:
 - Lines are never deleted.
 
 ## Open
+- [P0100-1](PROPOSALS.md#p0100-1-use-completed-detail-observations-on-list-reads) Use completed detail observations on list reads. Issue 0100. open.
 - [P0083-1](PROPOSALS.md#p0083-1-name-the-link-table-for-the-contact-types-of-a-contact) Name the link table for the contact types of a contact. Issue 0083. open.
 
 

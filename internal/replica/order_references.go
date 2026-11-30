@@ -17,12 +17,17 @@ type reference struct {
 	body             json.RawMessage
 }
 
+var orderListReferences = []payloadRelation{
+	{ResourceRelation{"customer_id", Contacts}, "cliente", true},
+	{ResourceRelation{"carrier_id", carriers}, "transportador", true},
+	{ResourceRelation{"seller_id", sellers}, "vendedor", true},
+	{ResourceRelation{"ecommerce_id", ecommerce}, "ecommerce", true},
+}
+
 func orderReferences(f fields, detail bool) []reference {
-	refs := []reference{
-		{"customer_id", Contacts.Name, f["cliente"]},
-		{"carrier_id", carriers.Name, f["transportador"]},
-		{"seller_id", sellers.Name, f["vendedor"]},
-		{"ecommerce_id", ecommerce.Name, f["ecommerce"]},
+	refs := make([]reference, 0, len(orderListReferences))
+	for _, ref := range orderListReferences {
+		refs = append(refs, reference{ref.Column, ref.Target.Name, f[ref.path]})
 	}
 	if !detail {
 		return refs

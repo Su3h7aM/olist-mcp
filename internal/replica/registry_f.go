@@ -24,27 +24,32 @@ type invoiceReference struct {
 	ResourceRelation
 	key    string
 	scalar bool
+	list   bool
 }
 
 var invoiceReferences = []invoiceReference{
-	{ResourceRelation{"contact_id", Contacts}, "cliente", false},
-	{ResourceRelation{"seller_id", sellers}, "vendedor", false},
-	{ResourceRelation{"shipping_method_id", shippingMethods}, "idFormaEnvio", true},
-	{ResourceRelation{"freight_method_id", freightMethods}, "idFormaFrete", true},
-	{ResourceRelation{"intermediary_id", intermediaries}, "idIntermediador", true},
-	{ResourceRelation{"transaction_type_id", transactionTypes}, "idNaturezaOperacao", true},
-	{ResourceRelation{"payment_type_id", paymentTypes}, "idFormaPagamento", true},
-	{ResourceRelation{"payment_method_id", paymentMethods}, "idMeioPagamento", true},
-	{ResourceRelation{"ecommerce_channel_id", ecommerce}, "ecommerce", false},
+	{ResourceRelation{"contact_id", Contacts}, "cliente", false, true},
+	{ResourceRelation{"seller_id", sellers}, "vendedor", false, true},
+	{ResourceRelation{"shipping_method_id", shippingMethods}, "idFormaEnvio", true, true},
+	{ResourceRelation{"freight_method_id", freightMethods}, "idFormaFrete", true, true},
+	{ResourceRelation{"intermediary_id", intermediaries}, "idIntermediador", true, false},
+	{ResourceRelation{"transaction_type_id", transactionTypes}, "idNaturezaOperacao", true, false},
+	{ResourceRelation{"payment_type_id", paymentTypes}, "idFormaPagamento", true, false},
+	{ResourceRelation{"payment_method_id", paymentMethods}, "idMeioPagamento", true, false},
+	{ResourceRelation{"ecommerce_channel_id", ecommerce}, "ecommerce", false, true},
 }
 
 func groupFResources() []ResourceSpec {
 	relations := make([]ResourceRelation, 0, len(invoiceReferences))
+	listPaths := make(map[string]string, len(invoiceReferences))
 	for _, ref := range invoiceReferences {
 		relations = append(relations, ref.ResourceRelation)
+		if ref.list {
+			listPaths[ref.Column] = ref.key
+		}
 	}
 	specs := []ResourceSpec{
-		{Resource: invoices, Reference: true, Relations: relations, typedFields: invoiceFields,
+		{Resource: invoices, Reference: true, Relations: relations, listReferencePaths: listPaths, typedFields: invoiceFields,
 			ListOperation: "ListarNotasFiscaisAction", DecodePage: decodeReferencePage, StorePage: storeInvoicePage,
 			MarkerOperation: getInvoiceMarkers, StoreMarkers: storeInvoiceMarkers, onReferenceDetail: storeInvoiceDetailFields,
 			Detail: DetailPolicy{Operation: "ObterNotaFiscalAction", PendingPredicate: detailPending,

@@ -21,6 +21,12 @@ func (r ResourceSpec) FieldObservations() map[string]FieldObservation {
 	return fields
 }
 
+// ListWritesReference reports whether a resource's list store writes the key.
+// The registry supplies the upstream property that establishes each key.
+func (r ResourceSpec) ListWritesReference(column string) bool {
+	return r.ListOperation != "" && r.listReferencePaths[column] != ""
+}
+
 // ReadColumn is a column that the replica reader can select. Index names an
 // unconditional btree with account_id followed by this column, when one exists.
 type ReadColumn struct {

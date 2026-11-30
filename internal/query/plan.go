@@ -276,7 +276,7 @@ func (p *planner) selector(index int, s readSelection, depth, parentRows int, to
 		if err != nil {
 			return nil, err
 		}
-		plan.require(edge.observed)
+		plan.require(edge.fkObservation)
 		plan.Include = append(plan.Include, includePlan{Edge: edge, Match: include.Match, Child: child})
 	}
 	return plan, nil

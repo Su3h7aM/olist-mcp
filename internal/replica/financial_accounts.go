@@ -99,6 +99,8 @@ func (r FinancialAccount) Dependencies(body []byte) ([]Dependency, error) {
 	return deps, nil
 }
 
+var financialListContact = payloadRelation{ResourceRelation{"contact_id", Contacts}, "cliente", true}
+
 func (r FinancialAccount) StorePage(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64, _ bool) error {
 	if err := lockResource(ctx, tx, account); err != nil {
 		return err
@@ -106,7 +108,7 @@ func (r FinancialAccount) StorePage(ctx context.Context, tx Tx, account string, 
 	typed := r.typedProjection(false, "c", "list_item")
 	changed := "(c.deleted_at IS NOT NULL OR c.list_item IS DISTINCT FROM excluded.list_item)"
 	statement := fmt.Sprintf(`INSERT INTO %s AS c
- (account_id,olist_id,list_item,raw,list_revision,revision,olist_updated_at,detail_pending,contact_id%s)
+ (account_id,olist_id,list_item,raw,list_revision,revision,olist_updated_at,detail_pending,%s%s)
  SELECT $1,$2,$3,$3,$4,$4,$5,true,$6%s FROM (SELECT $3::jsonb r) s
  ON CONFLICT (account_id,olist_id) DO UPDATE SET
  list_item=excluded.list_item,list_revision=excluded.list_revision,
@@ -117,7 +119,7 @@ func (r FinancialAccount) StorePage(ctx context.Context, tx Tx, account string, 
  synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0,%s%s
  WHERE (c.deleted_at IS NULL OR c.revision < excluded.revision)
  AND replica.observation_is_current(COALESCE(c.list_revision,0),excluded.list_revision,c.olist_updated_at,excluded.olist_updated_at)`,
-		r.Table(), typed.columns, typed.values, changed, changed, referenceAssignment("c", "contact_id", "list_item", "cliente"), typed.assignments)
+		r.Table(), financialListContact.Column, typed.columns, typed.values, changed, changed, referenceAssignment("c", financialListContact.Column, "list_item", financialListContact.path), typed.assignments)
 	for i, body := range page.Items {
 		f, id, err := financialFields(body, r.listFields)
 		if err != nil {
@@ -132,7 +134,7 @@ func (r FinancialAccount) StorePage(ctx context.Context, tx Tx, account string, 
 				return err
 			}
 		}
-		contact, err := StoreReference(ctx, tx, account, Contacts.Name, revision, f["cliente"], false)
+		contact, err := StoreReference(ctx, tx, account, financialListContact.Target.Name, revision, f[financialListContact.path], false)
 		if err != nil {
 			return err
 		}

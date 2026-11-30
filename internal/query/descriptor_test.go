@@ -72,6 +72,35 @@ func TestReadModel(t *testing.T) {
 	}
 }
 
+func TestReadReferenceObservations(t *testing.T) {
+	model, err := testReadModel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[[2]string]observation{
+		{"orders", "customer_id"}:        listKeyObservation,
+		{"orders", "deposit_id"}:         detailObservation,
+		{"service_orders", "contact_id"}: listKeyObservation,
+		{"service_orders", "deposit_id"}: detailObservation,
+		{"order_items", "product_id"}:    eitherObservation,
+	}
+	for _, edge := range model.relations {
+		if edge.collection {
+			continue
+		}
+		key := [2]string{model.entities[edge.from].name, edge.foreignKey}
+		if observation, ok := want[key]; ok {
+			if edge.fkObservation != observation {
+				t.Errorf("reference %v uses %d, want %d", key, edge.fkObservation, observation)
+			}
+			delete(want, key)
+		}
+	}
+	if len(want) != 0 {
+		t.Errorf("missing references %v", want)
+	}
+}
+
 func TestReadModelRejectsPayloadPaths(t *testing.T) {
 	for _, path := range []string{"raw", "detail", "list_item", "raw->>'name'", `raw #>> '{customer,id}'`} {
 		t.Run(path, func(t *testing.T) {

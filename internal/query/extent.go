@@ -113,7 +113,10 @@ func (r *TypedReader) relationGenerations(ctx context.Context, tx pgx.Tx, accoun
 // field could both hide a valid row and introduce an invalid row in the page.
 func (r *TypedReader) proveRelations(ctx context.Context, tx pgx.Tx, selector *selectorPlan, alias, from, conditions, account string, args []any, knownID, root bool) (*readGap, error) {
 	spec := r.resources[selector.Entity.name]
-	if selector.Observation&listObservation != 0 && spec.ListOperation != "" && (!root || knownID) {
+	needsList := selector.Observation&listObservation != 0
+	// Known-ID reads already prove the record through its detail load.
+	needsList = needsList || !knownID && selector.Observation&listKeyObservation != 0
+	if needsList && spec.ListOperation != "" && (!root || knownID) {
 		// A known-ID load can prove the detail while leaving list-only fields empty.
 		coverage := "replica.read_coverage($1," + fmt.Sprintf("$%d)", len(args)+1)
 		predicate := "EXISTS (SELECT FROM " + coverage + " coverage WHERE coverage.list_observed_at >= statement_timestamp() - " +
@@ -124,26 +127,35 @@ func (r *TypedReader) proveRelations(ctx context.Context, tx pgx.Tx, selector *s
 		}
 	}
 	requiresDetail := selector.Observation&detailObservation != 0
-	if !root {
-		// A fresh parent proves its reference identity, including a URL derived
-		// from that identity. Other target fields need a fresh target observation.
+	if knownID && !root {
+		// A known-ID read can use the reference identity without loading the target.
+		// It still checks the target detail before using its data or relations.
 		usesTargetData := func(f fieldDescriptor) bool { return f.column != "olist_id" }
-		requiresDetail = requiresDetail || slices.ContainsFunc(selector.Fields, usesTargetData) ||
+		requiresDetail = requiresDetail || len(selector.Include) != 0 || slices.ContainsFunc(selector.Fields, usesTargetData) ||
 			slices.ContainsFunc(selector.Where, func(p boundPredicate) bool { return usesTargetData(p.Field) }) ||
 			slices.ContainsFunc(selector.Fixed[account], func(p boundPredicate) bool { return usesTargetData(p.Field) })
 	}
 	if requiresDetail && spec.Parent.Name == "" && spec.HasDetailStage() && !(root && knownID) {
-		predicate := detailFresh(selector.Entity, alias, len(args)+1, true)
+		checkArgs := args
+		predicate := detailReady(selector.Entity, alias)
+		if knownID {
+			predicate = detailFresh(selector.Entity, alias, len(args)+1, true)
+			checkArgs = append(args, spec.Interval)
+		}
 		gap := readGap{account: account, operation: spec.Detail.Operation, resource: spec.Resource}
-		if missing, err := findStaleObservation(ctx, tx, gap, alias, from, conditions, predicate, append(args, spec.Interval)); err != nil || missing != nil {
+		if missing, err := findStaleObservation(ctx, tx, gap, alias, from, conditions, predicate, checkArgs); err != nil || missing != nil {
 			return missing, err
 		}
 	}
 	for _, relation := range selector.Include {
 		if edge := relation.Edge; edge.checkedAt != "" {
+			interval := spec.Interval
+			if !knownID && spec.Detail.Refresh.Interval > 0 {
+				interval = spec.Detail.Refresh.Interval
+			}
 			predicate := alias + "." + ident(edge.checkedAt) + " >= statement_timestamp() - " + fmt.Sprintf("$%d::interval", len(args)+1)
 			gap := readGap{account: account, operation: edge.collectionOperation, resource: spec.Resource}
-			if missing, err := findStaleObservation(ctx, tx, gap, alias, from, conditions, predicate, append(args, spec.Interval)); err != nil || missing != nil {
+			if missing, err := findStaleObservation(ctx, tx, gap, alias, from, conditions, predicate, append(args, interval)); err != nil || missing != nil {
 				return missing, err
 			}
 		}
@@ -188,5 +200,9 @@ func detailFresh(entity entityDescriptor, alias string, arg int, standalone bool
 	if !standalone {
 		return alias + ".detail_loaded AND " + alias + ".synced_at >= statement_timestamp() - " + fmt.Sprintf("$%d::interval", arg)
 	}
-	return strings.Join([]string{alias + "." + entity.detailPresent, "NOT " + alias + ".detail_pending", alias + "." + fmt.Sprintf(detailCurrent, arg)}, " AND ")
+	return detailReady(entity, alias) + " AND " + alias + "." + fmt.Sprintf(detailCurrent, arg)
+}
+
+func detailReady(entity entityDescriptor, alias string) string {
+	return alias + "." + entity.detailPresent + " AND NOT " + alias + ".detail_pending"
 }

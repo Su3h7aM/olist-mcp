@@ -174,6 +174,13 @@ func TestTypedMCPReadThrough(t *testing.T) {
 			t.Fatalf("warm %s = %+v, cold = %+v, calls = %d", entity, warm, cold, e.olist.callCount()-before)
 		}
 	}
+	if _, err := e.pool.Exec(t.Context(), `UPDATE replica.orders SET detail_checked_at=statement_timestamp()-interval '1 day' WHERE account_id=$1 AND olist_id=1`, e.ids[slug]); err != nil {
+		t.Fatal(err)
+	}
+	before = e.olist.callCount()
+	if got := call(`{"entity":"orders","accounts":["empresa_01"],"id":1,"fields":["id"]}`); got.Error != nil || len(got.Rows) != 1 || e.olist.callCount() != before+1 {
+		t.Fatalf("old known ID = %+v, calls = %d", got, e.olist.callCount()-before)
+	}
 }
 
 func TestTypedMCPInvoiceURL(t *testing.T) {
@@ -256,5 +263,132 @@ func TestTypedMCPRequestDeadline(t *testing.T) {
 	if result.Error == nil || result.Error.Code != "query_timeout" || len(result.Rows) != 0 ||
 		e.olist.callCount()-before != 1 || time.Since(started) >= query.ReadTimeout+3*time.Second {
 		t.Fatalf("request deadline = %+v, calls = %d, elapsed = %s", result, e.olist.callCount()-before, time.Since(started))
+	}
+}
+
+func TestTypedMCPListWithOldChildDetails(t *testing.T) {
+	e := newEnv(t, map[string]string{"GATEWAY_MCP_ORIGIN": mcpTestOrigin})
+	e.database.MaxConns = 1
+	slug := companies[0]
+	seedMCP(t, e, slug, 100, "North")
+	g := e.start()
+	g.authorize(slug)
+	if _, err := e.pool.Exec(t.Context(), `UPDATE replica.orders SET detail_checked_at=statement_timestamp()-interval '1 day' WHERE account_id=$1`, e.ids[slug]); err != nil {
+		t.Fatal(err)
+	}
+	before := e.olist.callCount()
+	const args = `{"entity":"orders","accounts":["empresa_01"],"fields":["id","status","amount"],"include":[{"relation":"items","fields":["quantity","unit_price"],"limit":3}],"limit":1}`
+	got := readMCP(t, g, e.serviceToken, args)
+	if got.Error != nil || len(got.Rows) != 1 || got.Cursor == "" || !strings.Contains(string(got.Rows[0].Data), `"quantity":"2"`) {
+		t.Fatalf("list with old child details = %+v", got)
+	}
+	for _, state := range []struct{ name, assignment string }{
+		{"pending", "detail_pending=true"},
+		{"absent", "detail_pending=false, detail=NULL, detail_checked_at=NULL"},
+	} {
+		t.Run(state.name, func(t *testing.T) {
+			if _, err := e.pool.Exec(t.Context(), `UPDATE replica.orders SET `+state.assignment+` WHERE account_id=$1 AND olist_id=43`, e.ids[slug]); err != nil {
+				t.Fatal(err)
+			}
+			got := readMCP(t, g, e.serviceToken, args)
+			if got.Error == nil || got.Error.Code != "data_not_ready" || len(got.Rows) != 0 {
+				t.Fatalf("list with %s detail outside the requested page = %+v", state.name, got)
+			}
+		})
+	}
+	if got := e.olist.callCount(); got != before {
+		t.Fatalf("list reads made %d upstream calls", got-before)
+	}
+}
+
+func TestTypedMCPListObservations(t *testing.T) {
+	e := newEnv(t, map[string]string{"GATEWAY_MCP_ORIGIN": mcpTestOrigin})
+	e.database.MaxConns = 1
+	slug := companies[0]
+	seedReadParity(t, e, slug, replica.Registry())
+	g := e.start()
+	g.authorize(slug)
+	for _, sql := range []string{
+		`UPDATE replica.orders SET detail_checked_at=now()-interval '30 minutes' WHERE account_id=$1`,
+		`UPDATE replica.contacts SET name='Fixture customer',detail_checked_at=now()-interval '30 minutes' WHERE account_id=$1`,
+		`UPDATE replica.service_orders SET equipment='Fixture equipment',detail_checked_at=now()-interval '30 minutes' WHERE account_id=$1`,
+		`UPDATE replica.products SET brand='Fixture brand',detail_checked_at=now()-interval '30 minutes' WHERE account_id=$1`,
+		`UPDATE replica.receivables SET receipts_checked_at=now()-interval '30 minutes' WHERE account_id=$1`,
+	} {
+		if _, err := e.pool.Exec(t.Context(), sql, e.ids[slug]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := e.olist.callCount()
+	const reference = `{"entity":"orders","accounts":["empresa_01"],"fields":["id"],"include":[{"relation":"customer","fields":["name"]}],"limit":1}`
+	const nested = `{"entity":"orders","accounts":["empresa_01"],"fields":["id"],"include":[{"relation":"items","fields":["quantity"],"limit":1,"include":[{"relation":"product","fields":["brand"]}]}],"limit":1}`
+	const product = `{"entity":"products","accounts":["empresa_01"],"fields":["brand"],"limit":1`
+	const receipts = `{"entity":"receivables","accounts":["empresa_01"],"fields":["id"],"limit":1,"include":[{"relation":"receipts","fields":["id"],"limit":1}]}`
+	for _, tc := range []struct{ name, args, want string }{
+		{"reference", reference, `"name":"Fixture customer"`},
+		{"service order detail", `{"entity":"service_orders","accounts":["empresa_01"],"fields":["equipment"],"limit":1}`, `"equipment":"Fixture equipment"`},
+		{"detail without include", product + `}`, `"brand":"Fixture brand"`},
+		{"nested detail", nested, `"brand":"Fixture brand"`},
+		{"detail with include", product + `,"include":[{"relation":"kit_items","fields":["quantity"],"limit":1}]}`, `"brand":"Fixture brand"`},
+		{"receipts at 30 minutes", receipts, `"receipts":[`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := readMCP(t, g, e.serviceToken, tc.args)
+			if got.Error != nil || len(got.Rows) != 1 || !strings.Contains(string(got.Rows[0].Data), tc.want) {
+				t.Fatalf("list = %+v, want %s", got, tc.want)
+			}
+		})
+	}
+	if _, err := e.pool.Exec(t.Context(), `UPDATE replica.products SET detail_pending=true WHERE account_id=$1`, e.ids[slug]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.pool.Exec(t.Context(), `UPDATE replica.receivables SET receipts_checked_at=now()-interval '2 hours' WHERE account_id=$1`, e.ids[slug]); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range []string{nested, product + `}`, product + `,"include":[{"relation":"kit_items","fields":["quantity"],"limit":1}]}`} {
+		got := readMCP(t, g, e.serviceToken, args)
+		if got.Error == nil || got.Error.Code != "data_not_ready" || len(got.Rows) != 0 {
+			t.Fatalf("list without a complete observation = %+v for %s", got, args)
+		}
+	}
+	if got := readMCP(t, g, e.serviceToken, receipts); got.Error == nil || got.Error.Code != "data_not_ready" || len(got.Rows) != 0 {
+		t.Fatalf("receipts at 2 hours = %+v, want data_not_ready", got)
+	}
+	if _, err := e.pool.Exec(t.Context(), `UPDATE replica.orders SET detail_pending=true WHERE account_id=$1`, e.ids[slug]); err != nil {
+		t.Fatal(err)
+	}
+	if got := readMCP(t, g, e.serviceToken, reference); got.Error != nil || len(got.Rows) != 1 || !strings.Contains(string(got.Rows[0].Data), `"name":"Fixture customer"`) {
+		t.Fatalf("reference from a list row with pending detail = %+v", got)
+	}
+	for _, match := range []string{"false", "true"} {
+		args := `{"entity":"orders","accounts":["empresa_01"],"fields":["id"],"include":[{"relation":"deposit","fields":["id"],"match":` + match + `}],"limit":1}`
+		for _, pending := range []bool{true, false} {
+			if _, err := e.pool.Exec(t.Context(), `UPDATE replica.orders SET detail_pending=$2,
+ deposit_id=CASE WHEN $2 THEN NULL ELSE (SELECT id FROM replica.deposits WHERE account_id=$1 AND olist_id=1) END
+ WHERE account_id=$1`, e.ids[slug], pending); err != nil {
+				t.Fatal(err)
+			}
+			got := readMCP(t, g, e.serviceToken, args)
+			if pending {
+				if got.Error == nil || got.Error.Code != "data_not_ready" || len(got.Rows) != 0 {
+					t.Errorf("pending deposit with match=%s = %+v", match, got)
+				}
+			} else if got.Error != nil || len(got.Rows) != 1 || !strings.Contains(string(got.Rows[0].Data), `"deposit":{"id":1}`) {
+				t.Errorf("loaded deposit with match=%s = %+v", match, got)
+			}
+		}
+	}
+	if _, err := e.pool.Exec(t.Context(), `UPDATE replica.invoices SET detail_pending=true,payment_type_id=NULL WHERE account_id=$1`, e.ids[slug]); err != nil {
+		t.Fatal(err)
+	}
+	for _, match := range []string{"false", "true"} {
+		args := `{"entity":"invoices","accounts":["empresa_01"],"fields":["id"],"include":[{"relation":"payment_type","fields":["id"],"match":` + match + `}],"limit":1}`
+		got := readMCP(t, g, e.serviceToken, args)
+		if got.Error == nil || got.Error.Code != "data_not_ready" || len(got.Rows) != 0 {
+			t.Errorf("pending invoice payment type with match=%s = %+v, want data_not_ready", match, got)
+		}
+	}
+	if got := e.olist.callCount(); got != before {
+		t.Fatalf("list reads made %d upstream calls", got-before)
 	}
 }

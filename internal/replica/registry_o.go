@@ -165,8 +165,8 @@ func storeCRMActionFields(ctx context.Context, tx Tx, account string, id, revisi
 		return err
 	}
 	relations := []payloadRelation{
-		{ResourceRelation{"user_id", users}, "idUsuario"},
-		{ResourceRelation{"responsible_user_id", users}, "idUsuarioResponsavel"},
+		{ResourceRelation{"user_id", users}, "idUsuario", true},
+		{ResourceRelation{"responsible_user_id", users}, "idUsuarioResponsavel", true},
 	}
 	if err := storePayloadLinks(ctx, tx, crmActions, account, id, revision, item, relations); err != nil {
 		return err

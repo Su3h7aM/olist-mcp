@@ -554,3 +554,18 @@ Remove all three scripts. No new script of our own (D0060).
 **Recommendation.** Return clearly fictional documents in the requested format for known invoice IDs, and use copied replica data for the other supported GETs. Keep the fake disconnected from Olist. Document that this tests the transport, not document content parity.
 
 **Answer (coordinator).** Return fixed fictional document bytes in the requested format for invoice IDs in the seed. D0068 still applies.
+
+### P0100-1: Use completed detail observations on list reads
+
+- Date: 2026-11-30
+- Issue: 0100
+- Author: agent-2
+- Status: open
+
+**Context.** D0072 keeps the last complete list usable during a sweep. Detail checks can take longer than the list interval, so the age check can block a list that uses completed detail fields or owned collections.
+
+**Decision from review.** Use presence and pending state to prove each detail observation on a list read. Apply the same rule to detail fields and owned collections. Write an owned collection in the parent's detail transaction. When the parent payload changes, set `detail_pending` so a list waits for the new observation. A reference include proves the foreign key from the observation that writes it. A list-written key uses the list observation. The registry records the source property so a test can check the list response in the pinned contract. A detail-written key requires completed detail. Keys on owned rows are established when those rows are stored. The target proves its own observations.
+
+A collection with a separate fetch must have a completed fetch within the interval of its sync stage. For receivable and payable receipts, the parent detail refresh policy sets this interval at one hour. Use the resource interval when the stage has no separate interval. Known-ID reads retain their existing age limits and load on demand.
+
+**Architecture amendment.** Update the coverage rule at `ARCH.md:119` to distinguish list completion checks, separately fetched collections, and known-ID detail age. Keep the existing list generation for paging.

@@ -49,10 +49,12 @@ var serviceOrderTypedFields = []typedField{
 	{column: "technician", detailPath: "tecnico", detailOnly: true},
 }
 
+var serviceOrderListContact = payloadRelation{ResourceRelation{"contact_id", Contacts}, "cliente", true}
+
 func parityGroupL() []ResourceSpec {
 	return []ResourceSpec{{
 		Resource: ServiceOrders, typedFields: serviceOrderTypedFields,
-		ListOperation: ListServiceOrders, PartitionFilter: "situacao", DecodePage: DecodeServiceOrderPage, StorePage: storeServiceOrderPage,
+		ListOperation: ListServiceOrders, listReferencePaths: payloadListReferencePaths(serviceOrderListContact), PartitionFilter: "situacao", DecodePage: DecodeServiceOrderPage, StorePage: storeServiceOrderPage,
 		MarkerOperation: GetServiceOrderMarkers, StoreMarkers: StoreServiceOrderMarkers,
 		Detail: DetailPolicy{
 			Operation: GetServiceOrder, PendingPredicate: detailPending,
@@ -61,7 +63,7 @@ func parityGroupL() []ResourceSpec {
 			Refresh: DetailRefresh{Batch: detailSweepBatch, Interval: detailSweepInterval, InvalidateMarkers: true},
 		},
 		Relations: []ResourceRelation{
-			{"contact_id", Contacts}, {"seller_id", sellers},
+			serviceOrderListContact.ResourceRelation, {"seller_id", sellers},
 			{"revenue_expense_category_id", revenueExpenseCategories}, {"receiving_method_id", receivingMethods},
 			{"price_list_id", priceLists}, {"deposit_id", deposits},
 		},
@@ -119,7 +121,7 @@ func serviceOrderIDBody(raw json.RawMessage) (json.RawMessage, error) {
 
 func serviceOrderReferences(item fields, detail bool) ([]reference, error) {
 	if !detail {
-		return []reference{{"contact_id", Contacts.Name, item["cliente"]}}, nil
+		return []reference{{serviceOrderListContact.Column, serviceOrderListContact.Target.Name, item[serviceOrderListContact.path]}}, nil
 	}
 	priceList, err := serviceOrderIDBody(item["idListaPreco"])
 	if err != nil {
@@ -184,7 +186,7 @@ func storeServiceOrderPage(ctx context.Context, tx Tx, account string, page List
 	}
 	typed := ServiceOrders.typedProjection(false, "s", "list_item")
 	statement := `INSERT INTO ` + ServiceOrders.Table() + ` AS s
- (account_id,olist_id,list_item,raw,list_revision,revision,detail_pending,contact_id,markers,markers_revision` + typed.columns + `)
+ (account_id,olist_id,list_item,raw,list_revision,revision,detail_pending,` + serviceOrderListContact.Column + `,markers,markers_revision` + typed.columns + `)
  SELECT $1,$2,$3,$3,$4::bigint,$4::bigint,true,$5,$6,CASE WHEN $6::jsonb IS NULL THEN NULL ELSE $4::bigint END` + typed.values + `
  FROM (SELECT $3::jsonb r) item
  ON CONFLICT (account_id,olist_id) DO UPDATE SET
@@ -196,7 +198,7 @@ func storeServiceOrderPage(ctx context.Context, tx Tx, account string, page List
    WHEN excluded.markers IS NOT NULL THEN excluded.markers
    WHEN s.list_item IS DISTINCT FROM excluded.list_item THEN NULL ELSE s.markers END,
   markers_revision=GREATEST(s.markers_revision,CASE WHEN excluded.markers IS NOT NULL THEN excluded.list_revision END),
-  ` + referenceAssignment("s", "contact_id", "list_item", "cliente") + `,
+  ` + referenceAssignment("s", serviceOrderListContact.Column, "list_item", serviceOrderListContact.path) + `,
   synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0` + typed.assignments + `
  WHERE (s.deleted_at IS NULL OR s.revision < excluded.revision)
   AND replica.observation_is_current(COALESCE(s.list_revision,0),excluded.list_revision,NULL,NULL)`
@@ -210,7 +212,7 @@ func storeServiceOrderPage(ctx context.Context, tx Tx, account string, page List
 				return err
 			}
 		}
-		contact, err := StoreReference(ctx, tx, account, Contacts.Name, revision, item["cliente"], false)
+		contact, err := StoreReference(ctx, tx, account, serviceOrderListContact.Target.Name, revision, item[serviceOrderListContact.path], false)
 		if err != nil {
 			return err
 		}

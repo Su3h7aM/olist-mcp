@@ -59,9 +59,11 @@ func countCategoryNodes(body []byte, seen map[int64]bool) (int64, error) {
 	return total, nil
 }
 
+const categoryChildrenKey = "filhas"
+
 func categoryChildren(node fields) ([]json.RawMessage, error) {
 	var children []json.RawMessage
-	if data := node["filhas"]; data != nil && json.Unmarshal(data, &children) != nil {
+	if data := node[categoryChildrenKey]; data != nil && json.Unmarshal(data, &children) != nil {
 		return nil, telemetry.NewCause("invalid category children")
 	}
 	return children, nil
@@ -99,6 +101,11 @@ func storeBrandFields(ctx context.Context, tx Tx, account string, id, revision i
 	return err
 }
 
+const (
+	tagGroupColumn = "tag_group_id"
+	tagGroupKey    = "idGrupoTag"
+)
+
 func storeTagFields(ctx context.Context, tx Tx, account string, id, revision int64, body []byte, guard string) error {
 	var item fields
 	if json.Unmarshal(body, &item) != nil {
@@ -112,13 +119,13 @@ func storeTagFields(ctx context.Context, tx Tx, account string, id, revision int
 	if !applied {
 		return nil
 	}
-	groupID := item.id("idGrupoTag")
+	groupID := item.id(tagGroupKey)
 	if groupID > 0 {
 		name := item["grupo"]
 		if len(name) == 0 {
 			name = item["nomeGrupoTag"]
 		}
-		group, err := json.Marshal(fields{"id": item["idGrupoTag"], "nome": name})
+		group, err := json.Marshal(fields{"id": item[tagGroupKey], "nome": name})
 		if err != nil {
 			return err
 		}
@@ -128,10 +135,12 @@ func storeTagFields(ctx context.Context, tx Tx, account string, id, revision int
 	}
 	_, err := tx.Exec(ctx, `UPDATE replica.tags SET "group"=$3::jsonb->>'grupo',
  tag_group_name=COALESCE($3::jsonb->>'nomeGrupoTag',$3::jsonb->>'grupo'),
- tag_group_id=(SELECT id FROM replica.tag_groups WHERE account_id=$1 AND olist_id=$4)
+ `+tagGroupColumn+`=(SELECT id FROM replica.tag_groups WHERE account_id=$1 AND olist_id=$4)
  WHERE account_id=$1 AND olist_id=$2 AND `+guard+`=$5`, account, id, body, groupID, revision)
 	return err
 }
+
+const categoryTreeParentColumn = "product_category_id"
 
 func (r Resource) storeCategoryTreePage(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64, incremental bool) error {
 	if r != ProductCategories || page.Page.Offset != 0 || incremental {
@@ -166,7 +175,7 @@ func (r Resource) storeCategoryTreePage(ctx context.Context, tx Tx, account stri
  FROM (SELECT $3::jsonb r) s
  ON CONFLICT (account_id,olist_id) DO UPDATE SET
   list_item=excluded.list_item,list_revision=excluded.list_revision,name=excluded.name,description=excluded.description,
-  product_category_id=NULL,
+  `+categoryTreeParentColumn+`=NULL,
   detail_pending=p.detail_pending OR (p.revision<excluded.revision AND
    (p.detail IS NULL OR p.deleted_at IS NOT NULL OR p.list_item IS DISTINCT FROM excluded.list_item)),
   raw=CASE WHEN p.detail IS NULL OR p.deleted_at IS NOT NULL THEN excluded.raw ELSE p.raw END,
@@ -204,13 +213,13 @@ func (r Resource) storeCategoryTreePage(ctx context.Context, tx Tx, account stri
 	}
 	for _, link := range links {
 		if link.parent == 0 {
-			if _, err := tx.Exec(ctx, `UPDATE replica.product_categories SET product_category_id=NULL
+			if _, err := tx.Exec(ctx, `UPDATE replica.product_categories SET `+categoryTreeParentColumn+`=NULL
   WHERE account_id=$1 AND olist_id=$2 AND list_revision=$3`, account, link.id, revision); err != nil {
 				return err
 			}
 			continue
 		}
-		if _, err := tx.Exec(ctx, `UPDATE replica.product_categories child SET product_category_id=parent.id
+		if _, err := tx.Exec(ctx, `UPDATE replica.product_categories child SET `+categoryTreeParentColumn+`=parent.id
  FROM replica.product_categories parent
  WHERE child.account_id=$1 AND child.olist_id=$2 AND child.list_revision=$4
   AND parent.account_id=$1 AND parent.olist_id=$3`, account, link.id, link.parent, revision); err != nil {

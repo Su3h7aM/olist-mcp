@@ -22,10 +22,12 @@ const (
 
 type observation uint8
 
+const eitherObservation observation = 0
+
 const (
-	listObservation observation = iota + 1
+	listObservation observation = 1 << iota
 	detailObservation
-	eitherObservation
+	listKeyObservation
 )
 
 type fieldDescriptor struct {
@@ -67,7 +69,7 @@ type relationDescriptor struct {
 	// A collection stores the foreign key on the destination table. A
 	// reference stores it on the source. The other end always uses id.
 	collection                     bool
-	observed                       observation
+	fkObservation                  observation
 	checkedAt, collectionOperation string
 }
 

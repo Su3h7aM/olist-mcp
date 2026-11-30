@@ -154,6 +154,11 @@ func crmTime(raw json.RawMessage) (*time.Time, error) {
 	return nil, telemetry.NewCause(causeCRMTimestamp)
 }
 
+var (
+	crmSubjectContact = payloadRelation{ResourceRelation{"contact_id", Contacts}, "cliente", true}
+	crmSubjectStage   = payloadRelation{ResourceRelation{"crm_stage_id", crmStages}, "estagio", true}
+)
+
 func storeCRMSubjectPage(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64, _ bool) error {
 	return crmSubjects.storeReferenceSweep(ctx, tx, account, page, revision, scan, referenceListID, storeCRMSubjectListFields)
 }
@@ -213,15 +218,15 @@ func storeCRMSubjectFields(ctx context.Context, tx Tx, account string, id, revis
 	if err != nil {
 		return err
 	}
-	contact, err := StoreReference(ctx, tx, account, Contacts.Name, revision, item["cliente"], false)
+	contact, err := StoreReference(ctx, tx, account, crmSubjectContact.Target.Name, revision, item[crmSubjectContact.path], false)
 	if err != nil {
 		return err
 	}
-	stage, err := StoreReference(ctx, tx, account, crmStages.Name, revision, item["estagio"], false)
+	stage, err := StoreReference(ctx, tx, account, crmSubjectStage.Target.Name, revision, item[crmSubjectStage.path], false)
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `UPDATE replica.crm_subjects SET contact_id=$3,crm_stage_id=$4,date=$5,
+	_, err = tx.Exec(ctx, `UPDATE replica.crm_subjects SET `+crmSubjectContact.Column+`=$3,`+crmSubjectStage.Column+`=$4,date=$5,
  olist_updated_at=GREATEST(olist_updated_at,$6), customer_crm_status=$7,customer_person_type=$8
  WHERE account_id=$1 AND olist_id=$2`, account, id, contact, stage, date, updated, status, person)
 	return err
