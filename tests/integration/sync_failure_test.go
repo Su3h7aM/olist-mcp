@@ -95,6 +95,7 @@ func TestFailedSyncJobIsLogged(t *testing.T) {
 		line["attempt"] != float64(1) || line["offset"] != float64(0) || line["http_status"] != float64(200) {
 		t.Errorf("the log line does not name the job, the account and the stage: %v", line)
 	}
+	assertSyncCallFields(t, line, 1, 0, 0)
 	text, _ := line["error"].(string)
 	for _, want := range []string{"deposits list: expected array or page", "got object with keys [conta]"} {
 		if !strings.Contains(text, want) {
@@ -184,6 +185,9 @@ func TestSyncFailureClearsBeforeCycleEnds(t *testing.T) {
 	const reason = "unexpected Olist response status"
 	if text, _ := line["error"].(string); !strings.Contains(text, reason) || line["stage"] != "detail" || line["http_status"] != float64(http.StatusBadRequest) {
 		t.Fatalf("first failure did not report the detail response: %v", line)
+	}
+	if _, present := line["record_id"]; present {
+		t.Error("detail failure log contains a record ID")
 	}
 	checkCoverage(reason)
 	releaseRetry()

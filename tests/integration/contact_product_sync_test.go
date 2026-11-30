@@ -154,8 +154,8 @@ func TestContactProductSync(t *testing.T) {
 			mu.Lock()
 			calls, from := append([]string(nil), details...), window
 			mu.Unlock()
-			if !reflect.DeepEqual(calls, []string{"2", "3", "1"}) {
-				t.Fatalf("detail order and reuse = %v", calls)
+			if !reflect.DeepEqual(calls, []string{"3", "2", "1"}) {
+				t.Fatalf("detail order and reuse = %v, want [3 2 1]", calls)
 			}
 			parsed, err := time.Parse(time.DateTime, from)
 			lower := initial.Add(-48 * time.Hour)

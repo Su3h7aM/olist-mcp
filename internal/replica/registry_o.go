@@ -62,7 +62,7 @@ func parityGroupO() []ResourceSpec {
 		{
 			Resource: crmActions, Parent: crmSubjects, typedFields: crmActionTypedFields,
 			ListOperation: ListCRMActions, DecodePage: decodeCRMActionPage, StoreParentPage: storeCRMActionPage,
-			Detail: DetailPolicy{Operation: GetCRMAction, PendingPredicate: detailPending, OrderBy: "olist_id DESC",
+			Detail: DetailPolicy{Operation: GetCRMAction, PendingPredicate: detailPending, PendingDate: createdAt,
 				Store: storeCRMActionDetail},
 			Relations: []ResourceRelation{
 				{"crm_subject_id", crmSubjects}, {"contact_id", Contacts},

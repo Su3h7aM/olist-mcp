@@ -1,6 +1,9 @@
 package proxy
 
-import "net/http"
+import (
+	"net/http"
+	"time"
+)
 
 // Report describes the end of one caller request, for logs and metrics. It
 // holds no token, query string, header or body, except possibly inside Cause.
@@ -23,7 +26,10 @@ type Report struct {
 	// came from Olist.
 	Code string
 	// Attempts is the number of requests sent to Olist.
-	Attempts          int
+	Attempts int
+	// RateLimited counts HTTP 429 responses. BudgetWait measures time in the account budget queue.
+	RateLimited       int
+	BudgetWait        time.Duration
 	readAttemptLimit  int
 	AccountAttempts   map[string]int
 	ReadSource        string

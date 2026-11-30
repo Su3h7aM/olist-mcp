@@ -62,6 +62,7 @@ func groupCResources() []ResourceSpec {
 	subjects := withDetail(crmSubjects, "ListarCrmAssuntosAction", "ObterCrmAssuntoAction", "assunto")
 	subjects.typedFields = append(subjects.typedFields, crmNextActionType, crmCustomerPersonType, crmCustomerStatus)
 	subjects.StorePage, subjects.Detail.Store = storeCRMSubjectPage, storeCRMSubjectDetail
+	subjects.Detail.PendingDate = "COALESCE(olist_updated_at, date::timestamp AT TIME ZONE 'America/Sao_Paulo')"
 	subjects.Relations = []ResourceRelation{{"contact_id", Contacts}, {"crm_stage_id", crmStages}}
 	return []ResourceSpec{
 		financial, list(bankAccounts, "ListarContasBancariasAction"),

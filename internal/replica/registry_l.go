@@ -56,7 +56,7 @@ func parityGroupL() []ResourceSpec {
 		MarkerOperation: GetServiceOrderMarkers, StoreMarkers: StoreServiceOrderMarkers,
 		Detail: DetailPolicy{
 			Operation: GetServiceOrder, PendingPredicate: detailPending,
-			OrderBy: "date DESC NULLS LAST,olist_id DESC", Dependencies: serviceOrderDependencies,
+			PendingDate: recordDate, Dependencies: serviceOrderDependencies,
 			Store:   storeServiceOrderDetail,
 			Refresh: DetailRefresh{Batch: detailSweepBatch, Interval: detailSweepInterval, InvalidateMarkers: true},
 		},

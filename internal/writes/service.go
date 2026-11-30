@@ -114,7 +114,7 @@ func (s *Service) Execute(ctx context.Context, cred *policy.Credential, account 
 		return s.releaseUnsent(ctx, intent.Key, Budget, err)
 	}
 	budget := s.budgets.For(account.ID)
-	release, err := budget.Acquire(ctx, ratelimit.LaneWrite)
+	release, _, err := budget.Acquire(ctx, ratelimit.LaneWrite)
 	if err != nil {
 		return s.releaseUnsent(ctx, intent.Key, Budget, err)
 	}

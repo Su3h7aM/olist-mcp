@@ -18,6 +18,7 @@ const (
 // to tell how far a load is.
 type Checkpoint struct {
 	Stage string
+	Calls callTotals `json:",omitzero"`
 	// Offset counts observations read in the list stage. Total is the list size,
 	// or -1 if unknown. For a partitioned list, Total counts distinct records
 	// after the list stage completes.

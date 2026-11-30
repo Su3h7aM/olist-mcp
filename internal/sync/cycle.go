@@ -18,6 +18,7 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/jobs"
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
+	"github.com/Su3h7aM/olist-mcp/internal/proxy"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
@@ -37,7 +38,7 @@ const (
 
 // Fetch performs an Olist read on the sync lane. A reauthorization error must
 // match jobs.ErrPauseAccount.
-type Fetch func(context.Context, string, olist.Request) (*olist.Response, error)
+type Fetch func(context.Context, string, olist.Request) (*olist.Response, proxy.Report, error)
 
 type cycle struct {
 	now    func() time.Time
@@ -45,18 +46,27 @@ type cycle struct {
 	fetch  Fetch
 	spec   replica.ResourceSpec
 	logger *slog.Logger
+	calls  callTotals
 }
 
 // run commits one page or detail per lease so another account can make progress.
-func (s *cycle) run(ctx context.Context, work *jobs.Work) error {
+func (s cycle) run(ctx context.Context, work *jobs.Work) (err error) {
 	var state Checkpoint
+	defer func() {
+		if err != nil {
+			err = &jobCallError{error: err, calls: s.calls}
+		} else if s.logger != nil {
+			attrs := []slog.Attr{slog.String("kind", work.Kind), slog.String("resource", s.spec.Name),
+				slog.String("account_id", work.AccountID), slog.String("stage", stageWord(state.Stage)), slog.Int("attempt", work.Attempts+1)}
+			s.logger.LogAttrs(ctx, slog.LevelInfo, "replica sync job completed", append(attrs, s.calls.fields()...)...)
+		}
+	}()
 	if work.Checkpoint != nil {
 		if err := json.Unmarshal(work.Checkpoint, &state); err != nil {
 			return stageFailure(stageCheckpoint, telemetry.WrapCause("read sync checkpoint", err))
 		}
 	}
 	now := s.now().UTC()
-	var err error
 	switch state.Stage {
 	case "":
 		err = s.start(ctx, work, state, now)
@@ -85,6 +95,7 @@ func (s *cycle) run(ctx context.Context, work *jobs.Work) error {
 	}
 	if errors.Is(err, replica.ErrSweepChanged) {
 		state.Stage, state.LastFull = "", time.Time{}
+		state.Calls.add(s.calls)
 		if restartErr := work.SaveCheckpoint(now.Add(time.Minute), func(context.Context, jobs.Tx) (json.RawMessage, error) {
 			return encodeCheckpoint(state)
 		}); restartErr != nil {
@@ -97,7 +108,8 @@ func (s *cycle) run(ctx context.Context, work *jobs.Work) error {
 				offset -= state.Partition.Base
 				attrs = append(attrs, slog.Int("partition_index", state.Partition.Index))
 			}
-			attrs = append(attrs, telemetry.FailureFields(&telemetry.Failure{Offset: &offset, Cause: err})...)
+			attrs = append(attrs, failureFields(&telemetry.Failure{Offset: &offset, Cause: err})...)
+			attrs = append(attrs, s.calls.fields()...)
 			s.logger.LogAttrs(ctx, slog.LevelWarn, "replica sync sweep restarted", attrs...)
 		}
 		return nil
@@ -110,10 +122,13 @@ func (s *cycle) run(ctx context.Context, work *jobs.Work) error {
 		if errors.Is(err, jobs.ErrPauseAccount) {
 			message = replica.CoverageAuthorizationRequired
 		}
-		if saveErr := work.Save(jobs.Progress{}, func(ctx context.Context, tx jobs.Tx) error {
+		if saveErr := work.SaveCheckpoint(time.Time{}, func(ctx context.Context, tx jobs.Tx) (json.RawMessage, error) {
 			_, e := tx.Exec(ctx, `INSERT INTO replica_coverage (account_id,resource,last_error) VALUES ($1,$2,$3)
    ON CONFLICT (account_id,resource) DO UPDATE SET last_error=excluded.last_error`, work.AccountID, s.spec.Resource.Name, message)
-			return e
+			if e != nil || s.calls == (callTotals{}) {
+				return nil, e
+			}
+			return s.encodeProgress(state)
 		}); saveErr != nil {
 			err = errors.Join(stageFailure(stageCheckpoint, telemetry.WrapCause("record sync coverage failure", saveErr)), err)
 		}
@@ -146,7 +161,7 @@ func (s *cycle) save(work *jobs.Work, state Checkpoint, next time.Time, readSucc
 				return nil, err
 			}
 		}
-		return encodeCheckpoint(state)
+		return s.encodeProgress(state)
 	})
 }
 
@@ -162,6 +177,15 @@ func (s *cycle) saveCheckpoint(work *jobs.Work, next time.Time, readSucceeded bo
 			work.AccountID, s.spec.Resource.Name, readSucceeded, replica.CoverageAuthorizationRequired)
 		return body, err
 	})
+}
+
+func (s *cycle) encodeProgress(state Checkpoint) (json.RawMessage, error) {
+	if state.Stage == "" {
+		state.Calls = callTotals{}
+	} else {
+		state.Calls.add(s.calls)
+	}
+	return encodeCheckpoint(state)
 }
 
 func encodeCheckpoint(state Checkpoint) (json.RawMessage, error) {
@@ -248,7 +272,7 @@ func (s *cycle) list(ctx context.Context, work *jobs.Work, state Checkpoint, now
 			return nil, err
 		}
 		if !done {
-			return encodeCheckpoint(state)
+			return s.encodeProgress(state)
 		}
 		if partitions != 0 {
 			count, err := s.spec.Resource.CompletePartitionedSweep(ctx, tx, work.AccountID, state.Sweep)
@@ -265,7 +289,7 @@ func (s *cycle) list(ctx context.Context, work *jobs.Work, state Checkpoint, now
 		if err := s.spec.Resource.ObserveList(ctx, tx, work.AccountID, state.Started, &duration); err != nil {
 			return nil, err
 		}
-		return encodeCheckpoint(state)
+		return s.encodeProgress(state)
 	})
 }
 
@@ -295,8 +319,10 @@ func (s *cycle) finish(ctx context.Context, work *jobs.Work, state Checkpoint) e
 		return err
 	})
 	if err == nil && s.logger != nil {
-		s.logger.InfoContext(ctx, "replica sync cycle completed", "resource", s.spec.Resource.Name,
-			"account_id", work.AccountID, "records", state.Total, "duration_ms", float64(max(0, now.Sub(state.Started)).Microseconds())/1000)
+		state.Calls.add(s.calls)
+		attrs := []slog.Attr{slog.String("resource", s.spec.Name), slog.String("account_id", work.AccountID),
+			slog.Int64("records", state.Total), slog.Float64("duration_ms", float64(max(0, now.Sub(state.Started)).Microseconds())/1000)}
+		s.logger.LogAttrs(ctx, slog.LevelInfo, "replica sync cycle completed", append(attrs, state.Calls.fields()...)...)
 	}
 	return err
 }
@@ -341,5 +367,7 @@ func (s *cycle) read(ctx context.Context, account, operation string, pathValues 
 	for i, name := range names {
 		path = strings.Replace(path, "{"+name+"}", strconv.FormatInt(pathValues[i], 10), 1)
 	}
-	return s.fetch(ctx, account, olist.Request{Path: path, RawQuery: params.Encode()})
+	res, report, err := s.fetch(ctx, account, olist.Request{Path: path, RawQuery: params.Encode()})
+	s.calls.add(callTotals{report.Attempts, report.RateLimited, report.BudgetWait})
+	return res, err
 }

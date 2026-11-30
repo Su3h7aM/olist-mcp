@@ -35,13 +35,9 @@ func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoin
 		condition = "NOT detail_pending AND list_item IS NOT NULL AND (detail_checked_at IS NULL OR detail_checked_at < $2)"
 		args = append(args, state.RefreshBefore)
 	}
-	orderBy := policy.OrderBy
-	if policy.ActivePredicate != "" {
-		orderBy = policy.ActivePredicate + " DESC NULLS LAST," + orderBy
-	}
 	err := s.pool.QueryRow(ctx, `SELECT olist_id,list_revision FROM `+table+`
  WHERE account_id=$1 AND `+condition+` AND missed_scans=0 AND deleted_at IS NULL
- ORDER BY `+orderBy+` LIMIT 1`, args...).Scan(&id, &listRevision)
+ ORDER BY `+policy.DetailOrder(rolling)+` LIMIT 1`, args...).Scan(&id, &listRevision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if rolling {
 			state.LastRefresh, state.RefreshBefore = state.RefreshBefore, time.Time{}

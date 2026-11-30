@@ -98,6 +98,16 @@ Open the account in the dashboard and set its read and write shares. Each share 
 
 Use values from 2 to 4 for `GATEWAY_BUDGET_BURST` and `GATEWAY_BUDGET_MAX_CONCURRENT`. Background sync leaves one read token and one slot for clients. Remove `GATEWAY_BUDGET_SYNC_PERCENT` from deployments. The Gateway no longer reads it because sync uses the capacity that clients leave.
 
+## Read sync logs
+
+Pending details load by the newest date the resource list supplies. When dates match or are missing, the larger Olist ID comes first. After a restart, the job selects from the records still marked pending.
+
+The `replica sync job completed` and `replica sync job failed` log lines report counters for one lease. The `replica sync cycle completed` line sums the saved counters for all leases in that cycle, including failed attempts that saved a checkpoint.
+
+- `olist_calls` counts attempts to send an Olist API request, including retries.
+- `olist_429s` counts HTTP 429 responses from Olist.
+- `rate_limit_wait_ms` measures time spent in the account budget queue in milliseconds, including waits for a concurrency slot. Retry backoff and OAuth token renewal are outside this measurement.
+
 ## Test a local stack with fictional data
 
 To test PostgreSQL backup and recovery with a local S3 store, follow the [backup example](postgres-backup.md#try-the-local-s3-example).

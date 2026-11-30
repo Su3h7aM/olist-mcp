@@ -113,8 +113,8 @@ func TestPayablesSync(t *testing.T) {
 	for len(details) > 0 {
 		order = append(order, <-details)
 	}
-	if !reflect.DeepEqual(order, []string{"2", "1"}) {
-		t.Fatalf("detail order = %v", order)
+	if !reflect.DeepEqual(order, []string{"1", "2"}) {
+		t.Fatalf("initial detail order = %v, want [1 2]", order)
 	}
 	assertRow := func(account, wantPaid string) {
 		t.Helper()

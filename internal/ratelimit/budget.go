@@ -106,17 +106,18 @@ func (e *WaitError) Unwrap() error { return e.Err }
 // slot, no active block and capacity in every limit for lane. Call release when the response is
 // complete, after Observe. More calls to release do nothing.
 //
+// Waited is the time spent in the queue, including an unsuccessful wait.
 // An unsuccessful wait returns a *WaitError. Acquire returns at once
 // when the known wait would pass the deadline of ctx.
-func (b *Budget) Acquire(ctx context.Context, lane Lane) (release func(), err error) {
+func (b *Budget) Acquire(ctx context.Context, lane Lane) (release func(), waited time.Duration, err error) {
 	if lane >= laneCount {
-		return nil, fmt.Errorf("ratelimit: invalid lane %d", lane)
+		return nil, 0, fmt.Errorf("ratelimit: invalid lane %d", lane)
 	}
 	b.mu.Lock()
 	now := b.cfg.Clock.Now()
 	if err := checkWait(ctx, now, b.delay(lane, now)); err != nil {
 		b.mu.Unlock()
-		return nil, err
+		return nil, 0, err
 	}
 	w := waiter{ctx: ctx, lane: lane, sequence: b.sequence, done: make(chan struct{})}
 	b.sequence++
@@ -138,13 +139,14 @@ func (b *Budget) Acquire(ctx context.Context, lane Lane) (release func(), err er
 		}
 		b.mu.Lock()
 		b.stats.Waits++
-		b.stats.WaitTime += b.cfg.Clock.Now().Sub(now)
+		waited = max(0, b.cfg.Clock.Now().Sub(now))
+		b.stats.WaitTime += waited
 		b.mu.Unlock()
 	}
 	if w.err != nil {
-		return nil, w.err
+		return nil, waited, w.err
 	}
-	return sync.OnceFunc(b.release), nil
+	return sync.OnceFunc(b.release), waited, nil
 }
 
 // Stats returns a snapshot of the counters.

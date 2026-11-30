@@ -20,6 +20,7 @@ import (
 
 	"github.com/Su3h7aM/olist-mcp/internal/jobs"
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
+	"github.com/Su3h7aM/olist-mcp/internal/proxy"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
 	replicasync "github.com/Su3h7aM/olist-mcp/internal/sync"
 )
@@ -86,7 +87,10 @@ func TestServiceOrderSync(t *testing.T) {
 	config.PollInterval = 5 * time.Millisecond
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logs, nil))
-	runner, err := jobs.NewRunner(queue, config, replicasync.HandlersWithLogger(pool, fetch, logger))
+	runner, err := jobs.NewRunner(queue, config, replicasync.HandlersWithLogger(pool, func(ctx context.Context, account string, request olist.Request) (*olist.Response, proxy.Report, error) {
+		res, err := fetch(ctx, account, request)
+		return res, proxy.Report{}, err
+	}, logger))
 	if err != nil {
 		t.Fatal(err)
 	}

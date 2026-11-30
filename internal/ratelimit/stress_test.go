@@ -28,7 +28,7 @@ func TestConcurrentUse(t *testing.T) {
 				wg.Go(func() {
 					b := r.For(id)
 					for request := range requests {
-						release, err := b.Acquire(t.Context(), LaneLive)
+						release, _, err := b.Acquire(t.Context(), LaneLive)
 						if err != nil {
 							t.Errorf("%s: %v", id, err)
 							return

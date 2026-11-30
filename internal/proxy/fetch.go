@@ -14,10 +14,11 @@ import (
 )
 
 // FetchForSync applies the same token renewal and retry rules on the sync lane.
-func (h *Handler) FetchForSync(ctx context.Context, accountID string, request olist.Request) (*olist.Response, error) {
-	res, f := h.fetch(ctx, nil, accountID, request, ratelimit.LaneSync, &Report{})
+func (h *Handler) FetchForSync(ctx context.Context, accountID string, request olist.Request) (*olist.Response, Report, error) {
+	var report Report
+	res, f := h.fetch(ctx, nil, accountID, request, ratelimit.LaneSync, &report)
 	if f == nil {
-		return res, nil
+		return res, report, nil
 	}
 	cause := f.cause
 	if telemetry.CauseText(cause) == "" {
@@ -27,9 +28,9 @@ func (h *Handler) FetchForSync(ctx context.Context, accountID string, request ol
 		cause = jobs.ErrPauseAccount
 	}
 	if f.code == errPermission.code {
-		return &olist.Response{Status: f.status}, nil
+		return &olist.Response{Status: f.status}, report, nil
 	}
-	return nil, &telemetry.Failure{Detail: f.message, Status: f.upstreamStatus, Cause: cause}
+	return nil, report, &telemetry.Failure{Detail: f.message, Status: f.upstreamStatus, Cause: cause}
 }
 
 // fetch reads from Olist for one account until it has a response to forward or
@@ -126,7 +127,8 @@ func (h *Handler) attempt(ctx context.Context, cred *policy.Credential, accountI
 			return nil, false, err
 		}
 	}
-	release, err := budget.Acquire(ctx, lane)
+	release, waited, err := budget.Acquire(ctx, lane)
+	report.BudgetWait += waited
 	if err != nil {
 		return nil, false, err
 	}
@@ -134,6 +136,9 @@ func (h *Handler) attempt(ctx context.Context, cred *policy.Credential, accountI
 	report.Attempts++
 	res, err = h.client.Get(ctx, request)
 	if res != nil {
+		if res.Status == http.StatusTooManyRequests {
+			report.RateLimited++
+		}
 		limited = budget.Observe(lane, res.Status, res.Header)
 	}
 	return res, limited, err

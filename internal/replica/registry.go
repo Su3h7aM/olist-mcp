@@ -49,11 +49,12 @@ type ChildStore func(ctx context.Context, tx Tx, account string, parentID, paren
 // DetailPolicy describes which detail to fetch and how to apply its observation.
 // A detail operation without a store function is fetched only as a dependency.
 type DetailPolicy struct {
-	Operation                   string
-	UpdateField                 string
-	ActivePredicate             string
-	PendingPredicate            string
-	OrderBy                     string
+	Operation        string
+	UpdateField      string
+	ActivePredicate  string
+	PendingPredicate string
+	// PendingDate names a stored date expression. OrderBy can override the rolling refresh order.
+	PendingDate, OrderBy        string
 	MissingFields, MissingGuard string
 	Dependencies                func([]byte) ([]Dependency, error)
 	Children                    []string
@@ -64,6 +65,23 @@ type DetailPolicy struct {
 	Related          func(int64, []byte) ([]RelatedRead, error)
 	StoreRelated     func(context.Context, Tx, string, int64, int64, RelatedRead, int64, []byte) error
 	Refresh          DetailRefresh
+}
+
+// DetailOrder puts dates before missing dates and uses the ID to break ties.
+func (p DetailPolicy) DetailOrder(rolling bool) string {
+	order := "olist_id DESC"
+	if p.PendingDate != "" {
+		order = p.PendingDate + " DESC NULLS LAST," + order
+	}
+	if rolling {
+		if p.OrderBy != "" {
+			order = p.OrderBy
+		}
+		if p.ActivePredicate != "" {
+			order = p.ActivePredicate + " DESC NULLS LAST," + order
+		}
+	}
+	return order
 }
 
 // RelatedRead loads a response whose identity depends on a parent detail.
@@ -83,7 +101,10 @@ const (
 	updateFilter        = "dataAtualizacao"
 	detailPending       = "detail_pending"
 	financialActive     = "(status IN ('aberto','parcial','atrasadas'))"
-	financialOrder      = "issue_date DESC NULLS LAST,olist_id DESC"
+	issueDate           = "issue_date"
+	updatedAt           = "olist_updated_at"
+	recordDate          = "date"
+	createdAt           = "created_at"
 	referenceOrder      = "list_revision DESC NULLS LAST,olist_id DESC"
 	detailSweepBatch    = 20
 	detailSweepInterval = time.Hour
@@ -139,7 +160,7 @@ func init() {
 			}, ListOperation: ListOrders, UpdateFilter: updateFilter, FormatUpdate: dateOnly,
 			DecodePage: DecodeOrderPage, StorePage: StoreOrderPage, MarkerOperation: GetOrderMarkers, StoreMarkers: StoreMarkers,
 			Detail: DetailPolicy{Operation: GetOrder, ActivePredicate: "(status IN (0,3,4,7))", PendingPredicate: detailPending,
-				OrderBy: "created_at DESC NULLS LAST,olist_id DESC", MissingFields: ",markers=CASE WHEN markers_revision>$4 THEN markers END", MissingGuard: " AND write_revision <= $4",
+				PendingDate: createdAt, MissingFields: ",markers=CASE WHEN markers_revision>$4 THEN markers END", MissingGuard: " AND write_revision <= $4",
 				Dependencies: OrderDependencies, Store: StoreOrderDetail, Refresh: standardDetailRefresh},
 			Relations: []ResourceRelation{
 				{"customer_id", Contacts}, {"carrier_id", carriers}, {"seller_id", sellers}, {"ecommerce_id", ecommerce},
@@ -154,7 +175,7 @@ func init() {
 			DecodePage: ReceivableAccount.DecodePage, StorePage: ReceivableAccount.StorePage,
 			MarkerOperation: ReceivableAccount.MarkerOperation, StoreMarkers: ReceivableAccount.StoreMarkers,
 			Detail: DetailPolicy{Operation: ReceivableAccount.DetailOperation, ActivePredicate: financialActive, PendingPredicate: detailPending,
-				OrderBy: financialOrder, MissingFields: ",markers=CASE WHEN markers_revision>$4 THEN markers END", Dependencies: ReceivableAccount.Dependencies,
+				PendingDate: issueDate, MissingFields: ",markers=CASE WHEN markers_revision>$4 THEN markers END", Dependencies: ReceivableAccount.Dependencies,
 				Children: []string{ReceivableReceipts.Name}, Store: ReceivableAccount.StoreDetail, Refresh: standardDetailRefresh},
 			Relations: []ResourceRelation{{"contact_id", Contacts}, {"revenue_expense_category_id", revenueExpenseCategories}, {ReceivableAccount.methodColumn, receivingMethods}},
 		},
@@ -163,7 +184,7 @@ func init() {
 			ListOperation: ListContacts, UpdateFilter: updateFilter, FormatUpdate: dateTime,
 			DecodePage: DecodeContactProductPage, StorePage: Contacts.StoreReferencePage,
 			Detail: DetailPolicy{Operation: GetContact, UpdateField: updateFilter, ActivePredicate: "(list_item->>'situacao' IN ('A','B'))", PendingPredicate: detailPending,
-				OrderBy: referenceOrder, MissingFields: ",detail_loaded=false", Store: StoreContactDetail, Refresh: standardDetailRefresh},
+				PendingDate: updatedAt, OrderBy: referenceOrder, MissingFields: ",detail_loaded=false", Store: StoreContactDetail, Refresh: standardDetailRefresh},
 			Relations: []ResourceRelation{{"seller_id", sellers}, {"price_list_id", priceLists}},
 		},
 		{
@@ -177,7 +198,7 @@ func init() {
 			}, ListOperation: ListProducts, UpdateFilter: "dataAlteracao", FormatUpdate: dateTime,
 			DecodePage: DecodeContactProductPage, StorePage: Products.StoreReferencePage,
 			Detail: DetailPolicy{Operation: GetProduct, ActivePredicate: "(list_item->>'situacao' = 'A')", PendingPredicate: detailPending,
-				OrderBy: referenceOrder, MissingFields: ",detail_loaded=false", Store: storeProductDetail, Refresh: standardDetailRefresh,
+				PendingDate: updatedAt, OrderBy: referenceOrder, MissingFields: ",detail_loaded=false", Store: storeProductDetail, Refresh: standardDetailRefresh,
 				Children: []string{productCosts.Name, productChangeLogs.Name},
 				Related:  productRelatedReads, StoreRelated: storeProductRelated},
 			Relations: []ResourceRelation{{"brand_id", Brands}, {"product_category_id", ProductCategories}},
@@ -186,7 +207,7 @@ func init() {
 			Resource: Payables, typedFields: financialTypedFields(schemaProperties + "ObterContaPagarModelResponse/properties/situacao"), ListOperation: PayableAccount.ListOperation, DecodePage: PayableAccount.DecodePage, StorePage: PayableAccount.StorePage,
 			MarkerOperation: PayableAccount.MarkerOperation, StoreMarkers: PayableAccount.StoreMarkers,
 			Detail: DetailPolicy{Operation: PayableAccount.DetailOperation, ActivePredicate: financialActive, PendingPredicate: detailPending,
-				OrderBy: financialOrder, MissingFields: ",markers=CASE WHEN markers_revision>$4 THEN markers END",
+				PendingDate: issueDate, MissingFields: ",markers=CASE WHEN markers_revision>$4 THEN markers END",
 				Dependencies: PayableAccount.Dependencies, Children: []string{PayableReceipts.Name}, Store: PayableAccount.StoreDetail,
 				Refresh: DetailRefresh{Batch: detailSweepBatch, Interval: detailSweepInterval, InvalidateMarkers: true}},
 			Relations: []ResourceRelation{{"contact_id", Contacts}, {"revenue_expense_category_id", revenueExpenseCategories}, {PayableAccount.methodColumn, paymentTypes}},

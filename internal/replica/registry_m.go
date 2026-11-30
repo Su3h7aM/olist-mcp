@@ -90,7 +90,7 @@ func financeResource(r Resource, list, detail string, typed []typedField, refs [
 				})
 		},
 		Detail: DetailPolicy{
-			Operation: detail, PendingPredicate: detailPending, OrderBy: referenceOrder, MissingFields: ",detail_loaded=false", Refresh: standardDetailRefresh,
+			Operation: detail, PendingPredicate: detailPending, PendingDate: recordDate, OrderBy: referenceOrder, MissingFields: ",detail_loaded=false", Refresh: standardDetailRefresh,
 			Store: func(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
 				if err := r.StoreReferenceDetail(ctx, tx, account, id, revision, body); err != nil {
 					return err

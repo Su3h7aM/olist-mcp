@@ -304,3 +304,30 @@ func assertWaitError(t *testing.T, r result, reason error, delay time.Duration) 
 		t.Error("release is not nil after an error")
 	}
 }
+
+func TestAcquireReportsQueueTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b, clock := newBudget(t, testConfig())
+		release, waited, err := b.Acquire(t.Context(), LaneLive)
+		if err != nil || waited != 0 {
+			t.Fatalf("immediate Acquire waited %s: %v", waited, err)
+		}
+		release()
+		b.Observe(LaneLive, 429, headers(headerReset, "2"))
+		granted := startInLane(t.Context(), b, LaneSync)
+		ctx, cancel := context.WithCancel(t.Context())
+		canceled := startInLane(ctx, b, LaneSync)
+		clock.advance(time.Second)
+		cancel()
+		synctest.Wait()
+		if result := mustReturn(t, canceled); !errors.Is(result.err, context.Canceled) || result.waited != time.Second {
+			t.Fatalf("canceled Acquire waited %s: %v", result.waited, result.err)
+		}
+		clock.advance(time.Second)
+		result := mustReturn(t, granted)
+		if result.err != nil || result.waited != 2*time.Second {
+			t.Fatalf("queued Acquire waited %s: %v", result.waited, result.err)
+		}
+		result.release()
+	})
+}

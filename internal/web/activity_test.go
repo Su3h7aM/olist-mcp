@@ -120,7 +120,7 @@ func newActivityFixture(t *testing.T) activityFixture {
 		t.Fatal(err)
 	}
 	for _, lane := range []ratelimit.Lane{ratelimit.LaneLive, ratelimit.LaneWrite, ratelimit.LaneReadThrough, ratelimit.LaneSync} {
-		release, err := budgets.For(accountStore.list[0].ID).Acquire(t.Context(), lane)
+		release, _, err := budgets.For(accountStore.list[0].ID).Acquire(t.Context(), lane)
 		if err != nil {
 			t.Fatal(err)
 		}

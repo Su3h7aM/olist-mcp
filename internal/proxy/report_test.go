@@ -79,7 +79,7 @@ func TestReport(t *testing.T) {
 			change: func(h *harness) {
 				h.upstream.replies = []reply{{status: 429, headers: []string{"Retry-After", "3600"}}}
 			},
-			want: Report{Account: "empresa_01", RequestedAccount: "empresa_01", Route: "/pedidos", OperationID: "ListarPedidosAction", Status: 429, Code: "rate_limited", Attempts: 1},
+			want: Report{Account: "empresa_01", RequestedAccount: "empresa_01", Route: "/pedidos", OperationID: "ListarPedidosAction", Status: 429, Code: "rate_limited", Attempts: 1, RateLimited: 1},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

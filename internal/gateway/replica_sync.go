@@ -44,7 +44,7 @@ func newReplicaWorker(pool *pgxpool.Pool, store *storage.Store, logger *slog.Log
 		// error out, so this line holds no response body, value or token.
 		attrs := []slog.Attr{slog.String("kind", job.Kind), slog.String("account_id", job.AccountID),
 			slog.String("resource", strings.TrimPrefix(job.Kind, "sync-")), slog.Int("attempt", job.Attempts+1)}
-		logger.LogAttrs(context.Background(), slog.LevelError, "replica sync job failed", append(attrs, telemetry.FailureFields(err)...)...)
+		logger.LogAttrs(context.Background(), slog.LevelError, "replica sync job failed", append(attrs, replicasync.JobFailureFields(err)...)...)
 	}
 	runner, err := jobs.NewRunner(queue, config, handlers)
 	if err != nil {

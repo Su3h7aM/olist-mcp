@@ -48,7 +48,7 @@ func groupFResources() []ResourceSpec {
 			ListOperation: "ListarNotasFiscaisAction", DecodePage: decodeReferencePage, StorePage: storeInvoicePage,
 			MarkerOperation: getInvoiceMarkers, StoreMarkers: storeInvoiceMarkers, onReferenceDetail: storeInvoiceDetailFields,
 			Detail: DetailPolicy{Operation: "ObterNotaFiscalAction", PendingPredicate: detailPending,
-				OrderBy: referenceOrder, MissingFields: ",detail_loaded=false", Store: invoices.StoreReferenceDetail,
+				PendingDate: issueDate, OrderBy: referenceOrder, MissingFields: ",detail_loaded=false", Store: invoices.StoreReferenceDetail,
 				Refresh: standardDetailRefresh, Related: invoiceRelatedReads, StoreRelated: storeInvoiceRelated}},
 		{Resource: invoiceItems, Parent: invoices, typedFields: invoiceItemFields,
 			Relations: []ResourceRelation{{"invoice_id", invoices}, {"product_id", Products}},
