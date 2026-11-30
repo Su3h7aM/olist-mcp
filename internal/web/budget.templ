@@ -4,16 +4,15 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/ratelimit"
 	"github.com/Su3h7aM/olist-mcp/internal/web/components"
 )
 
-templ budgetForm(path, csrf string, share accounts.BudgetShare, form formState) {
+templ budgetForm(path, csrf string, budget admin.AccountBudgetUsage, form formState) {
 	{{
-		read := strconv.Itoa(share.ReadPercent)
-		write := strconv.Itoa(share.WritePercent)
+		read := budgetPercentInput(budget.BudgetShare.ReadPercent)
+		write := budgetPercentInput(budget.BudgetShare.WritePercent)
 		readChanged := strconv.FormatBool(form.values[admin.BudgetReadField] != read)
 		writeChanged := strconv.FormatBool(form.values[admin.BudgetWriteField] != write)
 	}}
@@ -32,10 +31,10 @@ templ budgetForm(path, csrf string, share accounts.BudgetShare, form formState) 
 	>
 		@formToken(csrf)
 		<h2 class="text-sm font-semibold">Olist request budget</h2>
-		<p class={ components.Hint }>Share of the account’s Olist limit.</p>
+		<p class={ components.Hint }>An account share takes precedence. Leave a field blank to use the default.</p>
 		<div class="grid grid-cols-2 gap-3">
-			@budgetPercentField(form, admin.BudgetReadField, "Reads (%)", "$budgetReadChanged", read)
-			@budgetPercentField(form, admin.BudgetWriteField, "Writes (%)", "$budgetWriteChanged", write)
+			@budgetPercentField(form, admin.BudgetReadField, "Reads (%)", "$budgetReadChanged", read, budget.DefaultShare.ReadPercent, budget.ReadPerMinute)
+			@budgetPercentField(form, admin.BudgetWriteField, "Writes (%)", "$budgetWriteChanged", write, budget.DefaultShare.WritePercent, budget.WritePerMinute)
 		</div>
 		<div class="flex justify-end">
 			@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: components.Action, Attributes: templ.Attributes{"data-attr:disabled": "!$budgetReadChanged && !$budgetWriteChanged"}}) { Save budget }
@@ -43,15 +42,21 @@ templ budgetForm(path, csrf string, share accounts.BudgetShare, form formState) 
 	</form>
 }
 
-templ budgetPercentField(form formState, name, label, signal, stored string) {
+templ budgetPercentField(form formState, name, label, signal, stored string, defaultPercent int, perMinute float64) {
 	<div class={ components.Field }>
 		@components.Label(form.fieldID(name), "") { { label } }
-		@components.Input(form.input(name, components.InputArgs{Required: true, Autocomplete: "off", Attributes: templ.Attributes{
+		@components.Input(form.input(name, components.InputArgs{Autocomplete: "off", Attributes: templ.Attributes{
 			"inputmode":     "numeric",
 			"pattern":       admin.BudgetPercentPattern,
 			"data-on:input": signal + " = el.value !== " + jsString(stored),
 		}}))
 		@fieldNote(form, name)
+		if defaultPercent > 0 {
+			<p class={ components.Hint }>{ budgetShareText(0, defaultPercent) }</p>
+		}
+		if perMinute > 0 {
+			<p class={ components.Hint }>{ budgetRateText(perMinute) }</p>
+		}
 	</div>
 }
 
@@ -72,8 +77,8 @@ templ budgetUsage(base string, budgets []admin.AccountBudgetUsage) {
 						}
 					}
 					<dl class="grid grid-cols-2 gap-2">
-						@budgetUsageValue("Read share", strconv.Itoa(account.BudgetShare.ReadPercent)+"%")
-						@budgetUsageValue("Write share", strconv.Itoa(account.BudgetShare.WritePercent)+"%")
+						@budgetUsageShare("Read share", account.BudgetShare.ReadPercent, account.DefaultShare.ReadPercent, account.ReadPerMinute)
+						@budgetUsageShare("Write share", account.BudgetShare.WritePercent, account.DefaultShare.WritePercent, account.WritePerMinute)
 					</dl>
 					<dl class="grid grid-cols-4 gap-2">
 						@budgetUsageValue("Live", strconv.Itoa(account.Starts[ratelimit.LaneLive]))
@@ -92,4 +97,32 @@ templ budgetUsageValue(label, value string) {
 		<dt class={ components.Hint, "break-words" }>{ label }</dt>
 		<dd class="tabular-nums">{ value }</dd>
 	</div>
+}
+
+templ budgetUsageShare(label string, percent, defaultPercent int, perMinute float64) {
+	<div class="min-w-0">
+		<dt class={ components.Hint }>{ label }</dt>
+		<dd class="tabular-nums">{ budgetShareText(percent, defaultPercent) }</dd>
+		if perMinute > 0 {
+			<dd class={ components.Hint }>{ budgetRateText(perMinute) }</dd>
+		}
+	</div>
+}
+
+func budgetPercentInput(percent int) string {
+	if percent == 0 {
+		return ""
+	}
+	return strconv.Itoa(percent)
+}
+
+func budgetShareText(percent, defaultPercent int) string {
+	if percent == 0 {
+		return "Default (" + strconv.Itoa(defaultPercent) + "%)"
+	}
+	return strconv.Itoa(percent) + "%"
+}
+
+func budgetRateText(perMinute float64) string {
+	return strconv.FormatFloat(perMinute, 'f', -1, 64) + " calls/min"
 }

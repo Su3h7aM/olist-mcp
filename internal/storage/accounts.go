@@ -48,7 +48,7 @@ type AccountSummary struct {
 func (s *Store) AccountSummaries(ctx context.Context) ([]AccountSummary, error) {
 	rows, err := s.pool.Query(ctx, `SELECT a.id::text,a.slug,a.name,a.status,t.access_expires_at,t.refresh_expires_at,
  t.account_id IS NOT NULL,a.identity_key_id IS NOT NULL OR t.account_id IS NOT NULL,coalesce(a.authorization_failure,''),a.authorization_failed_at,coalesce(c.client_id,''),a.credentials_unverified,
- a.budget_read_percent,a.budget_write_percent
+ coalesce(a.budget_read_percent,0),coalesce(a.budget_write_percent,0)
  FROM accounts a LEFT JOIN oauth_tokens t ON t.account_id=a.id LEFT JOIN client_credentials c ON c.account_id=a.id ORDER BY a.slug`)
 	if err != nil {
 		return nil, err
@@ -68,7 +68,7 @@ func (s *Store) RenameAccount(ctx context.Context, slug, name string, event Audi
 }
 
 func (s *Store) UpdateBudgetShare(ctx context.Context, slug string, share accounts.BudgetShare, event AuditEvent) (string, error) {
-	return s.updateAccount(ctx, event, `UPDATE accounts SET budget_read_percent=$2,budget_write_percent=$3,updated_at=now()
+	return s.updateAccount(ctx, event, `UPDATE accounts SET budget_read_percent=NULLIF($2,0),budget_write_percent=NULLIF($3,0),updated_at=now()
  WHERE slug=$1 RETURNING id::text`, slug, share.ReadPercent, share.WritePercent)
 }
 

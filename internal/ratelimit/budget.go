@@ -34,7 +34,6 @@ type minuteQuota struct {
 	limiter      *rate.Limiter
 	blockedUntil time.Time
 	reported     uint64
-	ceiling      int
 	percent      int
 }
 
@@ -43,21 +42,16 @@ type requestStart struct {
 	lane Lane
 }
 
-func (q *minuteQuota) effectiveRate(reserve int) int {
+func (q *minuteQuota) effectiveRate() float64 {
 	base := q.reported
 	if base == 0 {
-		base = uint64(q.ceiling)
+		base = olistBaseLimit
 	}
-	percent := uint64(q.percent)
-	share := (base/100)*percent + (base%100)*percent/100
-	if q.reported != 0 {
-		share = min(share, base-min(base, uint64(reserve)))
-	}
-	return int(max(1, min(uint64(q.ceiling), share)))
+	return float64(base) * float64(q.percent) / 100
 }
 
-func (q *minuteQuota) updateRate(now time.Time, reserve int) {
-	limit := perMinute(q.effectiveRate(reserve))
+func (q *minuteQuota) updateRate(now time.Time) {
+	limit := perMinute(q.effectiveRate())
 	if q.limiter.Limit() != limit {
 		q.limiter.SetLimitAt(now, limit)
 	}
@@ -158,33 +152,42 @@ func (b *Budget) Stats() Stats {
 
 type LaneUsage [laneCount]int
 
-// RecentStarts counts grants per lane during the last minute.
-func (b *Budget) RecentStarts() LaneUsage {
+func (b *Budget) usage() BudgetUsage {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	var counts LaneUsage
+	var usage BudgetUsage
+	if q := &b.quotas[readQuota]; q.reported != 0 {
+		usage.ReadPerMinute = q.effectiveRate()
+	}
+	if q := &b.quotas[writeQuota]; q.reported != 0 {
+		usage.WritePerMinute = q.effectiveRate()
+	}
 	cutoff := b.cfg.Clock.Now().Add(-window)
 	for offset := 1; offset <= len(b.starts); offset++ {
 		start := b.starts[(b.nextStart+len(b.starts)-offset)%len(b.starts)]
 		if start.at.IsZero() || !start.at.After(cutoff) {
 			break
 		}
-		counts[start.lane]++
+		usage.Starts[start.lane]++
 	}
-	return counts
+	return usage
 }
 
 // SetShare changes both rates without clearing blocks, tokens or queued work.
 func (b *Budget) SetShare(share accounts.BudgetShare) error {
-	if !accounts.ValidBudgetPercent(share.ReadPercent) || !accounts.ValidBudgetPercent(share.WritePercent) {
+	if !share.Valid() {
 		return fmt.Errorf("ratelimit: share must be between 1 and 100 percent")
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := b.cfg.Clock.Now()
+	defaults := b.cfg.defaultPercents()
 	for kind, percent := range [quotaCount]int{share.ReadPercent, share.WritePercent} {
+		if percent == 0 {
+			percent = defaults[kind]
+		}
 		b.quotas[kind].percent = percent
-		b.quotas[kind].updateRate(now, b.cfg.Reserve)
+		b.quotas[kind].updateRate(now)
 	}
 	b.dispatch(now)
 	return nil

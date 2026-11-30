@@ -9,6 +9,7 @@ import (
 
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
+	"github.com/Su3h7aM/olist-mcp/internal/ratelimit"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 )
 
@@ -16,7 +17,12 @@ func accountsHandler(t *testing.T, list ...storage.AccountSummary) (http.Handler
 	t.Helper()
 	baseStore, users := testUsers(t)
 	store := &securityAccountStore{loginStore: baseStore, list: list}
-	handler := New(Options{Base: "/operator", Secure: true, Users: users, Accounts: admin.NewAccounts(store, &browserBoundAuth{})})
+	budgets, err := ratelimit.NewRegistry(ratelimit.Config{DefaultReadPercent: 45, DefaultWritePercent: 35, Burst: 3, MaxConcurrent: 2, MaxBlock: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := New(Options{Base: "/operator", Secure: true, Users: users,
+		Accounts: admin.NewAccounts(store, &browserBoundAuth{}), Activity: admin.NewActivity(nil, budgets)})
 	session, csrf := signInSession(t, handler, "/operator")
 	return handler, store, session, csrf
 }
@@ -24,7 +30,6 @@ func accountsHandler(t *testing.T, list ...storage.AccountSummary) (http.Handler
 func summary(slug, name string, status accounts.Status) storage.AccountSummary {
 	return storage.AccountSummary{
 		Account: accounts.Account{ID: "id-" + slug, Slug: slug, Name: name, Status: status}, ClientID: "client-" + slug,
-		BudgetShare: accounts.BudgetShare{ReadPercent: accounts.DefaultBudgetPercent, WritePercent: accounts.DefaultBudgetPercent},
 	}
 }
 
@@ -171,6 +176,32 @@ func TestAccountFormsShowErrorsInline(t *testing.T) {
 	}
 	_, body = post("/operator/accounts/north/credentials", url.Values{"client_id": {" "}, "client_secret": {secret}})
 	mustContain(t, "rejected credentials", body, "Type the new client secret again", ">"+admin.MissingClientID+"</p>")
+}
+
+func TestAccountBudgetUsesDefaultOrOverride(t *testing.T) {
+	handler, store, session, csrf := accountsHandler(t, summary("north", "North", accounts.StatusActive))
+	const page = "/operator/accounts/north"
+	body := sendForm(handler, http.MethodGet, page, nil, session).Body.String()
+	mustContain(t, "budget defaults", body, "Default (45%)", "Default (35%)", "Leave a field blank to use the default.")
+	mustNotContain(t, "unknown rates", body, "calls/min")
+	edit := func(read, write string) (int, string) {
+		t.Helper()
+		res := sendForm(handler, http.MethodPost, page+"/budget", url.Values{
+			"csrf": {csrf}, admin.BudgetReadField: {read}, admin.BudgetWriteField: {write},
+		}, session)
+		return res.Code, res.Body.String()
+	}
+	if code, body := edit("0", "101"); code != http.StatusBadRequest || strings.Count(body, admin.BudgetPercentRule) != 2 || store.mutations != 0 {
+		t.Fatalf("invalid budget response = %d, changes = %d", code, store.mutations)
+	}
+	if code, _ := edit("100", ""); code != http.StatusSeeOther || store.list[0].BudgetShare != (accounts.BudgetShare{ReadPercent: 100}) {
+		t.Fatalf("optional budget response = %d, share = %+v", code, store.list[0].BudgetShare)
+	}
+	body = sendForm(handler, http.MethodGet, page, nil, session).Body.String()
+	mustContain(t, "read override", body, `value="100"`)
+	if code, _ := edit("", "25"); code != http.StatusSeeOther || store.list[0].BudgetShare != (accounts.BudgetShare{WritePercent: 25}) {
+		t.Fatalf("read reset response = %d, share = %+v", code, store.list[0].BudgetShare)
+	}
 }
 
 func TestRejectedAddAccountPatchesNotesWithoutValues(t *testing.T) {

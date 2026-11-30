@@ -85,7 +85,7 @@ func (f *fakeClock) advance(d time.Duration) {
 
 // testConfig gives one token each second, so that expected waits are exact.
 func testConfig() Config {
-	return Config{PerMinute: 60, WritePerMinute: 30, Burst: 2, MaxConcurrent: 4, Reserve: 10, MaxBlock: 5 * time.Minute}
+	return Config{DefaultReadPercent: 50, DefaultWritePercent: 50, Burst: 2, MaxConcurrent: 4, MaxBlock: 5 * time.Minute}
 }
 
 func newRegistry(t *testing.T, cfg Config) *Registry {
@@ -107,6 +107,8 @@ func newBudget(t *testing.T, cfg Config) (*Budget, *fakeClock) {
 	if err := budget.SetShare(accounts.BudgetShare{ReadPercent: 100, WritePercent: 100}); err != nil {
 		t.Fatal(err)
 	}
+	budget.Observe(LaneLive, http.StatusOK, headers(headerLimit, "60"))
+	budget.Observe(LaneWrite, http.StatusOK, headers(headerLimit, "30"))
 	return budget, clock
 }
 

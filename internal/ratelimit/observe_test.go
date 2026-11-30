@@ -6,6 +6,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 )
 
 func TestObserveBlocks(t *testing.T) {
@@ -20,15 +22,15 @@ func TestObserveBlocks(t *testing.T) {
 		block   time.Duration
 	}{
 		{"success with no headers", 200, nil, false, 0},
-		{"success above the reserve", 200, headers(headerRemaining, "11", headerReset, "30"), false, 0},
-		{"success at the reserve", 200, headers(headerRemaining, "10", headerReset, "30"), false, 30 * time.Second},
+		{"success with 11 left", 200, headers(headerRemaining, "11", headerReset, "30"), false, 0},
+		{"success with 10 left", 200, headers(headerRemaining, "10", headerReset, "30"), false, 0},
 		{"success with nothing left", 200, headers(headerRemaining, "0", headerReset, "30"), false, 30 * time.Second},
-		{"reserve with no reset", 200, headers(headerRemaining, "0"), false, 0},
-		{"reserve with a bad reset", 200, headers(headerRemaining, "0", headerReset, "soon"), false, 0},
+		{"zero with no reset", 200, headers(headerRemaining, "0"), false, 0},
+		{"zero with a bad reset", 200, headers(headerRemaining, "0", headerReset, "soon"), false, 0},
 		{"bad remaining", 200, headers(headerRemaining, "-1", headerReset, "30"), false, 0},
 		{"error with requests left", 403, headers(headerRemaining, "50", headerReset, "30"), false, 0},
 		{"error with nothing left", 403, headers(headerRemaining, "0", headerReset, "30"), true, 30 * time.Second},
-		{"error at the reserve", 500, headers(headerRemaining, "3", headerReset, "30"), false, 30 * time.Second},
+		{"error with 3 left", 500, headers(headerRemaining, "3", headerReset, "30"), false, 0},
 		{"unavailable with Retry-After only", 503, headers(headerRetryAfter, "30"), false, 0},
 		{"429 with reset", 429, headers(headerReset, "30"), true, 30 * time.Second},
 		{"429 with Retry-After", 429, headers(headerRetryAfter, "5", headerRemaining, "0", headerReset, "30"), true, 5 * time.Second},
@@ -89,22 +91,22 @@ func TestObserveNeverShortensBlock(t *testing.T) {
 
 func TestObserveAdaptsRate(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		b, _ := newBudget(t, testConfig()) // ceiling 60, reserve 10
+		b, _ := newBudget(t, testConfig())
 		// The steps run in order on one budget.
 		for _, step := range []struct {
 			limit string
-			want  int
+			want  float64
 		}{
-			{"40", 30},
-			{"bad", 30},
-			{"0", 30},
-			{"-5", 30},
-			{"", 30},
-			{"10", 1},
-			{"3", 1},
-			{"70", 60},
-			{"100000", 60},
-			{"99999999999999999999", 60},
+			{"40", 40},
+			{"bad", 40},
+			{"0", 40},
+			{"-5", 40},
+			{"", 40},
+			{"10", 10},
+			{"3", 3},
+			{"70", 70},
+			{"100000", 100000},
+			{"99999999999999999999", math.MaxUint64},
 		} {
 			b.Observe(LaneLive, 200, headers(headerLimit, step.limit))
 			if got, want := b.quotas[readQuota].limiter.Limit(), perMinute(step.want); got != want {
@@ -126,12 +128,12 @@ func TestObserveKeepsRateOnLimitResponse(t *testing.T) {
 				if got := budget.blockedFor(); got != time.Second {
 					t.Errorf("block = %s, want 1s", got)
 				}
-				if got, want := budget.quotas[readQuota].limiter.Limit(), perMinute(30); got != want {
+				if got, want := budget.quotas[readQuota].limiter.Limit(), perMinute(40); got != want {
 					t.Errorf("rate after limit response = %v, want %v", got, want)
 				}
 				clock.advance(time.Second)
 				budget.Observe(LaneLive, http.StatusOK, headers(headerLimit, "60"))
-				if got, want := budget.quotas[readQuota].limiter.Limit(), perMinute(50); got != want {
+				if got, want := budget.quotas[readQuota].limiter.Limit(), perMinute(60); got != want {
 					t.Errorf("rate after success = %v, want %v", got, want)
 				}
 			})
@@ -146,7 +148,7 @@ func TestLowerRateMakesCallersWaitLonger(t *testing.T) {
 		for range cfg.Burst {
 			mustGrant(t, start(t.Context(), b))()
 		}
-		b.Observe(LaneLive, 200, headers(headerLimit, "40")) // 30 per minute
+		b.Observe(LaneLive, 200, headers(headerLimit, "30")) // one request every two seconds
 
 		done := start(t.Context(), b)
 		clock.advance(time.Second)
@@ -157,29 +159,32 @@ func TestLowerRateMakesCallersWaitLonger(t *testing.T) {
 }
 
 func TestEffectiveRate(t *testing.T) {
-	for _, test := range []struct {
-		name                      string
-		ceiling, percent, reserve int
-		reported                  uint64
-		want                      int
-	}{
-		{"default before a header", 31, 50, 10, 0, 15},
-		{"edited before a header", 60, 80, 10, 0, 48},
-		{"floor before a header", 5, 1, 10, 0, 1},
-		{"reported share rounds down", 60, 50, 10, 81, 40},
-		{"ceiling", 60, 90, 10, 120, 60},
-		{"header reserve", 60, 95, 10, 40, 30},
-		{"floor below reserve", 60, 90, 10, 5, 1},
-		{"floor for small share", 60, 1, 0, 60, 1},
-		{"largest reported limit", 60, 100, 10, math.MaxUint64, 60},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			quota := minuteQuota{ceiling: test.ceiling, percent: test.percent, reported: test.reported}
-			if got := quota.effectiveRate(test.reserve); got != test.want {
-				t.Errorf("rate = %d, want %d", got, test.want)
-			}
-		})
+	cfg := testConfig()
+	cfg.DefaultReadPercent, cfg.DefaultWritePercent = 50, 40
+	b := newRegistry(t, cfg).For("account")
+	assertRates := func(read, write float64) {
+		t.Helper()
+		if r, w := b.quotas[readQuota].effectiveRate(), b.quotas[writeQuota].effectiveRate(); r != read || w != write {
+			t.Fatalf("rates = %g read and %g write, want %g and %g", r, w, read, write)
+		}
 	}
+	setShare := func(read, write int) {
+		t.Helper()
+		if err := b.SetShare(accounts.BudgetShare{ReadPercent: read, WritePercent: write}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertRates(15, 12)
+	setShare(1, 0)
+	assertRates(0.3, 12)
+	b.Observe(LaneLive, http.StatusOK, headers(headerLimit, "120"))
+	b.Observe(LaneWrite, http.StatusOK, headers(headerLimit, "81"))
+	setShare(0, 0)
+	assertRates(60, 32.4)
+	setShare(100, 25)
+	assertRates(120, 20.25)
+	b.Observe(LaneWrite, http.StatusOK, headers(headerLimit, "140"))
+	assertRates(120, 35)
 }
 
 func TestRetryAfter(t *testing.T) {

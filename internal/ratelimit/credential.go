@@ -77,7 +77,7 @@ func (l *CredentialLimiter) bucketFor(credentialID, accountID string, perMinuteL
 	if !ok {
 		b = &credentialBucket{
 			limit:   perMinuteLimit,
-			limiter: rate.NewLimiter(perMinute(perMinuteLimit), 1),
+			limiter: rate.NewLimiter(perMinute(float64(perMinuteLimit)), 1),
 		}
 		l.buckets[key] = b
 	}
@@ -89,7 +89,7 @@ func (b *credentialBucket) tryToken(now time.Time, perMinuteLimit int) time.Dura
 	defer b.mu.Unlock()
 	if b.limit != perMinuteLimit {
 		b.limit = perMinuteLimit
-		b.limiter.SetLimitAt(now, perMinute(perMinuteLimit))
+		b.limiter.SetLimitAt(now, perMinute(float64(perMinuteLimit)))
 	}
 	if b.limiter.AllowN(now, 1) {
 		return 0

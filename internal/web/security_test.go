@@ -40,6 +40,17 @@ func (s *securityAccountStore) RenameAccount(_ context.Context, _, _ string, _ s
 	return nil
 }
 
+func (s *securityAccountStore) UpdateBudgetShare(_ context.Context, slug string, share accounts.BudgetShare, _ storage.AuditEvent) (string, error) {
+	for i := range s.list {
+		if s.list[i].Slug == slug {
+			s.mutations++
+			s.list[i].BudgetShare = share
+			return s.list[i].ID, nil
+		}
+	}
+	return "", storage.ErrNotFound
+}
+
 func (s *securityAccountStore) DisableAccount(_ context.Context, _ string, _ storage.AuditEvent) error {
 	s.mutations++
 	return nil

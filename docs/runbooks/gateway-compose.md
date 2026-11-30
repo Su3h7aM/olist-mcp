@@ -92,9 +92,11 @@ Use a maintenance window for this standalone Gateway cluster with one `gateway` 
 
 ## Set an account's Olist budget
 
-Open the account in the dashboard and set its read and write shares. Each share starts at 50%. The Gateway applies changes when you save. The Audit page records the change. The Usage page shows upstream attempts by account in the last minute.
+`GATEWAY_BUDGET_DEFAULT_READ_PERCENT` and `GATEWAY_BUDGET_DEFAULT_WRITE_PERCENT` each accept 1 to 100 and default to 50. The Gateway uses these values when no share is set for the account in the dashboard. A dashboard share takes precedence. Clear a field and save to use its default. Changes take effect when you save, and the Audit page records them. The Usage page shows the shares, known rates and upstream attempts by account in the last minute.
 
-`GATEWAY_BUDGET_PER_MINUTE` and `GATEWAY_BUDGET_WRITE_PER_MINUTE` set the global ceilings, with defaults of 30 and 20. Until the first successful Olist response with a limit header, the Gateway applies the share to the configured ceiling. It then applies the share to the reported limit, subject to the ceiling and the reserve for other applications. If the remaining quota reaches `GATEWAY_BUDGET_RESERVE`, the Gateway waits for the reset.
+The Gateway applies each share to the limit from a successful Olist response. Before Olist reports a limit for that request type, the Gateway uses the lowest documented Olist plan limit. When Olist reports zero requests remaining for a request type, the Gateway waits for its reset.
+
+Before an upgrade, unset `GATEWAY_BUDGET_PER_MINUTE`, `GATEWAY_BUDGET_WRITE_PER_MINUTE` and `GATEWAY_BUDGET_RESERVE`. Startup fails if any of these variables is set, even to an empty value. Existing account shares, including stored 50% values, stay set. Clear an existing share if the account should follow the environment default.
 
 Use values from 2 to 4 for `GATEWAY_BUDGET_BURST` and `GATEWAY_BUDGET_MAX_CONCURRENT`. Background sync leaves one read token and one slot for clients. Remove `GATEWAY_BUDGET_SYNC_PERCENT` from deployments. The Gateway no longer reads it because sync uses the capacity that clients leave.
 

@@ -63,7 +63,7 @@ func TestAccountCredentialsFailureAndDeletePostgres(t *testing.T) {
 
 	a := add("creds_")
 	other := add("budget_")
-	defaultShare := accounts.BudgetShare{ReadPercent: accounts.DefaultBudgetPercent, WritePercent: accounts.DefaultBudgetPercent}
+	defaultShare := accounts.BudgetShare{}
 	if got, _ := summary(a.Slug); got.BudgetShare != defaultShare {
 		t.Fatalf("default budget share = %+v", got.BudgetShare)
 	}
@@ -76,7 +76,7 @@ func TestAccountCredentialsFailureAndDeletePostgres(t *testing.T) {
 	if id, err := s.UpdateBudgetShare(ctx, a.Slug, defaultShare, badAudit); err == nil || id != "" {
 		t.Fatalf("budget update with failed audit = %q, %v", id, err)
 	}
-	for _, invalid := range []accounts.BudgetShare{{ReadPercent: 0, WritePercent: 25}, {ReadPercent: 80, WritePercent: 101}} {
+	for _, invalid := range []accounts.BudgetShare{{ReadPercent: -1, WritePercent: 25}, {ReadPercent: 80, WritePercent: 101}} {
 		if _, err := s.UpdateBudgetShare(ctx, a.Slug, invalid, budgetEvent); err == nil {
 			t.Fatalf("invalid budget share saved: %+v", invalid)
 		}
@@ -90,6 +90,17 @@ func TestAccountCredentialsFailureAndDeletePostgres(t *testing.T) {
 	var budgetAudits int
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM admin_audit WHERE target=$1 AND action=$2", a.ID, budgetEvent.Action).Scan(&budgetAudits); err != nil || budgetAudits != 1 {
 		t.Fatalf("budget audit rows = %d, %v", budgetAudits, err)
+	}
+	inheritRead := accounts.BudgetShare{WritePercent: 25}
+	if _, err := s.UpdateBudgetShare(ctx, a.Slug, inheritRead, budgetEvent); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := summary(a.Slug); got.BudgetShare != inheritRead {
+		t.Fatalf("budget share after reset = %+v", got.BudgetShare)
+	}
+	var readNull bool
+	if err := pool.QueryRow(ctx, "SELECT budget_read_percent IS NULL FROM accounts WHERE id=$1", a.ID).Scan(&readNull); err != nil || !readNull {
+		t.Fatalf("read override stored as NULL = %t: %v", readNull, err)
 	}
 	if err := s.RecordAuthorizationFailure(ctx, a.ID, accounts.FailureClient, AuditEvent{Action: "account.authorize_failed"}); err != nil {
 		t.Fatal(err)

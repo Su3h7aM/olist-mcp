@@ -51,12 +51,16 @@ type Account struct {
 	Status Status
 }
 
+// BudgetShare holds the account overrides. A zero value uses the configured default.
 type BudgetShare struct {
 	ReadPercent  int
 	WritePercent int
 }
 
-const DefaultBudgetPercent = 50
+func (s BudgetShare) Valid() bool {
+	return (s.ReadPercent == 0 || ValidBudgetPercent(s.ReadPercent)) &&
+		(s.WritePercent == 0 || ValidBudgetPercent(s.WritePercent))
+}
 
 func ValidBudgetPercent(percent int) bool { return percent >= 1 && percent <= 100 }
 

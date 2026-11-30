@@ -65,7 +65,7 @@ type Usage struct {
 
 type AccountBudgetUsage struct {
 	storage.AccountSummary
-	Starts ratelimit.LaneUsage
+	ratelimit.BudgetUsage
 }
 
 // Usage summarizes the requests since a time per credential and per account.
@@ -84,9 +84,13 @@ func (a *Activity) Usage(ctx context.Context, since time.Time) (Usage, error) {
 	}
 	budgets := make([]AccountBudgetUsage, 0, len(list))
 	for _, account := range list {
-		budgets = append(budgets, AccountBudgetUsage{AccountSummary: account, Starts: a.budgets.RecentStarts(account.ID)})
+		budgets = append(budgets, a.AccountBudget(account))
 	}
 	return Usage{Credentials: credentials, Accounts: byAccount, Budgets: budgets}, nil
+}
+
+func (a *Activity) AccountBudget(account storage.AccountSummary) AccountBudgetUsage {
+	return AccountBudgetUsage{AccountSummary: account, BudgetUsage: a.budgets.Usage(account.ID)}
 }
 
 // Audit returns one page of administrative actions, newest first, older than

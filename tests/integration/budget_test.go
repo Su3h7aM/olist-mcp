@@ -15,10 +15,12 @@ import (
 
 func TestDashboardBudgetChangeAppliesToRunningGateway(t *testing.T) {
 	e := newEnv(t, map[string]string{
-		"GATEWAY_BUDGET_PER_MINUTE": "120", "GATEWAY_BUDGET_BURST": "2",
+		"GATEWAY_BUDGET_DEFAULT_READ_PERCENT": "40", "GATEWAY_BUDGET_DEFAULT_WRITE_PERCENT": "35", "GATEWAY_BUDGET_BURST": "2",
 		"GATEWAY_REQUEST_TIMEOUT": "2s", "GATEWAY_UPSTREAM_TIMEOUT": "1s",
 	})
 	const company, peer = "empresa_01", "empresa_02"
+	e.olist.setLimit(company, "120")
+	e.olist.setLimit(peer, "120")
 	actor, session := e.operator()
 	share := accounts.BudgetShare{ReadPercent: 1, WritePercent: 50}
 	if _, err := e.store.UpdateBudgetShare(t.Context(), company, share, storage.AuditEvent{ActorID: actor.ID, Action: "account.budget"}); err != nil {
@@ -50,13 +52,20 @@ func TestDashboardBudgetChangeAppliesToRunningGateway(t *testing.T) {
 	}
 	e.assertData(g.get(company, "/pedidos"), company, "/pedidos")
 	usage := g.send(request{url: g.callback + "/usage", header: map[string]string{"Cookie": "gateway_session=" + session}})
-	for _, fragment := range []string{"Olist requests by account", "100%", "75%", "Read-through", `class="tabular-nums">3</dd>`} {
+	for _, fragment := range []string{"Olist requests by account", "100%", "75%", "120 calls/min", "Default (40%)", "48 calls/min", "Default (35%)", "Read-through", `class="tabular-nums">3</dd>`} {
 		if usage.status != http.StatusOK || !strings.Contains(usage.body, fragment) {
 			t.Errorf("Usage missing %q, status %d", fragment, usage.status)
 		}
 	}
+	if res := edit("", "75"); res.status != http.StatusSeeOther {
+		t.Fatalf("clear read override status = %d", res.status)
+	}
+	usage = g.send(request{url: g.callback + "/usage", header: map[string]string{"Cookie": "gateway_session=" + session}})
+	if usage.status != http.StatusOK || strings.Count(usage.body, "48 calls/min") != 2 || strings.Contains(usage.body, "120 calls/min") {
+		t.Fatalf("reset did not restore the configured read rate, status %d", usage.status)
+	}
 	var audits int
-	if err := e.pool.QueryRow(t.Context(), `SELECT count(*) FROM admin_audit WHERE action='account.budget' AND target=$1 AND actor_id=$2`, e.ids[company], actor.ID).Scan(&audits); err != nil || audits != 2 {
+	if err := e.pool.QueryRow(t.Context(), `SELECT count(*) FROM admin_audit WHERE action='account.budget' AND target=$1 AND actor_id=$2`, e.ids[company], actor.ID).Scan(&audits); err != nil || audits != 3 {
 		t.Fatalf("budget audit rows = %d, %v", audits, err)
 	}
 	e.assertNoSecretsIn("budget Usage view", usage.body, session)

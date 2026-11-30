@@ -74,12 +74,16 @@ func (d dashboard) accountView(current session, account storage.AccountSummary, 
 	}
 	if forms.budget.values == nil {
 		forms.budget.values = map[string]string{
-			admin.BudgetReadField: strconv.Itoa(account.BudgetShare.ReadPercent), admin.BudgetWriteField: strconv.Itoa(account.BudgetShare.WritePercent),
+			admin.BudgetReadField: budgetPercentInput(account.BudgetShare.ReadPercent), admin.BudgetWriteField: budgetPercentInput(account.BudgetShare.WritePercent),
 		}
+	}
+	budget := admin.AccountBudgetUsage{AccountSummary: account}
+	if d.activity != nil {
+		budget = d.activity.AccountBudget(account)
 	}
 	return rowDetail{
 		title: account.Name, url: d.accountPath(account.Slug), back: d.base + "/",
-		body: accountDetail(d.base, current.csrf, account, forms, now, note),
+		body: accountDetail(d.base, current.csrf, budget, forms, now, note),
 	}
 }
 

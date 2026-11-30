@@ -23,11 +23,10 @@ func TestProxyDefaultsAreValid(t *testing.T) {
 
 func TestProxyOverrides(t *testing.T) {
 	for name, value := range map[string]string{
-		"GATEWAY_BUDGET_PER_MINUTE":           "50",
-		"GATEWAY_BUDGET_WRITE_PER_MINUTE":     "29",
+		defaultReadPercentEnv:                 "70",
+		defaultWritePercentEnv:                "29",
 		"GATEWAY_BUDGET_BURST":                "4",
 		"GATEWAY_BUDGET_MAX_CONCURRENT":       "4",
-		"GATEWAY_BUDGET_RESERVE":              "0",
 		"GATEWAY_BUDGET_MAX_BLOCK":            "3m",
 		"GATEWAY_RETRY_ATTEMPTS":              "6",
 		"GATEWAY_RETRY_BASE_DELAY":            "1s",
@@ -39,7 +38,7 @@ func TestProxyOverrides(t *testing.T) {
 		t.Setenv(name, value)
 	}
 	var want Proxy
-	want.Budget = ratelimit.Config{PerMinute: 50, WritePerMinute: 29, Burst: 4, MaxConcurrent: 4, MaxBlock: 3 * time.Minute}
+	want.Budget = ratelimit.Config{DefaultReadPercent: 70, DefaultWritePercent: 29, Burst: 4, MaxConcurrent: 4, MaxBlock: 3 * time.Minute}
 	want.Retry.Attempts, want.Retry.BaseDelay, want.Retry.MaxDelay = 6, time.Second, 7*time.Second
 	want.RequestTimeout, want.UpstreamTimeout, want.MaxResponseBytes = 90*time.Second, 8*time.Second, 1024
 	if p, err := loadProxy(); err != nil || p != want {
@@ -72,5 +71,38 @@ func TestProxyRejectsMalformedValues(t *testing.T) {
 		if !strings.Contains(err.Error(), name) {
 			t.Errorf("error %q does not name %s", err, name)
 		}
+	}
+}
+
+func TestProxyRejectsInvalidDefaultBudgetShares(t *testing.T) {
+	for _, name := range []string{defaultReadPercentEnv, defaultWritePercentEnv} {
+		t.Run(name, func(t *testing.T) {
+			for _, value := range []string{"0", "101", "1.5"} {
+				t.Setenv(name, value)
+				_, err := loadProxy()
+				if err == nil || !strings.Contains(err.Error(), name) || !strings.Contains(err.Error(), "between 1 and 100") {
+					t.Errorf("loadProxy error for %s=%s = %v", name, value, err)
+				}
+			}
+		})
+	}
+}
+
+func TestLoadRejectsRemovedBudgetSettings(t *testing.T) {
+	for name, replacement := range map[string]string{
+		"GATEWAY_BUDGET_PER_MINUTE":       defaultReadPercentEnv,
+		"GATEWAY_BUDGET_WRITE_PER_MINUTE": defaultWritePercentEnv,
+		"GATEWAY_BUDGET_RESERVE":          defaultReadPercentEnv + " and " + defaultWritePercentEnv,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("GATEWAY_DATABASE_URL", "postgres://localhost/test")
+			for _, value := range []string{"30", ""} {
+				t.Setenv(name, value)
+				_, err := Load()
+				if err == nil || !strings.Contains(err.Error(), name+" was removed") || !strings.Contains(err.Error(), replacement) {
+					t.Errorf("Load error for %s=%q = %v", name, value, err)
+				}
+			}
+		})
 	}
 }

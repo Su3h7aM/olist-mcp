@@ -16,6 +16,10 @@ import (
 // OlistShortLimit caps starts per second and the configured burst and concurrency (D0040).
 const OlistShortLimit = 4
 
+// olistBaseLimit is the lowest documented plan limit for both reads and writes.
+// See docs/olist-api.md, Request limits.
+const olistBaseLimit = 30
+
 const clientReserve = 1
 
 func ValidateCapacity(value int) error {
@@ -71,20 +75,14 @@ func (lane Lane) quota() quotaKind {
 	return readQuota
 }
 
-// Config sets the global limits for account budgets.
+// Config sets the defaults and request controls for account budgets.
 type Config struct {
-	// PerMinute is the read ceiling per minute. Response headers can
-	// lower the rate of an account, but never raise it above this value.
-	PerMinute int
-	// WritePerMinute is the separate write ceiling per minute.
-	WritePerMinute int
+	DefaultReadPercent  int
+	DefaultWritePercent int
 	// Burst is the number of requests that can start with no pause between them.
 	Burst int
 	// MaxConcurrent is the number of requests that can be in flight.
 	MaxConcurrent int
-	// Reserve is the part of the Olist limit that stays free for the other
-	// applications of the account.
-	Reserve int
 	// MaxBlock is the longest block that a response header can cause.
 	MaxBlock time.Duration
 	// Clock is the time source. Nil selects the system clock.
@@ -93,12 +91,10 @@ type Config struct {
 
 func (c Config) validate() error {
 	switch {
-	case c.PerMinute < 1:
-		return errors.New("ratelimit: PerMinute must be at least 1")
-	case c.WritePerMinute < 1:
-		return errors.New("ratelimit: WritePerMinute must be at least 1")
-	case c.Reserve < 0:
-		return errors.New("ratelimit: Reserve must not be negative")
+	case !accounts.ValidBudgetPercent(c.DefaultReadPercent):
+		return errors.New("ratelimit: DefaultReadPercent must be between 1 and 100")
+	case !accounts.ValidBudgetPercent(c.DefaultWritePercent):
+		return errors.New("ratelimit: DefaultWritePercent must be between 1 and 100")
 	case c.MaxBlock <= 0:
 		return errors.New("ratelimit: MaxBlock must be positive")
 	}
@@ -139,26 +135,40 @@ func (r *Registry) For(accountID string) *Budget {
 	b, ok := r.budgets[accountID]
 	if !ok {
 		b = &Budget{cfg: r.cfg}
-		for kind, ceiling := range [quotaCount]int{r.cfg.PerMinute, r.cfg.WritePerMinute} {
+		for kind, percent := range r.cfg.defaultPercents() {
 			quota := &b.quotas[kind]
-			quota.ceiling, quota.percent = ceiling, accounts.DefaultBudgetPercent
-			quota.limiter = rate.NewLimiter(perMinute(quota.effectiveRate(r.cfg.Reserve)), r.cfg.Burst)
+			quota.percent = percent
+			quota.limiter = rate.NewLimiter(perMinute(quota.effectiveRate()), r.cfg.Burst)
 		}
 		r.budgets[accountID] = b
 	}
 	return b
 }
 
-func (r *Registry) RecentStarts(accountID string) LaneUsage {
+// BudgetUsage shows the default shares, observed rates and starts in the last minute.
+// A zero rate means Olist has not reported that limit yet.
+type BudgetUsage struct {
+	DefaultShare                  accounts.BudgetShare
+	ReadPerMinute, WritePerMinute float64
+	Starts                        LaneUsage
+}
+
+func (r *Registry) Usage(accountID string) BudgetUsage {
 	r.mu.Lock()
 	budget := r.budgets[accountID]
 	r.mu.Unlock()
-	if budget == nil {
-		return LaneUsage{}
+	var usage BudgetUsage
+	if budget != nil {
+		usage = budget.usage()
 	}
-	return budget.RecentStarts()
+	usage.DefaultShare = accounts.BudgetShare{ReadPercent: r.cfg.DefaultReadPercent, WritePercent: r.cfg.DefaultWritePercent}
+	return usage
 }
 
-func perMinute(n int) rate.Limit {
-	return rate.Limit(float64(n) / time.Minute.Seconds())
+func (c Config) defaultPercents() [quotaCount]int {
+	return [quotaCount]int{c.DefaultReadPercent, c.DefaultWritePercent}
+}
+
+func perMinute(n float64) rate.Limit {
+	return rate.Limit(n / time.Minute.Seconds())
 }

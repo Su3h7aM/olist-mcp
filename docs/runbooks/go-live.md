@@ -50,21 +50,18 @@ Writes need one `Idempotency-Key` header per intended write on the mirror, or on
 
 ## 4. Set the call budget from the Olist plan limit
 
-Each Olist account has its own per-minute limit, shared with other apps of that account (D0032, D0057). Reads and writes have separate limits. The value depends on the Olist plan (for example the pilot reports 60 reads per minute in `X-RateLimit-Limit`; extensions add capacity). The developer supplies the plan value. This runbook gives the rule, not a number.
+Each Olist account has separate read and write limits per minute. All applications on the account share those limits. The Gateway applies each share to the limit from a successful `X-RateLimit-Limit` response. Before Olist reports a limit for a request type, the Gateway uses the lowest documented Olist plan limit. See the [Gateway runbook](gateway-compose.md#set-an-accounts-olist-budget) for upgrade steps.
 
-Rule: set the per-account share in the dashboard **Accounts** page (read share and write share, default 50% each). The Gateway applies the share to the live limit from `X-RateLimit-Limit`. Until the first Olist response, it applies the share to the configured ceiling. It always keeps the reserve for other apps and for clients (D0057, D0040).
-
-Ceilings and defaults (`internal/config/proxy.go:34`, [the Gateway runbook](gateway-compose.md#set-an-accounts-olist-budget)):
-
-| variable | default | meaning |
+| Variable | Default | Purpose |
 | --- | --- | --- |
-| `GATEWAY_BUDGET_PER_MINUTE` | 30 | global read ceiling per account |
-| `GATEWAY_BUDGET_WRITE_PER_MINUTE` | 20 | global write ceiling per account |
-| `GATEWAY_BUDGET_BURST` | 3 | short-limit burst (use 2 to 4) |
-| `GATEWAY_BUDGET_MAX_CONCURRENT` | 2 | parallel upstream slots (use 2 to 4) |
-| `GATEWAY_BUDGET_RESERVE` | 10 | remaining quota that forces a wait for the reset |
+| `GATEWAY_BUDGET_DEFAULT_READ_PERCENT` | 50 | Default read share, from 1 to 100 percent |
+| `GATEWAY_BUDGET_DEFAULT_WRITE_PERCENT` | 50 | Default write share, from 1 to 100 percent |
+| `GATEWAY_BUDGET_BURST` | 3 | Short-limit burst, from 2 to 4 |
+| `GATEWAY_BUDGET_MAX_CONCURRENT` | 2 | Parallel upstream slots, from 2 to 4 |
 
-Inside the share, live requests and writes go first, read-through next, background sync last. Sync uses what clients leave, with a small part kept free for clients. Raise the share only for an account that only the Gateway uses. The **Usage** page shows upstream attempts per account in the last minute. `scripts/preflight` uses the deployment Compose file list to read the running Gateway container. Set `GATEWAY_COMPOSE_FILE` if the deployment uses a different base file. Each unset or empty value uses the Gateway default in the table.
+The Gateway uses a default when no share is set for the account in the dashboard. A dashboard share takes precedence. Set 100% for an account that only the Gateway uses. The **Usage** page shows each share, the effective calls per minute when known, and upstream attempts in the last minute. Background sync uses the share that clients leave available and keeps one token and one slot for clients.
+
+`scripts/preflight` reports the default shares and request controls from the running Gateway container. Set `GATEWAY_COMPOSE_FILE` if the deployment uses a different base file.
 
 ## 5. First-load expectations
 

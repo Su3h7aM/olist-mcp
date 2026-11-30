@@ -115,7 +115,7 @@ func newActivityFixture(t *testing.T) activityFixture {
 	accountStore := &securityAccountStore{loginStore: base, list: []storage.AccountSummary{summary("north", "North Store", accounts.StatusActive)}}
 	credentials := &credentialStore{list: []storage.Credential{{ID: "partner", Name: "Collection partner", TokenPrefix: "olgw_partner1", Status: storage.CredentialStatusActive}}}
 	store := &activityStore{accounts: accountStore.list}
-	budgets, err := ratelimit.NewRegistry(ratelimit.Config{PerMinute: 60, WritePerMinute: 30, Burst: 4, MaxConcurrent: 4, MaxBlock: time.Minute})
+	budgets, err := ratelimit.NewRegistry(ratelimit.Config{DefaultReadPercent: 50, DefaultWritePercent: 50, Burst: 4, MaxConcurrent: 4, MaxBlock: time.Minute})
 	if err != nil {
 		t.Fatal(err)
 	}

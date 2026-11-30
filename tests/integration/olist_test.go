@@ -50,6 +50,7 @@ type fakeOlist struct {
 
 	mu                                                                              sync.Mutex
 	faults                                                                          map[string][]fault
+	limits                                                                          map[string]string
 	replies                                                                         map[string]string
 	writeReplies                                                                    map[[2]string]writeReply
 	calls                                                                           []call
@@ -65,6 +66,7 @@ func newFakeOlist(t *testing.T, provider *fakeProvider) *fakeOlist {
 	o := &fakeOlist{
 		provider: provider,
 		faults:   map[string][]fault{},
+		limits:   map[string]string{},
 		arrived:  make(chan call, 1000),
 		ended:    make(chan struct{}, 1000),
 	}
@@ -81,6 +83,13 @@ func (o *fakeOlist) script(company string, faults ...fault) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.faults[company] = append(o.faults[company], faults...)
+}
+
+// setLimit overrides the high limit used to keep behavior tests responsive.
+func (o *fakeOlist) setLimit(company, limit string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.limits[company] = limit
 }
 
 // reply makes the data responses of one path carry this JSON body, so that a test
@@ -164,8 +173,13 @@ func (o *fakeOlist) serve(w http.ResponseWriter, r *http.Request, stop <-chan st
 	}
 	reply, replied := o.replies[path]
 	mockWrite, hasMockWrite := o.writeReplies[[2]string{r.Method, path}]
+	reportedLimit := o.limits[company]
 	o.mu.Unlock()
 	o.arrived <- c
+	if reportedLimit == "" {
+		reportedLimit = "60000"
+	}
+	w.Header().Set("X-RateLimit-Limit", reportedLimit)
 
 	if next != nil {
 		if next.hang {

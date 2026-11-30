@@ -45,8 +45,8 @@ func RetryAfter(h http.Header, now time.Time) (time.Duration, bool) {
 // It reports true for a limit response: status 429, or an error status with
 // X-RateLimit-Remaining 0. Such a response blocks the account for Retry-After,
 // or until the reset time, and leaves the rate unchanged. Any other response
-// with Remaining at or below the reserve blocks the read or write quota until the reset
-// time. A new response never makes an active block shorter.
+// with Remaining zero blocks the read or write quota until the reset time. A new
+// response never makes an active block shorter.
 func (b *Budget) Observe(lane Lane, status int, h http.Header) (limited bool) {
 	limit, hasLimit := headerCount(h, headerLimit)
 	remaining, hasRemaining := headerCount(h, headerRemaining)
@@ -59,7 +59,7 @@ func (b *Budget) Observe(lane Lane, status int, h http.Header) (limited bool) {
 	quota := &b.quotas[lane.quota()]
 	if status >= http.StatusOK && status < http.StatusMultipleChoices && hasLimit && limit > 0 {
 		quota.reported = limit
-		quota.updateRate(now, b.cfg.Reserve)
+		quota.updateRate(now)
 	}
 
 	reset, hasReset := b.cfg.reset(h)
@@ -74,7 +74,7 @@ func (b *Budget) Observe(lane Lane, status int, h http.Header) (limited bool) {
 		} else {
 			block = min(window, b.cfg.MaxBlock)
 		}
-	case hasRemaining && remaining <= uint64(b.cfg.Reserve) && hasReset:
+	case hasRemaining && remaining == 0 && hasReset:
 		until := now.Add(reset)
 		if until.After(quota.blockedUntil) {
 			quota.blockedUntil = until

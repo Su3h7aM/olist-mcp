@@ -12,13 +12,12 @@ import (
 
 func TestNewRegistryRejectsBadConfig(t *testing.T) {
 	for name, change := range map[string]func(*Config){
-		"no rate":            func(c *Config) { c.PerMinute = 0 },
-		"no write rate":      func(c *Config) { c.WritePerMinute = 0 },
+		"no rate":            func(c *Config) { c.DefaultReadPercent = 0 },
+		"no write rate":      func(c *Config) { c.DefaultWritePercent = 101 },
 		"no spare token":     func(c *Config) { c.Burst = 1 },
 		"no spare slot":      func(c *Config) { c.MaxConcurrent = 1 },
 		"excess burst":       func(c *Config) { c.Burst = 5 },
 		"excess concurrency": func(c *Config) { c.MaxConcurrent = 5 },
-		"negative reserve":   func(c *Config) { c.Reserve = -1 },
 		"no maximum block":   func(c *Config) { c.MaxBlock = 0 },
 	} {
 		cfg := testConfig()
@@ -100,13 +99,13 @@ func TestAccountsAreIndependent(t *testing.T) {
 		if got := b.blockedFor(); got != 0 {
 			t.Errorf("account b is blocked for %s", got)
 		}
-		if got, want := b.quotas[readQuota].limiter.Limit(), perMinute(30); got != want {
+		if got, want := b.quotas[readQuota].limiter.Limit(), perMinute(15); got != want {
 			t.Errorf("rate of account b = %v, want %v", got, want)
 		}
 		if got := b.Stats(); got != (Stats{}) {
 			t.Errorf("stats of account b = %+v, want zero", got)
 		}
-		if a.RecentStarts()[LaneLive] != 1 || b.RecentStarts()[LaneLive] != 1 {
+		if a.usage().Starts[LaneLive] != 1 || b.usage().Starts[LaneLive] != 1 {
 			t.Fatal("recent starts are not isolated by account")
 		}
 	})

@@ -210,7 +210,7 @@ func TestTokenFailures(t *testing.T) {
 func TestEveryAttemptUsesBudget(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newHarness(reply{status: 503})
-		h.budget.PerMinute, h.budget.Burst = 1, 2
+		h.budget.DefaultReadPercent, h.budget.Burst = 2, 2
 		h.options.Timeout = 30 * time.Second
 		start := time.Now()
 		w := get(t, h.handler(t), ordersURL)
@@ -220,8 +220,8 @@ func TestEveryAttemptUsesBudget(t *testing.T) {
 		if got := h.upstream.calls(); got != 2 {
 			t.Errorf("calls = %d, want 2", got)
 		}
-		if got := w.Header().Get("Retry-After"); got != "59" {
-			t.Errorf("Retry-After = %q, want 59", got)
+		if got := w.Header().Get("Retry-After"); got != "99" {
+			t.Errorf("Retry-After = %q, want 99", got)
 		}
 		if got := time.Since(start); got != 1500*time.Millisecond {
 			t.Errorf("elapsed = %s", got)

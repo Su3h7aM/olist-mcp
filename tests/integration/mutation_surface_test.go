@@ -75,7 +75,7 @@ func TestMCPContractMutationSchemaAndReadBack(t *testing.T) {
 }
 
 func TestMirrorMutationReplayAcrossFamilies(t *testing.T) {
-	e := newEnv(t, map[string]string{"GATEWAY_BUDGET_WRITE_PER_MINUTE": "60000"})
+	e := newEnv(t, nil)
 	account := companies[0]
 	grantsByScope := make(map[catalog.Scope]storage.ModuleGrant)
 	type example struct{ method, path, media, family string }
@@ -104,6 +104,13 @@ func TestMirrorMutationReplayAcrossFamilies(t *testing.T) {
 	token := e.writer([]string{account}, grants...)
 	g := e.start()
 	g.authorize(account)
+	// A successful write lets the Gateway learn the fake's limit before the refusals.
+	const warmupPath = "/produtos/1"
+	e.olist.replyToWrite(http.MethodDelete, warmupPath, writeReply{status: http.StatusNoContent})
+	e.olist.replyToWrite(http.MethodGet, warmupPath, writeReply{status: http.StatusNotFound})
+	if res := g.send(g.writeRequest(token, account, http.MethodDelete, warmupPath, "budget-warmup", "")); res.status != http.StatusNoContent {
+		t.Fatalf("budget warmup returned %d %s", res.status, res.body)
+	}
 	for index, example := range examples {
 		t.Run(example.family+"/"+example.method, func(t *testing.T) {
 			// The fake refuses the body. A recorded refusal must also replay, and it needs no read-back.

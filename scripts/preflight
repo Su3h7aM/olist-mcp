@@ -62,21 +62,13 @@ fi
 contract_prepare ""
 echo 'preflight: Olist contract pin ok (a deployment checkout without .refs needs OLIST_SPEC set to the pinned swagger.json)'
 
-echo 'preflight: budget ceilings (running Gateway container):'
-# Expand the container environment with the defaults in internal/config/proxy.go.
-# shellcheck disable=SC2016
+echo 'preflight: request budget settings (running Gateway container):'
 if ! budgets=$(timeout 10 "${CONTAINER_ENGINE:-podman}" compose \
     -f "${GATEWAY_COMPOSE_FILE:-compose.yaml}" -f compose.backup.yaml \
-    exec -T gateway sh -c '
-        printf "preflight: GATEWAY_BUDGET_PER_MINUTE=%s\n" "${GATEWAY_BUDGET_PER_MINUTE:-30}"
-        printf "preflight: GATEWAY_BUDGET_WRITE_PER_MINUTE=%s\n" "${GATEWAY_BUDGET_WRITE_PER_MINUTE:-20}"
-        printf "preflight: GATEWAY_BUDGET_BURST=%s\n" "${GATEWAY_BUDGET_BURST:-3}"
-        printf "preflight: GATEWAY_BUDGET_MAX_CONCURRENT=%s\n" "${GATEWAY_BUDGET_MAX_CONCURRENT:-2}"
-        printf "preflight: GATEWAY_BUDGET_RESERVE=%s\n" "${GATEWAY_BUDGET_RESERVE:-10}"
-    ' 2>/dev/null); then
+    exec -T gateway /usr/local/bin/gateway budget-config 2>/dev/null); then
     echo 'preflight: cannot read the running Gateway budget. Check the deployment Compose files and project.' >&2
     exit 1
 fi
 printf '%s\n' "$budgets"
-echo "preflight: per-account read and write shares live in the dashboard (default 50%), applied to the Olist per-minute limit"
+echo 'preflight: a share set in the dashboard takes precedence over the default share'
 echo 'preflight: passed (no secret was printed, no secret file was read, no Olist call was made)'

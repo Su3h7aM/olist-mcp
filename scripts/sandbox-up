@@ -81,7 +81,7 @@ sandbox_podman run -d --rm --pod "$sandbox_name" --name "$sandbox_name-gateway" 
     -e "GATEWAY_DATABASE_URL=$sandbox_database_url" -e GATEWAY_ENCRYPTION_KEYS_FILE=/sandbox/keyring \
     -e "GATEWAY_API_URL=$sandbox_api_url" -e "GATEWAY_TOKEN_URL=$sandbox_token_url" \
     -e GATEWAY_AUTHORIZATION_URL=http://127.0.0.1:8788/oauth/authorize \
-    -e GATEWAY_BUDGET_PER_MINUTE=240 -e GATEWAY_BUDGET_WRITE_PER_MINUTE=240 \
+    -e GATEWAY_BUDGET_DEFAULT_READ_PERCENT=100 -e GATEWAY_BUDGET_DEFAULT_WRITE_PERCENT=100 \
     -e GATEWAY_LISTEN_ADDR=0.0.0.0:8080 -e GATEWAY_CALLBACK_LISTEN_ADDR=0.0.0.0:8787 \
     -e "GATEWAY_PUBLIC_URL=http://127.0.0.1:$sandbox_web_port" \
     --entrypoint /sandbox/gateway "$sandbox_image" serve >/dev/null

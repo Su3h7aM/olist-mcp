@@ -29,11 +29,12 @@ type commandEnv struct {
 type commandFunc func(commandEnv, []string) error
 
 var commands = map[string]commandFunc{
-	"serve": serveCommand,
-	"user":  userCommand,
+	"serve":         serveCommand,
+	"budget-config": budgetConfigCommand,
+	"user":          userCommand,
 }
 
-const commandUsage = "usage: gateway <serve|user>"
+const commandUsage = "usage: gateway <serve|user|budget-config>"
 
 func dispatch(env commandEnv, args []string, table map[string]commandFunc, usage string) error {
 	if len(args) > 0 {
@@ -79,6 +80,13 @@ func withStore(env commandEnv, needsKeys bool, run func(config.Config, *pgxpool.
 	}
 	defer pool.Close()
 	return run(cfg, pool, storage.New(pool, cfg.EncryptionKeys))
+}
+
+func budgetConfigCommand(env commandEnv, args []string) error {
+	if len(args) != 0 {
+		return errors.New("budget-config takes no arguments")
+	}
+	return config.ReportBudget(env.stdout)
 }
 
 func serveCommand(env commandEnv, args []string) error {

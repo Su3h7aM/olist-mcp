@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
+	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 	"github.com/Su3h7aM/olist-mcp/internal/web/components"
 	"github.com/Su3h7aM/olist-mcp/internal/web/components/solar"
@@ -119,8 +120,9 @@ templ editCredentialsButton(variant string) {
 
 // accountDetail is everything about one account and what the operator can do
 // with it.
-templ accountDetail(base, csrf string, account storage.AccountSummary, forms accountForms, now time.Time, note notice) {
+templ accountDetail(base, csrf string, budget admin.AccountBudgetUsage, forms accountForms, now time.Time, note notice) {
 	{{
+		account := budget.AccountSummary
 		path := base + "/accounts/" + account.Slug
 		disabled := account.Status == accounts.StatusDisabled
 	}}
@@ -149,7 +151,7 @@ templ accountDetail(base, csrf string, account storage.AccountSummary, forms acc
 		</dl>
 	}
 	@renameForm(path, csrf, account.Name, forms.rename)
-	@budgetForm(path, csrf, account.BudgetShare, forms.budget)
+	@budgetForm(path, csrf, budget, forms.budget)
 	<div class={ components.Section, components.Separated, components.ActionRow }>
 		<p class="min-w-0 text-sm text-muted-foreground">
 			Client ID <code class="font-mono break-all text-foreground">{ account.ClientID }</code>. Change it and the secret when Olist does not accept them.

@@ -126,6 +126,7 @@ Source: `documentacao/comecando/limites-de-consulta` and the help center page.
 
 - Limit per minute, per account (not per application). All applications of an account share it.
 - Read (`GET`) and write (`POST`, `PUT`, `DELETE`) have separate limits; read is higher. The value depends on the plan; extensions add +120 read / +80 write or +240 read / +160 write per minute.
+- The lowest documented plan gives 30 reads and 30 writes per minute (checked 2026-11-30). The Gateway uses this base for each request type until a successful response reports that limit. [Olist plan limits](https://ajuda.olist.com/hubs-e-plataformas-via-api/aplicativos-api-v3-configuracoes-e-utilizacao#limites-disponveis-6)
 - Response headers: `X-RateLimit-Limit` (limit per minute), `X-RateLimit-Remaining` (left in the current minute), `X-RateLimit-Reset` (seconds until reset).
 - Over the limit, "the call returns an error". The documentation gives no status code, and the OpenAPI lists no `429`.
 - Confirmed live (2026-11-26, pilot account, burst of 96 direct requests from 8 parallel clients):

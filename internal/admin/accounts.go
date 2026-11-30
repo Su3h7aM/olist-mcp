@@ -148,6 +148,9 @@ func (a *Accounts) EditBudget(ctx context.Context, actor Actor, slug, read, writ
 }
 
 func budgetPercent(field, text string) (int, error) {
+	if text == "" {
+		return 0, nil
+	}
 	percent, err := strconv.Atoi(text)
 	if err != nil || !accounts.ValidBudgetPercent(percent) || strconv.Itoa(percent) != text {
 		return 0, FormError{field, BudgetPercentRule}
