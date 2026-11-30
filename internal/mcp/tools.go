@@ -21,10 +21,11 @@ type Accounts interface {
 }
 
 type tools struct {
-	typed    TypedRead
-	accounts Accounts
-	writer   Writer
-	byName   map[string]tool
+	typed     TypedRead
+	accounts  Accounts
+	writer    Writer
+	documents DocumentReader
+	byName    map[string]tool
 }
 
 type tool struct {
@@ -33,7 +34,7 @@ type tool struct {
 	fullSchema                          *jsonschema.Schema
 }
 
-func New(typed TypedRead, accounts Accounts, writer Writer, origin string) (http.Handler, error) {
+func New(typed TypedRead, accounts Accounts, writer Writer, documents DocumentReader, origin string) (http.Handler, error) {
 	service := sdk.NewServer(&sdk.Implementation{Name: "olist-erp", Version: "0.1.0"}, &sdk.ServerOptions{
 		GetSessionID: func() string { return "" },
 		Capabilities: &sdk.ServerCapabilities{
@@ -41,12 +42,15 @@ func New(typed TypedRead, accounts Accounts, writer Writer, origin string) (http
 			Tools:   &sdk.ToolCapabilities{},
 		},
 	})
-	tools := &tools{typed: typed, accounts: accounts, writer: writer, byName: make(map[string]tool)}
+	tools := &tools{typed: typed, accounts: accounts, writer: writer, documents: documents, byName: make(map[string]tool)}
 	tools.registerTypedRead(service)
 	if writer != nil {
 		registerWriteTools(tools, service)
 	}
-	if typed.Reader != nil || writer != nil {
+	if documents != nil {
+		tools.registerDocuments(service)
+	}
+	if typed.Reader != nil || writer != nil || documents != nil {
 		tools.registerDescribe(service)
 	}
 	service.AddReceivingMiddleware(tools.filterTools)
@@ -94,6 +98,14 @@ func (t *tools) filterTools(next sdk.MethodHandler) sdk.MethodHandler {
 					if schema := t.typed.Reader.ReadSchema(credential); schema != nil {
 						listed := *item
 						listed.InputSchema = schema
+						list.Tools = append(list.Tools, &listed)
+					}
+					continue
+				}
+				if item.Name == documentTool {
+					if _, schema, description := documentSchemas(credential); schema != nil {
+						listed := *item
+						listed.InputSchema, listed.Description = schema, description
 						list.Tools = append(list.Tools, &listed)
 					}
 					continue
@@ -170,7 +182,12 @@ func (t *tools) available(spec tool, credential *policy.Credential) bool {
 	switch spec.name {
 	case readTool:
 		return t.typed.Reader.ReadSchema(credential) != nil
+	case documentTool:
+		return documentsAvailable(credential)
 	case describeTool:
+		if t.documents != nil && documentsAvailable(credential) {
+			return true
+		}
 		if t.typed.Reader != nil && t.typed.Reader.ReadSchema(credential) != nil {
 			return true
 		}

@@ -886,3 +886,17 @@ A retry after an uncertain result is safe because its worst outcome (`invalid_gr
 **Decision.** The budget of an account has one setting: its read and write share of the limit Olist reports. `GATEWAY_BUDGET_DEFAULT_READ_PERCENT` and `GATEWAY_BUDGET_DEFAULT_WRITE_PERCENT` (default 50) set the share of an account with no dashboard value; a share set in the dashboard overrides it, up to 100%. No ceiling or reserve applies. Before Olist reports a limit, the base is the lowest documented Olist plan limit, a code constant. The removed variables (`GATEWAY_BUDGET_PER_MINUTE`, `GATEWAY_BUDGET_WRITE_PER_MINUTE`, `GATEWAY_BUDGET_RESERVE`) stop the Gateway at start.
 
 **Consequences.** Room for other applications on the account is set by lowering the share. Refines D0032 and D0057.
+
+### D0081: Live documents are available through the HTTP API and MCP
+
+- Date: 2026-11-30
+- Issue: 0121 (answers P0121-1)
+- Category: Olist API
+- Status: accepted (developer)
+
+**Context.** D0068 fetches documents from Olist on each request, but only the invoice proof had a route, and MCP clients could reach none of the five routes the replica does not store (invoice XML, link and proof; shipment group labels and shipment labels). The developer requires every one of them in both the HTTP API and MCP.
+
+**Decision.** The five document routes are catalog data with one live fetch path for HTTP and MCP: account resolution, module grants (D0065), the live rate-limit lane, upstream size and time limits, and per-kind response checks. HTTP serves the mirror paths under `/v1`. MCP has one read-only tool, `read_document`, with the kind, account and owner ID; text documents return as text and the proof as an embedded resource up to 128 KiB, with the HTTP route for larger files. No cache and no replica write (D0068 holds).
+
+**Consequences.** Each document read costs one Olist call on the live lane. An agent finds the kinds through the tool listing and `describe`.
+

@@ -614,3 +614,16 @@ A collection with a separate fetch must have a completed fetch within the interv
 **Recommendation.** Ask the coordinator to choose between A and B, or a mix: A restores list-only reads at once, B bounds how stale the answer can get. Implement nothing for either part until decided.
 
 **Answer.**
+
+### P0121-1: Return live documents through MCP
+
+- Date: 2026-11-30
+- Issue: 0121
+- Author: agent-2
+- Status: accepted as D0081 (developer)
+
+**Context.** D0068 gives MCP clients a URL for an invoice proof. The V1 brief for issue 0121 asks MCP to fetch all five live document kinds and return the proof as an embedded resource.
+
+**Options.** Keep proof downloads on the HTTP route, or let `read_document` return a bounded embedded resource.
+
+**Recommendation.** Apply the V1 requirement. Use one live fetch path with the same account, grant, rate and upstream response checks for HTTP and MCP. Keep the invoice URL available for files over the MCP result limit.

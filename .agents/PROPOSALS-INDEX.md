@@ -17,6 +17,7 @@ Rules:
 
 
 ## Accepted
+- [P0121-1](PROPOSALS.md#p0121-1-return-live-documents-through-mcp) Return live documents through MCP. Issue 0121. accepted as D0081.
 - [P0114-1](PROPOSALS.md#p0114-1-answer-list-only-reads-and-refresh-the-list-during-the-first-detail-load) Answer list-only reads and refresh the list during the first detail load. Issue 0114. accepted as D0078.
 - [P0115-1](PROPOSALS.md#p0115-1-discover-mcp-argument-schemas-on-demand) Discover MCP argument schemas on demand. Issue 0115. accepted (D0077).
 - [P0101-1](PROPOSALS.md#p0101-1-fake-responses-for-documents-absent-from-the-replica) Fake responses for documents absent from the replica. Issue 0101. accepted (coordinator answer).

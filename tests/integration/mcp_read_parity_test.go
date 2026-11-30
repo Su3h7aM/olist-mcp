@@ -26,7 +26,7 @@ func TestMCPReadParity(t *testing.T) {
 	before := e.olist.callCount()
 
 	listing := listMCPSchemas(t, g, e.serviceToken)
-	if len(listing) != 2 || !listing["describe"].Annotations.ReadOnlyHint || listing["read"].InputSchema == nil {
+	if len(listing) != 3 || !listing["describe"].Annotations.ReadOnlyHint || listing["read"].InputSchema == nil {
 		t.Fatal("read credential cannot discover read and describe")
 	}
 	compact := listing["read"].InputSchema

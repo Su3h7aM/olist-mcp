@@ -509,3 +509,17 @@ The coordinator checked the following shapes through the pilot mirror on 2026-11
 - `ListarServicosAction` returns `itens[].situacao` as a string. The pilot sent the status word `ATIVO`. The filter contract gives `A` for that state. The replica maps both forms to `active`.
 - `ListarArvoreCategoriasAction` documents an object with `id`, `descricao`, and `filhas[]`. The pilot mirror received valid non-object JSON and rejected it. An array of root objects fits the observed error and the data model. The exact upstream shape remains unconfirmed. The replica and mirror share a decoder that accepts an object or an array of roots, and report the top-level JSON type and recognized schema keys when decoding fails.
 - `ListarOrdemServicoAction` requires a filter. The pilot plan limits `dataInicialEmissao` to a rolling period of approximately 12 months. Each `situacao` value in the contract worked with pagination. The sync reads every status in one sweep and publishes the list only after all status partitions finish. A record can appear under more than one status filter. The sweep counts each record once and stores its latest list observation. A change in a partition total between pages restarts the sweep and logs a warning. A record must be absent from two complete sweeps before the replica marks it as deleted.
+
+## Live document routes
+
+Send `GET` with the Gateway credential and one `contas` value, for example `/v1/notas/8/xml?contas=empresa_01`. Each request fetches the result from Olist. It uses the account's invoice or shipping read grant and live request budget.
+
+| HTTP path | MCP `read_document` kind |
+|---|---|
+| `/v1/notas/{idNota}/xml` | `invoice_xml` |
+| `/v1/notas/{idNota}/link` | `invoice_link` |
+| `/v1/notas/{idNota}/comprovante` | `invoice_proof` |
+| `/v1/expedicao/{idAgrupamento}/etiquetas` | `shipment_group_labels` |
+| `/v1/expedicao/{idAgrupamento}/expedicao/{idExpedicao}/etiquetas` | `shipment_labels` |
+
+The HTTP proof accepts `format` and `layout` and returns PDF, HTML, or PNG with `Content-Security-Policy: sandbox`. All five HTTP routes send `Cache-Control: no-store` on success. For MCP argument names and the result limit, see [Live documents](mcp.md#live-documents).

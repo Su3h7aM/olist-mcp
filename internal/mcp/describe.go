@@ -17,7 +17,7 @@ import (
 const describeTool = "describe"
 
 func (t *tools) registerDescribe(service *sdk.Server) {
-	spec := tool{name: describeTool, description: "Get the full input schema for one read entity or write tool. Supply either entity or tool."}
+	spec := tool{name: describeTool, description: "Get the full input schema for one read entity or tool. Supply either entity or tool."}
 	schema := &jsonschema.Schema{
 		Type: "object",
 		Properties: map[string]*jsonschema.Schema{
@@ -50,8 +50,11 @@ func (t *tools) describe(ctx context.Context, raw json.RawMessage) *sdk.CallTool
 		}
 	}
 	if args.Tool != nil {
-		spec := t.byName[*args.Tool]
-		if granted := spec.describeWrite(credential); granted != nil {
+		if *args.Tool == documentTool && t.documents != nil {
+			if granted, _, _ := documentSchemas(credential); granted != nil {
+				schema = granted
+			}
+		} else if granted := t.byName[*args.Tool].describeWrite(credential); granted != nil {
 			schema = granted
 		}
 	}

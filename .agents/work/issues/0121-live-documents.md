@@ -1,6 +1,6 @@
 # 0121: Live documents in the HTTP API and the MCP
 
-- status: in-progress
+- status: done
 - agent: agent-2
 - branch: issue/0121-live-documents
 - depends-on: none
@@ -28,13 +28,26 @@ Coordinator finding (not fully confirmed): the HTTP proxy has `readDocument` for
 
 ## Acceptance criteria
 
-- [ ] HTTP API: each of the five routes answers through the mirror with a live fetch (tests with the fake Olist).
-- [ ] MCP: each of the five is reachable, grant-checked, and returns the document or link (tests).
-- [ ] Ungranted credential answers like an unknown document; an absent owner answers not found.
-- [ ] Sandbox checker: one row per document kind, against the fake (the fake already serves fictional documents).
-- [ ] docs/mcp.md and docs/replica-parity.md say how a client gets them. Gate passes.
+- [x] HTTP API: each of the five routes answers through the mirror with a live fetch (tests with the fake Olist).
+- [x] MCP: each of the five is reachable, grant-checked, and returns the document or link (tests).
+- [x] Ungranted credential answers like an unknown document; an absent owner answers not found.
+- [x] Sandbox checker: one row per document kind, against the fake (the fake already serves fictional documents).
+- [x] docs/mcp.md and docs/replica-parity.md say how a client gets them. Gate passes.
 
 ## Log
 
 - The catalog assigns invoice and shipping read scopes to the five operations. The proxy already checks the proof media type and uses the live lane. General HTTP JSON reads supplied the four JSON responses before this change.
+- P0121-1 records the MCP embedded proof requirement from this brief, which changes the MCP part of D0068.
 - Verified `olist-api olist-api-v3/operations/get_notas-idNota-xml.md:1`, `get_notas-idNota-link.md:1`, `get_notas-idNota-comprovante.md:1`, `get_expedicao-idAgrupamento-etiquetas.md:1` and `get_expedicao-idAgrupamento-expedicao-idExpedicao-etiquetas.md:1` (contract SHA-256 `5a2bc5456c4f1965e34c7caf1e5eb16a5ffe7f232fc8a7d3c78f6abd9ebefc66`).
+- Wired the shared reader in `internal/gateway/gateway.go` and corrected the proof description in `docs/olist-api.md`.
+- Verified `mcp-go go-sdk/mcp/content.go:302` (`13d3c71f7f58d668d74ed67df680e686e9e09709`) for the embedded resource wire format. The 128 KiB result limit includes base64 and JSON overhead.
+
+## Result
+
+The five HTTP routes and the MCP `read_document` tool use one grant-checked live fetch. The MCP returns XML, invoice links, and label URLs as JSON text. It returns a proof as an embedded resource below the 128 KiB encoded result limit. Use the HTTP proof route for larger documents.
+
+`mise run gate` passed. Five focused race integration tests passed, including `TestLiveDocuments`, which checks both interfaces, discovery, permissions, missing owners, and a new fetch on each request. An isolated run of the sandbox checker printed five successful document rows against fictional owners. The test used loopback servers and the pinned contract.
+
+## Follow-ups
+
+- P0121-1 records the change to D0068 for the coordinator.

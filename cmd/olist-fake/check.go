@@ -98,6 +98,9 @@ func check(ctx context.Context, contract *olistfake.Contract, state string) erro
 		_, err = c.read(ctx, entity, 0)
 		failures += printCheck("read/"+entity, err)
 	}
+	for _, document := range catalog.Documents() {
+		failures += printCheck(readDocumentTool+"/"+document.Kind, c.checkDocument(ctx, document, available[readDocumentTool]))
+	}
 	for _, item := range expectedWrites() {
 		tool, ok := available[item.name]
 		if !ok {
@@ -382,7 +385,7 @@ func (c *checker) write(ctx context.Context, op catalog.Operation, tool sandboxT
 			return err
 		}
 	}
-	countBefore, err := c.writeCalls(ctx, op.ID)
+	countBefore, err := c.upstreamCalls(ctx, op.ID)
 	if err != nil {
 		return err
 	}
@@ -405,7 +408,7 @@ func (c *checker) write(ctx context.Context, op catalog.Operation, tool sandboxT
 		}
 		return errors.New("MCP rejected the write arguments")
 	}
-	countAfter, err := c.writeCalls(ctx, op.ID)
+	countAfter, err := c.upstreamCalls(ctx, op.ID)
 	if err != nil {
 		return err
 	}
@@ -574,14 +577,14 @@ func (c *checker) verifyWriteReplay(ctx context.Context, operation, tool string,
 		json.Unmarshal(replay.StructuredContent, &repeated) != nil || original.Status != repeated.Status || !bytes.Equal(original.Body, repeated.Body) {
 		return errors.New("replay did not return the original upstream result")
 	}
-	after, err := c.writeCalls(ctx, operation)
+	after, err := c.upstreamCalls(ctx, operation)
 	if err == nil && before != after {
 		return errors.New("replay made a second upstream call")
 	}
 	return err
 }
 
-func (c *checker) writeCalls(ctx context.Context, operation string) (callCounts, error) {
+func (c *checker) upstreamCalls(ctx context.Context, operation string) (callCounts, error) {
 	endpoint := "http://127.0.0.1:8788/_sandbox/calls?operation=" + url.QueryEscape(operation)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {

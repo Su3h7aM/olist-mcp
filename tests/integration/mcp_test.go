@@ -60,7 +60,11 @@ func TestGatewayMCP(t *testing.T) {
 		res := sendMCP(t, g, token, "tools/list", "", `{}`)
 		tools := parseMCP(t, res).Tools
 		t.Logf("tools/list (%s): %d bytes", map[bool]string{true: "full", false: "orders"}[token == e.serviceToken], len(res.body))
-		if len(tools) != 2 || tools[0].Name != "describe" || tools[1].Name != "read" || !tools[0].Annotations.ReadOnlyHint || !tools[1].Annotations.ReadOnlyHint || res.header.Get("Mcp-Session-Id") != "" {
+		want := 2
+		if token == e.serviceToken {
+			want++
+		}
+		if len(tools) != want || tools[0].Name != "describe" || tools[1].Name != "read" || !tools[0].Annotations.ReadOnlyHint || !tools[1].Annotations.ReadOnlyHint || res.header.Get("Mcp-Session-Id") != "" {
 			t.Fatalf("tool list = %s", res.body)
 		}
 	}

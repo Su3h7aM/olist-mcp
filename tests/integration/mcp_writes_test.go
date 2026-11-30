@@ -22,8 +22,8 @@ func TestGatewayMCPWrites(t *testing.T) {
 	)
 	g := e.start()
 	g.authorize(first, second)
-	if readOnly := parseMCP(t, sendMCP(t, g, e.serviceToken, "tools/list", "", `{}`)); len(readOnly.Tools) != 2 || readOnly.Tools[0].Name != "describe" || readOnly.Tools[1].Name != "read" {
-		t.Fatalf("read credential received %d tools, want read and describe", len(readOnly.Tools))
+	if readOnly := parseMCP(t, sendMCP(t, g, e.serviceToken, "tools/list", "", `{}`)); len(readOnly.Tools) != 3 || readOnly.Tools[0].Name != "describe" || readOnly.Tools[1].Name != "read" {
+		t.Fatalf("read credential received %d tools, want read, read_document and describe", len(readOnly.Tools))
 	}
 	var listing struct {
 		Result struct {

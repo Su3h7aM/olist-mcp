@@ -122,7 +122,7 @@ func New(c config.Config, d Dependencies) (*Gateway, error) {
 	demand := func(ctx context.Context, account string, resource replica.Resource) (time.Duration, error) {
 		return replicasync.RequestList(ctx, d.Pool, account, resource, time.Now)
 	}
-	agent, err := mcp.New(mcp.TypedRead{Reader: typedReader, Loader: reads, Demand: demand}, accountLookup{d.Store}, reads, c.MCPOrigin)
+	agent, err := mcp.New(mcp.TypedRead{Reader: typedReader, Loader: reads, Demand: demand}, accountLookup{d.Store}, reads, reads, c.MCPOrigin)
 	if err != nil {
 		return nil, err
 	}
