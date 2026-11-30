@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -123,7 +124,7 @@ func TestReferencesTreatZeroAsUnset(t *testing.T) {
 }
 
 // TestTypedCastsAreShared proves rule 3 over every typed field of the registry:
-// a number reads the decimal comma and a date reads the zero date of Olist,
+// a number reads the decimal comma and percent suffix, and a date reads the zero date of Olist,
 // through the shared helper.
 func TestTypedCastsAreShared(t *testing.T) {
 	numeric, temporal := 0, 0
@@ -134,7 +135,7 @@ func TestTypedCastsAreShared(t *testing.T) {
 			switch field.cast {
 			case "numeric":
 				numeric++
-				if !strings.Contains(value, olistNumericRule) {
+				if !strings.Contains(value, olistNumericRule) || !strings.Contains(value, olistNumericPercentRule) {
 					t.Errorf("%s.%s: numeric field does not use the shared numeric cast: %s", spec.TableName(), field.column, value)
 				}
 			case "date", "timestamp", "timestamptz":
@@ -153,6 +154,33 @@ func TestTypedCastsAreShared(t *testing.T) {
 	}
 	if numeric == 0 || temporal == 0 {
 		t.Fatalf("the registry has %d numeric and %d temporal typed fields", numeric, temporal)
+	}
+}
+
+func TestOlistNumericRules(t *testing.T) {
+	comma := regexp.MustCompile(strings.Trim(olistNumericRule, "'"))
+	percent := regexp.MustCompile(strings.Trim(olistNumericPercentRule, "'"))
+	for _, test := range []struct {
+		input          string
+		comma, percent bool
+	}{
+		{input: "10%", percent: true},
+		{input: "10.5%", percent: true},
+		{input: "10,5%", comma: true},
+		{input: "1.234,56", comma: true},
+		{input: "-1.234,56%", comma: true},
+		{input: "0,00", comma: true},
+		{input: "10.5"},
+		{input: ""},
+		{input: "%"},
+		{input: "10%%"},
+	} {
+		if got := comma.MatchString(test.input); got != test.comma {
+			t.Errorf("decimal-comma rule for %q = %t, want %t", test.input, got, test.comma)
+		}
+		if got := percent.MatchString(test.input); got != test.percent {
+			t.Errorf("decimal-point percent rule for %q = %t, want %t", test.input, got, test.percent)
+		}
 	}
 }
 

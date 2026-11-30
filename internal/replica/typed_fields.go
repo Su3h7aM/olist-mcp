@@ -11,6 +11,7 @@ import (
 // An empty list path uses the detail path. The flags limit a field to one response.
 type typedField struct {
 	column, cast, detailPath, listPath string
+	readDescription                    string
 	detailOnly, listOnly               bool
 	// money marks a numeric field that carries money in the contract. Every
 	// other numeric field is a quantity, a rate or a dimension, and the read
@@ -170,12 +171,10 @@ func payloadValue(field typedField, path string) string {
 	return value
 }
 
-// The two fragments that make a live Olist form readable. The rules test reads
-// them, so a cast that bypasses the shared helper is visible.
 const (
-	// olistNumericRule matches a text number with a decimal comma (live: service
-	// order desconto "0,00"; also "1.234,56").
-	olistNumericRule = "'^-?[0-9.]*,[0-9]+$'"
+	// Decimal-comma text can have grouping dots and a percent suffix.
+	olistNumericRule        = "'^-?[0-9.]*,[0-9]+%?$'"
+	olistNumericPercentRule = "'^[+-]?[0-9]+([.][0-9]+)?%$'"
 	// olistTemporalRule matches the zero date (0000-00-00, 0000-00) that Olist
 	// writes when a date is not set; PostgreSQL has no year 0.
 	olistTemporalRule = "'^0000-00.*$'"
@@ -187,10 +186,11 @@ func olistTemporal(value string) string {
 	return "NULLIF(regexp_replace(" + value + "," + olistTemporalRule + ",''),'')"
 }
 
-// olistNumeric reads a number that Olist sends as text with a decimal comma. A
-// JSON number and a text without a comma pass unchanged.
+// olistNumeric keeps the number on the percentage scale when Olist adds a % suffix.
 func olistNumeric(value string) string {
-	return "(CASE WHEN " + value + " ~ " + olistNumericRule + " THEN replace(replace(" + value + ",'.',''),',','.') ELSE NULLIF(" + value + ",'') END)"
+	return "(CASE WHEN " + value + " ~ " + olistNumericRule + " THEN translate(" + value + ",',.%','.')" +
+		" WHEN " + value + " ~ " + olistNumericPercentRule + " THEN left(" + value + ",-1)" +
+		" ELSE NULLIF(" + value + ",'') END)"
 }
 
 func (field typedField) listPayloadPath() string {

@@ -126,9 +126,8 @@ func registryEntity(spec replica.ResourceSpec, columns []replica.ReadColumn, enu
 			continue
 		}
 		observed := eitherObservation
-		money := false
-		if observation, ok := observations[column.Name]; ok {
-			money = observation.Money
+		observation, projected := observations[column.Name]
+		if projected {
 			switch {
 			case observation.List && !observation.Detail:
 				observed = listObservation
@@ -136,10 +135,11 @@ func registryEntity(spec replica.ResourceSpec, columns []replica.ReadColumn, enu
 				observed = detailObservation
 			}
 		}
-		field, err := registryField(entity.name, column, observed, money, enumFields[column.Name], enums)
+		field, err := registryField(entity.name, column, observed, observation.Money, enumFields[column.Name], enums)
 		if err != nil {
 			return entity, err
 		}
+		field.description = observation.Description
 		if spec.ReadListFromParent && field.kind == decimal {
 			// The parent foreign key limits the item scan before these predicates apply.
 			field.rangeKey = field.column

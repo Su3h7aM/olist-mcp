@@ -34,7 +34,7 @@ type fieldDescriptor struct {
 	name, column, storageType string
 	kind                      fieldType
 	unit                      string
-	documentPath              string
+	documentPath, description string
 	enumScope                 string
 	enumSlug, positiveID      bool
 	enumValues                []enumValue

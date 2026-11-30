@@ -90,6 +90,14 @@ func TestPurchaseOrderSync(t *testing.T) {
 	firstLatest := waitPurchaseSync(t, pool, kind, firstReplicaAccount, time.Unix(0, 0))
 	waitPurchaseSync(t, pool, kind, secondReplicaAccount, time.Unix(0, 0))
 
+	t.Run("percent discount", func(t *testing.T) {
+		var discount string
+		if err := pool.QueryRow(ctx, `SELECT discount::text FROM replica.purchase_orders
+ WHERE account_id=$1 AND olist_id=2`, firstReplicaAccount).Scan(&discount); err != nil || discount != "10.5" {
+			t.Fatalf("percent discount = %q, want 10.5: %v", discount, err)
+		}
+	})
+
 	t.Run("typed detail and embedded item", func(t *testing.T) {
 		var status, number, date, discount, freight, productTotal, total, expectedDate, freightPayer string
 		var notes, internalNotes, pvFreight, installmentID, ledgerID, quantity, unitPrice, ipi, sku string
@@ -128,7 +136,7 @@ func TestPurchaseOrderSync(t *testing.T) {
 		}
 	})
 
-	t.Run("MCP reads installments through the parent", func(t *testing.T) {
+	t.Run("MCP describes discounts and reads installments through the parent", func(t *testing.T) {
 		reader, err := query.NewTypedReader(ctx, pool)
 		if err != nil {
 			t.Fatal(err)
@@ -137,6 +145,10 @@ func TestPurchaseOrderSync(t *testing.T) {
 		credential := &policy.Credential{ID: "purchase-reader", Accounts: map[string]map[catalog.Scope]policy.Grant{
 			"first": {scope: nil},
 		}}
+		description, err := json.Marshal(reader.DescribeRead(credential, replica.PurchaseOrders.Name))
+		if err != nil || !strings.Contains(string(description), `"description":"A 10% discount reads 10.","enum":["discount"]`) {
+			t.Fatalf("purchase order schema does not describe percentage discounts: %v", err)
+		}
 		page, err := reader.Read(ctx, credential, []byte(`{"entity":"purchase_orders","accounts":["first"],"id":1,"fields":["id"],"include":[{"relation":"installments","fields":["id","amount","payment_method","accounting_account_id"],"limit":2}]}`), query.ReadActions{
 			Resolve: func(context.Context, string) (string, error) { return firstReplicaAccount, nil },
 			Demand:  func(context.Context, string, replica.Resource) (time.Duration, error) { return time.Minute, nil },
@@ -392,18 +404,24 @@ func purchaseOrderBody(account string, id int64, detail bool) string {
 	if id == 1 {
 		invoice = `{"id":9,"numero":"INV-9","dataEmissao":"2026-11-30","valor":"100.50","natureza":"Compra"}`
 	}
+	discount := "10%"
+	if id == 2 {
+		discount = "10,5%"
+	} else if detail {
+		discount = "1.234,56"
+	}
 	extra := ""
 	if detail {
 		base := id * 100
 		extra = fmt.Sprintf(`,"pvFrete":12.34,"parcelas":[{"id":%d,"numero":1,"dias":30,"dataVencimento":"2026-12-31","valor":"1.234,56","contaContabil":{"id":0},"meioPagamento":17,"observacoes":"first"},{"id":%d,"numero":2,"dias":60,"dataVencimento":"2027-01-31","valor":"2.345,67","contaContabil":{"id":4},"meioPagamento":15,"observacoes":"second"}]`, base+1, base+2)
 	}
-	return fmt.Sprintf(`{"id":%d,"numero":"PO-%d","data":"2026-11-30","situacao":%s,"desconto":"1.234,56",
+	return fmt.Sprintf(`{"id":%d,"numero":"PO-%d","data":"2026-11-30","situacao":%s,"desconto":%q,
  "frete":"10.00","totalProdutos":"100.50","totalPedidoCompra":"110.00","dataPrevista":"2026-12-15",
  "contato":{"id":7,"nome":%q},"categoria":{"id":5,"descricao":"Category"},"notaFiscal":%s,
  "fretePorConta":"R","observacoes":"supplier note","observacoesInternas":"internal note",
  "itens":[{"produto":{"id":11,"sku":%q,"descricao":"Product"},"gtin":"GTIN-11","quantidade":"2,50","preco":"10,25","ipi":"0,50"}],
  "formaPagamento":null%s}`,
-		id, id, status, "Supplier "+account, invoice, sku, extra)
+		id, id, status, discount, "Supplier "+account, invoice, sku, extra)
 }
 
 func recordPurchaseOrderDetail(t *testing.T, pool *pgxpool.Pool, account string, id int64, body string) {

@@ -132,6 +132,7 @@ Fields: issue, harness/model/effort, kind, result (gate first pass y/n), coordin
 | 0131 | codex sol medium | compact describe: relation map, on-demand path selector, collection default limit 10; median 2,987 B, max 7,790 B (invoices) | y | coordinator summary check | none | one run, one steer on size bound | 0130 rebases and adds path dimensions to discovery. |
 | 0133 | codex sol medium | per account and resource change counters (mig 058) bound into cursors with proofs, same snapshot | y | coordinator summary check (fix for terra 0132 blocker) | none | one run | - |
 | 0134 | codex sol medium | order_items list-only MCP root under Orders grant, parent window proof, items observation per order, per-account SKU ranks | y | coordinator summary check | none | one run | Report example works in one call. |
+| 0135 | codex sol medium | shared olistNumeric reads a trailing percent (purchase_orders desconto blocked the pilot sync) | y | coordinator diff check | none | one run | Pilot log finding 1; check pilot sync after deploy. |
 
 ## Parallelism
 - Parallel only when `touches:` are disjoint or the overlap is small, additive and announced to both agents.

@@ -11,14 +11,17 @@ import (
 type FieldObservation struct {
 	List, Detail bool
 	// Money marks a numeric field that carries money in the contract.
-	Money bool
+	Money       bool
+	Description string
 }
 
 // FieldObservations returns a copy of the observation metadata for typed fields.
 func (r ResourceSpec) FieldObservations() map[string]FieldObservation {
 	fields := make(map[string]FieldObservation, len(r.typedFields))
 	for _, field := range r.typedFields {
-		fields[field.column] = FieldObservation{List: !field.detailOnly, Detail: !field.listOnly, Money: field.money}
+		fields[field.column] = FieldObservation{
+			List: !field.detailOnly, Detail: !field.listOnly, Money: field.money, Description: field.readDescription,
+		}
 	}
 	return fields
 }

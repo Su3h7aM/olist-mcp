@@ -20,6 +20,8 @@ Issue 0080 records the 2026-11-29 developer decision to keep the seven Olist tag
 
 ## Pilot sync checks
 
+- After deployment of 0135, verify that purchase order list jobs advance past the failed page and publish coverage.
+
 - The pilot plan restricts service-order issue-date filters to a rolling period of approximately 12 months. Each of the eight `situacao` filters returned HTTP 200. After deployment of 0093, verify that the full status sweep publishes coverage.
 - Verify the category-tree response shape and the recovery of the four original syncs after deployment of 0093. For a category failure, read the declared cause and JSON shape from the worker log.
 

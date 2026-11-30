@@ -284,13 +284,13 @@ func compactInclude() schema {
 
 func addFieldProperties(props schema, entity entityDescriptor, dimensions []describedDimension) (sums, dimensionGroups []schema) {
 	type fieldGroup struct {
-		kind, enumScope string
-		detailOnly      bool
+		kind, enumScope, description string
+		detailOnly                   bool
 	}
 	var choices []schema
 	groupIndex := make(map[fieldGroup]int)
 	for _, field := range entity.fields {
-		group := fieldGroup{kind: readFieldType(field), detailOnly: field.observed == detailObservation}
+		group := fieldGroup{kind: readFieldType(field), description: field.description, detailOnly: field.observed == detailObservation}
 		if !filterField(field) {
 			group.enumScope = field.enumScope
 		}
@@ -300,6 +300,9 @@ func addFieldProperties(props schema, entity entityDescriptor, dimensions []desc
 		}
 		choice := enumSchema([]string{field.name})
 		choice["x-type"] = group.kind
+		if group.description != "" {
+			choice["description"] = group.description
+		}
 		if group.detailOnly {
 			choice["x-detail-only"] = true
 		}
