@@ -123,6 +123,7 @@ Fields: issue, harness/model/effort, kind, result (gate first pass y/n), coordin
 | 0124 | codex sol medium | typed orders.created_at, business field indexes, canonical tax_id and seller CPF, sku keys (mig 053) | y | coordinator diff check | none | one run | Seller CPF from GET /vendedores contato.cpfCnpj. |
 | 0122 | codex sol medium | MCP report fixes: limit and loading messages, has_more, child collection pages, money flags, olist_updated_at hidden, entity lists | y | coordinator diff check (no delegate review, small surface) | none | one run | `piece_count` now money (totalPecas as parts value): rename follow-up. |
 | 0125 | codex sol medium | live check of Olist list date filters, 214 read-only GET via pilot mirror; 10 mappings usable | n/a | coordinator read; round 2 sent for empty and tied cases | none | two runs | Invoice filter is dataEmissao (contract says creation). Service order status partitions overlap (0 and 3). |
+| 0127 | codex sol medium | order items collection observation, backfill queue, generated gross line_total (mig 054) | y | coordinator summary check | none | one run | MCP root follows dimensions and admission. |
 
 ## Parallelism
 - Parallel only when `touches:` are disjoint or the overlap is small, additive and announced to both agents.

@@ -247,6 +247,8 @@ var (
 	orderItems               = Resource{Name: "order_items"}
 )
 
+var orderItemCollection = Collection{Child: orderItems, Column: "items"}
+
 const orderOriginPath = "origemPedido"
 
 var registry []ResourceSpec
@@ -257,7 +259,7 @@ func init() {
 	// Bind the storage methods after the resource identities are initialized.
 	registry = []ResourceSpec{
 		{
-			Resource: Orders, typedFields: []typedField{
+			Resource: Orders, Collections: []Collection{orderItemCollection}, typedFields: []typedField{
 				{column: "order_number", cast: "bigint", detailPath: "numeroPedido"},
 				{column: "status", cast: "bigint", detailPath: "situacao", enum: schemaProperties + "ObterPedidoModelResponse/properties/situacao"},
 				{column: "origin", cast: "bigint", detailPath: orderOriginPath, enum: schemaProperties + "ListagemPedidoModelResponse/properties/" + orderOriginPath},
@@ -266,8 +268,8 @@ func init() {
 				{column: "ecommerce_order_number", detailPath: "ecommerce,numeroPedidoEcommerce"},
 			}, ListOperation: ListOrders, UpdateFilter: updateFilter, FormatUpdate: dateOnly,
 			DecodePage: DecodeOrderPage, StorePage: StoreOrderPage, listReferencePaths: payloadListReferencePaths(orderListReferences...), MarkerOperation: GetOrderMarkers, StoreMarkers: StoreMarkers,
-			Detail: DetailPolicy{Operation: GetOrder, ActivePredicate: "(status IN (0,3,4,7))", PendingPredicate: detailPending,
-				PendingDate: createdAt, MissingFields: ",markers=CASE WHEN markers_revision>$4 THEN markers END", MissingGuard: " AND write_revision <= $4",
+			Detail: DetailPolicy{Operation: GetOrder, ActivePredicate: "(status IN (0,3,4,7))", PendingPredicate: "(detail_pending OR items_pending)",
+				PendingDate: createdAt, MissingFields: ",markers=CASE WHEN markers_revision>$4 THEN markers END,items_checked_at=NULL,items_revision=NULL,items_pending=false", MissingGuard: " AND write_revision <= $4",
 				Dependencies: OrderDependencies, Store: StoreOrderDetail, Refresh: standardDetailRefresh},
 			Relations: []ResourceRelation{
 				{"customer_id", Contacts}, {"carrier_id", carriers}, {"seller_id", sellers}, {"ecommerce_id", ecommerce},
@@ -327,7 +329,7 @@ func init() {
 			Relations:          []ResourceRelation{financialListContact.ResourceRelation, {"revenue_expense_category_id", revenueExpenseCategories}, {PayableAccount.methodColumn, paymentTypes}},
 			listReferencePaths: payloadListReferencePaths(financialListContact),
 		},
-		{Resource: orderItems, Parent: Orders, typedFields: orderItemFields, Relations: []ResourceRelation{{"order_id", Orders}, {"product_id", Products}}},
+		{Resource: orderItems, Parent: Orders, typedFields: append(orderItemFields, typedField{column: "line_total", money: true}), Relations: []ResourceRelation{{"order_id", Orders}, {"product_id", Products}}},
 		{Resource: sellers, Reference: true, ListOperation: "ListarVendedoresAction",
 			DecodePage: decodeReferencePage, StorePage: sellers.storeStandaloneReferencePage},
 		{Resource: deposits, Reference: true, ListOperation: "ListarDepositosAction", Unpaginated: true,

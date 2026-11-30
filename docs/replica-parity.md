@@ -531,3 +531,9 @@ Migration 053 stores `orders.created_at` as a calendar date. The order list supp
 `contacts.tax_id` is the CPF or CNPJ in digits. It is NULL if the length or check digits are invalid. `contacts.tax_id_display` holds the original value. `sellers.cpf` uses `contato.cpfCnpj` from `GET /vendedores` and accepts a valid CPF only. Both keys keep leading zeros and have account-scoped indexes. See `olist-api-v3/schemas/ListagemVendedoresModelResponse.md:18`, `ContatoModelResponse.md:12`, and `BaseContatoModel.md:44` in the `olist-api` corpus.
 
 `products.sku`, `stock_items.sku`, and `stock_items.code` have account-scoped indexes. A blank key becomes NULL. The stock list supplies `sku` and its detail supplies `codigo`. The replica keeps a nonblank key as received. See `olist-api-v3/schemas/ListagemEstoqueItemResponseModel.md:19` and `ObterEstoqueProdutoModelResponse.md:21` in the `olist-api` corpus.
+
+## Sales order item observations
+
+Each order has a separate observation for its `items` collection. A detail response with an `itens` array replaces its items and records the observation in the same transaction. An empty array proves the order has zero items. A missing or null array gives no new proof and leaves the item rows in storage. A change to the parent or a parent tombstone clears the previous proof.
+
+Migration 054 uses the last detail check for existing orders with a current stored array. It queues other live orders for detail sync. The item `line_total` is the exact numeric product of `quantity` and `unit_price` in BRL. A null operand gives a null total. The contract supplies discount at the order level, so the line total is gross. [Olist OpenAPI](https://erp.tiny.com.br/public-api/v3/swagger/swagger.json)

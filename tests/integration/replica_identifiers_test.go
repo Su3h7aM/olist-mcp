@@ -28,7 +28,7 @@ disregard display document due ecommerce email entries entry equipment exception
 external extras father fcp fee file financial fkey form freight full gateway general grid gross group groups
 gtin has height history ibs icms id identification idx included info installments insurance integrated
 interest intermediaries intermediary internal introduction invoice invoices ipi is isolation issqn issue item
-items keep key kit legal length limit linked list lists loaded location logistics logs made manufacturing
+items keep key kit legal length limit line linked list lists loaded location logistics logs made manufacturing
 marital mark markers markup maximum method methods minimum missed mobile model mother movement movements
 municipality name nationality nbs ncm neighborhood net next not note notes null number object observation
 olist order orders ordinal origin other package packages packaging paid parent path payable payables payer

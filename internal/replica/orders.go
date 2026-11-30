@@ -65,6 +65,13 @@ func lockOrders(ctx context.Context, tx Tx, account string) error {
 	return lockResource(ctx, tx, account)
 }
 
+// keepOrderItemObservation preserves the proof only while the parent observation
+// it describes is still current.
+func keepOrderItemObservation(condition string) string {
+	return ",items_checked_at=CASE WHEN " + condition + " THEN p.items_checked_at END" +
+		",items_revision=CASE WHEN " + condition + " THEN p.items_revision END"
+}
+
 func ReserveOrderRevision(ctx context.Context, db interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }) (int64, error) {
@@ -81,7 +88,8 @@ func ConfirmOrderWrite(ctx context.Context, tx OrderTx, account string, id, revi
  VALUES ($1,$2,'{}'::jsonb,$3,$3,true)
  ON CONFLICT (account_id,olist_id) DO UPDATE SET write_revision=excluded.write_revision,
  detail_pending=p.detail_pending OR p.revision < excluded.write_revision,
- markers=CASE WHEN p.markers_revision >= excluded.write_revision THEN p.markers END
+ markers=CASE WHEN p.markers_revision >= excluded.write_revision THEN p.markers END`+
+		keepOrderItemObservation("p.items_revision >= excluded.write_revision")+`
  WHERE p.write_revision < excluded.write_revision`, account, id, revision); err != nil {
 		return err
 	}
@@ -97,6 +105,8 @@ func StoreOrderPage(ctx context.Context, tx OrderTx, account string, page OrderP
 		return err
 	}
 	typed := Orders.typedProjection(false, "p", "list_item")
+	const changed = "p.revision < excluded.revision AND (p.deleted_at IS NOT NULL OR p.list_item IS DISTINCT FROM excluded.list_item)"
+	keepItems := keepOrderItemObservation("NOT (" + changed + ")")
 	for i, body := range page.Items {
 		f, id, err := orderFields(body)
 		if err != nil {
@@ -125,7 +135,7 @@ ON CONFLICT (account_id, olist_id) DO UPDATE SET
  `+referenceAssignment("p", "carrier_id", "list_item", "transportador")+`,
  `+referenceAssignment("p", "seller_id", "list_item", "vendedor")+`,
  `+referenceAssignment("p", "ecommerce_id", "list_item", "ecommerce")+`,
- detail_pending = p.detail_pending OR (p.revision < excluded.revision AND (p.deleted_at IS NOT NULL OR p.list_item IS DISTINCT FROM excluded.list_item)),
+ detail_pending = p.detail_pending OR (`+changed+`)`+keepItems+`,
  raw = CASE WHEN p.detail IS NULL THEN excluded.raw ELSE p.raw END,
  revision = CASE WHEN p.detail IS NULL THEN excluded.revision ELSE p.revision END,
  synced_at = excluded.synced_at, deleted_at = NULL, missed_scans=0
@@ -189,10 +199,12 @@ func StoreOrderDetail(ctx context.Context, tx OrderTx, account string, upstreamI
 	err = tx.QueryRow(ctx, `INSERT INTO replica.orders AS p (account_id, olist_id, detail, raw, revision, markers, markers_revision, `+strings.Join(columns, ",")+typed.columns+`,detail_checked_at)
 SELECT $1,$2,$3,$3,$4,$5,CASE WHEN $`+strconv.Itoa(markersParam)+` THEN $4::bigint END,`+strings.Join(values, ",")+typed.values+`,statement_timestamp() FROM (SELECT $3::jsonb r) s
 ON CONFLICT (account_id,olist_id) DO UPDATE SET detail=excluded.detail, raw=excluded.raw, revision=excluded.revision,
- synced_at=excluded.synced_at, deleted_at=NULL, missed_scans=0, detail_pending=false,
+ synced_at=excluded.synced_at, deleted_at=NULL, missed_scans=0, detail_pending=false, items_pending=false,
  markers=CASE WHEN p.markers_revision > excluded.revision THEN p.markers
   WHEN $`+strconv.Itoa(markersParam)+` THEN excluded.markers ELSE p.markers END,
- markers_revision=CASE WHEN $`+strconv.Itoa(markersParam)+` THEN GREATEST(p.markers_revision,excluded.markers_revision) ELSE p.markers_revision END`+strings.Join(assignments, "")+typed.assignments+`,detail_checked_at=excluded.detail_checked_at
+ markers_revision=CASE WHEN $`+strconv.Itoa(markersParam)+` THEN GREATEST(p.markers_revision,excluded.markers_revision) ELSE p.markers_revision END`+
+		keepOrderItemObservation("p.deleted_at IS NULL AND (p.detail - 'itens') = (excluded.detail - 'itens')")+
+		strings.Join(assignments, "")+typed.assignments+`,detail_checked_at=excluded.detail_checked_at
 WHERE p.write_revision <= excluded.revision AND COALESCE(p.list_revision,0) <= excluded.revision
  AND (replica.observation_is_current(p.revision, excluded.revision, p.olist_updated_at, excluded.olist_updated_at)
  OR (p.detail IS NULL AND p.deleted_at IS NULL AND excluded.revision = p.revision))
@@ -203,9 +215,7 @@ RETURNING id`, args...).Scan(&localID)
 	if err != nil {
 		return err
 	}
-	// A key that the detail omits, or carries as null, is no observation of the
-	// items: the stored rows stay. The installments are an independent collection
-	// and are always stored.
+	// Only an array replaces the rows and records a new items observation.
 	if items.Present() {
 		for ordinal, item := range items.Rows() {
 			var row fields
@@ -235,6 +245,9 @@ RETURNING id`, args...).Scan(&localID)
 		// An item that the collection no longer carries is gone.
 		if _, err := tx.Exec(ctx, `DELETE FROM replica.order_items WHERE order_id=$1 AND ordinal >= $2`,
 			localID, len(items.Rows())); err != nil {
+			return err
+		}
+		if err := markCollectionObserved(ctx, tx, Orders, account, id, orderItemCollection, revision); err != nil {
 			return err
 		}
 	}

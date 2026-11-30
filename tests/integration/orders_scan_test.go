@@ -84,9 +84,10 @@ func TestOrderSweepReconciliation(t *testing.T) {
 	assertDeletion := func(missed int, deleted bool) {
 		t.Helper()
 		var actualMissed int
-		var actualDeleted bool
-		if err := pool.QueryRow(ctx, `SELECT missed_scans,deleted_at IS NOT NULL FROM replica.orders WHERE account_id=$1 AND olist_id=42`, account).Scan(&actualMissed, &actualDeleted); err != nil || actualMissed != missed || actualDeleted != deleted {
-			t.Fatalf("missed %d, tombstone %v: %v", actualMissed, actualDeleted, err)
+		var actualDeleted, checked, observed bool
+		if err := pool.QueryRow(ctx, `SELECT missed_scans,deleted_at IS NOT NULL,items_checked_at IS NOT NULL,items_revision IS NOT NULL
+ FROM replica.orders WHERE account_id=$1 AND olist_id=42`, account).Scan(&actualMissed, &actualDeleted, &checked, &observed); err != nil || actualMissed != missed || actualDeleted != deleted || checked != !deleted || observed != !deleted {
+			t.Fatalf("missed %d, tombstone %v, items checked %v, observed %v: %v", actualMissed, actualDeleted, checked, observed, err)
 		}
 	}
 	partial := start()
@@ -103,4 +104,11 @@ func TestOrderSweepReconciliation(t *testing.T) {
 	assertDeletion(2, true)
 	saveDetail(stale)
 	assertDeletion(2, true)
+	if err := store(0, page); err != nil {
+		t.Fatal(err)
+	}
+	var observed bool
+	if err := pool.QueryRow(ctx, `SELECT items_revision IS NOT NULL FROM replica.orders WHERE account_id=$1 AND olist_id=42 AND deleted_at IS NULL`, account).Scan(&observed); err != nil || observed {
+		t.Fatalf("restored parent has an items observation: %v, %v", observed, err)
+	}
 }
