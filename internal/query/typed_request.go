@@ -32,26 +32,21 @@ func (r *TypedReader) Read(ctx context.Context, credential *policy.Credential, r
 	if err := decoder.Decode(&input); err != nil {
 		return ReadPage{}, invalidArgument(header.Entity, rejectedArgumentPath(raw), "Call describe for the argument names and types.", nil)
 	}
+	if input.Accounts != nil && len(input.Accounts) == 0 {
+		return ReadPage{}, invalidArgument(input.Entity, "accounts", "Select at least one account or omit accounts.", nil)
+	}
 	if input.ID != 0 && len(input.Accounts) != 1 {
 		return ReadPage{}, invalidArgument(input.Entity, "accounts", "Select one account when you use id.", nil)
 	}
 	if input.Limit == 0 {
-		input.Limit = 10
+		input.Limit = defaultReadLimit
 		if input.ID != 0 {
 			input.Limit = 1
 		}
 	}
 	index := slices.IndexFunc(r.model.entities, func(e entityDescriptor) bool { return e.name == input.Entity })
-	if index == -1 {
-		var choices []string
-		if credential != nil && credential.ID != "" {
-			for _, entity := range r.model.entities {
-				if entity.operationFor(input.ID) != "" && len(filterSchemaAccounts(credential.Accounts, entity.module)) != 0 {
-					choices = append(choices, entity.name)
-				}
-			}
-		}
-		return ReadPage{}, invalidArgument(input.Entity, "entity", "Select an allowed entity.", choices)
+	if index == -1 || r.model.entities[index].operationFor(input.ID) == "" {
+		return ReadPage{}, unavailableReadEntity(input.Entity, r.ReadEntities(credential))
 	}
 	entity := r.model.entities[index]
 	operation := entity.operationFor(input.ID)
@@ -60,7 +55,7 @@ func (r *TypedReader) Read(ctx context.Context, credential *policy.Credential, r
 		return ReadPage{}, deniedReadModule
 	}
 	if len(selected) > runtimeReadLimits.Accounts {
-		return ReadPage{}, limitedRead
+		return ReadPage{}, accountLimit(runtimeReadLimits.Accounts)
 	}
 	if actions.Authorize != nil {
 		actions.Authorize(operation, selected)

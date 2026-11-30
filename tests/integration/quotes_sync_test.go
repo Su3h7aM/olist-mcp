@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -564,22 +563,22 @@ func TestOwnedCollectionObservations(t *testing.T) {
 		if page.Error != nil || len(page.Rows) != 2 {
 			t.Fatalf("template list with items = %+v", page.Error)
 		}
-		seen := make(map[string]json.RawMessage)
+		seen := make(map[int64]childPage)
 		for _, row := range page.Rows {
 			var record struct {
-				ID    int64           `json:"id"`
-				Items json.RawMessage `json:"items"`
+				ID    int64     `json:"id"`
+				Items childPage `json:"items"`
 			}
 			if err := json.Unmarshal(row.Data, &record); err != nil {
 				t.Fatal(err)
 			}
-			seen[fmt.Sprint(record.ID)] = record.Items
+			seen[record.ID] = record.Items
 		}
-		if got := string(seen["1"]); !strings.Contains(got, `"quantity":"2"`) {
-			t.Fatalf("observed template items = %s", got)
+		if got := seen[1]; len(got.Rows) != 1 || got.Rows[0]["quantity"] != "2" || got.HasMore == nil || *got.HasMore {
+			t.Fatalf("observed template items = %+v", got)
 		}
 		// An unobserved collection does not hold the read: the parent row stays.
-		if _, ok := seen["2"]; !ok {
+		if _, ok := seen[2]; !ok {
 			t.Fatalf("the row without an items observation is missing: %v", seen)
 		}
 	}
@@ -610,9 +609,9 @@ func TestOwnedCollectionObservations(t *testing.T) {
 		t.Fatalf("observed quote items = %+v", page.Error)
 	}
 	var row struct {
-		Items []struct{ Quantity string } `json:"items"`
+		Items childPage `json:"items"`
 	}
-	if err := json.Unmarshal(page.Rows[0].Data, &row); err != nil || len(row.Items) != 1 || row.Items[0].Quantity != "3" {
+	if err := json.Unmarshal(page.Rows[0].Data, &row); err != nil || len(row.Items.Rows) != 1 || row.Items.Rows[0]["quantity"] != "3" || row.Items.HasMore == nil || *row.Items.HasMore {
 		t.Fatalf("quote items = %+v (%v)", row, err)
 	}
 }

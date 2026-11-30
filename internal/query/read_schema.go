@@ -2,6 +2,7 @@ package query
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
 	"strconv"
@@ -13,20 +14,27 @@ import (
 
 type schema map[string]any
 
-// ReadSchema returns the common read arguments and the granted root entities.
-func (r *TypedReader) ReadSchema(credential *policy.Credential) map[string]any {
+// ReadEntities returns the root entities available to the credential.
+func (r *TypedReader) ReadEntities(credential *policy.Credential) []string {
 	var entities []string
 	for index := range r.model.entities {
 		if r.rootAccounts(credential, index) != nil {
 			entities = append(entities, r.model.entities[index].name)
 		}
 	}
+	return entities
+}
+
+// ReadSchema returns the common read arguments and the granted root entities.
+func (r *TypedReader) ReadSchema(credential *policy.Credential) map[string]any {
+	entities := r.ReadEntities(credential)
 	if len(entities) == 0 {
 		return nil
 	}
 	stringChoices := arraySchema(schema{"type": "string"}, runtimeReadLimits.Nodes)
 	selection := selectorProperties()
-	selection["fields"] = stringChoices
+	selection["fields"] = arraySchema(schema{"type": "string"}, runtimeReadLimits.Nodes)
+	selection["fields"].(schema)["description"] = fieldsDescription
 	selection["where"] = predicateArray(predicateSchema(
 		schema{"type": "string"}, operatorNames(predicateOperators[:]), schema{"type": []string{"string", "integer", "boolean"}},
 	))
@@ -43,7 +51,7 @@ func (r *TypedReader) ReadSchema(credential *policy.Credential) map[string]any {
 
 // DescribeRead returns the typed schema for one granted root, including its
 // relations. A relation path requires one common account with all its grants.
-func (r *TypedReader) DescribeRead(credential *policy.Credential, name string) map[string]any {
+func (r *TypedReader) DescribeRead(credential *policy.Credential, name string, path ...string) map[string]any {
 	index := slices.IndexFunc(r.model.entities, func(e entityDescriptor) bool { return e.name == name })
 	if index < 0 {
 		return nil
@@ -52,9 +60,32 @@ func (r *TypedReader) DescribeRead(credential *policy.Credential, name string) m
 	if accounts == nil {
 		return nil
 	}
-	entity := r.model.entities[index]
 	b := discovery{model: r.model, definitions: make(schema), selectors: make(map[selectorKey]string), shapes: make(map[string]string)}
+	if len(path) != 0 {
+		if len(path) >= maxReadDepth {
+			return nil
+		}
+		var edge relationDescriptor
+		for _, step := range path {
+			match := slices.IndexFunc(r.model.relations, func(e relationDescriptor) bool { return e.from == index && e.name == step })
+			if match == -1 {
+				return nil
+			}
+			edge = r.model.relations[match]
+			accounts = filterSchemaAccounts(accounts, edge.module)
+			if len(accounts) == 0 {
+				return nil
+			}
+			index = edge.to
+		}
+		selector := b.includeSelector(edge, accounts, len(path)+1)
+		selector["$defs"] = b.definitions
+		selector["x-relations"] = b.relationMap(index, accounts, len(path)+1)
+		return selector
+	}
+	entity := r.model.entities[index]
 	root := b.selector(index, accounts, 1)
+	root["x-relations"] = b.relationMap(index, accounts, 1)
 	props := root["properties"].(schema)
 	addRootProperties(props, enumSchema([]string{name}), enumSchema(slices.Sorted(maps.Keys(accounts))), entity.demand.operation != "", entity.listOperation != "")
 	if entity.listOperation != "" {
@@ -84,12 +115,21 @@ func (r *TypedReader) rootAccounts(credential *policy.Credential, index int) map
 
 func addRootProperties(props, entity, account schema, knownID, list bool) {
 	props["entity"] = entity
-	props["accounts"] = arraySchema(account, runtimeReadLimits.Accounts)
+	accounts := arraySchema(account, runtimeReadLimits.Accounts)
+	accounts["minItems"] = 1
+	props["accounts"] = accounts
+	limit := props["limit"].(schema)
+	if list {
+		limit["default"] = defaultReadLimit
+		limit["description"] = fmt.Sprintf("Default %d for lists and totals, or 1 with id. has_more signals more rows.", defaultReadLimit)
+	} else {
+		setSingleLimit(limit)
+	}
 	if knownID {
 		props["id"] = schema{"type": "integer", "minimum": 1, "description": "Read one ID. Select one account."}
 	}
 	if list {
-		props["cursor"] = schema{"type": "string", "maxLength": 2048, "description": "Resume the same query using the returned cursor."}
+		props["cursor"] = schema{"type": "string", "maxLength": 2048, "description": "Resume the same record list when has_more is true and a cursor is returned."}
 		props["offset"] = schema{"type": "integer", "minimum": 0, "maximum": runtimeReadLimits.Offset}
 		props["count"] = schema{"type": "boolean"}
 	}
@@ -99,9 +139,17 @@ func selectorProperties() schema {
 	return schema{"limit": schema{"type": "integer", "minimum": 1, "maximum": runtimeReadLimits.SelectorRows}}
 }
 
+const fieldsDescription = "Required for record reads and includes. Omit on a root read with count or sum."
+
+func setSingleLimit(limit schema) {
+	limit["maximum"] = 1
+	limit["default"] = 1
+	limit["description"] = "Default 1 for a single record."
+}
+
 func addRelationProperties(props, relation schema) {
 	props["relation"] = relation
-	props["match"] = schema{"type": "boolean", "description": "Require at least one matching related row."}
+	props["match"] = schema{"type": "boolean", "description": `Require at least one matching related row. For an order include with "relation":"items", set "match":true to return only orders with matching items.`}
 }
 
 func predicateArray(items schema) schema { return arraySchema(items, runtimeReadLimits.Nodes) }
@@ -166,12 +214,16 @@ func (b *discovery) addFieldProperties(props schema, entity entityDescriptor) {
 	if _, ok := b.definitions[fieldsKey]; !ok {
 		fields := make([]string, 0, len(entity.fields))
 		var predicates []schema
-		var enumDescriptions []string
+		descriptions := []string{fieldsDescription}
+		var detailFields []string
 		for _, field := range entity.fields {
 			fields = append(fields, field.name)
+			if field.observed == detailObservation {
+				detailFields = append(detailFields, field.name)
+			}
 			choices := enumChoices(field)
 			if len(choices) != 0 {
-				enumDescriptions = append(enumDescriptions, field.name+" values are "+strings.Join(choices, ", ")+".")
+				descriptions = append(descriptions, field.name+" values are "+strings.Join(choices, ", ")+".")
 			}
 			if !filterField(field) {
 				continue
@@ -194,9 +246,11 @@ func (b *discovery) addFieldProperties(props schema, entity entityDescriptor) {
 			predicates = append(predicates, predicateSchema(enumSchema([]string{field.name}), filterOperatorChoices(field), values))
 		}
 		choices := arraySchema(enumSchema(fields), len(fields))
-		if len(enumDescriptions) != 0 {
-			choices["description"] = strings.Join(enumDescriptions, " ")
+		if len(detailFields) != 0 {
+			choices["x-detail-only"] = detailFields
+			descriptions = append(descriptions, "Detail-only fields are "+strings.Join(detailFields, ", ")+".")
 		}
+		choices["description"] = strings.Join(descriptions, " ")
 		if shared := b.define(fieldsKey, choices); shared != fieldsKey {
 			// Keep the entity-specific field key available for discovery.
 			b.definitions[fieldsKey] = schemaRef(shared)
@@ -217,16 +271,46 @@ func (b *discovery) relation(edge relationDescriptor, accounts map[string]map[ca
 	key := selectorKey{edge.to, depth, strings.Join(slices.Sorted(maps.Keys(accounts)), ","), edge.name}
 	name, ok := b.selectors[key]
 	if !ok {
-		child := b.selector(edge.to, accounts, depth)
-		child["required"] = []string{"relation", "fields"}
-		props := child["properties"].(schema)
-		addRelationProperties(props, enumSchema([]string{edge.name}))
+		child := b.includeSelector(edge, accounts, depth)
 		// Child definitions already share references, so identical shapes
 		// compare equal even when their grants or remaining depth differ.
 		name = b.define("include_"+edge.name+"_"+strconv.Itoa(len(b.shapes)), child)
 		b.selectors[key] = name
 	}
 	return schemaRef(name)
+}
+
+func (b *discovery) includeSelector(edge relationDescriptor, accounts map[string]map[catalog.Scope]policy.Grant, depth int) schema {
+	child := b.selector(edge.to, accounts, depth)
+	props := child["properties"].(schema)
+	addRelationProperties(props, enumSchema([]string{edge.name}))
+	required := []string{"relation", "fields"}
+	limit := props["limit"].(schema)
+	if edge.collection {
+		required = append(required, "limit")
+		limit["description"] = "Set a limit for each collection. has_more signals more related rows."
+	} else {
+		setSingleLimit(limit)
+	}
+	child["required"] = required
+	return child
+}
+
+func (b *discovery) relationMap(index int, accounts map[string]map[catalog.Scope]policy.Grant, depth int) schema {
+	result := make(schema)
+	if depth < maxReadDepth {
+		for _, edge := range b.model.relations {
+			if edge.from != index || len(filterSchemaAccounts(accounts, edge.module)) == 0 {
+				continue
+			}
+			entry := schema{"target": b.model.entities[edge.to].name, "cardinality": "one", "default_limit": 1}
+			if edge.collection {
+				entry["cardinality"], entry["default_limit"] = "many", nil
+			}
+			result[edge.name] = entry
+		}
+	}
+	return result
 }
 
 func (b *discovery) define(name string, value schema) string {

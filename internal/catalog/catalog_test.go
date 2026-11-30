@@ -63,3 +63,17 @@ func TestParameterValid(t *testing.T) {
 		}
 	}
 }
+
+func TestMCPQueryParameterDescriptions(t *testing.T) {
+	for _, operation := range Operations() {
+		if _, document := operation.Document(); !document && !operation.MirrorWrite() {
+			continue
+		}
+		for _, parameter := range operation.Query {
+			english := operation.EnglishQueryDescription(parameter.Name)
+			if parameter.Description != "" && (english == "" || english == parameter.Description) {
+				t.Errorf("%s.%s needs a reviewed English description", operation.ID, parameter.Name)
+			}
+		}
+	}
+}

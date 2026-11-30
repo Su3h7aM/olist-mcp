@@ -86,8 +86,9 @@ type ReadRow struct {
 }
 
 type ReadPage struct {
-	Rows   []ReadRow `json:"rows"`
-	Cursor string    `json:"cursor,omitempty"`
+	Rows    []ReadRow `json:"rows"`
+	Cursor  string    `json:"cursor,omitempty"`
+	HasMore bool      `json:"has_more"`
 }
 
 type ReadError struct {
@@ -107,19 +108,49 @@ func PublicReadError(err error) ReadError {
 		return e
 	case errors.As(err, &invalid):
 		return ReadError{Code: invalid.Code, Message: invalid.Message}
-	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &db) && db.Code == "57014":
-		return ReadError{Code: "query_limit", Message: "Use fewer fields or narrower filters."}
+	case errors.Is(err, context.DeadlineExceeded):
+		return PublicReadError(queryLimit("The request time limit is %s. Add a filter.", ReadTimeout))
+	case errors.As(err, &db) && db.Code == "57014":
+		return PublicReadError(queryLimit("The query time limit is %s. Add a filter.", statementTimeout))
 	default:
 		return ReadError{Code: "query_unavailable", Message: "Try the query again shortly."}
 	}
 }
 
+// ReadAttemptLimitError describes the limit on fetching data for a read.
+func ReadAttemptLimitError() ReadError {
+	return PublicReadError(queryLimit("This read allows at most %d requests to get data. Select fewer related records.", MaxReadLoads))
+}
+
 var invalidCursor = ReadError{Code: "invalid_cursor", Message: "Start again without a cursor."}
-var missingRecord = ReadError{Code: "not_found", Message: "Check the ID and account."}
 var oversizedRead = ReadError{Code: "response_too_large", Message: "Use fewer fields or a smaller limit."}
 
-func notReady(delay time.Duration) ReadError {
-	return ReadError{Code: "data_not_ready", Message: "Try again or select one account and a known ID.", RetryAfter: max(1, int(math.Ceil(delay.Seconds())))}
+func (p readPlan) missingRecord() ReadError {
+	message := "No record matches the ID in this account."
+	if len(p.Root.Where) != 0 || slices.ContainsFunc(p.Root.Include, func(include includePlan) bool { return include.Match }) {
+		message = "No record matches the ID and filters in this account."
+	}
+	return ReadError{Code: "not_found", Message: message}
+}
+
+func (gap readGap) notReady(delay time.Duration) ReadError {
+	return ReadError{
+		Code: "data_not_ready", Message: "Data for the " + gap.input + " is still loading. Try the same request again.",
+		RetryAfter: max(1, int(math.Ceil(delay.Seconds()))),
+	}
+}
+
+func (p readPlan) rootInput() string {
+	if len(p.Sum) != 0 {
+		return "sum of " + p.Sum[0].name
+	}
+	if p.Count {
+		return "count"
+	}
+	if len(p.Root.Fields) != 0 {
+		return "field " + p.Root.Fields[0].name
+	}
+	return p.Root.Entity.name + " read"
 }
 
 // ReadActions are the authorized effects of a demand. Demand gives the expected
@@ -134,9 +165,9 @@ type ReadActions struct {
 }
 
 type readGap struct {
-	account, operation string
-	resource           replica.Resource
-	id                 int64
+	account, operation, input string
+	resource                  replica.Resource
+	id                        int64
 }
 
 func (r *TypedReader) execute(ctx context.Context, request readRequest, grants []readGrant, slugs map[string]string, cursor pageCursor, scope [32]byte, actions ReadActions) (ReadPage, error) {
@@ -147,7 +178,11 @@ func (r *TypedReader) execute(ctx context.Context, request readRequest, grants [
 	if actions.Plan != nil {
 		actions.Plan(plan.EstRows)
 	}
-	loaded := make(map[readGap]bool)
+	type loadKey struct {
+		operation string
+		id        int64
+	}
+	loaded := make(map[loadKey]bool)
 	for {
 		page, gap, err := r.snapshot(ctx, plan, demands[0], statement, slugs, cursor, scope)
 		if err != nil || gap == nil {
@@ -158,18 +193,19 @@ func (r *TypedReader) execute(ctx context.Context, request readRequest, grants [
 			if err != nil {
 				return ReadPage{}, err
 			}
-			return ReadPage{}, notReady(delay)
+			return ReadPage{}, gap.notReady(delay)
 		}
-		if loaded[*gap] || len(loaded) >= MaxReadLoads {
-			return ReadPage{}, notReady(time.Second)
+		key := loadKey{gap.operation, gap.id}
+		if loaded[key] || len(loaded) >= MaxReadLoads {
+			return ReadPage{}, gap.notReady(time.Second)
 		}
-		loaded[*gap] = true
+		loaded[key] = true
 		found, err := actions.Load(ctx, gap.account, gap.operation, gap.id)
 		if err != nil {
 			return ReadPage{}, err
 		}
 		if !found {
-			return ReadPage{}, missingRecord
+			return ReadPage{}, plan.missingRecord()
 		}
 	}
 }
@@ -222,8 +258,9 @@ func (r *TypedReader) collect(ctx context.Context, tx pgx.Tx, plan readPlan, sta
 	for rows.Next() {
 		if len(page.Rows) == plan.Root.Limit {
 			if last.OlistID == 0 {
-				return ReadPage{}, limitedRead
+				return ReadPage{}, groupLimit(plan.Root.Limit)
 			}
+			page.HasMore = true
 			page.Cursor = r.signCursor(pageCursor{Key: last, Generations: generations}, scope)
 			break
 		}
@@ -236,8 +273,6 @@ func (r *TypedReader) collect(ctx context.Context, tx pgx.Tx, plan readPlan, sta
 		}
 		if issue != nil {
 			switch *issue {
-			case "query_limit":
-				return ReadPage{}, limitedRead
 			case "unknown_enum":
 				return ReadPage{}, ReadError{Code: *issue, Message: "Report the unrecognized value or remove the field."}
 			default:
@@ -258,7 +293,7 @@ func (r *TypedReader) collect(ctx context.Context, tx pgx.Tx, plan readPlan, sta
 		return ReadPage{}, err
 	}
 	if plan.ID > 0 && len(page.Rows) == 0 {
-		return ReadPage{}, missingRecord
+		return ReadPage{}, plan.missingRecord()
 	}
 	return page, nil
 }

@@ -245,8 +245,12 @@ func parityRequest(t *testing.T, discovery *jsonschema.Schema, path []*jsonschem
 func parityRelation(t *testing.T, row map[string]any, name string) map[string]any {
 	t.Helper()
 	value := row[name]
-	if children, ok := value.([]any); ok && len(children) == 1 {
-		value = children[0]
+	if page, ok := value.(map[string]any); ok && page["rows"] != nil {
+		children := readChildPage(t, row, name)
+		if len(children.Rows) != 1 || *children.HasMore {
+			t.Fatalf("relation %s = %v, want one row and has_more=false", name, page)
+		}
+		value = children.Rows[0]
 	}
 	child, ok := value.(map[string]any)
 	if !ok {
@@ -371,6 +375,14 @@ func TestMCPReadRelationIndexes(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, spec := range specs {
+		observations := spec.FieldObservations()
+		for _, column := range columns[spec.TableName()] {
+			if column.Type == "numeric" && spec.IsReadDataColumn(column.Name) {
+				if _, ok := observations[column.Name]; !ok {
+					t.Errorf("%s.%s has no registered numeric field", spec.TableName(), column.Name)
+				}
+			}
+		}
 		for _, ref := range spec.Relations {
 			table := spec.TableName()
 			i := slices.IndexFunc(columns[table], func(col replica.ReadColumn) bool { return col.Name == ref.Column })
@@ -400,12 +412,12 @@ func TestMCPReadReceiptExtent(t *testing.T) {
 			Status     string                            `json:"status"`
 			DueDate    string                            `json:"due_date"`
 			PaidAmount struct{ Amount, Currency string } `json:"paid_amount"`
-			Receipts   []json.RawMessage                 `json:"receipts"`
+			Receipts   childPage                         `json:"receipts"`
 		}
 		if err := json.Unmarshal(page.Rows[0].Data, &row); err != nil {
 			t.Fatal(err)
 		}
-		if row.Status != "open" || row.DueDate != "2026-02-03" || row.PaidAmount.Amount != "0.25" || row.PaidAmount.Currency != "BRL" || row.Receipts == nil || len(row.Receipts) != 0 {
+		if row.Status != "open" || row.DueDate != "2026-02-03" || row.PaidAmount.Amount != "0.25" || row.PaidAmount.Currency != "BRL" || row.Receipts.Rows == nil || len(row.Receipts.Rows) != 0 || row.Receipts.HasMore == nil || *row.Receipts.HasMore {
 			t.Fatalf("unexpected typed receivable %+v", row)
 		}
 	}

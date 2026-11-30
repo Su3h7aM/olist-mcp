@@ -77,7 +77,7 @@ func documentSchemas(credential *policy.Credential) (full, compact *jsonschema.S
 			compact.Properties["query"] = &jsonschema.Schema{Type: "object"}
 			properties := make(map[string]*jsonschema.Schema, len(op.Query))
 			for _, parameter := range op.Query {
-				properties[parameter.Name] = parameterSchema(parameter)
+				properties[parameter.Name] = parameterSchema(op, parameter)
 			}
 			schema.Properties["query"].Properties = properties
 			schema.Properties["query"].AdditionalProperties = schema.AdditionalProperties

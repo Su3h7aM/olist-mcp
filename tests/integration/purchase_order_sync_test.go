@@ -148,11 +148,11 @@ func TestPurchaseOrderSync(t *testing.T) {
 		if err := json.Unmarshal(page.Rows[0].Data, &row); err != nil {
 			t.Fatal(err)
 		}
-		installments, ok := row["installments"].([]any)
-		if !ok || len(installments) != 2 {
+		installments := readChildPage(t, row, "installments")
+		if len(installments.Rows) != 2 || *installments.HasMore {
 			t.Fatalf("installments = %#v", row["installments"])
 		}
-		first := installments[0].(map[string]any)
+		first := installments.Rows[0]
 		amount, ok := first["amount"].(map[string]any)
 		if first["id"] != float64(101) || !ok || amount["amount"] != "1234.56" || amount["currency"] != "BRL" || first["payment_method"] != "pix" || first["accounting_account_id"] != nil {
 			t.Fatalf("first installment = %#v", first)

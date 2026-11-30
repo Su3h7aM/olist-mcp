@@ -42,13 +42,13 @@ func TestCompileReadSQL(t *testing.T) {
 		t.Fatalf("generation binding failed: %+v, %v", bound, err)
 	}
 	sql := statement.SQL
-	for _, target := range []string{`"orders" root`, `"order_items" q1`, `"order_items" q2`, `"products" q5`} {
+	for _, target := range []string{`"orders" root`, `"order_items" q1`, `"order_items" q2`, `"products" q6`} {
 		alias := target[strings.LastIndexByte(target, ' ')+1:]
 		if !strings.Contains(sql, target) || !strings.Contains(sql, alias+".account_id=ANY("+accountArray+")") {
 			t.Fatalf("missing account predicate for %s in %s", alias, sql)
 		}
 	}
-	for _, target := range []string{`q1."order_id"=root."id"`, `q5."id"=q3."product_id"`, `ORDER BY root.account_id,root.olist_id LIMIT`, `ORDER BY q2."ordinal"`, `q5."name"=$`} {
+	for _, target := range []string{`q1."order_id"=root."id"`, `q6."id"=q3."product_id"`, `ORDER BY root.account_id,root.olist_id LIMIT`, `ORDER BY q2."ordinal"`, `q6."name"=$`} {
 		if !strings.Contains(sql, target) {
 			t.Fatalf("missing %s in %s", target, sql)
 		}

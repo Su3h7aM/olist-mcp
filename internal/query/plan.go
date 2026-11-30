@@ -3,6 +3,7 @@ package query
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -60,7 +61,10 @@ type readLimits struct {
 	Accounts, Nodes, SelectorRows, SelectedRows, Offset, InValues int
 }
 
-const maxReadDepth = 5
+const (
+	maxReadDepth     = 5
+	defaultReadLimit = 10
+)
 
 type readRefusal struct{ Code, Message string }
 
@@ -69,7 +73,6 @@ func (r readRefusal) Error() string { return r.Message }
 var (
 	deniedReadModule     = readRefusal{"permission_denied", "Select resources you can read in all selected accounts."}
 	unsupportedReadGrant = readRefusal{"unsupported_fixed_filter", "Select an account with supported fixed filters."}
-	limitedRead          = readRefusal{"query_limit", "Select fewer rows, fields, relations, or filter values."}
 )
 
 type readPlan struct {
@@ -85,14 +88,15 @@ type readPlan struct {
 }
 
 type selectorPlan struct {
-	Entity      entityDescriptor
-	Table       string
-	Fields      []fieldDescriptor
-	Where       []boundPredicate
-	Fixed       map[string][]boundPredicate
-	Include     []includePlan
-	Limit       int
-	Observation observation
+	Entity                 entityDescriptor
+	Table                  string
+	Fields                 []fieldDescriptor
+	Where                  []boundPredicate
+	Fixed                  map[string][]boundPredicate
+	Include                []includePlan
+	Limit                  int
+	Observation            observation
+	listInput, detailInput string
 }
 
 type includePlan struct {
@@ -141,7 +145,7 @@ func (m readModel) planRead(tableFor func(string) (string, bool), request readRe
 		return plan, deniedReadModule
 	}
 	if len(grants) > limits.Accounts {
-		return plan, readRefusal{"query_limit", "Select fewer accounts."}
+		return plan, accountLimit(limits.Accounts)
 	}
 	switch {
 	case request.ID < 0:
@@ -156,10 +160,7 @@ func (m readModel) planRead(tableFor func(string) (string, bool), request readRe
 		return plan, invalidArgument(request.Entity, "limit", "Use a limit of 1 when you use id.", nil)
 	}
 	if request.Offset < 0 || request.Offset > limits.Offset {
-		return plan, readRefusal{"query_limit", "Use a smaller offset or use the page cursor."}
-	}
-	if request.ID > 0 {
-		request.Limit = 1
+		return plan, queryLimit("offset must be from 0 to %d. Use a smaller offset or use the page cursor.", limits.Offset)
 	}
 	grants = slices.Clone(grants)
 	slices.SortFunc(grants, func(a, b readGrant) int { return strings.Compare(a.AccountID, b.AccountID) })
@@ -184,7 +185,7 @@ func (m readModel) planRead(tableFor func(string) (string, bool), request readRe
 		return readPlan{}, err
 	}
 	if len(request.Sum) > p.limits.Nodes-p.nodes {
-		return readPlan{}, limitedRead
+		return readPlan{}, nodeLimit(p.limits.Nodes)
 	}
 	for i, name := range request.Sum {
 		field, ok := queryField(root.Entity, name)
@@ -194,7 +195,7 @@ func (m readModel) planRead(tableFor func(string) (string, bool), request readRe
 		if slices.Contains(request.Sum[:i], name) {
 			return readPlan{}, invalidArgument(request.Entity, argumentIndex("sum", i), "Select each field once.", nil)
 		}
-		root.require(field.observed)
+		root.requireFor(field.observed, "sum of "+field.name)
 		plan.Sum = append(plan.Sum, field)
 	}
 	plan.Root, plan.ID, plan.Offset, plan.After, plan.EstRows = root, request.ID, request.Offset, request.After, p.rows
@@ -211,31 +212,46 @@ func (p *planner) selector(index int, s readSelection, prefix, fieldArg string, 
 	if !ok || !columnName(table) {
 		return nil, readRefusal{"resource_unavailable", "Select another resource and try again."}
 	}
-	if toOne && s.Limit == 0 {
-		s.Limit = 1
-	}
-	if s.Limit < 1 || s.Limit > p.limits.SelectorRows || toOne && s.Limit != 1 {
-		return nil, readRefusal{"query_limit", "Use a smaller selector limit."}
-	}
-	// Reserve one lookahead row for each paged selector. A to-one edge
-	// already has a unique key and needs no lookahead.
-	rows := s.Limit
-	if !toOne {
-		if rows >= p.limits.SelectedRows {
-			return nil, limitedRead
+	limitPath := prefix + "limit"
+	maxLimit := p.limits.SelectorRows
+	if toOne {
+		maxLimit = 1
+		if s.Limit == 0 {
+			s.Limit = 1
 		}
-		rows++
 	}
-	if depth > maxReadDepth || p.nodes >= p.limits.Nodes || rows > (p.limits.SelectedRows-p.rows)/parentRows {
-		return nil, limitedRead
+	if s.Limit == 0 {
+		return nil, queryLimit("%s is required for a collection. Set it from 1 to %d.", limitPath, maxLimit)
 	}
+	if s.Limit < 1 || s.Limit > maxLimit {
+		return nil, queryLimit("%s must be from 1 to %d. Set it to a value in that range.", limitPath, maxLimit)
+	}
+	if depth > maxReadDepth {
+		return nil, queryLimit("The maximum selector depth is %d. Remove a nested include.", maxReadDepth)
+	}
+	if p.nodes >= p.limits.Nodes {
+		return nil, nodeLimit(p.limits.Nodes)
+	}
+	// Each page needs a lookahead row. A to-one edge uses its unique key.
+	lookahead := 0
+	if !toOne {
+		lookahead = 1
+	}
+	permitted := (p.limits.SelectedRows-p.rows)/parentRows - lookahead
+	if s.Limit > permitted {
+		if permitted < 1 {
+			return nil, queryLimit("The row budget is %d. No rows remain for %s. Reduce an earlier limit.", p.limits.SelectedRows, limitPath)
+		}
+		return nil, queryLimit("The row budget is %d. Set %s to %d or less.", p.limits.SelectedRows, limitPath, permitted)
+	}
+	rows := s.Limit + lookahead
 	p.nodes++
 	p.rows += rows * parentRows
 	if fieldArg == "fields" && len(s.Fields) == 0 {
 		return nil, invalidArgument(p.rootEntity, prefix+fieldArg, "Select at least one field.", fieldChoices(entity, allowedField))
 	}
 	if len(s.Fields) > p.limits.Nodes-p.nodes {
-		return nil, limitedRead
+		return nil, nodeLimit(p.limits.Nodes)
 	}
 	p.nodes += len(s.Fields)
 	plan := &selectorPlan{Entity: entity, Table: table, Limit: s.Limit}
@@ -250,7 +266,7 @@ func (p *planner) selector(index int, s readSelection, prefix, fieldArg string, 
 		}
 		seenFields[name] = true
 		plan.Fields = append(plan.Fields, field)
-		plan.require(field.observed)
+		plan.requireFor(field.observed, "field "+field.name)
 	}
 	for i, pred := range s.Where {
 		bound, err := p.predicate(entity, pred, argumentIndex(prefix+"where", i))
@@ -258,7 +274,7 @@ func (p *planner) selector(index int, s readSelection, prefix, fieldArg string, 
 			return nil, err
 		}
 		plan.Where = append(plan.Where, bound)
-		plan.require(bound.Field.observed)
+		plan.requireFor(bound.Field.observed, "field "+bound.Field.name)
 	}
 	for _, grant := range p.grants {
 		if len(grant.Fixed[entity.name]) == 0 {
@@ -297,7 +313,7 @@ func (p *planner) selector(index int, s readSelection, prefix, fieldArg string, 
 		if err != nil {
 			return nil, err
 		}
-		plan.require(edge.fkObservation)
+		plan.requireFor(edge.fkObservation, "relation "+edge.name)
 		plan.Include = append(plan.Include, includePlan{Edge: edge, Match: include.Match, Child: child})
 	}
 	return plan, nil
@@ -305,6 +321,16 @@ func (p *planner) selector(index int, s readSelection, prefix, fieldArg string, 
 
 func (s *selectorPlan) require(o observation) {
 	s.Observation |= o
+}
+
+func (s *selectorPlan) requireFor(o observation, input string) {
+	s.require(o)
+	if s.listInput == "" && o&(listObservation|listKeyObservation) != 0 {
+		s.listInput = input
+	}
+	if s.detailInput == "" && o&detailObservation != 0 {
+		s.detailInput = input
+	}
 }
 
 func queryField(entity entityDescriptor, name string) (fieldDescriptor, bool) {
@@ -330,13 +356,13 @@ func (p *planner) predicate(entity entityDescriptor, input readPredicate, path s
 			return boundPredicate{}, invalidArgument(p.rootEntity, path+".values", "Supply at least one filter value.", nil)
 		}
 		if len(input.Values) > p.limits.InValues {
-			return boundPredicate{}, readRefusal{"query_limit", "Use fewer values in the filter."}
+			return boundPredicate{}, queryLimit("%s accepts at most %d values. Use fewer filter values.", path, p.limits.InValues)
 		}
 	} else if len(input.Values) != 1 {
 		return boundPredicate{}, invalidArgument(p.rootEntity, path+".values", "Supply one filter value for this operator.", nil)
 	}
 	if p.nodes >= p.limits.Nodes {
-		return boundPredicate{}, limitedRead
+		return boundPredicate{}, nodeLimit(p.limits.Nodes)
 	}
 	p.nodes++
 	bound := boundPredicate{Field: field, Operator: operator, Values: make([]any, 0, len(input.Values))}
@@ -420,4 +446,28 @@ func decimalString(s string) bool {
 
 func digitsOnly(s string) bool {
 	return s != "" && !strings.ContainsFunc(s, func(r rune) bool { return r < '0' || r > '9' })
+}
+
+func queryLimit(format string, args ...any) readRefusal {
+	return readRefusal{"query_limit", fmt.Sprintf(format, args...)}
+}
+
+func accountLimit(maximum int) readRefusal {
+	return queryLimit("The account limit is %d. Select fewer accounts.", maximum)
+}
+
+func nodeLimit(maximum int) readRefusal {
+	return queryLimit("The query node limit is %d. Select fewer fields, filters, or relations.", maximum)
+}
+
+func groupLimit(limit int) readRefusal {
+	unit := "groups"
+	if limit == 1 {
+		unit = "group"
+	}
+	action := "Add a filter."
+	if limit < runtimeReadLimits.SelectorRows {
+		action = fmt.Sprintf("Raise limit up to %d or add a filter.", runtimeReadLimits.SelectorRows)
+	}
+	return queryLimit("This query has more than %d %s. %s", limit, unit, action)
 }

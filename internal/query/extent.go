@@ -19,12 +19,15 @@ func (r *TypedReader) proveExtent(ctx context.Context, tx pgx.Tx, plan readPlan,
 	generations := make([]readGeneration, 0, len(plan.AccountIDs))
 	for _, account := range plan.AccountIDs {
 		spec := r.resources[demand.Entity]
-		gap := &readGap{account: account, resource: spec.Resource}
+		gap := &readGap{account: account, resource: spec.Resource, input: plan.rootInput()}
 		args := []any{account}
 		root := plan.Root
 		from := spec.Table() + " AS root"
 		conditions := "root.account_id=$1"
 		if !demand.Whole {
+			if root.detailInput != "" {
+				gap.input = root.detailInput
+			}
 			args = append(args, plan.ID)
 			conditions += " AND root.olist_id=$2"
 			gap.operation, gap.id = demand.Operation, demand.ID
@@ -121,7 +124,7 @@ func (r *TypedReader) proveRelations(ctx context.Context, tx pgx.Tx, selector *s
 		coverage := "replica.read_coverage($1," + fmt.Sprintf("$%d)", len(args)+1)
 		predicate := "EXISTS (SELECT FROM " + coverage + " coverage WHERE coverage.list_observed_at >= statement_timestamp() - " +
 			fmt.Sprintf("$%d::interval", len(args)+2) + " AND " + listMembership(alias, "coverage.list_revision") + ")"
-		gap := readGap{account: account, resource: spec.Resource}
+		gap := readGap{account: account, resource: spec.Resource, input: selector.listInput}
 		if missing, err := findStaleObservation(ctx, tx, gap, alias, from, conditions, predicate, append(args, spec.Name, spec.Interval)); err != nil || missing != nil {
 			return missing, err
 		}
@@ -142,7 +145,12 @@ func (r *TypedReader) proveRelations(ctx context.Context, tx pgx.Tx, selector *s
 			predicate = detailFresh(selector.Entity, alias, len(args)+1, true)
 			checkArgs = append(args, spec.Interval)
 		}
-		gap := readGap{account: account, operation: spec.Detail.Operation, resource: spec.Resource}
+		gap := readGap{account: account, operation: spec.Detail.Operation, resource: spec.Resource, input: selector.detailInput}
+		if gap.input == "" && knownID && !root {
+			if field := slices.IndexFunc(selector.Fields, func(f fieldDescriptor) bool { return !f.positiveID && f.documentPath == "" }); field >= 0 {
+				gap.input = "field " + selector.Fields[field].name
+			}
+		}
 		if missing, err := findStaleObservation(ctx, tx, gap, alias, from, conditions, predicate, checkArgs); err != nil || missing != nil {
 			return missing, err
 		}
@@ -164,7 +172,7 @@ func (r *TypedReader) proveRelations(ctx context.Context, tx pgx.Tx, selector *s
 				predicate = alias + "." + ident(edge.checkedAt) + " >= statement_timestamp() - " + fmt.Sprintf("$%d::interval", len(args)+1)
 				checkArgs = append(checkArgs, interval)
 			}
-			gap := readGap{account: account, operation: edge.collectionOperation, resource: spec.Resource}
+			gap := readGap{account: account, operation: edge.collectionOperation, resource: spec.Resource, input: "relation " + edge.name}
 			if missing, err := findStaleObservation(ctx, tx, gap, alias, from, conditions, predicate, checkArgs); err != nil || missing != nil {
 				return missing, err
 			}
@@ -196,6 +204,9 @@ func includeFilters(relation includePlan) bool {
 
 func findStaleObservation(ctx context.Context, tx pgx.Tx, gap readGap, alias, from, conditions, predicate string, args []any) (*readGap, error) {
 	query := "SELECT " + alias + ".olist_id FROM " + from + " WHERE " + conditions + " AND NOT COALESCE((" + predicate + "),false) LIMIT 1"
+	if gap.input == "" {
+		gap.input = gap.resource.Name + " read"
+	}
 	err := tx.QueryRow(ctx, query, args...).Scan(&gap.id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil

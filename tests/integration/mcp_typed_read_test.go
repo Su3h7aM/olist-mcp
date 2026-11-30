@@ -67,11 +67,11 @@ func TestTypedMCPRead(t *testing.T) {
 	}
 	const base = `{"entity":"orders","accounts":["empresa_01"],"fields":["id","order_number"],"include":[{"relation":"items","fields":["quantity"],"limit":2,"include":[{"relation":"product","fields":["sku"]}]}],"limit":1`
 	page := call(base + `}`)
-	if page.Error != nil || len(page.Rows) != 1 || page.Cursor == "" || !strings.Contains(string(page.Rows[0].Data), "North sku") {
+	if page.Error != nil || len(page.Rows) != 1 || page.Cursor == "" || !page.HasMore || !strings.Contains(string(page.Rows[0].Data), "North sku") {
 		t.Fatalf("first page = %+v", page)
 	}
 	next := call(fmt.Sprintf(`%s,"cursor":%q}`, base, page.Cursor))
-	if next.Error != nil || len(next.Rows) != 1 || next.Cursor != "" || !strings.Contains(string(next.Rows[0].Data), `"id":43`) {
+	if next.Error != nil || len(next.Rows) != 1 || next.Cursor != "" || next.HasMore || !strings.Contains(string(next.Rows[0].Data), `"id":43`) {
 		t.Fatalf("next page = %+v", next)
 	}
 	for _, args := range []string{
@@ -147,8 +147,28 @@ func TestTypedMCPRead(t *testing.T) {
 	if len(paths["order_items"]) == 0 || len(paths["products"]) != 0 || len(paths["contacts"]) != 0 {
 		t.Fatal("describe returned incorrect relation grants")
 	}
-	if limited := call(strings.Replace(base+`}`, `"limit":2`, `"limit":1`, 1)); limited.Error == nil || limited.Error.Code != "query_limit" || len(limited.Rows) != 0 {
-		t.Fatalf("child limit = %+v", limited)
+
+	for _, tc := range []struct{ args, code, message string }{
+		{`{"entity":"orders","accounts":[],"fields":["id"]}`, "invalid_arguments", "Select at least one account"},
+		{`{"entity":"orders","accounts":["empresa_01"],"fields":["id"],"include":[{"relation":"items","fields":["quantity"]}]}`, "query_limit", "include[0].limit is required"},
+		{`{"entity":"orders","accounts":["empresa_01"],"fields":["id"],"limit":26}`, "query_limit", "limit must be from 1 to 25"},
+		{`{"entity":"orders","accounts":["empresa_01"],"fields":["id"],"include":[{"relation":"items","fields":["quantity"],"limit":9}]}`, "query_limit", "The row budget is 100. Set include[0].limit to 7 or less."},
+		{`{"entity":"orders","accounts":["empresa_01"],"count":true,"group_by":["id"],"limit":1}`, "query_limit", "more than 1 group. Raise limit up to 25 or add a filter."},
+		{`{"entity":"orders","accounts":["empresa_01"],"id":42,"fields":["id"],"where":[{"field":"id","operator":"eq","values":[43]}]}`, "not_found", "No record matches the ID and filters"},
+		{`{"entity":"orders","accounts":["empresa_01"],"fields":["olist_updated_at"]}`, "invalid_arguments", "fields[0]"},
+	} {
+		got := call(tc.args)
+		if got.Error == nil || got.Error.Code != tc.code || !strings.Contains(got.Error.Message, tc.message) {
+			t.Fatalf("%s returned %+v, want %s with %q", tc.args, got, tc.code, tc.message)
+		}
+	}
+	hidden := readMCP(t, g, partner.Token, `{"entity":"orders","accounts":["empresa_01"],"id":43,"fields":["id"]}`)
+	if hidden.Error == nil || hidden.Error.Code != "not_found" || strings.Contains(hidden.Error.Message, "filter") {
+		t.Fatalf("fixed filter was exposed: %+v", hidden)
+	}
+	total := call(`{"entity":"orders","accounts":["empresa_01"],"sum":["amount"]}`)
+	if total.Error != nil || total.HasMore || len(total.Rows) != 1 || !strings.Contains(string(total.Rows[0].Data), `"amount":"101.00"`) {
+		t.Fatalf("money sum = %+v", total)
 	}
 	if _, err := e.pool.Exec(t.Context(), `UPDATE replica.contacts SET name=repeat('x',70000) WHERE account_id=$1 AND olist_id=7`, e.ids[first]); err != nil {
 		t.Fatal(err)
@@ -173,6 +193,11 @@ func TestTypedMCPReadThrough(t *testing.T) {
 	coldList := call(`{"entity":"orders","accounts":["empresa_01"],"fields":["id"]}`)
 	if coldList.Error == nil || coldList.Error.Code != "data_not_ready" || coldList.Error.RetryAfter <= 0 || len(coldList.Rows) != 0 || e.olist.callCount() != before {
 		t.Fatalf("cold list = %+v", coldList)
+	}
+	coldSum := call(`{"entity":"orders","accounts":["empresa_01"],"sum":["amount"]}`)
+	if coldSum.Error == nil || coldSum.Error.Code != "data_not_ready" || coldSum.Error.RetryAfter <= 0 ||
+		!strings.Contains(coldSum.Error.Message, "sum of amount") || strings.Contains(coldSum.Error.Message, "known ID") {
+		t.Fatalf("cold sum = %+v", coldSum)
 	}
 	var jobs int
 	if err := e.pool.QueryRow(t.Context(), `SELECT count(*) FROM jobs WHERE account_id=$1 AND kind='sync-orders'`, e.ids[slug]).Scan(&jobs); err != nil || jobs != 1 {
@@ -347,7 +372,7 @@ func TestTypedMCPListObservations(t *testing.T) {
 		{"detail without include", product + `}`, `"brand":"Fixture brand"`},
 		{"nested detail", nested, `"brand":"Fixture brand"`},
 		{"detail with include", product + `,"include":[{"relation":"kit_items","fields":["quantity"],"limit":1}]}`, `"brand":"Fixture brand"`},
-		{"receipts at 30 minutes", receipts, `"receipts":[`},
+		{"receipts at 30 minutes", receipts, `"receipts":{"rows":[`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := readMCP(t, g, e.serviceToken, tc.args)
@@ -368,8 +393,17 @@ func TestTypedMCPListObservations(t *testing.T) {
 			t.Fatalf("list without a complete observation = %+v for %s", got, args)
 		}
 	}
-	if got := readMCP(t, g, e.serviceToken, receipts); got.Error == nil || got.Error.Code != "data_not_ready" || len(got.Rows) != 0 {
+	if got := readMCP(t, g, e.serviceToken, receipts); got.Error == nil || got.Error.Code != "data_not_ready" || !strings.Contains(got.Error.Message, "relation receipts") || len(got.Rows) != 0 {
 		t.Fatalf("receipts at 2 hours = %+v, want data_not_ready", got)
+	}
+	if _, err := e.pool.Exec(t.Context(), `UPDATE replica.service_orders SET detail_pending=true WHERE account_id=$1`, e.ids[slug]); err != nil {
+		t.Fatal(err)
+	}
+	if got := readMCP(t, g, e.serviceToken, `{"entity":"service_orders","accounts":["empresa_01"],"sum":["service_total"]}`); got.Error == nil || got.Error.Code != "data_not_ready" || !strings.Contains(got.Error.Message, "sum of service_total") {
+		t.Fatalf("pending aggregate did not name the measure: %+v", got)
+	}
+	if got := readMCP(t, g, e.serviceToken, product+`}`); got.Error == nil || !strings.Contains(got.Error.Message, "field brand") {
+		t.Fatalf("pending product detail did not name the field: %+v", got)
 	}
 	if _, err := e.pool.Exec(t.Context(), `UPDATE replica.orders SET detail_pending=true WHERE account_id=$1`, e.ids[slug]); err != nil {
 		t.Fatal(err)
@@ -408,4 +442,22 @@ func TestTypedMCPListObservations(t *testing.T) {
 	if got := e.olist.callCount(); got != before {
 		t.Fatalf("list reads made %d upstream calls", got-before)
 	}
+}
+
+type childPage struct {
+	Rows    []map[string]any `json:"rows"`
+	HasMore *bool            `json:"has_more"`
+}
+
+func readChildPage(t *testing.T, row map[string]any, relation string) childPage {
+	t.Helper()
+	data, err := json.Marshal(row[relation])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var page childPage
+	if err := json.Unmarshal(data, &page); err != nil || page.Rows == nil || page.HasMore == nil {
+		t.Fatalf("invalid %s page: %s", relation, data)
+	}
+	return page
 }

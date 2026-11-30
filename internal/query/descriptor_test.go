@@ -41,6 +41,7 @@ func testReadModel() (readModel, error) {
 		replica.ReadColumn{Name: "quantity", Type: "numeric"},
 		replica.ReadColumn{Name: "origin_type", Type: "text"},
 	)
+	columns["service_orders"] = append(columns["service_orders"], replica.ReadColumn{Name: "equipment", Type: "text"})
 	return buildReadModel(specs, columns)
 }
 

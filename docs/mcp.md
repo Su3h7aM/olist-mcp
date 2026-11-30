@@ -7,11 +7,20 @@ Use `tools/call` with `name` set to `describe` and one of these argument objects
 | Arguments | Result |
 |---|---|
 | `{"entity":"orders"}` | Input schema for `read` on `orders`, with fields, predicates, and permitted include paths. |
+| `{"entity":"orders","relation":["items"]}` | Input schema for the `items` include on `orders`. |
 | `{"tool":"create_order"}` | Input schema for `create_order`, with the allowed accounts and complete body, path, and query arguments. |
 
-The result contains `input_schema` in `structuredContent` and in the JSON text content. Resolve `$ref` values against this schema. Use the schema to build and validate the next tool call. To read related records, use the `relation` and `fields` from an allowed `include` entry. An entity that is available only through a relation appears in the schema of a root that can include it.
+The result contains `input_schema` in `structuredContent` and in the JSON text content. Resolve `$ref` values against this schema. Use the schema to build and validate the next tool call. To read related records, use the `relation` and `fields` from an allowed `include` entry. An entity that is available only through a relation appears in the schema of a root that can include it. `x-relations` lists the direct relations of the selected entity, with their target, cardinality, and default limit. A `null` default means you must set a limit. The field schema marks detail-only fields under `x-detail-only`.
 
-`describe` is read-only. Unknown or unavailable names return `schema unavailable`. The Gateway checks read arguments, permissions and query limits on each call. Each write uses one account and an `idempotency_key`. Use the same key and arguments when you retry the same intended write. If a call reports invalid arguments, use `describe` to get the full schema for that entity or tool.
+`describe` is read-only. An unknown read entity returns `invalid_arguments` and the permitted root entities. An unknown tool returns `schema unavailable`. Each write uses one account and an `idempotency_key`. Use the same key and arguments when you retry the same intended write.
+
+## Read pages
+
+Supply `fields` for a record read and for each include. For a root read with `count` or `sum`, omit `fields`. A root list or aggregate uses `limit: 10` by default. A known-ID read or to-one include uses `limit: 1`. Each collection include needs an explicit `limit`. A collection can return at most 25 rows, subject to the 100-row query budget.
+
+Each page has `rows` and a boolean `has_more`. A root record list gives a `cursor` when `has_more` is true. Send the cursor with the same query to read the next root page. Each included collection has its own `rows` and `has_more`. To get more of an included collection, increase its `limit` within the query budget or add filters to the collection. To return only orders with at least one matching item, put `"match":true` on the `items` include. If an aggregate has too many groups, raise `limit` up to 25 or add a filter.
+
+A `data_not_ready` error gives the requested data and the recommended wait in seconds. Retry the same request after that wait. Monetary values carry `amount` and `currency`. A monetary sum gives `amount` with two decimal places. A numeric field that represents a quantity, dimension or rate gives a decimal string.
 
 ## Live documents
 

@@ -134,6 +134,9 @@ func (b *sqlRead) groupStatement(plan readPlan, alias string, predicates []strin
 		var sums []string
 		for _, field := range plan.Sum {
 			sum := "sum(" + alias + "." + ident(field.column) + ")"
+			if field.unit != "" {
+				sum = "round(" + sum + ",2)"
+			}
 			sums = append(sums, b.arg(field.name, "text"), b.decimalValue(sum, field.unit))
 		}
 		metrics = append(metrics, "'sum'", jsonObject(sums))
@@ -239,12 +242,19 @@ func (b *sqlRead) projection(plan *selectorPlan, alias string) (string, string, 
 		}
 		rows := "SELECT " + columnList(scanColumns(child), source) + " FROM " + replicaTable(child.Table) + " " + source +
 			where(conditions) + " ORDER BY " + source + "." + key + " LIMIT " + b.arg(limit, "bigint")
+		var page, hasMore string
+		if edge.collection {
+			candidates := b.alias()
+			page = "WITH " + candidates + " AS MATERIALIZED (" + rows + ") "
+			pageLimit := b.arg(child.Limit, "bigint")
+			rows = "SELECT * FROM " + candidates + " ORDER BY " + key + " LIMIT " + pageLimit
+			hasMore = "(SELECT count(*)>" + pageLimit + " FROM " + candidates + ")"
+		}
 		data, descendants, issue := b.projection(child, nested)
 		projection := "SELECT " + nested + "." + key + " AS position," + data + " AS data," + issue + " AS issue FROM (" + rows + ") " + nested + descendants
 		if edge.collection {
-			ordered := b.alias()
-			projection = "SELECT COALESCE(jsonb_agg(data ORDER BY position),'[]'::jsonb) AS data," +
-				"CASE WHEN count(*)>" + b.arg(child.Limit, "bigint") + " THEN 'query_limit' ELSE min(issue) END AS issue FROM (" + projection + ") " + ordered
+			projection = page + "SELECT jsonb_build_object('rows',COALESCE(jsonb_agg(data ORDER BY position),'[]'::jsonb),'has_more'," +
+				hasMore + ") AS data,min(issue) AS issue FROM (" + projection + ") " + b.alias()
 		}
 		joins.WriteString(" LEFT JOIN LATERAL (" + projection + ") " + result + " ON true")
 		pairs = append(pairs, b.arg(edge.name, "text"), result+".data")

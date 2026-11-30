@@ -18,6 +18,7 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/olistfake"
+	"github.com/Su3h7aM/olist-mcp/internal/query"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 	"github.com/Su3h7aM/olist-mcp/internal/testsupport"
@@ -48,7 +49,12 @@ func listMCPSchemas(t *testing.T, g *instance, token string) map[string]mcpToolS
 
 func describeMCPSchema(t *testing.T, g *instance, token, kind, name string) *jsonschema.Schema {
 	t.Helper()
-	res := sendMCP(t, g, token, "tools/call", "describe", fmt.Sprintf(`{%q:%q}`, kind, name))
+	return describeMCPArguments(t, g, token, fmt.Sprintf(`{%q:%q}`, kind, name))
+}
+
+func describeMCPArguments(t *testing.T, g *instance, token, args string) *jsonschema.Schema {
+	t.Helper()
+	res := sendMCP(t, g, token, "tools/call", "describe", args)
 	var envelope struct {
 		Result struct {
 			IsError bool
@@ -58,7 +64,7 @@ func describeMCPSchema(t *testing.T, g *instance, token, kind, name string) *jso
 		}
 	}
 	if res.status != http.StatusOK || json.Unmarshal([]byte(res.body), &envelope) != nil || envelope.Result.IsError || envelope.Result.Data.Schema == nil {
-		t.Fatalf("describe %s %s failed (HTTP %d, %d bytes)", kind, name, res.status, len(res.body))
+		t.Fatalf("describe %s failed (HTTP %d, %d bytes)", args, res.status, len(res.body))
 	}
 	return envelope.Result.Data.Schema
 }
@@ -165,6 +171,24 @@ func TestMCPCompactDiscovery(t *testing.T) {
 		})
 	}
 
+	for _, tool := range []string{"read", "describe"} {
+		result := sendMCP(t, g, token, "tools/call", tool, `{"entity":"unknown_entity"}`)
+		var envelope struct {
+			Result struct {
+				IsError bool
+				Data    struct{ Error query.ReadError } `json:"structuredContent"`
+			}
+		}
+		if err := json.Unmarshal([]byte(result.body), &envelope); err != nil || !envelope.Result.IsError ||
+			envelope.Result.Data.Error.Code != "invalid_arguments" || strings.Contains(envelope.Result.Data.Error.Message, "Call describe") {
+			t.Fatalf("%s unknown entity: %s", tool, result.body)
+		}
+		for _, entity := range listing["read"].InputSchema.Properties["entity"].Enum {
+			if !strings.Contains(envelope.Result.Data.Error.Message, entity.(string)) {
+				t.Fatalf("%s unknown entity response omits %s", tool, entity)
+			}
+		}
+	}
 	read := listing["read"].InputSchema
 	if !slices.Contains(read.Properties["entity"].Enum, "orders") {
 		t.Fatal("orders is absent from the compact listing")
@@ -173,6 +197,10 @@ func TestMCPCompactDiscovery(t *testing.T) {
 	path := parityReadPaths(t, order)["order_items"]
 	if len(path) != 2 {
 		t.Fatal("the order schema has no direct item relation")
+	}
+	itemSchema := describeMCPArguments(t, g, token, `{"entity":"orders","relation":["items"]}`)
+	if !slices.Equal(itemSchema.Properties["relation"].Enum, []any{"items"}) || !slices.Contains(itemSchema.Required, "limit") {
+		t.Fatal("describe did not return the requested include selector")
 	}
 	readAccount := order.Properties["accounts"].Items.Enum[0].(string)
 	readArgs := parityRequest(t, order, path, readAccount, parityFields(t, order, path[1])[:1])
@@ -186,8 +214,20 @@ func TestMCPCompactDiscovery(t *testing.T) {
 	if err := json.Unmarshal(page.Rows[0].Data, &row); err != nil {
 		t.Fatal(err)
 	}
-	if items, ok := row["items"].([]any); !ok || len(items) != 2 {
+	if items := readChildPage(t, row, "items"); len(items.Rows) != 2 || *items.HasMore {
 		t.Fatal("read result lacks the discovered item collection")
+	}
+
+	readArgs["include"].([]any)[0].(map[string]any)["limit"] = 1
+	page = readMCP(t, g, token, mcpArgumentJSON(t, readArgs))
+	if page.Error != nil || len(page.Rows) != 1 {
+		t.Fatalf("limited collection returned %+v", page)
+	}
+	if err := json.Unmarshal(page.Rows[0].Data, &row); err != nil {
+		t.Fatal(err)
+	}
+	if items := readChildPage(t, row, "items"); len(items.Rows) != 1 || !*items.HasMore {
+		t.Fatalf("limited collection did not return one row with has_more: %s", page.Rows[0].Data)
 	}
 
 	brand := listing["create_brand"]

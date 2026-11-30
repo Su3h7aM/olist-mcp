@@ -20,12 +20,25 @@ func invalidArgument(entity, path, hint string, choices []string) readRefusal {
 		message = "Entity " + entity + ", " + message
 	}
 	switch {
-	case len(choices) > maxArgumentChoices:
+	case path != "entity" && len(choices) > maxArgumentChoices:
 		message += " Call describe for the allowed values."
 	case len(choices) != 0:
 		message += " Allowed values are " + strings.Join(choices, ", ") + "."
 	}
 	return readRefusal{"invalid_arguments", message}
+}
+
+// UnavailableReadEntity gives the same public choices in read and describe.
+func UnavailableReadEntity(entities []string) ReadError {
+	return PublicReadError(unavailableReadEntity("", entities))
+}
+
+func unavailableReadEntity(name string, entities []string) readRefusal {
+	hint := "Select an allowed entity."
+	if len(entities) == 0 {
+		hint = "No entities are available for this read."
+	}
+	return invalidArgument(name, "entity", hint, entities)
 }
 
 // Decode rejected input a second time for the JSON Pointer. Valid input keeps

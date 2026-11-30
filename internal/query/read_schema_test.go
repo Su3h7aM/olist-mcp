@@ -105,3 +105,41 @@ func decodeReadSchema(t *testing.T, raw map[string]any) *jsonschema.Schema {
 	}
 	return &result
 }
+
+func TestReadDiscoveryLimitsAndRelations(t *testing.T) {
+	model, err := testReadModel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := TypedReader{model: model}
+	credential := &policy.Credential{ID: "test", Accounts: map[string]map[catalog.Scope]policy.Grant{
+		"test": {catalog.ParseScope("orders:read"): nil, catalog.ParseScope("products:read"): nil, catalog.ParseScope("service_orders:read"): nil},
+	}}
+	service := decodeReadSchema(t, reader.DescribeRead(credential, "service_orders"))
+	fields := service.Defs["service_orders_fields"]
+	if !strings.Contains(fields.Description, "Detail-only fields are equipment") || !strings.Contains(fields.Description, "Omit on a root read with count or sum") {
+		t.Fatalf("service order field description = %q", fields.Description)
+	}
+	full := reader.DescribeRead(credential, "orders")
+	limit := full["properties"].(schema)["limit"].(schema)
+	if limit["default"] != defaultReadLimit || !strings.Contains(limit["description"].(string), "has_more") {
+		t.Fatalf("root limit = %v", limit)
+	}
+	relations := full["x-relations"].(schema)
+	items := relations["items"].(schema)
+	if items["target"] != "order_items" || items["cardinality"] != "many" || items["default_limit"] != nil {
+		t.Fatalf("items relation = %v", items)
+	}
+	child := decodeReadSchema(t, reader.DescribeRead(credential, "orders", "items"))
+	if !slices.Contains(child.Required, "fields") || !slices.Contains(child.Required, "limit") || !strings.Contains(child.Properties["match"].Description, `"match":true`) {
+		t.Fatalf("include schema misses limits, fields, or match example: %+v", child)
+	}
+	product := reader.DescribeRead(credential, "orders", "items", "product")
+	limit = product["properties"].(schema)["limit"].(schema)
+	if limit["default"] != 1 || limit["maximum"] != 1 {
+		t.Fatalf("reference limit = %v", limit)
+	}
+	if _, present := relations["customer"]; present || reader.DescribeRead(credential, "orders", "customer") != nil {
+		t.Fatal("discovery exposed an ungranted relation")
+	}
+}

@@ -150,7 +150,7 @@ func (mutation writeTool) schema() *jsonschema.Schema {
 		query := &jsonschema.Schema{Type: "object", Properties: make(map[string]*jsonschema.Schema), AdditionalProperties: schema.AdditionalProperties}
 		for _, p := range op.Query {
 			name := reviewedName(vocabulary.Query, op.ID, p.Name)
-			query.Properties[name] = parameterSchema(p)
+			query.Properties[name] = parameterSchema(op, p)
 			if p.Required {
 				query.Required = append(query.Required, name)
 			}
@@ -163,8 +163,8 @@ func (mutation writeTool) schema() *jsonschema.Schema {
 	return schema
 }
 
-func parameterSchema(p catalog.Parameter) *jsonschema.Schema {
-	schema := &jsonschema.Schema{Type: p.Type, Description: p.Description}
+func parameterSchema(op catalog.Operation, p catalog.Parameter) *jsonschema.Schema {
+	schema := &jsonschema.Schema{Type: p.Type, Description: op.EnglishQueryDescription(p.Name)}
 	for _, value := range p.Enum {
 		var item any = value
 		if p.Type != "string" {
