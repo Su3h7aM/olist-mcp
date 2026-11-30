@@ -914,6 +914,7 @@ relation	orcamentos/itens	"produto"	product	products
 relation	ordem-compra	"categoria"	product_category	product_categories
 relation	ordem-compra	"contato"	contact	contacts
 relation	ordem-compra	"itens"	items	purchase_order_items
+relation	ordem-compra	"parcelas"	installments	purchase_order_installments
 relation	ordem-compra	"notaFiscal"	invoice	invoices
 relation	ordem-compra/itens	"produto"	product	products
 relation	ordem-servico	"categoria"	revenue_expense_category	revenue_expense_categories
@@ -1136,6 +1137,7 @@ table	notas	"parcelas"	invoice_installments
 table	orcamentos	"itens"	quote_items
 table	orcamentos/modelos	"itens"	quote_template_items
 table	ordem-compra	"itens"	purchase_order_items
+table	ordem-compra	"parcelas"	purchase_order_installments
 table	pedidos	"itens"	order_items
 table	pedidos	"pagamento.parcelas"	order_installments
 table	produtos	"anexos"	product_attachments

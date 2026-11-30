@@ -103,9 +103,9 @@ Source column: file under `olist-api-v3/operations/` in the `olist-api` corpus. 
 | `ListarModelosOrcamentoAction` | `/orcamentos/modelos` | list † | none | `quote_templates` + `quote_template_items` | replicated | get_orcamentos-modelos.md:1 |
 | `ObterOrcamentoAction` | `/orcamentos/{idOrcamento}` | detail | none | `quotes` + `quote_items` | replicated | get_orcamentos-idOrcamento.md:1 |
 | `ListarMarcadoresOrcamentoAction` | `/orcamentos/{idOrcamento}/marcadores` | child list † | none | `quotes.markers` | replicated | get_orcamentos-idOrcamento-marcadores.md:1 |
-| `ListarOrdensCompraAction` | `/ordem-compra` | list | none | `purchase_orders` | missing | get_ordem-compra.md:1 |
-| `ObterOrdemCompraAction` | `/ordem-compra/{idOrdemCompra}` | detail | none | `purchase_orders` + `purchase_order_items` | missing | get_ordem-compra-idOrdemCompra.md:1 |
-| `ObterMarcadoresOrdemCompraAction` | `/ordem-compra/{idOrdemCompra}/marcadores` | child list † | none | `purchase_orders.markers` | missing | get_ordem-compra-idOrdemCompra-marcadores.md:1 |
+| `ListarOrdensCompraAction` | `/ordem-compra` | list | `purchase_orders` | `purchase_orders` | replicated | get_ordem-compra.md:1 |
+| `ObterOrdemCompraAction` | `/ordem-compra/{idOrdemCompra}` | detail | `purchase_orders` + `purchase_order_items` + `purchase_order_installments` | `purchase_orders` + `purchase_order_items` + `purchase_order_installments` | replicated | get_ordem-compra-idOrdemCompra.md:1 |
+| `ObterMarcadoresOrdemCompraAction` | `/ordem-compra/{idOrdemCompra}/marcadores` | child list † | `purchase_orders.markers` | `purchase_orders.markers` | replicated | get_ordem-compra-idOrdemCompra-marcadores.md:1 |
 | `ListarOrdemServicoAction` | `/ordem-servico` | list ‡ | `service_orders` | `service_orders` | replicated | get_ordem-servico.md:1 |
 | `ObterOrdemServicoAction` | `/ordem-servico/{idOrdemServico}` | detail | `service_orders` | `service_orders` | replicated | get_ordem-servico-idOrdemServico.md:1 |
 | `ObterMarcadoresOrdemServicoAction` | `/ordem-servico/{idOrdemServico}/marcadores` | child list † | `service_orders.markers` | `service_orders.markers` | replicated | get_ordem-servico-idOrdemServico-marcadores.md:1 |
@@ -175,7 +175,7 @@ Migration 023 landed before this file (`internal/storage/migrations/023_english_
 | revenue_expense_categories | `revenue_expense_categories` | `revenue_expense_categories` | `ListarCategoriasReceitaDespesaAction` | — | replicated |
 | stock_items | none | `stock_items`, `stock_item_deposits`, `stock_movement_logs` | `ListarEstoqueAction` | `ObterProdutoEstoqueAction` | missing |
 | quotes | none | `quotes`, `quote_items`, `quote_templates`, `quote_template_items` | `ListarOrcamentosAction` | `ObterOrcamentoAction` | replicated |
-| purchase_orders | none | `purchase_orders`, `purchase_order_items` | `ListarOrdensCompraAction` | `ObterOrdemCompraAction` | missing |
+| purchase_orders | `purchase_orders`, `purchase_order_items`, `purchase_order_installments` | `purchase_orders`, `purchase_order_items`, `purchase_order_installments` | `ListarOrdensCompraAction` | `ObterOrdemCompraAction` | replicated |
 | service_orders | `service_orders` | `service_orders` | `ListarOrdemServicoAction` ‡ | `ObterOrdemServicoAction` | replicated |
 | picking_orders | none | `picking_orders`, `picking_order_items` | `ListarSeparacaoAction` | `ObterSeparacaoAction` | replicated |
 | shipments | none | `shipments`, `shipment_packages` | `ListarAgrupamentosAction` | `ObterAgrupamentoAction` | replicated |

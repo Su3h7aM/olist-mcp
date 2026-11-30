@@ -101,6 +101,16 @@ func projectInsert(fields []typedField) typedProjection {
 // the list and the detail write the same slugs. The column rejects the empty
 // slug of an unknown upstream code.
 func enumSlug(field typedField) typedField {
+	return enumSlugWithUnknown(field, "''")
+}
+
+// enumSlugNullable keeps an undocumented upstream code in raw without writing
+// an empty slug that would fail the column check.
+func enumSlugNullable(field typedField) typedField {
+	return enumSlugWithUnknown(field, "NULL")
+}
+
+func enumSlugWithUnknown(field typedField, unknown string) typedField {
 	scope := field.enum
 	codes := make(map[string]string)
 	for _, item := range vocabulary.Inventory() {
@@ -118,7 +128,7 @@ func enumSlug(field typedField) typedField {
 	body, _ := json.Marshal(codes)
 	lookup := "'" + strings.ReplaceAll(string(body), "'", "''") + "'::jsonb"
 	field.enumSQL = func(value string) string {
-		return "CASE WHEN " + value + " IS NOT NULL THEN COALESCE(" + lookup + "->>(" + value + "),'') END"
+		return "CASE WHEN " + value + " IS NOT NULL THEN COALESCE(" + lookup + "->>(" + value + ")," + unknown + ") END"
 	}
 	return field
 }

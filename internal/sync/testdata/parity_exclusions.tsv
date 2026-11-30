@@ -7,6 +7,3 @@ ObterEtiquetasExpedicaoAgrupamentoAction	excluded	expiring shipping label URLs
 ObterComprovanteNotaFiscalAction	excluded	invoice proof document fetched on demand under D0068
 ObterLinkNotaFiscalAction	excluded	invoice link fetched on demand under D0068
 ObterXmlNotaFiscalAction	excluded	invoice XML document fetched on demand under D0068
-ListarOrdensCompraAction	pending	parity backlog
-ObterOrdemCompraAction	pending	parity backlog
-ObterMarcadoresOrdemCompraAction	pending	parity backlog

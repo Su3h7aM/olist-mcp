@@ -56,6 +56,37 @@ func TestPlanRead(t *testing.T) {
 	}
 }
 
+func TestPlanPurchaseOrderRead(t *testing.T) {
+	model, err := testReadModel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := readRequest{Entity: "purchase_orders", readSelection: readSelection{
+		Fields: []string{"id", "number"}, Limit: 2,
+		Include: []readInclude{{Relation: "items", readSelection: readSelection{
+			Fields: []string{"quantity", "unit_price"}, Limit: 3,
+			Include: []readInclude{{Relation: "product", readSelection: readSelection{Fields: []string{"id"}}}},
+		}}},
+	}}
+	grants := []readGrant{{AccountID: accountA, ReadModules: map[string]bool{"purchase_orders": true, "products": true}}}
+	limits := readLimits{Accounts: 1, Nodes: 8, SelectorRows: 5, SelectedRows: 30, Offset: 2, InValues: 2}
+	plan, err := model.planRead(queryTestTable, request, grants, limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Root.Table != "purchase_orders" || len(plan.Root.Include) != 1 {
+		t.Fatalf("unexpected purchase order plan: %+v", plan.Root)
+	}
+	items := plan.Root.Include[0]
+	if items.Edge.foreignKey != "purchase_order_id" || items.Child.Table != "purchase_order_items" || len(items.Child.Include) != 1 || items.Child.Include[0].Child.Table != "products" {
+		t.Fatalf("unexpected item plan: %+v", items)
+	}
+	grants[0].ReadModules["products"] = false
+	if plan, err := model.planRead(queryTestTable, request, grants, limits); err != deniedReadModule || plan.Root != nil {
+		t.Fatalf("ungranted product relation admitted: %+v, %v", plan, err)
+	}
+}
+
 func TestPlanReadRefusals(t *testing.T) {
 	model, err := testReadModel()
 	if err != nil {

@@ -24,6 +24,11 @@ func testReadModel() (readModel, error) {
 	)
 	columns["order_items"] = []replica.ReadColumn{{Name: "ordinal", Type: "integer"}, {Name: "quantity", Type: "numeric"}}
 	columns["products"] = append(columns["products"], replica.ReadColumn{Name: "name", Type: "text", Index: "fixture_index"})
+	columns["purchase_orders"] = append(columns["purchase_orders"],
+		replica.ReadColumn{Name: "status", Type: "text", Index: "fixture_index"},
+		replica.ReadColumn{Name: "number", Type: "text", Index: "fixture_index"},
+	)
+	columns["purchase_order_items"] = []replica.ReadColumn{{Name: "ordinal", Type: "integer"}, {Name: "quantity", Type: "numeric"}, {Name: "unit_price", Type: "numeric"}}
 	return buildReadModel(specs, columns)
 }
 
@@ -35,6 +40,7 @@ func TestReadModel(t *testing.T) {
 	wants := map[string]string{
 		"orders": "idPedido", "contacts": "idContato", "products": "idProduto", "order_items": "", "invoices": "idNota",
 		"crm_stages": "idEstagio", "crm_subjects": "idAssunto", "contact_types": "",
+		"purchase_orders": "idOrdemCompra",
 	}
 	for _, entity := range model.entities {
 		if !naming.Slug(entity.name) {
