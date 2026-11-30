@@ -13,13 +13,26 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
 )
 
-// JobKind uses the existing table-based job key so durable jobs keep their checkpoints.
+// JobKind is the list job of a resource. It uses the existing table-based job
+// key so durable jobs keep their checkpoints: the list keeps the old row.
 func JobKind(resource replica.Resource) string {
 	spec, ok := replica.ResourceByName(resource.Name)
 	if !ok || spec.Resource != resource || spec.ListOperation == "" {
 		return ""
 	}
 	return jobKind(spec)
+}
+
+// DetailJobKind is the detail job of a resource. It is a separate job from
+// the list so that a long detail load never holds the next list start. The
+// name extends the list kind, so the list job of a resource sorts before its
+// detail job and the runner prefers a due list run.
+func DetailJobKind(resource replica.Resource) string {
+	spec, ok := replica.ResourceByName(resource.Name)
+	if !ok || spec.Resource != resource || spec.ListOperation == "" {
+		return ""
+	}
+	return jobKind(spec) + jobs.DetailKindSuffix
 }
 
 func jobKind(spec replica.ResourceSpec) string { return "sync-" + spec.TableName() }
@@ -51,7 +64,8 @@ func handlers(pool *pgxpool.Pool, fetch Fetch, now func() time.Time, logger *slo
 	for _, spec := range replica.Registry() {
 		if spec.ListOperation != "" {
 			service := cycle{pool: pool, fetch: fetch, spec: spec, now: now, logger: logger}
-			handlers[jobKind(spec)] = service.run
+			handlers[jobKind(spec)] = service.runList
+			handlers[DetailJobKind(spec.Resource)] = service.runDetail
 		}
 	}
 	return handlers

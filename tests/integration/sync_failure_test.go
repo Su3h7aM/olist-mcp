@@ -161,7 +161,11 @@ func TestSyncFailureClearsBeforeCycleEnds(t *testing.T) {
 		t.Helper()
 		var got string
 		var incomplete bool
-		err := e.pool.QueryRow(t.Context(), `SELECT COALESCE(last_error,''), NOT initial_load_done AND last_sync IS NULL
+		// A full pass needs the list and its details. The list sets last_sync
+		// at completion while its details still load, so a finished list with
+		// pending details is still an incomplete cycle.
+		err := e.pool.QueryRow(t.Context(), `SELECT COALESCE(last_error,''), NOT initial_load_done AND (last_sync IS NULL OR EXISTS
+ (SELECT 1 FROM replica.contacts WHERE account_id=$1 AND deleted_at IS NULL AND missed_scans=0 AND detail_pending))
  FROM replica_coverage WHERE account_id=$1 AND resource=$2`, account, resource).Scan(&got, &incomplete)
 		if err != nil || got != want || !incomplete {
 			t.Fatalf("coverage error = %q, want %q; cycle incomplete = %t; query error = %v", got, want, incomplete, err)

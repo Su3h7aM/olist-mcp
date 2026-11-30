@@ -98,6 +98,7 @@ func TestPayablesSync(t *testing.T) {
 			if err := pool.QueryRow(deadline, `SELECT c.last_sync FROM replica_coverage c JOIN jobs j ON j.id=$4
  WHERE c.account_id=$1 AND c.resource=$2 AND c.initial_load_done AND c.last_error IS NULL AND c.last_sync>$3
  AND j.next_run_at > statement_timestamp()+interval '1 minute'`, account, replica.Payables.Name, after, ids[account]).Scan(&latest); err == nil {
+				waitDetailDrained(t, ctx, pool, account, replica.Payables)
 				return latest
 			}
 			time.Sleep(10 * time.Millisecond)
@@ -172,7 +173,8 @@ func TestPayablesSync(t *testing.T) {
 			}
 		}
 	}
-	if _, err := pool.Exec(ctx, `UPDATE jobs SET checkpoint=jsonb_set(checkpoint,'{LastRefresh}',to_jsonb(statement_timestamp()-interval '2 hours')) WHERE id=$1`, ids[firstReplicaAccount]); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE jobs SET checkpoint=jsonb_set(COALESCE(checkpoint,'{}'),'{LastRefresh}',to_jsonb(statement_timestamp()-interval '2 hours'))
+ WHERE account_id=$1 AND kind=$2 AND idempotency_key=$2`, firstReplicaAccount, replicasync.DetailJobKind(replica.Payables)); err != nil {
 		t.Fatal(err)
 	}
 	latest = advance(latest, 1)

@@ -26,6 +26,7 @@ func TestSyncPendingDetailsResumeNewestFirst(t *testing.T) {
 	pool := newOrderReplicaPool(t)
 	queue := jobs.NewQueue(pool)
 	kind := replicasync.JobKind(replica.Orders)
+	detailKind := replicasync.DetailJobKind(replica.Orders)
 	ctx := t.Context()
 	id, err := queue.Enqueue(ctx, jobs.Request{Kind: kind, AccountID: firstReplicaAccount, IdempotencyKey: kind})
 	if err != nil {
@@ -48,7 +49,7 @@ func TestSyncPendingDetailsResumeNewestFirst(t *testing.T) {
 	}
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logs, nil))
-	runLeases := func(count int) {
+	runLeases := func(kind string, count int) {
 		t.Helper()
 		runCtx, stop := context.WithTimeout(ctx, 5*time.Second)
 		defer stop()
@@ -73,7 +74,7 @@ func TestSyncPendingDetailsResumeNewestFirst(t *testing.T) {
 			t.Fatalf("runner stopped with %d leases left: %v", count, err)
 		}
 	}
-	runLeases(4) // Start, list, failed detail, successful retry.
+	runLeases(kind, 2) // Start, list. The list ensures the detail job.
 	var checkpoint replicasync.Checkpoint
 	var body []byte
 	if err := pool.QueryRow(ctx, "SELECT checkpoint FROM jobs WHERE id=$1", id).Scan(&body); err != nil {
@@ -82,20 +83,24 @@ func TestSyncPendingDetailsResumeNewestFirst(t *testing.T) {
 	if err := json.Unmarshal(body, &checkpoint); err != nil {
 		t.Fatal(err)
 	}
-	if checkpoint.Stage != replicasync.StageDetail || checkpoint.Calls.Attempts != 4 || checkpoint.Calls.RateLimited != 1 || checkpoint.Calls.BudgetWait != 250*time.Millisecond {
-		t.Fatalf("unexpected checkpoint after four leases: %+v\n%s", checkpoint, logs.String())
+	if checkpoint.Stage != "" || checkpoint.Total != 4 || checkpoint.Sweep == 0 {
+		t.Fatalf("unexpected list checkpoint after two leases: %+v\n%s", checkpoint, logs.String())
 	}
-	runLeases(4) // Three remaining details and cycle completion in a new runner.
+	runLeases(detailKind, 2) // Failed detail, successful retry.
+	var pending int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM replica.orders WHERE account_id=$1 AND detail_pending", firstReplicaAccount).Scan(&pending); err != nil || pending != 3 {
+		t.Fatalf("pending after retry = %d, err = %v", pending, err)
+	}
+	runLeases(detailKind, 4) // Three remaining details and the drain.
 	want := []string{"/pedidos", "/pedidos/20", "/pedidos/20", "/pedidos/10", "/pedidos/99", "/pedidos/1000"}
 	if !slices.Equal(paths, want) {
 		t.Errorf("sync paths = %v, want %v", paths, want)
 	}
-	var pending int
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM replica.orders WHERE account_id=$1 AND detail_pending", firstReplicaAccount).Scan(&pending); err != nil || pending != 0 {
 		t.Fatalf("pending after restart = %d: %v", pending, err)
 	}
 	decoder := json.NewDecoder(&logs)
-	var cycleLogs, failedLogs, jobLogs int
+	var cycleLogs, failedLogs, jobLogs, drainedLogs int
 	for {
 		var line map[string]any
 		if err := decoder.Decode(&line); err == io.EOF {
@@ -109,7 +114,7 @@ func TestSyncPendingDetailsResumeNewestFirst(t *testing.T) {
 		switch line["msg"] {
 		case "replica sync cycle completed":
 			cycleLogs++
-			assertSyncCallFields(t, line, 7, 1, 250)
+			assertSyncCallFields(t, line, 1, 0, 0)
 		case "replica sync job failed":
 			failedLogs++
 			assertSyncCallFields(t, line, 2, 1, 250)
@@ -120,10 +125,12 @@ func TestSyncPendingDetailsResumeNewestFirst(t *testing.T) {
 				calls = 0
 			}
 			assertSyncCallFields(t, line, calls, 0, 0)
+		case "replica sync details drained":
+			drainedLogs++
 		}
 	}
-	if cycleLogs != 1 || failedLogs != 1 || jobLogs != 7 {
-		t.Errorf("logs = %d cycle, %d failure, %d completed job; want 1, 1, 7", cycleLogs, failedLogs, jobLogs)
+	if cycleLogs != 1 || failedLogs != 1 || jobLogs != 7 || drainedLogs != 1 {
+		t.Errorf("logs = %d cycle, %d failure, %d completed job, %d drained; want 1, 1, 7, 1", cycleLogs, failedLogs, jobLogs, drainedLogs)
 	}
 }
 

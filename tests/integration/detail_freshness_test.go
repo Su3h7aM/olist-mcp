@@ -214,6 +214,11 @@ func TestPayablesListLagWith1551Records(t *testing.T) {
 	if len(counts) != 1 || counts[0].Listed != total || counts[0].OldestDetailCheck == nil || time.Since(*counts[0].OldestDetailCheck) < 23*time.Hour {
 		t.Fatalf("payable detail coverage = %+v", counts)
 	}
+	// The initial load flag rises at list completion while the detail job
+	// still drains its refresh cohort. Drain first: the count check below
+	// must see the finished cohort, not a count that is still climbing or a
+	// last write that has not committed.
+	waitDetailDrained(t, ctx, pool, firstReplicaAccount, replica.Payables)
 	if got := int(checks.Load()); got != spec.Detail.Refresh.Batch {
 		t.Fatalf("checked %d details, want %d", got, spec.Detail.Refresh.Batch)
 	}

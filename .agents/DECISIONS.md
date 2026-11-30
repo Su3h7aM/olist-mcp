@@ -841,6 +841,19 @@ A retry after an uncertain result is safe because its worst outcome (`invalid_gr
 
 **Consequences.** Clients lose list-time validation and autocomplete for fields, predicates, relations and write bodies until they call `describe`. Errors name the entity or tool and point to `describe`. The listing grows by about one enum value or one compact tool per addition.
 
+### D0078: The list refresh never waits for detail work
+
+- Date: 2026-11-30
+- Issue: 0114 (answers P0114-1)
+- Category: Architecture
+- Status: accepted (coordinator)
+
+**Context.** One job per resource ran list, detail and finish in sequence, and the next list started only in finish. On the pilot the first invoice detail load ran for many hours (about 39 details per hour within the shared budget), so the last complete list aged far past its 15-minute interval and even list-only reads answered `data_not_ready`.
+
+**Decision.** Each resource has a list job on its interval and on demand, and a separate detail job driven by `detail_pending` rows and the bounded sweep. They share no cursor; a list run does not reset detail progress and detail work does not hold the next list start. Only a completed list run creates detail rows; the scheduler never does. A due list job is claimed before any due detail job, with no fairness rule; one detail lease does a bounded batch and requeues, so a due list waits at most one batch. A list job never requeues itself in a loop: after a completed list run the next start is `max(started + interval - lead, completion + interval/2)`, where lead is the measured run duration plus a margin (the D0072 early start), so detail jobs run between lists. Only the one requeue after an invalidated sweep is immediate. Demand keeps that gap; a detail gap wakes the detail job. Lock order: account replica lock, then coverage, then job row. D0072 still holds: the last complete generation stays readable until a new one publishes. `initial_load_done` turns true once, at the first complete list observed with no detail pending, and is never reset.
+
+**Consequences.** List-only reads stay within the list interval during long detail loads. Detail-only fields of pending rows still answer `data_not_ready` (D0074). Rejected: a longer age bound for list-only reads, because it serves day-old lists.
+
 ### D0079: Each owned collection carries its own observation
 
 - Date: 2026-11-30

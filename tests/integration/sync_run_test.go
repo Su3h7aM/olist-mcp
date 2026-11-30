@@ -58,6 +58,7 @@ func runResourceSync(t *testing.T, ctx context.Context, pool *pgxpool.Pool, queu
 		err = pool.QueryRow(deadline, `SELECT last_sync FROM replica_coverage WHERE account_id=$1 AND resource=$2
     AND initial_load_done AND last_sync > $3`, account, resource.Name, after).Scan(&latest)
 		if err == nil {
+			waitDetailDrained(t, ctx, pool, account, resource)
 			return latest
 		}
 		time.Sleep(10 * time.Millisecond)

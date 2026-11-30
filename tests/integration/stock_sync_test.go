@@ -195,6 +195,7 @@ func TestStockSync(t *testing.T) {
  WHERE c.account_id=$1 AND c.resource=$2 AND c.initial_load_done AND c.last_error IS NULL
   AND c.last_sync>$3 AND j.state='pending' AND COALESCE(j.checkpoint->>'Stage','')=''`, account, replica.StockItems.Name, since, id).Scan(&latest)
 			if err == nil {
+				waitDetailDrained(t, ctx, pool, account, replica.StockItems)
 				return
 			}
 			time.Sleep(10 * time.Millisecond)

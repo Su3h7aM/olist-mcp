@@ -105,6 +105,7 @@ func TestCRMDetailSync(t *testing.T) {
 			err := pool.QueryRow(deadline, `SELECT last_sync FROM replica_coverage WHERE account_id=$1 AND resource=$2
  AND initial_load_done AND last_sync > $3`, account, name, after).Scan(&latest)
 			if err == nil {
+				waitDetailDrained(t, ctx, pool, account, replica.SyncedResource(name))
 				return latest
 			}
 			time.Sleep(10 * time.Millisecond)

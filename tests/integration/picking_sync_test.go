@@ -104,6 +104,7 @@ func TestPickingSync(t *testing.T) {
  WHERE account_id=$1 AND resource=$2 AND initial_load_done AND last_error IS NULL AND last_sync>$3`,
 				account, replica.PickingOrders.Name, after).Scan(&latest)
 			if err == nil {
+				waitDetailDrained(t, ctx, pool, account, replica.PickingOrders)
 				return latest
 			}
 			time.Sleep(10 * time.Millisecond)

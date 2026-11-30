@@ -8,17 +8,16 @@ import (
 func TestNextListStart(t *testing.T) {
 	started := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
 	for _, tt := range []struct {
-		name     string
-		elapsed  time.Duration
-		duration *time.Duration
-		want     time.Duration
+		name    string
+		elapsed time.Duration
+		want    time.Duration
 	}{
-		{"previous measurement", time.Minute, new(40 * time.Second), 14*time.Minute + 15*time.Second},
-		{"no measurement", time.Minute, nil, 14*time.Minute + 55*time.Second},
-		{"cycle already ran long", 14*time.Minute + 30*time.Second, new(40 * time.Second), 14*time.Minute + 30*time.Second},
+		{"fast list", time.Minute, 13*time.Minute + 55*time.Second},
+		{"slow list keeps half the interval", 13 * time.Minute, 20*time.Minute + 30*time.Second},
+		{"list overran its interval", 20 * time.Minute, 27*time.Minute + 30*time.Second},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := nextListStart(started.Add(tt.elapsed), started, 15*time.Minute, tt.duration); !got.Equal(started.Add(tt.want)) {
+			if got := nextListStart(started.Add(tt.elapsed), started, 15*time.Minute, tt.elapsed); !got.Equal(started.Add(tt.want)) {
 				t.Errorf("next start after %s, want %s", got.Sub(started), tt.want)
 			}
 		})

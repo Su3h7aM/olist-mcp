@@ -80,6 +80,7 @@ func TestOrderSync(t *testing.T) {
 			var latest time.Time
 			err := pool.QueryRow(deadline, `SELECT last_sync FROM replica_coverage WHERE account_id=$1 AND resource=$3 AND initial_load_done AND last_sync>$2`, firstReplicaAccount, after, replica.Orders.Name).Scan(&latest)
 			if err == nil {
+				waitDetailDrained(t, ctx, pool, firstReplicaAccount, replica.Orders)
 				return latest
 			}
 			time.Sleep(10 * time.Millisecond)

@@ -30,11 +30,14 @@ func (s *cycle) children(ctx context.Context, work *jobs.Work, state Checkpoint,
 			return err
 		}
 		if parent == 0 {
-			// The sweep read every parent. The detail stage follows it, as after a list.
-			state.Stage = StageDetail
-			return s.save(work, state, now, false, func(ctx context.Context, tx jobs.Tx) error {
-				return s.spec.Resource.ReadySweep(ctx, tx, work.AccountID, state.Sweep)
-			})
+			// The sweep read every parent. The detail job takes the stored
+			// rows from the database. A sweep with no eligible parent makes
+			// no Olist request in this step, so it never clears an
+			// authorization error; successful child pages already cleared it.
+			return s.completeList(ctx, work, state, now, max(0, s.now().Sub(state.Started)), false,
+				func(ctx context.Context, tx jobs.Tx, _ *Checkpoint) error {
+					return s.spec.Resource.ReadySweep(ctx, tx, work.AccountID, state.Sweep)
+				}, nil)
 		}
 		revision, err := replica.ReserveRevision(ctx, s.pool)
 		if err != nil {
@@ -70,8 +73,10 @@ func (s *cycle) children(ctx context.Context, work *jobs.Work, state Checkpoint,
 		if !complete {
 			return nil
 		}
-		duration := max(0, s.now().Sub(state.Started))
-		return s.spec.Resource.ObserveList(ctx, tx, work.AccountID, state.Started, &duration)
+		// No observation here: the first list completes only when the walk
+		// publishes it, so a finished parent never marks the initial load
+		// done early.
+		return s.spec.Resource.ReadySweep(ctx, tx, work.AccountID, state.Sweep)
 	})
 }
 

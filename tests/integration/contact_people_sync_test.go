@@ -248,6 +248,7 @@ func waitSync(t *testing.T, pool *pgxpool.Pool, kind, account string, after time
  AND c.last_sync > $2 AND j.kind=$3 AND j.next_run_at > statement_timestamp() + interval '1 minute'`,
 			account, after, kind).Scan(&latest)
 		if err == nil {
+			waitDetailDrained(t, t.Context(), pool, account, replica.Contacts)
 			return latest
 		}
 		time.Sleep(10 * time.Millisecond)

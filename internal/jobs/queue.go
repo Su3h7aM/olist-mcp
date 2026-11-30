@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -22,6 +23,11 @@ var ErrLeaseLost = telemetry.NewCause("job lease lost")
 
 // ErrPauseAccount tells the runner to pause the account and release the job.
 var ErrPauseAccount = telemetry.NewCause("pause job account")
+
+// DetailKindSuffix marks a job kind that drains details after a list. The
+// sync package builds its detail kinds with this suffix; the queue claims a
+// due list job before any due detail job, whatever their ready times.
+const DetailKindSuffix = "-details"
 
 // Request describes a job. A zero NextRun makes the job ready now.
 type Request struct {
@@ -73,6 +79,27 @@ func (q *Queue) Enqueue(ctx context.Context, request Request) (int64, error) {
 			request.Kind, request.AccountID, request.IdempotencyKey).Scan(&id)
 	}
 	return id, err
+}
+
+// WakeExisting brings an existing pending job forward without creating it and
+// without taking over a running job. A demand uses it for detail jobs: detail
+// rows are born in the list-completion transaction with their transferred
+// state, so a demand must never create one.
+func (q *Queue) WakeExisting(ctx context.Context, kind, accountID string) (bool, error) {
+	tag, err := q.pool.Exec(ctx, `UPDATE jobs SET next_run_at=statement_timestamp()
+ WHERE kind=$1 AND account_id=$2 AND idempotency_key=$1
+ AND state='pending' AND attempts=0 AND next_run_at>statement_timestamp()`, kind, accountID)
+	return tag.RowsAffected() == 1, err
+}
+
+// RestartFailedKind returns an existing dead job of one kind to the queue
+// without creating it, and preserves its checkpoint. The scheduler uses it
+// for detail jobs: it restarts a failed detail row but never creates one.
+func (q *Queue) RestartFailedKind(ctx context.Context, kind, accountID string, next time.Time) error {
+	_, err := q.pool.Exec(ctx, `UPDATE jobs SET state='pending',attempts=0,next_run_at=$3
+ WHERE kind=$1 AND account_id=$2 AND idempotency_key=$1
+ AND state='dead' AND next_run_at<=statement_timestamp()`, kind, accountID, next)
+	return err
 }
 
 // RestartFailed returns a dead job to the queue and preserves its checkpoint.
@@ -129,7 +156,9 @@ func (q *Queue) claim(ctx context.Context, kinds []string, duration time.Duratio
 	defer rollback(tx)
 
 	var dueAt *time.Time
+	var afterKind string
 	var afterID int64
+	var afterDetail *bool
 	for {
 		var due time.Time
 		err := tx.QueryRow(ctx, `
@@ -137,8 +166,9 @@ func (q *Queue) claim(ctx context.Context, kinds []string, duration time.Duratio
 			FROM jobs
 			WHERE kind=ANY($1) AND NOT EXISTS (SELECT FROM job_pauses WHERE account_id=jobs.account_id)
 			  AND ready_at <= statement_timestamp()
-			  AND ($2::timestamptz IS NULL OR (ready_at, id) > ($2, $3))
-			ORDER BY ready_at, id LIMIT 1 FOR UPDATE SKIP LOCKED`, kinds, dueAt, afterID).
+			  AND ($2::boolean IS NULL OR ((kind LIKE '%'||$6), ready_at, kind, id) > ($2, $3::timestamptz, $5, $4))
+			ORDER BY (kind LIKE '%'||$6), ready_at, kind, id LIMIT 1 FOR UPDATE SKIP LOCKED`,
+			kinds, afterDetail, dueAt, afterID, afterKind, DetailKindSuffix).
 			Scan(&claim.job.ID, &claim.job.Kind, &claim.job.AccountID, &claim.job.Payload, &claim.job.Checkpoint, &claim.job.Attempts, &due)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil
@@ -154,7 +184,8 @@ func (q *Queue) claim(ctx context.Context, kinds []string, duration time.Duratio
 			return nil, err
 		}
 		if !locked {
-			dueAt, afterID = &due, lockedID
+			detail := strings.HasSuffix(claim.job.Kind, DetailKindSuffix)
+			dueAt, afterKind, afterID, afterDetail = &due, claim.job.Kind, lockedID, &detail
 			claim.job.ID = 0
 			continue
 		}

@@ -2,7 +2,9 @@ package sync
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -14,14 +16,96 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
+// runDetail loads one pending detail per lease so another account can make
+// progress. Rows come from the database, never from a shared cursor: a list
+// run that stores new rows does not disturb this job, and this job never
+// holds the next list start. One lease does one unit of work — one pending
+// row with its dependencies, children and related setup, or one related
+// read — and requeues at once while work may remain, so a due list waits at
+// most one unit even with one worker.
+func (s cycle) runDetail(ctx context.Context, work *jobs.Work) (err error) {
+	var state Checkpoint
+	defer func() {
+		if err != nil {
+			err = &jobCallError{error: err, calls: s.calls}
+		} else if s.logger != nil {
+			attrs := []slog.Attr{slog.String("kind", work.Kind), slog.String("resource", s.spec.Name),
+				slog.String("account_id", work.AccountID), slog.String("stage", StageDetail), slog.Int("attempt", work.Attempts+1)}
+			s.logger.LogAttrs(ctx, slog.LevelInfo, "replica sync job completed", append(attrs, s.calls.fields()...)...)
+		}
+	}()
+	if work.Checkpoint != nil {
+		if err := json.Unmarshal(work.Checkpoint, &state); err != nil {
+			return stageFailure(stageCheckpoint, telemetry.WrapCause("read sync checkpoint", err))
+		}
+	}
+	now := s.now().UTC()
+	err = s.detail(ctx, work, state, now)
+	if err != nil {
+		err = stageFailure(StageDetail, err)
+	}
+	if errors.Is(err, replica.ErrSweepChanged) {
+		// A list published a newer generation under this run. The rows it
+		// stored are still pending, so picking the next one retries cleanly.
+		if restartErr := work.SaveCheckpoint(now.Add(time.Minute), func(context.Context, jobs.Tx) (json.RawMessage, error) {
+			return encodeCheckpoint(state)
+		}); restartErr != nil {
+			return stageFailure(stageCheckpoint, telemetry.WrapCause("record sync detail retry", restartErr))
+		}
+		return nil
+	}
+	if err != nil && ctx.Err() == nil {
+		message := telemetry.CauseText(err)
+		if message == "" {
+			message = s.spec.Resource.SyncFailure()
+		}
+		if errors.Is(err, jobs.ErrPauseAccount) {
+			message = replica.CoverageAuthorizationRequired
+		}
+		if saveErr := work.SaveCheckpoint(time.Time{}, func(ctx context.Context, tx jobs.Tx) (json.RawMessage, error) {
+			_, e := tx.Exec(ctx, `INSERT INTO replica_coverage (account_id,resource,last_error) VALUES ($1,$2,$3)
+   ON CONFLICT (account_id,resource) DO UPDATE SET last_error=excluded.last_error`, work.AccountID, s.spec.Resource.Name, message)
+			return nil, e
+		}); saveErr != nil {
+			err = errors.Join(stageFailure(stageCheckpoint, telemetry.WrapCause("record sync coverage failure", saveErr)), err)
+		}
+	}
+	return err
+}
+
 func (s *cycle) detail(ctx context.Context, work *jobs.Work, state Checkpoint, now time.Time) error {
 	if state.Related != nil {
 		return s.loadRelated(ctx, work, state, now)
 	}
 	if s.spec.Detail.Store == nil {
-		return s.finish(ctx, work, state)
+		return s.drainDetails(ctx, work, state, now)
 	}
 	return s.loadDetail(ctx, work, state, now, false)
+}
+
+// drainDetails closes a detail run with no more work: it recomputes the load
+// state and sleeps until the next refresh is due or a list wakes it. The
+// backstop keeps the job alive even when a wake is lost.
+func (s *cycle) drainDetails(ctx context.Context, work *jobs.Work, state Checkpoint, now time.Time) error {
+	state.Related = nil
+	next := now.Add(s.spec.Resource.Interval)
+	if s.spec.Detail.Refresh.Batch > 0 && state.LastRefresh.IsZero() {
+		state.LastRefresh = now
+	}
+	if s.spec.Detail.Refresh.Batch > 0 {
+		if due := state.LastRefresh.Add(s.spec.Detail.Refresh.Interval); due.Before(next) {
+			next = due
+		}
+	}
+	err := s.save(work, state, next, false, func(ctx context.Context, tx jobs.Tx) error {
+		return s.spec.Resource.RefreshLoadState(ctx, tx, work.AccountID)
+	})
+	if err == nil && s.logger != nil {
+		state.Calls.add(s.calls)
+		attrs := []slog.Attr{slog.String("resource", s.spec.Name), slog.String("account_id", work.AccountID)}
+		s.logger.LogAttrs(ctx, slog.LevelInfo, "replica sync details drained", append(attrs, state.Calls.fields()...)...)
+	}
+	return err
 }
 
 func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoint, now time.Time, rolling bool) (failure error) {
@@ -37,7 +121,7 @@ func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoin
 		} else if policy.Refresh.Batch > 0 {
 			return s.refreshDetails(ctx, work, state, now)
 		}
-		return s.finish(ctx, work, state)
+		return s.drainDetails(ctx, work, state, now)
 	}
 	if err != nil {
 		return err
@@ -65,9 +149,12 @@ func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoin
 		state.Refreshed++
 	}
 	if res.Status == http.StatusNotFound {
-		// Only complete sweeps count a missing record toward a tombstone.
+		// Only complete sweeps count a missing record toward a tombstone. A
+		// negative detail observation keeps both revision guards but never
+		// advances the row revision: a newer detail miss must not suppress
+		// the older list miss that the sweep still has to count.
 		return s.save(work, state, now, false, func(ctx context.Context, tx jobs.Tx) error {
-			_, err := tx.Exec(ctx, `UPDATE `+table+` SET detail=NULL,detail_pending=false,revision=$4,detail_checked_at=statement_timestamp()`+policy.MissingFields+`
+			_, err := tx.Exec(ctx, `UPDATE `+table+` SET detail=NULL,detail_pending=false,detail_checked_at=statement_timestamp()`+policy.MissingFields+`
     WHERE account_id=$1 AND olist_id=$2 AND list_revision IS NOT DISTINCT FROM $3 AND revision < $4`+policy.MissingGuard, work.AccountID, id, listRevision, revision)
 			return err
 		})

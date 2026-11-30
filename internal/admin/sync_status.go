@@ -230,6 +230,12 @@ func (s *Sync) Status(ctx context.Context, now time.Time) ([]AccountSync, error)
 				}
 				if status.State == SyncIncomplete {
 					status.Load = loadProgress(checkpoint, count)
+					if status.Load == nil && count.Listed > 0 {
+						// The list finished and the detail job drains its
+						// rows. Progress comes from the counts, not from a
+						// checkpoint: the detail job keeps no list cursor.
+						status.Load = &Load{Stage: LoadDetails, Done: count.Listed - count.Pending, Of: count.Listed}
+					}
 				}
 			}
 			if running && status.Load != nil {

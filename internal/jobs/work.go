@@ -57,6 +57,20 @@ func (w *Work) SaveCheckpoint(next time.Time, write func(context.Context, Tx) (j
 }
 
 func (w *Work) save(progress Progress, write func(context.Context, Tx) (json.RawMessage, error)) error {
+	return w.SaveDynamic(func(ctx context.Context, tx Tx) (Progress, error) {
+		checkpoint, err := write(ctx, tx)
+		if err != nil {
+			return Progress{}, err
+		}
+		progress.Checkpoint = checkpoint
+		return progress, nil
+	})
+}
+
+// SaveDynamic commits like Save, but the write callback decides the whole
+// progress after its writes, so a handler can set the checkpoint and the
+// next run from what the transaction observed.
+func (w *Work) SaveDynamic(write func(context.Context, Tx) (Progress, error)) error {
 	l := w.lease
 	if err := l.lock(w.ctx); err != nil {
 		return err
@@ -72,7 +86,7 @@ func (w *Work) save(progress Progress, write func(context.Context, Tx) (json.Raw
 		return err
 	}
 	defer rollback(tx)
-	progress.Checkpoint, err = write(ctx, writeTx{tx})
+	progress, err := write(ctx, writeTx{tx})
 	if err != nil {
 		return err
 	}

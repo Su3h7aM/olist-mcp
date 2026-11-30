@@ -143,6 +143,9 @@ func TestShipmentSync(t *testing.T) {
 			err := pool.QueryRow(deadline, `SELECT c.last_sync FROM replica_coverage c JOIN jobs j ON j.id=$4
  WHERE c.account_id=$1 AND c.resource=$2 AND c.initial_load_done AND c.last_error IS NULL AND c.last_sync>$3`, account, replica.SyncedResource("shipments").Name, after, id).Scan(&latest)
 			if err == nil {
+				// The list finished; its detail job still drains. Misses
+				// count only when the detail stores its collection.
+				waitDetailDrained(t, ctx, pool, account, replica.SyncedResource("shipments"))
 				return latest
 			}
 			time.Sleep(10 * time.Millisecond)

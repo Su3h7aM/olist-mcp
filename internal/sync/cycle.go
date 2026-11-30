@@ -49,8 +49,10 @@ type cycle struct {
 	calls  callTotals
 }
 
-// run commits one page or detail per lease so another account can make progress.
-func (s cycle) run(ctx context.Context, work *jobs.Work) (err error) {
+// runList commits one list page per lease so another account can make
+// progress. The list never waits for detail work: details run in the separate
+// detail job of the resource.
+func (s cycle) runList(ctx context.Context, work *jobs.Work) (err error) {
 	var state Checkpoint
 	defer func() {
 		if err != nil {
@@ -76,17 +78,17 @@ func (s cycle) run(ctx context.Context, work *jobs.Work) (err error) {
 		} else {
 			err = s.list(ctx, work, state, now)
 		}
-	case StageDetail:
-		err = s.detail(ctx, work, state, now)
 	case StageChildren:
 		err = s.children(ctx, work, state, now)
-	case stageReference:
-		// Older order checkpoints refreshed contacts and products in this stage.
-		if s.spec.Resource != replica.Orders {
+	case StageDetail, stageReference:
+		// A checkpoint from the single-job sync: its list already completed,
+		// and its detail ran in the same job. Close the list side; the detail
+		// job takes the pending rows from the database.
+		if state.Stage == stageReference && s.spec.Resource != replica.Orders {
 			err = telemetry.NewCause("unexpected sync reference stage")
 			break
 		}
-		err = s.finish(ctx, work, state)
+		err = s.finalizeUpgrade(ctx, work, state, now)
 	default:
 		err = telemetry.NewCause("unknown sync checkpoint")
 	}
@@ -142,6 +144,28 @@ func stageFailure(stage string, err error) error {
 	return &telemetry.Failure{Stage: stage, Cause: err}
 }
 
+// ensureDetailJobTx creates the detail job of the resource when it is
+// missing, in the completing list transaction. The row appears together with
+// the transferred progress and the wake, so no worker ever claims a detail
+// job without its state.
+func ensureDetailJobTx(ctx context.Context, tx jobs.Tx, account, kind string) error {
+	if kind == "" {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO jobs (kind, account_id, idempotency_key, payload, next_run_at)
+ VALUES ($1, $2, $1, 'null', statement_timestamp()) ON CONFLICT DO NOTHING`, kind, account)
+	return err
+}
+
+// wakeDetailJob brings a waiting detail job forward without resetting its
+// checkpoint. A list that stored new rows calls it in the same transaction
+// as the pages, so no stored detail waits a whole list interval.
+func wakeDetailJob(ctx context.Context, tx jobs.Tx, account, kind string, now time.Time) error {
+	_, err := tx.Exec(ctx, `UPDATE jobs SET next_run_at=$3
+ WHERE account_id=$1 AND kind=$2 AND idempotency_key=$2 AND next_run_at>$3`, account, kind, now)
+	return err
+}
+
 // stageWord names the step that a checkpoint stage runs.
 func stageWord(stage string) string {
 	switch stage {
@@ -171,12 +195,39 @@ func (s *cycle) saveCheckpoint(work *jobs.Work, next time.Time, readSucceeded bo
 		if err != nil {
 			return nil, err
 		}
-		// Only an Olist read can prove that authorization works again.
-		_, err = tx.Exec(ctx, `UPDATE replica_coverage SET last_error=NULL
- WHERE account_id=$1 AND resource=$2 AND last_error IS NOT NULL AND ($3 OR last_error<>$4)`,
-			work.AccountID, s.spec.Resource.Name, readSucceeded, replica.CoverageAuthorizationRequired)
-		return body, err
+		if err := s.clearCoverageError(ctx, tx, work, readSucceeded); err != nil {
+			return nil, err
+		}
+		return body, nil
 	})
+}
+
+// saveDynamic commits like saveCheckpoint, but the write callback sets the
+// next run after its writes, so one transaction can persist what it observed
+// and schedule the consequence together.
+func (s *cycle) saveDynamic(work *jobs.Work, state *Checkpoint, readSucceeded bool, write func(context.Context, jobs.Tx) (time.Time, error)) error {
+	return work.SaveDynamic(func(ctx context.Context, tx jobs.Tx) (jobs.Progress, error) {
+		next, err := write(ctx, tx)
+		if err != nil {
+			return jobs.Progress{}, err
+		}
+		body, err := s.encodeProgress(*state)
+		if err != nil {
+			return jobs.Progress{}, err
+		}
+		if err := s.clearCoverageError(ctx, tx, work, readSucceeded); err != nil {
+			return jobs.Progress{}, err
+		}
+		return jobs.Progress{Checkpoint: body, NextRun: next}, nil
+	})
+}
+
+func (s *cycle) clearCoverageError(ctx context.Context, tx jobs.Tx, work *jobs.Work, readSucceeded bool) error {
+	// Only an Olist read can prove that authorization works again.
+	_, err := tx.Exec(ctx, `UPDATE replica_coverage SET last_error=NULL
+ WHERE account_id=$1 AND resource=$2 AND last_error IS NOT NULL AND ($3 OR last_error<>$4)`,
+		work.AccountID, s.spec.Resource.Name, readSucceeded, replica.CoverageAuthorizationRequired)
+	return err
 }
 
 func (s *cycle) encodeProgress(state Checkpoint) (json.RawMessage, error) {
@@ -264,66 +315,170 @@ func (s *cycle) list(ctx context.Context, work *jobs.Work, state Checkpoint, now
 	if err != nil {
 		return err
 	}
-	if done {
-		state.Stage = StageDetail
-	}
-	return s.saveCheckpoint(work, now, true, func(ctx context.Context, tx jobs.Tx) (json.RawMessage, error) {
-		if err := s.spec.StorePage(ctx, tx, work.AccountID, page, revision, state.Sweep, incremental); err != nil {
-			return nil, err
-		}
-		if !done {
+	duration := max(0, s.now().Sub(state.Started))
+	if !done {
+		return s.saveCheckpoint(work, now, true, func(ctx context.Context, tx jobs.Tx) (json.RawMessage, error) {
+			if err := s.spec.StorePage(ctx, tx, work.AccountID, page, revision, state.Sweep, incremental); err != nil {
+				return nil, err
+			}
 			return s.encodeProgress(state)
+		})
+	}
+	publish := func(ctx context.Context, tx jobs.Tx, completed *Checkpoint) error {
+		if err := s.spec.StorePage(ctx, tx, work.AccountID, page, revision, state.Sweep, incremental); err != nil {
+			return err
 		}
 		if partitions != 0 {
 			count, err := s.spec.Resource.CompletePartitionedSweep(ctx, tx, work.AccountID, state.Sweep)
 			if err != nil {
-				return nil, err
+				return err
 			}
-			state.Total = count
+			// The sweep counted the distinct rows: keep the count on the
+			// completing copy, not on the caller, whose copy never commits.
+			completed.Total = count
 		} else if !incremental {
 			if err := s.spec.Resource.CompleteSweep(ctx, tx, work.AccountID, state.Sweep, state.Total, true); err != nil {
-				return nil, err
+				return err
 			}
 		}
-		duration := max(0, s.now().Sub(state.Started))
-		if err := s.spec.Resource.ObserveList(ctx, tx, work.AccountID, state.Started, &duration); err != nil {
-			return nil, err
-		}
-		return s.encodeProgress(state)
-	})
+		return nil
+	}
+	return s.completeList(ctx, work, state, now, duration, true, publish, nil)
 }
 
-func (s *cycle) finish(ctx context.Context, work *jobs.Work, state Checkpoint) error {
+// completeListTx records one completed list: the observation and the load
+// state. The sweep calls stay with the caller: page lists publish their
+// sweep before this runs, and the parent walk publishes its own. The caller
+// wakes the detail job after the observation, under the same account lock.
+func (s *cycle) completeListTx(ctx context.Context, tx jobs.Tx, account string, started time.Time, duration time.Duration) error {
+	return s.spec.Resource.ObserveList(ctx, tx, account, started, &duration)
+}
+
+// completeList closes the list side of a finished list run. The cursor of the
+// last list stays in the checkpoint for progress display; the next start
+// clears it. A running full sweep keeps the last complete generation readable
+// until it publishes the new one (D0072).
+//
+// Lock order for every path: the account replica lock first, then the
+// coverage row (sweep publish and list observation take the account lock
+// before they write coverage), then the detail job row (create, transfer,
+// wake). A detail save takes the same order: its stores first, its coverage
+// recompute next, its own job row at commit. The detail job row is created
+// in this transaction, together with the transferred progress and the wake,
+// so no worker ever claims a detail job without its state.
+func (s *cycle) completeList(ctx context.Context, work *jobs.Work, state Checkpoint, now time.Time, duration time.Duration, readSucceeded bool, publish func(context.Context, jobs.Tx, *Checkpoint) error, extra func(context.Context, jobs.Tx) error) error {
 	state.Stage, state.Watermark = "", state.Started
 	if state.Sweep != 0 {
 		state.LastFull = state.Started
 	}
-	ready, err := s.spec.Resource.SweepReady(ctx, s.pool, work.AccountID)
-	if err != nil {
-		return err
-	}
-	var duration *time.Duration
-	if err := s.pool.QueryRow(ctx, `SELECT lag FROM replica_coverage WHERE account_id=$1 AND resource=$2`,
-		work.AccountID, s.spec.Resource.Name).Scan(&duration); err != nil {
-		return err
-	}
-	now := s.now().UTC()
-	next := nextListStart(now, state.Started, s.spec.Resource.Interval, duration)
-	// A changed incremental item can need a new upstream position.
-	if !ready {
-		state.LastFull = time.Time{}
-		next = now
-	}
-	err = s.save(work, state, next, false, func(ctx context.Context, tx jobs.Tx) error {
-		_, err := tx.Exec(ctx, `UPDATE replica_coverage SET initial_load_done=true,last_sync=statement_timestamp() WHERE account_id=$1 AND resource=$2`, work.AccountID, s.spec.Resource.Name)
-		return err
+	base := nextListStart(now, state.Started, s.spec.Resource.Interval, duration)
+	state.Parent, state.ParentCursor, state.ParentOffset, state.ParentTotal, state.ParentRevision = 0, 0, 0, 0, 0
+	state.Partition = listPartition{}
+	state.Refreshed = 0
+	// Only a completed list page that came from Olist proves that
+	// authorization works again. A child sweep that found no parent and the
+	// legacy upgrade complete their bookkeeping with no Olist request, so
+	// they never clear an authorization error. Callers pass the flag.
+	err := s.saveDynamic(work, &state, readSucceeded, func(ctx context.Context, tx jobs.Tx) (time.Time, error) {
+		if publish != nil {
+			if err := publish(ctx, tx, &state); err != nil {
+				return time.Time{}, err
+			}
+		}
+		// Check readiness after publication in the same transaction: the
+		// sweep just published sets its own generation ready, so a read
+		// before publication always reports a full sweep as stale.
+		ready, err := s.spec.Resource.SweepReady(ctx, tx, work.AccountID)
+		if err != nil {
+			return time.Time{}, err
+		}
+		next := base
+		if !ready {
+			// The sweep published but is not current: the next run is a
+			// full sweep at once. The cleared LastFull and the immediate
+			// schedule commit together, so the next start cannot repeat
+			// this incremental run for ever.
+			state.LastFull = time.Time{}
+			next = now
+		}
+		if err := s.completeListTx(ctx, tx, work.AccountID, state.Started, duration); err != nil {
+			return time.Time{}, err
+		}
+		detailKind := DetailJobKind(s.spec.Resource)
+		if err := ensureDetailJobTx(ctx, tx, work.AccountID, detailKind); err != nil {
+			return time.Time{}, err
+		}
+		if extra != nil {
+			if err := extra(ctx, tx); err != nil {
+				return time.Time{}, err
+			}
+		}
+		if err := wakeDetailJob(ctx, tx, work.AccountID, detailKind, now); err != nil {
+			return time.Time{}, err
+		}
+		return next, nil
 	})
 	if err == nil && s.logger != nil {
 		state.Calls.add(s.calls)
 		attrs := []slog.Attr{slog.String("resource", s.spec.Name), slog.String("account_id", work.AccountID),
-			slog.Int64("records", state.Total), slog.Float64("duration_ms", float64(max(0, now.Sub(state.Started)).Microseconds())/1000)}
+			slog.Int64("records", state.Total), slog.Float64("duration_ms", float64(duration.Microseconds())/1000)}
 		s.logger.LogAttrs(ctx, slog.LevelInfo, "replica sync cycle completed", append(attrs, state.Calls.fields()...)...)
 	}
+	return err
+}
+
+// finalizeUpgrade closes the list side of a checkpoint from the single-job
+// sync after the upgrade. Its list already completed and published its sweep;
+// only the bookkeeping (observation time, load state, next start, detail
+// wake) is missing. Its detail progress moves to the new detail job in the
+// same transaction, before that job can run: in-flight related reads resume
+// there, and the rolling refresh clock continues.
+func (s *cycle) finalizeUpgrade(ctx context.Context, work *jobs.Work, state Checkpoint, now time.Time) error {
+	duration := max(0, now.Sub(state.Started))
+	return s.completeList(ctx, work, state, now, duration, false, nil, func(ctx context.Context, tx jobs.Tx) error {
+		return carryDetailState(ctx, tx, work.AccountID, DetailJobKind(s.spec.Resource), state)
+	})
+}
+
+// carryDetailState moves the detail progress of a legacy single-job
+// checkpoint to the detail job: its in-flight related reads and its rolling
+// refresh clock. Rows already stored stay stored; the detail job takes the
+// rest from the database. Existing detail progress wins; the legacy values
+// only fill what the detail job does not have yet.
+func carryDetailState(ctx context.Context, tx jobs.Tx, account, detailKind string, state Checkpoint) error {
+	if state.Related == nil && state.RefreshBefore.IsZero() && state.LastRefresh.IsZero() && state.Refreshed == 0 {
+		return nil
+	}
+	var stored []byte
+	err := tx.QueryRow(ctx, `SELECT checkpoint FROM jobs
+ WHERE account_id=$1 AND kind=$2 AND idempotency_key=$2 FOR UPDATE`, account, detailKind).Scan(&stored)
+	if err != nil {
+		return err
+	}
+	var detail Checkpoint
+	if len(stored) > 0 && string(stored) != "null" {
+		if err := json.Unmarshal(stored, &detail); err != nil {
+			return telemetry.WrapCause("read sync detail checkpoint", err)
+		}
+	}
+	if detail.Related == nil {
+		detail.Related = state.Related
+	}
+	if detail.RefreshBefore.IsZero() {
+		detail.RefreshBefore = state.RefreshBefore
+	}
+	if detail.LastRefresh.IsZero() {
+		detail.LastRefresh = state.LastRefresh
+	}
+	if detail.Refreshed == 0 {
+		detail.Refreshed = state.Refreshed
+	}
+	body, err := json.Marshal(detail)
+	if err != nil {
+		return telemetry.WrapCause("encode sync detail checkpoint", err)
+	}
+	_, err = tx.Exec(ctx, `UPDATE jobs SET checkpoint=$3
+ WHERE account_id=$1 AND kind=$2 AND idempotency_key=$2`, account, detailKind, body)
 	return err
 }
 

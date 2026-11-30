@@ -96,14 +96,8 @@ func (w *replicaWorker) schedule(ctx context.Context) error {
 		if err := w.queue.SetPaused(ctx, account.ID, false); err != nil {
 			return err
 		}
-		for _, kind := range w.kinds {
-			id, err := w.queue.Enqueue(ctx, jobs.Request{Kind: kind, AccountID: account.ID, IdempotencyKey: kind})
-			if err != nil {
-				return err
-			}
-			if err := w.queue.RestartFailed(ctx, id, time.Now().Add(replicaScheduleInterval)); err != nil {
-				return err
-			}
+		if err := replicasync.TickSchedule(ctx, w.queue, account.ID, w.kinds, time.Now().Add(replicaScheduleInterval)); err != nil {
+			return err
 		}
 	}
 	return nil

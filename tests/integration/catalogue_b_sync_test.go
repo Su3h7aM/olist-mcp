@@ -111,6 +111,7 @@ func TestProductCatalogueSync(t *testing.T) {
  WHERE c.account_id=$1 AND c.resource=$2 AND c.initial_load_done AND c.last_error IS NULL
   AND c.last_sync>$3 AND j.next_run_at>statement_timestamp()+interval '1 minute'`, account, resource.Name, time.Unix(0, 0), id).Scan(&latest)
 			if err == nil {
+				waitDetailDrained(t, ctx, pool, account, resource)
 				return latest
 			}
 			time.Sleep(10 * time.Millisecond)

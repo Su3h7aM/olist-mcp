@@ -104,6 +104,7 @@ func TestInvoiceSync(t *testing.T) {
 			var finished time.Time
 			if err := pool.QueryRow(deadline, `SELECT last_sync FROM replica_coverage
  WHERE account_id=$1 AND resource='invoices' AND initial_load_done AND last_sync>$2`, account, after).Scan(&finished); err == nil {
+				waitDetailDrained(t, ctx, pool, account, replica.SyncedResource("invoices"))
 				return finished
 			}
 			time.Sleep(10 * time.Millisecond)

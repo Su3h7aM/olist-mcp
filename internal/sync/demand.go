@@ -14,12 +14,41 @@ import (
 )
 
 // RequestList brings a queued observation forward and estimates when it can finish.
+//
+// A demand never pulls a list start earlier than half the resource interval
+// after its last completion (the schedule.go gap applies to demand too), so
+// a polling client cannot hold the list due for ever. When the list is fresh
+// but details are pending, the demand wakes the detail job instead of the
+// list: the client waits for details, not for a list.
 func RequestList(ctx context.Context, pool *pgxpool.Pool, account string, resource replica.Resource, now func() time.Time) (time.Duration, error) {
 	kind := JobKind(resource)
 	if kind == "" {
 		return defaultListEstimate, nil
 	}
+	t := now()
+	if resource.HasDetailStage() {
+		ready, err := resource.DetailsReady(ctx, pool, account)
+		if err != nil {
+			return 0, err
+		}
+		if !ready {
+			detailKind := DetailJobKind(resource)
+			if _, err := jobs.NewQueue(pool).WakeExisting(ctx, detailKind, account); err != nil {
+				return 0, err
+			}
+			fresh, err := listFresh(ctx, pool, account, resource, t)
+			if err != nil {
+				return 0, err
+			}
+			if fresh {
+				return detailRetryDelay(ctx, pool, account, detailKind, t)
+			}
+		}
+	}
 	if err := jobs.NewQueue(pool).RequestRun(ctx, jobs.Request{Kind: kind, AccountID: account, IdempotencyKey: kind}); err != nil {
+		return 0, err
+	}
+	if err := holdListGap(ctx, pool, account, resource, kind, t); err != nil {
 		return 0, err
 	}
 	var next time.Time
@@ -40,4 +69,67 @@ func RequestList(ctx context.Context, pool *pgxpool.Pool, account string, resour
 		}
 	}
 	return listRetryDelay(now(), next, state, attempts, duration), nil
+}
+
+// listFresh reports whether the last complete list observation still answers
+// reads, by the same rule the read path uses.
+func listFresh(ctx context.Context, pool *pgxpool.Pool, account string, resource replica.Resource, t time.Time) (bool, error) {
+	var observed *time.Time
+	err := pool.QueryRow(ctx, `SELECT list_observed_at FROM replica_coverage
+ WHERE account_id=$1 AND resource=$2`, account, resource.Name).Scan(&observed)
+	if errors.Is(err, pgx.ErrNoRows) || observed == nil || observed.IsZero() {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	_, fresh := resource.Freshness(t, true, observed, nil)
+	return fresh, nil
+}
+
+// holdListGap keeps a demanded list start out of the post-completion gap: the
+// next start stays at least half the resource interval after the last
+// completion. The completion time is stored by the database; the comparison
+// runs in the caller clock, which matches in production.
+func holdListGap(ctx context.Context, pool *pgxpool.Pool, account string, resource replica.Resource, kind string, t time.Time) error {
+	if resource.Interval <= 0 {
+		return nil
+	}
+	var completed *time.Time
+	err := pool.QueryRow(ctx, `SELECT last_sync FROM replica_coverage
+ WHERE account_id=$1 AND resource=$2`, account, resource.Name).Scan(&completed)
+	if errors.Is(err, pgx.ErrNoRows) || completed == nil || completed.IsZero() {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	earliest := completed.Add(resource.Interval / 2)
+	if !t.Before(earliest) {
+		return nil
+	}
+	_, err = pool.Exec(ctx, `UPDATE jobs SET next_run_at=$3
+ WHERE account_id=$1 AND kind=$2 AND idempotency_key=$2
+ AND state='pending' AND attempts=0 AND next_run_at<$3`, account, kind, earliest)
+	return err
+}
+
+const defaultDetailEstimate = 5 * time.Second
+
+// detailRetryDelay estimates when pending details can arrive: the wait until
+// the detail job is due plus one bounded batch, so a polling client spaces
+// its retries instead of waking the list on every poll.
+func detailRetryDelay(ctx context.Context, pool *pgxpool.Pool, account, detailKind string, t time.Time) (time.Duration, error) {
+	const maxDelay = time.Minute
+	var next time.Time
+	err := pool.QueryRow(ctx, `SELECT next_run_at FROM jobs
+ WHERE account_id=$1 AND kind=$2 AND idempotency_key=$2`, account, detailKind).Scan(&next)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return defaultDetailEstimate, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	wait := min(maxDelay, max(0, next.Sub(t)))
+	return min(maxDelay, wait+defaultDetailEstimate), nil
 }

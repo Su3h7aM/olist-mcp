@@ -112,6 +112,7 @@ func TestQuoteSync(t *testing.T) {
  WHERE c.account_id=$1 AND c.resource=$2 AND c.initial_load_done AND c.last_error IS NULL AND c.last_sync>$3`,
 				account, resource.Name, after, id).Scan(&latest)
 			if err == nil {
+				waitDetailDrained(t, ctx, pool, account, resource)
 				return latest
 			}
 			time.Sleep(10 * time.Millisecond)
@@ -656,6 +657,7 @@ func TestQuoteTemplateNullItemsAreNoObservation(t *testing.T) {
 			if err := pool.QueryRow(deadline, `SELECT last_sync FROM replica_coverage
  WHERE account_id=$1 AND resource='quote_templates' AND initial_load_done AND last_sync>$2`, firstReplicaAccount, option).Scan(&latest); err == nil {
 				option = latest
+				waitDetailDrained(t, ctx, pool, firstReplicaAccount, replica.SyncedResource("quote_templates"))
 				return
 			}
 			time.Sleep(10 * time.Millisecond)

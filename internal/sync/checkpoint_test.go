@@ -20,6 +20,20 @@ func TestEverySyncedResourceHasItsOwnJob(t *testing.T) {
 	}
 }
 
+func TestEverySyncedResourceHasItsOwnDetailJob(t *testing.T) {
+	seen := map[string]bool{}
+	for _, resource := range replica.SyncedResources() {
+		list, detail := JobKind(resource), DetailJobKind(resource)
+		if detail == "" || seen[detail] {
+			t.Errorf("resource %q has the detail job kind %q", resource.Name, detail)
+		}
+		seen[detail] = true
+		if detail <= list {
+			t.Errorf("detail job kind %q does not sort after list job kind %q", detail, list)
+		}
+	}
+}
+
 func TestReportedTotal(t *testing.T) {
 	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 	for name, test := range map[string]struct {

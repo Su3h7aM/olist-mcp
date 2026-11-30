@@ -130,6 +130,9 @@ func TestServiceOrderSync(t *testing.T) {
 				if total != want {
 					t.Fatalf("completed sweep reported %d distinct rows, want %d", total, want)
 				}
+				// The list finished; its detail job still drains. The rows
+				// below come from the detail load and its related reads.
+				waitDetailDrained(t, ctx, pool, account, replica.ServiceOrders)
 				return latest
 			}
 			time.Sleep(10 * time.Millisecond)

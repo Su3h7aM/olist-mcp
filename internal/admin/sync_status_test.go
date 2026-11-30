@@ -169,7 +169,7 @@ func TestSyncStatusLoadProgress(t *testing.T) {
 		"paused":          {checkpoint: details, loaded: 50, paused: true, load: &Load{Stage: LoadDetails, Done: 200, Of: 500}},
 		"disabled":        {checkpoint: details, loaded: 50, status: accounts.StatusDisabled, load: &Load{Stage: LoadDetails, Done: 200, Of: 500}},
 		"before one page": {checkpoint: replicasync.Checkpoint{Stage: replicasync.StageList, Sweep: 1, Started: now.Add(-time.Hour)}, loaded: 50, load: &Load{Stage: LoadList}},
-		"between stages":  {checkpoint: replicasync.Checkpoint{Sweep: 1}, loaded: 50},
+		"between stages":  {checkpoint: replicasync.Checkpoint{Sweep: 1}, loaded: 50, load: &Load{Stage: LoadDetails, Done: 200, Of: 500, Left: time.Hour}, window: rateWindow},
 		"load done":       {checkpoint: details, loaded: 50, done: true},
 	} {
 		saved, err := json.Marshal(test.checkpoint)

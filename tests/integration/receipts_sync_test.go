@@ -110,7 +110,9 @@ func testFinancialReceiptsSync(t *testing.T, parent, child replica.Resource, par
 		return time.Time{}
 	}
 	latest := wait(firstReplicaAccount, time.Unix(0, 0))
+	waitDetailDrained(t, ctx, pool, firstReplicaAccount, parent)
 	wait(secondReplicaAccount, time.Unix(0, 0))
+	waitDetailDrained(t, ctx, pool, secondReplicaAccount, parent)
 
 	assertReceipt := func(account, paid string) {
 		t.Helper()
@@ -152,13 +154,18 @@ func testFinancialReceiptsSync(t *testing.T, parent, child replica.Resource, par
 		if _, err := pool.Exec(ctx, `UPDATE `+parent.Table()+` SET detail_checked_at=statement_timestamp()-interval '45 minutes' WHERE account_id=$1`, firstReplicaAccount); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := pool.Exec(ctx, `UPDATE jobs SET checkpoint=jsonb_set(checkpoint,'{LastRefresh}',to_jsonb(statement_timestamp()-interval '2 hours')) WHERE id=$1`, ids[firstReplicaAccount]); err != nil {
+		detailKind := replicasync.DetailJobKind(parent)
+		if _, err := pool.Exec(ctx, `UPDATE jobs SET checkpoint=jsonb_set(COALESCE(checkpoint,'{}'),'{LastRefresh}',to_jsonb(statement_timestamp()-interval '2 hours'))
+ WHERE account_id=$1 AND kind=$2 AND idempotency_key=$2`, firstReplicaAccount, detailKind); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := pool.Exec(ctx, `UPDATE jobs SET next_run_at=statement_timestamp() WHERE id=$1`, ids[firstReplicaAccount]); err != nil {
+		if _, err := pool.Exec(ctx, `UPDATE jobs SET next_run_at=statement_timestamp()
+ WHERE account_id=$1 AND (id=$2 OR (kind=$3 AND idempotency_key=$3))`, firstReplicaAccount, ids[firstReplicaAccount], detailKind); err != nil {
 			t.Fatal(err)
 		}
-		return wait(firstReplicaAccount, after)
+		latest := wait(firstReplicaAccount, after)
+		waitDetailDrained(t, ctx, pool, firstReplicaAccount, parent)
+		return latest
 	}
 	assertMissing := func(missed int, deleted bool) {
 		t.Helper()
