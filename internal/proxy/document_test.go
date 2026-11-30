@@ -79,7 +79,7 @@ func TestInvoiceDocumentRequiresInvoiceReadGrant(t *testing.T) {
 	}}
 	r := httptest.NewRequest(http.MethodGet, documentURL, nil)
 	r = r.WithContext(WithCredential(r.Context(), cred))
-	assertError(t, serve(t, h.handler(t), r), errOperationDenied)
+	assertError(t, serve(t, h.handler(t), r), errRouteNotAllowed)
 	if h.upstream.calls() != 0 {
 		t.Fatal("denied request reached Olist")
 	}
@@ -110,5 +110,17 @@ func TestInvoiceDocumentExcludedFromAuthorizedJSONReads(t *testing.T) {
 	response, failure := handler.ReadAuthorized(t.Context(), defaultTestCredential, "account", catalog.InvoiceDocument, 7, nil, &Report{})
 	if response != nil || failure == nil || h.upstream.calls() != 0 {
 		t.Fatalf("JSON read returned %v, %v after %d Olist calls", response, failure, h.upstream.calls())
+	}
+}
+
+func TestJSONDocumentRefusals(t *testing.T) {
+	for _, tc := range []struct{ path, media, body string }{
+		{"/notas/7/link", "text/html", `<p>Login</p>`},
+		{"/notas/7/link", "application/json", `{"link":null}`},
+		{"/notas/7/xml", "application/json", `{"xmlNfe":42}`},
+		{"/expedicao/3/etiquetas", "application/json", `{"urls":[null]}`},
+	} {
+		h := newHarness(reply{status: http.StatusOK, body: tc.body, headers: []string{"Content-Type", tc.media}})
+		assertError(t, get(t, h.handler(t), PathPrefix+strings.TrimPrefix(tc.path, "/")+"?contas=empresa_01"), errBadResponse)
 	}
 }

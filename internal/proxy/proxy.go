@@ -157,9 +157,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		report.Status = res.Status
-		if report.OperationID == catalog.InvoiceDocument {
-			// Keep upstream HTML isolated from the Gateway origin.
-			w.Header().Set("Content-Security-Policy", "sandbox")
+		if document, live := catalog.DocumentByOperation(report.OperationID); live {
+			w.Header().Set("Cache-Control", "no-store")
+			if document.Binary() {
+				w.Header().Set("Content-Security-Policy", "sandbox")
+			}
 		}
 		forward(w, res)
 	}
@@ -195,6 +197,13 @@ func (h *Handler) serve(r *http.Request, report *Report) (*olist.Response, *fail
 	if f != nil {
 		return nil, f
 	}
+	if document, ok := target.op.Document(); ok {
+		res, failure := h.serveDocument(r.Context(), cred, target, document, report)
+		if failure == nil && !document.Binary() {
+			return tagDetail(res, report.Account)
+		}
+		return res, failure
+	}
 	isWrite := target.op.Method != http.MethodGet
 	selections, err := policy.Authorize(cred, policy.Request{OperationID: target.op.ID, Accounts: target.accounts, Parameters: target.parameters})
 	if isWrite && (h.writer == nil || !target.op.MirrorWrite()) && (err == nil || errors.Is(err, policy.DeniedOperation)) {
@@ -229,9 +238,6 @@ func (h *Handler) serve(r *http.Request, report *Report) (*olist.Response, *fail
 	selection := selections[0]
 	if len(selection.FixedFilters) != 0 {
 		report.FixedFilters = selection.FixedFilters
-	}
-	if target.op.ID == catalog.InvoiceDocument {
-		return h.readDocument(ctx, cred, accountIDs[0], target.read, url.Values(selection.Parameters), report)
 	}
 	res, f := h.readAccount(ctx, cred, accountIDs[0], target, url.Values(selection.Parameters), report)
 	if f != nil || res.Status != http.StatusOK {

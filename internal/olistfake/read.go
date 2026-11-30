@@ -12,18 +12,14 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-
-	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 )
 
 func (s *Server) read(query url.Values, path string, op operation) response {
-	switch op.ID {
-	case catalog.InvoiceDocument, "ObterLinkNotaFiscalAction", "ObterXmlNotaFiscalAction",
-		"ObterEtiquetasAgrupamentoAction", "ObterEtiquetasExpedicaoAgrupamentoAction":
+	if document, ok := op.Operation.Document(); ok {
 		if s.seed.Records[parentPath(path)] == nil {
 			return problem(http.StatusNotFound, "document owner not in seed")
 		}
-		return fictionalDocument(op.ID, query.Get("format"))
+		return fictionalDocument(document.Kind, query.Get("format"))
 	}
 	rows, seeded := s.seed.Lists[path]
 	if op.paged || op.array || seeded || op.ID == "ListarMeiosRecebimentoAction" || op.ID == "ListarArvoreCategoriasAction" {
@@ -221,16 +217,16 @@ func filterValue(row object, key string) (any, string) {
 	return field(row, key), ""
 }
 
-func fictionalDocument(operation, format string) response {
-	switch operation {
-	case "ObterLinkNotaFiscalAction":
+func fictionalDocument(kind, format string) response {
+	switch kind {
+	case "invoice_link":
 		return result(http.StatusOK, object{"link": "https://example.invalid/sandbox/invoice.pdf"})
-	case "ObterXmlNotaFiscalAction":
+	case "invoice_xml":
 		return result(http.StatusOK, object{
 			"xmlNfe":          "<NFe><infNFe>Fictional invoice</infNFe></NFe>",
 			"xmlCancelamento": "<evento><infEvento>Fictional cancellation</infEvento></evento>",
 		})
-	case "ObterEtiquetasAgrupamentoAction", "ObterEtiquetasExpedicaoAgrupamentoAction":
+	case "shipment_group_labels", "shipment_labels":
 		return result(http.StatusOK, object{"urls": fictionalLabelURLs()})
 	}
 	switch format {
