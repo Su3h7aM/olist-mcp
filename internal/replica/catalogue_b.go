@@ -177,7 +177,7 @@ func (r Resource) storeCategoryTreePage(ctx context.Context, tx Tx, account stri
 			return err
 		}
 		if scan != 0 {
-			if err := r.setPosition(ctx, tx, account, id, scan, position, body, ""); err != nil {
+			if err := r.setPosition(ctx, tx, account, id, scan, position, 0, body, ""); err != nil {
 				return err
 			}
 		}

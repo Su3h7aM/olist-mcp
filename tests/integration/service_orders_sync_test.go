@@ -3,10 +3,15 @@
 package integration
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -37,17 +42,27 @@ func TestServiceOrderSync(t *testing.T) {
 		switch req.Path {
 		case "/ordem-servico":
 			query, err := url.ParseQuery(req.RawQuery)
-			if err != nil || query.Get("limit") != "100" || query.Get("offset") != "0" {
+			if err != nil || query.Get("limit") != "100" {
 				return nil, fmt.Errorf("invalid service order pagination: %q", req.RawQuery)
 			}
 			partition := query.Get("situacao")
 			if partition == "" {
 				return &olist.Response{Status: http.StatusBadRequest}, nil
 			}
-			if partition != "6" || omit.Load() && account == firstReplicaAccount {
+			if partition == "0" && query.Get("offset") == "100" {
+				return &olist.Response{Status: http.StatusOK, Body: []byte(`{"itens":[],"paginacao":{"limit":100,"offset":100,"total":100}}`)}, nil
+			}
+			if query.Get("offset") != "0" {
+				return nil, fmt.Errorf("invalid service order offset: %q", query.Get("offset"))
+			}
+			if (partition != "3" && partition != "6") || omit.Load() && account == firstReplicaAccount {
 				body = `{"itens":[],"paginacao":{"limit":100,"offset":0,"total":0}}`
 			} else {
-				body = fmt.Sprintf(`{"itens":[{"id":42,"situacao":6,"data":"2026-11-29","dataPrevista":"2026-12-01 09:30:00","valor":123.45,"numeroOrdemServico":"OS-42","cliente":{"id":7,"nome":"Customer %s"},"marcadores":[{"descricao":"Listed"}]}],"paginacao":{"limit":100,"offset":0,"total":1}}`, name)
+				amount := "120.00"
+				if partition == "6" {
+					amount = "123.45"
+				}
+				body = fmt.Sprintf(`{"itens":[{"id":42,"situacao":6,"data":"2026-11-29","dataPrevista":"2026-12-01 09:30:00","valor":%s,"numeroOrdemServico":"OS-42","cliente":{"id":7,"nome":"Customer %s"},"marcadores":[{"descricao":"Listed"}]}],"paginacao":{"limit":100,"offset":0,"total":1}}`, amount, name)
 			}
 		case "/ordem-servico/42":
 			details.Add(1)
@@ -69,19 +84,22 @@ func TestServiceOrderSync(t *testing.T) {
 	}
 	config := jobs.DefaultConfig()
 	config.PollInterval = 5 * time.Millisecond
-	runner, err := jobs.NewRunner(queue, config, replicasync.Handlers(pool, fetch))
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logs, nil))
+	runner, err := jobs.NewRunner(queue, config, replicasync.HandlersWithLogger(pool, fetch, logger))
 	if err != nil {
 		t.Fatal(err)
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	stopped := make(chan error, 1)
 	go func() { stopped <- runner.Run(runCtx) }()
-	t.Cleanup(func() {
+	stopRunner := sync.OnceFunc(func() {
 		cancel()
 		if err := <-stopped; err != nil {
 			t.Error(err)
 		}
 	})
+	t.Cleanup(stopRunner)
 
 	var sequence int
 	run := func(account string, after time.Time) time.Time {
@@ -96,9 +114,18 @@ func TestServiceOrderSync(t *testing.T) {
 		defer stop()
 		for deadline.Err() == nil {
 			var latest time.Time
-			err := pool.QueryRow(deadline, `SELECT last_sync FROM replica_coverage
- WHERE account_id=$1 AND resource=$2 AND initial_load_done AND last_error IS NULL AND last_sync>$3`, account, replica.ServiceOrders.Name, after).Scan(&latest)
+			var total int64
+			err := pool.QueryRow(deadline, `SELECT c.last_sync,(j.checkpoint->>'Total')::bigint FROM replica_coverage c
+ JOIN jobs j ON j.account_id=c.account_id AND j.id=$4
+ WHERE c.account_id=$1 AND c.resource=$2 AND c.initial_load_done AND c.last_error IS NULL AND c.last_sync>$3`, account, replica.ServiceOrders.Name, after, id).Scan(&latest, &total)
 			if err == nil {
+				want := int64(1)
+				if omit.Load() && account == firstReplicaAccount {
+					want = 0
+				}
+				if total != want {
+					t.Fatalf("completed sweep reported %d distinct rows, want %d", total, want)
+				}
 				return latest
 			}
 			time.Sleep(10 * time.Millisecond)
@@ -219,5 +246,58 @@ func TestServiceOrderSync(t *testing.T) {
 		if err != nil || missed != sweep || deleted != (sweep == 2) || otherDeleted {
 			t.Fatalf("sweep %d: missed %d, deleted %t, other deleted %t (%v)", sweep, missed, deleted, otherDeleted, err)
 		}
+	}
+
+	kind := replicasync.JobKind(replica.ServiceOrders)
+	id, err := queue.Enqueue(ctx, jobs.Request{Kind: kind, AccountID: firstReplicaAccount, IdempotencyKey: "restart", NextRun: time.Now().Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Resume at the second page of a partition whose total has dropped to 100.
+	if _, err := pool.Exec(ctx, `UPDATE jobs SET next_run_at=clock_timestamp(), checkpoint=$2::jsonb WHERE id=$1`, id,
+		`{"Stage":"list","Sweep":1,"Offset":102,"Total":-1,"Partition":{"Active":true,"Index":2,"Base":2,"Total":101}}`); err != nil {
+		t.Fatal(err)
+	}
+	deadline, stop := context.WithTimeout(ctx, 5*time.Second)
+	defer stop()
+	for {
+		var stage string
+		if err := pool.QueryRow(deadline, `SELECT checkpoint->>'Stage' FROM jobs WHERE id=$1`, id).Scan(&stage); err != nil {
+			t.Fatal(err)
+		}
+		if stage == "" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	stopRunner()
+	var restarts int
+	for line := range bytes.SplitSeq(logs.Bytes(), []byte("\n")) {
+		if len(line) == 0 {
+			continue
+		}
+		var fields struct {
+			Message   string `json:"msg"`
+			Level     string `json:"level"`
+			Resource  string `json:"resource"`
+			Stage     string `json:"stage"`
+			Error     string `json:"error"`
+			Offset    int64  `json:"offset"`
+			Partition int    `json:"partition_index"`
+		}
+		if err := json.Unmarshal(line, &fields); err != nil {
+			t.Fatal(err)
+		}
+		if fields.Message != "replica sync sweep restarted" {
+			continue
+		}
+		restarts++
+		if fields.Level != "WARN" || fields.Resource != replica.ServiceOrders.Name || fields.Stage != replicasync.StageList ||
+			fields.Offset != 100 || fields.Partition != 2 || !strings.Contains(fields.Error, "list changed during sweep") {
+			t.Errorf("restart log fields: %+v", fields)
+		}
+	}
+	if restarts != 1 {
+		t.Fatalf("restart warnings = %d, want 1", restarts)
 	}
 }

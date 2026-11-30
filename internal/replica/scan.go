@@ -23,24 +23,39 @@ func (r Resource) StartSweep(ctx context.Context, tx Tx, account string, revisio
 }
 
 func (r Resource) CompleteSweep(ctx context.Context, tx Tx, account string, revision, total int64, reconcile bool) error {
+	_, err := r.completeSweep(ctx, tx, account, revision, &total, reconcile)
+	return err
+}
+
+// CompletePartitionedSweep publishes the union of all partitions. The same
+// row can contribute to several upstream totals.
+func (r Resource) CompletePartitionedSweep(ctx context.Context, tx Tx, account string, revision int64) (int64, error) {
+	return r.completeSweep(ctx, tx, account, revision, nil, true)
+}
+
+func (r Resource) completeSweep(ctx context.Context, tx Tx, account string, revision int64, total *int64, reconcile bool) (int64, error) {
 	if err := lockResource(ctx, tx, account); err != nil {
-		return err
+		return 0, err
 	}
-	var count int64
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM `+r.Table()+` WHERE account_id=$1 AND scan_revision=$2 AND deleted_at IS NULL`, account, revision).Scan(&count); err != nil {
-		return err
+	var observed, count int64
+	if err := tx.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE deleted_at IS NULL)
+ FROM `+r.Table()+` WHERE account_id=$1 AND scan_revision=$2`, account, revision).Scan(&observed, &count); err != nil {
+		return 0, err
 	}
-	if count != total {
-		return ErrSweepChanged
+	if total != nil {
+		observed = *total
+	}
+	if count != observed {
+		return 0, ErrSweepChanged
 	}
 	if reconcile {
 		var misplaced bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM `+r.Table()+`
  WHERE account_id=$1 AND scan_revision IS DISTINCT FROM $2 AND deleted_at IS NULL AND list_revision>$2)`, account, revision).Scan(&misplaced); err != nil {
-			return err
+			return 0, err
 		}
 		if misplaced {
-			return ErrSweepChanged
+			return 0, ErrSweepChanged
 		}
 		clearPending := ""
 		if r.HasDetailStage() {
@@ -51,19 +66,19 @@ func (r Resource) CompleteSweep(ctx context.Context, tx Tx, account string, revi
    revision=CASE WHEN missed_scans>=1 THEN $2 ELSE revision END`+clearPending+`
    WHERE account_id=$1 AND scan_revision IS DISTINCT FROM $2 AND deleted_at IS NULL
    AND revision < $2 AND COALESCE(list_revision,0) < $2`, account, revision); err != nil {
-			return err
+			return 0, err
 		}
 	}
 	tag, err := tx.Exec(ctx, `UPDATE `+r.ScanTable()+` SET ready=true WHERE account_id=$1 AND revision=$2`, account, revision)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if tag.RowsAffected() != 1 {
-		return ErrSweepChanged
+		return 0, ErrSweepChanged
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO replica_coverage (account_id,resource,list_revision) VALUES ($1,$2,$3)
  ON CONFLICT (account_id,resource) DO UPDATE SET list_revision=excluded.list_revision`, account, r.Name, revision)
-	return err
+	return count, err
 }
 
 // ReadySweep marks a sweep that walked every parent as complete. A list that
@@ -104,9 +119,12 @@ func (r Resource) invalidateOrdering(ctx context.Context, tx Tx, account string,
 	return err
 }
 
-func (r Resource) setPosition(ctx context.Context, tx Tx, account string, id, scan, position int64, body []byte, fence string) error {
+// A repeat can take a new position only after the sweep enters a new partition.
+func (r Resource) setPosition(ctx context.Context, tx Tx, account string, id, scan, position, partitionStart int64, body []byte, fence string) error {
 	tag, err := tx.Exec(ctx, `UPDATE `+r.Table()+` SET scan_revision=$3, list_position=$4, missed_scans=0
- WHERE account_id=$1 AND olist_id=$2 AND scan_revision IS DISTINCT FROM $3 AND list_item=$5 AND deleted_at IS NULL`+fence, account, id, scan, position, body)
+ WHERE account_id=$1 AND olist_id=$2
+ AND (scan_revision IS DISTINCT FROM $3 OR list_position < $6)
+ AND list_item=$5 AND deleted_at IS NULL`+fence, account, id, scan, position, body, partitionStart)
 	if err != nil {
 		return err
 	}

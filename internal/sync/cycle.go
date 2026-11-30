@@ -88,6 +88,16 @@ func (s *cycle) run(ctx context.Context, work *jobs.Work) error {
 		if restartErr := save(work, state, now.Add(time.Minute), nil); restartErr != nil {
 			return stageFailure(stageCheckpoint, telemetry.WrapCause("restart changed list sweep", restartErr))
 		}
+		if s.logger != nil {
+			offset := state.Offset
+			attrs := []slog.Attr{slog.String("resource", s.spec.Resource.Name), slog.String("account_id", work.AccountID)}
+			if state.Partition.Active {
+				offset -= state.Partition.Base
+				attrs = append(attrs, slog.Int("partition_index", state.Partition.Index))
+			}
+			attrs = append(attrs, telemetry.FailureFields(&telemetry.Failure{Offset: &offset, Cause: err})...)
+			s.logger.LogAttrs(ctx, slog.LevelWarn, "replica sync sweep restarted", attrs...)
+		}
 		return nil
 	}
 	if err != nil && ctx.Err() == nil {
@@ -128,11 +138,19 @@ func stageWord(stage string) string {
 }
 
 func save(work *jobs.Work, state Checkpoint, next time.Time, write func(context.Context, jobs.Tx) error) error {
-	body, err := json.Marshal(state)
+	body, err := encodeCheckpoint(state)
 	if err != nil {
-		return telemetry.WrapCause("encode sync checkpoint", err)
+		return err
 	}
 	return work.Save(jobs.Progress{Checkpoint: body, NextRun: next}, write)
+}
+
+func encodeCheckpoint(state Checkpoint) (json.RawMessage, error) {
+	body, err := json.Marshal(state)
+	if err != nil {
+		return nil, telemetry.WrapCause("encode sync checkpoint", err)
+	}
+	return body, nil
 }
 
 func (s *cycle) start(ctx context.Context, work *jobs.Work, previous Checkpoint, now time.Time) error {
@@ -206,20 +224,29 @@ func (s *cycle) list(ctx context.Context, work *jobs.Work, state Checkpoint, now
 	if done {
 		state.Stage = StageDetail
 	}
-	return save(work, state, now, func(ctx context.Context, tx jobs.Tx) error {
+	return work.SaveCheckpoint(now, func(ctx context.Context, tx jobs.Tx) (json.RawMessage, error) {
 		if err := s.spec.StorePage(ctx, tx, work.AccountID, page, revision, state.Sweep, incremental); err != nil {
-			return err
+			return nil, err
 		}
 		if !done {
-			return nil
+			return encodeCheckpoint(state)
 		}
-		if !incremental {
+		if partitions != 0 {
+			count, err := s.spec.Resource.CompletePartitionedSweep(ctx, tx, work.AccountID, state.Sweep)
+			if err != nil {
+				return nil, err
+			}
+			state.Total = count
+		} else if !incremental {
 			if err := s.spec.Resource.CompleteSweep(ctx, tx, work.AccountID, state.Sweep, state.Total, true); err != nil {
-				return err
+				return nil, err
 			}
 		}
 		duration := max(0, s.now().Sub(state.Started))
-		return s.spec.Resource.ObserveList(ctx, tx, work.AccountID, state.Started, &duration)
+		if err := s.spec.Resource.ObserveList(ctx, tx, work.AccountID, state.Started, &duration); err != nil {
+			return nil, err
+		}
+		return encodeCheckpoint(state)
 	})
 }
 

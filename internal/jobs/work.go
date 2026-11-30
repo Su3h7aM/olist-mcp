@@ -41,6 +41,22 @@ func (w *Work) Save(progress Progress, write func(context.Context, Tx) error) er
 	if progress.Done && !progress.NextRun.IsZero() {
 		return telemetry.NewCause("job cannot complete and reschedule together")
 	}
+	return w.save(progress, func(ctx context.Context, tx Tx) (json.RawMessage, error) {
+		if write != nil {
+			if err := write(ctx, tx); err != nil {
+				return nil, err
+			}
+		}
+		return progress.Checkpoint, nil
+	})
+}
+
+// SaveCheckpoint commits a checkpoint derived from the writes in the transaction.
+func (w *Work) SaveCheckpoint(next time.Time, write func(context.Context, Tx) (json.RawMessage, error)) error {
+	return w.save(Progress{NextRun: next}, write)
+}
+
+func (w *Work) save(progress Progress, write func(context.Context, Tx) (json.RawMessage, error)) error {
 	l := w.lease
 	if err := l.lock(w.ctx); err != nil {
 		return err
@@ -56,10 +72,9 @@ func (w *Work) Save(progress Progress, write func(context.Context, Tx) error) er
 		return err
 	}
 	defer rollback(tx)
-	if write != nil {
-		if err := write(ctx, writeTx{tx}); err != nil {
-			return err
-		}
+	progress.Checkpoint, err = write(ctx, writeTx{tx})
+	if err != nil {
+		return err
 	}
 	if err := l.record(ctx, tx, progress); err != nil {
 		return err

@@ -9,7 +9,7 @@ import (
 )
 
 // listPartition tracks progress inside one filter value. The main offset counts
-// rows across all values, so a sweep assigns one position to each observed row.
+// observations across all values, including repeat rows.
 type listPartition struct {
 	// Active distinguishes a partitioned sweep from old checkpoints.
 	Active      bool
@@ -50,11 +50,11 @@ func (c *Checkpoint) advanceList(page *replica.ListPage, offset int64, partition
 	if partitions == 0 {
 		return end, nil
 	}
+	page.PartitionStart = c.Partition.Base
 	c.Partition.Total = localTotal
 	c.Total = -1
 	if end {
 		if c.Partition.Index == partitions-1 {
-			c.Total = c.Offset
 			return true, nil
 		}
 		c.Partition = listPartition{Active: true, Index: c.Partition.Index + 1, Base: c.Offset}

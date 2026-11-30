@@ -21,9 +21,11 @@ const (
 // ListPage is an upstream list page. The metadata must agree with the records.
 type ListPage struct {
 	// TotalUnknown indicates a full array page that needs another fetch.
-	TotalUnknown bool                                 `json:"-"`
-	Items        []json.RawMessage                    `json:"itens"`
-	Page         struct{ Limit, Offset, Total int64 } `json:"paginacao"`
+	TotalUnknown bool `json:"-"`
+	// PartitionStart is the first position of this partition in the sweep.
+	PartitionStart int64                                `json:"-"`
+	Items          []json.RawMessage                    `json:"itens"`
+	Page           struct{ Limit, Offset, Total int64 } `json:"paginacao"`
 }
 
 // DecodeListPage validates pagination and detects short upstream pages.

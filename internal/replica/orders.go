@@ -132,7 +132,7 @@ WHERE p.write_revision <= excluded.revision AND (p.deleted_at IS NULL OR p.revis
 			return err
 		}
 		if scan != 0 {
-			if err := Orders.setPosition(ctx, tx, account, id, scan, page.Page.Offset+int64(i), body, " AND write_revision <= $3"); err != nil {
+			if err := Orders.setPosition(ctx, tx, account, id, scan, page.Page.Offset+int64(i), page.PartitionStart, body, " AND write_revision <= $3"); err != nil {
 				return err
 			}
 		}

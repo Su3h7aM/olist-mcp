@@ -141,7 +141,7 @@ func (r FinancialAccount) StorePage(ctx context.Context, tx Tx, account string, 
 			return err
 		}
 		if scan != 0 {
-			if err := r.setPosition(ctx, tx, account, id, scan, page.Page.Offset+int64(i), body, ""); err != nil {
+			if err := r.setPosition(ctx, tx, account, id, scan, page.Page.Offset+int64(i), page.PartitionStart, body, ""); err != nil {
 				return err
 			}
 		}

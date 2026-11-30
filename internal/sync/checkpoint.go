@@ -18,8 +18,9 @@ const (
 // to tell how far a load is.
 type Checkpoint struct {
 	Stage string
-	// Offset is the number of records that the list stage read, of Total, the
-	// number that Olist reports for the list. Total is -1 while the size of an array list is unknown.
+	// Offset counts observations read in the list stage. Total is the list size,
+	// or -1 if unknown. For a partitioned list, Total counts distinct records
+	// after the list stage completes.
 	Offset, Total int64
 	Partition     listPartition `json:",omitzero"`
 	// Sweep is the revision of a full list; zero for a list of changes only.
@@ -41,8 +42,7 @@ type relatedCheckpoint struct {
 	Reads        []replica.RelatedRead
 }
 
-// ReportedTotal is the number of records that Olist reported for the last full
-// list. It is unknown after a list of changes only, and before the first page
+// ReportedTotal is the number of records in the last full list. It is unknown after a list of changes only, and before the first page
 // of a list.
 func (c Checkpoint) ReportedTotal() (int64, bool) {
 	read := c.Offset > 0 || c.Stage == StageDetail || c.Stage == "" && !c.LastFull.IsZero()
