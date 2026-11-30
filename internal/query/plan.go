@@ -67,7 +67,6 @@ type readRefusal struct{ Code, Message string }
 func (r readRefusal) Error() string { return r.Message }
 
 var (
-	invalidReadSelection = readRefusal{"invalid_arguments", "Use fields and filters listed for the selected resource."}
 	deniedReadModule     = readRefusal{"permission_denied", "Select resources you can read in all selected accounts."}
 	unsupportedReadGrant = readRefusal{"unsupported_fixed_filter", "Select an account with supported fixed filters."}
 	limitedRead          = readRefusal{"query_limit", "Select fewer rows, fields, relations, or filter values."}
@@ -109,6 +108,7 @@ type boundPredicate struct {
 }
 
 type planner struct {
+	rootEntity  string
 	model       readModel
 	tableFor    func(string) (string, bool)
 	grants      []readGrant
@@ -119,13 +119,23 @@ type planner struct {
 func (m readModel) planRead(tableFor func(string) (string, bool), request readRequest, grants []readGrant, limits readLimits) (readPlan, error) {
 	var plan readPlan
 	aggregate := request.Count || len(request.Sum) != 0
+	fieldArg, allowedField := "fields", anyField
 	if aggregate {
-		if request.ID != 0 || request.After != nil || len(request.Include) != 0 || len(request.Fields) != 0 {
-			return plan, readRefusal{"invalid_arguments", "Use groups and metrics in a separate query from record fields or relations."}
+		const hint = "Remove this argument when you use count or sum."
+		switch {
+		case request.ID != 0:
+			return plan, invalidArgument(request.Entity, "id", hint, nil)
+		case request.After != nil:
+			return plan, invalidArgument(request.Entity, "cursor", hint, nil)
+		case len(request.Include) != 0:
+			return plan, invalidArgument(request.Entity, "include", hint, nil)
+		case len(request.Fields) != 0:
+			return plan, invalidArgument(request.Entity, "fields", hint, nil)
 		}
 		request.Fields = request.GroupBy
-	} else if len(request.GroupBy) != 0 || len(request.Fields) == 0 {
-		return plan, invalidReadSelection
+		fieldArg, allowedField = "group_by", groupField
+	} else if len(request.GroupBy) != 0 {
+		return plan, invalidArgument(request.Entity, "group_by", "Add count or sum to group records.", nil)
 	}
 	if len(grants) == 0 {
 		return plan, deniedReadModule
@@ -133,8 +143,17 @@ func (m readModel) planRead(tableFor func(string) (string, bool), request readRe
 	if len(grants) > limits.Accounts {
 		return plan, readRefusal{"query_limit", "Select fewer accounts."}
 	}
-	if request.ID < 0 || request.ID > 0 && (len(grants) != 1 || request.Offset != 0 || request.After != nil || request.Limit > 1) || request.After != nil && request.Offset != 0 {
-		return plan, invalidReadSelection
+	switch {
+	case request.ID < 0:
+		return plan, invalidArgument(request.Entity, "id", "Use a positive integer.", nil)
+	case request.ID > 0 && len(grants) != 1:
+		return plan, invalidArgument(request.Entity, "accounts", "Select one account when you use id.", nil)
+	case request.Offset != 0 && (request.ID > 0 || request.After != nil):
+		return plan, invalidArgument(request.Entity, "offset", "Remove the offset when you use id or a cursor.", nil)
+	case request.ID > 0 && request.After != nil:
+		return plan, invalidArgument(request.Entity, "cursor", "Remove the cursor when you use id.", nil)
+	case request.ID > 0 && request.Limit > 1:
+		return plan, invalidArgument(request.Entity, "limit", "Use a limit of 1 when you use id.", nil)
 	}
 	if request.Offset < 0 || request.Offset > limits.Offset {
 		return plan, readRefusal{"query_limit", "Use a smaller offset or use the page cursor."}
@@ -153,14 +172,14 @@ func (m readModel) planRead(tableFor func(string) (string, bool), request readRe
 		plan.AccountSlugs = append(plan.AccountSlugs, grant.AccountSlug)
 	}
 	if request.After != nil && (request.After.OlistID < 1 || !slices.Contains(plan.AccountIDs, request.After.AccountID)) {
-		return readPlan{}, invalidReadSelection
+		return readPlan{}, invalidCursor
 	}
 	entity := slices.IndexFunc(m.entities, func(entity entityDescriptor) bool { return entity.name == request.Entity })
-	if entity == -1 || request.ID == 0 && m.entities[entity].listOperation == "" || request.ID != 0 && m.entities[entity].demand.operation == "" {
-		return readPlan{}, invalidReadSelection
+	if entity == -1 || m.entities[entity].operationFor(request.ID) == "" {
+		return readPlan{}, invalidArgument(request.Entity, "entity", "Select an entity that supports this read.", nil)
 	}
-	p := planner{model: m, tableFor: tableFor, grants: grants, limits: limits}
-	root, err := p.selector(entity, request.readSelection, 1, 1, request.ID != 0)
+	p := planner{rootEntity: request.Entity, model: m, tableFor: tableFor, grants: grants, limits: limits}
+	root, err := p.selector(entity, request.readSelection, "", fieldArg, allowedField, 1, 1, request.ID != 0)
 	if err != nil {
 		return readPlan{}, err
 	}
@@ -169,26 +188,24 @@ func (m readModel) planRead(tableFor func(string) (string, bool), request readRe
 	}
 	for i, name := range request.Sum {
 		field, ok := queryField(root.Entity, name)
-		if !ok || field.kind != decimal || slices.Contains(request.Sum[:i], name) {
-			return readPlan{}, invalidReadSelection
+		if !ok || !sumField(field) {
+			return readPlan{}, invalidArgument(request.Entity, argumentIndex("sum", i), "Select a numeric field that supports sum.", fieldChoices(root.Entity, sumField))
+		}
+		if slices.Contains(request.Sum[:i], name) {
+			return readPlan{}, invalidArgument(request.Entity, argumentIndex("sum", i), "Select each field once.", nil)
 		}
 		root.require(field.observed)
 		plan.Sum = append(plan.Sum, field)
-	}
-	if aggregate && slices.ContainsFunc(root.Fields, func(f fieldDescriptor) bool { return f.documentPath != "" }) {
-		return readPlan{}, invalidReadSelection
 	}
 	plan.Root, plan.ID, plan.Offset, plan.After, plan.EstRows = root, request.ID, request.Offset, request.After, p.rows
 	plan.Count = request.Count
 	return plan, nil
 }
 
-func (p *planner) selector(index int, s readSelection, depth, parentRows int, toOne bool) (*selectorPlan, error) {
+func (p *planner) selector(index int, s readSelection, prefix, fieldArg string, allowedField func(fieldDescriptor) bool, depth, parentRows int, toOne bool) (*selectorPlan, error) {
 	entity := p.model.entities[index]
-	for _, grant := range p.grants {
-		if entity.module != "" && !grant.ReadModules[entity.module] {
-			return nil, deniedReadModule
-		}
+	if !p.allowsModule(entity.module) {
+		return nil, deniedReadModule
 	}
 	table, ok := p.tableFor(entity.name)
 	if !ok || !columnName(table) {
@@ -214,8 +231,8 @@ func (p *planner) selector(index int, s readSelection, depth, parentRows int, to
 	}
 	p.nodes++
 	p.rows += rows * parentRows
-	if depth > 1 && len(s.Fields) == 0 || len(s.Fields) > len(entity.fields) || len(s.Include) > len(p.model.relations) {
-		return nil, invalidReadSelection
+	if fieldArg == "fields" && len(s.Fields) == 0 {
+		return nil, invalidArgument(p.rootEntity, prefix+fieldArg, "Select at least one field.", fieldChoices(entity, allowedField))
 	}
 	if len(s.Fields) > p.limits.Nodes-p.nodes {
 		return nil, limitedRead
@@ -223,17 +240,20 @@ func (p *planner) selector(index int, s readSelection, depth, parentRows int, to
 	p.nodes += len(s.Fields)
 	plan := &selectorPlan{Entity: entity, Table: table, Limit: s.Limit}
 	seenFields := make(map[string]bool, len(s.Fields))
-	for _, name := range s.Fields {
+	for i, name := range s.Fields {
 		field, ok := queryField(entity, name)
-		if !ok || seenFields[name] {
-			return nil, invalidReadSelection
+		if !ok || !allowedField(field) {
+			return nil, invalidArgument(p.rootEntity, argumentIndex(prefix+fieldArg, i), "Select an allowed field.", fieldChoices(entity, allowedField))
+		}
+		if seenFields[name] {
+			return nil, invalidArgument(p.rootEntity, argumentIndex(prefix+fieldArg, i), "Select each field once.", nil)
 		}
 		seenFields[name] = true
 		plan.Fields = append(plan.Fields, field)
 		plan.require(field.observed)
 	}
-	for _, pred := range s.Where {
-		bound, err := p.predicate(entity, pred)
+	for i, pred := range s.Where {
+		bound, err := p.predicate(entity, pred, argumentIndex(prefix+"where", i))
 		if err != nil {
 			return nil, err
 		}
@@ -251,7 +271,7 @@ func (p *planner) selector(index int, s readSelection, depth, parentRows int, to
 			if slices.ContainsFunc(s.Where, func(caller readPredicate) bool { return caller.Field == pred.Field }) {
 				return nil, readRefusal{"fixed_filter_override", "Remove the filter set by your access permissions."}
 			}
-			bound, err := p.predicate(entity, pred)
+			bound, err := p.predicate(entity, pred, "")
 			if err != nil {
 				return nil, unsupportedReadGrant
 			}
@@ -260,19 +280,20 @@ func (p *planner) selector(index int, s readSelection, depth, parentRows int, to
 		}
 	}
 	seenEdges := make(map[string]bool, len(s.Include))
-	for _, include := range s.Include {
+	for i, include := range s.Include {
+		path := argumentIndex(prefix+"include", i)
 		if seenEdges[include.Relation] {
-			return nil, invalidReadSelection
+			return nil, invalidArgument(p.rootEntity, path+".relation", "Select each relation once.", nil)
 		}
 		seenEdges[include.Relation] = true
 		edgeIndex := slices.IndexFunc(p.model.relations, func(e relationDescriptor) bool {
 			return e.from == index && e.name == include.Relation
 		})
 		if edgeIndex == -1 {
-			return nil, invalidReadSelection
+			return nil, invalidArgument(p.rootEntity, path+".relation", "Select an allowed relation.", p.relationChoices(index))
 		}
 		edge := p.model.relations[edgeIndex]
-		child, err := p.selector(edge.to, include.readSelection, depth+1, parentRows*rows, !edge.collection)
+		child, err := p.selector(edge.to, include.readSelection, path+".", "fields", anyField, depth+1, parentRows*rows, !edge.collection)
 		if err != nil {
 			return nil, err
 		}
@@ -283,9 +304,7 @@ func (p *planner) selector(index int, s readSelection, depth, parentRows int, to
 }
 
 func (s *selectorPlan) require(o observation) {
-	if o != eitherObservation {
-		s.Observation |= o
-	}
+	s.Observation |= o
 }
 
 func queryField(entity entityDescriptor, name string) (fieldDescriptor, bool) {
@@ -297,37 +316,34 @@ func queryField(entity entityDescriptor, name string) (fieldDescriptor, bool) {
 	return fieldDescriptor{}, false
 }
 
-func (p *planner) predicate(entity entityDescriptor, input readPredicate) (boundPredicate, error) {
+func (p *planner) predicate(entity entityDescriptor, input readPredicate, path string) (boundPredicate, error) {
 	field, exists := queryField(entity, input.Field)
-	operator, known := vocabulary.Olist(vocabulary.Filter, "", input.Operator)
-	if !exists || field.indexKey == "" || !known || len(input.Values) == 0 {
-		return boundPredicate{}, invalidReadSelection
+	if !exists || !filterField(field) {
+		return boundPredicate{}, invalidArgument(p.rootEntity, path+".field", "Select a field that supports filters.", fieldChoices(entity, filterField))
 	}
-	switch operator {
-	case "in":
+	operator, known := vocabulary.Olist(vocabulary.Filter, "", input.Operator)
+	if !known || !slices.Contains(filterOperators(field), operator) {
+		return boundPredicate{}, invalidArgument(p.rootEntity, path+".operator", "Select an operator for this field.", filterOperatorChoices(field))
+	}
+	if operator == "in" {
+		if len(input.Values) == 0 {
+			return boundPredicate{}, invalidArgument(p.rootEntity, path+".values", "Supply at least one filter value.", nil)
+		}
 		if len(input.Values) > p.limits.InValues {
 			return boundPredicate{}, readRefusal{"query_limit", "Use fewer values in the filter."}
 		}
-	case "gte", "lte":
-		if field.rangeKey == "" || len(input.Values) != 1 {
-			return boundPredicate{}, invalidReadSelection
-		}
-	case "eq":
-		if len(input.Values) != 1 {
-			return boundPredicate{}, invalidReadSelection
-		}
-	default:
-		return boundPredicate{}, invalidReadSelection
+	} else if len(input.Values) != 1 {
+		return boundPredicate{}, invalidArgument(p.rootEntity, path+".values", "Supply one filter value for this operator.", nil)
 	}
 	if p.nodes >= p.limits.Nodes {
 		return boundPredicate{}, limitedRead
 	}
 	p.nodes++
 	bound := boundPredicate{Field: field, Operator: operator, Values: make([]any, 0, len(input.Values))}
-	for _, input := range input.Values {
+	for i, input := range input.Values {
 		value, ok := predicateValue(field, input)
 		if !ok {
-			return boundPredicate{}, invalidReadSelection
+			return boundPredicate{}, invalidArgument(p.rootEntity, argumentIndex(path+".values", i), filterValueHint(field), enumChoices(field))
 		}
 		bound.Values = append(bound.Values, value)
 	}
@@ -362,7 +378,7 @@ func predicateValue(field fieldDescriptor, input json.RawMessage) (any, bool) {
 		if err := json.Unmarshal(input, &number); err != nil {
 			return nil, false
 		}
-		return number, field.column != "olist_id" || number > 0
+		return number, !field.positiveID || number > 0
 	case decimal:
 		var value string
 		var number pgtype.Numeric

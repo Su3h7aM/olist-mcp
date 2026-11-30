@@ -220,6 +220,7 @@ func registryField(table string, col replica.ReadColumn, observed observation, e
 	}
 	if col.Name == "olist_id" {
 		f.name = "id"
+		f.positiveID = true
 	}
 	if f.kind == decimal && monetaryColumn(col.Name) {
 		f.unit = "BRL"

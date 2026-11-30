@@ -783,6 +783,25 @@ A retry after an uncertain result is safe because its worst outcome (`invalid_gr
 
 **Consequences.** Both foreign keys and both joins stay. No per-table branch in `internal/query`.
 
+### D0074: A list read proves each observation by completion; a known-ID read by age
+
+- Date: 2026-11-30
+- Issue: 0100 (P0100-1)
+- Category: Architecture
+- Status: accepted (coordinator)
+
+**Context.** The MCP refused list reads that used detail-only fields, owned collections or reference includes whenever a parent detail was older than the resource interval. On the pilot, 380 of 425 orders had older details, so `orders` with `items` never answered. Detail checks can take longer than the list interval, so an age check on every row contradicts D0072.
+
+**Decision.**
+
+- A list read proves each observation it uses on its own: a detail-only field or an owned collection (D0073) needs the row's detail loaded once and `detail_pending` false; a collection with its own fetch needs a completed fetch within the interval of its sync stage (receipts: the parent detail refresh policy, one hour), or the resource interval when the stage has none.
+- A reference include proves the parent's foreign key by the observation that writes it (registry data): a key from the list page by the list, a key from the detail by the completion rule above. The target proves its own observations.
+- Precondition: an owned collection is written in the same transaction as the parent detail, and `detail_pending` is set when the parent payload changes.
+- A known-ID read keeps the age limit and loads on demand.
+- The answer carries no data-age field yet; D0058 keeps freshness internal (follow-up if a contract field is wanted).
+
+**Consequences.** Nested list reads answer during the first detail load and long detail sweeps. A list answer can include a detail that is older than the resource interval but complete; the sync keeps bounding it.
+
 ### D0075: The sandbox fake serves fictional documents
 
 - Date: 2026-11-30

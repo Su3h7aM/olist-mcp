@@ -22,11 +22,18 @@ type readInput struct {
 func (r *TypedReader) Read(ctx context.Context, credential *policy.Credential, raw json.RawMessage, actions ReadActions) (ReadPage, error) {
 	ctx, cancel := context.WithTimeout(ctx, ReadTimeout)
 	defer cancel()
+	var header struct {
+		Entity string `json:"entity"`
+	}
+	_ = json.Unmarshal(raw, &header)
 	var input readInput
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&input) != nil || input.ID != 0 && len(input.Accounts) != 1 {
-		return ReadPage{}, invalidReadSelection
+	if err := decoder.Decode(&input); err != nil {
+		return ReadPage{}, invalidArgument(header.Entity, rejectedArgumentPath(raw), "Use the argument names and types in the read schema.", nil)
+	}
+	if input.ID != 0 && len(input.Accounts) != 1 {
+		return ReadPage{}, invalidArgument(input.Entity, "accounts", "Select one account when you use id.", nil)
 	}
 	if input.Limit == 0 {
 		input.Limit = 10
@@ -36,13 +43,18 @@ func (r *TypedReader) Read(ctx context.Context, credential *policy.Credential, r
 	}
 	index := slices.IndexFunc(r.model.entities, func(e entityDescriptor) bool { return e.name == input.Entity })
 	if index == -1 {
-		return ReadPage{}, invalidReadSelection
+		var choices []string
+		if credential != nil && credential.ID != "" {
+			for _, entity := range r.model.entities {
+				if entity.operationFor(input.ID) != "" && len(filterSchemaAccounts(credential.Accounts, entity.module)) != 0 {
+					choices = append(choices, entity.name)
+				}
+			}
+		}
+		return ReadPage{}, invalidArgument(input.Entity, "entity", "Select an allowed entity.", choices)
 	}
 	entity := r.model.entities[index]
-	operation := entity.listOperation
-	if input.ID > 0 {
-		operation = entity.demand.operation
-	}
+	operation := entity.operationFor(input.ID)
 	selected, err := policy.Authorize(credential, policy.Request{OperationID: operation, Accounts: input.Accounts})
 	if err != nil {
 		return ReadPage{}, deniedReadModule
@@ -91,6 +103,13 @@ func (r *TypedReader) Read(ctx context.Context, credential *policy.Credential, r
 		input.Offset = 0
 	}
 	return r.execute(ctx, input.readRequest, grants, slugs, cursor, scope, actions)
+}
+
+func (e entityDescriptor) operationFor(id int64) string {
+	if id > 0 {
+		return e.demand.operation
+	}
+	return e.listOperation
 }
 
 func cursorScope(credential *policy.Credential, input readInput, grants []readGrant) [32]byte {

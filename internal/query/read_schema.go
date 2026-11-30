@@ -8,7 +8,6 @@ import (
 
 	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/policy"
-	"github.com/Su3h7aM/olist-mcp/internal/vocabulary"
 )
 
 type schema map[string]any
@@ -40,19 +39,9 @@ func (r *TypedReader) ReadSchema(credential *policy.Credential) map[string]any {
 			props["cursor"] = schema{"type": "string", "maxLength": 2048, "description": "Resume the same query using the returned cursor."}
 			props["offset"] = schema{"type": "integer", "minimum": 0, "maximum": runtimeReadLimits.Offset}
 			props["count"] = schema{"type": "boolean"}
-			var groupFields []string
-			for _, f := range entity.fields {
-				if f.documentPath == "" {
-					groupFields = append(groupFields, f.name)
-				}
-			}
+			groupFields := fieldChoices(entity, groupField)
 			props["group_by"] = arraySchema(enumSchema(groupFields), len(groupFields))
-			var measures []string
-			for _, f := range entity.fields {
-				if f.kind == decimal {
-					measures = append(measures, f.name)
-				}
-			}
+			measures := fieldChoices(entity, sumField)
 			if len(measures) > 0 {
 				props["sum"] = arraySchema(enumSchema(measures), len(measures))
 			}
@@ -124,14 +113,11 @@ func (b *discovery) fieldProperties(entity entityDescriptor) schema {
 		var enumDescriptions []string
 		for _, field := range entity.fields {
 			fields = append(fields, field.name)
-			choices := make([]string, 0, len(field.enumValues))
-			for _, value := range field.enumValues {
-				choices = append(choices, value.slug)
-			}
+			choices := enumChoices(field)
 			if len(choices) != 0 {
 				enumDescriptions = append(enumDescriptions, field.name+" values are "+strings.Join(choices, ", ")+".")
 			}
-			if field.indexKey == "" {
+			if !filterField(field) {
 				continue
 			}
 			values := schema{"type": "string", "maxLength": 256}
@@ -149,15 +135,8 @@ func (b *discovery) fieldProperties(entity entityDescriptor) schema {
 			case field.kind == decimal:
 				values["pattern"] = `^-?[0-9]+(\.[0-9]+)?$`
 			}
-			operators := []string{"eq", "in"}
-			if field.rangeKey != "" {
-				operators = append(operators, "gte", "lte")
-			}
-			for i, op := range operators {
-				operators[i], _ = vocabulary.English(vocabulary.Filter, "", op)
-			}
 			predicates = append(predicates, objectSchema(schema{
-				"field": enumSchema([]string{field.name}), "operator": enumSchema(operators),
+				"field": enumSchema([]string{field.name}), "operator": enumSchema(filterOperatorChoices(field)),
 				"values": arraySchema(values, runtimeReadLimits.InValues),
 			}, "field", "operator", "values"))
 		}

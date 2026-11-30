@@ -2,6 +2,7 @@ package query
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -94,6 +95,55 @@ func TestPlanReadRefusals(t *testing.T) {
 			refusal, ok := err.(readRefusal)
 			if !ok || refusal.Code != tc.code || plan.Root != nil {
 				t.Fatalf("got plan %+v and error %#v, want refusal %q", plan, err, tc.code)
+			}
+		})
+	}
+}
+
+func TestReadArgumentDiagnostics(t *testing.T) {
+	model, err := testReadModel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	grants := []readGrant{{AccountID: accountA, ReadModules: map[string]bool{"orders": true, "products": true}}}
+	for _, tc := range []struct {
+		input, path, hint string
+	}{
+		{`{"fields":["unknown"]}`, "fields[0]", "Allowed values are id, order_number, status, amount, created_at."},
+		{`{"fields":["id","id"]}`, "fields[1]", "Select each field once."},
+		{`{}`, "fields", "Select at least one field."},
+		{`{"fields":["id"],"include":[{"relation":"items","limit":1}]}`, "include[0].fields", "Allowed values are quantity."},
+		{`{"fields":["id"],"include":[{"relation":"items","fields":["quantity","missing"],"limit":1}]}`, "include[0].fields[1]", "Allowed values are quantity."},
+		{`{"fields":["id"],"include":[{"relation":"items","fields":["quantity"],"limit":1,"include":[{"relation":"product","fields":["missing"]}]}]}`, "include[0].include[0].fields[0]", "Allowed values are id, description."},
+		{`{"fields":["id"],"include":[{"relation":"unknown"}]}`, "include[0].relation", "Select an allowed relation."},
+		{`{"fields":["id"],"include":[{"relation":"items","fields":["quantity"],"limit":1},{"relation":"items"}]}`, "include[1].relation", "Select each relation once."},
+		{`{"fields":["id"],"where":[{"field":"created_at","operator":"eq","values":[1]}]}`, "where[0].field", "Allowed values are id, order_number, status."},
+		{`{"fields":["id"],"where":[{"field":"status","operator":"gte","values":["open"]}]}`, "where[0].operator", "Allowed values are eq, in."},
+		{`{"fields":["id"],"where":[{"field":"id","operator":"other","values":[1]}]}`, "where[0].operator", "Allowed values are eq, in, gte, lte."},
+		{`{"fields":["id"],"where":[{"field":"id","operator":"eq","values":[1,2]}]}`, "where[0].values", "Supply one filter value"},
+		{`{"fields":["id"],"where":[{"field":"id","operator":"in","values":[]}]}`, "where[0].values", "Supply at least one filter value."},
+		{`{"fields":["id"],"where":[{"field":"id","operator":"in","values":[1,0]}]}`, "where[0].values[1]", "Use a positive integer."},
+		{`{"fields":["id"],"where":[{"field":"status","operator":"eq","values":["unknown"]}]}`, "where[0].values[0]", "See the read schema for allowed values."},
+		{`{"count":true,"group_by":["unknown"]}`, "group_by[0]", "Select an allowed field."},
+		{`{"sum":["id"]}`, "sum[0]", "Allowed values are amount."},
+		{`{"sum":["amount","amount"]}`, "sum[1]", "Select each field once."},
+		{`{"count":true,"fields":["id"]}`, "fields", "Remove this argument when you use count or sum."},
+		{`{"count":true,"id":2}`, "id", "Remove this argument when you use count or sum."},
+		{`{"count":true,"include":[{"relation":"items"}]}`, "include", "Remove this argument when you use count or sum."},
+		{`{"group_by":["status"]}`, "group_by", "Add count or sum"},
+		{`{"id":-1,"fields":["id"]}`, "id", "Use a positive integer."},
+		{`{"id":1,"fields":["id"],"offset":1}`, "offset", "Remove the offset"},
+		{`{"id":1,"fields":["id"],"limit":2}`, "limit", "Use a limit of 1"},
+	} {
+		t.Run(tc.path+"/"+tc.hint, func(t *testing.T) {
+			request := readRequest{Entity: "orders", readSelection: readSelection{Limit: 1}}
+			if err := json.Unmarshal([]byte(tc.input), &request); err != nil {
+				t.Fatal(err)
+			}
+			_, err := model.planRead(queryTestTable, request, grants, runtimeReadLimits)
+			problem := PublicReadError(err)
+			if problem.Code != "invalid_arguments" || !strings.HasPrefix(problem.Message, "Entity orders, "+tc.path+". ") || !strings.Contains(problem.Message, tc.hint) {
+				t.Fatalf("got %+v, want orders, %s and %q", problem, tc.path, tc.hint)
 			}
 		})
 	}

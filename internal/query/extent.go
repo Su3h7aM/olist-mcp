@@ -39,7 +39,7 @@ func (r *TypedReader) proveExtent(ctx context.Context, tx pgx.Tx, plan readPlan,
 			}
 		} else {
 			if spec.ListOperation == "" {
-				return nil, nil, invalidReadSelection
+				return nil, nil, invalidArgument(root.Entity.name, "entity", "Select an entity that supports lists.", nil)
 			}
 			var generation readGeneration
 			var observed time.Time
@@ -130,7 +130,7 @@ func (r *TypedReader) proveRelations(ctx context.Context, tx pgx.Tx, selector *s
 	if knownID && !root {
 		// A known-ID read can use the reference identity without loading the target.
 		// It still checks the target detail before using its data or relations.
-		usesTargetData := func(f fieldDescriptor) bool { return f.column != "olist_id" }
+		usesTargetData := func(f fieldDescriptor) bool { return !f.positiveID && f.documentPath == "" }
 		requiresDetail = requiresDetail || len(selector.Include) != 0 || slices.ContainsFunc(selector.Fields, usesTargetData) ||
 			slices.ContainsFunc(selector.Where, func(p boundPredicate) bool { return usesTargetData(p.Field) }) ||
 			slices.ContainsFunc(selector.Fixed[account], func(p boundPredicate) bool { return usesTargetData(p.Field) })

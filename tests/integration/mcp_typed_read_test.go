@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -108,6 +109,34 @@ func TestTypedMCPRead(t *testing.T) {
 	}
 	if refused := readMCP(t, g, partner.Token, `{"entity":"orders","fields":["id"],"where":[{"field":"status","operator":"eq","values":["approved"]}]}`); refused.Error == nil || refused.Error.Code != "fixed_filter_override" {
 		t.Fatalf("fixed override = %+v", refused)
+	}
+	for _, tc := range []struct{ args, path string }{
+		{`{"entity":"orders","fields":["id"],"include":[{"relation":"items","fields":["quantity","bad_field"],"limit":3}]}`, "include[0].fields[1]"},
+		{`{"fields":["id"],"include":[{"relation":"items","fields":["quantity",2],"limit":3}],"entity":"orders"}`, "include[0].fields[1]"},
+		{`{"entity":"orders","fields":["id"],"include":[{"relation":"items","fields":["quantity"],"limits":3}]}`, "include[0].limits"},
+		{`{"entity":"orders","id":42,"fields":["id"]}`, "accounts"},
+		{`{"entity":"unknown","fields":["id"]}`, "entity"},
+	} {
+		got := readMCP(t, g, partner.Token, tc.args)
+		entity := "orders"
+		if tc.path == "entity" {
+			entity = "unknown"
+		}
+		if got.Error == nil || got.Error.Code != "invalid_arguments" || !strings.HasPrefix(got.Error.Message, "Entity "+entity+", "+tc.path+".") {
+			t.Fatalf("%s = %+v", tc.path, got)
+		}
+		if tc.path == "entity" && !strings.Contains(got.Error.Message, "Allowed values are orders.") {
+			t.Fatalf("entity choices = %+v", got)
+		}
+	}
+	badRelation := readMCP(t, g, partner.Token, `{"entity":"orders","fields":["id"],"include":[{"relation":"missing"}]}`)
+	if badRelation.Error == nil || badRelation.Error.Code != "invalid_arguments" {
+		t.Fatalf("unknown relation = %+v", badRelation)
+	}
+	_, list, found := strings.Cut(badRelation.Error.Message, "Allowed values are ")
+	choices := strings.Split(strings.TrimSuffix(list, "."), ", ")
+	if !found || !slices.Contains(choices, "items") || slices.Contains(choices, "customer") {
+		t.Fatalf("granted relation choices = %+v", badRelation)
 	}
 	res := sendMCP(t, g, partner.Token, "tools/list", "", `{}`)
 	var listed struct {

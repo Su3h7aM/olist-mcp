@@ -36,7 +36,7 @@ type fieldDescriptor struct {
 	unit                      string
 	documentPath              string
 	enumScope                 string
-	enumSlug                  bool
+	enumSlug, positiveID      bool
 	enumValues                []enumValue
 	observed                  observation
 	// rangeKey is empty for fields without ordered predicates. indexKey is
