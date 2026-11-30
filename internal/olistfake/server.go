@@ -64,13 +64,14 @@ type Server struct {
 	limitOperation string
 	nextID         int64
 	postings       map[string]posting
+	serviceParts   map[string][]object
 }
 
 func NewServer(contract *Contract, seed Seed) (*Server, error) {
 	if contract == nil || !seed.valid() {
 		return nil, errors.New("the fake needs a contract and seed")
 	}
-	server := &Server{contract: contract, seed: seed, nextID: 1000000000, postings: make(map[string]posting)}
+	server := &Server{contract: contract, seed: seed, nextID: 1000000000, postings: make(map[string]posting), serviceParts: make(map[string][]object)}
 	for name := range seed.Records {
 		for part := range strings.SplitSeq(name, "/") {
 			id, _ := strconv.ParseInt(part, 10, 64)
@@ -131,13 +132,16 @@ func (s *Server) dispatch(r *http.Request) response {
 		return result(http.StatusNoContent, nil)
 	case "GET /_sandbox/calls":
 		if op := r.URL.Query().Get("operation"); op != "" {
-			count := 0
+			attempts, succeeded := 0, 0
 			for _, call := range s.calls {
-				if call.Operation == op && call.Status >= 200 && call.Status < 300 {
-					count++
+				if call.Operation == op {
+					attempts++
+					if call.Status >= 200 && call.Status < 300 {
+						succeeded++
+					}
 				}
 			}
-			return result(http.StatusOK, object{"succeeded": count})
+			return result(http.StatusOK, object{"attempts": attempts, "succeeded": succeeded})
 		}
 		return result(http.StatusOK, append([]Call{}, s.calls...))
 	case "POST /_sandbox/rate-limit":

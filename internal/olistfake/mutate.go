@@ -45,6 +45,9 @@ func (c *Contract) multipartBody(data []byte, boundary string, op operation) (ob
 }
 
 func (s *Server) mutate(path string, op operation, body any) response {
+	if op.ID == "ExcluirProdutoListaDePrecosAction" {
+		return s.deletePriceException(path, op)
+	}
 	if op.ID == "AtualizarProdutoEstoqueAction" {
 		patch, _ := body.(object)
 		return s.changeStock(path, op, patch)
@@ -99,6 +102,9 @@ func (s *Server) mutate(path string, op operation, body any) response {
 			if collection == "/notas" && row != nil {
 				patch = invoiceFromSource(row)
 			}
+			if op.ID == "TransformarServicoEmProdutoAction" {
+				patch = object{"descricao": row["nome"], "sku": row["codigo"], "unidade": row["unidade"], "precos": object{"preco": row["preco"]}}
+			}
 			id := s.create(collection, patch)
 			if row != nil && collection == "/notas" {
 				s.update(parent, object{"idNotaFiscal": id})
@@ -111,6 +117,12 @@ func (s *Server) mutate(path string, op operation, body any) response {
 		return s.changeCollection(path, parent, op, body)
 	} else if row != nil {
 		if patch != nil {
+			switch op.ID {
+			case "AtualizarListaDePrecosAction":
+				s.replacePriceExceptions(parent, patch)
+			case "AtualizarOrdemServicoAction":
+				s.setServiceParts(parent, patch)
+			}
 			s.update(parent, patch)
 		}
 		if parent != path {
@@ -177,6 +189,9 @@ func (s *Server) create(collection string, patch object) int64 {
 		row = s.projectRecord(path, route, row)
 	}
 	s.seed.Records[path] = row
+	if collection == "/listas-precos" {
+		s.replacePriceExceptions(path, patch)
+	}
 	s.refreshList(path, row, id)
 	s.embedChild(path)
 	return id
@@ -202,9 +217,14 @@ func (s *Server) normalizeRecord(collection string, row object, id int64) {
 		row["serie"] = "1"
 		row["situacao"] = 1
 	case "/ordem-compra":
-		row["numeroPedido"] = id
+		row["numeroPedido"] = scalarString(id)
+		row["situacao"] = "0"
+		for _, item := range objectRows(row["itens"]) {
+			item["preco"] = item["valor"]
+		}
 	case "/ordem-servico":
 		row["numeroOrdemServico"] = scalarString(id)
+		s.setServiceParts(recordPath(collection, id), row)
 	case "/extratos-bancarios":
 		s.addStatementMovement(id, row)
 	case "/contas-pagar", "/contas-receber":
@@ -279,6 +299,7 @@ func (s *Server) putList(path string, id int64, row object) {
 }
 
 func (s *Server) remove(path string) {
+	delete(s.serviceParts, path)
 	id := asID(s.seed.Records[path]["id"])
 	delete(s.seed.Lists[parentPath(path)], id)
 	if parentPath(path) == "/categorias" {

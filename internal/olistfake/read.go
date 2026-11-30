@@ -52,9 +52,16 @@ func (s *Server) read(query url.Values, path string, op operation) response {
 func listResponse(op operation, rows map[int64]object, query url.Values) response {
 	items := make([]object, 0)
 	for _, row := range sortedRows(rows, query.Get("orderBy") == "asc") {
-		if matches(row, query) {
-			items = append(items, row)
+		if !matches(row, query) {
+			continue
 		}
+		if op.ID == "ListarContasReceberAction" {
+			// Keep the source IDs on the seed row for later filters.
+			row = maps.Clone(row)
+			delete(row, "idVenda")
+			delete(row, "idNota")
+		}
+		items = append(items, row)
 	}
 	limit, offset := 100, 0
 	if raw := query.Get("limit"); raw != "" {
@@ -148,6 +155,9 @@ func matches(row object, query url.Values) bool {
 		name = strings.TrimSuffix(name, "[]")
 		value, mode := filterValue(row, name)
 		if value == nil {
+			if name == "idVenda" || name == "idNota" {
+				return false
+			}
 			continue
 		}
 		actual := fmt.Sprint(value)

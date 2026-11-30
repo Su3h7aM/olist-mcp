@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -34,6 +35,8 @@ type checker struct {
 	entities           map[string]*schemaNode
 	resources          map[string]replica.ResourceSpec
 	tracked            map[string]bool
+	orderInvoiceID     int64
+	serviceStockResult error
 }
 
 func check(ctx context.Context, contract *olistfake.Contract, state string) error {
@@ -104,7 +107,18 @@ func check(ctx context.Context, contract *olistfake.Contract, state string) erro
 			continue
 		}
 		delete(available, tool.Name)
-		failures += printCheck(tool.Name, c.write(ctx, item.op, tool))
+		err := c.write(ctx, item.op, tool)
+		if reason := transportOnly[item.op.ID]; err == nil && reason != "" {
+			fmt.Printf("%s ok (transport only: %s)\n", tool.Name, reason)
+		} else {
+			failures += printCheck(tool.Name, err)
+		}
+		if item.op.ID == serviceOrderStockPosting {
+			if err != nil {
+				c.serviceStockResult = errors.New("service-order write failed before the stock effect could be checked")
+			}
+			failures += printCheck(tool.Name+"/stock_effect", c.serviceStockResult)
+		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(available)) {
 		if name != "read" && !available[name].Annotations.ReadOnlyHint {
@@ -255,8 +269,10 @@ func expectedWrites() []expectedWrite {
 			return 34
 		case "VincularContaMovimentacaoExtratoBancarioAction":
 			return 35
-		case "IncluirVariacoesCustoEmLoteAction":
+		case "IncluirVariacoesCustoEmLoteAction", "LancarEstoqueNotaFiscalAction", "LancarContasNotaFiscalAction":
 			return 40
+		case "ExcluirProdutoVariacaoCustoAction":
+			return 65
 		}
 		if strings.Contains(op.Path, "/estornar") {
 			return 60
@@ -328,16 +344,35 @@ func (c *checker) write(ctx context.Context, op catalog.Operation, tool sandboxT
 		productID, _ := fields["idProduto"].(float64)
 		entity, id = "products", int64(productID)
 	}
+	if op.ID == "LancarEstoquePedidoAction" || op.ID == "EstornarEstoquePedidoAction" ||
+		op.ID == "LancarEstoqueNotaFiscalAction" || op.ID == "EstornarEstoqueNotaFiscalAction" || op.ID == "LancarEstoqueOrdemCompraAction" {
+		entity, id = "stock_items", c.exampleID(ctx, "products")
+	}
 	if op.ID == "CancelarXmlNotaFiscalAction" {
 		number, _ := fields["numeroNota"].(string)
 		id, _ = strconv.ParseInt(number, 10, 64)
 		entity = "invoices"
 	}
+	accountFilter := postingFilter(op.ID, path)
+	var postedBefore []int64
+	if accountFilter != nil {
+		var err error
+		postedBefore, err = c.postedReceivables(ctx, accountFilter)
+		if err != nil {
+			return err
+		}
+	}
 	before, err := c.snapshot(ctx, entity, id)
 	if err != nil {
 		return err
 	}
-	countBefore, err := c.acceptedWrites(ctx, op.ID)
+	var partID int64
+	var stockBefore float64
+	if op.ID == serviceOrderStockPosting {
+		partID = c.exampleID(ctx, "products")
+		stockBefore, c.serviceStockResult = c.fakeStockBalance(ctx, partID)
+	}
+	countBefore, err := c.writeCalls(ctx, op.ID)
 	if err != nil {
 		return err
 	}
@@ -360,12 +395,28 @@ func (c *checker) write(ctx context.Context, op catalog.Operation, tool sandboxT
 		}
 		return errors.New("MCP rejected the write arguments")
 	}
-	countAfter, err := c.acceptedWrites(ctx, op.ID)
+	countAfter, err := c.writeCalls(ctx, op.ID)
 	if err != nil {
 		return err
 	}
-	if countAfter != countBefore+1 {
+	if countAfter.Succeeded != countBefore.Succeeded+1 {
 		return errors.New("fake did not record exactly one successful write")
+	}
+	if accountFilter != nil {
+		return c.checkReceivablePosting(ctx, accountFilter, strings.HasSuffix(path, "/estornar-contas"), postedBefore)
+	}
+	if op.ID == serviceOrderStockPosting && c.serviceStockResult == nil {
+		stockAfter, err := c.fakeStockBalance(ctx, partID)
+		c.serviceStockResult = err
+		if err == nil && math.Abs(stockBefore-stockAfter-serviceOrderPartQuantity) > 1e-8 {
+			c.serviceStockResult = errors.New("the fictional part balance did not decrease by the posted quantity")
+		}
+	}
+	if transportOnly[op.ID] != "" {
+		if countAfter.Attempts != countBefore.Attempts+1 {
+			return errors.New("expected exactly one upstream write attempt")
+		}
+		return c.verifyWriteReplay(ctx, op.ID, tool.Name, args, res, countAfter)
 	}
 	if newID := responseID(write.Body); newID > 0 && (op.Method == http.MethodPost || op.Method == http.MethodPut) {
 		newPath, newEntity := c.createdTarget(path, op, newID)
@@ -378,6 +429,9 @@ func (c *checker) write(ctx context.Context, op catalog.Operation, tool sandboxT
 		}
 	}
 	c.trackShipping(write.Body, op.ID)
+	if op.ID == "GerarNotaFiscalPedidoAction" {
+		c.orderInvoiceID = responseID(write.Body)
+	}
 	if op.Method == http.MethodDelete && numericTail(path) {
 		delete(c.tracked, path)
 		delete(c.seed.Records, path)
@@ -486,22 +540,52 @@ func numericTail(path string) bool {
 	return err == nil && id > 0
 }
 
-func (c *checker) acceptedWrites(ctx context.Context, operation string) (int, error) {
+var transportOnly = map[string]string{
+	serviceOrderStockPosting:            "service-order detail gives no part IDs",
+	"GerarOrdemProducaoPedidoAction":    "no production order GET",
+	"TransformarServicoEmProdutoAction": "success has no product ID or documented relation",
+	"LancarContasOrdemCompraAction":     "no source filter or resulting account ID",
+	"LancarContasOrdemServicoAction":    "no source filter or resulting account ID",
+}
+
+type callCounts struct{ Attempts, Succeeded int }
+
+func (c *checker) verifyWriteReplay(ctx context.Context, operation, tool string, args map[string]any, first mcpResult, before callCounts) error {
+	var replay mcpResult
+	if err := c.mcp.request(ctx, "tools/call", tool, args, &replay); err != nil {
+		return err
+	}
+	var original, repeated struct {
+		Status int
+		Body   json.RawMessage
+	}
+	if replay.IsError || json.Unmarshal(first.StructuredContent, &original) != nil ||
+		json.Unmarshal(replay.StructuredContent, &repeated) != nil || original.Status != repeated.Status || !bytes.Equal(original.Body, repeated.Body) {
+		return errors.New("replay did not return the original upstream result")
+	}
+	after, err := c.writeCalls(ctx, operation)
+	if err == nil && before != after {
+		return errors.New("replay made a second upstream call")
+	}
+	return err
+}
+
+func (c *checker) writeCalls(ctx context.Context, operation string) (callCounts, error) {
 	endpoint := "http://127.0.0.1:8788/_sandbox/calls?operation=" + url.QueryEscape(operation)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return 0, errors.New("cannot build the fake call history request")
+		return callCounts{}, errors.New("cannot build the fake call history request")
 	}
 	res, err := c.mcp.client.Do(req)
 	if err != nil {
-		return 0, errors.New("cannot reach the fake call history")
+		return callCounts{}, errors.New("cannot reach the fake call history")
 	}
 	defer res.Body.Close()
-	var history struct{ Succeeded int }
+	var history callCounts
 	if res.StatusCode != http.StatusOK || json.NewDecoder(res.Body).Decode(&history) != nil {
-		return 0, errors.New("cannot read the fake call history")
+		return callCounts{}, errors.New("cannot read the fake call history")
 	}
-	return history.Succeeded, nil
+	return history, nil
 }
 
 func responseID(body json.RawMessage) int64 {

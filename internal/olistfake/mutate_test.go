@@ -120,3 +120,27 @@ func TestPostingAndReversalChangeFinancialAndStockCollections(t *testing.T) {
 		t.Fatal("the reversal did not undo the posting")
 	}
 }
+
+func TestServiceOrderStockUsesPartsFromWrite(t *testing.T) {
+	contract := fixtureContract(t)
+	seed := Seed{
+		Access: "test-access", Refresh: "test-refresh", Lists: map[string]map[int64]object{},
+		Records: map[string]object{"/produtos/7": {"id": 7}},
+	}
+	server, err := NewServer(contract, seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := server.create("/ordem-servico", object{"assistenciaTecnica": object{"pecas": []object{{
+		"produto": object{"id": 7}, "quantidade": 2, "valorUnitario": 20,
+	}}}})
+	path := recordPath("/ordem-servico", id)
+	if _, ok := seed.Records[path]["assistenciaTecnica"]; ok {
+		t.Fatal("write-only parts leaked into the service-order detail")
+	}
+	op := contract.operations["LancarEstoqueOrdemServicoAction"]
+	res := server.mutate(path+"/lancar-estoque", op, object{"deposito": object{"id": 1}})
+	if res.status != http.StatusNoContent || amount(seed.Records["/estoque/7"]["saldo"]) != -2 {
+		t.Fatalf("stock posting returned HTTP %d or failed to debit the part", res.status)
+	}
+}

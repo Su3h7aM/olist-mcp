@@ -95,6 +95,13 @@ func (c *Contract) SeedReplica(ctx context.Context, db seedReader, account, acce
 			s.seed.Records[path] = object{"produtos": rows, "etapas": stages}
 		}
 	}
+	if len(s.seed.Lists["/separacao"]) == 0 {
+		server, err := NewServer(c, s.seed)
+		if err != nil {
+			return Seed{}, err
+		}
+		server.create("/separacao", object{"situacao": 1, "situacaoCheckout": 1})
+	}
 	return s.seed, nil
 }
 

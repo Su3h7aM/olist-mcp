@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"net/http"
 	"slices"
@@ -20,6 +21,10 @@ func (c *checker) writeTarget(ctx context.Context, op catalog.Operation) ([]int6
 	if len(op.PathParams) == 0 {
 		return nil, op.Path
 	}
+	if c.orderInvoiceID > 0 && strings.HasPrefix(op.Path, "/notas/") &&
+		(strings.HasSuffix(op.Path, "-estoque") || strings.HasSuffix(op.Path, "-contas")) {
+		return []int64{c.orderInvoiceID}, fmt.Sprintf("/notas/%d/%s", c.orderInvoiceID, op.Path[strings.LastIndexByte(op.Path, '/')+1:])
+	}
 	targetPath := op.Path
 	if op.ID == "AtualizarProdutoEstoqueAction" {
 		// A product can exist before its first stock observation.
@@ -33,6 +38,14 @@ func (c *checker) writeTarget(ctx context.Context, op catalog.Operation) ([]int6
 		}
 	}
 	pattern := parts[:last+1]
+	if op.ID == "ExcluirProdutoListaDePrecosAction" {
+		product := c.exampleID(ctx, "products")
+		for _, path := range slices.Sorted(maps.Keys(c.tracked)) {
+			if ids := matchIDs(pattern[:3], path); len(ids) == 1 && product > 0 {
+				return append(ids, product), path + "/produtos/" + strconv.FormatInt(product, 10)
+			}
+		}
+	}
 	if strings.Contains(op.Path, "/movimentacoes/{idMovimentacao}/") {
 		for _, path := range slices.Sorted(maps.Keys(c.tracked)) {
 			ids := matchIDs(pattern[:3], path)
@@ -189,6 +202,8 @@ func (c *checker) fixtureFields(ctx context.Context, op catalog.Operation) map[s
 			out["situacao"] = 3.0
 		case "AtualizarSituacaoOrcamentoAction":
 			out["situacao"] = "Aprovado"
+		case "AlterarSituacaoSeparacaoAction":
+			out["situacao"] = 2.0
 		case "AtualizarSituacaoOrdemCompraAction", "AtualizarSituacaoOrdemServicoAction":
 			out["situacao"] = 3.0
 		}
@@ -238,6 +253,14 @@ func (c *checker) fixtureFields(ctx context.Context, op catalog.Operation) map[s
 			quantity = 2
 		}
 		switch op.ID {
+		case "CriarOrdemServicoAction":
+			out["assistenciaTecnica"] = map[string]any{"pecas": []any{
+				map[string]any{"produto": map[string]any{"id": float64(id)}, "quantidade": serviceOrderPartQuantity, "valorUnitario": 42.0},
+			}}
+		case "CriarListaDePrecosAction", "AtualizarListaDePrecosAction":
+			out["itens"] = []any{map[string]any{"idProduto": float64(id), "preco": 42.0, "precoPromocional": 40.0}}
+		case "CriarOrdemCompraAction", "AtualizarOrdemCompraAction":
+			out["itens"] = []any{map[string]any{"produto": map[string]any{"id": float64(id)}, "quantidade": quantity, "valor": 42.0}}
 		case "CriarPedidoAction", "AtualizarItensPedidoAction", "CriarOrcamentoAction", "AtualizarOrcamentoAction":
 			out["itens"] = []any{map[string]any{
 				"produto": map[string]any{"id": float64(id)}, "quantidade": quantity, "valorUnitario": 42.0,

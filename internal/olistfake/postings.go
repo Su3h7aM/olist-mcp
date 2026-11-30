@@ -67,6 +67,14 @@ func (s *Server) postAccounts(path string, reverse bool) {
 	date := field(row, "data", "dataEmissao")
 	account := object{"valor": amount, "contato": field(row, "cliente", "contato"), "data": date, "dataVencimento": date}
 	id := s.create(collection, account)
+	if collection == "/contas-receber" {
+		switch parentPath(path) {
+		case "/pedidos":
+			s.seed.Lists[collection][id]["idVenda"] = row["id"]
+		case "/notas":
+			s.seed.Lists[collection][id]["idNota"] = row["id"]
+		}
+	}
 	posted.accounts = append(posted.accounts, recordPath(collection, id))
 	s.postings[path] = posted
 }
@@ -85,6 +93,21 @@ func orderAmount(row object) float64 {
 func amount(value any) float64 {
 	result, _ := strconv.ParseFloat(scalarString(value), 64)
 	return result
+}
+
+// The service-order write accepts part IDs that its detail never returns.
+func (s *Server) setServiceParts(path string, patch object) {
+	parts := field(patch, "assistenciaTecnica.pecas")
+	if parts == nil {
+		return
+	}
+	items := objectRows(parts)
+	s.serviceParts[path] = items
+	var total float64
+	for _, item := range items {
+		total += amount(item["quantidade"]) * amount(item["valorUnitario"])
+	}
+	patch["totalPecas"], patch["totalOrdemServico"] = total, total
 }
 
 func (s *Server) postStock(path string, reverse bool, patch object) {
@@ -110,7 +133,11 @@ func (s *Server) postStock(path string, reverse bool, patch object) {
 	if parentPath(path) == "/ordem-compra" || row["tipo"] == "E" {
 		direction = 1
 	}
-	for _, item := range objectRows(row["itens"]) {
+	items := objectRows(row["itens"])
+	if parentPath(path) == "/ordem-servico" {
+		items = s.serviceParts[path]
+	}
+	for _, item := range items {
 		product := asID(field(item, "produto.id", "idProduto"))
 		quantity := amount(item["quantidade"])
 		if product > 0 && quantity > 0 {
