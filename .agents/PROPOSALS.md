@@ -539,3 +539,18 @@ Remove all three scripts. No new script of our own (D0060).
 **Recommendation.** Option 1. It keeps the documented relation, and the fix is one condition in the derivation rather than a table-wide concession. The temporary option 3 of this issue stored the component as a plain number; this proposal restores both foreign keys.
 
 **Answer (coordinator).** Option 1; forward edges of a duplicated target are named from their columns; recorded as D0073 by the coordinator.
+
+### P0101-1: Fake responses for documents absent from the replica
+
+- Date: 2026-11-29
+- Issue: 0101
+- Author: agent-3
+- Status: accepted
+
+**Context.** Issue 0101 requires every GET response to come from copied replica `raw` and `detail` data. The contract includes `GET /notas/{idNota}/comprovante` with PDF, HTML and PNG responses. D0068 says document bytes never enter the replica. A replica copy cannot supply those responses.
+
+**Options.** Return synthetic documents for known invoice IDs; return a documented unavailable response for document requests; or supply document fixtures from another source. Only the first option can exercise a successful document request without real document data.
+
+**Recommendation.** Return clearly fictional documents in the requested format for known invoice IDs, and use copied replica data for the other supported GETs. Keep the fake disconnected from Olist. Document that this tests the transport, not document content parity.
+
+**Answer (coordinator).** Return fixed fictional document bytes in the requested format for invoice IDs in the seed. D0068 still applies.
