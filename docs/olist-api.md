@@ -25,9 +25,9 @@ Do not add a fact here without a source. Facts that need a live test are marked 
 
 ## Route allowlist of the gateway
 
-The Gateway serves catalog `GET` operations whose `200` response has `application/json` as its only content type (88 in the reviewed contract). It also forwards the catalog writes under `/pedidos` and `/orcamentos`, including deletes. The dashboard shows which operations are available and why an operation is unavailable. Each grant applies to one credential, account and operation. New credentials have no grants.
+The Gateway serves catalog `GET` operations whose `200` response has `application/json` as its only content type (88 in the reviewed contract). It also forwards all 143 `POST`, `PUT`, `PATCH`, and `DELETE` operations in the pinned contract. The dashboard shows which operations are available and why an operation is unavailable. Each grant applies to one credential, account, module and capability. New credentials have no grants.
 
-A mirror write requires exactly one account and an `Idempotency-Key` header. Use 1 to 128 ASCII letters, digits, `-`, `.`, or `_`. Reuse the key with the same request to replay the recorded Olist response. The matching MCP tools require an `idempotency_key` argument.
+A mirror write requires exactly one account and an `Idempotency-Key` header. Use 1 to 128 ASCII letters, digits, `-`, `.`, or `_`. Reuse the key with the same request to replay the recorded Olist response. The matching MCP tools require an `idempotency_key` argument. If the outcome is uncertain, the Gateway keeps the key occupied and returns `409`. A replay does not send a second mutation to Olist.
 
 `GET /v1/notas/{idNota}/comprovante` requires one account with invoice read access. In the current per-operation policy, grant `ObterNotaFiscalAction` on that account. The Gateway sends `format` and `layout` to Olist on each request and records the request in the access log. The route accepts `application/pdf`, `image/png`, and `text/html`. It applies a browser sandbox to the response. It checks the complete response before it sends the document.
 
@@ -44,6 +44,14 @@ OLIST_SPEC=/absolute/path/swagger.json go generate ./internal/catalog
 ```
 
 Review the contract and generated diff when the SHA-256 changes. Update the hash in this page after that review. The catalog test checks that the generated hash matches this page.
+
+## MCP write tools
+
+Call `tools/list` to see the write tools your credential can use and their input schemas. Each tool takes one `account` and one `idempotency_key`. A route with one path ID uses `id`. Routes with more path IDs name them separately, for example `contact_id` and `person_id` on `update_contact_relation`. The `body` uses the pinned Olist request fields and enum values. The contract has no operation that deletes a sales order. Use `set_order_status` to cancel one.
+
+Five writes take multipart bodies. These import bank statements, import invoice XML, or cancel an invoice from XML. Send `multipart/form-data` to the HTTP mirror. In MCP, pass the file contents as standard base64 in the matching field of `body`. Each generated schema identifies its file field. The same arguments produce the same multipart request on replay.
+
+After Olist confirms the write, the Gateway reads the affected record through the replica registry when the pinned contract identifies the record and the registry has a store for it. A failed read-back leaves the Olist response successful and a later sync can update the replica.
 
 ## Applications
 

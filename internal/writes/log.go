@@ -142,3 +142,31 @@ func (l *Log) RecordLookup(ctx context.Context, k Key, status int) error {
 		k.CredentialID, k.AccountID, k.RequestID[:], status)
 	return err
 }
+
+func (l *Log) deleteObservation(ctx context.Context, account string, spec replica.ResourceSpec, id, parentID, revision int64) error {
+	query := `UPDATE ` + spec.Table() + ` SET deleted_at=statement_timestamp(),revision=$3
+ WHERE account_id=$1 AND olist_id=$2 AND revision<=$3 AND deleted_at IS NULL`
+	args := []any{account, id, revision}
+	if spec.Parent.Name != "" {
+		column, ok := spec.ParentColumn()
+		if !ok || parentID <= 0 {
+			return errors.New("writes: missing parent identity for child deletion")
+		}
+		query += ` AND ` + column + ` IN (SELECT id FROM ` + spec.Parent.Table() + ` WHERE account_id=$1 AND olist_id=$4)`
+		args = append(args, parentID)
+	}
+	_, err := l.pool.Exec(ctx, query, args...)
+	return err
+}
+
+const parentPageLimit = 100
+
+func (l *Log) recordParentPage(ctx context.Context, account string, spec replica.ResourceSpec, parentID, revision int64, body []byte) error {
+	page, err := spec.DecodePage(body, parentPageLimit, 0)
+	if err != nil {
+		return err
+	}
+	return pgx.BeginFunc(ctx, l.pool, func(tx pgx.Tx) error {
+		return spec.StoreParentPage(ctx, tx, account, parentID, revision, page, !page.TotalUnknown && page.Page.Total <= parentPageLimit)
+	})
+}

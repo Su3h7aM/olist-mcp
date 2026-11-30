@@ -77,10 +77,10 @@ func TestPartnerCredentialPermissionsAndFixedFilters(t *testing.T) {
 		e.assertError(g.getAs(partner.Token, "empresa_01", "/contas-receber"+q), http.StatusBadRequest, "invalid_request")
 	}
 
-	// Write method is never forwarded.
+	// A read-only credential cannot use the write route.
 	postReq := g.readAs(partner.Token, "empresa_01", "/contas-receber")
 	postReq.method = http.MethodPost
-	e.assertError(g.send(postReq), http.StatusMethodNotAllowed, "method_not_allowed")
+	e.assertError(g.send(postReq), http.StatusForbidden, "operation_not_allowed")
 
 	// Revoking the credential immediately causes 401.
 	if err := e.creds.Revoke(ctx, admin.Actor{}, partner.Credential.ID); err != nil {

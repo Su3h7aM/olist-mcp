@@ -51,6 +51,7 @@ type fakeOlist struct {
 	mu                                                                              sync.Mutex
 	faults                                                                          map[string][]fault
 	replies                                                                         map[string]string
+	writeReplies                                                                    map[[2]string]writeReply
 	calls                                                                           []call
 	contractOrders, contractReceivables, contractContactsProducts, contractPayables bool
 	writes                                                                          mockolist.Writes
@@ -91,6 +92,21 @@ func (o *fakeOlist) reply(path, body string) {
 		o.replies = map[string]string{}
 	}
 	o.replies[path] = body
+}
+
+type writeReply struct {
+	status int
+	body   string
+	check  func(*http.Request)
+}
+
+func (o *fakeOlist) replyToWrite(method, path string, reply writeReply) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.writeReplies == nil {
+		o.writeReplies = make(map[[2]string]writeReply)
+	}
+	o.writeReplies[[2]string{method, path}] = reply
 }
 
 func (o *fakeOlist) callsOf(company string) []call {
@@ -147,6 +163,7 @@ func (o *fakeOlist) serve(w http.ResponseWriter, r *http.Request, stop <-chan st
 		next, o.faults[company] = &queue[0], queue[1:]
 	}
 	reply, replied := o.replies[path]
+	mockWrite, hasMockWrite := o.writeReplies[[2]string{r.Method, path}]
 	o.mu.Unlock()
 	o.arrived <- c
 
@@ -176,6 +193,17 @@ func (o *fakeOlist) serve(w http.ResponseWriter, r *http.Request, stop <-chan st
 			writeJSON(w, next.status, map[string]string{"mensagem": privateData})
 			return
 		}
+	}
+	if hasMockWrite {
+		if mockWrite.check != nil {
+			mockWrite.check(r)
+		}
+		if mockWrite.body != "" {
+			w.Header().Set("Content-Type", "application/json")
+		}
+		w.WriteHeader(mockWrite.status)
+		_, _ = io.WriteString(w, mockWrite.body)
+		return
 	}
 	if o.serveWrites(w, r, company, path) {
 		return

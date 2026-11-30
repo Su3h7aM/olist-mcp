@@ -15,6 +15,8 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
 	"github.com/Su3h7aM/olist-mcp/internal/policy"
 	"github.com/Su3h7aM/olist-mcp/internal/ratelimit"
+	"github.com/Su3h7aM/olist-mcp/internal/readthrough"
+	"github.com/Su3h7aM/olist-mcp/internal/replica"
 )
 
 type Service struct {
@@ -24,11 +26,14 @@ type Service struct {
 	budgets  *ratelimit.Registry
 	limits   *ratelimit.CredentialLimiter
 	fetch    func(context.Context, string, olist.Request, *int) *olist.Response
-	recorder OrderRecorder
+	recorder readthrough.Recorder
+	routes   map[string]refreshRoute
+	specs    []replica.ResourceSpec
 }
 
-func NewService(log *Log, token func(context.Context, string) (string, error), client *olist.Client, budgets *ratelimit.Registry, limits *ratelimit.CredentialLimiter, fetch func(context.Context, string, olist.Request, *int) *olist.Response, recorder OrderRecorder) *Service {
-	return &Service{log: log, token: token, client: client, budgets: budgets, limits: limits, fetch: fetch, recorder: recorder}
+func NewService(log *Log, token func(context.Context, string) (string, error), client *olist.Client, budgets *ratelimit.Registry, limits *ratelimit.CredentialLimiter, fetch func(context.Context, string, olist.Request, *int) *olist.Response, recorder readthrough.Recorder) *Service {
+	specs := replica.Registry()
+	return &Service{log: log, token: token, client: client, budgets: budgets, limits: limits, fetch: fetch, recorder: recorder, routes: replicaRefreshRoutes(specs), specs: specs}
 }
 
 type Request struct {
@@ -127,7 +132,7 @@ func (s *Service) Execute(ctx context.Context, cred *policy.Credential, account 
 		budget.Observe(ratelimit.LaneWrite, status, response.Header)
 	}
 	release()
-	return s.finish(ctx, intent, request.Token, status, response, err)
+	return s.finish(ctx, intent, request.Token, input, status, response, err)
 }
 
 func (s *Service) releaseUnsent(ctx context.Context, key Key, problem Problem, cause error) Result {
@@ -139,13 +144,13 @@ func (s *Service) releaseUnsent(ctx context.Context, key Key, problem Problem, c
 	return Result{Problem: problem, Cause: cause}
 }
 
-func (s *Service) finish(ctx context.Context, intent Intent, token string, status int, res *olist.Response, sendErr error) Result {
+func (s *Service) finish(ctx context.Context, intent Intent, token string, input Request, status int, res *olist.Response, sendErr error) Result {
 	result := Result{Attempts: 1}
 	// A caller disconnect must leave the durable key occupied.
 	dbCtx := context.WithoutCancel(ctx)
 	persistCtx, cancel := context.WithTimeout(dbCtx, writeLogTimeout)
 	defer cancel()
-	if sendErr != nil || status >= http.StatusInternalServerError || status < http.StatusOK || status >= http.StatusMultipleChoices && status < http.StatusBadRequest || res.EchoesToken(token) {
+	if sendErr != nil || uncertainStatus(status) || res.EchoesToken(token) {
 		err := s.log.Finish(persistCtx, intent.Key, status, nil)
 		if err == nil {
 			s.lookupUncertain(ctx, intent, &result)
@@ -158,30 +163,48 @@ func (s *Service) finish(ctx context.Context, intent Intent, token string, statu
 	res.CopyPublicHeaders(header)
 	res.Header = header
 	result.Response = res
-	var orderID, revision int64
+	var targets []refreshTarget
 	if status < http.StatusMultipleChoices && s.recorder != nil {
-		orderID = writtenOrderID(intent.Path, intent.OperationID, res.Body)
+		targets = readBackTargets(s.routes, intent, input.Body, res.Body)
 	}
+	var orderID, orderRevision int64
+	for _, target := range targets {
+		if target.op.ID == replica.GetOrder {
+			orderID = target.id
+			break
+		}
+	}
+	logged := false
 	if orderID > 0 {
 		var err error
-		revision, err = s.log.CompleteOrder(persistCtx, intent.Key, res, orderID)
-		if err == nil {
-			s.refreshOrder(ctx, intent.AccountID, orderID, revision, &result)
-			return result
+		orderRevision, err = s.log.CompleteOrder(persistCtx, intent.Key, res, orderID)
+		logged = err == nil
+		if !logged {
+			result.replicaPending(err)
+			fallbackCtx, stop := context.WithTimeout(dbCtx, writeLogTimeout)
+			defer stop()
+			persistCtx = fallbackCtx
 		}
-		result.replicaPending(err)
-		fallbackCtx, stop := context.WithTimeout(dbCtx, writeLogTimeout)
-		defer stop()
-		persistCtx = fallbackCtx
 	}
-	// Keep the Olist result if the replica fence could not be committed.
-	if err := s.log.Finish(persistCtx, intent.Key, status, res); err != nil {
-		result.Warning, result.Cause = "write_log_failed", err
+	if !logged {
+		if err := s.log.Finish(persistCtx, intent.Key, status, res); err != nil {
+			result.Warning, result.Cause = "write_log_failed", err
+		}
 	}
-	if orderID > 0 {
-		s.refreshOrder(ctx, intent.AccountID, orderID, revision, &result)
+	for _, target := range targets {
+		var revision int64
+		if target.op.ID == replica.GetOrder && target.id == orderID {
+			revision = orderRevision
+		}
+		s.refreshReplica(ctx, intent, target, revision, input.Operation.Method == http.MethodDelete, &result)
 	}
 	return result
+}
+
+func uncertainStatus(status int) bool {
+	return status < http.StatusOK || status >= http.StatusInternalServerError ||
+		status >= http.StatusMultipleChoices && status < http.StatusBadRequest ||
+		status == http.StatusRequestTimeout || status == http.StatusTooEarly
 }
 
 func replay(entry *Entry, intent Intent) Result {

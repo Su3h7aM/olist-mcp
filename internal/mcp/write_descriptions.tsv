@@ -81,7 +81,7 @@ generate_service_order_invoice	Generate service order invoice.
 ignore_bank_statement_movement	Ignore bank statement movement.
 import_bank_statement	Import a bank statement file.
 link_account_to_bank_statement_movement	Link a bank statement movement to payables or receivables and settle them.
-one_step_shipping	Create and dispatch a shipment in one request.
+one_step_shipping	Create and dispatch a shipment in one request. Olist can buy labels or postage.
 post_order_accounts	Post the financial entries for an order.
 post_order_stock	Post the stock movements for an order.
 remove_subject_markers	Remove subject markers.
