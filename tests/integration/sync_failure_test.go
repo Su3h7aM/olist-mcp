@@ -3,6 +3,8 @@
 package integration
 
 import (
+	"context"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -116,6 +118,86 @@ func TestFailedSyncJobIsLogged(t *testing.T) {
 	if wantReason == "" || coverageError != wantReason || jobError != wantReason {
 		t.Errorf("failure descriptions: coverage %q, job %q, want %q", coverageError, jobError, wantReason)
 	}
+	e.assertNoSecretsIn("the log", e.logs.String())
+}
+
+func TestSyncFailureClearsBeforeCycleEnds(t *testing.T) {
+	e, company := newEnv(t, nil), companies[0]
+	e.olist.reply("/contatos", `{"itens":[{"id":1},{"id":2}],"paginacao":{"limit":100,"offset":0,"total":2}}`)
+	e.olist.reply("/contatos/1", `{"id":1,"nome":"First contact"}`)
+	e.olist.reply("/contatos/2", `{"id":2,"nome":"Second contact"}`)
+	list, releaseList := context.WithCancel(t.Context())
+	defer releaseList()
+	failed, releaseFailed := context.WithCancel(t.Context())
+	defer releaseFailed()
+	retry, releaseRetry := context.WithCancel(t.Context())
+	defer releaseRetry()
+	next, releaseNext := context.WithCancel(t.Context())
+	defer releaseNext()
+	e.olist.script(company, fault{hang: true, release: list.Done()},
+		fault{hang: true, release: failed.Done(), status: http.StatusBadRequest},
+		fault{hang: true, release: retry.Done()}, fault{hang: true, release: next.Done(), status: http.StatusBadRequest})
+	g := e.start()
+	g.authorize(company)
+	account, resource := e.ids[company], replica.Contacts.Name
+	if _, err := e.pool.Exec(t.Context(), `INSERT INTO replica_coverage (account_id,resource,last_error) VALUES ($1,$2,$3)`,
+		account, resource, replica.CoverageAuthorizationRequired); err != nil {
+		t.Fatal(err)
+	}
+	kind := replicasync.JobKind(replica.Contacts)
+	if _, err := jobs.NewQueue(e.pool).Enqueue(t.Context(), jobs.Request{Kind: kind, AccountID: account, IdempotencyKey: kind}); err != nil {
+		t.Fatal(err)
+	}
+	waitForCall := func() string {
+		t.Helper()
+		call := await(t, e.olist.arrived)
+		if call.company != company {
+			t.Fatalf("unexpected sync request for %q", call.company)
+		}
+		return call.path
+	}
+	checkCoverage := func(want string) {
+		t.Helper()
+		var got string
+		var incomplete bool
+		err := e.pool.QueryRow(t.Context(), `SELECT COALESCE(last_error,''), NOT initial_load_done AND last_sync IS NULL
+ FROM replica_coverage WHERE account_id=$1 AND resource=$2`, account, resource).Scan(&got, &incomplete)
+		if err != nil || got != want || !incomplete {
+			t.Fatalf("coverage error = %q, want %q; cycle incomplete = %t; query error = %v", got, want, incomplete, err)
+		}
+	}
+	if path := waitForCall(); path != "/contatos" {
+		t.Fatalf("first request = %q, want contact list", path)
+	}
+	checkCoverage(replica.CoverageAuthorizationRequired)
+	releaseList()
+	first := waitForCall()
+	if !strings.HasPrefix(first, "/contatos/") {
+		t.Fatalf("second request = %q, want contact detail", first)
+	}
+	checkCoverage("")
+	releaseFailed()
+	if retried := waitForCall(); retried != first {
+		t.Fatalf("retried %q, want %q", retried, first)
+	}
+	line := waitSyncLog(t, e, "replica sync job failed")
+	const reason = "unexpected Olist response status"
+	if text, _ := line["error"].(string); !strings.Contains(text, reason) || line["stage"] != "detail" || line["http_status"] != float64(http.StatusBadRequest) {
+		t.Fatalf("first failure did not report the detail response: %v", line)
+	}
+	checkCoverage(reason)
+	releaseRetry()
+	if other := waitForCall(); other == first {
+		t.Fatalf("the job did not advance past %q", first)
+	}
+	checkCoverage("")
+	// A later failure must restore the error before its retry starts.
+	hold, releaseHold := context.WithCancel(t.Context())
+	defer releaseHold()
+	e.olist.script(company, fault{hang: true, release: hold.Done()})
+	releaseNext()
+	waitForCall()
+	checkCoverage(reason)
 	e.assertNoSecretsIn("the log", e.logs.String())
 }
 

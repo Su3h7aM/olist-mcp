@@ -141,14 +141,14 @@ func TestSyncPageStates(t *testing.T) {
 	}{
 		"current":  {row: []string{">Current<", resourceProgressText(len(replica.SyncedResources())), resourceProgressBar(len(replica.SyncedResources())), "4 min old"}, detail: []string{resourceProgressText(len(replica.SyncedResources())), resourceProgressBar(len(replica.SyncedResources())), ">4 min ago<", "List age 4 min"}},
 		"behind":   {row: []string{"Needs attention", "Behind: all resources", resourceProgressText(0), "3 h old"}, detail: []string{resourceProgressText(0), ">Behind<", ">3 h ago<"}},
-		"failed":   {row: []string{"Needs attention", resourceProgressText(len(replica.SyncedResources())), "Last attempt failed: all resources"}, detail: []string{resourceProgressText(len(replica.SyncedResources())), ">Current<", "A sync attempt failed: Orders, Receivables", "The sync retries by itself."}},
+		"failed":   {row: []string{"Needs attention", resourceProgressText(len(replica.SyncedResources())), "Last attempt failed: all resources"}, detail: []string{resourceProgressText(len(replica.SyncedResources())), ">Current<", "A sync attempt failed: Orders, Receivables", "The sync retries by itself. This message clears when the sync works again."}},
 		"loading":  {row: []string{">Loading<", resourceProgressText(0)}, detail: []string{resourceProgressText(0), ">Incomplete<", "List incomplete"}},
 		"fresh":    {row: []string{">Not started<", resourceProgressText(0)}, detail: []string{resourceProgressText(0), ">Not started<"}},
 		"pending":  {row: []string{"Pending authorization", "Sync waits for authorization"}, detail: []string{">Not started<"}, action: "Authorize in Olist"},
 		"reauth":   {row: []string{"Reauthorization required", "Sync jobs paused"}, detail: []string{">Behind<", "Olist no longer accepts the tokens."}, action: "Reauthorize in Olist"},
-		"stopped":  {row: []string{"Disabled", "Sync stopped"}, detail: []string{"The account is disabled.", "A sync attempt failed", "clears after the next complete sync"}, action: "Enable account"},
+		"stopped":  {row: []string{"Disabled", "Sync stopped"}, detail: []string{"The account is disabled.", "A sync attempt failed", "clears when the sync works again"}, action: "Enable account"},
 		"rejected": {row: []string{"Olist rejected the client ID or secret"}, detail: []string{"Edit them, then authorize."}},
-		"resuming": {row: []string{"Sync jobs paused"}, detail: []string{"resume within a minute", "Olist asked for a new authorization."}},
+		"resuming": {row: []string{"Sync jobs paused"}, detail: []string{"resume within a minute", "Olist asked for a new authorization.", "This message clears when the sync works again."}},
 	} {
 		row := listRow(t, body, slug)
 		mustContain(t, slug, row, want.row...)

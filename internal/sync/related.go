@@ -29,7 +29,7 @@ func (s *cycle) loadRelated(ctx context.Context, work *jobs.Work, state Checkpoi
 	}
 	if !current {
 		state.Related = nil
-		return save(work, state, now, nil)
+		return s.save(work, state, now, false, nil)
 	}
 	ids, err := relatedPathIDs(request)
 	if err != nil {
@@ -51,12 +51,12 @@ func (s *cycle) loadRelated(ctx context.Context, work *jobs.Work, state Checkpoi
 	}
 	switch status {
 	case http.StatusOK:
-		return save(work, state, now, func(ctx context.Context, tx jobs.Tx) error {
+		return s.save(work, state, now, true, func(ctx context.Context, tx jobs.Tx) error {
 			return s.spec.Detail.StoreRelated(ctx, tx, work.AccountID, pending.ID, pending.Revision, request, revision, body)
 		})
 	case http.StatusNotFound, http.StatusForbidden:
 		// The parent can still supply the embedded record.
-		return save(work, state, now, nil)
+		return s.save(work, state, now, false, nil)
 	default:
 		return errUpstreamStatus
 	}

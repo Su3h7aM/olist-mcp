@@ -77,7 +77,7 @@ func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoin
 	}
 	if res.Status == http.StatusNotFound {
 		// Only complete sweeps count a missing record toward a tombstone.
-		return save(work, state, now, func(ctx context.Context, tx jobs.Tx) error {
+		return s.save(work, state, now, false, func(ctx context.Context, tx jobs.Tx) error {
 			_, err := tx.Exec(ctx, `UPDATE `+table+` SET detail=NULL,detail_pending=false,revision=$4,detail_checked_at=statement_timestamp()`+policy.MissingFields+`
     WHERE account_id=$1 AND olist_id=$2 AND list_revision IS NOT DISTINCT FROM $3 AND revision < $4`+policy.MissingGuard, work.AccountID, id, listRevision, revision)
 			return err
@@ -110,7 +110,7 @@ func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoin
 			state.Related = &relatedCheckpoint{ID: id, Revision: revision, Reads: reads}
 		}
 	}
-	return save(work, state, now, func(ctx context.Context, tx jobs.Tx) error {
+	return s.save(work, state, now, true, func(ctx context.Context, tx jobs.Tx) error {
 		for _, dep := range deps {
 			if _, err := replica.StoreReference(ctx, tx, work.AccountID, dep.resource, dep.revision, dep.body, true); err != nil {
 				return dep.failure(err)

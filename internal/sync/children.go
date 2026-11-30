@@ -32,7 +32,7 @@ func (s *cycle) children(ctx context.Context, work *jobs.Work, state Checkpoint,
 		if parent == 0 {
 			// The sweep read every parent. The detail stage follows it, as after a list.
 			state.Stage = StageDetail
-			return save(work, state, now, func(ctx context.Context, tx jobs.Tx) error {
+			return s.save(work, state, now, false, func(ctx context.Context, tx jobs.Tx) error {
 				return s.spec.Resource.ReadySweep(ctx, tx, work.AccountID, state.Sweep)
 			})
 		}
@@ -41,7 +41,7 @@ func (s *cycle) children(ctx context.Context, work *jobs.Work, state Checkpoint,
 			return err
 		}
 		state.Parent, state.ParentRevision, state.ParentOffset, state.ParentTotal = parent, revision, 0, 0
-		return save(work, state, now, nil)
+		return s.save(work, state, now, false, nil)
 	}
 	parent, revision, offset := state.Parent, state.ParentRevision, state.ParentOffset
 	var res *olist.Response
@@ -63,7 +63,7 @@ func (s *cycle) children(ctx context.Context, work *jobs.Work, state Checkpoint,
 	if complete {
 		state.ParentCursor, state.Parent, state.ParentRevision, state.ParentOffset, state.ParentTotal = parent, 0, 0, 0, 0
 	}
-	return save(work, state, now, func(ctx context.Context, tx jobs.Tx) error {
+	return s.save(work, state, now, true, func(ctx context.Context, tx jobs.Tx) error {
 		if err := s.spec.StoreParentPage(ctx, tx, work.AccountID, parent, revision, page, complete); err != nil {
 			return err
 		}

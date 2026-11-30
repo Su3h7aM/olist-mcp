@@ -85,7 +85,9 @@ func (s *cycle) run(ctx context.Context, work *jobs.Work) error {
 	}
 	if errors.Is(err, replica.ErrSweepChanged) {
 		state.Stage, state.LastFull = "", time.Time{}
-		if restartErr := save(work, state, now.Add(time.Minute), nil); restartErr != nil {
+		if restartErr := work.SaveCheckpoint(now.Add(time.Minute), func(context.Context, jobs.Tx) (json.RawMessage, error) {
+			return encodeCheckpoint(state)
+		}); restartErr != nil {
 			return stageFailure(stageCheckpoint, telemetry.WrapCause("restart changed list sweep", restartErr))
 		}
 		if s.logger != nil {
@@ -137,12 +139,29 @@ func stageWord(stage string) string {
 	}
 }
 
-func save(work *jobs.Work, state Checkpoint, next time.Time, write func(context.Context, jobs.Tx) error) error {
-	body, err := encodeCheckpoint(state)
-	if err != nil {
-		return err
-	}
-	return work.Save(jobs.Progress{Checkpoint: body, NextRun: next}, write)
+func (s *cycle) save(work *jobs.Work, state Checkpoint, next time.Time, readSucceeded bool, write func(context.Context, jobs.Tx) error) error {
+	return s.saveCheckpoint(work, next, readSucceeded, func(ctx context.Context, tx jobs.Tx) (json.RawMessage, error) {
+		if write != nil {
+			if err := write(ctx, tx); err != nil {
+				return nil, err
+			}
+		}
+		return encodeCheckpoint(state)
+	})
+}
+
+func (s *cycle) saveCheckpoint(work *jobs.Work, next time.Time, readSucceeded bool, write func(context.Context, jobs.Tx) (json.RawMessage, error)) error {
+	return work.SaveCheckpoint(next, func(ctx context.Context, tx jobs.Tx) (json.RawMessage, error) {
+		body, err := write(ctx, tx)
+		if err != nil {
+			return nil, err
+		}
+		// Only an Olist read can prove that authorization works again.
+		_, err = tx.Exec(ctx, `UPDATE replica_coverage SET last_error=NULL
+ WHERE account_id=$1 AND resource=$2 AND last_error IS NOT NULL AND ($3 OR last_error<>$4)`,
+			work.AccountID, s.spec.Resource.Name, readSucceeded, replica.CoverageAuthorizationRequired)
+		return body, err
+	})
 }
 
 func encodeCheckpoint(state Checkpoint) (json.RawMessage, error) {
@@ -171,7 +190,7 @@ func (s *cycle) start(ctx context.Context, work *jobs.Work, previous Checkpoint,
 		}
 		state.Sweep = revision
 	}
-	return save(work, state, now, func(ctx context.Context, tx jobs.Tx) error {
+	return s.save(work, state, now, false, func(ctx context.Context, tx jobs.Tx) error {
 		if state.Sweep != 0 {
 			started, err := s.spec.Resource.StartSweep(ctx, tx, work.AccountID, state.Sweep, true)
 			if err != nil {
@@ -224,7 +243,7 @@ func (s *cycle) list(ctx context.Context, work *jobs.Work, state Checkpoint, now
 	if done {
 		state.Stage = StageDetail
 	}
-	return work.SaveCheckpoint(now, func(ctx context.Context, tx jobs.Tx) (json.RawMessage, error) {
+	return s.saveCheckpoint(work, now, true, func(ctx context.Context, tx jobs.Tx) (json.RawMessage, error) {
 		if err := s.spec.StorePage(ctx, tx, work.AccountID, page, revision, state.Sweep, incremental); err != nil {
 			return nil, err
 		}
@@ -271,8 +290,8 @@ func (s *cycle) finish(ctx context.Context, work *jobs.Work, state Checkpoint) e
 		state.LastFull = time.Time{}
 		next = now
 	}
-	err = save(work, state, next, func(ctx context.Context, tx jobs.Tx) error {
-		_, err := tx.Exec(ctx, `UPDATE replica_coverage SET initial_load_done=true,last_sync=statement_timestamp(),last_error=NULL WHERE account_id=$1 AND resource=$2`, work.AccountID, s.spec.Resource.Name)
+	err = s.save(work, state, next, false, func(ctx context.Context, tx jobs.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE replica_coverage SET initial_load_done=true,last_sync=statement_timestamp() WHERE account_id=$1 AND resource=$2`, work.AccountID, s.spec.Resource.Name)
 		return err
 	})
 	if err == nil && s.logger != nil {

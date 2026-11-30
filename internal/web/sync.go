@@ -309,16 +309,17 @@ func syncStateTone(state admin.SyncState) string {
 // when there is nothing to add: no failure, or a missing authorization that the
 // note of the account already explains.
 func syncFailureHelp(failure admin.SyncFailure, status accounts.Status) string {
+	const clearsOnRecovery = "This message clears when the sync works again."
 	switch {
 	case failure == admin.SyncNoFailure:
 	case status != accounts.StatusActive:
 		if failure != admin.SyncAuthorizationRequired {
-			return "This message clears after the next complete sync."
+			return clearsOnRecovery
 		}
 	case failure == admin.SyncAuthorizationRequired:
-		return "Olist asked for a new authorization. The account is authorized now, and this message clears after the next complete sync."
+		return "Olist asked for a new authorization. The account is authorized now. " + clearsOnRecovery
 	default:
-		return "The sync retries by itself. This message clears after the next complete sync."
+		return "The sync retries by itself. " + clearsOnRecovery
 	}
 	return ""
 }
