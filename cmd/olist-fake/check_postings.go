@@ -157,10 +157,14 @@ func (c *checker) checkStockPosting(ctx context.Context, operation string, produ
 	}
 	var row struct {
 		ID      int64
-		Balance *float64
+		Balance string
 	}
-	if len(page.Rows) != 1 || json.Unmarshal(page.Rows[0].Data, &row) != nil || row.ID != product || row.Balance == nil || math.Abs(*row.Balance-want) > 1e-8 {
-		return errors.New("MCP stock did not return the posted balance")
+	if len(page.Rows) != 1 || json.Unmarshal(page.Rows[0].Data, &row) != nil || row.ID != product {
+		return errors.New("MCP stock did not return a decimal quantity for the product")
+	}
+	quantity, err := strconv.ParseFloat(row.Balance, 64)
+	if err != nil || !(math.Abs(quantity-want) <= 1e-8) {
+		return errors.New("MCP stock balance did not change by the posted quantity")
 	}
 	return nil
 }

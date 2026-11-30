@@ -243,6 +243,10 @@ func (c *checker) fixtureFields(ctx context.Context, op catalog.Operation) map[s
 	if contact > 0 {
 		out["idContato"] = float64(contact)
 		out["contato"] = map[string]any{"id": float64(contact)}
+		switch op.ID {
+		case "CriarOrdemServicoAction", "AtualizarOrdemServicoAction":
+			out["cliente"] = out["contato"]
+		}
 	}
 	if id := c.exampleID(ctx, "deposits"); id > 0 {
 		out["deposito"] = map[string]any{"id": float64(id)}

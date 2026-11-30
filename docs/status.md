@@ -35,7 +35,7 @@ Run this on one authorized Olist account with a disposable orçamento. Use a tem
 
 ## MCP sandbox validation
 
-On 2026-11-30, the sandbox verified 118 of 143 write tools and 30 of 30 read entities. 5 writes passed the transport and replay check. The service-order part check has its own row.
+The first sandbox pass verified 118 of 143 write tools and 30 of 30 read entities. On 2026-11-30, the price list and picking writes passed on the `dev` base. The other 23 writes passed on the candidate builds listed below and still need a repeat on `dev`. The service-order part check has its own row.
 
 The developer runs the manual steps on one authorized account. Use disposable records and a new idempotency key for each write. Run each reversal after its matching post. Record results without account data, IDs, payloads, or credentials.
 
@@ -73,21 +73,21 @@ The developer runs the manual steps on one authorized account. Use disposable re
 | `read/users` | `read entity=users` | ok | 2026-11-30 | Use `read` on a known record. Check the returned ID and one field. |
 | `add_bank_statement_movement_entry` | `POST /extratos-bancarios/{idExtratoBancario}/movimentacoes/{idMovimentacao}/lancamento` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `add_consumer_invoice_xml` | `POST /notas/nota-fiscal-consumidor/xml` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
-| `add_grouping_sources` | `POST /expedicao/{idAgrupamento}/origens` | fail write succeeded, but no replica record can be read back | 2026-11-30 | Repeat the sandbox check after the listed failure is fixed. |
+| `add_grouping_sources` | `POST /expedicao/{idAgrupamento}/origens` | candidate (0103 at a5cc8951) | 2026-11-30 | Add a disposable source to a test grouping. Read the grouping and confirm the new shipment. |
 | `add_invoice_xml` | `POST /notas/xml` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `add_order_markers` | `POST /pedidos/{idPedido}/marcadores` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `add_product_attachments` | `POST /produtos/{idProduto}/anexos` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `add_product_cost` | `POST /produtos/{idProduto}/custos` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `add_product_costs` | `POST /produtos/custos` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `add_product_variant_cost` | `POST /produtos/{idProduto}/variacoes/{idVariacao}/custos` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
-| `add_quote_markers` | `POST /orcamentos/{idOrcamento}/marcadores` | fail write succeeded, but no replica record can be read back | 2026-11-30 | Repeat the sandbox check after the listed failure is fixed. |
+| `add_quote_markers` | `POST /orcamentos/{idOrcamento}/marcadores` | candidate (0105 at 4d957e14) | 2026-11-30 | Add a marker to a test quote. Read its markers and confirm the new marker. |
 | `add_supplier_invoice_xml` | `POST /notas/xml/fornecedor` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `add_variant_costs_in_batch` | `POST /produtos/{idProduto}/variacoes/custos` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `archive_crm_subject` | `PUT /crm/assuntos/{idAssunto}/arquivar` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `authorize_invoice` | `POST /notas/{idNota}/emitir` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `cancel_invoice` | `POST /notas/{idNota}/cancelar` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `cancel_invoice_xml` | `POST /notas/xml/cancelar` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
-| `complete_grouping` | `POST /expedicao/{idAgrupamento}/concluir` | fail write succeeded, but no replica record can be read back | 2026-11-30 | Repeat the sandbox check after the listed failure is fixed. |
+| `complete_grouping` | `POST /expedicao/{idAgrupamento}/concluir` | candidate (0103 at a5cc8951) | 2026-11-30 | Complete a test grouping with pending shipments. Read the grouping and confirm the shipments are complete. |
 | `convert_quote_to_order` | `POST /orcamentos/{idOrcamento}/venda` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `convert_service_to_product` | `POST /servicos/{idServico}/transformar-produto` | ok (transport only: success has no product ID or documented relation) | 2026-11-30 | Convert a disposable service. Check the new product in Olist. |
 | `create_brand` | `POST /marcas` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
@@ -99,10 +99,10 @@ The developer runs the manual steps on one authorized account. Use disposable re
 | `create_crm_subject` | `POST /crm/assuntos` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `create_crm_subject_action` | `POST /crm/assuntos/{idAssunto}/acoes` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `create_crm_subject_annotation` | `POST /crm/assuntos/{idAssunto}/anotacoes` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
-| `create_grouping` | `POST /expedicao` | fail write succeeded, but no replica record can be read back | 2026-11-30 | Repeat the sandbox check after the listed failure is fixed. |
+| `create_grouping` | `POST /expedicao` | candidate (0103 at a5cc8951) | 2026-11-30 | Create a grouping from a disposable order. Read the grouping and confirm the order shipment. |
 | `create_invoice_entries` | `POST /notas/{idNota}/lancar-contas` | ok | 2026-11-30 | Post a disposable sales invoice. Read the new receivable for that invoice. |
 | `create_invoice_markers` | `POST /notas/{idNota}/marcadores` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
-| `create_invoice_stock_entries` | `POST /notas/{idNota}/lancar-estoque` | fail entity is absent from the MCP read schema | 2026-11-30 | Repeat the sandbox check after the listed failure is fixed. |
+| `create_invoice_stock_entries` | `POST /notas/{idNota}/lancar-estoque` | candidate (0102 at e295993c) | 2026-11-30 | Post stock for a disposable invoice. Check the product and deposit balances against its item quantities. |
 | `create_order` | `POST /pedidos` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `create_order_invoice` | `POST /pedidos/{idPedido}/gerar-nota-fiscal` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `create_order_production` | `POST /pedidos/{idPedido}/gerar-ordem-producao` | ok (transport only: no production order GET) | 2026-11-30 | Generate production for a disposable order. Check the production order in Olist. |
@@ -112,11 +112,11 @@ The developer runs the manual steps on one authorized account. Use disposable re
 | `create_product` | `POST /produtos` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `create_product_tags` | `POST /produtos/{idProduto}/tags` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `create_product_variant` | `POST /produtos/{idProduto}/variacoes` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
-| `create_purchase_order` | `POST /ordem-compra` | fail write succeeded, but no replica record can be read back | 2026-11-30 | Repeat the sandbox check after the listed failure is fixed. |
+| `create_purchase_order` | `POST /ordem-compra` | candidate (0106 at 64ea4682) | 2026-11-30 | Create a disposable purchase order. Read the order and confirm the supplier, items, quantities, and prices. |
 | `create_purchase_order_entries` | `POST /ordem-compra/{idOrdemCompra}/lancar-contas` | ok (transport only: no source filter or resulting account ID) | 2026-11-30 | Post a disposable purchase order. Check its payable in Olist. |
-| `create_purchase_order_markers` | `POST /ordem-compra/{idOrdemCompra}/marcadores` | fail write succeeded, but no replica record can be read back | 2026-11-30 | Repeat the sandbox check after the listed failure is fixed. |
-| `create_purchase_order_stock_entries` | `POST /ordem-compra/{idOrdemCompra}/lancar-estoque` | fail entity is absent from the MCP read schema | 2026-11-30 | Repeat the sandbox check after the listed failure is fixed. |
-| `create_quote` | `POST /orcamentos` | fail write succeeded, but no replica record can be read back | 2026-11-30 | Repeat the sandbox check after the listed failure is fixed. |
+| `create_purchase_order_markers` | `POST /ordem-compra/{idOrdemCompra}/marcadores` | candidate (0106 at 64ea4682) | 2026-11-30 | Add a marker to a disposable purchase order. Read its markers and confirm the new marker. |
+| `create_purchase_order_stock_entries` | `POST /ordem-compra/{idOrdemCompra}/lancar-estoque` | candidate (0102 at e295993c) | 2026-11-30 | Post stock from a disposable purchase order to a test deposit. Confirm the balance increased by the item quantities. |
+| `create_quote` | `POST /orcamentos` | candidate (0105 at 4d957e14) | 2026-11-30 | Create a disposable quote. Read the quote and confirm its contact, items, and total. |
 | `create_receivable` | `POST /contas-receber` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `create_receivable_markers` | `POST /contas-receber/{idContaReceber}/marcadores` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `create_service` | `POST /servicos` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
@@ -145,9 +145,9 @@ The developer runs the manual steps on one authorized account. Use disposable re
 | `delete_product_tags` | `DELETE /produtos/{idProduto}/tags` | ok | 2026-11-30 | Run the write on a disposable record. Read it or its parent and check that the target is absent. |
 | `delete_product_variant` | `DELETE /produtos/{idProduto}/variacoes/{idVariacao}` | ok | 2026-11-30 | Run the write on a disposable record. Read it or its parent and check that the target is absent. |
 | `delete_product_variant_cost` | `DELETE /produtos/{idProduto}/variacoes/{idVariacao}/custos/{idCusto}` | ok | 2026-11-30 | Run the write on a disposable record. Read it or its parent and check that the target is absent. |
-| `delete_purchase_order_markers` | `DELETE /ordem-compra/{idOrdemCompra}/marcadores` | fail write succeeded, but no replica record can be read back | 2026-11-30 | Repeat the sandbox check after the listed failure is fixed. |
-| `delete_quote` | `DELETE /orcamentos/{idOrcamento}` | fail write succeeded, but no replica record can be read back | 2026-11-30 | Repeat the sandbox check after the listed failure is fixed. |
-| `delete_quote_markers` | `DELETE /orcamentos/{idOrcamento}/marcadores` | fail write succeeded, but no replica record can be read back | 2026-11-30 | Repeat the sandbox check after the listed failure is fixed. |
+| `delete_purchase_order_markers` | `DELETE /ordem-compra/{idOrdemCompra}/marcadores` | candidate (0106 at 64ea4682) | 2026-11-30 | Delete the markers from a disposable purchase order. Read the order and confirm the markers are absent. |
+| `delete_quote` | `DELETE /orcamentos/{idOrcamento}` | candidate (0105 at 4d957e14) | 2026-11-30 | Delete a disposable quote. Confirm its ID is absent from the quote read. |
+| `delete_quote_markers` | `DELETE /orcamentos/{idOrcamento}/marcadores` | candidate (0105 at 4d957e14) | 2026-11-30 | Delete the markers from a disposable quote. Read the quote and confirm the markers are absent. |
 | `delete_receivable_markers` | `DELETE /contas-receber/{idContaReceber}/marcadores` | ok | 2026-11-30 | Run the write on a disposable record. Read it or its parent and check that the target is absent. |
 | `delete_service` | `DELETE /servicos/{idServico}` | ok | 2026-11-30 | Run the write on a disposable record. Read it or its parent and check that the target is absent. |
 | `delete_service_order_markers` | `DELETE /ordem-servico/{idOrdemServico}/marcadores` | ok | 2026-11-30 | Run the write on a disposable record. Read it or its parent and check that the target is absent. |
@@ -155,20 +155,20 @@ The developer runs the manual steps on one authorized account. Use disposable re
 | `ignore_bank_statement_movement` | `POST /extratos-bancarios/{idExtratoBancario}/movimentacoes/{idMovimentacao}/ignorar` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `import_bank_statement` | `POST /extratos-bancarios` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `link_account_to_bank_statement_movement` | `POST /extratos-bancarios/{idExtratoBancario}/movimentacoes/{idMovimentacao}/vinculo-conta` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
-| `one_step_shipping` | `POST /expedicao/etiquetas` | fail write succeeded, but no replica record can be read back | 2026-11-30 | Repeat the sandbox check after the listed failure is fixed. |
+| `one_step_shipping` | `POST /expedicao/etiquetas` | candidate (0103 at a5cc8951) | 2026-11-30 | Run one-step shipping for a disposable order. Confirm the grouping, shipment, and labels. |
 | `post_order_accounts` | `POST /pedidos/{idPedido}/lancar-contas` | ok | 2026-11-30 | Post a disposable order. Read the new receivable for that order. |
-| `post_order_stock` | `POST /pedidos/{idPedido}/lancar-estoque` | fail entity is absent from the MCP read schema | 2026-11-30 | Repeat the sandbox check after the listed failure is fixed. |
+| `post_order_stock` | `POST /pedidos/{idPedido}/lancar-estoque` | candidate (0102 at e295993c) | 2026-11-30 | Post stock for a disposable sales order. Check the product and deposit balances against its item quantities. |
 | `remove_subject_markers` | `DELETE /crm/assuntos/{idAssunto}/marcadores` | ok | 2026-11-30 | Run the write on a disposable record. Read it or its parent and check that the target is absent. |
 | `replace_order_items` | `PUT /pedidos/{idPedido}/itens` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `reverse_bank_statement_movement_entry` | `POST /extratos-bancarios/{idExtratoBancario}/movimentacoes/{idMovimentacao}/estornar` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `reverse_invoice_entries` | `POST /notas/{idNota}/estornar-contas` | ok | 2026-11-30 | Reverse a sales invoice posted for this check. Read back its receivable and confirm the reversal. |
-| `reverse_invoice_stock` | `POST /notas/{idNota}/estornar-estoque` | fail entity is absent from the MCP read schema | 2026-11-30 | Repeat the sandbox check after the listed failure is fixed. |
+| `reverse_invoice_stock` | `POST /notas/{idNota}/estornar-estoque` | candidate (0102 at e295993c) | 2026-11-30 | Reverse stock posted by a disposable invoice. Confirm the product and deposit balances return to their previous values. |
 | `reverse_order_accounts` | `POST /pedidos/{idPedido}/estornar-contas` | ok | 2026-11-30 | Reverse an order posted for this check. Read back its receivable and confirm the reversal. |
-| `reverse_order_stock` | `POST /pedidos/{idPedido}/estornar-estoque` | fail entity is absent from the MCP read schema | 2026-11-30 | Repeat the sandbox check after the listed failure is fixed. |
+| `reverse_order_stock` | `POST /pedidos/{idPedido}/estornar-estoque` | candidate (0102 at e295993c) | 2026-11-30 | Reverse stock posted by a disposable sales order. Confirm the product and deposit balances return to their previous values. |
 | `reverse_payable` | `POST /contas-pagar/{idContaPagar}/estornar` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `reverse_receivable` | `POST /contas-receber/{idContaReceber}/estornar` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `set_order_status` | `PUT /pedidos/{idPedido}/situacao` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
-| `set_quote_status` | `PUT /orcamentos/{idOrcamento}/situacao` | fail write succeeded, but no replica record can be read back | 2026-11-30 | Repeat the sandbox check after the listed failure is fixed. |
+| `set_quote_status` | `PUT /orcamentos/{idOrcamento}/situacao` | candidate (0105 at 4d957e14) | 2026-11-30 | Change the status of a disposable quote. Read the quote and confirm its new status. |
 | `settle_payable` | `POST /contas-pagar/{idContaPagar}/baixar` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `settle_receivable` | `POST /contas-receber/{idContaReceber}/baixar` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `undo_ignore_bank_statement_movement` | `POST /extratos-bancarios/{idExtratoBancario}/movimentacoes/{idMovimentacao}/desfazer-ignorar` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
@@ -183,7 +183,7 @@ The developer runs the manual steps on one authorized account. Use disposable re
 | `update_crm_subject_action` | `PUT /crm/assuntos/{idAssunto}/acoes/{idAcao}` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `update_crm_subject_annotation` | `PUT /crm/assuntos/{idAssunto}/anotacoes/{idAnotacao}` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `update_crm_subject_star` | `PUT /crm/assuntos/{idAssunto}/estrela` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
-| `update_grouping_shipment` | `PUT /expedicao/{idAgrupamento}/expedicao/{idExpedicao}` | fail write succeeded, but no replica record can be read back | 2026-11-30 | Repeat the sandbox check after the listed failure is fixed. |
+| `update_grouping_shipment` | `PUT /expedicao/{idAgrupamento}/expedicao/{idExpedicao}` | candidate (0103 at a5cc8951) | 2026-11-30 | Change the package weight of a test shipment. Read the grouping and confirm the new weight. |
 | `update_invoice_markers` | `PUT /notas/{idNota}/marcadores` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `update_invoice_tracking_info` | `PUT /notas/{idNota}/despacho` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `update_manufactured_product` | `PUT /produtos/{idProduto}/fabricado` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
@@ -192,21 +192,21 @@ The developer runs the manual steps on one authorized account. Use disposable re
 | `update_order_tracking` | `PUT /pedidos/{idPedido}/despacho` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `update_payable` | `PUT /contas-pagar/{idContaPagar}` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `update_payable_markers` | `PUT /contas-pagar/{idContaPagar}/marcadores` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
-| `update_picking_status` | `PUT /separacao/{idSeparacao}/situacao` | fail write succeeded, but no replica record can be read back | 2026-11-30 | Repeat the sandbox check after the listed failure is fixed. |
+| `update_picking_status` | `PUT /separacao/{idSeparacao}/situacao` | ok | 2026-11-30 | Change the status of a disposable picking order. Read the picking order and confirm its new status. |
 | `update_price_list` | `PUT /listas-precos/{idListaDePreco}` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `update_product` | `PUT /produtos/{idProduto}` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `update_product_attachments` | `PUT /produtos/{idProduto}/anexos` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `update_product_cost` | `PUT /produtos/{idProduto}/custos` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `update_product_kit` | `PUT /produtos/{idProduto}/kit` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `update_product_price` | `PUT /produtos/{idProduto}/preco` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
-| `update_product_stock` | `POST /estoque/{idProduto}` | fail entity is absent from the MCP read schema | 2026-11-30 | Repeat the sandbox check after the listed failure is fixed. |
+| `update_product_stock` | `POST /estoque/{idProduto}` | candidate (0102 at e295993c) | 2026-11-30 | Add a known quantity to a disposable product in a test deposit. Confirm the new product and deposit balances. |
 | `update_product_tags` | `PUT /produtos/{idProduto}/tags` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `update_product_variant` | `PUT /produtos/{idProduto}/variacoes/{idVariacao}` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `update_product_variant_cost` | `PUT /produtos/{idProduto}/variacoes/{idVariacao}/custos` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
-| `update_purchase_order` | `PUT /ordem-compra/{idOrdemCompra}` | fail write succeeded, but no replica record can be read back | 2026-11-30 | Repeat the sandbox check after the listed failure is fixed. |
-| `update_purchase_order_markers` | `PUT /ordem-compra/{idOrdemCompra}/marcadores` | fail write succeeded, but no replica record can be read back | 2026-11-30 | Repeat the sandbox check after the listed failure is fixed. |
-| `update_purchase_order_status` | `PUT /ordem-compra/{idOrdemCompra}/situacao` | fail write succeeded, but no replica record can be read back | 2026-11-30 | Repeat the sandbox check after the listed failure is fixed. |
-| `update_quote` | `PUT /orcamentos/{idOrcamento}` | fail write succeeded, but no replica record can be read back | 2026-11-30 | Repeat the sandbox check after the listed failure is fixed. |
+| `update_purchase_order` | `PUT /ordem-compra/{idOrdemCompra}` | candidate (0106 at 64ea4682) | 2026-11-30 | Change the notes or expected date of a disposable purchase order. Read the order and confirm the new value. |
+| `update_purchase_order_markers` | `PUT /ordem-compra/{idOrdemCompra}/marcadores` | candidate (0106 at 64ea4682) | 2026-11-30 | Replace the markers of a disposable purchase order. Read the order and confirm the replacement markers. |
+| `update_purchase_order_status` | `PUT /ordem-compra/{idOrdemCompra}/situacao` | candidate (0106 at 64ea4682) | 2026-11-30 | Change the status of a disposable purchase order. Read the order and confirm its new status. |
+| `update_quote` | `PUT /orcamentos/{idOrcamento}` | candidate (0105 at 4d957e14) | 2026-11-30 | Change an item quantity on a disposable quote. Read the quote and confirm the new quantity and total. |
 | `update_receivable` | `PUT /contas-receber/{idContaReceber}` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `update_receivable_markers` | `PUT /contas-receber/{idContaReceber}/marcadores` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `update_service` | `PUT /servicos/{idServico}` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
