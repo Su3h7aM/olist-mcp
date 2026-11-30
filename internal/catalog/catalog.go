@@ -68,8 +68,7 @@ func clone(op Operation) Operation {
 func (o Operation) MirrorWrite() bool {
 	switch o.Method {
 	case "POST", "PUT", "PATCH", "DELETE":
-		resource, _, _ := strings.Cut(strings.TrimPrefix(o.Path, "/"), "/")
-		return resource == "pedidos" || resource == "orcamentos"
+		return true
 	default:
 		return false
 	}

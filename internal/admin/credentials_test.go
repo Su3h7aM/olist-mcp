@@ -158,7 +158,7 @@ func TestSetPermissionsValidatesCatalog(t *testing.T) {
 	}
 	for name, grants := range map[string][]storage.ModuleGrant{
 		"unknown scope":               {{Scope: catalog.ParseScope("missing:read")}},
-		"unsupported write":           {{Scope: catalog.ParseScope("cash:insert_edit")}},
+		"unsupported write":           {{Scope: catalog.ParseScope("deposits:insert_edit")}},
 		"absent capability":           {{Scope: catalog.ParseScope("receivables:delete")}},
 		"duplicate scope":             {valid, valid},
 		"outside scope":               {grant("ListarPedidosAction", "limit", "1")},

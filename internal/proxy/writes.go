@@ -6,6 +6,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 	"github.com/Su3h7aM/olist-mcp/internal/catalog"
@@ -19,6 +20,8 @@ const idempotencyHeader = "Idempotency-Key"
 
 type ToolWrite struct {
 	OperationID, Path, Account, Key string
+	ContentType                     string
+	Query                           url.Values
 	Body                            []byte
 }
 
@@ -36,7 +39,7 @@ func (h *Handler) WriteTool(ctx context.Context, cred *policy.Credential, input 
 	if h.writer == nil || !known || !op.MirrorWrite() || !ok || matched.ID != op.ID {
 		return refuse(errMethodNotAllowed.because(nil))
 	}
-	selections, err := policy.Authorize(cred, policy.Request{OperationID: op.ID, Accounts: []string{input.Account}})
+	selections, err := policy.Authorize(cred, policy.Request{OperationID: op.ID, Accounts: []string{input.Account}, Parameters: input.Query})
 	if err != nil {
 		return refuse(policyFailure(err))
 	}
@@ -52,7 +55,7 @@ func (h *Handler) WriteTool(ctx context.Context, cred *policy.Credential, input 
 	}
 	header := make(http.Header)
 	if len(input.Body) > 0 {
-		header.Set("Content-Type", "application/json")
+		header.Set("Content-Type", input.ContentType)
 	}
 	response, failure := h.executeWrite(ctx, cred, account, selection, writes.Request{
 		Operation: op, Target: olist.Request{Path: input.Path, Header: header}, Key: input.Key, Body: input.Body,
@@ -73,7 +76,7 @@ func (h *Handler) write(ctx context.Context, r *http.Request, cred *policy.Crede
 	if len(keys) != 1 || !writes.ValidKey(keys[0]) {
 		return nil, errWriteKey.because(nil)
 	}
-	body, failure := writeBody(r, target.read.Header)
+	body, failure := writeBody(r, target.read.Header, target.op)
 	if failure != nil {
 		return nil, failure
 	}
@@ -93,6 +96,17 @@ func (h *Handler) writeAccount(ctx context.Context, selection policy.Selection, 
 }
 
 func (h *Handler) executeWrite(ctx context.Context, cred *policy.Credential, account accounts.Account, selection policy.Selection, request writes.Request, report *Report) (*olist.Response, *failure) {
+	if len(request.Body) != 0 && request.Operation.WriteMedia == "" {
+		return nil, errUnexpectedWriteBody.because(nil)
+	}
+	if len(request.Body) > writes.MaxBodyBytes {
+		return nil, errWriteBodySize.because(nil)
+	}
+	for _, p := range request.Operation.Query {
+		if p.Required && len(selection.Parameters[p.Name]) == 0 {
+			return nil, errQuery.because(nil)
+		}
+	}
 	result := h.writer.Execute(ctx, cred, account, selection, request)
 	report.Attempts += result.Attempts
 	report.Code, report.Cause = result.Warning, result.Cause
@@ -125,7 +139,7 @@ func (h *Handler) fetchForWrite(ctx context.Context, accountID string, request o
 	return response
 }
 
-func writeBody(r *http.Request, header http.Header) ([]byte, *failure) {
+func writeBody(r *http.Request, header http.Header, op catalog.Operation) ([]byte, *failure) {
 	if r.ContentLength > writes.MaxBodyBytes {
 		return nil, errWriteBodySize.because(nil)
 	}
@@ -145,12 +159,16 @@ func writeBody(r *http.Request, header http.Header) ([]byte, *failure) {
 	if len(body) == 0 {
 		return nil, nil
 	}
+	if op.WriteMedia == "" {
+		return nil, errUnexpectedWriteBody.because(nil)
+	}
 	contentTypes := r.Header.Values("Content-Type")
-	media, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if len(contentTypes) != 1 || media != "application/json" {
+	media, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if len(contentTypes) != 1 || err != nil || media != op.WriteMedia ||
+		media == "multipart/form-data" && params["boundary"] == "" {
 		return nil, errWriteMedia.because(nil)
 	}
-	if !json.Valid(body) {
+	if media == "application/json" && !json.Valid(body) {
 		return nil, errWriteBody.because(nil)
 	}
 	header.Set("Content-Type", contentTypes[0])

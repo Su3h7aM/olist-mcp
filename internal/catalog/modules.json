@@ -33,6 +33,7 @@
     "GET":"read",
     "POST":"insert_edit",
     "PUT":"insert_edit",
+    "PATCH":"insert_edit",
     "DELETE":"delete"
   },
   "operation_overrides": {

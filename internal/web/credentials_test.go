@@ -245,10 +245,10 @@ func TestPermissionEditor(t *testing.T) {
 		"Edit access to North Store", `name="edit" value="north"`,
 		`name="account" value="north" checked`, `name="scope" value="`+receivablesRead+`" checked`,
 		`<option value="atrasadas" selected`, `name="reviewed" value="`, "On 1 account:", "1 module with read access", "1 fixed filter",
-		"A fixed filter does not limit every route", "Remove access to North Store?", "not available")
-	mustContain(t, "write operations", body, "This route is not available", "Criar conta a receber", `name="scope" value="orders:insert_edit"`, `name="scope" value="quotes:delete"`, "Delete")
+		"A fixed filter does not limit every route", "Remove access to North Store?")
+	mustContain(t, "write operations", body, "Criar conta a receber", `name="scope" value="receivables:insert_edit"`, `name="scope" value="orders:insert_edit"`, `name="scope" value="quotes:delete"`, "Delete")
 	mustNotContain(t, "supported write operations", body, `name="scope" value="orders:insert_edit" disabled`, `name="scope" value="orders:insert_edit" checked`, `name="scope" value="quotes:delete" disabled`, `name="scope" value="quotes:delete" checked`)
-	mustNotContain(t, "unsupported operation", body, `value="receivables:insert_edit"`, `value="receivables:delete"`, `value="deposits:insert_edit"`, `value="deposits:delete"`)
+	mustNotContain(t, "unsupported operation", body, `value="receivables:delete"`, `value="deposits:insert_edit"`, `value="deposits:delete"`)
 	if strings.Contains(body, `name="f.CriarContaReceberAction.`) {
 		t.Error("a write operation offers filters")
 	}
@@ -300,7 +300,7 @@ func TestSavePermissions(t *testing.T) {
 	}{
 		"no account":             {url.Values{"scope": {receivablesRead}}, "Choose at least one account."},
 		"no operation":           {url.Values{"account": {"north"}}, "Choose at least one module capability."},
-		"unsupported write":      {url.Values{"account": {"north"}, "scope": {"receivables:insert_edit"}}, "module capability is unavailable"},
+		"unsupported write":      {url.Values{"account": {"north"}, "scope": {"deposits:insert_edit"}}, "module capability is unavailable"},
 		"filter of no operation": {url.Values{"account": {"north"}, "scope": {"orders:read"}, tags: {"vip"}}, "Select the module capability"},
 		"unknown enum":           {url.Values{"account": {"north"}, "scope": {receivablesRead}, admin.FilterField(listReceivables, "situacao"): {"late"}}, "Choose one of the listed values."},
 	} {
