@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -188,5 +189,22 @@ func TestRunLabelsCheckDetectsDrift(t *testing.T) {
 	}
 	if err := runLabels(specPath, ovPath, outPath, repPath, "", true); err == nil {
 		t.Fatal("runLabels check did not detect drifted report")
+	}
+}
+
+func TestWriteRequestSchema(t *testing.T) {
+	raw := []byte(`{"requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Node"}}}}}`)
+	components := map[string]json.RawMessage{"Node": json.RawMessage(`{"type":"object","required":["state"],"properties":{"state":{"type":"integer","enum":[1,2],"nullable":true},"children":{"type":"array","items":{"$ref":"#/components/schemas/Node"}}}}`)}
+	media, schema, required, err := writeRequest(raw, components)
+	if err != nil || media != "application/json" || !required {
+		t.Fatalf("writeRequest = %q, %v, %v", media, required, err)
+	}
+	for _, expected := range []string{`"body":{"$ref":"#/$defs/Node"}`, `"required":["state"]`, `"enum":[1,2]`, `"type":["integer","null"]`, `"items":{"$ref":"#/$defs/Node"}`} {
+		if !strings.Contains(schema, expected) {
+			t.Errorf("generated schema lacks %s: %s", expected, schema)
+		}
+	}
+	if _, _, _, err := writeRequest(raw, nil); err == nil {
+		t.Fatal("accepted an unresolved request schema reference")
 	}
 }

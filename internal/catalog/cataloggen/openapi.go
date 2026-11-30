@@ -28,6 +28,7 @@ type schema struct {
 type parameter struct {
 	Ref              string   `json:"$ref"`
 	Name             string   `json:"name"`
+	Required         bool     `json:"required"`
 	In               string   `json:"in"`
 	Description      string   `json:"description"`
 	Schema           schema   `json:"schema"`

@@ -12,7 +12,7 @@ import (
 type Parameter struct {
 	Name, Type, Description string
 	Enum                    []string
-	Array                   bool
+	Array, Required         bool
 }
 
 // Operation describes one API operation.
@@ -21,6 +21,8 @@ type Operation struct {
 	JSON                           bool
 	List                           bool
 	Query, PathParams              []Parameter
+	WriteMedia, WriteSchema        string
+	BodyRequired                   bool
 }
 
 func ByID(id string) (Operation, bool) {
