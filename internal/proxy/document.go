@@ -43,9 +43,7 @@ func (h *Handler) ReadDocument(ctx context.Context, cred *policy.Credential, pat
 }
 
 func (h *Handler) serveDocument(ctx context.Context, cred *policy.Credential, target target, document catalog.Document, report *Report) (*olist.Response, *failure) {
-	selections, err := policy.Authorize(cred, policy.Request{
-		OperationID: target.op.ID, Accounts: target.accounts, Parameters: target.parameters,
-	})
+	selections, err := policy.Authorize(cred, target.authorizationRequest())
 	if err == policy.DeniedOperation || err == policy.UnknownAccount {
 		return nil, errRouteNotAllowed.because(nil)
 	}

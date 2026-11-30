@@ -19,9 +19,10 @@ type Credential struct {
 type Grant map[string]map[string][]string
 
 type Request struct {
-	OperationID string
-	Accounts    []string
-	Parameters  map[string][]string
+	OperationID         string
+	Accounts            []string
+	Parameters          map[string][]string
+	MalformedParameters bool
 }
 
 type Selection struct {
@@ -61,9 +62,6 @@ func Authorize(credential *Credential, request Request) ([]Selection, error) {
 	if !ok || scope == (catalog.Scope{}) {
 		return nil, DeniedOperation
 	}
-	if err := ValidateParameters(op, request.Parameters); err != nil {
-		return nil, InvalidParams
-	}
 
 	slugs := request.Accounts
 	if slugs == nil {
@@ -92,17 +90,24 @@ func Authorize(credential *Credential, request Request) ([]Selection, error) {
 	if len(selected) == 0 {
 		return nil, UnknownAccount
 	}
-	if (op.Method != "GET" || !op.List || len(op.PathParams) != 0) && len(selected) != 1 {
-		return nil, AccountCount
-	}
-	slices.SortFunc(selected, func(left, right Selection) int { return strings.Compare(left.Account, right.Account) })
 	for index := range selected {
 		selection := &selected[index]
 		grant, ok := credential.Accounts[selection.Account][scope]
 		if !ok {
 			return nil, DeniedOperation
 		}
-		fixed := grant[op.ID]
+		selection.FixedFilters = grant[op.ID]
+	}
+	if (op.Method != "GET" || !op.List || len(op.PathParams) != 0) && len(selected) != 1 {
+		return nil, AccountCount
+	}
+	if request.MalformedParameters || ValidateParameters(op, request.Parameters) != nil {
+		return nil, InvalidParams
+	}
+	slices.SortFunc(selected, func(left, right Selection) int { return strings.Compare(left.Account, right.Account) })
+	for index := range selected {
+		selection := &selected[index]
+		fixed := selection.FixedFilters
 		if ValidateParameters(op, fixed) != nil {
 			return nil, InvalidGrant
 		}

@@ -52,7 +52,7 @@ func TestRefusedRequests(t *testing.T) {
 		"huge ID":          {target: base + "/pedidos/123456789012345678901", want: errRouteNotAllowed},
 		"unknown route":    {target: base + "/segredos", want: errRouteNotAllowed},
 		"longer route":     {target: base + "/pedidos/1/marcadores/2", want: errRouteNotAllowed},
-		"document format":  {target: base + "/notas/1/comprovante?format=zip", want: errQuery},
+		"document format":  {target: base + "/notas/1/comprovante?contas=empresa_01&format=zip", want: errQuery},
 		"letter case":      {target: base + "/Pedidos", want: errRouteNotAllowed},
 		"no route":         {target: base, want: errRouteNotAllowed},
 		"empty route":      {target: base + "/", want: errRouteNotAllowed},
@@ -75,7 +75,7 @@ func TestRefusedRequests(t *testing.T) {
 		"unknown param":     {target: ordersURL + "&desconhecido=1", want: errQuery},
 		"wrong case param":  {target: base + "/contas-receber?Situacao=aberto", want: errQuery},
 		"bracketed alias":   {target: base + "/contas-receber?situacao[]=aberto", want: errQuery},
-		"param on no-query": {target: base + "/pedidos/7?limit=1", want: errQuery},
+		"param on no-query": {target: orderURL + "&limit=1", want: errQuery},
 		"duplicate scalar":  {target: ordersURL + "&limit=10&limit=20", want: errQuery},
 		"invalid integer":   {target: ordersURL + "&limit=abc", want: errQuery},
 		"invalid enum":      {target: base + "/contas-receber?situacao=invalida", want: errQuery},
@@ -177,5 +177,30 @@ func TestForwardsOnlyAllowedParts(t *testing.T) {
 	want := http.Header{"Accept": {"application/json"}, "Authorization": {"Bearer " + tokenPrefix + "1"}}
 	if got := sent.Header; len(got) != len(want) || got.Get("Accept") != want.Get("Accept") || got.Get("Authorization") != want.Get("Authorization") {
 		t.Errorf("headers = %v, want %v", got, want)
+	}
+}
+
+func TestDeniedRequestIgnoresQueryParameters(t *testing.T) {
+	h := newHarness()
+	handler := h.handler(t)
+	credential := &policy.Credential{ID: "denied", Accounts: map[string]map[catalog.Scope]policy.Grant{
+		"empresa_01": {},
+	}}
+	for _, tt := range []struct {
+		path    string
+		queries []string
+		want    failure
+	}{
+		{ordersURL, []string{"limit=2", "limit=bad", "limit=%zz"}, errOperationDenied},
+		{"/v1/notas/1/comprovante?contas=empresa_01", []string{"format=pdf", "format=zip", "format=%zz"}, errRouteNotAllowed},
+	} {
+		for _, query := range tt.queries {
+			r := httptest.NewRequest(http.MethodGet, tt.path+"&"+query, nil)
+			r = r.WithContext(WithCredential(r.Context(), credential))
+			assertError(t, serve(t, handler, r), tt.want)
+		}
+	}
+	if h.upstream.calls() != 0 {
+		t.Fatal("a denied request reached Olist")
 	}
 }

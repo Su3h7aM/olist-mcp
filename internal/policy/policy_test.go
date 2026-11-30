@@ -13,9 +13,10 @@ func TestAuthorize(t *testing.T) {
 	const detail = "ObterContaPagarAction"
 	const write = "CriarPedidoAction"
 	scope := catalog.Scope{Module: "receivables", Capability: catalog.Read}
+	writeScope := catalog.Scope{Module: "orders", Capability: catalog.InsertEdit}
 	credential := &Credential{ID: "credential", Accounts: map[string]map[catalog.Scope]Grant{
-		"a": {scope: {list: {"situacao": {"atrasadas"}}}},
-		"b": {scope: {list: {"situacao": {"pago"}}}},
+		"a": {scope: {list: {"situacao": {"atrasadas"}}}, writeScope: nil},
+		"b": {scope: {list: {"situacao": {"pago"}}}, writeScope: nil},
 	}}
 	parameters := map[string][]string{"limit": {"2"}}
 	got, err := Authorize(credential, Request{OperationID: list, Parameters: parameters})
@@ -77,5 +78,31 @@ func TestAuthorizeSelectsAccountsWithTheModule(t *testing.T) {
 	delete(credential.Accounts["b"], scope)
 	if _, err := Authorize(credential, Request{OperationID: list, Accounts: []string{"b"}}); !errors.Is(err, DeniedOperation) {
 		t.Fatalf("explicit account without the grant = %v, want %v", err, DeniedOperation)
+	}
+}
+
+func TestAuthorizeChecksAccountGrantsBeforeParameters(t *testing.T) {
+	const list = "ListarContasReceberAction"
+	scope := catalog.Scope{Module: "receivables", Capability: catalog.Read}
+	credential := &Credential{ID: "credential", Accounts: map[string]map[catalog.Scope]Grant{
+		"a": {scope: nil},
+		"b": {},
+	}}
+	for _, tt := range []struct {
+		accounts []string
+		want     Refusal
+	}{
+		{[]string{"b"}, DeniedOperation},
+		{[]string{"a", "b"}, DeniedOperation},
+		{[]string{"unknown"}, UnknownAccount},
+	} {
+		for _, limit := range []string{"2", "bad"} {
+			got, err := Authorize(credential, Request{
+				OperationID: list, Accounts: tt.accounts, Parameters: map[string][]string{"limit": {limit}},
+			})
+			if got != nil || !errors.Is(err, tt.want) {
+				t.Errorf("accounts %v, limit %q: got %v, %v, want %v", tt.accounts, limit, got, err, tt.want)
+			}
+		}
 	}
 }

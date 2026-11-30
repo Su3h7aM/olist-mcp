@@ -205,7 +205,7 @@ func (h *Handler) serve(r *http.Request, report *Report) (*olist.Response, *fail
 		return res, failure
 	}
 	isWrite := target.op.Method != http.MethodGet
-	selections, err := policy.Authorize(cred, policy.Request{OperationID: target.op.ID, Accounts: target.accounts, Parameters: target.parameters})
+	selections, err := policy.Authorize(cred, target.authorizationRequest())
 	if isWrite && (h.writer == nil || !target.op.MirrorWrite()) && (err == nil || errors.Is(err, policy.DeniedOperation)) {
 		return nil, errMethodNotAllowed.because(nil)
 	}

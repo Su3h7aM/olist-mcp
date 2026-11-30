@@ -8,6 +8,7 @@ import (
 
 	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
+	"github.com/Su3h7aM/olist-mcp/internal/policy"
 )
 
 const PathPrefix = "/v1/"
@@ -20,12 +21,20 @@ var forwardedRequestHeaders = []string{"Accept"}
 // (D0042) and are never forwarded to Olist.
 var refusedHeaders = []string{"Authorization", "Proxy-Authorization", "Cookie"}
 
-// target is a caller request that passed the checks.
+// target holds the matched route and parsed request data.
 type target struct {
-	op         catalog.Operation
-	accounts   []string
-	parameters url.Values
-	read       olist.Request
+	malformedQuery bool
+	op             catalog.Operation
+	accounts       []string
+	parameters     url.Values
+	read           olist.Request
+}
+
+func (t target) authorizationRequest() policy.Request {
+	return policy.Request{
+		OperationID: t.op.ID, Accounts: t.accounts, Parameters: t.parameters,
+		MalformedParameters: t.malformedQuery,
+	}
 }
 
 // parseRequest checks a caller request. It uses no state of any account. The
@@ -60,9 +69,7 @@ func parseRequest(r *http.Request) (t target, f *failure) {
 	}
 	t.op = op
 	values, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil || strings.Contains(r.URL.RawQuery, "#") || len(values["contas"]) > 1 {
-		return refuse(errQuery)
-	}
+	t.malformedQuery = err != nil || strings.Contains(r.URL.RawQuery, "#") || len(values["contas"]) > 1
 	if values.Has("contas") {
 		t.accounts = strings.Split(values.Get("contas"), ",")
 		values.Del("contas")
