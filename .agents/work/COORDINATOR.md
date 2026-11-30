@@ -117,6 +117,7 @@ Fields: issue, harness/model/effort, kind, result (gate first pass y/n), coordin
 | 0111 | pi hungerg high | pending-detail indexes (mig 049) matching registry order and predicate, EXPLAIN test via shared `sync.PendingDetailQuery`, cumulative restart counters, runbook note | y | sol review: no blockers; Incremental Sort accepted, copied WHERE clause -> fixed | none | one run + one fix round | |
 | 0116 | muse high | go-live runbook (docs/runbooks/go-live.md) and read-only scripts/preflight | y | deepseek review: blocker wrong write routes (/v1/quotes?accounts) + module table, preflight budget source, minors fixed | none | one run + one fix round | Sandbox preflight run is a coordinator step before go-live. |
 | 0112 | muse high | job runner releases the lease under its own deadline on stop timeout (real race); deterministic shutdown tests | y | deepseek review: no blockers; loose test bound, no failing-before test, duplicate release helper fixed | none | one run + one fix round (one empty turn resent) | TestGracefulShutdown no-defect conclusion unconfirmed. |
+| 0107 | pi deepseek high | picking orders and items (mig 047, registry_p) | y | sol review + 3 re-checks: presence rule, negative IDs, text "-1", bare 0 before parser | none | four runs | `pickingReferenceID` moves to 0109 `olistReference` on 0109 rebase. |
 | 0075 (1st) | codex terra high | naming data | n/a | none | none | short | Stopped on a partial-scope question with a clear answer (2nd terra stop of this kind). Prefer sol or deepseek for scoped work. |
 
 ## Parallelism

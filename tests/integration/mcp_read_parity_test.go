@@ -149,6 +149,20 @@ func TestMCPReadParity(t *testing.T) {
 			t.Errorf("kit %s id = %v, want 1", name, got)
 		}
 	}
+	// A picking order owns its items through the parent column, and an item
+	// names its product.
+	page = readMCP(t, g, e.serviceToken, `{"entity":"picking_orders","accounts":["empresa_01"],"id":1,"fields":["id"],"include":[{"relation":"items","fields":["quantity"],"limit":1,"include":[{"relation":"product","fields":["id"]}]}]}`)
+	if page.Error != nil || len(page.Rows) != 1 {
+		t.Fatalf("picking read returned %+v", page)
+	}
+	var picking map[string]any
+	if err := json.Unmarshal(page.Rows[0].Data, &picking); err != nil {
+		t.Fatal(err)
+	}
+	pickingItem := parityRelation(t, picking, "items")
+	if got := parityRelation(t, pickingItem, "product")["id"]; got != float64(1) {
+		t.Errorf("picking product id = %v, want 1", got)
+	}
 	if e.olist.callCount() != before {
 		t.Fatal("warm parity reads made upstream calls")
 	}

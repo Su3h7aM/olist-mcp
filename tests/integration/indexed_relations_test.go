@@ -207,6 +207,8 @@ ORDER BY child.relname, a.attname`)
 			maps.Copy(relation.TargetFields, map[string]string{"status": "text", "value": "numeric"})
 		case "crm_stages":
 			maps.Copy(relation.TargetFields, map[string]string{"description": "text", "order": "bigint"})
+		case "picking_orders":
+			relation.TargetFields["status"] = "text"
 		default:
 			relation.TargetFields["name"] = "text"
 		}

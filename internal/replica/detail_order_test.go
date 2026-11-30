@@ -14,6 +14,7 @@ func TestPendingDetailOrder(t *testing.T) {
 		{bankStatements.Name, "date"},
 		{ServiceOrders.Name, "date"},
 		{crmActions.Name, "created_at"},
+		{PickingOrders.Name, "created_at"},
 		{ProductCategories.Name, ""},
 	} {
 		spec, ok := ResourceByName(tc.resource)

@@ -16,5 +16,3 @@ ListarMarcadoresOrcamentoAction	pending	parity backlog
 ListarOrdensCompraAction	pending	parity backlog
 ObterOrdemCompraAction	pending	parity backlog
 ObterMarcadoresOrdemCompraAction	pending	parity backlog
-ListarSeparacaoAction	pending	parity backlog
-ObterSeparacaoAction	pending	parity backlog

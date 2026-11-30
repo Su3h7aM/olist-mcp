@@ -121,8 +121,8 @@ Source column: file under `olist-api-v3/operations/` in the `olist-api` corpus. 
 | `ListarLogsAlteracaoProdutoAction` | `/produtos/{idProduto}/logs-alteracao` | child list | none | `product_change_logs` | replicated | get_produtos-idProduto-logs-alteracao.md:1 |
 | `ObterTagsProdutoAction` | `/produtos/{idProduto}/tags` | child list | none | `product_tags` | replicated | get_produtos-idProduto-tags.md:1 |
 | `ListarProdutoVariacaoCustosAction` | `/produtos/{idProduto}/variacoes/{idVariacao}/custos` | child list | none | `product_variant_costs` | replicated | get_produtos-idProduto-variacoes-idVariacao-custos.md:1 |
-| `ListarSeparacaoAction` | `/separacao` | list | none | `picking_orders` | missing | get_separacao.md:1 |
-| `ObterSeparacaoAction` | `/separacao/{idSeparacao}` | detail | none | `picking_orders` + `picking_order_items` | missing | get_separacao-idSeparacao.md:1 |
+| `ListarSeparacaoAction` | `/separacao` | list | none | `picking_orders` | replicated | get_separacao.md:1 |
+| `ObterSeparacaoAction` | `/separacao/{idSeparacao}` | detail | none | `picking_orders` + `picking_order_items` | replicated | get_separacao-idSeparacao.md:1 |
 | `ListarServicosAction` | `/servicos` | list | `services` | `services` | replicated | get_servicos.md:1 |
 | `ObterServicoAction` | `/servicos/{idServico}` | detail | `services` | `services` | replicated | get_servicos-idServico.md:1 |
 | `ListarTagsAction` | `/tags` | list | none | `tags` | replicated | get_tags.md:1 |
@@ -177,7 +177,7 @@ Migration 023 landed before this file (`internal/storage/migrations/023_english_
 | quotes | none | `quotes`, `quote_items`, `quote_templates` | `ListarOrcamentosAction` | `ObterOrcamentoAction` | missing |
 | purchase_orders | none | `purchase_orders`, `purchase_order_items` | `ListarOrdensCompraAction` | `ObterOrdemCompraAction` | missing |
 | service_orders | `service_orders` | `service_orders` | `ListarOrdemServicoAction` ‡ | `ObterOrdemServicoAction` | replicated |
-| picking_orders | none | `picking_orders`, `picking_order_items` | `ListarSeparacaoAction` | `ObterSeparacaoAction` | missing |
+| picking_orders | none | `picking_orders`, `picking_order_items` | `ListarSeparacaoAction` | `ObterSeparacaoAction` | replicated |
 | shipments | none | `shipments`, `shipment_packages` | `ListarAgrupamentosAction` | `ObterAgrupamentoAction` | missing |
 | cash_entries | `cash_entries`, `cash_entry_attachments` | `cash_entries`, `cash_entry_attachments` | `ListarLancamentosCaixaAction` | `ObterLancamentoCaixaAction` | replicated |
 | bank_statements | `bank_statements`, `bank_statement_movements` | `bank_statements`, `bank_statement_movements` | `ListarExtratosBancariosAction` | `ObterExtratoBancarioAction` | replicated |

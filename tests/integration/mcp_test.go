@@ -237,6 +237,7 @@ func sendMCP(t *testing.T, g *instance, token, method, name, arguments string) r
 		t.Fatal(err)
 	}
 	defer res.Body.Close()
+	// Discovery carries every registered entity, so each parity group grows it.
 	data, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if err != nil {
 		t.Fatal(err)

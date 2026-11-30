@@ -248,6 +248,7 @@ func init() {
 	registry = append(registry, parityGroupO()...)
 	registry = append(registry, parityGroupE()...)
 	registry = append(registry, parityGroupJ()...)
+	registry = append(registry, parityGroupP()...)
 }
 
 var contactsTypedFields = []typedField{
