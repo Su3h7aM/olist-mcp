@@ -13,6 +13,9 @@ type posting struct {
 type stockMovement struct {
 	product, deposit int64
 	quantity         float64
+	price            any
+	origin           string
+	originID         int64
 }
 
 func orderFromQuote(quote object) object {
@@ -83,11 +86,33 @@ func orderAmount(row object) float64 {
 	if total := field(row, "valorTotalPedido", "totalPedidoCompra", "totalOrdemServico", "valorTotal", "valor"); total != nil {
 		return amount(total)
 	}
+	return itemsAmount(row)
+}
+
+func itemsAmount(row object) float64 {
 	var total float64
 	for _, item := range objectRows(row["itens"]) {
 		total += amount(item["quantidade"]) * amount(field(item, "valorUnitario", "preco"))
 	}
 	return total
+}
+
+func normalizeQuoteItems(row object) {
+	for _, item := range objectRows(row["itens"]) {
+		if price := item["valorUnitario"]; price != nil {
+			item["valorUnitario"] = amount(price)
+		}
+	}
+}
+
+func setQuoteTotals(row object) {
+	subtotal := itemsAmount(row)
+	row["valorSubtotal"] = subtotal
+	row["valorTotal"] = subtotal + amount(field(row, "extras.total")) + amount(field(row, "extras.frete")) - amount(field(row, "extras.desconto"))
+}
+
+func setPurchaseTotal(row object) {
+	row["totalPedidoCompra"] = amount(row["totalProdutos"]) + amount(row["frete"]) - amount(row["desconto"])
 }
 
 func amount(value any) float64 {
@@ -134,6 +159,7 @@ func (s *Server) postStock(path string, reverse bool, patch object) {
 		direction = 1
 	}
 	items := objectRows(row["itens"])
+	origin := parentPath(path)[1:]
 	if parentPath(path) == "/ordem-servico" {
 		items = s.serviceParts[path]
 	}
@@ -141,7 +167,10 @@ func (s *Server) postStock(path string, reverse bool, patch object) {
 		product := asID(field(item, "produto.id", "idProduto"))
 		quantity := amount(item["quantidade"])
 		if product > 0 && quantity > 0 {
-			movement := stockMovement{product, deposit, direction * quantity}
+			movement := stockMovement{
+				product: product, deposit: deposit, quantity: direction * quantity,
+				price: field(item, "preco", "valorUnitario"), origin: origin, originID: asID(row["id"]),
+			}
 			if s.applyMovement(movement) {
 				posted.stock = append(posted.stock, movement)
 			}
@@ -157,5 +186,6 @@ func (s *Server) applyMovement(movement stockMovement) bool {
 	}
 	return s.moveStock(recordPath("/estoque", movement.product), object{
 		"tipo": kind, "quantidade": math.Abs(movement.quantity), "deposito": object{"id": movement.deposit},
+		"precoUnitario": movement.price, "objOrigem": movement.origin, "idOrigem": movement.originID,
 	}) > 0
 }

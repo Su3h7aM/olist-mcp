@@ -95,6 +95,19 @@ func (c *Contract) SeedReplica(ctx context.Context, db seedReader, account, acce
 			s.seed.Records[path] = object{"produtos": rows, "etapas": stages}
 		}
 	}
+	for path, group := range s.seed.Records {
+		if parentPath(path) != "/expedicao" {
+			continue
+		}
+		collection := path + "/expedicao"
+		for _, shipment := range objectRows(group["expedicoes"]) {
+			id := asID(shipment["id"])
+			if id > 0 {
+				s.seed.Records[recordPath(collection, id)] = shipment
+				s.putList(collection, id, shipment)
+			}
+		}
+	}
 	if len(s.seed.Lists["/separacao"]) == 0 {
 		server, err := NewServer(c, s.seed)
 		if err != nil {

@@ -263,7 +263,11 @@ func (c *checker) fixtureFields(ctx context.Context, op catalog.Operation) map[s
 			out["itens"] = []any{map[string]any{"idProduto": float64(id), "preco": 42.0, "precoPromocional": 40.0}}
 		case "CriarOrdemCompraAction", "AtualizarOrdemCompraAction":
 			out["itens"] = []any{map[string]any{"produto": map[string]any{"id": float64(id)}, "quantidade": quantity, "valor": 42.0}}
-		case "CriarPedidoAction", "AtualizarItensPedidoAction", "CriarOrcamentoAction", "AtualizarOrcamentoAction":
+		case "CriarOrcamentoAction", "AtualizarOrcamentoAction":
+			out["itens"] = []any{map[string]any{
+				"produto": map[string]any{"id": float64(id)}, "quantidade": quantity, "valorUnitario": "42.00",
+			}}
+		case "CriarPedidoAction", "AtualizarItensPedidoAction":
 			out["itens"] = []any{map[string]any{
 				"produto": map[string]any{"id": float64(id)}, "quantidade": quantity, "valorUnitario": 42.0,
 			}}

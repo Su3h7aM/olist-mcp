@@ -108,7 +108,7 @@ The developer runs the manual steps on one authorized account. Use disposable re
 | `create_order_production` | `POST /pedidos/{idPedido}/gerar-ordem-producao` | ok (transport only: no production order GET) | 2026-11-30 | Generate production for a disposable order. Check the production order in Olist. |
 | `create_payable` | `POST /contas-pagar` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `create_payable_markers` | `POST /contas-pagar/{idContaPagar}/marcadores` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
-| `create_price_list` | `POST /listas-precos` | fail write succeeded, but no replica record can be read back | 2026-11-30 | Repeat the sandbox check after the listed failure is fixed. |
+| `create_price_list` | `POST /listas-precos` | ok | 2026-11-30 | Create a test price list with a known product exception. Read the new price list and confirm the exception. |
 | `create_product` | `POST /produtos` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `create_product_tags` | `POST /produtos/{idProduto}/tags` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |
 | `create_product_variant` | `POST /produtos/{idProduto}/variacoes` | ok | 2026-11-30 | Run the write with test data. Read the affected record and check the change. |

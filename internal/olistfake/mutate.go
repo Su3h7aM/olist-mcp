@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 )
@@ -68,10 +69,16 @@ func (s *Server) mutate(path string, op operation, body any) response {
 		return s.createVariantCosts(parent, op, patch)
 	case "CancelarXmlNotaFiscalAction":
 		return s.cancelInvoiceXML(op, patch)
+	case "EstornarEstoqueNotaFiscalAction":
+		if len(s.postings[parent].stock) == 0 {
+			return problem(http.StatusBadRequest, "invoice stock has not been posted")
+		}
 	case "CriarAgrupamentoAction", "OneStepShippingAction":
 		return s.createShippingGroup(op, patch)
 	case "AdicionarOrigensAgrupamentoAction", "ConcluirAgrupamentoAction":
 		return s.updateShippingGroup(parent, op, patch)
+	case "AlterarExpedicaoAgrupamentoAction":
+		return s.updateShipment(parent, op, patch)
 	}
 	if strings.Contains(op.Path, "/movimentacoes/{idMovimentacao}/") {
 		return s.changeMovement(parent, op, patch)
@@ -212,16 +219,20 @@ func (s *Server) normalizeRecord(collection string, row object, id int64) {
 		if row["situacao"] == nil {
 			row["situacao"] = "Em aberto"
 		}
+		normalizeQuoteItems(row)
+		setQuoteTotals(row)
 	case "/notas":
 		row["numero"] = scalarString(id)
 		row["serie"] = "1"
 		row["situacao"] = 1
 	case "/ordem-compra":
 		row["numeroPedido"] = scalarString(id)
-		row["situacao"] = "0"
+		row["situacao"] = 0
 		for _, item := range objectRows(row["itens"]) {
-			item["preco"] = item["valor"]
+			item["preco"], item["ipi"] = item["valor"], item["aliquotaIPI"]
 		}
+		row["totalProdutos"] = itemsAmount(row)
+		setPurchaseTotal(row)
 	case "/ordem-servico":
 		row["numeroOrdemServico"] = scalarString(id)
 		s.setServiceParts(recordPath(collection, id), row)
@@ -237,6 +248,10 @@ func (s *Server) normalizeRecord(collection string, row object, id int64) {
 
 func (s *Server) update(path string, patch object) {
 	row := s.seed.Records[path]
+	collection := parentPath(path)
+	if collection == "/orcamentos" {
+		normalizeQuoteItems(patch)
+	}
 	if route, ok := catalog.Find(http.MethodGet, path); ok {
 		patch = s.projectRecord(path, route, patch)
 	} else if route, ok := catalog.Find(http.MethodGet, parentPath(path)); ok {
@@ -253,6 +268,12 @@ func (s *Server) update(path string, patch object) {
 			}
 		}
 		row[key] = value
+	}
+	if collection == "/orcamentos" && (patch["itens"] != nil || patch["extras"] != nil) {
+		setQuoteTotals(row)
+	}
+	if collection == "/ordem-compra" && (patch["desconto"] != nil || patch["frete"] != nil) && row["totalProdutos"] != nil {
+		setPurchaseTotal(row)
 	}
 	s.refreshList(path, row, asID(row["id"]))
 	s.embedChild(path)
@@ -283,6 +304,18 @@ func (s *Server) refreshList(path string, row object, id int64) {
 		if value := row["valorTotalPedido"]; value != nil {
 			body["valor"] = scalarString(value)
 		}
+	}
+	switch collection {
+	case "/orcamentos":
+		if value := row["valorTotal"]; value != nil {
+			body["valorTotal"] = scalarString(value)
+		}
+	case "/ordem-compra":
+		body["numero"] = row["numeroPedido"]
+	case "/estoque":
+		body["idProduto"], body["sku"] = id, row["codigo"]
+	case "/expedicao":
+		body["quantidadeObjetos"] = len(objectRows(row["expedicoes"]))
 	}
 	item := s.contract.itemSchema(op)
 	if item != nil {
@@ -508,6 +541,7 @@ func (s *Server) embedChild(path string) {
 			s.putList(collection, asID(row["id"]), row)
 		}
 		root["expedicoes"] = sortedRows(s.seed.Lists[collection], true)
+		s.refreshList(parent, root, asID(root["id"]))
 	}
 }
 
@@ -587,8 +621,20 @@ func (s *Server) moveStock(path string, patch object) int64 {
 	balance += delta
 	s.update(path, object{"saldo": balance, "disponivel": balance - amount(item["reservado"]), "depositos": deposits})
 	s.nextID++
-	log := maps.Clone(patch)
-	log["id"] = s.nextID
+	log := object{
+		"id": s.nextID, "idProduto": item["id"], "tipo": patch["tipo"], "quantidade": patch["quantidade"], "origem": "api",
+		"data": time.Now().Format(time.DateTime),
+	}
+	for _, pair := range []struct{ source, target string }{
+		{"data", "data"}, {"precoUnitario", "preco"}, {"observacoes", "observacao"}, {"idOrigem", "idOrigem"}, {"objOrigem", "objOrigem"},
+	} {
+		if value := patch[pair.source]; value != nil {
+			log[pair.target] = value
+		}
+	}
+	if depositID > 0 {
+		log["idDeposito"] = depositID
+	}
 	s.putList(path+"/logs-movimentacao", s.nextID, log)
 	return s.nextID
 }
@@ -609,10 +655,12 @@ func (s *Server) projectRecord(path string, route catalog.Operation, patch objec
 				patch[target] = value
 			}
 		}
-		fallthrough
-	case "ObterOrdemCompraAction":
 		if status := patch["situacao"]; status != nil {
 			patch["situacao"] = scalarString(status)
+		}
+	case "ObterOrdemCompraAction":
+		if discount := patch["desconto"]; discount != nil {
+			patch["desconto"] = scalarString(discount)
 		}
 	}
 	result := s.contract.project(s.contract.operations[route.ID].response, patch)

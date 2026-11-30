@@ -5,6 +5,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 )
 
@@ -35,6 +36,39 @@ func TestXMLCancellationUsesInvoiceNumberAndSeries(t *testing.T) {
 	server.ServeHTTP(res, req)
 	if res.Code != http.StatusOK || seed.Records["/notas/8"]["situacao"] != 3 {
 		t.Fatalf("cancellation did not change the invoice, HTTP %d", res.Code)
+	}
+}
+
+func TestShipmentUpdateAndOneStepShipping(t *testing.T) {
+	s := newParityFake(t)
+	s.seed.Records["/pedidos/8"] = object{"id": 8}
+	created := decodeObject(parityWrite(t, s, "CriarAgrupamentoAction", "/expedicao", `{"idsPedidos":[8]}`))
+	groupID := asID(created["id"])
+	group := recordPath("/expedicao", groupID)
+	shipments := objectRows(s.seed.Records[group]["expedicoes"])
+	if len(shipments) != 1 {
+		t.Fatal("group did not receive the order shipment")
+	}
+	id := asID(shipments[0]["id"])
+	path := recordPath(group+"/expedicao", id)
+	parityWrite(t, s, "AlterarExpedicaoAgrupamentoAction", path, `{"descricao":"Write only","volume":{"pesoBruto":2}}`)
+	if field(shipments[0], "volume.pesoBruto") != 2.0 || shipments[0]["descricao"] != nil {
+		t.Fatal("shipment update did not publish the new volume in the group detail")
+	}
+	second := decodeObject(parityWrite(t, s, "CriarAgrupamentoAction", "/expedicao", `{"idsExpedicoes":[`+strconv.FormatInt(id, 10)+`]}`))
+	secondGroup := recordPath("/expedicao", asID(second["id"]))
+	if s.seed.Records[path] != nil || s.seed.Records[recordPath(secondGroup+"/expedicao", id)] == nil ||
+		s.seed.Lists["/expedicao"][groupID]["quantidadeObjetos"] != 0 {
+		t.Fatal("the existing shipment did not move to the new group")
+	}
+	items := objectRows(decodeObject(parityWrite(t, s, "OneStepShippingAction", "/expedicao/etiquetas", `{"idsPedidos":[8]}`))["itens"])
+	if len(items) != 1 || asID(items[0]["idPedido"]) != 8 {
+		t.Fatal("one-step shipping did not return the requested order")
+	}
+	group = recordPath("/expedicao", asID(items[0]["idAgrupamento"]))
+	path = recordPath(group+"/expedicao", asID(items[0]["idExpedicao"]))
+	if s.seed.Records[path]["situacao"] != "Concluída" || items[0]["urls"] == nil {
+		t.Fatal("one-step shipping did not complete the shipment and return labels")
 	}
 }
 

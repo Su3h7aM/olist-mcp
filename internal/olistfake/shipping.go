@@ -4,6 +4,7 @@ import (
 	"maps"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -62,7 +63,27 @@ func (s *Server) shippingSourcesExist(patch object) bool {
 			}
 		}
 	}
+	ids, _ := patch["idsExpedicoes"].([]any)
+	for _, id := range ids {
+		if s.shipmentPath(asID(id)) == "" {
+			return false
+		}
+	}
 	return true
+}
+
+func (s *Server) shipmentPath(id int64) string {
+	if id <= 0 {
+		return ""
+	}
+	tail := "/expedicao/" + strconv.FormatInt(id, 10)
+	for path := range s.seed.Records {
+		parent := parentPath(path)
+		if strings.HasSuffix(path, tail) && parentPath(parentPath(parent)) == "/expedicao" {
+			return path
+		}
+	}
+	return ""
 }
 
 func (s *Server) addShippingSources(path string, patch object) []object {
@@ -70,6 +91,7 @@ func (s *Server) addShippingSources(path string, patch object) []object {
 	var added []object
 	add := func(row object, sourceID int64, sourceType string) {
 		row["idObjeto"], row["tipoObjeto"], row["situacao"] = sourceID, sourceType, "Pendente"
+		row = s.shipmentFields(row)
 		id := s.create(collection, row)
 		added = append(added, s.seed.Records[recordPath(collection, id)])
 	}
@@ -82,7 +104,35 @@ func (s *Server) addShippingSources(path string, patch object) []object {
 	for _, shipment := range objectRows(patch["objetosAvulsos"]) {
 		add(maps.Clone(shipment), 0, "avulso")
 	}
+	ids, _ := patch["idsExpedicoes"].([]any)
+	seen := make(map[int64]bool)
+	for _, value := range ids {
+		id := asID(value)
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		oldPath := s.shipmentPath(id)
+		newPath := recordPath(collection, id)
+		row := s.seed.Records[oldPath]
+		if oldPath != newPath {
+			s.remove(oldPath)
+			s.seed.Records[newPath] = row
+			s.embedChild(newPath)
+		}
+		added = append(added, row)
+	}
 	return added
+}
+
+func (s *Server) shipmentFields(row object) object {
+	schema := s.contract.shape(s.contract.operations["ObterAgrupamentoAction"].response)
+	return s.contract.project(s.contract.shape(schema.properties["expedicoes"]).items, row)
+}
+
+func (s *Server) updateShipment(path string, op operation, patch object) response {
+	s.update(path, s.shipmentFields(patch))
+	return s.writeResponse(op, asID(s.seed.Records[path]["id"]))
 }
 
 func (s *Server) completeShippingGroup(path string) {
