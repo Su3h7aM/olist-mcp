@@ -39,7 +39,7 @@ func (c *Contract) SeedReplica(ctx context.Context, db seedReader, account, acce
 	for _, name := range slices.Sorted(maps.Keys(specs)) {
 		spec := specs[name]
 		operations := append([]string{spec.ListOperation, spec.Detail.Operation, spec.MarkerOperation}, spec.ChildOperations...)
-		if !slices.ContainsFunc(operations, func(id string) bool { return id != "" }) && name != "product_variants" && name != "statement_movements" {
+		if !slices.ContainsFunc(operations, func(id string) bool { return id != "" }) && name != "product_variants" && name != "bank_statement_movements" {
 			continue
 		}
 		statement := resourceQuery(spec, specs, columns)
@@ -60,13 +60,17 @@ func (c *Contract) SeedReplica(ctx context.Context, db seedReader, account, acce
 					}
 				}
 			}
-			if name == "product_variants" || name == "statement_movements" {
+			if name == "product_variants" || name == "bank_statement_movements" {
 				pattern := "/produtos/{idProduto}/variacoes/{idVariacao}"
-				if name == "statement_movements" {
+				if name == "bank_statement_movements" {
 					pattern = "/extratos-bancarios/{idExtratoBancario}/movimentacoes/{idMovimentacao}"
 				}
 				if path, ok := bindPath(pattern, row.ids); ok {
-					s.seed.Records[path] = decodeObject(row.raw)
+					record := decodeObject(row.raw)
+					s.seed.Records[path] = record
+					if name == "product_variants" {
+						s.putList(parentPath(path), row.ids[len(row.ids)-1], record)
+					}
 				}
 			}
 			return nil

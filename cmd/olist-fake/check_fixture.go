@@ -13,13 +13,19 @@ import (
 
 	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/vocabulary"
+	"github.com/jackc/pgx/v5"
 )
 
-func (c *checker) writeTarget(op catalog.Operation) ([]int64, string) {
+func (c *checker) writeTarget(ctx context.Context, op catalog.Operation) ([]int64, string) {
 	if len(op.PathParams) == 0 {
 		return nil, op.Path
 	}
-	parts := strings.Split(op.Path, "/")
+	targetPath := op.Path
+	if op.ID == "AtualizarProdutoEstoqueAction" {
+		// A product can exist before its first stock observation.
+		targetPath = strings.Replace(op.Path, "/estoque/", "/produtos/", 1)
+	}
+	parts := strings.Split(targetPath, "/")
 	last := 0
 	for i, part := range parts {
 		if strings.HasPrefix(part, "{") {
@@ -27,12 +33,26 @@ func (c *checker) writeTarget(op catalog.Operation) ([]int64, string) {
 		}
 	}
 	pattern := parts[:last+1]
+	if strings.Contains(op.Path, "/movimentacoes/{idMovimentacao}/") {
+		for _, path := range slices.Sorted(maps.Keys(c.tracked)) {
+			ids := matchIDs(pattern[:3], path)
+			if len(ids) == 1 {
+				if child := c.replicaChildID(ctx, "bank_statement_movements", ids[0]); child > 0 {
+					return append(ids, child), path + "/movimentacoes/" + strconv.FormatInt(child, 10) + "/" + parts[last+1]
+				}
+			}
+		}
+	}
 	// Prefer records created by this run. A new parent can have no original children.
 	for _, paths := range [][]string{slices.Sorted(maps.Keys(c.tracked)), slices.Sorted(maps.Keys(c.seed.Records))} {
 		for _, path := range paths {
 			ids := matchIDs(pattern, path)
 			if len(ids) == len(op.PathParams) {
-				return ids, path + strings.TrimPrefix(op.Path, strings.Join(pattern, "/"))
+				resolved := path + strings.TrimPrefix(targetPath, strings.Join(pattern, "/"))
+				if targetPath != op.Path {
+					resolved = strings.Replace(resolved, "/produtos/", "/estoque/", 1)
+				}
+				return ids, resolved
 			}
 		}
 	}
@@ -56,7 +76,24 @@ func (c *checker) writeTarget(op catalog.Operation) ([]int64, string) {
 		ids = append(ids, id)
 		parts[i] = strconv.FormatInt(id, 10)
 	}
+	if targetPath != op.Path {
+		parts[1] = "estoque"
+	}
 	return ids, strings.Join(parts, "/")
+}
+
+func (c *checker) replicaChildID(ctx context.Context, entity string, parent int64) int64 {
+	spec := c.resources[entity]
+	column, ok := spec.ParentColumn()
+	if !ok {
+		return 0
+	}
+	var id int64
+	_ = c.pool.QueryRow(ctx, `SELECT child.olist_id FROM `+tableName(spec.Name)+` child
+ JOIN `+tableName(spec.Parent.Name)+` root ON child.`+pgx.Identifier{column}.Sanitize()+` = root.id
+ WHERE root.account_id = $1 AND root.olist_id = $2 AND child.account_id = root.account_id
+ AND to_jsonb(child)->>'deleted_at' IS NULL ORDER BY child.olist_id LIMIT 1`, c.accountID, parent).Scan(&id)
+	return id
 }
 
 func matchIDs(pattern []string, path string) []int64 {
@@ -86,6 +123,24 @@ func (c *checker) bodyID(ids []int64) int64 {
 		return ids[0]
 	}
 	return 1
+}
+
+func (c *checker) writeFields(fields map[string]any, op catalog.Operation, path string) map[string]any {
+	switch op.ID {
+	case "AtualizarProdutoCustoAction", "AtualizarProdutoVariacaoCustoAction", "DeletarAnexoProdutoAction":
+		prefix := strings.Split(path+"/{id}", "/")
+		paths := slices.Sorted(maps.Keys(c.tracked))
+		for i := len(paths) - 1; i >= 0; i-- {
+			if ids := matchIDs(prefix, paths[i]); len(ids) == 1 {
+				fields["id"] = float64(ids[0])
+				break
+			}
+		}
+	}
+	if strings.HasSuffix(path, "/custos") && op.Method == http.MethodPut {
+		fields["precoCusto"] = 21.0
+	}
+	return fields
 }
 
 func requiredQuery(op catalog.Operation, schema schemaProperty) map[string]any {
@@ -134,7 +189,20 @@ func (c *checker) fixtureFields(ctx context.Context, op catalog.Operation) map[s
 			out["situacao"] = 3.0
 		case "AtualizarSituacaoOrcamentoAction":
 			out["situacao"] = "Aprovado"
+		case "AtualizarSituacaoOrdemCompraAction", "AtualizarSituacaoOrdemServicoAction":
+			out["situacao"] = 3.0
 		}
+	}
+	if op.Method == http.MethodPut {
+		out["dataVencimento"] = time.Now().AddDate(0, 0, 1).Format(time.DateOnly)
+	}
+	switch op.ID {
+	case "AtualizarContatoStatusCrmAction":
+		out["statusCrm"] = "P"
+	case "AtualizarProdutoFabricadoAction":
+		out["etapas"] = []any{label}
+	case "AdicionarAnexosProdutoAction", "AtualizarAnexosProdutoAction":
+		out["url"], out["externo"] = "https://example.invalid/sandbox/"+rand.Text(), true
 	}
 	if strings.HasSuffix(op.Path, "/despacho") {
 		out["urlRastreamento"] = "https://example.invalid/sandbox"
@@ -148,6 +216,8 @@ func (c *checker) fixtureFields(ctx context.Context, op catalog.Operation) map[s
 		out["deposito"] = map[string]any{"id": float64(id)}
 	}
 	if id := c.exampleID(ctx, "products"); id > 0 {
+		out["idProduto"] = float64(id)
+		out["produto"] = map[string]any{"id": float64(id)}
 		quantity := 1.0
 		if op.ID == "AtualizarItensPedidoAction" {
 			quantity = 2

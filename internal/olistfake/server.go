@@ -63,13 +63,14 @@ type Server struct {
 	limited        int
 	limitOperation string
 	nextID         int64
+	postings       map[string]posting
 }
 
 func NewServer(contract *Contract, seed Seed) (*Server, error) {
 	if contract == nil || !seed.valid() {
 		return nil, errors.New("the fake needs a contract and seed")
 	}
-	server := &Server{contract: contract, seed: seed, nextID: 1000000000}
+	server := &Server{contract: contract, seed: seed, nextID: 1000000000, postings: make(map[string]posting)}
 	for name := range seed.Records {
 		for part := range strings.SplitSeq(name, "/") {
 			id, _ := strconv.ParseInt(part, 10, 64)

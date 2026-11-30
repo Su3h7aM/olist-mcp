@@ -194,9 +194,9 @@ func (c *checker) exampleID(ctx context.Context, entity string) int64 {
 
 func tableName(table string) string { return pgx.Identifier{"replica", table}.Sanitize() }
 
-func (c *checker) snapshot(ctx context.Context, entity string, id int64) []byte {
+func (c *checker) snapshot(ctx context.Context, entity string, id int64) ([]byte, error) {
 	if id <= 0 || c.resources[entity].Name == "" {
-		return nil
+		return nil, nil
 	}
 	var snapshot []byte
 	// Child writes can change a child table while leaving the parent payload intact.
@@ -211,9 +211,12 @@ func (c *checker) snapshot(ctx context.Context, entity string, id int64) []byte 
 			fields = append(fields, `(SELECT jsonb_agg(jsonb_build_array(k->'raw', k->'detail', k->'list_item', k->'deleted_at') ORDER BY k->'raw') FROM (SELECT to_jsonb(child) AS k FROM `+tableName(name)+` child WHERE child.account_id = $1 AND child.`+pgx.Identifier{column}.Sanitize()+` = s.local_id) children)`)
 		}
 	}
-	_ = c.pool.QueryRow(ctx, `SELECT jsonb_build_array(`+strings.Join(fields, ",")+`)
+	err := c.pool.QueryRow(ctx, `SELECT jsonb_build_array(`+strings.Join(fields, ",")+`)
  FROM (SELECT r.id AS local_id, to_jsonb(r) AS j FROM `+tableName(entity)+` r WHERE account_id = $1 AND olist_id = $2) s`, c.accountID, id).Scan(&snapshot)
-	return snapshot
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, stageError("read the replica snapshot", err)
+	}
+	return snapshot, nil
 }
 
 type expectedWrite struct {
@@ -232,19 +235,34 @@ func expectedWrites() []expectedWrite {
 		}
 	}
 	rank := func(op catalog.Operation) int {
+		switch op.ID {
+		case "IgnorarMovimentacaoExtratoBancarioAction":
+			return 31
+		case "DesfazerIgnorarMovimentacaoExtratoBancarioAction":
+			return 32
+		case "IncluirLancamentoMovimentacaoExtratoBancarioAction":
+			return 33
+		case "EstornarLancamentoMovimentacaoExtratoBancarioAction":
+			return 34
+		case "VincularContaMovimentacaoExtratoBancarioAction":
+			return 35
+		}
+		if strings.Contains(op.Path, "/estornar") {
+			return 60
+		}
 		switch op.Method {
 		case http.MethodPost:
 			if len(op.PathParams) == 0 {
 				return 0
 			}
-			return 1 + len(op.PathParams)
+			return 10 * (1 + len(op.PathParams))
 		case http.MethodDelete:
 			if strings.Contains(op.Path, "}/") {
-				return 7
+				return 70
 			}
-			return 10
+			return 100
 		}
-		return 5
+		return 50
 	}
 	slices.SortFunc(writes, func(left, right expectedWrite) int {
 		if diff := rank(left.op) - rank(right.op); diff != 0 {
@@ -256,7 +274,7 @@ func expectedWrites() []expectedWrite {
 }
 
 func (c *checker) write(ctx context.Context, op catalog.Operation, tool sandboxTool) error {
-	ids, path := c.writeTarget(op)
+	ids, path := c.writeTarget(ctx, op)
 	if len(ids) != len(op.PathParams) {
 		return errors.New("no matching record in the sandbox seed")
 	}
@@ -274,8 +292,9 @@ func (c *checker) write(ctx context.Context, op catalog.Operation, tool sandboxT
 	if schema := tool.InputSchema.property("query"); len(schema.Required) != 0 {
 		args["query"] = requiredQuery(op, schema)
 	}
+	fields := c.fixtureFields(ctx, op)
 	if tool.InputSchema.Properties["body"] != nil {
-		body, valid := c.contract.SampleBody(op.ID, c.bodyID(ids), c.fixtureFields(ctx, op))
+		body, valid := c.contract.SampleBody(op.ID, c.bodyID(ids), c.writeFields(fields, op, path))
 		if !valid {
 			return errors.New("cannot generate a valid contract body")
 		}
@@ -294,7 +313,14 @@ func (c *checker) write(ctx context.Context, op catalog.Operation, tool sandboxT
 			}
 		}
 	}
-	before := c.snapshot(ctx, entity, id)
+	if op.ID == "IncluirCustosProdutosAction" {
+		productID, _ := fields["idProduto"].(float64)
+		entity, id = "products", int64(productID)
+	}
+	before, err := c.snapshot(ctx, entity, id)
+	if err != nil {
+		return err
+	}
 	countBefore, err := c.acceptedWrites(ctx, op.ID)
 	if err != nil {
 		return err
@@ -325,12 +351,14 @@ func (c *checker) write(ctx context.Context, op catalog.Operation, tool sandboxT
 	if countAfter != countBefore+1 {
 		return errors.New("fake did not record exactly one successful write")
 	}
-	if newID := responseID(write.Body); newID > 0 && (id == 0 || op.Method == http.MethodPost) {
+	if newID := responseID(write.Body); newID > 0 && (op.Method == http.MethodPost || op.Method == http.MethodPut) {
 		newPath, newEntity := c.createdTarget(path, op, newID)
 		if newPath != "" {
 			c.tracked[newPath] = true
-			entity, id = newEntity, newID
-			before = nil
+			if newEntity != "" {
+				entity, id = newEntity, newID
+				before = nil
+			}
 		}
 	}
 	if op.Method == http.MethodDelete && numericTail(path) {
@@ -346,7 +374,10 @@ func (c *checker) write(ctx context.Context, op catalog.Operation, tool sandboxT
 	if err != nil && !(deletesRecord && errors.As(err, &readErr) && readErr.Code == "not_found") {
 		return fmt.Errorf("write succeeded, but %w", err)
 	}
-	after := c.snapshot(ctx, entity, id)
+	after, err := c.snapshot(ctx, entity, id)
+	if err != nil {
+		return err
+	}
 	if bytes.Equal(before, after) {
 		return errors.New("write succeeded, but the replica snapshot did not change")
 	}
@@ -390,8 +421,17 @@ func (c *checker) createdTarget(path string, op catalog.Operation, id int64) (st
 		return "/notas/" + strconv.FormatInt(id, 10), "invoices"
 	case strings.HasSuffix(path, "/transformar-produto"):
 		return "/produtos/" + strconv.FormatInt(id, 10), "products"
+	case op.ID == "IncluirLancamentoMovimentacaoExtratoBancarioAction":
+		return "/caixa/" + strconv.FormatInt(id, 10), "cash_entries"
+	case op.ID == "IncluirCustosProdutosAction", op.ID == "IncluirVariacoesCustoEmLoteAction":
+		return "", ""
 	case numericTail(path):
 		return "", ""
+	}
+	if len(op.PathParams) != 0 {
+		// Child records use their own ID in subsequent writes. The read tool
+		// still reads the root entity, whose ID was taken from the request.
+		return base + "/" + strconv.FormatInt(id, 10), ""
 	}
 	return base + "/" + strconv.FormatInt(id, 10), c.entityFor(op.Path)
 }
@@ -420,6 +460,10 @@ func (c *checker) acceptedWrites(ctx context.Context, operation string) (int, er
 }
 
 func responseID(body json.RawMessage) int64 {
+	var rows []json.RawMessage
+	if json.Unmarshal(body, &rows) == nil && len(rows) == 1 {
+		return responseID(rows[0])
+	}
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(body, &fields) != nil {
 		return 0
@@ -430,7 +474,6 @@ func responseID(body json.RawMessage) int64 {
 			return id
 		}
 	}
-	var rows []json.RawMessage
 	if json.Unmarshal(fields["tags"], &rows) == nil && len(rows) == 1 {
 		return responseID(rows[0])
 	}

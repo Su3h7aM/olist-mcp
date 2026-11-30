@@ -43,11 +43,24 @@ func (s *Server) mutate(path string, op operation, body any) response {
 		patch, _ := body.(object)
 		return s.changeStock(path, op, patch)
 	}
-	parent, row := s.target(path)
+	target := path
+	if isValueCollection(path) || op.ID == "AtualizarProdutoFabricadoAction" {
+		target = parentPath(path)
+	}
+	parent, row := s.target(target)
 	if len(op.PathParams) > 0 && (row == nil || numericSegment(path) && parent != path) {
 		return problem(http.StatusNotFound, "write target not in seed")
 	}
 	patch, _ := body.(object)
+	switch op.ID {
+	case "IncluirCustosProdutosAction":
+		return s.createProductCosts(op, body)
+	case "IncluirVariacoesCustoEmLoteAction":
+		return s.createVariantCosts(parent, op, patch)
+	}
+	if strings.Contains(op.Path, "/movimentacoes/{idMovimentacao}/") {
+		return s.changeMovement(parent, op, patch)
+	}
 	if path == "/tags" && op.Method == http.MethodPost {
 		items, _ := body.([]any)
 		created := make([]object, 0, len(items))
@@ -69,7 +82,10 @@ func (s *Server) mutate(path string, op operation, body any) response {
 	if op.Method == http.MethodPost {
 		if collection := creationTarget(path); collection != "" {
 			if strings.HasSuffix(path, "/venda") && row != nil {
-				patch = maps.Clone(row)
+				patch = orderFromQuote(row)
+			}
+			if collection == "/notas" && row != nil {
+				patch = invoiceFromSource(row)
 			}
 			id := s.create(collection, patch)
 			if row != nil && collection == "/notas" {
@@ -80,7 +96,7 @@ func (s *Server) mutate(path string, op operation, body any) response {
 	}
 	id := asID(row["id"])
 	if parent != path && isValueCollection(path) {
-		s.changeCollection(path, parent, op, body)
+		return s.changeCollection(path, parent, op, body)
 	} else if row != nil {
 		if patch != nil {
 			s.update(parent, patch)
@@ -176,6 +192,8 @@ func (s *Server) normalizeRecord(collection string, row object, id int64) {
 		row["numeroPedido"] = id
 	case "/ordem-servico":
 		row["numeroOrdemServico"] = scalarString(id)
+	case "/extratos-bancarios":
+		s.addStatementMovement(id, row)
 	case "/contas-pagar", "/contas-receber":
 		row["situacao"], row["saldo"] = "aberto", row["valor"]
 		if collection == "/contas-receber" {
@@ -188,6 +206,10 @@ func (s *Server) update(path string, patch object) {
 	row := s.seed.Records[path]
 	if route, ok := catalog.Find(http.MethodGet, path); ok {
 		patch = s.projectRecord(path, route, patch)
+	} else if route, ok := catalog.Find(http.MethodGet, parentPath(path)); ok {
+		if schema := s.contract.itemSchema(s.contract.operations[route.ID]); schema != nil {
+			patch = s.contract.project(schema, patch)
+		}
 	}
 	delete(patch, "id")
 	for key, value := range patch {
@@ -283,9 +305,9 @@ func (s *Server) action(path, parent string, op operation, body any) {
 	case "baixar", "estornar":
 		s.applyReceipt(parent, name, patch)
 	case "lancar-contas", "estornar-contas":
-		s.seed.Records[parent+"/lancamento-contas"] = object{"posted": name == "lancar-contas"}
+		s.postAccounts(parent, name == "estornar-contas")
 	case "lancar-estoque", "estornar-estoque":
-		s.seed.Records[parent+"/lancamento-estoque"] = object{"posted": name == "lancar-estoque"}
+		s.postStock(parent, name == "estornar-estoque", patch)
 	default:
 		if _, exists := catalog.Find(http.MethodGet, path); !exists {
 			s.seed.Records[path] = object{"operation": op.ID, "body": body}
@@ -293,14 +315,15 @@ func (s *Server) action(path, parent string, op operation, body any) {
 	}
 }
 
-func (s *Server) changeCollection(path, parent string, op operation, body any) {
+func (s *Server) changeCollection(path, parent string, op operation, body any) response {
+	name := path[strings.LastIndexByte(path, '/')+1:]
 	if op.Method == http.MethodDelete {
 		if selected, ok := body.(object); ok && asID(selected["id"]) > 0 {
 			delete(s.seed.Lists[path], asID(selected["id"]))
 		} else {
 			delete(s.seed.Lists, path)
 		}
-	} else if op.Method == http.MethodPut {
+	} else if op.Method == http.MethodPut && name != "custos" {
 		delete(s.seed.Lists, path)
 	}
 	items, _ := body.([]any)
@@ -315,35 +338,107 @@ func (s *Server) changeCollection(path, parent string, op operation, body any) {
 			items = []any{input}
 		}
 	}
+	changed := make([]object, 0, len(items))
 	for _, value := range items {
 		row, ok := value.(object)
 		if !ok {
 			continue
+		}
+		if name == "custos" {
+			changed = append(changed, s.storeCost(path, row))
+			continue
+		}
+		if name == "tags" {
+			row = maps.Clone(row)
+			id := asID(row["idTag"])
+			if id <= 0 {
+				id = s.create("/tags", row)
+			}
+			row["id"] = id
+			delete(row, "idTag")
 		}
 		id := asID(row["id"])
 		if id <= 0 {
 			s.nextID++
 			id = s.nextID
 		}
-		if strings.HasSuffix(path, "/custos") {
+		if name == "anexos" {
 			row["id"] = id
-			s.seed.Records[recordPath(path, id)] = row
 		}
 		s.putList(path, id, row)
+		changed = append(changed, row)
 	}
 	values := sortedRows(s.seed.Lists[path], true)
 	row := s.seed.Records[parent]
-	if row == nil {
-		return
-	}
-	name := path[strings.LastIndexByte(path, '/')+1:]
-	switch name {
-	case "marcadores", "anexos", "kit", "tags":
-		row[name] = values
+	if read, ok := catalog.Find(http.MethodGet, parent); ok {
+		shape := s.contract.shape(s.contract.operations[read.ID].response)
+		if shape.properties[name] != nil && name != "custos" {
+			row[name] = values
+		}
 	}
 	if name == "tags" && strings.HasPrefix(parent, "/produtos/") {
 		s.seed.Records[path] = productTags(row, values)
 	}
+	if schema := s.contract.shape(op.response); schema.kind == "array" {
+		for i, row := range changed {
+			changed[i] = s.contract.project(schema.items, row)
+		}
+		return result(op.status, changed)
+	}
+	return s.writeResponse(op, asID(row["id"]))
+}
+
+func (s *Server) storeCost(path string, patch object) object {
+	id := asID(patch["id"])
+	if id == 0 {
+		s.nextID++
+		id = s.nextID
+	}
+	record := recordPath(path, id)
+	row := maps.Clone(s.seed.Records[record])
+	if row == nil {
+		row = object{}
+	}
+	maps.Copy(row, patch)
+	row["id"] = id
+	if read, ok := catalog.Find(http.MethodGet, path); ok {
+		row = s.contract.project(s.contract.itemSchema(s.contract.operations[read.ID]), row)
+	}
+	s.seed.Records[record] = row
+	s.putList(path, id, row)
+	return row
+}
+
+func (s *Server) createProductCosts(op operation, body any) response {
+	items, _ := body.([]any)
+	for _, value := range items {
+		row, _ := value.(object)
+		if s.seed.Records[recordPath("/produtos", asID(row["idProduto"]))] == nil {
+			return problem(http.StatusNotFound, "product not in seed")
+		}
+	}
+	changes := make([]object, 0, len(items))
+	for _, value := range items {
+		patch, _ := value.(object)
+		id := asID(patch["idProduto"])
+		row := maps.Clone(s.storeCost(recordPath("/produtos", id)+"/custos", patch))
+		row["idProduto"] = id
+		changes = append(changes, row)
+	}
+	return result(op.status, changes)
+}
+
+func (s *Server) createVariantCosts(parent string, op operation, patch object) response {
+	collection := parent + "/variacoes"
+	variants := sortedRows(s.seed.Lists[collection], true)
+	changes := make([]object, 0, len(variants))
+	for _, variant := range variants {
+		id := asID(variant["id"])
+		row := maps.Clone(s.storeCost(recordPath(collection, id)+"/custos", patch))
+		row["idVariacao"] = id
+		changes = append(changes, row)
+	}
+	return result(op.status, changes)
 }
 
 func (s *Server) writeResponse(op operation, id int64) response {
@@ -407,35 +502,85 @@ func (s *Server) applyReceipt(parent, action string, patch object) {
 }
 
 func (s *Server) changeStock(path string, op operation, patch object) response {
+	id := s.moveStock(path, patch)
+	if id == 0 {
+		return problem(http.StatusNotFound, "stock product not in seed")
+	}
+	return s.writeResponse(op, id)
+}
+
+func (s *Server) moveStock(path string, patch object) int64 {
 	item := s.seed.Records[path]
 	if item == nil {
 		product := s.seed.Records[strings.Replace(path, "/estoque/", "/produtos/", 1)]
 		if product == nil {
-			return problem(http.StatusNotFound, "stock product not in seed")
+			return 0
 		}
 		item = object{"id": product["id"], "nome": product["descricao"], "codigo": product["sku"], "unidade": product["unidade"], "reservado": 0, "depositos": []any{}}
 		s.seed.Records[path] = item
 	}
-	quantity, _ := patch["quantidade"].(float64)
-	balance, _ := strconv.ParseFloat(scalarString(item["saldo"]), 64)
-	reserved, _ := strconv.ParseFloat(scalarString(item["reservado"]), 64)
-	switch patch["tipo"] {
-	case "E":
-		balance += quantity
-	case "S":
-		balance -= quantity
-	default:
-		balance = quantity
+	balance := amount(item["saldo"])
+	delta := amount(patch["quantidade"])
+	depositID := asID(field(patch, "deposito.id"))
+	deposits := objectRows(item["depositos"])
+	var deposit object
+	if depositID > 0 {
+		for _, row := range deposits {
+			if asID(row["id"]) == depositID {
+				deposit = row
+				break
+			}
+		}
+		if deposit == nil {
+			deposit = object{"id": depositID}
+			deposits = append(deposits, deposit)
+		}
 	}
-	s.update(path, object{"saldo": balance, "disponivel": balance - reserved})
+	switch patch["tipo"] {
+	case "S":
+		delta = -delta
+	case "B":
+		if deposit == nil {
+			delta -= balance
+		} else {
+			delta -= amount(deposit["saldo"])
+		}
+	}
+	if deposit != nil {
+		deposit["saldo"] = amount(deposit["saldo"]) + delta
+		deposit["disponivel"] = amount(deposit["saldo"]) - amount(deposit["reservado"])
+	}
+	balance += delta
+	s.update(path, object{"saldo": balance, "disponivel": balance - amount(item["reservado"]), "depositos": deposits})
 	s.nextID++
 	log := maps.Clone(patch)
 	log["id"] = s.nextID
 	s.putList(path+"/logs-movimentacao", s.nextID, log)
-	return s.writeResponse(op, s.nextID)
+	return s.nextID
 }
 
 func (s *Server) projectRecord(path string, route catalog.Operation, patch object) object {
+	patch = maps.Clone(patch)
+	if patch == nil {
+		return nil
+	}
+	switch route.ID {
+	case "ObterCrmAssuntoAction":
+		if description := patch["descricao"]; description != nil {
+			patch["assunto"] = description
+		}
+	case "ObterOrdemServicoAction":
+		for source, target := range map[string]string{"descricao": "descricaoProblema", "observacao": "observacoes", "observacaoInterna": "observacoesInternas", "dataInicio": "data", "cliente": "contato"} {
+			if value := patch[source]; value != nil {
+				patch[target] = value
+			}
+		}
+		fallthrough
+	case "ObterOrdemCompraAction":
+		if status := patch["situacao"]; status != nil {
+			patch["situacao"] = scalarString(status)
+		}
+	}
 	result := s.contract.project(s.contract.operations[route.ID].response, patch)
 	if strings.HasPrefix(path, "/categorias/") {
 		if parent, exists := patch["idCategoriaPai"]; exists {
