@@ -212,17 +212,16 @@ func filterValue(row object, key string) (any, string) {
 }
 
 func fictionalDocument(operation, format string) response {
-	const baseURL = "https://example.invalid/sandbox/"
 	switch operation {
 	case "ObterLinkNotaFiscalAction":
-		return result(http.StatusOK, object{"link": baseURL + "invoice.pdf"})
+		return result(http.StatusOK, object{"link": "https://example.invalid/sandbox/invoice.pdf"})
 	case "ObterXmlNotaFiscalAction":
 		return result(http.StatusOK, object{
 			"xmlNfe":          "<NFe><infNFe>Fictional invoice</infNFe></NFe>",
 			"xmlCancelamento": "<evento><infEvento>Fictional cancellation</infEvento></evento>",
 		})
 	case "ObterEtiquetasAgrupamentoAction", "ObterEtiquetasExpedicaoAgrupamentoAction":
-		return result(http.StatusOK, object{"urls": []string{baseURL + "label.pdf"}})
+		return result(http.StatusOK, object{"urls": fictionalLabelURLs()})
 	}
 	switch format {
 	case "html":
@@ -234,6 +233,10 @@ func fictionalDocument(operation, format string) response {
 	default:
 		return response{200, fictionalPDF(), "application/pdf"}
 	}
+}
+
+func fictionalLabelURLs() []string {
+	return []string{"https://example.invalid/sandbox/label.pdf"}
 }
 
 func fictionalPDF() []byte {

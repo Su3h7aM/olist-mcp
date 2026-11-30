@@ -203,6 +203,21 @@ func (c *checker) fixtureFields(ctx context.Context, op catalog.Operation) map[s
 		out["etapas"] = []any{label}
 	case "AdicionarAnexosProdutoAction", "AtualizarAnexosProdutoAction":
 		out["url"], out["externo"] = "https://example.invalid/sandbox/"+rand.Text(), true
+	case "CancelarXmlNotaFiscalAction":
+		for _, path := range slices.Sorted(maps.Keys(c.tracked)) {
+			if id := pathParameterID("/notas/{id}", path, "id"); strings.HasPrefix(path, "/notas/") && id > 0 {
+				out["numeroNota"], out["serieNota"] = strconv.FormatInt(id, 10), "1"
+				break
+			}
+		}
+	case "CriarAgrupamentoAction", "OneStepShippingAction":
+		if id := c.exampleID(ctx, "orders"); id > 0 {
+			out["idsPedidos"] = []any{float64(id)}
+		}
+	case "AdicionarOrigensAgrupamentoAction":
+		out["objetosAvulsos"] = []any{map[string]any{"descricao": label, "data": date}}
+	case "AlterarExpedicaoAgrupamentoAction":
+		out["volume"] = map[string]any{"pesoBruto": 2.0}
 	}
 	if strings.HasSuffix(op.Path, "/despacho") {
 		out["urlRastreamento"] = "https://example.invalid/sandbox"

@@ -13,8 +13,9 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 )
 
-func multipartBody(data []byte, boundary string) (object, error) {
+func (c *Contract) multipartBody(data []byte, boundary string, op operation) (object, error) {
 	reader := multipart.NewReader(bytes.NewReader(data), boundary)
+	fields := c.shape(op.requestBody).properties
 	result := object{}
 	for {
 		part, err := reader.NextPart()
@@ -28,11 +29,16 @@ func multipartBody(data []byte, boundary string) (object, error) {
 		if err != nil || part.FormName() == "" {
 			return nil, errors.New("invalid form part")
 		}
-		if part.FileName() != "" {
+		switch {
+		case part.FileName() != "":
 			result[part.FormName()] = part.FileName()
-		} else if value, err := strconv.ParseFloat(string(text), 64); err == nil {
+		case c.shape(fields[part.FormName()]).kind == "integer", c.shape(fields[part.FormName()]).kind == "number":
+			value, err := strconv.ParseFloat(string(text), 64)
+			if err != nil {
+				return nil, errors.New("invalid numeric form field")
+			}
 			result[part.FormName()] = value
-		} else {
+		default:
 			result[part.FormName()] = string(text)
 		}
 	}
@@ -57,6 +63,12 @@ func (s *Server) mutate(path string, op operation, body any) response {
 		return s.createProductCosts(op, body)
 	case "IncluirVariacoesCustoEmLoteAction":
 		return s.createVariantCosts(parent, op, patch)
+	case "CancelarXmlNotaFiscalAction":
+		return s.cancelInvoiceXML(op, patch)
+	case "CriarAgrupamentoAction", "OneStepShippingAction":
+		return s.createShippingGroup(op, patch)
+	case "AdicionarOrigensAgrupamentoAction", "ConcluirAgrupamentoAction":
+		return s.updateShippingGroup(parent, op, patch)
 	}
 	if strings.Contains(op.Path, "/movimentacoes/{idMovimentacao}/") {
 		return s.changeMovement(parent, op, patch)
@@ -186,7 +198,8 @@ func (s *Server) normalizeRecord(collection string, row object, id int64) {
 			row["situacao"] = "Em aberto"
 		}
 	case "/notas":
-		row["numero"] = id
+		row["numero"] = scalarString(id)
+		row["serie"] = "1"
 		row["situacao"] = 1
 	case "/ordem-compra":
 		row["numeroPedido"] = id

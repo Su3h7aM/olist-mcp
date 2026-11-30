@@ -204,7 +204,7 @@ func (s *Server) serveOperation(r *http.Request, path string, op operation) resp
 	if op.Method == http.MethodGet {
 		return s.read(r.URL.Query(), path, op)
 	}
-	body, err := readBody(r, op)
+	body, err := s.contract.readBody(r, op)
 	if err != nil {
 		return problem(http.StatusBadRequest, err.Error())
 	}
@@ -229,7 +229,7 @@ func validParameter(p catalog.Parameter, values []string) bool {
 	return true
 }
 
-func readBody(r *http.Request, op operation) (any, error) {
+func (c *Contract) readBody(r *http.Request, op operation) (any, error) {
 	if op.request == nil {
 		return nil, nil
 	}
@@ -248,7 +248,7 @@ func readBody(r *http.Request, op operation) (any, error) {
 	if kind == "application/json" {
 		err = json.Unmarshal(data, &value)
 	} else {
-		value, err = multipartBody(data, params["boundary"])
+		value, err = c.multipartBody(data, params["boundary"], op)
 	}
 	if err != nil || op.request.Validate(value) != nil {
 		return nil, errors.New("request body does not match the Olist schema")

@@ -50,3 +50,11 @@ func TestSandboxStartRejectsOccupiedPort(t *testing.T) {
 		t.Fatalf("port guard did not reject an occupied port: %s", output)
 	}
 }
+
+func TestWritePathParametersFollowTheTemplate(t *testing.T) {
+	const template = "/crm/assuntos/{idAssunto}/acoes/{idAcao}"
+	const path = "/crm/assuntos/23/acoes/71"
+	if pathParameterID(template, path, "idAcao") != 71 || pathParameterID(template, path, "idAssunto") != 23 {
+		t.Fatal("nested write arguments do not match the path positions")
+	}
+}

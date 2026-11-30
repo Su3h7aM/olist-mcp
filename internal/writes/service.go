@@ -191,6 +191,13 @@ func (s *Service) finish(ctx context.Context, intent Intent, token string, input
 			result.Warning, result.Cause = "write_log_failed", err
 		}
 	}
+	if status < http.StatusMultipleChoices && s.recorder != nil && intent.OperationID == cancelInvoiceXML {
+		if target, ok := s.cancelledInvoice(ctx, intent, res.Body, &result); ok {
+			targets = append(targets, target)
+		} else {
+			result.replicaPending(nil)
+		}
+	}
 	for _, target := range targets {
 		var revision int64
 		if target.op.ID == replica.GetOrder && target.id == orderID {

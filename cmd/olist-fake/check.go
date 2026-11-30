@@ -100,7 +100,7 @@ func check(ctx context.Context, contract *olistfake.Contract, state string) erro
 			tool, ok = available[legacyNames[item.op.ID]]
 		}
 		if !ok {
-			fmt.Printf("%s missing\n", item.name)
+			failures += printCheck(item.name, errors.New("tool is absent from discovery"))
 			continue
 		}
 		delete(available, tool.Name)
@@ -199,24 +199,33 @@ func (c *checker) snapshot(ctx context.Context, entity string, id int64) ([]byte
 		return nil, nil
 	}
 	var snapshot []byte
-	// Child writes can change a child table while leaving the parent payload intact.
-	fields := []string{"j->'raw'", "j->'detail'", "j->'list_item'", "j->'markers'", "j->'deleted_at'"}
+	err := c.pool.QueryRow(ctx, `SELECT `+c.snapshotRow(entity, 0)+` FROM `+tableName(entity)+` r0 WHERE account_id = $1 AND olist_id = $2`, c.accountID, id).Scan(&snapshot)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, stageError("read the replica snapshot", err)
+	}
+	return snapshot, nil
+}
+
+func (c *checker) snapshotRow(entity string, depth int) string {
+	alias := "r" + strconv.Itoa(depth)
+	fields := make([]string, 0, 5)
+	for _, column := range []string{"raw", "detail", "list_item", "markers", "deleted_at"} {
+		fields = append(fields, "to_jsonb("+alias+")->'"+column+"'")
+	}
+	// A variation's cost can change without a new product or variation body.
 	for _, name := range slices.Sorted(maps.Keys(c.resources)) {
 		child := c.resources[name]
 		if child.Parent.Name != entity {
 			continue
 		}
-		column, ok := child.ParentColumn()
-		if ok {
-			fields = append(fields, `(SELECT jsonb_agg(jsonb_build_array(k->'raw', k->'detail', k->'list_item', k->'deleted_at') ORDER BY k->'raw') FROM (SELECT to_jsonb(child) AS k FROM `+tableName(name)+` child WHERE child.account_id = $1 AND child.`+pgx.Identifier{column}.Sanitize()+` = s.local_id) children)`)
+		if column, ok := child.ParentColumn(); ok {
+			childAlias := "r" + strconv.Itoa(depth+1)
+			fields = append(fields, `(SELECT jsonb_agg(value ORDER BY value) FROM (SELECT `+c.snapshotRow(name, depth+1)+` AS value FROM `+
+				tableName(name)+` `+childAlias+` WHERE `+childAlias+`.account_id = $1 AND `+
+				childAlias+`.`+pgx.Identifier{column}.Sanitize()+` = `+alias+`.id) children)`)
 		}
 	}
-	err := c.pool.QueryRow(ctx, `SELECT jsonb_build_array(`+strings.Join(fields, ",")+`)
- FROM (SELECT r.id AS local_id, to_jsonb(r) AS j FROM `+tableName(entity)+` r WHERE account_id = $1 AND olist_id = $2) s`, c.accountID, id).Scan(&snapshot)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return nil, stageError("read the replica snapshot", err)
-	}
-	return snapshot, nil
+	return "jsonb_build_array(" + strings.Join(fields, ",") + ")"
 }
 
 type expectedWrite struct {
@@ -246,6 +255,8 @@ func expectedWrites() []expectedWrite {
 			return 34
 		case "VincularContaMovimentacaoExtratoBancarioAction":
 			return 35
+		case "IncluirVariacoesCustoEmLoteAction":
+			return 40
 		}
 		if strings.Contains(op.Path, "/estornar") {
 			return 60
@@ -279,7 +290,7 @@ func (c *checker) write(ctx context.Context, op catalog.Operation, tool sandboxT
 		return errors.New("no matching record in the sandbox seed")
 	}
 	args := map[string]any{"account": c.account, "idempotency_key": rand.Text()}
-	for i, param := range op.PathParams {
+	for _, param := range op.PathParams {
 		name := "id"
 		if len(op.PathParams) != 1 {
 			name, _ = vocabulary.English(vocabulary.PathParameter, op.Path, param.Name)
@@ -287,7 +298,7 @@ func (c *checker) write(ctx context.Context, op catalog.Operation, tool sandboxT
 				return errors.New("no reviewed path parameter")
 			}
 		}
-		args[name] = ids[i]
+		args[name] = pathParameterID(op.Path, path, param.Name)
 	}
 	if schema := tool.InputSchema.property("query"); len(schema.Required) != 0 {
 		args["query"] = requiredQuery(op, schema)
@@ -316,6 +327,11 @@ func (c *checker) write(ctx context.Context, op catalog.Operation, tool sandboxT
 	if op.ID == "IncluirCustosProdutosAction" {
 		productID, _ := fields["idProduto"].(float64)
 		entity, id = "products", int64(productID)
+	}
+	if op.ID == "CancelarXmlNotaFiscalAction" {
+		number, _ := fields["numeroNota"].(string)
+		id, _ = strconv.ParseInt(number, 10, 64)
+		entity = "invoices"
 	}
 	before, err := c.snapshot(ctx, entity, id)
 	if err != nil {
@@ -361,6 +377,7 @@ func (c *checker) write(ctx context.Context, op catalog.Operation, tool sandboxT
 			}
 		}
 	}
+	c.trackShipping(write.Body, op.ID)
 	if op.Method == http.MethodDelete && numericTail(path) {
 		delete(c.tracked, path)
 		delete(c.seed.Records, path)
@@ -394,6 +411,32 @@ func (c *checker) write(ctx context.Context, op catalog.Operation, tool sandboxT
 	return nil
 }
 
+func pathParameterID(template, path, name string) int64 {
+	parts := strings.Split(path, "/")
+	for i, part := range strings.Split(template, "/") {
+		if part == "{"+name+"}" && i < len(parts) {
+			id, _ := strconv.ParseInt(parts[i], 10, 64)
+			return id
+		}
+	}
+	return 0
+}
+
+func (c *checker) trackShipping(body json.RawMessage, operation string) {
+	if operation != "CriarAgrupamentoAction" {
+		return
+	}
+	var group struct {
+		ID           int64
+		IDsExpedicao []int64
+	}
+	if json.Unmarshal(body, &group) == nil && group.ID > 0 {
+		for _, id := range group.IDsExpedicao {
+			c.tracked[fmt.Sprintf("/expedicao/%d/expedicao/%d", group.ID, id)] = true
+		}
+	}
+}
+
 func (c *checker) entityFor(path string) string {
 	best, length := "", 0
 	for _, spec := range c.resources {
@@ -423,6 +466,8 @@ func (c *checker) createdTarget(path string, op catalog.Operation, id int64) (st
 		return "/produtos/" + strconv.FormatInt(id, 10), "products"
 	case op.ID == "IncluirLancamentoMovimentacaoExtratoBancarioAction":
 		return "/caixa/" + strconv.FormatInt(id, 10), "cash_entries"
+	case op.ID == "OneStepShippingAction":
+		return "/expedicao/" + strconv.FormatInt(id, 10), c.entityFor("/expedicao")
 	case op.ID == "IncluirCustosProdutosAction", op.ID == "IncluirVariacoesCustoEmLoteAction":
 		return "", ""
 	case numericTail(path):
@@ -472,6 +517,12 @@ func responseID(body json.RawMessage) int64 {
 		var id int64
 		if json.Unmarshal(fields[key], &id) == nil && id > 0 {
 			return id
+		}
+	}
+	if json.Unmarshal(fields["itens"], &rows) == nil && len(rows) == 1 {
+		var group struct{ IDAgrupamento int64 }
+		if json.Unmarshal(rows[0], &group) == nil && group.IDAgrupamento > 0 {
+			return group.IDAgrupamento
 		}
 	}
 	if json.Unmarshal(fields["tags"], &rows) == nil && len(rows) == 1 {
