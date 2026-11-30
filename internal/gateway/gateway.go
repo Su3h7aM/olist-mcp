@@ -125,7 +125,10 @@ func New(c config.Config, d Dependencies) (*Gateway, error) {
 	demandWindows := func(ctx context.Context, account string, resource replica.Resource, windows []replica.Window) (time.Duration, error) {
 		return replicasync.RequestWindows(ctx, d.Pool, account, resource, windows, time.Now)
 	}
-	agent, err := mcp.New(mcp.TypedRead{Reader: typedReader, Loader: reads, Demand: demand, DemandWindows: demandWindows}, accountLookup{d.Store}, reads, reads, c.MCPOrigin)
+	demandCollection := func(ctx context.Context, account string, child replica.Resource, parentID int64) (time.Duration, error) {
+		return replicasync.RequestCollection(ctx, d.Pool, account, child, parentID, time.Now)
+	}
+	agent, err := mcp.New(mcp.TypedRead{Reader: typedReader, Loader: reads, Demand: demand, DemandWindows: demandWindows, DemandCollection: demandCollection}, accountLookup{d.Store}, reads, reads, c.MCPOrigin)
 	if err != nil {
 		return nil, err
 	}

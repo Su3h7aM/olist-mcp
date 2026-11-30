@@ -152,6 +152,9 @@ func (p *planner) bindField(plan *selectorPlan, index int, name, argument string
 }
 
 func (p *planner) dimensionTarget(parent *selectorPlan, edge relationDescriptor, input string) (*selectorPlan, error) {
+	if parent.Owner != nil && parent.Entity.owner.reference == edge {
+		return parent.Owner, nil
+	}
 	for _, dimension := range parent.Dimensions {
 		if dimension.Edge.name == edge.name {
 			return dimension.Child, nil

@@ -90,7 +90,7 @@ func fieldChoices(entity entityDescriptor, allowed func(fieldDescriptor) bool) [
 }
 
 func anyField(fieldDescriptor) bool      { return true }
-func filterField(f fieldDescriptor) bool { return f.indexKey != "" }
+func filterField(f fieldDescriptor) bool { return f.indexKey != "" || f.rangeKey != "" }
 func groupField(f fieldDescriptor) bool  { return f.documentPath == "" }
 func sumField(f fieldDescriptor) bool    { return f.kind == decimal }
 

@@ -243,6 +243,8 @@ func assertBusinessPredicates(t *testing.T, pool *pgxpool.Pool, before map[strin
 	for _, field := range keyFields {
 		want[field] = businessPredicate{"eq,in", ""}
 	}
+	// The order_items root (0134) exposes the indexed generated line total as a numeric range predicate.
+	want["order_items.line_total"] = businessPredicate{"eq,in,gte,lte", ""}
 	got := businessPredicates(t, pool)
 	for _, field := range slices.Sorted(maps.Keys(want)) {
 		if got[field] != want[field] {

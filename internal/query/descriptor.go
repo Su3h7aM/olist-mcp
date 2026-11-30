@@ -56,7 +56,12 @@ type entityDescriptor struct {
 	// A known record uses a catalog GET and binds the entity's Olist ID
 	// to its sole path parameter. Owned records use the parent's demand.
 	listOperation string
+	owner         *listOwner
 	demand        recordDemand
+}
+
+type listOwner struct {
+	reference, collection relationDescriptor
 }
 
 type recordDemand struct {

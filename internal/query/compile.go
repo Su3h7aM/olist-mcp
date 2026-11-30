@@ -50,11 +50,16 @@ type readDemand struct {
 }
 
 func (p readPlan) demands() []readDemand {
-	root := readDemand{Entity: p.Root.Entity.name, Whole: p.ID == 0, Observation: p.Root.Observation, Operation: p.Root.Entity.listOperation}
+	extent := p.extentRoot()
+	root := readDemand{Entity: extent.Entity.name, Whole: p.ID == 0, Observation: extent.Observation, Operation: extent.Entity.listOperation}
 	if p.ID > 0 {
 		root.Operation, root.IDParameter, root.ID = p.Root.Entity.demand.operation, p.Root.Entity.demand.pathParameter, p.ID
 	}
-	return appendReadDemands([]readDemand{root}, p.Root, nil)
+	demands := appendReadDemands([]readDemand{root}, p.Root, nil)
+	if p.Root.Owner != nil {
+		demands = appendReadDemands(demands, p.Root.Owner, []string{p.Root.Entity.owner.reference.name})
+	}
+	return demands
 }
 
 func appendReadDemands(out []readDemand, selector *selectorPlan, path []string) []readDemand {
@@ -77,13 +82,19 @@ func (p readPlan) statement() readStatement {
 func (p readPlan) statementForExtent(proofs []readGeneration, resource string) readStatement {
 	b := sqlRead{args: []any{p.AccountIDs}, accounts: p.AccountIDs, slugs: p.AccountSlugs}
 	const alias = "root"
-	from, aliases := b.source(p.Root, alias)
+	from, aliases := b.rootSource(p.Root, alias)
 	predicates := b.conditions(p.Root, alias, aliases)
+	extentAlias := alias
+	if p.Root.Owner != nil {
+		extentAlias = aliases[p.Root.Owner]
+		predicates = append(predicates, visibleRow(p.Root.Owner, extentAlias))
+		predicates = append(predicates, b.fixedConditions(p.Root.Owner, extentAlias)...)
+	}
 	generation := 0
 	if p.ID > 0 {
 		predicates = append(predicates, alias+".olist_id="+b.arg(p.ID, "bigint"))
 	} else {
-		predicates = append(predicates, b.rootMembership(alias, resource, proofs))
+		predicates = append(predicates, b.rootMembership(extentAlias, resource, proofs))
 		if proofs == nil {
 			generation = len(b.args)
 		}
@@ -97,30 +108,50 @@ func (p readPlan) statementForExtent(proofs []readGeneration, resource string) r
 		return readStatement{SQL: statement, Args: b.args, ScanRevisions: generation}
 	}
 	matched := from + where(predicates)
-	columns := scanColumns(p.Root)
-	ordering := " ORDER BY " + alias + ".account_id," + alias + ".olist_id"
+	selected := scanColumns(p.Root)
+	columns := columnList(selected, alias)
+	tie := []string{alias + ".account_id", extentAlias + ".olist_id"}
+	pageTie := []string{alias + ".account_id", alias + ".olist_id"}
+	ordinal := "NULL::bigint"
+	if p.Root.Owner != nil {
+		ordinal = alias + ".ordinal"
+		tie = append(tie, ordinal)
+		pageTie = append(pageTie, ordinal)
+		columns += "," + extentAlias + ".olist_id"
+	}
+	ordering := " ORDER BY " + strings.Join(tie, ",")
+	pageOrdering := " ORDER BY " + strings.Join(pageTie, ",")
 	key := "NULL::jsonb"
-	tie := "(" + alias + ".account_id," + alias + ".olist_id)"
+	var after string
+	if p.After != nil {
+		after = "(" + strings.Join(tie, ",") + ")>" + b.rowTieKey(p.After.Row)
+	}
 	if p.Sort != nil {
-		if !slices.Contains(columns, p.Sort.column) {
-			columns = append(columns, p.Sort.column)
-		}
-		expr := alias + "." + ident(p.Sort.column)
+		expr := aliases.column(alias, *p.Sort)
 		dateKey := sortKey{expr: expr, kind: p.Sort.kind, desc: p.Descending}
-		ordering = orderBy([]sortKey{dateKey, {expr: alias + ".account_id"}, {expr: alias + ".olist_id"}})
-		key = "to_jsonb(" + expr + ")"
+		dateKeyFromPage := dateKey
+		if p.Sort.target != nil {
+			columns += "," + expr + " AS sort_date"
+			dateKeyFromPage.expr = alias + ".sort_date"
+		} else if !slices.Contains(selected, p.Sort.column) {
+			columns += "," + expr
+		}
+		ordering = rowOrder(dateKey, tie)
+		pageOrdering = rowOrder(dateKeyFromPage, pageTie)
+		key = "to_jsonb(" + dateKeyFromPage.expr + ")"
 		if p.After != nil {
 			boundary := "NULL::" + string(p.Sort.kind)
 			if !p.After.Row.NullDate {
 				boundary = b.keyArgument(p.Sort.kind, p.After.Row.Date)
 			}
-			predicates = append(predicates, afterKeys([]sortKey{dateKey}, []string{boundary}, tie+">"+b.rowTieKey(p.After.Row)))
+			after = afterKeys([]sortKey{dateKey}, []string{boundary}, after)
 		}
-	} else if p.After != nil {
-		predicates = append(predicates, tie+">"+b.rowTieKey(p.After.Row))
+	}
+	if after != "" {
+		predicates = append(predicates, after)
 	}
 	var page strings.Builder
-	page.WriteString("WITH " + totalCTE(p.Total, matched) + "root_page AS MATERIALIZED (SELECT " + columnList(columns, alias))
+	page.WriteString("WITH " + totalCTE(p.Total, matched) + "root_page AS MATERIALIZED (SELECT " + columns)
 	page.WriteString(" FROM " + from + where(predicates))
 	page.WriteString(ordering + " LIMIT " + b.arg(limit, "bigint"))
 	if p.Offset > 0 {
@@ -128,9 +159,17 @@ func (p readPlan) statementForExtent(proofs []readGeneration, resource string) r
 	}
 	page.WriteString(") ")
 	projection, joins, issue := b.projection(p.Root, alias)
-	page.WriteString("SELECT " + alias + ".account_id::text," + alias + ".olist_id," + projection + "," + issue + "," + key + "," + totalValue(p.Total))
-	page.WriteString(" FROM " + pageSource(p.Total, "root_page "+alias) + joins + ordering)
+	page.WriteString("SELECT " + alias + ".account_id::text," + alias + ".olist_id," + ordinal + "," + projection + "," + issue + "," + key + "," + totalValue(p.Total))
+	page.WriteString(" FROM " + pageSource(p.Total, "root_page "+alias) + joins + pageOrdering)
 	return readStatement{SQL: page.String(), Args: b.args, ScanRevisions: generation}
+}
+
+func rowOrder(dateKey sortKey, tie []string) string {
+	keys := []sortKey{dateKey}
+	for _, expr := range tie {
+		keys = append(keys, sortKey{expr: expr})
+	}
+	return orderBy(keys)
 }
 
 func totalCTE(requested bool, source string) string {
@@ -156,7 +195,11 @@ func pageSource(requested bool, page string) string {
 }
 
 func (b *sqlRead) rowTieKey(key *readKey) string {
-	return "(" + b.arg(key.AccountID, "text") + "::uuid," + b.arg(key.OlistID, "bigint") + ")"
+	tie := b.arg(key.AccountID, "text") + "::uuid," + b.arg(key.OlistID, "bigint")
+	if key.Ordinal != nil {
+		tie += "," + b.arg(*key.Ordinal, "bigint")
+	}
+	return "(" + tie + ")"
 }
 
 const accountArray = "($1::text[])::uuid[]"
@@ -209,6 +252,20 @@ func (a dimensionAliases) column(root string, field fieldReference) string {
 		root = a[field.target]
 	}
 	return root + "." + ident(field.column)
+}
+
+func (b *sqlRead) rootSource(plan *selectorPlan, alias string) (string, dimensionAliases) {
+	if plan.Owner == nil {
+		return b.source(plan, alias)
+	}
+	const ownerAlias = "owner"
+	aliases := dimensionAliases{plan.Owner: ownerAlias}
+	var source strings.Builder
+	source.WriteString(replicaTable(plan.Owner.Table) + " " + ownerAlias + " JOIN " + replicaTable(plan.Table) + " " + alias + " ON " +
+		joinOn(plan.Entity.owner.collection, ownerAlias, alias))
+	b.dimensionJoins(&source, aliases, plan.Owner, ownerAlias)
+	b.dimensionJoins(&source, aliases, plan, alias)
+	return "(" + source.String() + ")", aliases
 }
 
 func (b *sqlRead) source(plan *selectorPlan, alias string) (string, dimensionAliases) {

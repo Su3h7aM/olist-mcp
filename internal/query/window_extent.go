@@ -20,7 +20,7 @@ type windowQuery struct {
 // Derive one list-backed axis from the validated caller and fixed predicates.
 // A finite empty intersection still proves that the account has no matches.
 func (p readPlan) windowQuery(spec replica.ResourceSpec, account string) *windowQuery {
-	filters := append(slices.Clone(p.Root.Where), p.Root.Fixed[account]...)
+	filters := p.extentPredicates(account)
 axis:
 	for _, axis := range spec.WindowMappings() {
 		if _, _, ok := spec.WindowMapping(axis.DateField); !ok {
@@ -29,7 +29,7 @@ axis:
 		var lower, upper *time.Time
 		var points []time.Time
 		for _, filter := range filters {
-			if filter.Field.target != nil || filter.Field.column != axis.DateField || filter.Field.kind != date || filter.Field.observed&detailObservation != 0 {
+			if filter.Field.column != axis.DateField || filter.Field.kind != date || filter.Field.observed&detailObservation != 0 {
 				continue
 			}
 			day := filter.Values[0].(time.Time)

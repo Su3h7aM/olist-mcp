@@ -15,6 +15,24 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+func (p readPlan) extentRoot() *selectorPlan {
+	if p.Root.Owner != nil {
+		return p.Root.Owner
+	}
+	return p.Root
+}
+
+// Only predicates on the extent row can narrow its observation proof.
+func (p readPlan) extentPredicates(account string) []boundPredicate {
+	filters := slices.Clone(p.extentRoot().Fixed[account])
+	for _, filter := range p.Root.Where {
+		if filter.Field.target == p.Root.Owner {
+			filters = append(filters, filter)
+		}
+	}
+	return filters
+}
+
 func (r *TypedReader) proveExtent(ctx context.Context, tx pgx.Tx, plan readPlan, demand readDemand) ([]readGeneration, *readGap, error) {
 	generations := make([]readGeneration, 0, len(plan.AccountIDs))
 	now := r.now()
@@ -22,7 +40,7 @@ func (r *TypedReader) proveExtent(ctx context.Context, tx pgx.Tx, plan readPlan,
 		spec := r.resources[demand.Entity]
 		gap := &readGap{account: account, resource: spec.Resource, input: plan.rootInput()}
 		args := []any{account}
-		root := plan.Root
+		root := plan.extentRoot()
 		from := spec.Table() + " AS root"
 		conditions := "root.account_id=$1"
 		if !demand.Whole {
@@ -73,21 +91,32 @@ func (r *TypedReader) proveExtent(ctx context.Context, tx pgx.Tx, plan readPlan,
 				generation = readGeneration{Window: proof}
 				b := sqlRead{args: args}
 				conditions += " AND " + b.windowMembership("root", spec.Name, proof.membership(account))
-				for _, filter := range slices.Concat(root.Where, root.Fixed[account]) {
+				args = b.args
+			}
+			if generation.Window != nil || plan.Root.Owner != nil {
+				b := sqlRead{args: args}
+				for _, filter := range plan.extentPredicates(account) {
 					if filter.Field.observed&detailObservation == 0 {
-						conditions += " AND " + b.filter("root", filter)
+						conditions += " AND " + b.filter("root."+ident(filter.Field.column), filter)
 					}
 				}
 				args = b.args
 			}
-			generation.Related, err = r.relationGenerations(ctx, tx, account, root)
+			generation.Related, err = r.relationGenerations(ctx, tx, account, plan.Root)
 			if err != nil {
 				return nil, nil, err
 			}
 			generations = append(generations, generation)
 		}
 		conditions += " AND " + visibleRow(root, "root")
-		if missing, err := r.proveRelations(ctx, tx, root, "root", from, conditions, account, args, plan.ID > 0, true); err != nil || missing != nil {
+		var missing *readGap
+		var err error
+		if plan.Root.Owner != nil {
+			missing, err = r.proveOwnedRows(ctx, tx, plan, from, conditions, account, args)
+		} else {
+			missing, err = r.proveRelations(ctx, tx, root, "root", from, conditions, account, args, plan.ID > 0, true)
+		}
+		if err != nil || missing != nil {
 			return nil, missing, err
 		}
 	}
@@ -108,6 +137,9 @@ func (r *TypedReader) relationGenerations(ctx context.Context, tx pgx.Tx, accoun
 		}
 	}
 	visit(root)
+	if root.Owner != nil {
+		visit(root.Owner)
+	}
 	if len(resources) == 0 {
 		return "", nil
 	}

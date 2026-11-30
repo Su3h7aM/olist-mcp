@@ -68,6 +68,11 @@ func buildReadModel(specs []replica.ResourceSpec, columns map[string][]replica.R
 	if err := model.addRelations(specs, index, sources); err != nil {
 		return readModel{}, err
 	}
+	for i, spec := range specs {
+		if spec.ReadListFromParent && model.entities[i].owner == nil {
+			return readModel{}, fmt.Errorf("missing list owner for %s", spec.Name)
+		}
+	}
 	return model, model.validate()
 }
 
@@ -134,6 +139,10 @@ func registryEntity(spec replica.ResourceSpec, columns []replica.ReadColumn, enu
 		field, err := registryField(entity.name, column, observed, money, enumFields[column.Name], enums)
 		if err != nil {
 			return entity, err
+		}
+		if spec.ReadListFromParent && field.kind == decimal {
+			// The parent foreign key limits the item scan before these predicates apply.
+			field.rangeKey = field.column
 		}
 		entity.fields = append(entity.fields, field)
 	}
@@ -224,9 +233,17 @@ func (m *readModel) addRelations(specs []replica.ResourceSpec, index map[string]
 						}
 					}
 				}
-				m.relations = append(m.relations, relationDescriptor{name: name, module: source.module,
+				collection := relationDescriptor{name: name, module: source.module,
 					from: to, to: from, foreignKey: ref.Column, collection: true, embedded: embedded, parent: parent,
-					fkObservation: detailObservation, checkedAt: checkedAt, collectionOperation: operation})
+					fkObservation: detailObservation, checkedAt: checkedAt, collectionOperation: operation}
+				m.relations = append(m.relations, collection)
+				if owned && spec.ReadListFromParent {
+					if !embedded || target.listOperation == "" || target.owner != nil || source.orderKey != "ordinal" {
+						return fmt.Errorf("invalid list owner for %s", spec.Name)
+					}
+					m.entities[from].owner = &listOwner{edge, collection}
+					m.entities[from].listOperation = target.listOperation
+				}
 			}
 		}
 	}

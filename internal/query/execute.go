@@ -162,17 +162,18 @@ func (p readPlan) rootInput() string {
 // wait until the list is available. Load returns false for a missing record and
 // must complete ingestion before it returns.
 type ReadActions struct {
-	Authorize     func(string, []policy.Selection)
-	Resolve       func(context.Context, string) (string, error)
-	Load          func(context.Context, string, string, int64) (bool, error)
-	Demand        func(context.Context, string, replica.Resource) (time.Duration, error)
-	DemandWindows func(context.Context, string, replica.Resource, []replica.Window) (time.Duration, error)
-	Plan          func(int)
+	Authorize        func(string, []policy.Selection)
+	Resolve          func(context.Context, string) (string, error)
+	Load             func(context.Context, string, string, int64) (bool, error)
+	Demand           func(context.Context, string, replica.Resource) (time.Duration, error)
+	DemandWindows    func(context.Context, string, replica.Resource, []replica.Window) (time.Duration, error)
+	DemandCollection func(context.Context, string, replica.Resource, int64) (time.Duration, error)
+	Plan             func(int)
 }
 
 type readGap struct {
 	account, operation, input string
-	resource                  replica.Resource
+	resource, collection      replica.Resource
 	related                   bool
 	id                        int64
 	windows                   []replica.Window
@@ -198,6 +199,13 @@ func (r *TypedReader) execute(ctx context.Context, request readRequest, grants [
 		}
 		if len(gap.windows) != 0 && actions.DemandWindows != nil {
 			delay, err := actions.DemandWindows(ctx, gap.account, gap.resource, gap.windows)
+			if err != nil {
+				return ReadPage{}, err
+			}
+			return ReadPage{}, gap.notReady(delay)
+		}
+		if gap.collection.Name != "" && actions.DemandCollection != nil {
+			delay, err := actions.DemandCollection(ctx, gap.account, gap.collection, gap.id)
 			if err != nil {
 				return ReadPage{}, err
 			}
@@ -283,10 +291,10 @@ func (r *TypedReader) collect(ctx context.Context, tx pgx.Tx, plan readPlan, sta
 			break
 		}
 		var account *string
-		var id *int64
+		var id, ordinal *int64
 		var data, boundary json.RawMessage
 		var issue *string
-		if err := rows.Scan(&account, &id, &data, &issue, &boundary, &page.Total); err != nil {
+		if err := rows.Scan(&account, &id, &ordinal, &data, &issue, &boundary, &page.Total); err != nil {
 			return ReadPage{}, err
 		}
 		if account == nil {
@@ -301,7 +309,7 @@ func (r *TypedReader) collect(ctx context.Context, tx pgx.Tx, plan readPlan, sta
 			}
 		}
 		if id != nil {
-			last = readBoundary{Row: &readKey{AccountID: *account, OlistID: *id, Date: boundary, NullDate: plan.Sort != nil && boundary == nil}}
+			last = readBoundary{Row: &readKey{AccountID: *account, OlistID: *id, Ordinal: ordinal, Date: boundary, NullDate: plan.Sort != nil && boundary == nil}}
 		} else {
 			last = readBoundary{Group: boundary}
 		}

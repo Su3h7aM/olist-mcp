@@ -125,7 +125,7 @@ func TestTypedMCPRead(t *testing.T) {
 		if got.Error == nil || got.Error.Code != "invalid_arguments" || !strings.HasPrefix(got.Error.Message, "Entity "+entity+", "+tc.path+".") {
 			t.Fatalf("%s = %+v", tc.path, got)
 		}
-		if tc.path == "entity" && !strings.Contains(got.Error.Message, "Allowed values are orders.") {
+		if tc.path == "entity" && !strings.Contains(got.Error.Message, "Allowed values are orders, order_items.") {
 			t.Fatalf("entity choices = %+v", got)
 		}
 	}
@@ -139,7 +139,7 @@ func TestTypedMCPRead(t *testing.T) {
 		t.Fatalf("granted relation choices = %+v", badRelation)
 	}
 	compact := listMCPSchemas(t, g, partner.Token)["read"].InputSchema
-	if !slices.Equal(compact.Properties["entity"].Enum, []any{"orders"}) {
+	if !slices.Equal(compact.Properties["entity"].Enum, []any{"orders", "order_items"}) {
 		t.Fatal("compact read schema includes entities outside the grant")
 	}
 	discovered := describeMCPArguments(t, g, partner.Token, `{"entity":"orders"}`)

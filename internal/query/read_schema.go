@@ -113,6 +113,12 @@ func (r *TypedReader) DescribeRead(credential *policy.Credential, name string, p
 				}
 				if dateOrderField(d.field) {
 					periodFields = append(periodFields, d.name)
+					if entity.owner != nil {
+						relation, field, _ := strings.Cut(d.name, ".")
+						if relation == entity.owner.reference.name && !strings.Contains(field, ".") {
+							dateFields = append(dateFields, d.name)
+						}
+					}
 				}
 			}
 			if len(groupOnly) != 0 {

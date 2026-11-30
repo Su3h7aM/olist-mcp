@@ -89,6 +89,9 @@ func (p readPlan) validBoundary() bool {
 	if row == nil || row.OlistID < 1 || !slices.Contains(p.AccountIDs, row.AccountID) || key.Group != nil || len(key.Locator) != 0 {
 		return false
 	}
+	if (row.Ordinal != nil) != (p.Root.Owner != nil) || row.Ordinal != nil && *row.Ordinal < 0 {
+		return false
+	}
 	if p.Sort == nil {
 		return !row.NullDate && row.Date == nil
 	}

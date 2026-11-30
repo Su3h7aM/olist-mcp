@@ -131,6 +131,9 @@ func cursorScope(credential *policy.Credential, input readInput, grants []readGr
 // Use only filters with an equivalent predicate on a typed field. If a grant
 // cannot be translated, the compiler refuses every query that touches it.
 func (e entityDescriptor) fixedPredicates(grant policy.Grant) []readPredicate {
+	if e.owner != nil {
+		return nil
+	}
 	var predicates []readPredicate
 	for _, operation := range []string{e.listOperation, e.demand.operation} {
 		filters := grant[operation]

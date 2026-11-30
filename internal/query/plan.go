@@ -48,6 +48,7 @@ type readPredicate struct {
 type readKey struct {
 	AccountID string
 	OlistID   int64
+	Ordinal   *int64          `json:",omitempty"`
 	Date      json.RawMessage `json:",omitempty"`
 	NullDate  bool
 }
@@ -95,7 +96,7 @@ type readPlan struct {
 	Offset       int
 	After        *readBoundary
 	EstRows      int
-	Sort         *fieldDescriptor
+	Sort         *fieldReference
 	Descending   bool
 	GroupPeriods []string
 	MetricSort   *readOrder
@@ -106,6 +107,7 @@ type readPlan struct {
 
 type selectorPlan struct {
 	Entity                 entityDescriptor
+	Owner                  *selectorPlan
 	Table                  string
 	Fields                 []fieldReference
 	Where                  []boundPredicate
@@ -238,7 +240,7 @@ func (m readModel) planRead(tableFor func(string) (string, bool), request readRe
 		return readPlan{}, invalidArgument(request.Entity, "order_by", "Select one sort key.", nil)
 	}
 	if len(request.OrderBy) == 1 {
-		if err := plan.bindOrder(request.OrderBy[0]); err != nil {
+		if err := plan.bindOrder(&p, entity, request.OrderBy[0]); err != nil {
 			return readPlan{}, err
 		}
 	}
@@ -248,19 +250,24 @@ func (m readModel) planRead(tableFor func(string) (string, bool), request readRe
 	return plan, nil
 }
 
-func (p *readPlan) bindOrder(order readOrder) error {
+func (p *readPlan) bindOrder(planner *planner, index int, order readOrder) error {
 	if p.grouped() {
 		return p.bindGroupOrder(order)
 	}
 	entity := p.Root.Entity
-	field, ok := queryField(entity, order.Field)
-	if order.Metric != "" || !ok || !dateOrderField(field) {
+	if order.Metric != "" {
 		return invalidArgument(entity.name, "order_by[0].field", "Select a date field that supports sorting.", fieldChoices(entity, dateOrderField))
+	}
+	field, err := planner.bindField(p.Root, index, order.Field, "order_by[0].field", 1, dateOrderField, p.Root.Owner != nil)
+	if err != nil {
+		return err
+	}
+	if field.target != nil && field.target != p.Root.Owner {
+		return invalidArgument(entity.name, "order_by[0].field", "Select a date of the parent order.", nil)
 	}
 	if order.Direction != "asc" && order.Direction != "desc" {
 		return invalidArgument(entity.name, "order_by[0].direction", "Select asc or desc.", nil)
 	}
-	p.Root.requireFor(field.observed, "field "+field.name)
 	p.Sort, p.Descending = &field, order.Direction == "desc"
 	return nil
 }
@@ -314,6 +321,19 @@ func (p *planner) selector(index int, s readSelection, prefix, fieldArg string, 
 	}
 	p.nodes += len(s.Fields)
 	plan.Limit = s.Limit
+	if owner := entity.owner; owner != nil && depth == 1 {
+		if p.nodes >= p.limits.Nodes {
+			return nil, nodeLimit(p.limits.Nodes)
+		}
+		p.nodes++
+		plan.Owner, err = p.newSelector(owner.reference.to, 1)
+		if err != nil {
+			return nil, err
+		}
+		if err := p.bindFixed(plan.Owner, nil); err != nil {
+			return nil, err
+		}
+	}
 	seenFields := make(map[string]bool, len(s.Fields))
 	for i, name := range s.Fields {
 		field, err := p.bindField(plan, index, name, argumentIndex(prefix+fieldArg, i), depth, allowedField, fieldArg == "group_by")

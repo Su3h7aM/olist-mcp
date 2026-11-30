@@ -44,7 +44,7 @@ func (b *sqlRead) groupStatement(plan readPlan, root, source string, aliases dim
 	}
 	var metricKey sortKey
 	if plan.Count {
-		columns = append(columns, "count("+root+".olist_id) AS row_count")
+		columns = append(columns, "count("+root+"."+ident(plan.Root.Entity.orderKey)+") AS row_count")
 		metrics = append(metrics, "'count'", alias+".row_count")
 		if plan.MetricSort != nil && plan.MetricSort.Metric == "count" {
 			metricKey = sortKey{expr: alias + ".row_count", kind: integer, desc: true}
@@ -82,7 +82,7 @@ func (b *sqlRead) groupStatement(plan readPlan, root, source string, aliases dim
 	}
 	data := "jsonb_build_object('group'," + jsonObject(group) + ",'metrics'," + jsonObject(metrics) + ")"
 	return statement + totalCTE(plan.Total, "grouped") + "group_page AS (" + page + ") " +
-		"SELECT " + alias + ".account_id::text,NULL::bigint," + data + "," + projectionIssue(issues) + "," + tuple + "," + totalValue(plan.Total) +
+		"SELECT " + alias + ".account_id::text,NULL::bigint,NULL::bigint," + data + "," + projectionIssue(issues) + "," + tuple + "," + totalValue(plan.Total) +
 		" FROM " + pageSource(plan.Total, "group_page "+alias) + ordering
 }
 

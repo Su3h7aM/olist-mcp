@@ -71,6 +71,38 @@ func RequestList(ctx context.Context, pool *pgxpool.Pool, account string, resour
 	return listRetryDelay(now(), next, state, attempts, duration), nil
 }
 
+// RequestCollection schedules the parent detail when its embedded collection
+// still lacks proof. A concurrent successful observation wins the update.
+func RequestCollection(ctx context.Context, pool *pgxpool.Pool, account string, child replica.Resource, parentID int64, now func() time.Time) (time.Duration, error) {
+	spec, ok := replica.ResourceByName(child.Name)
+	if !ok || spec.Resource != child || !spec.ReadListFromParent {
+		return 0, errors.New("invalid collection demand")
+	}
+	parent, ok := replica.ResourceByName(spec.Parent.Name)
+	collection, owned := parent.Collection(child)
+	if !ok || !owned {
+		return 0, errors.New("missing collection owner")
+	}
+	pending := pgx.Identifier{collection.ObservationColumn("pending")}.Sanitize()
+	checkedAt := pgx.Identifier{collection.ObservationColumn("checked_at")}.Sanitize()
+	at := now()
+	// A detail that returned no array keeps its normal refresh interval.
+	due := at.Add(-parent.Detail.Refresh.Interval)
+	tag, err := pool.Exec(ctx, `UPDATE `+parent.Table()+` SET `+pending+`=true
+ WHERE account_id=$1 AND olist_id=$2 AND deleted_at IS NULL AND missed_scans=0 AND `+checkedAt+` IS NULL
+ AND (detail_checked_at IS NULL OR detail_checked_at <= $3 OR detail_pending OR `+pending+`)`, account, parentID, due)
+	if err != nil {
+		return 0, err
+	}
+	kind := DetailJobKind(parent.Resource)
+	if tag.RowsAffected() != 0 {
+		if _, err := jobs.NewQueue(pool).WakeExisting(ctx, kind, account); err != nil {
+			return 0, err
+		}
+	}
+	return detailRetryDelay(ctx, pool, account, kind, at)
+}
+
 // listFresh reports whether the last complete list observation still answers
 // reads, by the same rule the read path uses.
 func listFresh(ctx context.Context, pool *pgxpool.Pool, account string, resource replica.Resource, t time.Time) (bool, error) {

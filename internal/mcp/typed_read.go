@@ -31,10 +31,11 @@ type RecordLoader interface {
 }
 
 type TypedRead struct {
-	Reader        TypedReader
-	Loader        RecordLoader
-	Demand        func(context.Context, string, replica.Resource) (time.Duration, error)
-	DemandWindows func(context.Context, string, replica.Resource, []replica.Window) (time.Duration, error)
+	Reader           TypedReader
+	Loader           RecordLoader
+	Demand           func(context.Context, string, replica.Resource) (time.Duration, error)
+	DemandWindows    func(context.Context, string, replica.Resource, []replica.Window) (time.Duration, error)
+	DemandCollection func(context.Context, string, replica.Resource, int64) (time.Duration, error)
 }
 
 func (t *tools) registerTypedRead(service *sdk.Server) {
@@ -108,8 +109,9 @@ func (t *tools) runTypedRead(ctx context.Context, raw json.RawMessage) *sdk.Call
 			}
 			return found, nil
 		},
-		Demand:        t.typed.Demand,
-		DemandWindows: t.typed.DemandWindows,
+		Demand:           t.typed.Demand,
+		DemandWindows:    t.typed.DemandWindows,
+		DemandCollection: t.typed.DemandCollection,
 	})
 	report.Account = strings.Join(slugs, ",")
 	if err != nil {

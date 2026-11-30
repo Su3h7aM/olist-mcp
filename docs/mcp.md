@@ -42,6 +42,29 @@ For several accounts, use `customer.tax_id`, `seller.cpf` or `product.sku` to id
 
 An absent reference, an excluded target, or a target with a missing business key gives a null group. A predicate on a dimension with a null value matches no records. If the Gateway cannot verify a populated reference, `data_not_ready` names the path.
 
+## Order items
+
+Use `order_items` for a list or aggregate under your Orders read grant. Fixed filters on orders also apply to their items. Use `order.created_at` for a date range or a record sort. The account, order ID and item position break sort ties. An order with an observed empty item list contributes zero rows. If an eligible order is still missing its item list, the call returns `data_not_ready` and names the `items` relation.
+
+Use `order.status`, `order.seller.cpf`, `order.customer.tax_id` or `product.sku` in `where` and `group_by`. With one account, you can also use `product.id`. The related resource grants also apply. `quantity` is a decimal string. `unit_price` and `line_total` carry BRL amounts. Each line total is quantity times unit price before order discounts. A line total is null if the quantity or unit price is missing.
+
+This read returns up to five October product groups in quantity order. Each group belongs to one account. If several accounts have the same SKU, the response gives a separate group for each account.
+
+```json
+{
+  "entity": "order_items",
+  "accounts": ["empresa_01", "empresa_02"],
+  "where": [
+    {"field": "order.created_at", "operator": "gte", "values": ["2026-10-01"]},
+    {"field": "order.created_at", "operator": "lte", "values": ["2026-10-31"]}
+  ],
+  "group_by": ["product.sku"],
+  "sum": ["quantity", "line_total"],
+  "order_by": [{"metric": "sum", "field": "quantity", "direction": "desc"}],
+  "limit": 5
+}
+```
+
 ## Live documents
 
 Call `describe` with `{"tool":"read_document"}` to see the document kinds and accounts your credential can use. Call `read_document` with `kind`, `account` and `owner_id`. For `shipment_labels`, also give the parent `group_id`.
