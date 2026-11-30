@@ -60,6 +60,15 @@ func NewQueue(pool *pgxpool.Pool) *Queue {
 // Enqueue returns the original ID for a duplicate, including completed jobs.
 // The first request keeps its payload and schedule.
 func (q *Queue) Enqueue(ctx context.Context, request Request) (int64, error) {
+	return enqueue(ctx, q.pool, request)
+}
+
+type queueDB interface {
+	executor
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
+func enqueue(ctx context.Context, db queueDB, request Request) (int64, error) {
 	var nextRun *time.Time
 	if !request.NextRun.IsZero() {
 		nextRun = &request.NextRun
@@ -69,13 +78,13 @@ func (q *Queue) Enqueue(ctx context.Context, request Request) (int64, error) {
 		payload = json.RawMessage("null")
 	}
 	var id int64
-	err := q.pool.QueryRow(ctx, `
+	err := db.QueryRow(ctx, `
 		INSERT INTO jobs (kind, account_id, idempotency_key, payload, next_run_at)
 		VALUES ($1, $2, $3, $4, COALESCE($5, clock_timestamp()))
 		ON CONFLICT (kind, account_id, idempotency_key) DO NOTHING RETURNING id`,
 		request.Kind, request.AccountID, request.IdempotencyKey, payload, nextRun).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
-		err = q.pool.QueryRow(ctx, `SELECT id FROM jobs WHERE kind=$1 AND account_id=$2 AND idempotency_key=$3`,
+		err = db.QueryRow(ctx, `SELECT id FROM jobs WHERE kind=$1 AND account_id=$2 AND idempotency_key=$3`,
 			request.Kind, request.AccountID, request.IdempotencyKey).Scan(&id)
 	}
 	return id, err
@@ -358,11 +367,20 @@ func failureReason(err error) string {
 // RequestRun brings a pending job forward without resetting its checkpoint or
 // taking over a running job.
 func (q *Queue) RequestRun(ctx context.Context, request Request) error {
-	id, err := q.Enqueue(ctx, request)
+	return requestRun(ctx, q.pool, request)
+}
+
+// RequestRunTx commits a demand and its queue wake in one transaction.
+func RequestRunTx(ctx context.Context, tx Tx, request Request) error {
+	return requestRun(ctx, tx, request)
+}
+
+func requestRun(ctx context.Context, db queueDB, request Request) error {
+	id, err := enqueue(ctx, db, request)
 	if err != nil {
 		return err
 	}
-	_, err = q.pool.Exec(ctx, `UPDATE jobs SET next_run_at=statement_timestamp()
+	_, err = db.Exec(ctx, `UPDATE jobs SET next_run_at=statement_timestamp()
  WHERE id=$1 AND state='pending' AND attempts=0 AND next_run_at>statement_timestamp()`, id)
 	return err
 }

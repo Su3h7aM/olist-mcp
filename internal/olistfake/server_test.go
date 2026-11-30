@@ -152,3 +152,30 @@ func TestFakeContractHTTP(t *testing.T) {
 		t.Fatalf("unexpected call record count: %d", len(calls))
 	}
 }
+
+func TestVerifiedDateWindowFilters(t *testing.T) {
+	contract := fixtureContract(t)
+	for _, test := range []struct {
+		operation, lower, upper, field, other string
+	}{
+		{"ListarPedidosAction", "dataInicial", "dataFinal", "dataCriacao", "data"},
+		{"ListarNotasFiscaisAction", "dataInicial", "dataFinal", "dataEmissao", "data"},
+		{"ListarContasReceberAction", "dataInicialEmissao", "dataFinalEmissao", "data", "dataVencimento"},
+		{"ListarContasPagarAction", "dataInicialVencimento", "dataFinalVencimento", "dataVencimento", "data"},
+	} {
+		t.Run(test.operation, func(t *testing.T) {
+			op := contract.operations[test.operation]
+			const day = "2026-11-30"
+			rows := map[int64]object{
+				1: {"id": 1, test.field: day, test.other: "2026-10-01"},
+				2: {"id": 2, test.field: "2026-12-01", test.other: day},
+				3: {"id": 3, test.other: day},
+			}
+			res := listResponse(op, rows, url.Values{test.lower: {day}, test.upper: {day}})
+			items, _ := res.body.(object)["itens"].([]object)
+			if len(items) != 1 || asID(items[0]["id"]) != 1 {
+				t.Fatalf("window response: %v", res.body)
+			}
+		})
+	}
+}

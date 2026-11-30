@@ -12,6 +12,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/Su3h7aM/olist-mcp/internal/replica"
 )
 
 func (s *Server) read(query url.Values, path string, op operation) response {
@@ -47,8 +50,9 @@ func (s *Server) read(query url.Values, path string, op operation) response {
 
 func listResponse(op operation, rows map[int64]object, query url.Values) response {
 	items := make([]object, 0)
+	filters := replica.ListWindowFilters(op.ID)
 	for _, row := range sortedRows(rows, query.Get("orderBy") == "asc") {
-		if !matches(row, query) {
+		if !matches(row, query, filters) {
 			continue
 		}
 		if op.ID == "ListarContasReceberAction" {
@@ -146,9 +150,22 @@ func asID(value any) int64 {
 
 // Apply documented predicates when the replica has the corresponding value.
 // A missing field keeps the row so a fetch can still fill the demanded extent.
-func matches(row object, query url.Values) bool {
+func matches(row object, query url.Values, windowFilters map[string]replica.WindowFilter) bool {
 	for name, values := range query {
 		name = strings.TrimSuffix(name, "[]")
+		if bound, ok := windowFilters[name]; ok {
+			date, _ := row[bound.ListKey].(string)
+			_, err := time.Parse(time.DateOnly, date)
+			if err != nil || !slices.ContainsFunc(values, func(input string) bool {
+				if bound.Upper {
+					return date <= input
+				}
+				return date >= input
+			}) {
+				return false
+			}
+			continue
+		}
 		value, mode := filterValue(row, name)
 		if value == nil {
 			if name == "idVenda" || name == "idNota" {

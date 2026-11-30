@@ -3,7 +3,6 @@ package replica
 import (
 	"slices"
 	"time"
-	_ "time/tzdata"
 )
 
 // WindowMapping connects a list-backed date column to a verified Olist filter.
@@ -31,6 +30,30 @@ func (spec ResourceSpec) WindowMapping(field string) (WindowMapping, string, boo
 	return WindowMapping{}, "", false
 }
 
+type WindowFilter struct {
+	ListKey string
+	Upper   bool
+}
+
+// ListWindowFilters gives the list payload key for each verified bound of an operation.
+func ListWindowFilters(operation string) map[string]WindowFilter {
+	for _, spec := range registry {
+		if spec.ListOperation != operation {
+			continue
+		}
+		filters := make(map[string]WindowFilter)
+		for _, axis := range windowMappings[spec.Resource] {
+			_, source, ok := spec.WindowMapping(axis.DateField)
+			if ok {
+				filters[axis.StartParameter] = WindowFilter{source, false}
+				filters[axis.EndParameter] = WindowFilter{source, true}
+			}
+		}
+		return filters
+	}
+	return nil
+}
+
 // Each mapping was checked against a live list. See docs/status.md, issue 0125.
 var windowMappings = map[Resource][]WindowMapping{
 	Orders:         {{"created_at", "dataInicial", "dataFinal", true}},
@@ -48,14 +71,6 @@ var financialWindows = []WindowMapping{
 	{"due_date", "dataInicialVencimento", "dataFinalVencimento", false},
 }
 
-var businessCalendar = func() *time.Location {
-	loc, err := time.LoadLocation("America/Sao_Paulo")
-	if err != nil {
-		panic(err)
-	}
-	return loc
-}()
-
 // Window holds business dates with an exclusive end. Dates are represented at
 // midnight UTC after the choice of calendar day, so SQL date arguments and
 // serialized checkpoints retain the same day in any process time zone.
@@ -65,7 +80,7 @@ type Window struct {
 }
 
 func MonthWindow(field string, instant time.Time) Window {
-	local := instant.In(businessCalendar)
+	local := instant.In(brasilia)
 	start := time.Date(local.Year(), local.Month(), 1, 0, 0, 0, 0, time.UTC)
 	return Window{field, start, start.AddDate(0, 1, 0)}
 }
