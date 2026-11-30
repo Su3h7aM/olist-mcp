@@ -2,6 +2,8 @@
 # shellcheck shell=sh
 # Source from the workspace root.
 
+. scripts/lib/contract.sh
+
 sandbox_name=olist-sandbox
 sandbox_data=$PWD/.agents/scratch/sandbox
 sandbox_database=olist_sandbox
@@ -75,11 +77,8 @@ sandbox_stop() {
 }
 
 sandbox_spec() {
-    sandbox_contract=${OLIST_SPEC:-$PWD/.refs/olist-api-v3/swagger.json}
-    if [ ! -r "$sandbox_contract" ] && [ -z "${OLIST_SPEC:-}" ]; then
-        sandbox_contract=$PWD/../../.refs/olist-api-v3/swagger.json
-    fi
-    [ -r "$sandbox_contract" ] || sandbox_die 'Set OLIST_SPEC to the pinned swagger.json.'
+    contract_prepare
+    sandbox_contract=$OLIST_SPEC
 }
 
 sandbox_wait_database() {

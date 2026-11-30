@@ -3,4 +3,7 @@
 set -eu
 
 cd -- "$(dirname -- "$0")/.."
-go test -race -timeout 300s ./...
+. scripts/lib/contract.sh
+contract_prepare "${CI:-}"
+
+go test -race -timeout 300s "$@" ./...

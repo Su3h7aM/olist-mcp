@@ -25,6 +25,7 @@ Rules:
 - [D0073](DECISIONS.md#d0073-only-the-parent-column-owns-a-child-collection) Only the parent column owns a child collection. accepted.
 - [D0074](DECISIONS.md#d0074-a-list-read-proves-each-observation-by-completion-a-known-id-read-by-age) A list read proves each observation by completion; a known-ID read by age (answers P0100-1). accepted.
 - [D0075](DECISIONS.md#d0075-the-sandbox-fake-serves-fictional-documents) The sandbox fake serves fictional documents (answers P0101-1). accepted.
+- [D0076](DECISIONS.md#d0076-the-gate-runs-every-contract-test-against-the-pinned-contract) The gate runs every contract test against the pinned contract. accepted.
 - [D0066](DECISIONS.md#d0066-every-read-has-a-hard-budget-depth-nodes-rows-and-time) Every read has a hard budget: depth, nodes, rows and time. accepted.
 
 ## Build and tooling

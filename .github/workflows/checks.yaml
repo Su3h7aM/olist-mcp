@@ -26,6 +26,7 @@ jobs:
           "$mise_bin" install --locked
       - name: Gate
         env:
+          CI: "true"
           CONTAINER_ENGINE: docker
         run: mise run gate
       - name: Integration tests

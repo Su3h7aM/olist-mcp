@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/Su3h7aM/olist-mcp/internal/catalog"
+	"github.com/Su3h7aM/olist-mcp/internal/testsupport"
 )
 
 type referenceSchema struct {
@@ -60,14 +61,7 @@ func (c referenceContract) listRow(op catalog.Operation) *referenceSchema {
 }
 
 func TestListReferencePathsMatchContract(t *testing.T) {
-	path := os.Getenv("OLIST_SPEC")
-	if path == "" {
-		path = "../../.refs/olist-api-v3/swagger.json"
-		if _, err := os.Stat(path); os.IsNotExist(err) {
-			t.Skip("set OLIST_SPEC to the pinned Olist contract")
-		}
-	}
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(testsupport.ContractPath(t))
 	if err != nil {
 		t.Fatal(err)
 	}

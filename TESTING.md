@@ -57,7 +57,7 @@ The gate is the one command that decides if a change may enter `dev`. It runs at
 2. `scripts/labels --check` checks the committed label catalog hash, reviewed overrides file and unlabeled enums report without the raw Olist document.
 3. `gofmt` reports no unformatted Go file in the module packages.
 4. `go vet ./...` and `go vet -tags integration ./...`.
-5. `go test -race -timeout 300s ./...`.
+5. `scripts/test` verifies the pinned Olist OpenAPI contract against `catalog.SpecSHA256`, then runs `go test -race -timeout 300s ./...` with `OLIST_SPEC` set.
 6. `go build` of every command under `cmd/`.
 7. `scripts/compose-check` runs `compose config --quiet` on the base file, on the base file with the backup fragment, and on the three files with the local S3 example. It uses placeholder settings and does not start containers or read secret files. The script uses `podman compose` by default. Set `CONTAINER_ENGINE=docker` for Docker Compose.
 
@@ -65,6 +65,12 @@ The gate is the one command that decides if a change may enter `dev`. It runs at
 9. `scripts/secret-scan` uses the pinned Gitleaks release to scan the current files in an isolated directory with full redaction. It includes new files that the version control system does not ignore. The scan needs no network after tool installation. A finding or scanner error fails the gate. Replace false-positive fixtures if possible. Each reviewed exception must match the exact path, rule and fixture pattern and must explain why the fixture needs it.
 
 The GitHub Actions workflow runs the gate and starts a disposable PostgreSQL container for integration tests. The dashboard demo, CI and local test helper use the image pin in `compose.yaml`. For a local Gateway stack test, follow the [Gateway runbook](docs/runbooks/gateway-compose.md). The [backup and restore drill](docs/runbooks/postgres-backup.md#run-the-drill) starts the local S3 example and tests point-in-time recovery outside the gate.
+
+## Olist contract tests
+
+`scripts/test` and the gate require the pinned `swagger.json`. Set `OLIST_SPEC` to its path, or put it in `.refs/olist-api-v3/` in the primary checkout. Linked Jujutsu workspaces use the same reference. In CI, if neither source is available, `scripts/test` downloads the public document from the URL in `.refs/REFERENCES.md` into a temporary directory. A missing file or a SHA-256 mismatch fails the test step.
+
+A plain `go test` skips the contract tests if `OLIST_SPEC` is unset. To run them directly, set `OLIST_SPEC` to an absolute path. The gate always runs them and fails if it cannot provide the pinned contract.
 
 ## Iterating
 

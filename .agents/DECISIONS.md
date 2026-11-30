@@ -814,3 +814,17 @@ A retry after an uncertain result is safe because its worst outcome (`invalid_gr
 **Decision.** For invoice IDs that exist in the seed, the fake serves fixed fictional document bytes with the content type of the contract. No document bytes come from real data.
 
 **Consequences.** The sandbox tests document transport, not document content.
+
+### D0076: The gate runs every contract test against the pinned contract
+
+- Date: 2026-11-30
+- Issue: 0113 (from the 0100 re-check)
+- Category: Testing
+- Status: accepted (coordinator)
+
+**Context.** Contract tests (registry list-reference guard, olistfake contract test) skipped when `OLIST_SPEC` was unset. `.refs/` exists only in the primary checkout; the gate runs in `.workspaces/gate` and CI in a fresh tree, so neither ran them.
+
+**Decision.** `scripts/test` finds the pinned contract (`OLIST_SPEC`, else the primary checkout's `.refs/olist-api-v3/swagger.json`, else in CI a download from the pinned URL), checks its SHA-256 against `catalog.SpecSHA256`, and exports `OLIST_SPEC`. A missing contract or a different hash fails the gate. Contract tests read it through one shared test helper and never skip silently in the gate. The contract is never committed.
+
+**Consequences.** A wrong contract declaration fails the gate. CI needs network access to the contract URL; a new upstream contract fails CI until the pin moves (D0048).
+
