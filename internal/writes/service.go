@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
@@ -118,6 +119,13 @@ func (s *Service) Execute(ctx context.Context, cred *policy.Credential, account 
 	if err := s.limits.Wait(ctx, cred.ID, account.ID, cred.RatePerMinute); err != nil {
 		return s.releaseUnsent(ctx, intent.Key, Budget, err)
 	}
+	var before map[int64]bool
+	var attempts int
+	if s.recorder != nil && strings.HasSuffix(intent.Path, "/estornar-contas") {
+		if filter := receivablesFilter(intent); filter != nil {
+			before, _ = s.receivableIDs(ctx, intent.AccountID, filter, &attempts)
+		}
+	}
 	budget := s.budgets.For(account.ID)
 	release, _, err := budget.Acquire(ctx, ratelimit.LaneWrite)
 	if err != nil {
@@ -132,7 +140,7 @@ func (s *Service) Execute(ctx context.Context, cred *policy.Credential, account 
 		budget.Observe(ratelimit.LaneWrite, status, response.Header)
 	}
 	release()
-	return s.finish(ctx, intent, request.Token, input, status, response, err)
+	return s.finish(ctx, intent, request.Token, input, status, response, err, before, attempts)
 }
 
 func (s *Service) releaseUnsent(ctx context.Context, key Key, problem Problem, cause error) Result {
@@ -144,8 +152,8 @@ func (s *Service) releaseUnsent(ctx context.Context, key Key, problem Problem, c
 	return Result{Problem: problem, Cause: cause}
 }
 
-func (s *Service) finish(ctx context.Context, intent Intent, token string, input Request, status int, res *olist.Response, sendErr error) Result {
-	result := Result{Attempts: 1}
+func (s *Service) finish(ctx context.Context, intent Intent, token string, input Request, status int, res *olist.Response, sendErr error, receivablesBefore map[int64]bool, attempts int) Result {
+	result := Result{Attempts: attempts + 1}
 	// A caller disconnect must leave the durable key occupied.
 	dbCtx := context.WithoutCancel(ctx)
 	persistCtx, cancel := context.WithTimeout(dbCtx, writeLogTimeout)
@@ -203,7 +211,10 @@ func (s *Service) finish(ctx context.Context, intent Intent, token string, input
 		if target.op.ID == replica.GetOrder && target.id == orderID {
 			revision = orderRevision
 		}
-		s.refreshReplica(ctx, intent, target, revision, input.Operation.Method == http.MethodDelete, &result)
+		s.refreshReplica(ctx, intent, target, revision, input.Operation.Method == http.MethodDelete && (target.path == intent.Path || target.isParentPage()), &result)
+	}
+	if status < http.StatusMultipleChoices && s.recorder != nil {
+		s.refreshPostedReceivables(ctx, intent, receivablesBefore, &result)
 	}
 	return result
 }

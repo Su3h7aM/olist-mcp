@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
+	"github.com/Su3h7aM/olist-mcp/internal/replica"
 )
 
 const cancelInvoiceXML = "CancelarXmlNotaFiscalAction"
@@ -27,8 +28,7 @@ func (s *Service) cancelledInvoice(ctx context.Context, intent Intent, body []by
 	if err != nil || number <= 0 {
 		return refreshTarget{}, false
 	}
-	const limit = 100
-	params := url.Values{"numero": {strconv.FormatInt(number, 10)}, "limit": {strconv.Itoa(limit)}, "offset": {"0"}}
+	params := url.Values{"numero": {strconv.FormatInt(number, 10)}, "limit": {strconv.Itoa(parentPageLimit)}, "offset": {"0"}}
 	response := s.fetch(ctx, intent.AccountID, olist.Request{Path: "/notas", RawQuery: params.Encode()}, &result.Attempts)
 	if response == nil || response.Status != http.StatusOK {
 		return refreshTarget{}, false
@@ -45,26 +45,25 @@ func (s *Service) cancelledInvoice(ctx context.Context, intent Intent, body []by
 }
 
 func cancelledInvoiceID(body []byte, number int64, series string) int64 {
-	var page struct {
-		Items []struct {
-			ID     int64  `json:"id"`
-			Number string `json:"numero"`
-			Series string `json:"serie"`
-		} `json:"itens"`
-		Pagination struct {
-			Total int `json:"total"`
-		} `json:"paginacao"`
-	}
-	if json.Unmarshal(body, &page) != nil || len(page.Items) != page.Pagination.Total {
+	page, err := replica.DecodeListPage(body, parentPageLimit, 0)
+	if err != nil || page.Page.Total > parentPageLimit {
 		return 0
 	}
 	var id int64
-	for _, item := range page.Items {
+	for _, raw := range page.Items {
+		var item struct {
+			ID     int64  `json:"id"`
+			Number string `json:"numero"`
+			Series string `json:"serie"`
+		}
+		if json.Unmarshal(raw, &item) != nil || item.ID <= 0 {
+			continue
+		}
 		itemNumber, err := strconv.ParseInt(item.Number, 10, 64)
 		if err != nil || itemNumber != number || item.Series != series {
 			continue
 		}
-		if id != 0 || item.ID <= 0 {
+		if id != 0 {
 			return 0
 		}
 		id = item.ID

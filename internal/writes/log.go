@@ -7,6 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -143,7 +146,7 @@ func (l *Log) RecordLookup(ctx context.Context, k Key, status int) error {
 	return err
 }
 
-func (l *Log) deleteObservation(ctx context.Context, account string, spec replica.ResourceSpec, id, parentID, revision int64) error {
+func deleteObservation(ctx context.Context, db executor, account string, spec replica.ResourceSpec, id, parentID, revision int64) error {
 	query := `UPDATE ` + spec.Table() + ` SET deleted_at=statement_timestamp(),revision=$3
  WHERE account_id=$1 AND olist_id=$2 AND revision<=$3 AND deleted_at IS NULL`
 	args := []any{account, id, revision}
@@ -155,18 +158,42 @@ func (l *Log) deleteObservation(ctx context.Context, account string, spec replic
 		query += ` AND ` + column + ` IN (SELECT id FROM ` + spec.Parent.Table() + ` WHERE account_id=$1 AND olist_id=$4)`
 		args = append(args, parentID)
 	}
-	_, err := l.pool.Exec(ctx, query, args...)
+	_, err := db.Exec(ctx, query, args...)
 	return err
 }
 
 const parentPageLimit = 100
 
-func (l *Log) recordParentPage(ctx context.Context, account string, spec replica.ResourceSpec, parentID, revision int64, body []byte) error {
+func (l *Log) recordParentPage(ctx context.Context, account string, target refreshTarget, revision int64, body []byte, deleting bool) error {
+	spec := target.spec
 	page, err := spec.DecodePage(body, parentPageLimit, 0)
 	if err != nil {
 		return err
 	}
+	complete := !page.TotalUnknown && page.Page.Total <= parentPageLimit
 	return pgx.BeginFunc(ctx, l.pool, func(tx pgx.Tx) error {
-		return spec.StoreParentPage(ctx, tx, account, parentID, revision, page, !page.TotalUnknown && page.Page.Total <= parentPageLimit)
+		if err := spec.StoreParentPage(ctx, tx, account, target.id, revision, page, complete); err != nil {
+			return err
+		}
+		if deleting && complete {
+			if id := absentDeletedChild(target, page); id > 0 {
+				return deleteObservation(ctx, tx, account, spec, id, target.id, revision)
+			}
+		}
+		return nil
 	})
+}
+
+// A confirmed DELETE and a complete parent page can prove deletion in one
+// observation. Periodic scans still require two missing observations.
+func absentDeletedChild(target refreshTarget, page replica.ListPage) int64 {
+	child, ok := strings.CutPrefix(target.mutationPath, target.path+"/")
+	if !ok || target.spec.Parent.Name == "" {
+		return 0
+	}
+	id, err := strconv.ParseInt(child, 10, 64)
+	if err != nil || id <= 0 || slices.ContainsFunc(page.Items, func(item json.RawMessage) bool { return readID(item, "id") == id }) {
+		return 0
+	}
+	return id
 }

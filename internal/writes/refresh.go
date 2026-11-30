@@ -215,8 +215,8 @@ func (s *Service) refreshReplica(ctx context.Context, intent Intent, target refr
 		result.replicaPending(nil)
 		return
 	}
-	if response.Status == http.StatusNotFound && deleting && target.detail && target.path == intent.Path {
-		result.refreshError(s.log.deleteObservation(ctx, intent.AccountID, target.spec, target.id, target.parentID, revision))
+	if response.Status == http.StatusNotFound && deleting && target.detail {
+		result.refreshError(deleteObservation(ctx, s.log.pool, intent.AccountID, target.spec, target.id, target.parentID, revision))
 		return
 	}
 	media, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
@@ -225,7 +225,7 @@ func (s *Service) refreshReplica(ctx context.Context, intent Intent, target refr
 		return
 	}
 	if target.isParentPage() {
-		result.refreshError(s.log.recordParentPage(ctx, intent.AccountID, target.spec, target.id, revision, response.Body))
+		result.refreshError(s.log.recordParentPage(ctx, intent.AccountID, target, revision, response.Body, deleting))
 		return
 	}
 	if err := s.recorder.Record(ctx, intent.AccountID, target.op.ID, target.id, revision, target.params, response.Body); err != nil {
@@ -234,6 +234,7 @@ func (s *Service) refreshReplica(ctx context.Context, intent Intent, target refr
 	}
 	if target.detail {
 		s.refreshChildren(ctx, intent, target, revision, response.Body, result)
+		s.refreshPostedStock(ctx, intent, target, response.Body, result)
 	}
 }
 

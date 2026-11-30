@@ -58,7 +58,10 @@ func (s *Service) refreshChildren(ctx context.Context, intent Intent, parent ref
 			continue
 		}
 		s.refreshChild(ctx, intent, refreshChild{path, func(ctx context.Context, tx replica.Tx, childRevision int64, body []byte) error {
-			return parent.spec.Detail.StoreRelated(ctx, tx, intent.AccountID, parent.id, revision, read, childRevision, body)
+			if err := parent.spec.Detail.StoreRelated(ctx, tx, intent.AccountID, parent.id, revision, read, childRevision, body); err != nil {
+				return err
+			}
+			return s.observeRelatedDeletion(ctx, tx, intent, op, parent.mutationPath, path, read.PathIDs, childRevision, body)
 		}}, result)
 	}
 }
@@ -98,4 +101,27 @@ func (s *Service) refreshChild(ctx context.Context, intent Intent, child refresh
 	result.refreshError(pgx.BeginFunc(ctx, s.log.pool, func(tx pgx.Tx) error {
 		return child.store(ctx, tx, revision, response.Body)
 	}))
+}
+
+// A complete related collection page can confirm a deletion immediately. Periodic
+// refreshes use the usual two-observation rule.
+func (s *Service) observeRelatedDeletion(ctx context.Context, tx executor, intent Intent, op catalog.Operation, mutation, path string, ids map[string]int64, revision int64, body []byte) error {
+	mutationOp, ok := catalog.ByID(intent.OperationID)
+	if !ok || mutationOp.Method != http.MethodDelete || len(op.PathParams) == 0 {
+		return nil
+	}
+	for _, spec := range s.specs {
+		if !slices.Contains(spec.ChildOperations, op.ID) {
+			continue
+		}
+		page, err := replica.DecodeListPage(body, parentPageLimit, 0)
+		if err != nil || page.Page.Total > parentPageLimit {
+			return nil
+		}
+		target := refreshTarget{refreshRoute: refreshRoute{spec: spec}, path: path, mutationPath: mutation}
+		if id := absentDeletedChild(target, page); id > 0 {
+			return deleteObservation(ctx, tx, intent.AccountID, spec, id, ids[op.PathParams[len(op.PathParams)-1].Name], revision)
+		}
+	}
+	return nil
 }
