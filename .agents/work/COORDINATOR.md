@@ -120,6 +120,7 @@ Fields: issue, harness/model/effort, kind, result (gate first pass y/n), coordin
 | 0107 | pi deepseek high | picking orders and items (mig 047, registry_p) | y | sol review + 3 re-checks: presence rule, negative IDs, text "-1", bare 0 before parser | none | four runs | `pickingReferenceID` moves to 0109 `olistReference` on 0109 rebase. |
 | 0075 (1st) | codex terra high | naming data | n/a | none | none | short | Stopped on a partial-scope question with a clear answer (2nd terra stop of this kind). Prefer sol or deepseek for scoped work. |
 | 0123 | codex sol medium | design proposal P0123-1 (windows, sort, groups, dimensions, multiempresa keys) | n/a | coordinator read; developer answered 5 questions | none | one run | Accepted with changes as D0083. |
+| 0124 | codex sol medium | typed orders.created_at, business field indexes, canonical tax_id and seller CPF, sku keys (mig 053) | y | coordinator diff check | none | one run | Seller CPF from GET /vendedores contato.cpfCnpj. |
 
 ## Parallelism
 - Parallel only when `touches:` are disjoint or the overlap is small, additive and announced to both agents.

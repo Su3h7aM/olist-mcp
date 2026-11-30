@@ -23,6 +23,8 @@ type typedField struct {
 	customEnum bool
 	enumSQL    func(string) string
 	transform  func(string) string
+	// A present list value can clear a key even if normalization returns NULL.
+	clearWhenObserved bool
 }
 
 type typedProjection struct {
@@ -40,9 +42,7 @@ func projectFields(fields []typedField, detail bool, alias, payload string) type
 			if field.detailOnly {
 				continue
 			}
-			if field.listPath != "" {
-				path = field.listPath
-			}
+			path = field.listPayloadPath()
 		}
 		key := "'{" + path + "}'"
 		value := payloadValue(field, path)
@@ -67,6 +67,10 @@ func selectedAssignments(fields []typedField, alias string) string {
 	var assignments string
 	for _, field := range fields {
 		if field.customEnum {
+			continue
+		}
+		if field.clearWhenObserved {
+			assignments += "," + observedUpsert(alias, field.column, "list_item", "'{"+field.listPayloadPath()+"}'")
 			continue
 		}
 		value := "excluded." + field.column
@@ -183,6 +187,16 @@ func olistTemporal(value string) string {
 func olistNumeric(value string) string {
 	return "(CASE WHEN " + value + " ~ " + olistNumericRule + " THEN replace(replace(" + value + ",'.',''),',','.') ELSE NULLIF(" + value + ",'') END)"
 }
+
+func (field typedField) listPayloadPath() string {
+	if field.listPath != "" {
+		return field.listPath
+	}
+	return field.detailPath
+}
+
+func orderCalendarDate(value string) string { return "replica.order_date(" + value + ")" }
+func skuKey(value string) string            { return "replica.sku_key(" + value + ")" }
 
 func (r Resource) typedProjection(detail bool, alias, payload string) typedProjection {
 	for _, spec := range registry {

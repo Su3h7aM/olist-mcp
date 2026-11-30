@@ -44,8 +44,8 @@ var (
 	// The detail adds the product code and its unit; the list adds the SKU.
 	stockItemTypedFields = []typedField{
 		{column: "name", detailPath: "nome"},
-		{column: "sku", detailPath: "sku", listOnly: true},
-		{column: "code", detailPath: "codigo", detailOnly: true},
+		{column: "sku", detailPath: "sku", listOnly: true, transform: skuKey, clearWhenObserved: true},
+		{column: "code", detailPath: "codigo", detailOnly: true, transform: skuKey},
 		{column: "unit", detailPath: "unidade", detailOnly: true},
 		{column: "balance", cast: "numeric", detailPath: "saldo"},
 		{column: "reserved", cast: "numeric", detailPath: "reservado"},

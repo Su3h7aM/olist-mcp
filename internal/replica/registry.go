@@ -262,7 +262,7 @@ func init() {
 				{column: "status", cast: "bigint", detailPath: "situacao", enum: schemaProperties + "ObterPedidoModelResponse/properties/situacao"},
 				{column: "origin", cast: "bigint", detailPath: orderOriginPath, enum: schemaProperties + "ListagemPedidoModelResponse/properties/" + orderOriginPath},
 				{column: "total_value", cast: "numeric", detailPath: "valorTotalPedido", listPath: "valor", money: true},
-				{column: "created_at", detailPath: "data", listPath: "dataCriacao"},
+				{column: "created_at", detailPath: "data", listPath: "dataCriacao", transform: orderCalendarDate},
 				{column: "ecommerce_order_number", detailPath: "ecommerce,numeroPedidoEcommerce"},
 			}, ListOperation: ListOrders, UpdateFilter: updateFilter, FormatUpdate: dateOnly,
 			DecodePage: DecodeOrderPage, StorePage: StoreOrderPage, listReferencePaths: payloadListReferencePaths(orderListReferences...), MarkerOperation: GetOrderMarkers, StoreMarkers: StoreMarkers,
@@ -298,7 +298,7 @@ func init() {
 		{
 			Resource: Products, Reference: true, typedFields: []typedField{
 				{column: "name", detailPath: "descricao"},
-				{column: "sku", detailPath: "sku"},
+				{column: "sku", detailPath: "sku", transform: skuKey},
 				{column: "status", detailPath: "situacao", enum: schemaProperties + "ObterProdutoModelResponse/properties/situacao"},
 				{column: "type", detailPath: "tipo", enum: schemaProperties + "ObterProdutoModelResponse/properties/tipo"},
 				{column: "price", cast: "numeric", detailPath: "precos,preco", money: true},
@@ -355,7 +355,7 @@ var contactsTypedFields = []typedField{
 	{column: "name", detailPath: "nome"},
 	{column: "code", detailPath: "codigo"},
 	{column: "trade_name", detailPath: "fantasia"},
-	{column: "tax_id", detailPath: "cpfCnpj"},
+	{column: "tax_id_display", detailPath: "cpfCnpj"},
 	{column: "state_registration", detailPath: "inscricaoEstadual"},
 	{column: "city_registration", detailPath: "inscricaoMunicipal", detailOnly: true},
 	{column: "rg", detailPath: "rg"},

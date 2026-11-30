@@ -19,12 +19,12 @@ import (
 var replicaWords = strings.Fields(`
 access account accounting accounts accrual action actions addition additional address allowed alternative
 amount annotation annotations archived at attachments authorization availability available average balance
-bank base billed billing birth brand brands card carrier carriers cash categories category cbs cfop change
+bank base billed billing birth brand brands canonical card carrier carriers cash categories category cbs cfop change
 channel channels check checked checkout children city class clear cnpj code cofins collection collections
 commercial commission communication company complement completed condition conditions contact contacts control
 cost costs count country coverage cpf created credit crm cst current customer date days debit declared
 deferred deleted delivery department deposit deposits description destination detail details diameter discount
-disregard document due ecommerce email entries entry equipment exception exceptions expected expense extension
+disregard display document due ecommerce email entries entry equipment exception exceptions expected expense extension
 external extras father fcp fee file financial fkey form freight full gateway general grid gross group groups
 gtin has height history ibs icms id identification idx included info installments insurance integrated
 interest intermediaries intermediary internal introduction invoice invoices ipi is isolation issqn issue item

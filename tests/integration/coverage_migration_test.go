@@ -5,10 +5,10 @@ package integration
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Su3h7aM/olist-mcp/internal/jobs"
@@ -18,40 +18,8 @@ import (
 )
 
 func TestDetailFreshnessMigrationKeepsJobsAndCoverage(t *testing.T) {
-	dsn := os.Getenv("GATEWAY_TEST_DSN")
-	if dsn == "" {
-		t.Skip("GATEWAY_TEST_DSN is not set")
-	}
+	pool := replicaDatabaseBefore(t, "026_detail_freshness.sql")
 	ctx := t.Context()
-	pool, err := pgxpool.New(ctx, createDatabase(t, ctx, dsn))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	if _, err := pool.Exec(ctx, "CREATE TABLE schema_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())"); err != nil {
-		t.Fatal(err)
-	}
-	dir := filepath.Join("..", "..", "internal", "storage", "migrations")
-	files, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, file := range files {
-		name := file.Name()
-		if strings.HasSuffix(name, "_detail_freshness.sql") {
-			break
-		}
-		body, err := os.ReadFile(filepath.Join(dir, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := pool.Exec(ctx, string(body)); err != nil {
-			t.Fatalf("apply %s: %v", name, err)
-		}
-		if _, err := pool.Exec(ctx, "INSERT INTO schema_migrations (name) VALUES ($1)", name); err != nil {
-			t.Fatal(err)
-		}
-	}
 	if _, err := pool.Exec(ctx, "INSERT INTO accounts (id,slug,name) VALUES ($1,'first','First')", firstReplicaAccount); err != nil {
 		t.Fatal(err)
 	}
@@ -101,4 +69,46 @@ func TestDetailFreshnessMigrationKeepsJobsAndCoverage(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM jobs WHERE id=$1 AND kind=$2 AND idempotency_key=$2 AND checkpoint=$3)`, id, replicasync.JobKind(replica.Payables), checkpoint).Scan(&sameJob); err != nil || !sameJob {
 		t.Fatalf("existing payable job and checkpoint preserved = %t: %v", sameJob, err)
 	}
+}
+
+func replicaDatabaseBefore(t *testing.T, stop string) *pgxpool.Pool {
+	t.Helper()
+	dsn := os.Getenv("GATEWAY_TEST_DSN")
+	if dsn == "" {
+		t.Skip("GATEWAY_TEST_DSN is not set")
+	}
+	ctx := t.Context()
+	pool, err := pgxpool.New(ctx, createDatabase(t, ctx, dsn))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	if _, err := pool.Exec(ctx, "CREATE TABLE schema_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())"); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join("..", "..", "internal", "storage", "migrations")
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		name := file.Name()
+		if name >= stop {
+			break
+		}
+		body, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, string(body)); err != nil {
+				return err
+			}
+			_, err := tx.Exec(ctx, "INSERT INTO schema_migrations (name) VALUES ($1)", name)
+			return err
+		}); err != nil {
+			t.Fatalf("apply %s: %v", name, err)
+		}
+	}
+	return pool
 }

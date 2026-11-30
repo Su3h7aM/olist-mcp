@@ -523,3 +523,11 @@ Send `GET` with the Gateway credential and one `contas` value, for example `/v1/
 | `/v1/expedicao/{idAgrupamento}/expedicao/{idExpedicao}/etiquetas` | `shipment_labels` |
 
 The HTTP proof accepts `format` and `layout` and returns PDF, HTML, or PNG with `Content-Security-Policy: sandbox`. All five HTTP routes send `Cache-Control: no-store` on success. For MCP argument names and the result limit, see [Live documents](mcp.md#live-documents).
+
+## Business fields for MCP predicates
+
+Migration 053 stores `orders.created_at` as a calendar date. The order list supplies `dataCriacao`. The order detail supplies `data`. The parser accepts valid `YYYY-MM-DD` dates. The HTTP mirror uses the original values from the stored responses. Order date filters on the HTTP mirror still go to Olist. The migration stores one count for each affected account in `order_date_migration_counts`. It counts each non-NULL legacy value that the parser cannot convert. The table contains account IDs and counts.
+
+`contacts.tax_id` is the CPF or CNPJ in digits. It is NULL if the length or check digits are invalid. `contacts.tax_id_display` holds the original value. `sellers.cpf` uses `contato.cpfCnpj` from `GET /vendedores` and accepts a valid CPF only. Both keys keep leading zeros and have account-scoped indexes. See `olist-api-v3/schemas/ListagemVendedoresModelResponse.md:18`, `ContatoModelResponse.md:12`, and `BaseContatoModel.md:44` in the `olist-api` corpus.
+
+`products.sku`, `stock_items.sku`, and `stock_items.code` have account-scoped indexes. A blank key becomes NULL. The stock list supplies `sku` and its detail supplies `codigo`. The replica keeps a nonblank key as received. See `olist-api-v3/schemas/ListagemEstoqueItemResponseModel.md:19` and `ObterEstoqueProdutoModelResponse.md:21` in the `olist-api` corpus.
