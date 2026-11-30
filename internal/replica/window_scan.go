@@ -38,6 +38,21 @@ func (spec ResourceSpec) EnsureWindow(ctx context.Context, tx Tx, account string
 	return err
 }
 
+// ConfirmWindowWrite fences existing proofs until the changed record is read
+// back. Zero id denotes a write whose affected identity is unknown.
+func (r Resource) ConfirmWindowWrite(ctx context.Context, tx Tx, account string, id, revision int64) error {
+	if err := LockAccount(ctx, tx, account); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `SELECT replica.fence_window_write($1,$2,$3,$4)`, account, r.Name, id, revision)
+	return err
+}
+
+// LockAccount serializes an external tombstone with normal replica ingestion.
+func LockAccount(ctx context.Context, tx Tx, account string) error {
+	return lockResource(ctx, tx, account)
+}
+
 // StoreWindowPage ingests a page and records its distinct membership together.
 // Separate partitions can observe the same ID and share the same run revision.
 func (spec ResourceSpec) StoreWindowPage(ctx context.Context, tx Tx, account string, window Window, page ListPage, run, revision int64, partition int) error {
@@ -89,7 +104,7 @@ func (spec ResourceSpec) CompleteWindow(ctx context.Context, tx Tx, account stri
 	}
 	key := window.Key(account, spec.Resource)
 	var invalidated int64
-	err := tx.QueryRow(ctx, `SELECT invalidated_revision FROM replica_window_coverage WHERE `+WindowKeySQL+` FOR UPDATE`, key...).Scan(&invalidated)
+	err := tx.QueryRow(ctx, `SELECT greatest(invalidated_revision,generation) FROM replica_window_coverage WHERE `+WindowKeySQL+` AND NOT split FOR UPDATE`, key...).Scan(&invalidated)
 	if errors.Is(err, pgx.ErrNoRows) || invalidated >= run {
 		return ErrSweepChanged
 	}

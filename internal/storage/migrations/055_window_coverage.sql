@@ -49,6 +49,8 @@ CREATE TABLE replica_window_seen (
  PRIMARY KEY (run_revision,partition_index,olist_id)
 );
 
+CREATE INDEX ON replica_window_seen (run_revision,olist_id);
+
 CREATE TABLE replica_window_write_fences (
  account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
  resource text NOT NULL,
@@ -56,6 +58,15 @@ CREATE TABLE replica_window_write_fences (
  revision bigint NOT NULL,
  PRIMARY KEY (account_id,resource,olist_id)
 );
+
+CREATE FUNCTION replica.fence_window_write(account uuid, target text, upstream_id bigint, observed_revision bigint)
+RETURNS void LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
+BEGIN
+ INSERT INTO replica_window_write_fences AS f VALUES (account,target,upstream_id,observed_revision)
+ ON CONFLICT (account_id,resource,olist_id) DO UPDATE SET revision=greatest(f.revision,excluded.revision);
+ UPDATE replica_window_coverage SET generation=NULL, invalidated_revision=nextval('replica.observation_revision')
+ WHERE account_id=account AND resource=target;
+END $$;
 
 -- All ingestion paths already hold the account replica lock. Keep the date
 -- scope and the old proof in agreement when any of these paths changes a row.
@@ -83,13 +94,10 @@ BEGIN
  list_changed := (old_row->>'list_revision') IS DISTINCT FROM (new_row->>'list_revision');
  detail_changed := (old_row->>'revision') IS DISTINCT FROM (new_row->>'revision');
  IF write_changed THEN
-  INSERT INTO replica_window_write_fences VALUES (NEW.account_id,TG_TABLE_NAME,NEW.olist_id,(new_row->>'write_revision')::bigint)
-  ON CONFLICT (account_id,resource,olist_id) DO UPDATE SET revision=excluded.revision;
-  UPDATE replica_window_coverage SET generation=NULL, invalidated_revision=nextval('replica.observation_revision')
-  WHERE account_id=NEW.account_id AND resource=TG_TABLE_NAME;
+  PERFORM replica.fence_window_write(NEW.account_id,TG_TABLE_NAME,NEW.olist_id,(new_row->>'write_revision')::bigint);
   RETURN NEW;
  END IF;
- IF TG_NARGS > 0 AND (list_changed OR detail_changed OR NEW.deleted_at IS NOT NULL) THEN
+ IF list_changed OR detail_changed OR NEW.deleted_at IS NOT NULL THEN
   DELETE FROM replica_window_write_fences WHERE account_id=NEW.account_id AND resource=TG_TABLE_NAME
    AND olist_id=NEW.olist_id AND (COALESCE(NEW.list_revision,0) >= revision OR
     ((NEW.deleted_at IS NOT NULL OR new_row->>'detail_checked_at' IS NOT NULL) AND NEW.revision >= revision));
@@ -117,8 +125,7 @@ BEGIN
    INSERT INTO replica_window_members (account_id,resource,date_field,window_start,window_end,olist_id,list_date)
    SELECT account_id,resource,date_field,window_start,window_end,NEW.olist_id,new_list
    FROM replica_window_coverage WHERE account_id=NEW.account_id AND resource=TG_TABLE_NAME
-    AND date_field=axis.date_field AND window_start<=new_list AND window_end>new_list
-    AND generation IS NOT NULL
+    AND date_field=axis.date_field AND window_start<=new_list AND window_end>new_list AND NOT split
    ON CONFLICT (account_id,resource,date_field,window_start,window_end,olist_id) DO UPDATE
     SET list_date=excluded.list_date, misses=0;
   END IF;

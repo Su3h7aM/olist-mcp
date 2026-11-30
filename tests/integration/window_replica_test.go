@@ -53,6 +53,15 @@ func TestWindowReplicaReconciliation(t *testing.T) {
 		})
 	}
 	run(firstReplicaAccount, 1, 2)
+	invalidRun, invalidRevision := rev(), rev()
+	tx(func(ctx context.Context, tx pgx.Tx) error {
+		invalid := replica.ListPage{Items: []json.RawMessage{[]byte(`{"id":9,"numeroPedido":9,"dataCriacao":"2026-12-01"}`)}}
+		err := spec.StoreWindowPage(ctx, tx, firstReplicaAccount, window, invalid, invalidRun, invalidRevision, 0)
+		if !errors.Is(err, replica.ErrWindowUnstable) {
+			t.Fatalf("out-of-window row: %v", err)
+		}
+		return nil
+	})
 	run(secondReplicaAccount, 1)
 	run(firstReplicaAccount, 2)
 	var misses int
@@ -125,7 +134,7 @@ func TestWindowReplicaDueDateMove(t *testing.T) {
 	run(current, "2026-12-15", false)
 	var proofs, members int
 	err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM replica_window_coverage WHERE generation IS NOT NULL), (SELECT count(*) FROM replica_window_members)`).Scan(&proofs, &members)
-	if err != nil || proofs != 0 || members != 0 {
+	if err != nil || proofs != 0 || members != 1 {
 		t.Fatalf("after due move proofs=%d members=%d: %v", proofs, members, err)
 	}
 	run(current, "2026-12-15", true)
@@ -135,4 +144,24 @@ func TestWindowReplicaDueDateMove(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT deleted_at IS NOT NULL FROM replica.payables WHERE account_id=$1 AND olist_id=1`, firstReplicaAccount).Scan(&deleted); err != nil || deleted {
 		t.Fatalf("movable date tombstoned=%v: %v", deleted, err)
 	}
+	generation, err := replica.ReserveRevision(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write, err := replica.ReserveRevision(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		return spec.ConfirmWindowWrite(ctx, tx, firstReplicaAccount, 1, write)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		return spec.CompleteWindow(ctx, tx, firstReplicaAccount, current, generation, nov, nov)
+	}); !errors.Is(err, replica.ErrSweepChanged) {
+		t.Fatalf("confirmed payable write: %v", err)
+	}
+	run(current, "2026-12-15", true)
+
 }

@@ -90,6 +90,10 @@ func (r Resource) completeSweep(ctx context.Context, tx Tx, account string, revi
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO replica_coverage (account_id,resource,list_revision) VALUES ($1,$2,$3)
  ON CONFLICT (account_id,resource) DO UPDATE SET list_revision=excluded.list_revision`, account, r.Name, revision)
+	if err == nil && len(windowMappings[r]) > 0 {
+		// The whole sweep covers writes whose identities could not be recovered.
+		_, err = tx.Exec(ctx, `DELETE FROM replica_window_write_fences WHERE account_id=$1 AND resource=$2 AND revision<$3`, account, r.Name, revision)
+	}
 	return count, err
 }
 

@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
@@ -131,6 +133,35 @@ func readBackTargets(routes map[string]refreshRoute, intent Intent, requestBody,
 	return targets
 }
 
+// A write whose response omitted its ID still invalidates windows of the
+// root that owns the route. The next whole sweep can resolve that fence.
+func (s *Service) windowWrites(path string, targets []refreshTarget, orderID int64) []windowWrite {
+	var writes []windowWrite
+	root, _, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
+	for _, target := range targets {
+		if target.id > 0 && target.spec.Parent.Name == "" && len(target.spec.WindowMappings()) > 0 &&
+			(target.op.ID != replica.GetOrder || target.id != orderID) {
+			writes = append(writes, windowWrite{target.spec.Resource, target.id})
+		}
+	}
+	op, ok := catalog.Find(http.MethodGet, "/"+root)
+	if !ok {
+		return writes
+	}
+	for _, spec := range s.specs {
+		if spec.ListOperation != op.ID || len(spec.WindowMappings()) == 0 {
+			continue
+		}
+		for _, target := range targets {
+			if target.id > 0 && target.spec.Resource == spec.Resource {
+				return writes
+			}
+		}
+		return append(writes, windowWrite{resource: spec.Resource})
+	}
+	return writes
+}
+
 func (target responseTarget) records(body json.RawMessage) []json.RawMessage {
 	if target.array == "" {
 		return []json.RawMessage{body}
@@ -216,7 +247,12 @@ func (s *Service) refreshReplica(ctx context.Context, intent Intent, target refr
 		return
 	}
 	if response.Status == http.StatusNotFound && deleting && target.detail {
-		result.refreshError(DeleteObservation(ctx, s.log.pool, intent.AccountID, target.spec, target.id, target.parentID, revision))
+		result.refreshError(pgx.BeginFunc(ctx, s.log.pool, func(tx pgx.Tx) error {
+			if err := replica.LockAccount(ctx, tx, intent.AccountID); err != nil {
+				return err
+			}
+			return DeleteObservation(ctx, tx, intent.AccountID, target.spec, target.id, target.parentID, revision)
+		}))
 		return
 	}
 	media, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))

@@ -93,6 +93,15 @@ func (l *Log) Finish(ctx context.Context, k Key, status int, response *olist.Res
 // CompleteOrder commits the result and the order's observation fence together.
 // Replays of a committed result can then rely on the replica's freshness checks.
 func (l *Log) CompleteOrder(ctx context.Context, k Key, response *olist.Response, orderID int64) (int64, error) {
+	return l.completeObserved(ctx, k, response, orderID, nil)
+}
+
+type windowWrite struct {
+	resource replica.Resource
+	id       int64
+}
+
+func (l *Log) completeObserved(ctx context.Context, k Key, response *olist.Response, orderID int64, windows []windowWrite) (int64, error) {
 	var revision int64
 	err := pgx.BeginFunc(ctx, l.pool, func(tx pgx.Tx) error {
 		var err error
@@ -103,7 +112,17 @@ func (l *Log) CompleteOrder(ctx context.Context, k Key, response *olist.Response
 		if err := finish(ctx, tx, k, response.Status, response); err != nil {
 			return err
 		}
-		return replica.ConfirmOrderWrite(ctx, tx, k.AccountID, orderID, revision)
+		if orderID > 0 {
+			if err := replica.ConfirmOrderWrite(ctx, tx, k.AccountID, orderID, revision); err != nil {
+				return err
+			}
+		}
+		for _, write := range windows {
+			if err := write.resource.ConfirmWindowWrite(ctx, tx, k.AccountID, write.id, revision); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	return revision, err
 }
