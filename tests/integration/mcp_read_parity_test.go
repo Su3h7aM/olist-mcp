@@ -13,12 +13,16 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/Su3h7aM/olist-mcp/internal/query"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
 )
 
 func TestMCPReadParity(t *testing.T) {
 	e := newEnv(t, map[string]string{"GATEWAY_MCP_ORIGIN": mcpTestOrigin})
 	account := companies[0]
+	// The fixture supplies all observations. A single connection keeps the
+	// background sync worker from changing them during the warm-read checks.
+	e.database.MaxConns = 1
 	g := e.start()
 	g.authorize(account)
 	specs := replica.Registry()
@@ -35,24 +39,46 @@ func TestMCPReadParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	type discoveredPath struct {
-		schema   *jsonschema.Schema
-		resolved *jsonschema.Resolved
-		steps    []*jsonschema.Schema
+		steps     []*jsonschema.Schema
+		relations map[string]query.ReadRelation
 	}
 	paths := make(map[string]discoveredPath)
+	var queue []discoveredPath
+	var rootSizes []int
 	for _, name := range compact.Properties["entity"].Enum {
-		schema := describeMCPSchema(t, g, e.serviceToken, "entity", name.(string))
-		if !slices.Equal(schema.Properties["entity"].Enum, []any{name}) {
+		desc := describeMCPArguments(t, g, e.serviceToken, fmt.Sprintf(`{"entity":%q}`, name))
+		if desc.Relations == nil || !slices.Equal(desc.InputSchema.Properties["entity"].Enum, []any{name}) {
 			t.Fatalf("describe returned an incorrect entity for %v", name)
 		}
-		resolved, err := schema.Resolve(nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for entity, steps := range parityReadPaths(t, schema) {
-			if prev, found := paths[entity]; !found || len(steps) < len(prev.steps) {
-				paths[entity] = discoveredPath{schema, resolved, steps}
+		t.Logf("%s description uses %d bytes", name, desc.Size)
+		rootSizes = append(rootSizes, desc.Size)
+		entry := discoveredPath{[]*jsonschema.Schema{desc.InputSchema}, desc.Relations}
+		paths[name.(string)] = entry
+		queue = append(queue, entry)
+	}
+	slices.Sort(rootSizes)
+	middle := len(rootSizes) / 2
+	median := (rootSizes[(len(rootSizes)-1)/2] + rootSizes[middle]) / 2
+	if median > 4096 {
+		t.Errorf("median root description is %d bytes, want at most 4096", median)
+	}
+	for len(queue) != 0 {
+		entry := queue[0]
+		queue = queue[1:]
+		for _, relation := range slices.Sorted(maps.Keys(entry.relations)) {
+			edge := entry.relations[relation]
+			if _, found := paths[edge.Target]; found {
+				continue
 			}
+			root := entry.steps[0].Properties["entity"].Enum[0].(string)
+			var names []string
+			for _, step := range entry.steps[1:] {
+				names = append(names, step.Properties["relation"].Enum[0].(string))
+			}
+			desc := describeMCPArguments(t, g, e.serviceToken, mcpArgumentJSON(t, map[string]any{"entity": root, "relation": append(names, relation)}))
+			child := discoveredPath{append(slices.Clone(entry.steps), desc.InputSchema), desc.Relations}
+			paths[edge.Target] = child
+			queue = append(queue, child)
 		}
 	}
 	columns, err := replica.ReadColumns(t.Context(), e.pool, specs)
@@ -61,12 +87,11 @@ func TestMCPReadParity(t *testing.T) {
 	}
 	for _, spec := range specs {
 		t.Run(spec.TableName(), func(t *testing.T) {
-			entry := paths[spec.TableName()]
-			path, discovery := entry.steps, entry.schema
+			path := paths[spec.TableName()].steps
 			if len(path) == 0 {
 				t.Fatal("registered entity missing from discovery")
 			}
-			fields := parityFields(t, discovery, path[len(path)-1])
+			fields := parityFields(t, path[len(path)-1])
 			count := 0
 			for _, column := range columns[spec.TableName()] {
 				if spec.IsReadDataColumn(column.Name) && column.Type != "jsonb" {
@@ -86,9 +111,19 @@ func TestMCPReadParity(t *testing.T) {
 				t.Logf("%d fields require multiple reads within the node budget", len(fields))
 			}
 			for batch := range slices.Chunk(fields, maxFields) {
-				args := parityRequest(t, discovery, path, account, batch)
-				if err := entry.resolved.Validate(args); err != nil {
-					t.Fatal(err)
+				args := parityRequest(t, path, account, batch)
+				selector := args
+				for _, step := range path {
+					resolved, err := step.Resolve(nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := resolved.Validate(selector); err != nil {
+						t.Fatal(err)
+					}
+					if includes, ok := selector["include"].([]any); ok {
+						selector = includes[0].(map[string]any)
+					}
 				}
 				if err := compactValidator.Validate(args); err != nil {
 					t.Fatal(err)
@@ -168,54 +203,22 @@ func TestMCPReadParity(t *testing.T) {
 	}
 }
 
-func parityReadPaths(t *testing.T, discovery *jsonschema.Schema) map[string][]*jsonschema.Schema {
+func parityFields(t *testing.T, selector *jsonschema.Schema) []string {
 	t.Helper()
-	queue := [][]*jsonschema.Schema{{discovery}}
-	paths := make(map[string][]*jsonschema.Schema)
-	visited := make(map[*jsonschema.Schema]bool)
-	for len(queue) != 0 {
-		path := queue[0]
-		queue = queue[1:]
-		selector := path[len(path)-1]
-		if visited[selector] {
-			continue
-		}
-		visited[selector] = true
-		key := strings.TrimPrefix(selector.Properties["fields"].Ref, "#/$defs/")
-		entity := strings.TrimSuffix(key, "_fields")
-		if _, exists := paths[entity]; !exists {
-			paths[entity] = path
-		}
-		if include := selector.Properties["include"]; include != nil {
-			for _, ref := range include.Items.OneOf {
-				child := discovery.Defs[strings.TrimPrefix(ref.Ref, "#/$defs/")]
-				if child == nil {
-					t.Fatalf("missing definition for %s", ref.Ref)
-				}
-				queue = append(queue, append(slices.Clone(path), child))
-			}
-		}
-	}
-	return paths
-}
-
-func parityFields(t *testing.T, discovery, selector *jsonschema.Schema) []string {
-	t.Helper()
-	def := discovery.Defs[strings.TrimPrefix(selector.Properties["fields"].Ref, "#/$defs/")]
-	if def != nil && def.Ref != "" {
-		def = discovery.Defs[strings.TrimPrefix(def.Ref, "#/$defs/")]
-	}
+	def := selector.Properties["fields"]
 	if def == nil || def.Items == nil {
 		t.Fatal("selector has no field definition")
 	}
-	fields := make([]string, 0, len(def.Items.Enum))
-	for _, field := range def.Items.Enum {
-		fields = append(fields, field.(string))
+	var fields []string
+	for _, group := range def.Items.AnyOf {
+		for _, field := range group.Enum {
+			fields = append(fields, field.(string))
+		}
 	}
 	return fields
 }
 
-func parityRequest(t *testing.T, discovery *jsonschema.Schema, path []*jsonschema.Schema, account string, fields []string) map[string]any {
+func parityRequest(t *testing.T, path []*jsonschema.Schema, account string, fields []string) map[string]any {
 	t.Helper()
 	root := path[0]
 	args := map[string]any{"entity": root.Properties["entity"].Enum[0], "accounts": []any{account}, "limit": 1}
@@ -224,12 +227,12 @@ func parityRequest(t *testing.T, discovery *jsonschema.Schema, path []*jsonschem
 	}
 	selector := args
 	if len(path) > 1 {
-		selector["fields"] = []any{parityFields(t, discovery, root)[0]}
+		selector["fields"] = []any{parityFields(t, root)[0]}
 	}
 	for i, step := range path[1:] {
 		next := map[string]any{"relation": step.Properties["relation"].Enum[0], "limit": 1}
 		if i < len(path)-2 {
-			next["fields"] = []any{parityFields(t, discovery, step)[0]}
+			next["fields"] = []any{parityFields(t, step)[0]}
 		}
 		selector["include"] = []any{next}
 		selector = next
@@ -338,7 +341,7 @@ func insertReadParityRow(t *testing.T, tx pgx.Tx, spec replica.ResourceSpec, col
 	values := map[string]string{
 		"account_id": "$1", "olist_id": "1", "ordinal": "0", "revision": "1", "raw": "'{}'",
 		"list_revision": "1", "scan_revision": "1", "list_position": "0", "list_item": "'{}'",
-		"detail": "'{}'", "detail_loaded": "true",
+		"detail": "'{}'", "detail_loaded": "true", "detail_pending": "false",
 	}
 	// A fixture row proves every observation that a read can ask for: the detail,
 	// and the own observation of each owned collection (D0079).

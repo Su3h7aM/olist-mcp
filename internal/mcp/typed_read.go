@@ -22,7 +22,7 @@ const readTool = "read"
 type TypedReader interface {
 	ReadSchema(*policy.Credential) map[string]any
 	ReadEntities(*policy.Credential) []string
-	DescribeRead(*policy.Credential, string, ...string) map[string]any
+	DescribeRead(*policy.Credential, string, ...string) *query.ReadDescription
 	Read(context.Context, *policy.Credential, json.RawMessage, query.ReadActions) (query.ReadPage, error)
 }
 

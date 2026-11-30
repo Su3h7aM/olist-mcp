@@ -142,15 +142,15 @@ func TestTypedMCPRead(t *testing.T) {
 	if !slices.Equal(compact.Properties["entity"].Enum, []any{"orders"}) {
 		t.Fatal("compact read schema includes entities outside the grant")
 	}
-	discovered := describeMCPSchema(t, g, partner.Token, "entity", "orders")
-	paths := parityReadPaths(t, discovered)
-	if len(paths["order_items"]) == 0 || len(paths["products"]) != 0 || len(paths["contacts"]) != 0 {
+	discovered := describeMCPArguments(t, g, partner.Token, `{"entity":"orders"}`)
+	items := describeMCPArguments(t, g, partner.Token, `{"entity":"orders","relation":["items"]}`)
+	if discovered.Relations["items"].Target != "order_items" || discovered.Relations["customer"].Target != "" || items.Relations["product"].Target != "" {
 		t.Fatal("describe returned incorrect relation grants")
 	}
 
 	for _, tc := range []struct{ args, code, message string }{
 		{`{"entity":"orders","accounts":[],"fields":["id"]}`, "invalid_arguments", "Select at least one account"},
-		{`{"entity":"orders","accounts":["empresa_01"],"fields":["id"],"include":[{"relation":"items","fields":["quantity"]}]}`, "query_limit", "include[0].limit is required"},
+		{`{"entity":"orders","accounts":["empresa_01"],"fields":["id"],"include":[{"relation":"items","fields":["quantity"]}]}`, "query_limit", "The row budget is 100. Set include[0].limit to 7 or less."},
 		{`{"entity":"orders","accounts":["empresa_01"],"fields":["id"],"limit":26}`, "query_limit", "limit must be from 1 to 25"},
 		{`{"entity":"orders","accounts":["empresa_01"],"fields":["id"],"include":[{"relation":"items","fields":["quantity"],"limit":9}]}`, "query_limit", "The row budget is 100. Set include[0].limit to 7 or less."},
 		{`{"entity":"orders","accounts":["empresa_01"],"id":42,"fields":["id"],"where":[{"field":"id","operator":"eq","values":[43]}]}`, "not_found", "No record matches the ID and filters"},

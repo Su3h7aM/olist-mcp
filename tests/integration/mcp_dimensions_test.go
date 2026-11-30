@@ -48,6 +48,14 @@ func TestMCPRelationDimensions(t *testing.T) {
 	g := e.start()
 	g.authorize(first, second)
 	call := func(args string) typedReadResult { return readMCP(t, g, e.serviceToken, args) }
+	description := describeMCPArguments(t, g, e.serviceToken, `{"entity":"orders"}`)
+	if seller := description.Dimensions["seller.id"]; seller.BusinessKey != "cpf" || seller.Label != "name" {
+		t.Fatalf("seller dimension = %+v", seller)
+	}
+	itemDescription := describeMCPArguments(t, g, e.serviceToken, `{"entity":"orders","relation":["items"]}`)
+	if sku := itemDescription.Dimensions["product.sku"]; sku.Type != "string" {
+		t.Fatalf("product SKU dimension = %+v", sku)
+	}
 	const accounts = `,"accounts":["empresa_01","empresa_02"]`
 	const fields = `{"entity":"orders","fields":["order_number"]` + accounts
 	const aggregate = `{"entity":"orders","count":true`

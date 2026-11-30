@@ -129,6 +129,7 @@ Fields: issue, harness/model/effort, kind, result (gate first pass y/n), coordin
 | 0128 | codex sol medium | window coverage: proof table (mig 055), newest-first window jobs, window reconciliation and tombstone rules | y | terra high review before merge: no findings | none | one run | Admission (item D) uses sync.RequestWindows. |
 | 0132 | codex sol medium | range-aware MCP admission: date spans proved by window coverage, window demand, cursor bound to proof generations | y | terra review in parallel with merge | none | one run | Developer main request (answer per loaded range). |
 | 0130 | codex sol medium | to-one relation path dimensions (filter, group, id+label), multiempresa business keys, category path labels (mig 057) | y | coordinator summary check | none | one run | Discovery of paths lands with 0131 rebase. |
+| 0131 | codex sol medium | compact describe: relation map, on-demand path selector, collection default limit 10; median 2,987 B, max 7,790 B (invoices) | y | coordinator summary check | none | one run, one steer on size bound | 0130 rebases and adds path dimensions to discovery. |
 
 ## Parallelism
 - Parallel only when `touches:` are disjoint or the overlap is small, additive and announced to both agents.

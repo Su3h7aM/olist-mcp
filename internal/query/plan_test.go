@@ -179,3 +179,29 @@ func TestReadArgumentDiagnostics(t *testing.T) {
 		})
 	}
 }
+
+func TestDefaultCollectionLimitChargesRowBudget(t *testing.T) {
+	model, err := testReadModel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	grants := []readGrant{{AccountID: accountA, ReadModules: map[string]bool{"orders": true}}}
+	request := readRequest{Entity: "orders", readSelection: readSelection{
+		Fields: []string{"id"}, Limit: 2,
+		Include: []readInclude{{Relation: "items", readSelection: readSelection{Fields: []string{"quantity"}}}},
+	}}
+	limits := runtimeReadLimits
+	limits.SelectedRows = 36 // Three root rows and eleven child rows per root, including lookahead.
+	plan, err := model.planRead(queryTestTable, request, grants, limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := plan.Root.Include[0].Child.Limit; got != 10 || plan.EstRows != 36 {
+		t.Fatalf("collection limit = %d, estimated rows = %d", got, plan.EstRows)
+	}
+	limits.SelectedRows--
+	_, err = model.planRead(queryTestTable, request, grants, limits)
+	if problem := PublicReadError(err); problem.Code != "query_limit" || !strings.Contains(problem.Message, "include[0].limit to 9 or less") {
+		t.Fatalf("row budget error = %+v", problem)
+	}
+}

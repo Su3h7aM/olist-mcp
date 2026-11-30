@@ -43,10 +43,7 @@ func (r *TypedReader) Read(ctx context.Context, credential *policy.Credential, r
 		return ReadPage{}, invalidArgument(input.Entity, "accounts", "Select one account when you use id.", nil)
 	}
 	if input.Limit == 0 {
-		input.Limit = defaultReadLimit
-		if input.ID != 0 {
-			input.Limit = 1
-		}
+		input.Limit = defaultSelectorLimit(input.ID != 0)
 	}
 	index := slices.IndexFunc(r.model.entities, func(e entityDescriptor) bool { return e.name == input.Entity })
 	if index == -1 || r.model.entities[index].operationFor(input.ID) == "" {

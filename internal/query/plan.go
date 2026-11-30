@@ -70,6 +70,13 @@ const (
 	defaultReadLimit = 10
 )
 
+func defaultSelectorLimit(toOne bool) int {
+	if toOne {
+		return 1
+	}
+	return defaultReadLimit
+}
+
 type readRefusal struct{ Code, Message string }
 
 func (r readRefusal) Error() string { return r.Message }
@@ -271,12 +278,9 @@ func (p *planner) selector(index int, s readSelection, prefix, fieldArg string, 
 	}
 	if toOne {
 		maxLimit = 1
-		if s.Limit == 0 {
-			s.Limit = 1
-		}
 	}
 	if s.Limit == 0 {
-		return nil, queryLimit("%s is required for a collection. Set it from 1 to %d.", limitPath, maxLimit)
+		s.Limit = defaultSelectorLimit(toOne)
 	}
 	if s.Limit < 1 || s.Limit > maxLimit {
 		return nil, queryLimit("%s must be from 1 to %d. Set it to a value in that range.", limitPath, maxLimit)

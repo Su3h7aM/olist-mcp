@@ -6,17 +6,19 @@ Use `tools/call` with `name` set to `describe` and one of these argument objects
 
 | Arguments | Result |
 |---|---|
-| `{"entity":"orders"}` | Input schema for `read` on `orders`, with fields, predicates, and permitted include paths. |
-| `{"entity":"orders","relation":["items"]}` | Input schema for the `items` include on `orders`. |
+| `{"entity":"orders"}` | Input schema for `read` on `orders`, with fields, predicates, and a map of direct relations. |
+| `{"entity":"orders","relation":["items","product"]}` | Input schema for the `product` include inside `items`, with its direct relations. |
 | `{"tool":"create_order"}` | Input schema for `create_order`, with the allowed accounts and complete body, path, and query arguments. |
 
-The result contains `input_schema` in `structuredContent` and in the JSON text content. Resolve `$ref` values against this schema. Use the schema to build and validate the next tool call. To read related records, use the `relation` and `fields` from an allowed `include` entry. An entity that is available only through a relation appears in the schema of a root that can include it. `x-relations` lists the direct relations of the selected entity, with their target, cardinality, and default limit. A `null` default means you must set a limit. The field schema marks detail-only fields under `x-detail-only`.
+The result contains `input_schema` in `structuredContent` and in the JSON text content. Resolve `$ref` values against this schema. For a read entity or include, `relations` gives the permitted direct relation names, their `target`, their `cardinality` (`one` or `many`), and their `default_limit`. Follow the map one relation at a time. To get the fields and filters for an include, call `describe` with the path from the root. The path must be available in at least one account you can read. Use a common account when you call `read` with the path.
 
-`describe` is read-only. An unknown read entity returns `invalid_arguments` and the permitted root entities. An unknown tool returns `schema unavailable`. Each write uses one account and an `idempotency_key`. Use the same key and arguments when you retry the same intended write.
+The `fields.items.anyOf` entries group field names by `x-type`. `x-detail-only: true` marks a group that needs detail data. In `where.items.oneOf`, find the branch whose `properties.field.enum` contains your field. The branch gives the allowed operators and the schema for each filter value, including its format when applicable. `x-enum-values` lists the possible slugs for an enum field that has no filter.
+
+`describe` is read-only. An unavailable read entity or relation path returns `invalid_arguments`. The error for an unavailable entity includes the permitted root entities. An unavailable tool returns `schema unavailable`. Each write uses one account and an `idempotency_key`. Use the same key and arguments when you retry the same intended write.
 
 ## Read pages
 
-Supply `fields` for a record read and for each include. For a root read with `count` or `sum`, omit `fields`. A root list or aggregate uses `limit: 10` by default. A list can return up to 25 records. An aggregate can return up to 75 groups. A known-ID read or to-one include uses `limit: 1`. Each collection include needs an explicit limit of up to 25 rows. The query budget is 100 rows, including the extra row that checks for another page.
+Supply `fields` for a record read and for each include. For a root read with `count` or `sum`, omit `fields`. A root list or aggregate uses `limit: 10` by default. A list can return up to 25 records. An aggregate can return up to 75 groups. A known-ID read or to-one include uses `limit: 1`. A collection include uses `limit: 10` by default and accepts up to 25 rows. The query budget is 100 rows, including the extra rows that check for another page. If the default exceeds the budget, set a smaller limit on the root or the include.
 
 Each page has `rows` and a boolean `has_more`. A root list or aggregate gives a `cursor` when `has_more` is true. Send it with the same query and omit `offset`. An `invalid_cursor` error means you must start again without the cursor. Each included collection has its own `rows` and `has_more`. To get more of an included collection, increase its limit within the query budget or add collection filters. To return only orders with at least one matching item, put `"match":true` on the `items` include.
 
@@ -32,7 +34,7 @@ A `data_not_ready` error gives the requested data and the recommended wait in se
 
 ## Relation dimensions
 
-Use a path from `x-dimensions` in the `where` or `group_by` arguments. Each path follows one or more to-one relations. `group_by` works without an `include`. Account grants and fixed filters apply at each step.
+Use a path from the `dimensions` map in `where` or in a root `group_by`. Each entry gives the field type and, when applicable, the label field and the business key field. To use the business key, replace the last part of the path with `business_key`. Find the allowed operators, value formats, and calendar periods in `input_schema`. Select one account for a field marked `x-single-account` in the predicate enum or `single_account` in the dimension entry. Each path follows one or more to-one relations. `group_by` works without an `include`. Account grants and fixed filters apply at each step.
 
 For example, `{"entity":"orders","accounts":["empresa_01"],"group_by":["seller.id"],"count":true}` groups orders by seller. An ID group gives an object such as `"seller.id":{"id":17,"label":"North"}`. Category IDs give the category path as the label for product categories. A label change keeps the same group ID.
 

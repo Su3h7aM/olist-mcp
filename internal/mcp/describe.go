@@ -18,7 +18,7 @@ import (
 const describeTool = "describe"
 
 func (t *tools) registerDescribe(service *sdk.Server) {
-	spec := tool{name: describeTool, description: "Get the full input schema for one read entity or tool. Supply either entity or tool. Use relation with entity to describe one include path."}
+	spec := tool{name: describeTool, description: "Get the input schema for a read entity, include path, or tool. Supply entity or tool. Use relation with entity for an include path."}
 	schema := &jsonschema.Schema{
 		Type: "object",
 		Properties: map[string]*jsonschema.Schema{
@@ -46,20 +46,20 @@ func (t *tools) describe(ctx context.Context, raw json.RawMessage) *sdk.CallTool
 		return toolError("invalid arguments")
 	}
 	credential, _ := proxy.CredentialFromContext(ctx)
-	var schema any
+	var description any
 	if args.Entity != nil {
 		var entities []string
 		if t.typed.Reader != nil {
 			if granted := t.typed.Reader.DescribeRead(credential, *args.Entity, args.Relation...); granted != nil {
-				schema = granted
+				description = granted
 			} else {
 				entities = t.typed.Reader.ReadEntities(credential)
 			}
 		}
-		if schema == nil {
+		if description == nil {
 			problem := query.UnavailableReadEntity(entities)
 			if len(args.Relation) != 0 && slices.Contains(entities, *args.Entity) {
-				problem.Message = "Select an allowed relation path from the entity schema."
+				problem.Message = "Select an allowed relation path from the relation map."
 			}
 			report := proxy.Report{Route: describeTool}
 			result := typedReadError(&report, problem)
@@ -68,6 +68,7 @@ func (t *tools) describe(ctx context.Context, raw json.RawMessage) *sdk.CallTool
 		}
 	}
 	if args.Tool != nil {
+		var schema *jsonschema.Schema
 		if *args.Tool == documentTool && t.documents != nil {
 			if granted, _, _ := documentSchemas(credential); granted != nil {
 				schema = granted
@@ -75,12 +76,15 @@ func (t *tools) describe(ctx context.Context, raw json.RawMessage) *sdk.CallTool
 		} else if granted := t.byName[*args.Tool].describeWrite(credential); granted != nil {
 			schema = granted
 		}
+		if schema != nil {
+			description = map[string]any{"input_schema": schema}
+		}
 	}
-	if schema == nil {
+	if description == nil {
 		server.Report(ctx, proxy.Report{Route: describeTool, Code: "schema_unavailable"})
 		return toolError("schema unavailable")
 	}
-	result, _, err := encodeResult(map[string]any{"input_schema": schema}, false)
+	result, _, err := encodeResult(description, false)
 	if err != nil {
 		server.Report(ctx, proxy.Report{Route: describeTool, Code: "schema_unavailable", Cause: err})
 		return toolError("schema unavailable")

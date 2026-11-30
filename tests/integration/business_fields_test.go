@@ -183,12 +183,12 @@ func businessPredicates(t *testing.T, pool *pgxpool.Pool) map[string]businessPre
 	}
 	credential := &policy.Credential{ID: "fixture", Accounts: map[string]map[catalog.Scope]policy.Grant{"first": grants}}
 	predicates := make(map[string]businessPredicate)
-	for _, spec := range replica.Registry() {
-		root := reader.DescribeRead(credential, spec.Name)
-		if root == nil {
-			continue
+	for _, entity := range reader.ReadEntities(credential) {
+		description := reader.DescribeRead(credential, entity)
+		if description == nil {
+			t.Fatalf("missing description for %s", entity)
 		}
-		body, err := json.Marshal(root)
+		body, err := json.Marshal(description.InputSchema)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -196,23 +196,28 @@ func businessPredicates(t *testing.T, pool *pgxpool.Pool) map[string]businessPre
 		if err := json.Unmarshal(body, &schema); err != nil {
 			t.Fatal(err)
 		}
-		where := schema.Properties["where"]
-		for where != nil && where.Ref != "" {
-			where = schema.Defs[strings.TrimPrefix(where.Ref, "#/$defs/")]
+		if schema.Properties["entity"] == nil {
+			t.Fatalf("missing input schema for %s", entity)
 		}
+		where := schema.Properties["where"]
 		if where == nil {
 			continue
 		}
+		if where.Items == nil || len(where.Items.OneOf) == 0 {
+			t.Fatalf("missing predicate choices for %s", entity)
+		}
 		for _, entry := range where.Items.OneOf {
-			name := entry.Properties["field"].Enum[0].(string)
-			if strings.Contains(name, ".") {
-				continue
-			}
 			var operators []string
 			for _, op := range entry.Properties["operator"].Enum {
 				operators = append(operators, op.(string))
 			}
-			predicates[spec.Name+"."+name] = businessPredicate{strings.Join(operators, ","), entry.Properties["values"].Items.Format}
+			predicate := businessPredicate{strings.Join(operators, ","), entry.Properties["values"].Items.Format}
+			for _, value := range entry.Properties["field"].Enum {
+				name := value.(string)
+				if !strings.Contains(name, ".") {
+					predicates[entity+"."+name] = predicate
+				}
+			}
 		}
 	}
 	return predicates

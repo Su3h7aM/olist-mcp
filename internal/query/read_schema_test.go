@@ -35,11 +35,10 @@ func TestDescribeReadExtendsCompactListing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	aliases := 0
-	for _, entity := range compact.Properties["entity"].Enum {
-		name := entity.(string)
+	for _, name := range reader.ReadEntities(credential) {
 		t.Run(name, func(t *testing.T) {
-			full := decodeReadSchema(t, reader.DescribeRead(credential, name))
+			desc := reader.DescribeRead(credential, name)
+			full := decodeReadSchema(t, desc.InputSchema)
 			resolved, err := full.Resolve(nil)
 			if err != nil {
 				t.Fatal(err)
@@ -52,27 +51,11 @@ func TestDescribeReadExtendsCompactListing(t *testing.T) {
 					t.Errorf("property %q is missing from the compact listing", key)
 				}
 			}
-			for key, def := range full.Defs {
-				if !strings.HasSuffix(key, "_fields") || def.Ref == "" {
-					continue
-				}
-				aliases++
-				target := full.Defs[strings.TrimPrefix(def.Ref, "#/$defs/")]
-				if target == nil || target.Items == nil || len(target.Items.Enum) == 0 {
-					t.Errorf("field alias %q does not point to field choices: %q", key, def.Ref)
-				}
-			}
-			fields := full.Defs[name+"_fields"]
-			if fields == nil || full.Properties["fields"] == nil || full.Properties["fields"].Ref != "#/$defs/"+name+"_fields" {
-				t.Fatal("full schema lacks entity field choices")
-			}
-			if fields.Ref != "" {
-				fields = full.Defs[strings.TrimPrefix(fields.Ref, "#/$defs/")]
-			}
-			if fields == nil || fields.Items == nil || len(fields.Items.Enum) == 0 {
+			fields := full.Properties["fields"]
+			if fields == nil || fields.Items == nil || len(fields.Items.AnyOf) == 0 {
 				t.Fatal("root field choices are empty")
 			}
-			args := map[string]any{"entity": name, "accounts": []any{"test"}, "fields": []any{fields.Items.Enum[0]}}
+			args := map[string]any{"entity": name, "accounts": []any{"test"}, "fields": []any{fields.Items.AnyOf[0].Enum[0]}}
 			if err := resolved.Validate(args); err != nil {
 				t.Fatalf("full schema rejects its own field choice: %v", err)
 			}
@@ -80,9 +63,6 @@ func TestDescribeReadExtendsCompactListing(t *testing.T) {
 				t.Errorf("compact listing rejects arguments from the full schema: %v", err)
 			}
 		})
-	}
-	if aliases == 0 {
-		t.Error("the fixture did not exercise deduplicated field definitions")
 	}
 	credential.Accounts["test"] = nil
 	if reader.DescribeRead(credential, "orders") != nil || reader.DescribeRead(credential, "unknown_entity") != nil {
@@ -115,32 +95,49 @@ func TestReadDiscoveryLimitsAndRelations(t *testing.T) {
 	credential := &policy.Credential{ID: "test", Accounts: map[string]map[catalog.Scope]policy.Grant{
 		"test": {catalog.ParseScope("orders:read"): nil, catalog.ParseScope("products:read"): nil, catalog.ParseScope("service_orders:read"): nil},
 	}}
-	service := decodeReadSchema(t, reader.DescribeRead(credential, "service_orders"))
-	fields := service.Defs["service_orders_fields"]
-	if !strings.Contains(fields.Description, "Detail-only fields are equipment") || !strings.Contains(fields.Description, "Omit on a root read with count or sum") {
-		t.Fatalf("service order field description = %q", fields.Description)
+	service := reader.DescribeRead(credential, "service_orders")
+	fields := service.InputSchema["properties"].(schema)["fields"].(schema)
+	choices := fields["items"].(schema)["anyOf"].([]schema)
+	if !slices.ContainsFunc(choices, func(choice schema) bool {
+		return choice["x-detail-only"] == true && choice["x-type"] != nil && slices.Contains(choice["enum"].([]string), "equipment")
+	}) || !strings.Contains(fields["description"].(string), "Omit on a root read with count or sum") {
+		t.Fatalf("service order fields = %v", fields)
 	}
 	full := reader.DescribeRead(credential, "orders")
-	limit := full["properties"].(schema)["limit"].(schema)
+	limit := full.InputSchema["properties"].(schema)["limit"].(schema)
 	if limit["default"] != defaultReadLimit || !strings.Contains(limit["description"].(string), "has_more") {
 		t.Fatalf("root limit = %v", limit)
 	}
-	relations := full["x-relations"].(schema)
-	items := relations["items"].(schema)
-	if items["target"] != "order_items" || items["cardinality"] != "many" || items["default_limit"] != nil {
-		t.Fatalf("items relation = %v", items)
+	if got := full.Relations["items"]; got != (ReadRelation{"order_items", "many", 10}) {
+		t.Fatalf("items relation = %+v", got)
 	}
-	child := decodeReadSchema(t, reader.DescribeRead(credential, "orders", "items"))
-	if !slices.Contains(child.Required, "fields") || !slices.Contains(child.Required, "limit") || !strings.Contains(child.Properties["match"].Description, `"match":true`) {
-		t.Fatalf("include schema misses limits, fields, or match example: %+v", child)
+	items := reader.DescribeRead(credential, "orders", "items")
+	child := decodeReadSchema(t, items.InputSchema)
+	if !slices.Contains(child.Required, "fields") || slices.Contains(child.Required, "limit") || !strings.Contains(child.Properties["match"].Description, `"match":true`) {
+		t.Fatalf("include schema has incorrect limits, fields, or match example: %+v", child)
 	}
 	product := reader.DescribeRead(credential, "orders", "items", "product")
-	limit = product["properties"].(schema)["limit"].(schema)
+	limit = product.InputSchema["properties"].(schema)["limit"].(schema)
 	if limit["default"] != 1 || limit["maximum"] != 1 {
 		t.Fatalf("reference limit = %v", limit)
 	}
-	if _, present := relations["customer"]; present || reader.DescribeRead(credential, "orders", "customer") != nil {
+	if _, present := full.Relations["customer"]; present || reader.DescribeRead(credential, "orders", "customer") != nil {
 		t.Fatal("discovery exposed an ungranted relation")
+	}
+	deepest := []string{"items", "order", "items", "order"}
+	last := reader.DescribeRead(credential, "orders", deepest...)
+	if last == nil || len(last.Relations) != 0 || last.InputSchema["properties"].(schema)["include"] != nil {
+		t.Fatal("discovery exposed relations beyond the depth limit")
+	}
+	if reader.DescribeRead(credential, "orders", append(deepest, "items")...) != nil {
+		t.Fatal("discovery accepted a path beyond the depth limit")
+	}
+
+	credential.Accounts["other"] = map[catalog.Scope]policy.Grant{catalog.ParseScope("products:read"): nil}
+	delete(credential.Accounts["test"], catalog.ParseScope("products:read"))
+	items = reader.DescribeRead(credential, "orders", "items")
+	if _, present := items.Relations["product"]; present || reader.DescribeRead(credential, "orders", "items", "product") != nil {
+		t.Fatal("discovery combined grants from two accounts")
 	}
 }
 
@@ -158,7 +155,7 @@ func TestReadDiscoveryDateAndGroupOptions(t *testing.T) {
 	if limit := include["limit"].(schema)["maximum"]; limit != runtimeReadLimits.SelectorRows {
 		t.Fatalf("compact include maximum = %v", limit)
 	}
-	discovered := decodeReadSchema(t, reader.DescribeRead(credential, "orders"))
+	discovered := decodeReadSchema(t, reader.DescribeRead(credential, "orders").InputSchema)
 	resolved, err := discovered.Resolve(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -172,6 +169,10 @@ func TestReadDiscoveryDateAndGroupOptions(t *testing.T) {
 		{`{"entity":"orders","sum":["amount"],"group_by":[{"field":"created_at","period":"month"},"status"],"limit":75,"total":true,"order_by":[{"metric":"sum","field":"amount","direction":"desc"}]}`, true},
 		{`{"entity":"orders","count":true,"group_by":[{"field":"created_at","period":"year"}]}`, false},
 		{`{"entity":"orders","count":true,"limit":76}`, false},
+		{`{"entity":"orders","fields":["id"],"include":[{"relation":"items","fields":["quantity"]}]}`, true},
+		{`{"entity":"orders","fields":["id"],"where":[{"field":"status","operator":"eq","values":["open"]}]}`, true},
+		{`{"entity":"orders","fields":["id"],"where":[{"field":"status","operator":"gte","values":["open"]}]}`, false},
+		{`{"entity":"orders","fields":["id"],"where":[{"field":"id","operator":"eq","values":[0]}]}`, false},
 	} {
 		var value map[string]any
 		if err := json.Unmarshal([]byte(tc.args), &value); err != nil {
@@ -180,6 +181,69 @@ func TestReadDiscoveryDateAndGroupOptions(t *testing.T) {
 		if err := resolved.Validate(value); (err == nil) != tc.ok {
 			t.Errorf("schema validity for %s = %v", tc.args, err)
 		}
+	}
+}
+
+func TestDiscoveredRelationsCompile(t *testing.T) {
+	model, err := testReadModel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := TypedReader{model: model}
+	scopes := make(map[catalog.Scope]policy.Grant)
+	grant := readGrant{AccountID: accountA, ReadModules: make(map[string]bool)}
+	entities := make(map[string]entityDescriptor)
+	for _, entity := range model.entities {
+		entities[entity.name] = entity
+		scopes[catalog.Scope{Module: entity.module, Capability: catalog.Read}] = nil
+		grant.ReadModules[entity.module] = true
+	}
+	credential := &policy.Credential{ID: "test", Accounts: map[string]map[catalog.Scope]policy.Grant{"test": scopes}}
+	for _, rootName := range reader.ReadEntities(credential) {
+		t.Run(rootName, func(t *testing.T) {
+			root := entities[rootName]
+			type selectorKey struct {
+				entity string
+				depth  int
+			}
+			visited := make(map[selectorKey]bool)
+			var visit func(string, []string, []readInclude)
+			visit = func(entity string, path []string, selectors []readInclude) {
+				key := selectorKey{entity, len(path)}
+				if visited[key] {
+					return
+				}
+				visited[key] = true
+				desc := reader.DescribeRead(credential, rootName, path...)
+				if desc == nil || desc.Relations == nil {
+					t.Fatalf("missing selector or relation map for %v", path)
+				}
+				for relation, edge := range desc.Relations {
+					child := entities[edge.Target]
+					if len(child.fields) == 0 {
+						t.Fatalf("invalid relation %q: %+v", relation, edge)
+					}
+					next := append(slices.Clone(selectors), readInclude{Relation: relation, readSelection: readSelection{Fields: []string{child.fields[0].name}, Limit: 1}})
+					var include []readInclude
+					for i := len(next) - 1; i >= 0; i-- {
+						step := next[i]
+						step.Include = include
+						include = []readInclude{step}
+					}
+					request := readRequest{Entity: rootName, readSelection: readSelection{Fields: []string{root.fields[0].name}, Limit: 1, Include: include}}
+					if root.listOperation == "" {
+						request.ID = 1
+					}
+					_, _, _, err := model.compileRead(queryTestTable, request, []readGrant{grant}, runtimeReadLimits)
+					childPath := append(slices.Clone(path), relation)
+					if err != nil {
+						t.Fatalf("advertised include path %v did not compile: %v", childPath, err)
+					}
+					visit(edge.Target, childPath, next)
+				}
+			}
+			visit(rootName, nil, nil)
+		})
 	}
 }
 
@@ -194,17 +258,24 @@ func TestReadDimensionSchemaUsesCommonAccountGrants(t *testing.T) {
 		"first": {orders: nil}, "second": {contacts: nil},
 	}}
 	const name = "customer.tax_id"
-	if dimensions, _ := reader.DescribeRead(credential, "orders")["x-dimensions"].(schema); dimensions[name] != nil {
-		t.Fatalf("dimension used grants from different accounts: %v", dimensions[name])
+	if _, found := reader.DescribeRead(credential, "orders").Dimensions[name]; found {
+		t.Fatal("dimension used grants from different accounts")
 	}
 	credential.Accounts["first"][contacts] = nil
 	description := reader.DescribeRead(credential, "orders")
-	dimensions := description["x-dimensions"].(schema)
-	entry := dimensions["customer.id"].(schema)
-	if dimensions[name] == nil || entry["business_key"] != name || entry["single_account"] != true || entry["label"] != "name" {
-		t.Fatalf("incorrect contact dimension metadata: %v", dimensions)
+	entry := description.Dimensions["customer.id"]
+	if description.Dimensions[name].Type != "string" || entry.BusinessKey != "tax_id" || entry.Label != "name" {
+		t.Fatalf("incorrect contact dimension metadata: %v", description.Dimensions)
 	}
-	resolved, err := decodeReadSchema(t, description).Resolve(nil)
+	where := description.InputSchema["properties"].(schema)["where"].(schema)
+	branches := where["items"].(schema)["oneOf"].([]schema)
+	if !slices.ContainsFunc(branches, func(branch schema) bool {
+		field := branch["properties"].(schema)["field"].(schema)
+		return field["x-single-account"] == true && slices.Contains(field["enum"].([]string), "customer.id")
+	}) {
+		t.Fatal("missing the single-account requirement for customer.id")
+	}
+	resolved, err := decodeReadSchema(t, description.InputSchema).Resolve(nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -403,8 +403,8 @@ func TestTypedMCPShipmentPackages(t *testing.T) {
 	if !found {
 		t.Fatal("shipments are absent from compact read discovery")
 	}
-	schema := describeMCPSchema(t, g, shipmentToken, "entity", "shipments")
-	if len(parityReadPaths(t, schema)["shipment_packages"]) == 0 {
+	desc := describeMCPArguments(t, g, shipmentToken, `{"entity":"shipments"}`)
+	if desc.Relations["packages"].Target != "shipment_packages" {
 		t.Fatal("shipment packages are absent from described relations")
 	}
 }

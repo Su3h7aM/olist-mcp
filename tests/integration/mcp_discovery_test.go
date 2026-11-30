@@ -47,26 +47,38 @@ func listMCPSchemas(t *testing.T, g *instance, token string) map[string]mcpToolS
 	return byName
 }
 
-func describeMCPSchema(t *testing.T, g *instance, token, kind, name string) *jsonschema.Schema {
-	t.Helper()
-	return describeMCPArguments(t, g, token, fmt.Sprintf(`{%q:%q}`, kind, name))
+type mcpDescription struct {
+	InputSchema *jsonschema.Schema             `json:"input_schema"`
+	Relations   map[string]query.ReadRelation  `json:"relations"`
+	Dimensions  map[string]query.ReadDimension `json:"dimensions"`
+	Size        int                            `json:"-"`
 }
 
-func describeMCPArguments(t *testing.T, g *instance, token, args string) *jsonschema.Schema {
+func describeMCPSchema(t *testing.T, g *instance, token, kind, name string) *jsonschema.Schema {
+	t.Helper()
+	return describeMCPArguments(t, g, token, fmt.Sprintf(`{%q:%q}`, kind, name)).InputSchema
+}
+
+func describeMCPArguments(t *testing.T, g *instance, token, args string) mcpDescription {
 	t.Helper()
 	res := sendMCP(t, g, token, "tools/call", "describe", args)
 	var envelope struct {
 		Result struct {
 			IsError bool
-			Data    struct {
-				Schema *jsonschema.Schema `json:"input_schema"`
-			} `json:"structuredContent"`
+			Data    json.RawMessage `json:"structuredContent"`
 		}
 	}
-	if res.status != http.StatusOK || json.Unmarshal([]byte(res.body), &envelope) != nil || envelope.Result.IsError || envelope.Result.Data.Schema == nil {
+	var description mcpDescription
+	if res.status != http.StatusOK || json.Unmarshal([]byte(res.body), &envelope) != nil || envelope.Result.IsError ||
+		json.Unmarshal(envelope.Result.Data, &description) != nil || description.InputSchema == nil {
 		t.Fatalf("describe %s failed (HTTP %d, %d bytes)", args, res.status, len(res.body))
 	}
-	return envelope.Result.Data.Schema
+	description.Size = len(envelope.Result.Data)
+	const maxReadDescriptionBytes = 10 << 10
+	if description.Relations != nil && description.Size > maxReadDescriptionBytes {
+		t.Errorf("describe %s uses %d bytes, want at most %d", args, description.Size, maxReadDescriptionBytes)
+	}
+	return description
 }
 
 func TestMCPCompactDiscovery(t *testing.T) {
@@ -135,6 +147,7 @@ func TestMCPCompactDiscovery(t *testing.T) {
 	for _, args := range [][2]string{
 		{`{"tool":"create_brand"}`, `{"tool":"unknown_tool"}`},
 		{`{"entity":"brands"}`, `{"entity":"unknown_entity"}`},
+		{`{"entity":"orders","relation":["items","product"]}`, `{"entity":"orders","relation":["items","unknown"]}`},
 	} {
 		denied := sendMCP(t, g, restricted, "tools/call", "describe", args[0])
 		unknown := sendMCP(t, g, restricted, "tools/call", "describe", args[1])
@@ -193,19 +206,24 @@ func TestMCPCompactDiscovery(t *testing.T) {
 	if !slices.Contains(read.Properties["entity"].Enum, "orders") {
 		t.Fatal("orders is absent from the compact listing")
 	}
-	order := describeMCPSchema(t, g, token, "entity", "orders")
-	path := parityReadPaths(t, order)["order_items"]
-	if len(path) != 2 {
-		t.Fatal("the order schema has no direct item relation")
+	order := describeMCPArguments(t, g, token, `{"entity":"orders"}`)
+	if item := order.Relations["items"]; item != (query.ReadRelation{Target: "order_items", Cardinality: "many", DefaultLimit: 10}) {
+		t.Fatalf("items relation = %+v", item)
 	}
-	itemSchema := describeMCPArguments(t, g, token, `{"entity":"orders","relation":["items"]}`)
-	if !slices.Equal(itemSchema.Properties["relation"].Enum, []any{"items"}) || !slices.Contains(itemSchema.Required, "limit") {
-		t.Fatal("describe did not return the requested include selector")
+	items := describeMCPArguments(t, g, token, `{"entity":"orders","relation":["items"]}`)
+	itemSchema := items.InputSchema
+	if !slices.Equal(itemSchema.Properties["relation"].Enum, []any{"items"}) || slices.Contains(itemSchema.Required, "limit") || items.Relations["product"].DefaultLimit != 1 {
+		t.Fatal("describe did not return the item selector and its direct relations")
 	}
-	readAccount := order.Properties["accounts"].Items.Enum[0].(string)
-	readArgs := parityRequest(t, order, path, readAccount, parityFields(t, order, path[1])[:1])
+	product := describeMCPArguments(t, g, token, `{"entity":"orders","relation":["items","product"]}`)
+	if !slices.Equal(product.InputSchema.Properties["relation"].Enum, []any{"product"}) || product.InputSchema.Properties["fields"].Items == nil {
+		t.Fatal("describe did not return the requested product selector")
+	}
+	readAccount := order.InputSchema.Properties["accounts"].Items.Enum[0].(string)
+	path := []*jsonschema.Schema{order.InputSchema, itemSchema}
+	readArgs := parityRequest(t, path, readAccount, parityFields(t, itemSchema)[:1])
 	readArgs["id"] = 42
-	readArgs["include"].([]any)[0].(map[string]any)["limit"] = 2
+	delete(readArgs["include"].([]any)[0].(map[string]any), "limit")
 	page := readMCP(t, g, token, mcpArgumentJSON(t, readArgs))
 	if page.Error != nil || len(page.Rows) != 1 {
 		t.Fatalf("discovered include returned %+v", page)

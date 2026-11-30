@@ -23,8 +23,8 @@ func (m readModel) describeDimensions(index int, accounts map[string]map[catalog
 					return
 				}
 				var key string
-				if field.positiveID && entity.businessKey() != "" {
-					key = prefix + entity.businessKey()
+				if field.positiveID {
+					key = entity.businessKey()
 				}
 				out = append(out, describedDimension{prefix + name, field, label, key})
 			}
@@ -53,41 +53,18 @@ func (m readModel) describeDimensions(index int, accounts map[string]map[catalog
 	return out
 }
 
-// The metadata is shared by schema discovery and the compact description.
-func addDimensions(selector schema, entity entityDescriptor, dimensions []describedDimension) {
-	if len(dimensions) == 0 {
-		return
-	}
-	metadata := make(schema, len(dimensions))
-	props := selector["properties"].(schema)
-	var predicates []schema
-	for _, field := range entity.fields {
-		if filterField(field) {
-			predicates = append(predicates, fieldPredicateSchema(field.name, field))
-		}
-	}
+// ReadDimension describes how a relation path identifies a group.
+type ReadDimension struct {
+	Type          string `json:"type"`
+	Label         string `json:"label,omitempty"`
+	BusinessKey   string `json:"business_key,omitempty"`
+	SingleAccount bool   `json:"single_account,omitempty"`
+}
+
+func dimensionMetadata(dimensions []describedDimension) map[string]ReadDimension {
+	result := make(map[string]ReadDimension, len(dimensions))
 	for _, d := range dimensions {
-		entry := schema{"group": groupField(d.field), "values": fieldValueSchema(d.field)}
-		if d.label.name != "" {
-			entry["label"] = d.label.name
-		}
-		if d.field.positiveID {
-			entry["single_account"] = true
-		}
-		if d.businessKey != "" {
-			entry["business_key"] = d.businessKey
-		}
-		if filterField(d.field) {
-			entry["operators"] = filterOperatorChoices(d.field)
-			predicates = append(predicates, fieldPredicateSchema(d.name, d.field))
-		}
-		if dateOrderField(d.field) {
-			entry["periods"] = groupPeriods
-		}
-		metadata[d.name] = entry
+		result[d.name] = ReadDimension{readFieldType(d.field), d.label.name, d.businessKey, d.field.positiveID && !filterField(d.field)}
 	}
-	selector["x-dimensions"] = metadata
-	if len(predicates) != 0 {
-		props["where"] = predicateArray(schema{"oneOf": predicates})
-	}
+	return result
 }

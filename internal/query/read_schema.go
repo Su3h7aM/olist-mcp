@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/Su3h7aM/olist-mcp/internal/catalog"
@@ -32,94 +31,117 @@ func (r *TypedReader) ReadSchema(credential *policy.Credential) map[string]any {
 		return nil
 	}
 	stringChoices := arraySchema(schema{"type": "string"}, runtimeReadLimits.Nodes)
-	selection := selectorProperties()
-	selection["fields"] = arraySchema(schema{"type": "string"}, runtimeReadLimits.Nodes)
-	selection["fields"].(schema)["description"] = fieldsDescription
-	selection["where"] = predicateArray(predicateSchema(
-		schema{"type": "string"}, operatorNames(predicateOperators[:]), schema{"type": []string{"string", "integer", "boolean"}},
-	))
-	selection["include"] = arraySchema(schemaRef("include"), runtimeReadLimits.Nodes)
-	root := maps.Clone(selection)
-	root["limit"] = maps.Clone(selection["limit"].(schema))
+	root := compactSelection()
 	addRootProperties(root, enumSchema(entities), schema{"type": "string"}, true, true)
 	addGroupProperties(root, schema{"type": "string"}, schema{"type": "string"}, schema{"type": "string"}, schema{"type": "string"}, runtimeReadLimits.Nodes)
 	root["sum"] = stringChoices
-	addRelationProperties(selection, schema{"type": "string"})
 	result := objectSchema(root, "entity")
-	result["$defs"] = schema{"include": objectSchema(selection, "relation", "fields")}
+	result["$defs"] = schema{"include": compactInclude()}
 	return result
 }
 
-// DescribeRead returns the typed schema for one granted root, including its
-// relations. A relation path requires one common account with all its grants.
-func (r *TypedReader) DescribeRead(credential *policy.Credential, name string, path ...string) map[string]any {
+// ReadDescription describes the arguments, direct includes, and dimensions of one selector.
+type ReadDescription struct {
+	InputSchema map[string]any           `json:"input_schema"`
+	Relations   map[string]ReadRelation  `json:"relations"`
+	Dimensions  map[string]ReadDimension `json:"dimensions,omitempty"`
+}
+
+// ReadRelation describes a direct include available along the selected path.
+type ReadRelation struct {
+	Target       string `json:"target"`
+	Cardinality  string `json:"cardinality"`
+	DefaultLimit int    `json:"default_limit"`
+}
+
+// DescribeRead requires one common account with all grants along the path.
+func (r *TypedReader) DescribeRead(credential *policy.Credential, name string, path ...string) *ReadDescription {
 	index := slices.IndexFunc(r.model.entities, func(e entityDescriptor) bool { return e.name == name })
-	if index < 0 {
+	if index < 0 || len(path) >= maxReadDepth {
 		return nil
 	}
 	accounts := r.rootAccounts(credential, index)
 	if accounts == nil {
 		return nil
 	}
-	b := discovery{model: r.model, definitions: make(schema), selectors: make(map[selectorKey]string), shapes: make(map[string]string)}
-	if len(path) != 0 {
-		if len(path) >= maxReadDepth {
+	var edge relationDescriptor
+	for _, step := range path {
+		match := slices.IndexFunc(r.model.relations, func(e relationDescriptor) bool { return e.from == index && e.name == step })
+		if match < 0 {
 			return nil
 		}
-		var edge relationDescriptor
-		for _, step := range path {
-			match := slices.IndexFunc(r.model.relations, func(e relationDescriptor) bool { return e.from == index && e.name == step })
-			if match == -1 {
-				return nil
-			}
-			edge = r.model.relations[match]
-			accounts = filterSchemaAccounts(accounts, edge.module)
-			if len(accounts) == 0 {
-				return nil
-			}
-			index = edge.to
+		edge = r.model.relations[match]
+		accounts = filterSchemaAccounts(accounts, edge.module)
+		if len(accounts) == 0 {
+			return nil
 		}
-		selector := b.includeSelector(edge, accounts, len(path)+1)
-		selector["$defs"] = b.definitions
-		selector["x-relations"] = b.relationMap(index, accounts, len(path)+1)
-		addDimensions(selector, r.model.entities[index], r.model.describeDimensions(index, accounts, len(path)+1))
-		return selector
+		index = edge.to
 	}
 	entity := r.model.entities[index]
-	root := b.selector(index, accounts, 1)
-	root["x-relations"] = b.relationMap(index, accounts, 1)
-	dimensions := r.model.describeDimensions(index, accounts, 1)
-	addDimensions(root, entity, dimensions)
-	props := root["properties"].(schema)
-	addRootProperties(props, enumSchema([]string{name}), enumSchema(slices.Sorted(maps.Keys(accounts))), entity.demand.operation != "", entity.listOperation != "")
-	if entity.listOperation != "" {
-		groupFields := fieldChoices(entity, groupField)
-		dateFields := fieldChoices(entity, dateOrderField)
-		periodFields := slices.Clone(dateFields)
-		for _, d := range dimensions {
-			if groupField(d.field) {
-				groupFields = append(groupFields, d.name)
+	props := selectorProperties()
+	dimensions := r.model.describeDimensions(index, accounts, len(path)+1)
+	sumChoices, dimensionGroups := addFieldProperties(props, entity, dimensions)
+	required := []string{"entity"}
+	if len(path) != 0 {
+		addRelationProperties(props, enumSchema([]string{edge.name}))
+		if edge.collection {
+			limit := props["limit"].(schema)
+			limit["default"] = defaultSelectorLimit(false)
+			limit["description"] = "has_more signals more related rows."
+		} else {
+			setSingleLimit(props["limit"].(schema))
+		}
+		required = []string{"relation", "fields"}
+	} else {
+		addRootProperties(props, enumSchema([]string{name}), enumSchema(slices.Sorted(maps.Keys(accounts))), entity.demand.operation != "", entity.listOperation != "")
+		if entity.listOperation != "" {
+			groupFields := fieldChoices(entity, groupField)
+			groups := schema{"$ref": "#/properties/fields/items"}
+			if excluded := fieldChoices(entity, func(f fieldDescriptor) bool { return !groupField(f) }); len(excluded) != 0 {
+				groups["not"] = enumSchema(excluded)
 			}
-			if dateOrderField(d.field) {
-				periodFields = append(periodFields, d.name)
+			dateFields := fieldChoices(entity, dateOrderField)
+			periodFields := slices.Clone(dateFields)
+			var relatedGroupCount int
+			var groupOnly []string
+			for _, d := range dimensions {
+				if groupField(d.field) {
+					relatedGroupCount++
+					if !filterField(d.field) {
+						groupOnly = append(groupOnly, d.name)
+					}
+				}
+				if dateOrderField(d.field) {
+					periodFields = append(periodFields, d.name)
+				}
 			}
+			if len(groupOnly) != 0 {
+				dimensionGroups = append(dimensionGroups, enumSchema(groupOnly))
+			}
+			if len(dimensionGroups) != 0 {
+				groups = schema{"anyOf": append([]schema{groups}, dimensionGroups...)}
+			}
+			var dates, periods, sums schema
+			if len(dateFields) != 0 {
+				dates = enumSchema(dateFields)
+			}
+			if len(periodFields) != 0 {
+				periods = enumSchema(periodFields)
+			}
+			if measures := fieldChoices(entity, sumField); len(measures) != 0 {
+				props["sum"] = arraySchema(schema{"anyOf": sumChoices}, len(measures))
+				sums = schema{"$ref": "#/properties/sum/items"}
+			}
+			addGroupProperties(props, groups, dates, periods, sums, min(runtimeReadLimits.Nodes, len(groupFields)+relatedGroupCount))
 		}
-		var dates, periods, sums schema
-		if len(periodFields) != 0 {
-			periods = enumSchema(periodFields)
-		}
-		if len(dateFields) != 0 {
-			dates = enumSchema(dateFields)
-		}
-		if measures := fieldChoices(entity, sumField); len(measures) != 0 {
-			sums = enumSchema(measures)
-			props["sum"] = arraySchema(sums, len(measures))
-		}
-		addGroupProperties(props, enumSchema(groupFields), dates, periods, sums, len(groupFields))
 	}
-	root["required"] = []string{"entity"}
-	root["$defs"] = b.definitions
-	return root
+	result := objectSchema(props, required...)
+	relations := r.relationMap(index, accounts, len(path)+1)
+	if len(relations) != 0 {
+		props["include"] = arraySchema(schemaRef("include"), len(relations))
+		result["$defs"] = schema{"include": compactInclude()}
+	}
+	return &ReadDescription{InputSchema: result, Relations: relations, Dimensions: dimensionMetadata(dimensions)}
 }
 
 func (r *TypedReader) rootAccounts(credential *policy.Credential, index int) map[string]map[catalog.Scope]policy.Grant {
@@ -143,39 +165,42 @@ func addRootProperties(props, entity, account schema, knownID, list bool) {
 	if list {
 		limit["default"] = defaultReadLimit
 		limit["maximum"] = maxGroupLimit
-		limit["description"] = fmt.Sprintf("Default %d. Maximum %d for record lists, %d with count or sum, and 1 with id. has_more signals more rows or groups.", defaultReadLimit, runtimeReadLimits.SelectorRows, maxGroupLimit)
+		limit["description"] = fmt.Sprintf("Max %d records, %d groups, or 1 with id. See has_more.", runtimeReadLimits.SelectorRows, maxGroupLimit)
 	} else {
 		setSingleLimit(limit)
 	}
 	if knownID {
-		props["id"] = schema{"type": "integer", "minimum": 1, "description": "Read one ID. Select one account."}
+		props["id"] = schema{"type": "integer", "minimum": 1, "description": "Select one account."}
 	}
 	if list {
-		props["cursor"] = schema{"type": "string", "maxLength": maxCursorLength, "description": "Resume the same record or group query when has_more is true. Omit offset when you use a cursor."}
+		props["cursor"] = schema{"type": "string", "maxLength": maxCursorLength, "description": "Resume the same query. Omit offset."}
 		props["offset"] = schema{"type": "integer", "minimum": 0, "maximum": runtimeReadLimits.Offset}
-		props["count"] = schema{"type": "boolean", "description": "Return a record count in each group."}
-		props["total"] = schema{"type": "boolean", "description": "Count all matching records or groups before paging. Omit for a read with id."}
+		props["count"] = schema{"type": "boolean"}
+		props["total"] = schema{"type": "boolean", "description": "Count matches before paging. Omit with id."}
 	}
 }
 
 func addGroupProperties(props, fields, dates, periods, sums schema, maximum int) {
 	groups := fields
 	desc := enumSchema([]string{"desc"})
-	orders := []schema{objectSchema(schema{"metric": enumSchema([]string{"count"}), "direction": desc}, "metric", "direction")}
+	orders := []schema{schema{"properties": schema{"metric": schema{"const": "count"}, "direction": desc}, "required": []string{"metric"}, "not": schema{"required": []string{"field"}}}}
+	orderFields := schema{"metric": schema{}, "field": schema{}, "direction": enumSchema([]string{"asc", "desc"})}
 	if periods != nil {
 		bucket := objectSchema(schema{"field": periods, "period": enumSchema(groupPeriods)}, "field", "period")
-		bucket["description"] = "Bucket starts are calendar dates in America/Sao_Paulo. Weeks start on Monday."
+		bucket["description"] = "Calendar dates in America/Sao_Paulo. Weeks start Monday."
 		groups = schema{"oneOf": []schema{fields, bucket}}
 	}
 	if dates != nil {
-		orders = append(orders, objectSchema(schema{"field": dates, "direction": enumSchema([]string{"asc", "desc"})}, "field", "direction"))
+		orders = append(orders, schema{"properties": schema{"field": dates}, "required": []string{"field"}, "not": schema{"required": []string{"metric"}}})
 	}
 	if sums != nil {
-		orders = append(orders, objectSchema(schema{"metric": enumSchema([]string{"sum"}), "field": sums, "direction": desc}, "metric", "field", "direction"))
+		orders = append(orders, schema{"properties": schema{"metric": schema{"const": "sum"}, "field": sums, "direction": desc}, "required": []string{"metric", "field"}})
 	}
 	props["group_by"] = arraySchema(groups, maximum)
-	order := arraySchema(schema{"oneOf": orders}, 1)
-	order["description"] = "Sort a record list by an indexed date or a group page by a selected metric. Nulls sort last."
+	sort := objectSchema(orderFields, "direction")
+	sort["oneOf"] = orders
+	order := arraySchema(sort, 1)
+	order["description"] = "Nulls sort last."
 	props["order_by"] = order
 }
 
@@ -187,13 +212,13 @@ const fieldsDescription = "Required for record reads and includes. Omit on a roo
 
 func setSingleLimit(limit schema) {
 	limit["maximum"] = 1
-	limit["default"] = 1
+	limit["default"] = defaultSelectorLimit(true)
 	limit["description"] = "Default 1 for a single record."
 }
 
 func addRelationProperties(props, relation schema) {
 	props["relation"] = relation
-	props["match"] = schema{"type": "boolean", "description": `Require at least one matching related row. For an order include with "relation":"items", set "match":true to return only orders with matching items.`}
+	props["match"] = schema{"type": "boolean", "description": `Use "match":true to require a matching related row.`}
 }
 
 func predicateArray(items schema) schema { return arraySchema(items, runtimeReadLimits.Nodes) }
@@ -216,168 +241,178 @@ func filterSchemaAccounts(accounts map[string]map[catalog.Scope]policy.Grant, mo
 	return out
 }
 
-type discovery struct {
-	model       readModel
-	definitions schema
-	selectors   map[selectorKey]string
-	shapes      map[string]string
-}
-
-type selectorKey struct {
-	entity, depth      int
-	accounts, relation string
-}
-
-func (b *discovery) selector(index int, accounts map[string]map[catalog.Scope]policy.Grant, depth int) schema {
-	entity := b.model.entities[index]
-	props := selectorProperties()
-	b.addFieldProperties(props, entity)
-	if depth < maxReadDepth {
-		var children []schema
-		for _, edge := range b.model.relations {
-			if edge.from != index {
-				continue
-			}
-			allowed := filterSchemaAccounts(accounts, edge.module)
-			if len(allowed) == 0 {
-				continue
-			}
-			children = append(children, b.relation(edge, allowed, depth+1))
-		}
-		if len(children) != 0 {
-			props["include"] = arraySchema(schema{"oneOf": children}, len(children))
-		}
+func (r *TypedReader) relationMap(index int, accounts map[string]map[catalog.Scope]policy.Grant, depth int) map[string]ReadRelation {
+	result := make(map[string]ReadRelation)
+	if depth >= maxReadDepth {
+		return result
 	}
-	return objectSchema(props)
-}
-
-// Field choices and predicates only depend on the entity. Many permitted paths
-// can reach the same entity, so keep one definition for each set of choices.
-func (b *discovery) addFieldProperties(props schema, entity entityDescriptor) {
-	fieldsKey, whereKey := entity.name+"_fields", entity.name+"_where"
-	if _, ok := b.definitions[fieldsKey]; !ok {
-		fields := make([]string, 0, len(entity.fields))
-		var predicates []schema
-		descriptions := []string{fieldsDescription}
-		var detailFields []string
-		for _, field := range entity.fields {
-			fields = append(fields, field.name)
-			if field.observed == detailObservation {
-				detailFields = append(detailFields, field.name)
-			}
-			choices := enumChoices(field)
-			if len(choices) != 0 {
-				descriptions = append(descriptions, field.name+" values are "+strings.Join(choices, ", ")+".")
-			}
-			if !filterField(field) {
-				continue
-			}
-			predicates = append(predicates, fieldPredicateSchema(field.name, field))
+	for _, edge := range r.model.relations {
+		if edge.from != index || len(filterSchemaAccounts(accounts, edge.module)) == 0 {
+			continue
 		}
-		choices := arraySchema(enumSchema(fields), len(fields))
-		if len(detailFields) != 0 {
-			choices["x-detail-only"] = detailFields
-			descriptions = append(descriptions, "Detail-only fields are "+strings.Join(detailFields, ", ")+".")
+		cardinality := "one"
+		if edge.collection {
+			cardinality = "many"
 		}
-		choices["description"] = strings.Join(descriptions, " ")
-		if shared := b.define(fieldsKey, choices); shared != fieldsKey {
-			// Keep the entity-specific field key available for discovery.
-			b.definitions[fieldsKey] = schemaRef(shared)
-		}
-		if len(predicates) != 0 {
-			if shared := b.define(whereKey, predicateArray(schema{"oneOf": predicates})); shared != whereKey {
-				b.definitions[whereKey] = schemaRef(shared)
-			}
-		}
-	}
-	props["fields"] = schemaRef(fieldsKey)
-	if _, ok := b.definitions[whereKey]; ok {
-		props["where"] = schemaRef(whereKey)
-	}
-}
-
-func fieldPredicateSchema(name string, field fieldDescriptor) schema {
-	return predicateSchema(enumSchema([]string{name}), filterOperatorChoices(field), fieldValueSchema(field))
-}
-
-func fieldValueSchema(field fieldDescriptor) schema {
-	choices := enumChoices(field)
-	values := schema{"type": "string", "maxLength": 256}
-	switch {
-	case len(choices) != 0:
-		values = enumSchema(choices)
-	case field.kind == integer:
-		values = schema{"type": "integer"}
-	case field.kind == boolType:
-		values = schema{"type": "boolean"}
-	case field.kind == date:
-		values["format"] = "date"
-	case field.kind == timestamp:
-		values["format"] = "date-time"
-	case field.kind == decimal:
-		values["pattern"] = `^-?[0-9]+(\.[0-9]+)?$`
-	}
-	return values
-}
-
-func (b *discovery) relation(edge relationDescriptor, accounts map[string]map[catalog.Scope]policy.Grant, depth int) schema {
-	key := selectorKey{edge.to, depth, strings.Join(slices.Sorted(maps.Keys(accounts)), ","), edge.name}
-	name, ok := b.selectors[key]
-	if !ok {
-		child := b.includeSelector(edge, accounts, depth)
-		// Child definitions already share references, so identical shapes
-		// compare equal even when their grants or remaining depth differ.
-		name = b.define("include_"+edge.name+"_"+strconv.Itoa(len(b.shapes)), child)
-		b.selectors[key] = name
-	}
-	return schemaRef(name)
-}
-
-func (b *discovery) includeSelector(edge relationDescriptor, accounts map[string]map[catalog.Scope]policy.Grant, depth int) schema {
-	child := b.selector(edge.to, accounts, depth)
-	props := child["properties"].(schema)
-	addRelationProperties(props, enumSchema([]string{edge.name}))
-	required := []string{"relation", "fields"}
-	limit := props["limit"].(schema)
-	if edge.collection {
-		required = append(required, "limit")
-		limit["description"] = "Set a limit for each collection. has_more signals more related rows."
-	} else {
-		setSingleLimit(limit)
-	}
-	child["required"] = required
-	return child
-}
-
-func (b *discovery) relationMap(index int, accounts map[string]map[catalog.Scope]policy.Grant, depth int) schema {
-	result := make(schema)
-	if depth < maxReadDepth {
-		for _, edge := range b.model.relations {
-			if edge.from != index || len(filterSchemaAccounts(accounts, edge.module)) == 0 {
-				continue
-			}
-			entry := schema{"target": b.model.entities[edge.to].name, "cardinality": "one", "default_limit": 1}
-			if edge.collection {
-				entry["cardinality"], entry["default_limit"] = "many", nil
-			}
-			result[edge.name] = entry
-		}
+		result[edge.name] = ReadRelation{r.model.entities[edge.to].name, cardinality, defaultSelectorLimit(!edge.collection)}
 	}
 	return result
 }
 
-func (b *discovery) define(name string, value schema) string {
-	encoded, err := json.Marshal(value)
-	if err != nil {
-		panic(err)
+func compactSelection() schema {
+	selection := selectorProperties()
+	selection["fields"] = arraySchema(schema{"type": "string"}, runtimeReadLimits.Nodes)
+	selection["fields"].(schema)["description"] = fieldsDescription
+	selection["where"] = predicateArray(predicateSchema(
+		schema{"type": "string"}, operatorNames(predicateOperators[:]), schema{"type": []string{"string", "integer", "boolean"}},
+	))
+	selection["include"] = arraySchema(schemaRef("include"), runtimeReadLimits.Nodes)
+	return selection
+}
+
+func compactInclude() schema {
+	props := compactSelection()
+	addRelationProperties(props, schema{"type": "string"})
+	return objectSchema(props, "relation", "fields")
+}
+
+func addFieldProperties(props schema, entity entityDescriptor, dimensions []describedDimension) (sums, dimensionGroups []schema) {
+	type fieldGroup struct {
+		kind, enumScope string
+		detailOnly      bool
 	}
-	shape := string(encoded)
-	if shared, ok := b.shapes[shape]; ok {
-		return shared
+	var choices []schema
+	groupIndex := make(map[fieldGroup]int)
+	for _, field := range entity.fields {
+		group := fieldGroup{kind: readFieldType(field), detailOnly: field.observed == detailObservation}
+		if !filterField(field) {
+			group.enumScope = field.enumScope
+		}
+		if i, ok := groupIndex[group]; ok {
+			choices[i]["enum"] = append(choices[i]["enum"].([]string), field.name)
+			continue
+		}
+		choice := enumSchema([]string{field.name})
+		choice["x-type"] = group.kind
+		if group.detailOnly {
+			choice["x-detail-only"] = true
+		}
+		if group.enumScope != "" {
+			choice["x-enum-values"] = enumChoices(field)
+		}
+		i := len(choices)
+		if sumField(field) {
+			sums = append(sums, schema{"$ref": fmt.Sprintf("#/properties/fields/items/anyOf/%d", i)})
+		}
+		groupIndex[group] = i
+		choices = append(choices, choice)
 	}
-	b.shapes[shape] = name
-	b.definitions[name] = value
-	return name
+	fields := arraySchema(schema{"anyOf": choices}, len(entity.fields))
+	fields["description"] = fieldsDescription
+	props["fields"] = fields
+	filterFields := slices.Clone(entity.fields)
+	for _, dimension := range dimensions {
+		field := dimension.field
+		field.name = dimension.name
+		filterFields = append(filterFields, field)
+	}
+	predicates, dimensionGroups := fieldPredicates(filterFields)
+	if len(predicates) != 0 {
+		items := objectSchema(schema{"field": schema{}, "operator": schema{}, "values": schema{"type": "array", "maxItems": runtimeReadLimits.InValues}}, "field", "operator", "values")
+		items["oneOf"] = predicates
+		props["where"] = predicateArray(items)
+	}
+	return sums, dimensionGroups
+}
+
+func readFieldType(field fieldDescriptor) string {
+	if field.enumScope != "" {
+		return "enum"
+	}
+	switch field.kind {
+	case integer:
+		return "integer"
+	case decimal:
+		if field.unit != "" {
+			return "money"
+		}
+		return "decimal"
+	case date:
+		return "date"
+	case timestamp:
+		return "date-time"
+	case boolType:
+		return "boolean"
+	default:
+		return "string"
+	}
+}
+
+// Fields with the same value and operator rules share one predicate schema.
+func fieldPredicates(fields []fieldDescriptor) (predicates, dimensionGroups []schema) {
+	type predicateGroup struct {
+		names, operators []string
+		values           schema
+		groupDimension   bool
+		singleAccount    bool
+	}
+	var groups []predicateGroup
+	groupIndex := make(map[string]int)
+	for _, field := range fields {
+		if !filterField(field) {
+			continue
+		}
+		values := predicateValues(field)
+		operators := filterOperatorChoices(field)
+		// Keep groupable paths in their own enums for reuse in group_by.
+		dimension := strings.Contains(field.name, ".")
+		groupDimension := dimension && groupField(field)
+		singleAccount := dimension && field.positiveID
+		key, _ := json.Marshal([]any{operators, values, groupDimension, singleAccount})
+		i, exists := groupIndex[string(key)]
+		if !exists {
+			i = len(groups)
+			groupIndex[string(key)] = i
+			groups = append(groups, predicateGroup{operators: operators, values: values, groupDimension: groupDimension, singleAccount: singleAccount})
+		}
+		groups[i].names = append(groups[i].names, field.name)
+	}
+	for i, group := range groups {
+		fields := enumSchema(group.names)
+		if group.singleAccount {
+			fields["x-single-account"] = true
+		}
+		predicates = append(predicates, schema{"properties": schema{
+			"field": fields, "operator": enumSchema(group.operators), "values": schema{"items": group.values},
+		}})
+		if group.groupDimension {
+			dimensionGroups = append(dimensionGroups, schema{"$ref": fmt.Sprintf("#/properties/where/items/oneOf/%d/properties/field", i)})
+		}
+	}
+	return predicates, dimensionGroups
+}
+
+func predicateValues(field fieldDescriptor) schema {
+	if choices := enumChoices(field); len(choices) != 0 {
+		return enumSchema(choices)
+	}
+	values := schema{"type": "string", "maxLength": 256}
+	switch field.kind {
+	case integer:
+		values = schema{"type": "integer"}
+		if field.positiveID {
+			values["minimum"] = 1
+		}
+	case boolType:
+		values = schema{"type": "boolean"}
+	case date:
+		values["format"] = "date"
+	case timestamp:
+		values["format"] = "date-time"
+	case decimal:
+		values["pattern"] = `^-?[0-9]+(\.[0-9]+)?$`
+	}
+	return values
 }
 
 func schemaRef(name string) schema { return schema{"$ref": "#/$defs/" + name} }
@@ -390,7 +425,7 @@ func objectSchema(properties schema, required ...string) schema {
 	return result
 }
 
-func enumSchema(values []string) schema { return schema{"type": "string", "enum": values} }
+func enumSchema(values []string) schema { return schema{"enum": values} }
 
 func arraySchema(items schema, maxItems int) schema {
 	return schema{"type": "array", "items": items, "maxItems": maxItems}
