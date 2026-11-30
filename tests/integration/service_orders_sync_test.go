@@ -89,7 +89,7 @@ func TestServiceOrderSync(t *testing.T) {
 	logger := slog.New(slog.NewJSONHandler(&logs, nil))
 	runner, err := jobs.NewRunner(queue, config, replicasync.HandlersWithLogger(pool, func(ctx context.Context, account string, request olist.Request) (*olist.Response, proxy.Report, error) {
 		res, err := fetch(ctx, account, request)
-		return res, proxy.Report{}, err
+		return res, proxy.Report{Attempts: 1, RateLimited: 1, BudgetWait: 250 * time.Millisecond}, err
 	}, logger))
 	if err != nil {
 		t.Fatal(err)
@@ -259,7 +259,7 @@ func TestServiceOrderSync(t *testing.T) {
 	}
 	// Resume at the second page of a partition whose total has dropped to 100.
 	if _, err := pool.Exec(ctx, `UPDATE jobs SET next_run_at=clock_timestamp(), checkpoint=$2::jsonb WHERE id=$1`, id,
-		`{"Stage":"list","Sweep":1,"Offset":102,"Total":-1,"Partition":{"Active":true,"Index":2,"Base":2,"Total":101}}`); err != nil {
+		`{"Stage":"list","Sweep":1,"Offset":102,"Total":-1,"Partition":{"Active":true,"Index":2,"Base":2,"Total":101},"Calls":{"Attempts":5,"RateLimited":2,"BudgetWait":1500000000}}`); err != nil {
 		t.Fatal(err)
 	}
 	deadline, stop := context.WithTimeout(ctx, 5*time.Second)
@@ -281,13 +281,16 @@ func TestServiceOrderSync(t *testing.T) {
 			continue
 		}
 		var fields struct {
-			Message   string `json:"msg"`
-			Level     string `json:"level"`
-			Resource  string `json:"resource"`
-			Stage     string `json:"stage"`
-			Error     string `json:"error"`
-			Offset    int64  `json:"offset"`
-			Partition int    `json:"partition_index"`
+			Message   string  `json:"msg"`
+			Level     string  `json:"level"`
+			Resource  string  `json:"resource"`
+			Stage     string  `json:"stage"`
+			Error     string  `json:"error"`
+			Offset    int64   `json:"offset"`
+			Partition int     `json:"partition_index"`
+			Calls     int     `json:"olist_calls"`
+			Limited   int     `json:"olist_429s"`
+			WaitMS    float64 `json:"rate_limit_wait_ms"`
 		}
 		if err := json.Unmarshal(line, &fields); err != nil {
 			t.Fatal(err)
@@ -297,7 +300,8 @@ func TestServiceOrderSync(t *testing.T) {
 		}
 		restarts++
 		if fields.Level != "WARN" || fields.Resource != replica.ServiceOrders.Name || fields.Stage != replicasync.StageList ||
-			fields.Offset != 100 || fields.Partition != 2 || !strings.Contains(fields.Error, "list changed during sweep") {
+			fields.Offset != 100 || fields.Partition != 2 || !strings.Contains(fields.Error, "list changed during sweep") ||
+			fields.Calls != 6 || fields.Limited != 3 || fields.WaitMS != 1750 {
 			t.Errorf("restart log fields: %+v", fields)
 		}
 	}

@@ -106,7 +106,7 @@ The `replica sync job completed` and `replica sync job failed` log lines report 
 
 - `olist_calls` counts attempts to send an Olist API request, including retries.
 - `olist_429s` counts HTTP 429 responses from Olist.
-- `rate_limit_wait_ms` measures time spent in the account budget queue in milliseconds, including waits for a concurrency slot. Retry backoff and OAuth token renewal are outside this measurement.
+- `rate_limit_wait_ms` measures time spent in the account budget queue in milliseconds, including waits for a concurrency slot and wait already accumulated when a lease is canceled. Retry backoff and OAuth token renewal are outside this measurement.
 
 ## Test a local stack with fictional data
 

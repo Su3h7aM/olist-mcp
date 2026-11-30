@@ -109,7 +109,7 @@ func (s cycle) run(ctx context.Context, work *jobs.Work) (err error) {
 				attrs = append(attrs, slog.Int("partition_index", state.Partition.Index))
 			}
 			attrs = append(attrs, failureFields(&telemetry.Failure{Offset: &offset, Cause: err})...)
-			attrs = append(attrs, s.calls.fields()...)
+			attrs = append(attrs, state.Calls.fields()...)
 			s.logger.LogAttrs(ctx, slog.LevelWarn, "replica sync sweep restarted", attrs...)
 		}
 		return nil
