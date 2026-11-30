@@ -1,0 +1,223 @@
+package olistfake
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/Su3h7aM/olist-mcp/internal/replica"
+	"github.com/jackc/pgx/v5"
+)
+
+type seedReader interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}
+
+type seedRow struct {
+	ids                 []int64
+	fallbackID          int64
+	raw, detail, listed json.RawMessage
+	markers             json.RawMessage
+}
+
+// SeedReplica reads only the active rows of the selected account from the copy.
+func (c *Contract) SeedReplica(ctx context.Context, db seedReader, account, access, refresh string) (Seed, error) {
+	specs := make(map[string]replica.ResourceSpec)
+	for _, spec := range replica.Registry() {
+		specs[spec.Name] = spec
+	}
+	columns, err := replicaColumns(ctx, db)
+	if err != nil {
+		return Seed{}, err
+	}
+	s := &Server{contract: c, seed: Seed{Access: access, Refresh: refresh, Records: map[string]object{}, Lists: map[string]map[int64]object{}}}
+	wrappers := make(map[string]bool)
+	for _, name := range slices.Sorted(maps.Keys(specs)) {
+		spec := specs[name]
+		operations := append([]string{spec.ListOperation, spec.Detail.Operation, spec.MarkerOperation}, spec.ChildOperations...)
+		if !slices.ContainsFunc(operations, func(id string) bool { return id != "" }) && name != "product_variants" && name != "statement_movements" {
+			continue
+		}
+		statement := resourceQuery(spec, specs, columns)
+		if statement == "" {
+			return Seed{}, fmt.Errorf("sandbox seed has no snapshot for %s", name)
+		}
+		rows, err := db.Query(ctx, statement, account)
+		if err != nil {
+			return Seed{}, fmt.Errorf("cannot read sandbox seed table %s", name)
+		}
+		// A row carries its ancestors' upstream IDs in path order.
+		var row seedRow
+		_, err = pgx.ForEachRow(rows, []any{&row.ids, &row.fallbackID, &row.raw, &row.detail, &row.listed, &row.markers}, func() error {
+			for _, id := range operations {
+				if op, ok := c.operations[id]; ok {
+					if path := s.seedRoute(spec, row, op); path != "" {
+						wrappers[path] = true
+					}
+				}
+			}
+			if name == "product_variants" || name == "statement_movements" {
+				pattern := "/produtos/{idProduto}/variacoes/{idVariacao}"
+				if name == "statement_movements" {
+					pattern = "/extratos-bancarios/{idExtratoBancario}/movimentacoes/{idMovimentacao}"
+				}
+				if path, ok := bindPath(pattern, row.ids); ok {
+					s.seed.Records[path] = decodeObject(row.raw)
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return Seed{}, fmt.Errorf("cannot decode sandbox seed table %s", name)
+		}
+	}
+	for path := range wrappers {
+		rows := sortedRows(s.seed.Lists[path], true)
+		delete(s.seed.Lists, path)
+		parent := s.seed.Records[parentPath(path)]
+		switch {
+		case strings.HasSuffix(path, "/tags"):
+			s.seed.Records[path] = productTags(parent, rows)
+		case strings.HasSuffix(path, "/fabricado"):
+			manufacturing, _ := parent["producao"].(object)
+			stages := manufacturing["etapas"]
+			if stages == nil {
+				stages = []string{}
+			}
+			s.seed.Records[path] = object{"produtos": rows, "etapas": stages}
+		}
+	}
+	return s.seed, nil
+}
+
+func replicaColumns(ctx context.Context, db seedReader) (map[string]map[string]bool, error) {
+	rows, err := db.Query(ctx, `SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'replica'`)
+	if err != nil {
+		return nil, fmt.Errorf("cannot inspect the sandbox replica schema")
+	}
+	result := make(map[string]map[string]bool)
+	var table, column string
+	_, err = pgx.ForEachRow(rows, []any{&table, &column}, func() error {
+		if result[table] == nil {
+			result[table] = make(map[string]bool)
+		}
+		result[table][column] = true
+		return nil
+	})
+	return result, err
+}
+
+func resourceQuery(spec replica.ResourceSpec, specs map[string]replica.ResourceSpec, cols map[string]map[string]bool) string {
+	if !cols[spec.Name]["raw"] {
+		return ""
+	}
+	join := " FROM " + relationName(spec.Name) + " r0"
+	where := " WHERE r0.account_id = $1"
+	var ids []string
+	resource := spec
+	for i := 0; ; i++ {
+		alias := fmt.Sprintf("r%d.", i)
+		if cols[resource.Name]["deleted_at"] {
+			where += " AND " + alias + "deleted_at IS NULL"
+		}
+		ids = append(ids, optionalColumn(cols[resource.Name], alias, "olist_id", "0::bigint"))
+		if resource.Parent.Name == "" {
+			break
+		}
+		column, ok := resource.ParentColumn()
+		if !ok {
+			return ""
+		}
+		parent := resource.Parent.Name
+		join += fmt.Sprintf(" JOIN %s r%d ON r%d.id = %s%s AND r%d.account_id = r0.account_id", relationName(parent), i+1, i+1, alias, ident(column), i+1)
+		resource = specs[parent]
+	}
+	slices.Reverse(ids)
+	return "SELECT ARRAY[" + strings.Join(ids, ",") + "], r0.id, r0.raw, " +
+		optionalColumn(cols[spec.Name], "r0.", "detail", "NULL::jsonb") + ", " +
+		optionalColumn(cols[spec.Name], "r0.", "list_item", "NULL::jsonb") + ", " +
+		optionalColumn(cols[spec.Name], "r0.", "markers", "NULL::jsonb") + join + where
+}
+
+func optionalColumn(columns map[string]bool, alias, name, fallback string) string {
+	if !columns[name] {
+		return fallback
+	}
+	return alias + ident(name)
+}
+
+func relationName(table string) string { return pgx.Identifier{"replica", table}.Sanitize() }
+func ident(name string) string         { return pgx.Identifier{name}.Sanitize() }
+
+func (s *Server) seedRoute(spec replica.ResourceSpec, row seedRow, op operation) string {
+	id := row.ids[len(row.ids)-1]
+	if id == 0 {
+		id = row.fallbackID
+	}
+	detail := decodeObject(row.detail)
+	if detail == nil {
+		detail = decodeObject(row.raw)
+	}
+	if spec.MarkerOperation == op.ID {
+		path, ok := bindPath(op.Path, row.ids)
+		if ok {
+			var markers []object
+			if json.Unmarshal(row.markers, &markers) == nil {
+				for i, marker := range markers {
+					s.putList(path, int64(i+1), marker)
+				}
+			}
+		}
+		return ""
+	}
+	wrapper := op.ID == "ObterProdutoFabricadoAction" || op.ID == "ObterTagsProdutoAction"
+	collection := !spec.Singleton && (op.ID == spec.ListOperation || op.array || op.paged || wrapper)
+	if collection {
+		path, ok := bindPath(op.Path, row.ids[:len(row.ids)-1])
+		if !ok {
+			return ""
+		}
+		item := decodeObject(row.listed)
+		if item == nil {
+			item = detail
+		}
+		if len(item) != 0 {
+			if schema := s.contract.itemSchema(op); schema != nil {
+				item = s.contract.project(schema, item)
+			}
+			s.putList(path, id, item)
+			if len(row.ids) == 1 || row.ids[len(row.ids)-1] > 0 {
+				path := recordPath(path, id)
+				if s.seed.Records[path] == nil {
+					s.seed.Records[path] = item
+				}
+			}
+		}
+		if wrapper {
+			return path
+		}
+		return ""
+	}
+	if path, ok := bindPath(op.Path, row.ids); ok && len(detail) != 0 {
+		s.seed.Records[path] = s.contract.project(op.response, detail)
+	}
+	return ""
+}
+
+func bindPath(pattern string, ids []int64) (string, bool) {
+	parts := strings.Split(pattern, "/")
+	i := 0
+	for j, part := range parts {
+		if strings.HasPrefix(part, "{") {
+			if i == len(ids) || ids[i] <= 0 {
+				return "", false
+			}
+			parts[j] = scalarString(ids[i])
+			i++
+		}
+	}
+	return strings.Join(parts, "/"), i == len(ids) || (i == 0 && len(ids) == 1)
+}

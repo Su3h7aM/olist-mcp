@@ -9,17 +9,7 @@ import (
 )
 
 func TestPinnedContract(t *testing.T) {
-	path := os.Getenv("OLIST_SPEC")
-	if path == "" {
-		path = "../../.refs/olist-api-v3/swagger.json"
-		if _, err := os.Stat(path); os.IsNotExist(err) {
-			t.Skip("set OLIST_SPEC to the pinned sandbox contract")
-		}
-	}
-	contract, err := LoadContract(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	contract := fixtureContract(t)
 	if len(contract.operations) != len(catalog.Operations()) {
 		t.Fatal("incomplete sandbox contract")
 	}
