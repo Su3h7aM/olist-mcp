@@ -26,6 +26,8 @@ To group by a calendar period, use an object in `group_by`. For example, `group_
 
 Set `total: true` to get the number of matching records or groups before the cursor, offset and limit. The `total` is present even when the page is empty. `count: true` gives a count of records within each group.
 
+For a read within a date range, use `eq`, `in`, or both `gte` and `lte` on a supported list date. Date bounds include both ends. For example, use `created_at` on orders or `issue_date` on invoices. These requests can return results while other dates are still loading. If the range is not ready in one of the selected accounts, narrow the date range or retry after `retry_after` seconds.
+
 A `data_not_ready` error gives the requested data and the recommended wait in seconds. Retry the same request after that wait. Monetary values carry `amount` and `currency`. A monetary sum gives `amount` with two decimal places. A numeric field that represents a quantity, dimension or rate gives a decimal string.
 
 ## Live documents

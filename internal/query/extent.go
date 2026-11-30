@@ -17,6 +17,7 @@ import (
 
 func (r *TypedReader) proveExtent(ctx context.Context, tx pgx.Tx, plan readPlan, demand readDemand) ([]readGeneration, *readGap, error) {
 	generations := make([]readGeneration, 0, len(plan.AccountIDs))
+	now := r.now()
 	for _, account := range plan.AccountIDs {
 		spec := r.resources[demand.Entity]
 		gap := &readGap{account: account, resource: spec.Resource, input: plan.rootInput()}
@@ -49,23 +50,41 @@ func (r *TypedReader) proveExtent(ctx context.Context, tx pgx.Tx, plan readPlan,
 			query := `SELECT list_revision,list_observed_at FROM replica.read_coverage($1,$2)
  WHERE list_revision IS NOT NULL AND list_observed_at IS NOT NULL`
 			err := tx.QueryRow(ctx, query, account, spec.Name).Scan(&generation.Revision, &observed)
-			if errors.Is(err, pgx.ErrNoRows) {
-				return nil, gap, nil
-			}
-			if err != nil {
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return nil, nil, err
 			}
-			if _, fresh := spec.Freshness(r.now(), true, &observed, nil); !fresh {
-				return nil, gap, nil
+			if _, fresh := spec.Freshness(now, err == nil, &observed, nil); fresh {
+				generation.Observed = observed.UnixMicro()
+				conditions += " AND " + listMembership("root", "$2")
+				args = append(args, generation.Revision)
+			} else {
+				window := plan.windowQuery(spec, account)
+				if window == nil {
+					return nil, gap, nil
+				}
+				proof, windows, err := r.proveWindows(ctx, tx, account, spec, window, now)
+				if err != nil {
+					return nil, nil, err
+				}
+				if len(windows) != 0 {
+					gap.windows = windows
+					return nil, gap, nil
+				}
+				generation = readGeneration{Window: proof}
+				b := sqlRead{args: args}
+				conditions += " AND " + b.windowMembership("root", spec.Name, proof.membership(account))
+				for _, filter := range slices.Concat(root.Where, root.Fixed[account]) {
+					if filter.Field.observed&detailObservation == 0 {
+						conditions += " AND " + b.filter("root", filter)
+					}
+				}
+				args = b.args
 			}
-			generation.Observed = observed.UnixMicro()
 			generation.Related, err = r.relationGenerations(ctx, tx, account, root)
 			if err != nil {
 				return nil, nil, err
 			}
 			generations = append(generations, generation)
-			conditions += " AND " + listMembership("root", "$2")
-			args = append(args, generation.Revision)
 		}
 		conditions += " AND " + visibleRow(root, "root")
 		if missing, err := r.proveRelations(ctx, tx, root, "root", from, conditions, account, args, plan.ID > 0, true); err != nil || missing != nil {

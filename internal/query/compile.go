@@ -71,6 +71,10 @@ func appendReadDemands(out []readDemand, selector *selectorPlan, path []string) 
 }
 
 func (p readPlan) statement() readStatement {
+	return p.statementForExtent(nil, "")
+}
+
+func (p readPlan) statementForExtent(proofs []readGeneration, resource string) readStatement {
 	b := sqlRead{args: []any{p.AccountIDs}, accounts: p.AccountIDs, slugs: p.AccountSlugs}
 	const alias = "root"
 	predicates := b.conditions(p.Root, alias)
@@ -78,10 +82,10 @@ func (p readPlan) statement() readStatement {
 	if p.ID > 0 {
 		predicates = append(predicates, alias+".olist_id="+b.arg(p.ID, "bigint"))
 	} else {
-		revisions := b.arg(pendingScanRevisions{}, "bigint[]")
-		generation = len(b.args)
-		revision := "(" + revisions + ")[array_position(" + accountArray + "," + alias + ".account_id)]"
-		predicates = append(predicates, listMembership(alias, revision))
+		predicates = append(predicates, b.rootMembership(alias, resource, proofs))
+		if proofs == nil {
+			generation = len(b.args)
+		}
 	}
 	limit := p.Root.Limit
 	if p.ID == 0 {
@@ -167,6 +171,30 @@ type sqlRead struct {
 func (b *sqlRead) arg(value any, kind string) string {
 	b.args = append(b.args, value)
 	return "$" + strconv.Itoa(len(b.args)) + "::" + kind
+}
+
+func (b *sqlRead) rootMembership(alias, resource string, proofs []readGeneration) string {
+	var revisions any = pendingScanRevisions{}
+	var scopes []windowMemberScope
+	if proofs != nil {
+		values := make([]*int64, len(proofs))
+		scopes = make([]windowMemberScope, 0)
+		for i, proof := range proofs {
+			if proof.Window != nil {
+				scopes = append(scopes, proof.Window.membership(b.accounts[i])...)
+			} else {
+				values[i] = &proof.Revision
+			}
+		}
+		revisions = values
+	}
+	arg := b.arg(revisions, "bigint[]")
+	revision := "(" + arg + ")[array_position(" + accountArray + "," + alias + ".account_id)]"
+	membership := listMembership(alias, revision)
+	if len(scopes) > 0 {
+		membership = "(" + membership + " OR " + b.windowMembership(alias, resource, scopes) + ")"
+	}
+	return membership
 }
 
 func (b *sqlRead) alias() string {

@@ -135,8 +135,12 @@ func (p readPlan) missingRecord() ReadError {
 }
 
 func (gap readGap) notReady(delay time.Duration) ReadError {
+	message := "Data for the " + gap.input + " is still loading. Try the same request again."
+	if len(gap.windows) != 0 {
+		message = "Data for the requested dates is still loading. Use a narrower date range or wait and try again."
+	}
 	return ReadError{
-		Code: "data_not_ready", Message: "Data for the " + gap.input + " is still loading. Try the same request again.",
+		Code: "data_not_ready", Message: message,
 		RetryAfter: max(1, int(math.Ceil(delay.Seconds()))),
 	}
 }
@@ -158,17 +162,19 @@ func (p readPlan) rootInput() string {
 // wait until the list is available. Load returns false for a missing record and
 // must complete ingestion before it returns.
 type ReadActions struct {
-	Authorize func(string, []policy.Selection)
-	Resolve   func(context.Context, string) (string, error)
-	Load      func(context.Context, string, string, int64) (bool, error)
-	Demand    func(context.Context, string, replica.Resource) (time.Duration, error)
-	Plan      func(int)
+	Authorize     func(string, []policy.Selection)
+	Resolve       func(context.Context, string) (string, error)
+	Load          func(context.Context, string, string, int64) (bool, error)
+	Demand        func(context.Context, string, replica.Resource) (time.Duration, error)
+	DemandWindows func(context.Context, string, replica.Resource, []replica.Window) (time.Duration, error)
+	Plan          func(int)
 }
 
 type readGap struct {
 	account, operation, input string
 	resource                  replica.Resource
 	id                        int64
+	windows                   []replica.Window
 }
 
 func (r *TypedReader) execute(ctx context.Context, request readRequest, grants []readGrant, slugs map[string]string, cursor pageCursor, scope [32]byte, actions ReadActions) (ReadPage, error) {
@@ -188,6 +194,13 @@ func (r *TypedReader) execute(ctx context.Context, request readRequest, grants [
 		page, gap, err := r.snapshot(ctx, plan, demands[0], statement, slugs, cursor, scope)
 		if err != nil || gap == nil {
 			return page, err
+		}
+		if len(gap.windows) != 0 && actions.DemandWindows != nil {
+			delay, err := actions.DemandWindows(ctx, gap.account, gap.resource, gap.windows)
+			if err != nil {
+				return ReadPage{}, err
+			}
+			return ReadPage{}, gap.notReady(delay)
 		}
 		if plan.ID == 0 || gap.operation == "" {
 			delay, err := actions.Demand(ctx, gap.account, gap.resource)
@@ -231,7 +244,9 @@ func (r *TypedReader) snapshot(ctx context.Context, plan readPlan, demand readDe
 	if gap != nil {
 		return ReadPage{}, gap, nil
 	}
-	if plan.ID == 0 {
+	if slices.ContainsFunc(generations, func(g readGeneration) bool { return g.Window != nil }) {
+		statement = plan.statementForExtent(generations, r.resources[demand.Entity].Name)
+	} else if plan.ID == 0 {
 		revisions := make([]int64, 0, len(generations))
 		for _, g := range generations {
 			revisions = append(revisions, g.Revision)

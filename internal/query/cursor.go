@@ -13,6 +13,7 @@ type readGeneration struct {
 	Revision int64
 	Observed int64
 	Related  string
+	Window   *windowProof `json:",omitempty"`
 }
 
 const cursorVersion = 1

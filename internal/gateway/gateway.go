@@ -122,7 +122,10 @@ func New(c config.Config, d Dependencies) (*Gateway, error) {
 	demand := func(ctx context.Context, account string, resource replica.Resource) (time.Duration, error) {
 		return replicasync.RequestList(ctx, d.Pool, account, resource, time.Now)
 	}
-	agent, err := mcp.New(mcp.TypedRead{Reader: typedReader, Loader: reads, Demand: demand}, accountLookup{d.Store}, reads, reads, c.MCPOrigin)
+	demandWindows := func(ctx context.Context, account string, resource replica.Resource, windows []replica.Window) (time.Duration, error) {
+		return replicasync.RequestWindows(ctx, d.Pool, account, resource, windows, time.Now)
+	}
+	agent, err := mcp.New(mcp.TypedRead{Reader: typedReader, Loader: reads, Demand: demand, DemandWindows: demandWindows}, accountLookup{d.Store}, reads, reads, c.MCPOrigin)
 	if err != nil {
 		return nil, err
 	}

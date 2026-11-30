@@ -15,7 +15,6 @@ import (
 
 const (
 	windowPollInterval = 30 * time.Second
-	maxWindowDemand    = 8
 )
 
 // RequestWindows queues a bounded batch of missing or stale calendar windows.
@@ -28,7 +27,7 @@ func RequestWindows(ctx context.Context, pool *pgxpool.Pool, account string, res
 	}
 	nowAt := now().UTC()
 	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		for _, window := range windows[:min(len(windows), maxWindowDemand)] {
+		for _, window := range windows[:min(len(windows), replica.MaxWindowDemand)] {
 			if err := spec.EnsureWindow(ctx, tx, account, window); err != nil {
 				return err
 			}

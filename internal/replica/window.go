@@ -5,6 +5,9 @@ import (
 	"time"
 )
 
+// MaxWindowDemand limits the number of units that one demand can queue.
+const MaxWindowDemand = 8
+
 // WindowMapping connects a list-backed date column to a verified Olist filter.
 type WindowMapping struct {
 	DateField, StartParameter, EndParameter string

@@ -127,6 +127,7 @@ Fields: issue, harness/model/effort, kind, result (gate first pass y/n), coordin
 | 0129 | codex sol low | parts_total rename (mig 056); policy checks grant before parameters | y | coordinator summary check | none | one run | - |
 | 0126 | codex sol medium | typed date sort, period groups, group pages (75), metric rank, versioned cursor, total | y | terra review after merge (cursor and keyset risk) | none | one run | Follow-up: transactional change counters for cursor stability. |
 | 0128 | codex sol medium | window coverage: proof table (mig 055), newest-first window jobs, window reconciliation and tombstone rules | y | terra high review before merge: no findings | none | one run | Admission (item D) uses sync.RequestWindows. |
+| 0132 | codex sol medium | range-aware MCP admission: date spans proved by window coverage, window demand, cursor bound to proof generations | y | terra review in parallel with merge | none | one run | Developer main request (answer per loaded range). |
 
 ## Parallelism
 - Parallel only when `touches:` are disjoint or the overlap is small, additive and announced to both agents.
