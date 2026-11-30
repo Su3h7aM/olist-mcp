@@ -10,13 +10,17 @@ import (
 )
 
 type readGeneration struct {
-	Revision int64
-	Observed int64
-	Related  string
-	Window   *windowProof `json:",omitempty"`
+	Revision     int64 `json:"-"`
+	Dependencies []readDependency
+	Window       *windowProof `json:",omitempty"`
 }
 
-const cursorVersion = 1
+type readDependency struct {
+	Name        string
+	ChangeCount int64
+}
+
+const cursorVersion = 2
 const maxCursorLength = 2048
 
 type readBoundary struct {

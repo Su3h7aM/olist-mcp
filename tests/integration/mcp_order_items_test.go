@@ -188,6 +188,28 @@ func TestMCPOrderItemsRoot(t *testing.T) {
 	if page.Error != nil || len(page.Rows) != 2 || !strings.Contains(string(page.Rows[0].Data), `"order.customer.tax_id":"01234567890"`) || !strings.Contains(string(page.Rows[0].Data), `"order.seller.cpf":"01234567890"`) || !strings.Contains(string(page.Rows[0].Data), `"product.id":{"id":3,`) {
 		t.Fatalf("item dimension groups = %+v", page)
 	}
+	t.Run("cursor dependencies", func(t *testing.T) {
+		request := strings.Replace(bySKU, `["product.sku"]`, `["product.sku","order.status","order.customer.tax_id"]`, 1) + `,"limit":1`
+		for _, change := range []struct{ resource, sql string }{
+			{"order_items", `UPDATE replica.order_items SET quantity=quantity+1 WHERE ordinal=0 AND order_id=(SELECT id FROM replica.orders WHERE account_id=$1 AND olist_id=42)`},
+			{"orders", `UPDATE replica.orders SET status=4 WHERE account_id=$1 AND olist_id=42`},
+			{"products", `UPDATE replica.products SET sku='OTHER-NEW' WHERE account_id=$1 AND olist_id=5`},
+			{"contacts", `UPDATE replica.contacts SET tax_id_display=NULL WHERE account_id=$1 AND olist_id=7`},
+		} {
+			t.Run(change.resource, func(t *testing.T) {
+				page := call(request + `}`)
+				if page.Error != nil || page.Cursor == "" {
+					t.Fatalf("first page = %+v", page)
+				}
+				resume := request + fmt.Sprintf(`,"cursor":%q}`, page.Cursor)
+				if next := call(resume); next.Error != nil || len(next.Rows) != 1 {
+					t.Fatalf("page before change = %+v", next)
+				}
+				mustExec(change.sql, e.ids[first])
+				assertMCPInvalidCursor(t, call(resume))
+			})
+		}
+	})
 	mustExec(`UPDATE replica_coverage SET list_observed_at=statement_timestamp() WHERE resource='orders' AND account_id=$1`, e.ids[first])
 	if mixed := call(bySKU + `,"limit":5}`); mixed.Error != nil || len(mixed.Rows) != 3 {
 		t.Fatalf("mixed parent list and window proofs = %+v", mixed)

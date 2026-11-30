@@ -203,6 +203,7 @@ func TestTypedListStaysFreshAcrossSyncs(t *testing.T) {
 		}
 		return page
 	}
+	var stableCursor string
 	for cycle := range 3 {
 		started := now()
 		step()
@@ -217,6 +218,14 @@ func TestTypedListStaysFreshAcrossSyncs(t *testing.T) {
 		_, next, _ := job()
 		if want := started.Add(resource.Interval - startLead); !next.Equal(want) {
 			t.Fatalf("next start = %s, want %s", next, want)
+		}
+		if cycle == 0 {
+			stableCursor = warm(`,"limit":1`, 1).Cursor
+			if stableCursor == "" {
+				t.Fatal("missing initial cursor")
+			}
+		} else {
+			warm(fmt.Sprintf(`,"limit":1,"cursor":%q`, stableCursor), 101)
 		}
 		setTime(next.Add(-time.Microsecond))
 		warm("", 1, 101)
@@ -242,7 +251,13 @@ func TestTypedListStaysFreshAcrossSyncs(t *testing.T) {
 	warm(fmt.Sprintf(`,"limit":1,"cursor":%q`, cursor), 101)
 	step()
 	warm(`,"offset":100`, 101)
-	warm(fmt.Sprintf(`,"limit":1,"cursor":%q`, cursor), 2)
+	if _, err := read(fmt.Sprintf(`,"limit":1,"cursor":%q`, cursor)); query.PublicReadError(err).Code != "invalid_cursor" {
+		t.Fatalf("cursor after observing new IDs 2 through 100: %v", err)
+	}
+	resumedCursor := warm(`,"limit":1`, 1).Cursor
+	if resumedCursor == "" {
+		t.Fatal("missing cursor after restart")
+	}
 	advance()
 	select {
 	case <-pageInFlight:
@@ -276,4 +291,5 @@ func TestTypedListStaysFreshAcrossSyncs(t *testing.T) {
 	if _, err := read(fmt.Sprintf(`,"limit":1,"cursor":%q`, cursor)); query.PublicReadError(err).Code != "invalid_cursor" {
 		t.Fatalf("cursor after full-sweep publication: %v", err)
 	}
+	warm(fmt.Sprintf(`,"limit":1,"cursor":%q`, resumedCursor), 2)
 }

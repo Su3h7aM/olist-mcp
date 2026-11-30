@@ -2,12 +2,8 @@ package query
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -72,7 +68,6 @@ func (r *TypedReader) proveExtent(ctx context.Context, tx pgx.Tx, plan readPlan,
 				return nil, nil, err
 			}
 			if _, fresh := spec.Freshness(now, err == nil, &observed, nil); fresh {
-				generation.Observed = observed.UnixMicro()
 				conditions += " AND " + listMembership("root", "$2")
 				args = append(args, generation.Revision)
 			} else {
@@ -102,7 +97,7 @@ func (r *TypedReader) proveExtent(ctx context.Context, tx pgx.Tx, plan readPlan,
 				}
 				args = b.args
 			}
-			generation.Related, err = r.relationGenerations(ctx, tx, account, plan.Root)
+			generation.Dependencies, err = readDependencies(ctx, tx, account, plan.Root)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -123,44 +118,33 @@ func (r *TypedReader) proveExtent(ctx context.Context, tx pgx.Tx, plan readPlan,
 	return generations, nil, nil
 }
 
-func (r *TypedReader) relationGenerations(ctx context.Context, tx pgx.Tx, account string, root *selectorPlan) (string, error) {
-	resources := make(map[string]struct{})
+// The whole-list revision admits rows, but only a changed member set or data
+// changes its cursor identity. The extent can be a separate table from the root.
+func readDependencies(ctx context.Context, tx pgx.Tx, account string, root *selectorPlan) ([]readDependency, error) {
+	dependencies := make(map[string]struct{})
 	var visit func(*selectorPlan)
 	visit = func(parent *selectorPlan) {
-		for _, include := range parent.relations() {
-			child := include.Child
-			spec := r.resources[child.Entity.name]
-			if spec.ListOperation != "" {
-				resources[spec.Name] = struct{}{}
-			}
-			visit(child)
+		dependencies[parent.Table] = struct{}{}
+		if parent.Owner != nil {
+			visit(parent.Owner)
+		}
+		for _, relation := range parent.relations() {
+			visit(relation.Child)
 		}
 	}
 	visit(root)
-	if root.Owner != nil {
-		visit(root.Owner)
+	names := make([]string, 0, len(dependencies))
+	for name := range dependencies {
+		names = append(names, name)
 	}
-	if len(resources) == 0 {
-		return "", nil
+	rows, err := tx.Query(ctx, `SELECT d.name, COALESCE(c.change_count,0)
+ FROM unnest($2::text[]) AS d(name)
+ LEFT JOIN replica.change_count c ON c.account_id=$1 AND c.table_name=d.name
+ ORDER BY d.name`, account, names)
+	if err != nil {
+		return nil, err
 	}
-	observations := make([]readGeneration, 0, len(resources))
-	for _, name := range slices.Sorted(maps.Keys(resources)) {
-		var generation readGeneration
-		var observed *time.Time
-		sql := `SELECT list_revision,list_observed_at FROM replica.read_coverage($1,$2)
- WHERE list_revision IS NOT NULL`
-		err := tx.QueryRow(ctx, sql, account, name).Scan(&generation.Revision, &observed)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return "", err
-		}
-		if observed != nil {
-			generation.Observed = observed.UnixMicro()
-		}
-		observations = append(observations, generation)
-	}
-	body, _ := json.Marshal(observations)
-	digest := sha256.Sum256(body)
-	return base64.RawURLEncoding.EncodeToString(digest[:]), nil
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[readDependency])
 }
 
 // Check the full extent before applying caller predicates or paging. A stale
@@ -313,7 +297,7 @@ func findStaleObservation(ctx context.Context, tx pgx.Tx, gap readGap, alias, fr
 // Later full-sweep pages can move a row to a newer scan revision. A list
 // update can also discover a row before its upstream position is known.
 func listMembership(alias, revision string) string {
-	return "(" + alias + ".scan_revision >= " + revision + " OR " + alias + ".list_revision > " + revision + ")"
+	return "replica.list_membership(" + alias + ".scan_revision," + alias + ".list_revision," + revision + ")"
 }
 
 func visibleRow(selector *selectorPlan, alias string) string {

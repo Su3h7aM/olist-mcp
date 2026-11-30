@@ -22,7 +22,7 @@ func TestPageCursorVersionAndScope(t *testing.T) {
 	if _, err := r.parseCursor(current, [32]byte{2}); err != invalidCursor {
 		t.Fatalf("changed scope = %v", err)
 	}
-	for _, version := range []int{0, cursorVersion + 1} {
+	for _, version := range []int{0, cursorVersion - 1, cursorVersion + 1} {
 		body := fmt.Appendf(nil, `{"Version":%d,"Key":{"OlistID":7}}`, version)
 		encoded := base64.RawURLEncoding.EncodeToString(cipher.Seal(nil, nil, body, scope[:]))
 		if _, err := r.parseCursor(encoded, scope); err != invalidCursor {

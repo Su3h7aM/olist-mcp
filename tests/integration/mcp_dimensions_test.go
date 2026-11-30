@@ -104,10 +104,13 @@ func TestMCPRelationDimensions(t *testing.T) {
 	if page.Error != nil || page.Cursor == "" {
 		t.Fatalf("first seller group = %+v", page)
 	}
+	resume := fmt.Sprintf(`%s,"limit":1,"cursor":%q}`, bySeller, page.Cursor)
+	groupCounts(call(resume), "seller.id", map[string]int{first + ":null": 2})
 	if _, err := e.pool.Exec(t.Context(), `UPDATE replica.sellers SET name='New name' WHERE account_id=$1`, e.ids[first]); err != nil {
 		t.Fatal(err)
 	}
-	groupCounts(call(fmt.Sprintf(`%s,"limit":1,"cursor":%q}`, bySeller, page.Cursor)), "seller.id", map[string]int{first + ":null": 2})
+	assertMCPInvalidCursor(t, call(resume))
+	groupCounts(call(bySeller+`}`), "seller.id", map[string]int{first + `:{"id":17,"label":"New name"}`: 2, first + ":null": 2})
 
 	for _, tc := range []struct{ request, businessKey string }{
 		{aggregate + accounts + `,"group_by":["seller.id"]}`, "seller.cpf"},

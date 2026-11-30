@@ -88,8 +88,8 @@ func TestTypedMCPRead(t *testing.T) {
 	if _, err := e.pool.Exec(t.Context(), `UPDATE replica_coverage SET list_observed_at=statement_timestamp() WHERE account_id=$1 AND resource=$2`, e.ids[first], replica.Orders.Name); err != nil {
 		t.Fatal(err)
 	}
-	if result := call(fmt.Sprintf(`%s,"cursor":%q}`, base, page.Cursor)); result.Error == nil || result.Error.Code != "invalid_cursor" {
-		t.Fatalf("cursor generation = %+v", result)
+	if result := call(fmt.Sprintf(`%s,"cursor":%q}`, base, page.Cursor)); result.Error != nil || len(result.Rows) != 1 {
+		t.Fatalf("cursor after root freshness update = %+v", result)
 	}
 	page = call(base + `}`)
 	if page.Error != nil || page.Cursor == "" {
@@ -98,8 +98,8 @@ func TestTypedMCPRead(t *testing.T) {
 	if _, err := e.pool.Exec(t.Context(), `UPDATE replica_coverage SET list_observed_at=statement_timestamp() WHERE account_id=$1 AND resource=$2`, e.ids[first], replica.Products.Name); err != nil {
 		t.Fatal(err)
 	}
-	if result := call(fmt.Sprintf(`%s,"cursor":%q}`, base, page.Cursor)); result.Error == nil || result.Error.Code != "invalid_cursor" {
-		t.Fatalf("related coverage generation = %+v", result)
+	if result := call(fmt.Sprintf(`%s,"cursor":%q}`, base, page.Cursor)); result.Error != nil || len(result.Rows) != 1 {
+		t.Fatalf("cursor after related freshness update = %+v", result)
 	}
 	if denied := readMCP(t, g, partner.Token, base+`}`); denied.Error == nil || denied.Error.Code != "permission_denied" {
 		t.Fatalf("related module = %+v", denied)
