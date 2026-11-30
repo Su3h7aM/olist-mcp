@@ -212,6 +212,8 @@ func (c *checker) fixtureFields(ctx context.Context, op catalog.Operation) map[s
 		out["dataVencimento"] = time.Now().AddDate(0, 0, 1).Format(time.DateOnly)
 	}
 	switch op.ID {
+	case "AtualizarProdutoEstoqueAction":
+		out["tipo"] = "E"
 	case "AtualizarContatoStatusCrmAction":
 		out["statusCrm"] = "P"
 	case "AtualizarProdutoFabricadoAction":

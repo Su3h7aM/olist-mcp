@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -140,12 +139,12 @@ func printCheck(name string, err error) int {
 	return 0
 }
 
-func (c *checker) read(ctx context.Context, entity string, id int64) (query.ReadPage, error) {
+func (c *checker) read(ctx context.Context, entity string, id int64, fields ...string) (query.ReadPage, error) {
 	root := c.entities[entity]
 	if root == nil {
 		return query.ReadPage{}, errors.New("entity is absent from the MCP read schema")
 	}
-	args := map[string]any{"entity": entity, "accounts": []string{c.account}, "fields": []string{"id"}}
+	args := map[string]any{"entity": entity, "accounts": []string{c.account}, "fields": append([]string{"id"}, fields...)}
 	if root.Properties["count"] != nil {
 		args["limit"] = 1
 	}
@@ -344,10 +343,6 @@ func (c *checker) write(ctx context.Context, op catalog.Operation, tool sandboxT
 		productID, _ := fields["idProduto"].(float64)
 		entity, id = "products", int64(productID)
 	}
-	if op.ID == "LancarEstoquePedidoAction" || op.ID == "EstornarEstoquePedidoAction" ||
-		op.ID == "LancarEstoqueNotaFiscalAction" || op.ID == "EstornarEstoqueNotaFiscalAction" || op.ID == "LancarEstoqueOrdemCompraAction" {
-		entity, id = "stock_items", c.exampleID(ctx, "products")
-	}
 	if op.ID == "CancelarXmlNotaFiscalAction" {
 		number, _ := fields["numeroNota"].(string)
 		id, _ = strconv.ParseInt(number, 10, 64)
@@ -366,11 +361,20 @@ func (c *checker) write(ctx context.Context, op catalog.Operation, tool sandboxT
 	if err != nil {
 		return err
 	}
-	var partID int64
+	var stockProduct int64
+	stockDelta := expectedStockDelta(op.ID)
+	if stockDelta != 0 {
+		stockProduct = c.exampleID(ctx, "products")
+		if op.ID == "AtualizarProdutoEstoqueAction" {
+			stockProduct = id
+		}
+	}
 	var stockBefore float64
-	if op.ID == serviceOrderStockPosting {
-		partID = c.exampleID(ctx, "products")
-		stockBefore, c.serviceStockResult = c.fakeStockBalance(ctx, partID)
+	if stockDelta != 0 {
+		stockBefore, err = c.fakeStockBalance(ctx, stockProduct)
+		if err != nil {
+			return err
+		}
 	}
 	countBefore, err := c.writeCalls(ctx, op.ID)
 	if err != nil {
@@ -405,11 +409,12 @@ func (c *checker) write(ctx context.Context, op catalog.Operation, tool sandboxT
 	if accountFilter != nil {
 		return c.checkReceivablePosting(ctx, accountFilter, strings.HasSuffix(path, "/estornar-contas"), postedBefore)
 	}
-	if op.ID == serviceOrderStockPosting && c.serviceStockResult == nil {
-		stockAfter, err := c.fakeStockBalance(ctx, partID)
-		c.serviceStockResult = err
-		if err == nil && math.Abs(stockBefore-stockAfter-serviceOrderPartQuantity) > 1e-8 {
-			c.serviceStockResult = errors.New("the fictional part balance did not decrease by the posted quantity")
+	if stockDelta != 0 {
+		err := c.checkStockPosting(ctx, op.ID, stockProduct, stockBefore+stockDelta)
+		if op.ID == serviceOrderStockPosting {
+			c.serviceStockResult = err
+		} else {
+			return err
 		}
 	}
 	if transportOnly[op.ID] != "" {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"net/url"
 	"slices"
@@ -125,4 +126,41 @@ func (c *checker) fakeGET(ctx context.Context, endpoint string) (*http.Response,
 		return nil, errors.New("cannot reach the fake GET endpoint")
 	}
 	return res, nil
+}
+
+func expectedStockDelta(operation string) float64 {
+	switch operation {
+	case "LancarEstoquePedidoAction", "LancarEstoqueNotaFiscalAction":
+		return -1
+	case "AtualizarProdutoEstoqueAction", "LancarEstoqueOrdemCompraAction", "EstornarEstoquePedidoAction", "EstornarEstoqueNotaFiscalAction":
+		return 1
+	case serviceOrderStockPosting:
+		return -serviceOrderPartQuantity
+	}
+	return 0
+}
+
+func (c *checker) checkStockPosting(ctx context.Context, operation string, product int64, want float64) error {
+	balance, err := c.fakeStockBalance(ctx, product)
+	if err != nil {
+		return err
+	}
+	if math.Abs(balance-want) > 1e-8 {
+		return errors.New("the fake stock balance did not change by the posted quantity")
+	}
+	if operation == serviceOrderStockPosting {
+		return nil
+	}
+	page, err := c.read(ctx, "stock_items", product, "balance")
+	if err != nil {
+		return err
+	}
+	var row struct {
+		ID      int64
+		Balance *float64
+	}
+	if len(page.Rows) != 1 || json.Unmarshal(page.Rows[0].Data, &row) != nil || row.ID != product || row.Balance == nil || math.Abs(*row.Balance-want) > 1e-8 {
+		return errors.New("MCP stock did not return the posted balance")
+	}
+	return nil
 }
