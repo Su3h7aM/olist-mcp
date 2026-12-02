@@ -956,3 +956,20 @@ A retry after an uncertain result is safe because its worst outcome (`invalid_gr
 
 **Consequences.** Replaces the read and write split of D0080; the rest of D0080 (no ceiling, no reserve, base limit before Olist reports one) still holds. Sync still uses what clients leave of the share in effect (D0057).
 
+
+### D0085: The replica models every reference as a declared relation
+
+- Date: 2026-12-02
+- Issue: P0140 (developer decision)
+- Category: Architecture
+- Status: accepted (developer)
+
+**Context.** Plan v5 of P0140 proposed to copy the customer summary of an order into the `orders` table, so that an orders read without the contacts grant could show it. The developer rejected this: the replica is a relational database, and its value is the relations between its tables.
+
+**Decision.**
+1. Each Olist record lives in the table of its own resource. A record that refers to another record stores the reference as a declared relation (`ResourceRelation`) to the target table, so that reads can filter, group and include through it. No column copies data of another resource.
+2. A reference that Olist sends in a payload and that the replica can resolve is a declared relation, not only raw JSON.
+3. Exception: a legal document keeps the data as it was when it was issued. An invoice keeps the recipient data as authorized by SEFAZ (migration 035) **and** a relation to the contact, for the current data. These columns are data of the document, not copies.
+4. Without the grant of the related module, a read shows only the related record's Olist ID (the relation key). The related fields come only through `include`, filters or groups, under that module's grant (refines P0140 decision 3).
+
+**Consequences.** Extends D0082 item 5 ("no copied columns") to the whole replica. P0140 plan v6 drops the orders projection. An audit lists the references that are not declared relations yet; the coordinator creates issues from it.
