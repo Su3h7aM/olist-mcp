@@ -134,6 +134,7 @@ Fields: issue, harness/model/effort, kind, result (gate first pass y/n), coordin
 | 0134 | codex sol medium | order_items list-only MCP root under Orders grant, parent window proof, items observation per order, per-account SKU ranks | y | coordinator summary check | none | one run | Report example works in one call. |
 | 0135 | codex sol medium | shared olistNumeric reads a trailing percent (purchase_orders desconto blocked the pilot sync) | y | coordinator diff check | none | one run | Pilot log finding 1; check pilot sync after deploy. |
 | 0138 | codex sol medium | tools/list input schemas are objects (no boolean schema); compact write args `{}` within the 50 KB bound (P0138-1) | y | coordinator diff check | none | one run | Developer client rejected boolean property schemas. |
+| 0139 | claude sonnet 5.5 high | one budget share for reads and writes plus a weekly schedule of time ranges per account (D0084) | y | coordinator diff check + dashboard review skill | none | one run | Developer request 2026-12-02. |
 
 ## Parallelism
 - Parallel only when `touches:` are disjoint or the overlap is small, additive and announced to both agents.

@@ -937,3 +937,22 @@ A retry after an uncertain result is safe because its worst outcome (`invalid_gr
 5. An invoice has a creation date and an authorization date (SEFAZ). The live check finds which date the list filter uses and which field holds each date. A window applies only to the date the filter really uses; the other date uses whole-list proof.
 
 **Consequences.** Implementation follows the P0123-1 split (A to H), without the redaction and combined-scope parts. ARCH.md gains the window coverage, sort and dimension rules. Refines D0063 (total), D0064 (paging order) and D0072 (coverage unit).
+
+### D0084: One budget share per account, with weekly time ranges
+
+- Date: 2026-12-02
+- Issue: 0139 (developer decision)
+- Category: Olist API
+- Status: accepted (developer)
+
+**Context.** D0080 gives each account a read share and a write share. The developer wants one share for reads and writes, and a share that changes with the time of day: for example 10% in business hours and 90% at night.
+
+**Decision.**
+1. One share applies to reads and writes. `GATEWAY_BUDGET_DEFAULT_PERCENT` (1..100, default 50) replaces `GATEWAY_BUDGET_DEFAULT_READ_PERCENT` and `GATEWAY_BUDGET_DEFAULT_WRITE_PERCENT`; a removed variable stops the Gateway at start and names the replacement. The read and write limits that Olist reports stay separate; the share applies to each.
+2. Per account, the operator chooses one of two forms in the dashboard: "use the default" (the environment share, all the time), or a schedule. A schedule is a list of ranges, as many as the operator wants. Each range has a set of weekdays, a start time, an end time (minute precision) and a share of 1..100%. Times are in America/Sao_Paulo. A range whose end is not after its start crosses midnight into the next day.
+3. A schedule covers the whole week: no gaps and no overlaps. The dashboard and the storage layer reject a schedule that leaves a gap or has an overlap, and name the first gap or overlap.
+4. The budget changes its rate at each range boundary, without clearing blocks, tokens or queued work (same as a share change today). The dashboard shows the share in effect now and the effective calls per minute.
+5. Migration: an account with an explicit share gets one range for the whole week with the lower of its read and write share (an explicit value with an inherited other side uses the explicit value). An account with no explicit share keeps "use the default".
+
+**Consequences.** Replaces the read and write split of D0080; the rest of D0080 (no ceiling, no reserve, base limit before Olist reports one) still holds. Sync still uses what clients leave of the share in effect (D0057).
+
