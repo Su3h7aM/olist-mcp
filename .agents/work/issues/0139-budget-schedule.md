@@ -1,6 +1,6 @@
 # 0139: One budget share with weekly time ranges
 
-- status: open
+- status: in-progress
 - agent: agent-3
 - branch: issue/0139-budget-schedule
 - depends-on: -
