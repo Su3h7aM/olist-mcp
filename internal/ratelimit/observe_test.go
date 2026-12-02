@@ -160,31 +160,34 @@ func TestLowerRateMakesCallersWaitLonger(t *testing.T) {
 
 func TestEffectiveRate(t *testing.T) {
 	cfg := testConfig()
-	cfg.DefaultReadPercent, cfg.DefaultWritePercent = 50, 40
 	b := newRegistry(t, cfg).For("account")
 	assertRates := func(read, write float64) {
 		t.Helper()
-		if r, w := b.quotas[readQuota].effectiveRate(), b.quotas[writeQuota].effectiveRate(); r != read || w != write {
+		if r, w := b.quotas[readQuota].effectiveRate(b.percent), b.quotas[writeQuota].effectiveRate(b.percent); r != read || w != write {
 			t.Fatalf("rates = %g read and %g write, want %g and %g", r, w, read, write)
 		}
 	}
-	setShare := func(read, write int) {
+	setShare := func(percent int) {
 		t.Helper()
-		if err := b.SetShare(accounts.BudgetShare{ReadPercent: read, WritePercent: write}); err != nil {
+		var schedule accounts.Schedule
+		if percent > 0 {
+			schedule = oneShare(percent)
+		}
+		if err := b.SetSchedule(schedule); err != nil {
 			t.Fatal(err)
 		}
 	}
-	assertRates(15, 12)
-	setShare(1, 0)
-	assertRates(0.3, 12)
+	assertRates(15, 15)
+	setShare(1)
+	assertRates(0.3, 0.3)
 	b.Observe(LaneLive, http.StatusOK, headers(headerLimit, "120"))
-	b.Observe(LaneWrite, http.StatusOK, headers(headerLimit, "81"))
-	setShare(0, 0)
-	assertRates(60, 32.4)
-	setShare(100, 25)
-	assertRates(120, 20.25)
+	b.Observe(LaneWrite, http.StatusOK, headers(headerLimit, "80"))
+	setShare(0)
+	assertRates(60, 40)
+	setShare(25)
+	assertRates(30, 20)
 	b.Observe(LaneWrite, http.StatusOK, headers(headerLimit, "140"))
-	assertRates(120, 35)
+	assertRates(30, 35)
 }
 
 func TestRetryAfter(t *testing.T) {

@@ -20,7 +20,8 @@ const pagePolicy = "default-src 'self'; object-src 'none'; base-uri 'none'; fram
 
 // accountForms holds the state of the forms on the account page.
 type accountForms struct {
-	rename, credentials, budget formState
+	rename, credentials formState
+	budget              budgetState
 }
 
 // home lists the accounts. With no account, it opens the form to add one.
@@ -65,22 +66,18 @@ func (d dashboard) showAccount(w http.ResponseWriter, r *http.Request, current s
 }
 
 func (d dashboard) accountView(current session, account storage.AccountSummary, forms accountForms, now time.Time, note notice) rowDetail {
-	forms.rename.formSpec, forms.credentials.formSpec, forms.budget.formSpec = renameSpec, credentialsSpec, budgetSpec
+	forms.rename.formSpec, forms.credentials.formSpec = renameSpec, credentialsSpec
 	if forms.rename.values == nil {
 		forms.rename.values = map[string]string{"name": account.Name}
 	}
 	if forms.credentials.values == nil {
 		forms.credentials.values = map[string]string{"client_id": account.ClientID}
 	}
-	if forms.budget.values == nil {
-		forms.budget.values = map[string]string{
-			admin.BudgetReadField: budgetPercentInput(account.BudgetShare.ReadPercent), admin.BudgetWriteField: budgetPercentInput(account.BudgetShare.WritePercent),
-		}
+	if forms.budget.input.mode == "" {
+		forms.budget.input = budgetInputOf(account.Budget)
+		forms.budget.formSpec = budgetSpecFor(len(forms.budget.input.rows))
 	}
-	budget := admin.AccountBudgetUsage{AccountSummary: account}
-	if d.activity != nil {
-		budget = d.activity.AccountBudget(account)
-	}
+	budget := d.accountBudget(account)
 	return rowDetail{
 		title: account.Name, url: d.accountPath(account.Slug), back: d.base + "/",
 		body: accountDetail(d.base, current.csrf, budget, forms, now, note),
@@ -189,14 +186,6 @@ func (d dashboard) renameAccount(w http.ResponseWriter, r *http.Request, current
 	err := d.accounts.Rename(r.Context(), current.operator(r), slug, r.PostForm.Get("name"))
 	d.finishForm(w, r, err, d.accountEnd(noticeRenamed, slug), renameSpec, func(form formState) {
 		d.showAccount(w, r, current, http.StatusBadRequest, accountForms{rename: form})
-	})
-}
-
-func (d dashboard) editBudget(w http.ResponseWriter, r *http.Request, current session) {
-	slug := r.PathValue("slug")
-	err := d.accounts.EditBudget(r.Context(), current.operator(r), slug, r.PostForm.Get(admin.BudgetReadField), r.PostForm.Get(admin.BudgetWriteField))
-	d.finishForm(w, r, err, d.accountEnd(noticeBudget, slug), budgetSpec, func(form formState) {
-		d.showAccount(w, r, current, http.StatusBadRequest, accountForms{budget: form})
 	})
 }
 

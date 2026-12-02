@@ -20,6 +20,7 @@ Issue 0080 records the 2026-11-29 developer decision to keep the seven Olist tag
 
 ## Pilot sync checks
 
+- After deployment of 0139, on the pilot account: set a schedule in the account dialog (for example 10% in the next hour and 90% outside it), confirm the Usage page shows the share in effect and its calls per minute, wait for the boundary and confirm the share changes with no restart. Check that the migrated account kept its lower share.
 - After deployment of 0135, verify that purchase order list jobs advance past the failed page and publish coverage.
 
 - The pilot plan restricts service-order issue-date filters to a rolling period of approximately 12 months. Each of the eight `situacao` filters returned HTTP 200. After deployment of 0093, verify that the full status sweep publishes coverage.

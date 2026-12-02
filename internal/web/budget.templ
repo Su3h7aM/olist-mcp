@@ -4,17 +4,17 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/ratelimit"
 	"github.com/Su3h7aM/olist-mcp/internal/web/components"
+	"github.com/Su3h7aM/olist-mcp/internal/web/components/solar"
 )
 
-templ budgetForm(path, csrf string, budget admin.AccountBudgetUsage, form formState) {
+templ budgetForm(path, csrf string, budget admin.AccountBudgetUsage, state budgetState) {
 	{{
-		read := budgetPercentInput(budget.BudgetShare.ReadPercent)
-		write := budgetPercentInput(budget.BudgetShare.WritePercent)
-		readChanged := strconv.FormatBool(form.values[admin.BudgetReadField] != read)
-		writeChanged := strconv.FormatBool(form.values[admin.BudgetWriteField] != write)
+		form := state.formState
+		dirty := form.rejected() || state.dirty
 	}}
 	<form
 		id={ form.id + "-form" }
@@ -22,41 +22,99 @@ templ budgetForm(path, csrf string, budget admin.AccountBudgetUsage, form formSt
 		action={ templ.SafeURL(path + "/budget") }
 		novalidate
 		data-warn-unsaved
-		if form.rejected() {
+		if dirty {
 			data-dirty
 		}
-		class={ components.Section, components.Separated, components.Field }
-		data-signals={ "{budgetReadChanged: " + readChanged + ", budgetWriteChanged: " + writeChanged + "}" }
+		class={ components.Section, components.Separated, components.Field, "group/budget" }
+		data-signals={ "{budgetChanged: " + strconv.FormatBool(dirty) + "}" }
+		data-on:input="$budgetChanged = true"
+		data-on:change="$budgetChanged = true"
 		data-on:submit__prevent={ postForm(path + "/budget") }
 	>
 		@formToken(csrf)
 		<h2 class="text-sm font-semibold">Olist request budget</h2>
-		<p class={ components.Hint }>An account share takes precedence. Leave a field blank to use the default.</p>
-		<div class="grid grid-cols-2 gap-3">
-			@budgetPercentField(form, admin.BudgetReadField, "Reads (%)", "$budgetReadChanged", read, budget.DefaultShare.ReadPercent, budget.ReadPerMinute)
-			@budgetPercentField(form, admin.BudgetWriteField, "Writes (%)", "$budgetWriteChanged", write, budget.DefaultShare.WritePercent, budget.WritePerMinute)
+		<p class={ components.Hint }>The share of the Olist limit that the Gateway may use, for reads and for writes.</p>
+		<div class={ components.Field }>
+			@components.Label(form.fieldID(admin.BudgetModeField), "") { Share }
+			@components.Select(form.input(admin.BudgetModeField, components.InputArgs{})) {
+				for _, option := range budgetModeOptions(budget.DefaultPercent) {
+					@components.Option(option.value, state.input.mode, option.label)
+				}
+			}
+			@fieldNote(form, admin.BudgetModeField)
+			<p class={ components.Hint }>{ budgetNowText(budget) }</p>
+		</div>
+		<div class="hidden gap-3 group-has-[option[value=schedule]:checked]/budget:grid">
+			if len(state.input.rows) > 0 {
+				<ol class="divide-y rounded-lg border">
+					for index, row := range state.input.rows {
+						<li>
+							@budgetRow(form, path, index, row)
+						</li>
+					}
+				</ol>
+			}
+			@fieldNote(form, admin.BudgetScheduleField)
+			<div class="flex">
+				@components.Button(components.ButtonArgs{Type: "button", Variant: "outline", Size: "sm", Attributes: templ.Attributes{"data-on:click": postForm(path + "/budget/rows")}}) {
+					@solar.Add()
+					Add range
+				}
+			</div>
 		</div>
 		<div class="flex justify-end">
-			@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: components.Action, Attributes: templ.Attributes{"data-attr:disabled": "!$budgetReadChanged && !$budgetWriteChanged"}}) { Save budget }
+			@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: components.Action, Attributes: templ.Attributes{"data-attr:disabled": "!$budgetChanged"}}) { Save budget }
 		</div>
 	</form>
 }
 
-templ budgetPercentField(form formState, name, label, signal, stored string, defaultPercent int, perMinute float64) {
+templ budgetRow(form formState, path string, index int, row admin.BudgetRow) {
+	{{
+		number := strconv.Itoa(index + 1)
+		days := admin.BudgetRowField(index, admin.BudgetDaysPart)
+	}}
+	<div class="grid gap-3 p-3">
+		<div class="flex items-center justify-between gap-3">
+			<p class="text-sm font-medium">Range { number }</p>
+			@components.Button(components.ButtonArgs{Type: "button", Variant: "ghost", Size: "icon", Attributes: templ.Attributes{
+				"aria-label":    "Remove range " + number,
+				"data-on:click": postForm(path + "/budget/rows?remove=" + strconv.Itoa(index)),
+			}}) {
+				@solar.Close("")
+			}
+		</div>
+		<div class={ components.Field }>
+			<fieldset
+				id={ form.fieldID(days) }
+				class="flex flex-wrap gap-x-4"
+				if form.problems[days] != "" {
+					aria-invalid="true"
+					aria-describedby={ form.fieldID(days) + "-note" }
+				}
+			>
+				<legend class="sr-only">Days of range { number }</legend>
+				for _, day := range accounts.WeekFromMonday {
+					<label class="flex min-h-10 items-center gap-2 text-sm">
+						@components.Checkbox(admin.BudgetRowField(index, admin.BudgetDayPart(day)), "1", row.Days.Has(day), false)
+						{ weekdayLabels[day] }
+					</label>
+				}
+			</fieldset>
+			@fieldNote(form, days)
+		</div>
+		<div class="grid grid-cols-3 gap-3">
+			@budgetRowField(form, admin.BudgetRowField(index, admin.BudgetStartPart), "Start", row.Start, templ.Attributes{"type": "time"})
+			@budgetRowField(form, admin.BudgetRowField(index, admin.BudgetEndPart), "End", row.End, templ.Attributes{"type": "time"})
+			@budgetRowField(form, admin.BudgetRowField(index, admin.BudgetPercentPart), "Share (%)", row.Percent, templ.Attributes{"inputmode": "numeric", "pattern": admin.BudgetPercentPattern})
+		</div>
+	</div>
+}
+
+templ budgetRowField(form formState, name, label, value string, attributes templ.Attributes) {
 	<div class={ components.Field }>
 		@components.Label(form.fieldID(name), "") { { label } }
-		@components.Input(form.input(name, components.InputArgs{Autocomplete: "off", Attributes: templ.Attributes{
-			"inputmode":     "numeric",
-			"pattern":       admin.BudgetPercentPattern,
-			"data-on:input": signal + " = el.value !== " + jsString(stored),
-		}}))
+		@components.Input(form.rowInput(name, value, attributes))
 		@fieldNote(form, name)
-		if defaultPercent > 0 {
-			<p class={ components.Hint }>{ budgetShareText(0, defaultPercent) }</p>
-		}
-		if perMinute > 0 {
-			<p class={ components.Hint }>{ budgetRateText(perMinute) }</p>
-		}
 	</div>
 }
 
@@ -76,9 +134,10 @@ templ budgetUsage(base string, budgets []admin.AccountBudgetUsage) {
 							<span class="block break-all font-mono text-xs text-muted-foreground">{ account.Slug }</span>
 						}
 					}
-					<dl class="grid grid-cols-2 gap-2">
-						@budgetUsageShare("Read share", account.BudgetShare.ReadPercent, account.DefaultShare.ReadPercent, account.ReadPerMinute)
-						@budgetUsageShare("Write share", account.BudgetShare.WritePercent, account.DefaultShare.WritePercent, account.WritePerMinute)
+					<dl class="grid grid-cols-3 gap-2">
+						@budgetUsageValue("Share", budgetShareText(account))
+						@budgetUsageValue("Read rate", budgetUsageRate(account.ReadPerMinute))
+						@budgetUsageValue("Write rate", budgetUsageRate(account.WritePerMinute))
 					</dl>
 					<dl class="grid grid-cols-4 gap-2">
 						@budgetUsageValue("Live", strconv.Itoa(account.Starts[ratelimit.LaneLive]))
@@ -97,32 +156,4 @@ templ budgetUsageValue(label, value string) {
 		<dt class={ components.Hint, "break-words" }>{ label }</dt>
 		<dd class="tabular-nums">{ value }</dd>
 	</div>
-}
-
-templ budgetUsageShare(label string, percent, defaultPercent int, perMinute float64) {
-	<div class="min-w-0">
-		<dt class={ components.Hint }>{ label }</dt>
-		<dd class="tabular-nums">{ budgetShareText(percent, defaultPercent) }</dd>
-		if perMinute > 0 {
-			<dd class={ components.Hint }>{ budgetRateText(perMinute) }</dd>
-		}
-	</div>
-}
-
-func budgetPercentInput(percent int) string {
-	if percent == 0 {
-		return ""
-	}
-	return strconv.Itoa(percent)
-}
-
-func budgetShareText(percent, defaultPercent int) string {
-	if percent == 0 {
-		return "Default (" + strconv.Itoa(defaultPercent) + "%)"
-	}
-	return strconv.Itoa(percent) + "%"
-}
-
-func budgetRateText(perMinute float64) string {
-	return strconv.FormatFloat(perMinute, 'f', -1, 64) + " calls/min"
 }

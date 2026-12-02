@@ -85,7 +85,6 @@ var (
 	}}
 	credentialSpec = formSpec{id: formCredential, fields: []formFieldSpec{{"name", "The client that uses it. It shows in the access log."}}}
 	rateSpec       = formSpec{id: formRate, fields: []formFieldSpec{{"rate", "Empty: only the limit of each account applies."}}}
-	budgetSpec     = formSpec{id: formBudget, fields: []formFieldSpec{{admin.BudgetReadField, ""}, {admin.BudgetWriteField, ""}}}
 )
 
 const clientIDHint = "From the app you created in the Olist developer area."

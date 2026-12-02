@@ -21,7 +21,7 @@ type AccountStore interface {
 	AccountSummaries(context.Context) ([]storage.AccountSummary, error)
 	AddAccount(context.Context, string, string, string, []byte, storage.AuditEvent) (accounts.Account, error)
 	RenameAccount(context.Context, string, string, storage.AuditEvent) error
-	UpdateBudgetShare(context.Context, string, accounts.BudgetShare, storage.AuditEvent) (string, error)
+	UpdateBudgetSchedule(context.Context, string, accounts.Schedule, storage.AuditEvent) (string, error)
 	DisableAccount(context.Context, string, storage.AuditEvent) error
 	EnableAccount(context.Context, string, storage.AuditEvent) error
 	UpdateClientCredentials(context.Context, string, string, []byte, storage.AuditEvent) error
@@ -85,11 +85,16 @@ func collectFormErrors(results ...error) error {
 		if err == nil {
 			continue
 		}
+		var many FormErrors
 		var field FormError
-		if !errors.As(err, &field) {
+		switch {
+		case errors.As(err, &many):
+			fields = append(fields, many...)
+		case errors.As(err, &field):
+			fields = append(fields, field)
+		default:
 			return err
 		}
-		fields = append(fields, field)
 	}
 	switch len(fields) {
 	case 0:
@@ -128,34 +133,6 @@ func (a *Accounts) Rename(ctx context.Context, actor Actor, slug, name string) e
 		return err
 	}
 	return a.store.RenameAccount(ctx, slug, name, actor.audit("account.rename"))
-}
-
-const (
-	BudgetReadField      = "read_percent"
-	BudgetWriteField     = "write_percent"
-	BudgetPercentRule    = "Enter a whole number from 1 to 100."
-	BudgetPercentPattern = `[1-9][0-9]?|100`
-)
-
-func (a *Accounts) EditBudget(ctx context.Context, actor Actor, slug, read, write string) error {
-	readPercent, readErr := budgetPercent(BudgetReadField, read)
-	writePercent, writeErr := budgetPercent(BudgetWriteField, write)
-	if err := collectFormErrors(readErr, writeErr, validateSlug(slug)); err != nil {
-		return err
-	}
-	_, err := a.store.UpdateBudgetShare(ctx, slug, accounts.BudgetShare{ReadPercent: readPercent, WritePercent: writePercent}, actor.audit("account.budget"))
-	return err
-}
-
-func budgetPercent(field, text string) (int, error) {
-	if text == "" {
-		return 0, nil
-	}
-	percent, err := strconv.Atoi(text)
-	if err != nil || !accounts.ValidBudgetPercent(percent) || strconv.Itoa(percent) != text {
-		return 0, FormError{field, BudgetPercentRule}
-	}
-	return percent, nil
 }
 
 // EditCredentials replaces the client ID and secret of an account, for

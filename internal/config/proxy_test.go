@@ -23,8 +23,7 @@ func TestProxyDefaultsAreValid(t *testing.T) {
 
 func TestProxyOverrides(t *testing.T) {
 	for name, value := range map[string]string{
-		defaultReadPercentEnv:                 "70",
-		defaultWritePercentEnv:                "29",
+		defaultPercentEnv:                     "70",
 		"GATEWAY_BUDGET_BURST":                "4",
 		"GATEWAY_BUDGET_MAX_CONCURRENT":       "4",
 		"GATEWAY_BUDGET_MAX_BLOCK":            "3m",
@@ -38,7 +37,7 @@ func TestProxyOverrides(t *testing.T) {
 		t.Setenv(name, value)
 	}
 	var want Proxy
-	want.Budget = ratelimit.Config{DefaultReadPercent: 70, DefaultWritePercent: 29, Burst: 4, MaxConcurrent: 4, MaxBlock: 3 * time.Minute}
+	want.Budget = ratelimit.Config{DefaultPercent: 70, Burst: 4, MaxConcurrent: 4, MaxBlock: 3 * time.Minute}
 	want.Retry.Attempts, want.Retry.BaseDelay, want.Retry.MaxDelay = 6, time.Second, 7*time.Second
 	want.RequestTimeout, want.UpstreamTimeout, want.MaxResponseBytes = 90*time.Second, 8*time.Second, 1024
 	if p, err := loadProxy(); err != nil || p != want {
@@ -74,32 +73,38 @@ func TestProxyRejectsMalformedValues(t *testing.T) {
 	}
 }
 
-func TestProxyRejectsInvalidDefaultBudgetShares(t *testing.T) {
-	for _, name := range []string{defaultReadPercentEnv, defaultWritePercentEnv} {
-		t.Run(name, func(t *testing.T) {
-			for _, value := range []string{"0", "101", "1.5"} {
-				t.Setenv(name, value)
-				_, err := loadProxy()
-				if err == nil || !strings.Contains(err.Error(), name) || !strings.Contains(err.Error(), "between 1 and 100") {
-					t.Errorf("loadProxy error for %s=%s = %v", name, value, err)
-				}
-			}
-		})
+func TestProxyRejectsInvalidDefaultBudgetShare(t *testing.T) {
+	for _, value := range []string{"0", "101", "1.5"} {
+		t.Setenv(defaultPercentEnv, value)
+		_, err := loadProxy()
+		if err == nil || !strings.Contains(err.Error(), defaultPercentEnv) || !strings.Contains(err.Error(), "between 1 and 100") {
+			t.Errorf("loadProxy error for %s=%s = %v", defaultPercentEnv, value, err)
+		}
+	}
+}
+
+func TestReportBudgetShowsTheOneDefaultShare(t *testing.T) {
+	t.Setenv(defaultPercentEnv, "65")
+	var out strings.Builder
+	if err := ReportBudget(&out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(out.String(), "GATEWAY_BUDGET_DEFAULT_PERCENT=65\n") || strings.Contains(out.String(), "READ") || strings.Contains(out.String(), "WRITE") {
+		t.Fatalf("budget report = %q", out.String())
 	}
 }
 
 func TestLoadRejectsRemovedBudgetSettings(t *testing.T) {
-	for name, replacement := range map[string]string{
-		"GATEWAY_BUDGET_PER_MINUTE":       defaultReadPercentEnv,
-		"GATEWAY_BUDGET_WRITE_PER_MINUTE": defaultWritePercentEnv,
-		"GATEWAY_BUDGET_RESERVE":          defaultReadPercentEnv + " and " + defaultWritePercentEnv,
+	for _, name := range []string{
+		"GATEWAY_BUDGET_PER_MINUTE", "GATEWAY_BUDGET_WRITE_PER_MINUTE", "GATEWAY_BUDGET_RESERVE",
+		"GATEWAY_BUDGET_DEFAULT_READ_PERCENT", "GATEWAY_BUDGET_DEFAULT_WRITE_PERCENT",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("GATEWAY_DATABASE_URL", "postgres://localhost/test")
 			for _, value := range []string{"30", ""} {
 				t.Setenv(name, value)
 				_, err := Load()
-				if err == nil || !strings.Contains(err.Error(), name+" was removed") || !strings.Contains(err.Error(), replacement) {
+				if err == nil || !strings.Contains(err.Error(), name+" was removed") || !strings.Contains(err.Error(), defaultPercentEnv) {
 					t.Errorf("Load error for %s=%q = %v", name, value, err)
 				}
 			}

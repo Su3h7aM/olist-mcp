@@ -29,21 +29,19 @@ type Proxy struct {
 }
 
 const (
-	defaultBudgetPercent   = 50
-	defaultReadPercentEnv  = "GATEWAY_BUDGET_DEFAULT_READ_PERCENT"
-	defaultWritePercentEnv = "GATEWAY_BUDGET_DEFAULT_WRITE_PERCENT"
-	budgetBurstEnv         = "GATEWAY_BUDGET_BURST"
-	budgetConcurrentEnv    = "GATEWAY_BUDGET_MAX_CONCURRENT"
-	budgetBlockEnv         = "GATEWAY_BUDGET_MAX_BLOCK"
+	defaultBudgetPercent = 50
+	defaultPercentEnv    = "GATEWAY_BUDGET_DEFAULT_PERCENT"
+	budgetBurstEnv       = "GATEWAY_BUDGET_BURST"
+	budgetConcurrentEnv  = "GATEWAY_BUDGET_MAX_CONCURRENT"
+	budgetBlockEnv       = "GATEWAY_BUDGET_MAX_BLOCK"
 )
 
 func defaultBudget() ratelimit.Config {
 	return ratelimit.Config{
-		DefaultReadPercent:  defaultBudgetPercent,
-		DefaultWritePercent: defaultBudgetPercent,
-		Burst:               3,
-		MaxConcurrent:       2,
-		MaxBlock:            2 * time.Minute,
+		DefaultPercent: defaultBudgetPercent,
+		Burst:          3,
+		MaxConcurrent:  2,
+		MaxBlock:       2 * time.Minute,
 	}
 }
 
@@ -80,19 +78,17 @@ func loadProxy() (Proxy, error) {
 }
 
 func loadBudget() (ratelimit.Config, error) {
-	for _, legacy := range []struct{ name, replacements string }{
-		{"GATEWAY_BUDGET_PER_MINUTE", defaultReadPercentEnv},
-		{"GATEWAY_BUDGET_WRITE_PER_MINUTE", defaultWritePercentEnv},
-		{"GATEWAY_BUDGET_RESERVE", defaultReadPercentEnv + " and " + defaultWritePercentEnv},
+	for _, legacy := range []string{
+		"GATEWAY_BUDGET_PER_MINUTE", "GATEWAY_BUDGET_WRITE_PER_MINUTE", "GATEWAY_BUDGET_RESERVE",
+		"GATEWAY_BUDGET_DEFAULT_READ_PERCENT", "GATEWAY_BUDGET_DEFAULT_WRITE_PERCENT",
 	} {
-		if _, ok := os.LookupEnv(legacy.name); ok {
-			return ratelimit.Config{}, fmt.Errorf("%s was removed. Unset it and use %s to set the default share (1 to 100 percent)", legacy.name, legacy.replacements)
+		if _, ok := os.LookupEnv(legacy); ok {
+			return ratelimit.Config{}, fmt.Errorf("%s was removed. Unset it and use %s to set the default share (1 to 100 percent)", legacy, defaultPercentEnv)
 		}
 	}
 	budget := defaultBudget()
 	err := errors.Join(
-		override(defaultReadPercentEnv, &budget.DefaultReadPercent, parseBudgetPercent),
-		override(defaultWritePercentEnv, &budget.DefaultWritePercent, parseBudgetPercent),
+		override(defaultPercentEnv, &budget.DefaultPercent, parseBudgetPercent),
 		override(budgetBurstEnv, &budget.Burst, parseShortLimit),
 		override(budgetConcurrentEnv, &budget.MaxConcurrent, parseShortLimit),
 		override(budgetBlockEnv, &budget.MaxBlock, time.ParseDuration),
@@ -106,8 +102,8 @@ func ReportBudget(w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(w, "%s=%d\n%s=%d\n%s=%d\n%s=%d\n%s=%s\n",
-		defaultReadPercentEnv, budget.DefaultReadPercent, defaultWritePercentEnv, budget.DefaultWritePercent,
+	_, err = fmt.Fprintf(w, "%s=%d\n%s=%d\n%s=%d\n%s=%s\n",
+		defaultPercentEnv, budget.DefaultPercent,
 		budgetBurstEnv, budget.Burst, budgetConcurrentEnv, budget.MaxConcurrent, budgetBlockEnv, budget.MaxBlock)
 	return err
 }

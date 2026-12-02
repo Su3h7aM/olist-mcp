@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"sync"
 	"time"
 
@@ -28,13 +29,19 @@ type Budget struct {
 	wakeAt       time.Time
 	wakeID       uint64
 	stats        Stats
+
+	// percent is the share in effect, for both quotas. It follows schedule
+	// through shareTimer, which fires at each boundary of the schedule.
+	percent    int
+	schedule   accounts.Schedule
+	shareTimer Timer
+	shareID    uint64
 }
 
 type minuteQuota struct {
 	limiter      *rate.Limiter
 	blockedUntil time.Time
 	reported     uint64
-	percent      int
 }
 
 type requestStart struct {
@@ -42,16 +49,16 @@ type requestStart struct {
 	lane Lane
 }
 
-func (q *minuteQuota) effectiveRate() float64 {
+func (q *minuteQuota) effectiveRate(percent int) float64 {
 	base := q.reported
 	if base == 0 {
 		base = olistBaseLimit
 	}
-	return float64(base) * float64(q.percent) / 100
+	return float64(base) * float64(percent) / 100
 }
 
-func (q *minuteQuota) updateRate(now time.Time) {
-	limit := perMinute(q.effectiveRate())
+func (q *minuteQuota) updateRate(now time.Time, percent int) {
+	limit := perMinute(q.effectiveRate(percent))
 	if q.limiter.Limit() != limit {
 		q.limiter.SetLimitAt(now, limit)
 	}
@@ -155,12 +162,12 @@ type LaneUsage [laneCount]int
 func (b *Budget) usage() BudgetUsage {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	var usage BudgetUsage
+	usage := BudgetUsage{Percent: b.percent}
 	if q := &b.quotas[readQuota]; q.reported != 0 {
-		usage.ReadPerMinute = q.effectiveRate()
+		usage.ReadPerMinute = q.effectiveRate(b.percent)
 	}
 	if q := &b.quotas[writeQuota]; q.reported != 0 {
-		usage.WritePerMinute = q.effectiveRate()
+		usage.WritePerMinute = q.effectiveRate(b.percent)
 	}
 	cutoff := b.cfg.Clock.Now().Add(-window)
 	for offset := 1; offset <= len(b.starts); offset++ {
@@ -173,24 +180,47 @@ func (b *Budget) usage() BudgetUsage {
 	return usage
 }
 
-// SetShare changes both rates without clearing blocks, tokens or queued work.
-func (b *Budget) SetShare(share accounts.BudgetShare) error {
-	if !share.Valid() {
-		return fmt.Errorf("ratelimit: share must be between 1 and 100 percent")
+// SetSchedule sets the weekly share of the account. An empty schedule uses
+// the default share. The rates change now and at each boundary of the
+// schedule, without clearing blocks, tokens or queued work.
+func (b *Budget) SetSchedule(schedule accounts.Schedule) error {
+	if err := schedule.Validate(); err != nil {
+		return fmt.Errorf("ratelimit: %w", err)
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	now := b.cfg.Clock.Now()
-	defaults := b.cfg.defaultPercents()
-	for kind, percent := range [quotaCount]int{share.ReadPercent, share.WritePercent} {
-		if percent == 0 {
-			percent = defaults[kind]
-		}
-		b.quotas[kind].percent = percent
-		b.quotas[kind].updateRate(now)
+	b.schedule = slices.Clone(schedule)
+	b.applyShare(b.cfg.Clock.Now())
+	return nil
+}
+
+// applyShare takes the share in effect at now from the schedule, changes the
+// rates and plans the next boundary. Its caller holds mu.
+func (b *Budget) applyShare(now time.Time) {
+	var next time.Time
+	b.percent = b.cfg.DefaultPercent
+	if !b.schedule.UsesDefault() {
+		b.percent, next = b.schedule.At(now)
+	}
+	for kind := range b.quotas {
+		b.quotas[kind].updateRate(now, b.percent)
+	}
+	b.shareID++
+	if b.shareTimer != nil {
+		b.shareTimer.Stop()
+		b.shareTimer = nil
+	}
+	if !next.IsZero() {
+		id := b.shareID
+		b.shareTimer = b.cfg.Clock.AfterFunc(next.Sub(now), func() {
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			if id == b.shareID {
+				b.applyShare(b.cfg.Clock.Now())
+			}
+		})
 	}
 	b.dispatch(now)
-	return nil
 }
 
 func (b *Budget) release() {

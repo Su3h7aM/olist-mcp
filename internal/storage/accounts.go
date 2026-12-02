@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -27,7 +28,9 @@ const enableAccount = `UPDATE accounts a SET status=CASE
 
 type AccountSummary struct {
 	accounts.Account
-	BudgetShare   accounts.BudgetShare
+	// Budget is the weekly share of the account. It is empty when the account
+	// uses the default share.
+	Budget        accounts.Schedule
 	AccessExpiry  *time.Time
 	RefreshExpiry *time.Time
 	// ClientID is the OAuth client ID; it is not a secret.
@@ -48,16 +51,23 @@ type AccountSummary struct {
 func (s *Store) AccountSummaries(ctx context.Context) ([]AccountSummary, error) {
 	rows, err := s.pool.Query(ctx, `SELECT a.id::text,a.slug,a.name,a.status,t.access_expires_at,t.refresh_expires_at,
  t.account_id IS NOT NULL,a.identity_key_id IS NOT NULL OR t.account_id IS NOT NULL,coalesce(a.authorization_failure,''),a.authorization_failed_at,coalesce(c.client_id,''),a.credentials_unverified,
- coalesce(a.budget_read_percent,0),coalesce(a.budget_write_percent,0)
+ a.budget_schedule
  FROM accounts a LEFT JOIN oauth_tokens t ON t.account_id=a.id LEFT JOIN client_credentials c ON c.account_id=a.id ORDER BY a.slug`)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (AccountSummary, error) {
 		var summary AccountSummary
+		var schedule []byte
 		err := row.Scan(&summary.ID, &summary.Slug, &summary.Name, &summary.Status, &summary.AccessExpiry, &summary.RefreshExpiry,
 			&summary.HasTokens, &summary.Authorized, &summary.Failure, &summary.FailedAt, &summary.ClientID, &summary.CredentialsUnverified,
-			&summary.BudgetShare.ReadPercent, &summary.BudgetShare.WritePercent)
+			&schedule)
+		if err == nil && schedule != nil {
+			summary.Budget, err = accounts.ParseSchedule(schedule)
+			if err != nil {
+				err = fmt.Errorf("budget schedule of account %s: %w", summary.Slug, err)
+			}
+		}
 		return summary, err
 	})
 }
@@ -67,9 +77,22 @@ func (s *Store) RenameAccount(ctx context.Context, slug, name string, event Audi
 	return err
 }
 
-func (s *Store) UpdateBudgetShare(ctx context.Context, slug string, share accounts.BudgetShare, event AuditEvent) (string, error) {
-	return s.updateAccount(ctx, event, `UPDATE accounts SET budget_read_percent=NULLIF($2,0),budget_write_percent=NULLIF($3,0),updated_at=now()
- WHERE slug=$1 RETURNING id::text`, slug, share.ReadPercent, share.WritePercent)
+// UpdateBudgetSchedule replaces the weekly budget share of an account. An
+// empty schedule means the default share. It refuses a schedule that is not
+// valid, so no write path stores one.
+func (s *Store) UpdateBudgetSchedule(ctx context.Context, slug string, schedule accounts.Schedule, event AuditEvent) (string, error) {
+	if err := schedule.Validate(); err != nil {
+		return "", fmt.Errorf("budget schedule: %w", err)
+	}
+	var stored any
+	if !schedule.UsesDefault() {
+		data, err := json.Marshal(schedule)
+		if err != nil {
+			return "", err
+		}
+		stored = string(data)
+	}
+	return s.updateAccount(ctx, event, `UPDATE accounts SET budget_schedule=$2::jsonb,updated_at=now() WHERE slug=$1 RETURNING id::text`, slug, stored)
 }
 
 func (s *Store) DisableAccount(ctx context.Context, slug string, event AuditEvent) error {

@@ -188,8 +188,12 @@ func TestAccountUseCasesCollectFieldErrors(t *testing.T) {
 		{"rename", func() error { return useCases.Rename(ctx, actor, "Bad Slug", "") }, FormErrors{
 			{"name", MissingName}, {"slug", SlugRule},
 		}},
-		{"budget", func() error { return useCases.EditBudget(ctx, actor, "example", "0", "101") }, FormErrors{
-			{BudgetReadField, BudgetPercentRule}, {BudgetWriteField, BudgetPercentRule},
+		{"budget", func() error {
+			return useCases.EditBudget(ctx, actor, "Bad Slug", BudgetModeSchedule, []BudgetRow{{Start: "8:00", End: "18:00", Percent: "101"}})
+		}, FormErrors{
+			{BudgetRowField(0, BudgetDaysPart), "Choose at least one day."},
+			{BudgetRowField(0, BudgetStartPart), "Enter a time from 00:00 to 23:59, like 08:00."},
+			{BudgetRowField(0, BudgetPercentPart), BudgetPercentRule}, {"slug", SlugRule},
 		}},
 		{"credentials", func() error { return useCases.EditCredentials(ctx, actor, "example", "", []byte{0xff}) }, FormErrors{
 			{"client_id", MissingClientID}, {"client_secret", "This client secret is not valid."},

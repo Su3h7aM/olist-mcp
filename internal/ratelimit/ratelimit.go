@@ -77,8 +77,8 @@ func (lane Lane) quota() quotaKind {
 
 // Config sets the defaults and request controls for account budgets.
 type Config struct {
-	DefaultReadPercent  int
-	DefaultWritePercent int
+	// DefaultPercent is the share of an account with no schedule (D0084).
+	DefaultPercent int
 	// Burst is the number of requests that can start with no pause between them.
 	Burst int
 	// MaxConcurrent is the number of requests that can be in flight.
@@ -91,10 +91,8 @@ type Config struct {
 
 func (c Config) validate() error {
 	switch {
-	case !accounts.ValidBudgetPercent(c.DefaultReadPercent):
-		return errors.New("ratelimit: DefaultReadPercent must be between 1 and 100")
-	case !accounts.ValidBudgetPercent(c.DefaultWritePercent):
-		return errors.New("ratelimit: DefaultWritePercent must be between 1 and 100")
+	case !accounts.ValidBudgetPercent(c.DefaultPercent):
+		return errors.New("ratelimit: DefaultPercent must be between 1 and 100")
 	case c.MaxBlock <= 0:
 		return errors.New("ratelimit: MaxBlock must be positive")
 	}
@@ -134,21 +132,21 @@ func (r *Registry) For(accountID string) *Budget {
 	defer r.mu.Unlock()
 	b, ok := r.budgets[accountID]
 	if !ok {
-		b = &Budget{cfg: r.cfg}
-		for kind, percent := range r.cfg.defaultPercents() {
+		b = &Budget{cfg: r.cfg, percent: r.cfg.DefaultPercent}
+		for kind := range b.quotas {
 			quota := &b.quotas[kind]
-			quota.percent = percent
-			quota.limiter = rate.NewLimiter(perMinute(quota.effectiveRate()), r.cfg.Burst)
+			quota.limiter = rate.NewLimiter(perMinute(quota.effectiveRate(b.percent)), r.cfg.Burst)
 		}
 		r.budgets[accountID] = b
 	}
 	return b
 }
 
-// BudgetUsage shows the default shares, observed rates and starts in the last minute.
-// A zero rate means Olist has not reported that limit yet.
+// BudgetUsage shows the share in effect now, the default share, observed
+// rates and starts in the last minute. A zero rate means Olist has not
+// reported that limit yet.
 type BudgetUsage struct {
-	DefaultShare                  accounts.BudgetShare
+	DefaultPercent, Percent       int
 	ReadPerMinute, WritePerMinute float64
 	Starts                        LaneUsage
 }
@@ -157,16 +155,12 @@ func (r *Registry) Usage(accountID string) BudgetUsage {
 	r.mu.Lock()
 	budget := r.budgets[accountID]
 	r.mu.Unlock()
-	var usage BudgetUsage
+	usage := BudgetUsage{Percent: r.cfg.DefaultPercent}
 	if budget != nil {
 		usage = budget.usage()
 	}
-	usage.DefaultShare = accounts.BudgetShare{ReadPercent: r.cfg.DefaultReadPercent, WritePercent: r.cfg.DefaultWritePercent}
+	usage.DefaultPercent = r.cfg.DefaultPercent
 	return usage
-}
-
-func (c Config) defaultPercents() [quotaCount]int {
-	return [quotaCount]int{c.DefaultReadPercent, c.DefaultWritePercent}
 }
 
 func perMinute(n float64) rate.Limit {

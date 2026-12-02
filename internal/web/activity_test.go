@@ -115,7 +115,7 @@ func newActivityFixture(t *testing.T) activityFixture {
 	accountStore := &securityAccountStore{loginStore: base, list: []storage.AccountSummary{summary("north", "North Store", accounts.StatusActive)}}
 	credentials := &credentialStore{list: []storage.Credential{{ID: "partner", Name: "Collection partner", TokenPrefix: "olgw_partner1", Status: storage.CredentialStatusActive}}}
 	store := &activityStore{accounts: accountStore.list}
-	budgets, err := ratelimit.NewRegistry(ratelimit.Config{DefaultReadPercent: 50, DefaultWritePercent: 50, Burst: 4, MaxConcurrent: 4, MaxBlock: time.Minute})
+	budgets, err := ratelimit.NewRegistry(ratelimit.Config{DefaultPercent: 50, Burst: 4, MaxConcurrent: 4, MaxBlock: time.Minute})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -350,7 +350,7 @@ func TestLiveViewRefusesAPastPeriod(t *testing.T) {
 func TestUsagePage(t *testing.T) {
 	f := newActivityFixture(t)
 	body := f.get("/usage", http.StatusOK)
-	mustContain(t, "empty usage", body, "No requests in this period.", "Olist requests by account", "Read share", "Write share", "50%", "Read-through", `href="/operator/accounts/north"`)
+	mustContain(t, "empty usage", body, "No requests in this period.", "Olist requests by account", "Share", "50% (default)", "Read rate", "Write rate", "Read-through", `href="/operator/accounts/north"`)
 	if count := strings.Count(body, `class="tabular-nums">1</dd>`); count != 4 {
 		t.Fatalf("lanes showing one upstream request = %d, want 4", count)
 	}

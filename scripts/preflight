@@ -70,5 +70,5 @@ if ! budgets=$(timeout 10 "${CONTAINER_ENGINE:-podman}" compose \
     exit 1
 fi
 printf '%s\n' "$budgets"
-echo 'preflight: a share set in the dashboard takes precedence over the default share'
+echo 'preflight: a schedule set in the dashboard takes precedence over the default share'
 echo 'preflight: passed (no secret was printed, no secret file was read, no Olist call was made)'

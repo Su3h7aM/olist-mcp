@@ -210,7 +210,7 @@ func TestTokenFailures(t *testing.T) {
 func TestEveryAttemptUsesBudget(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newHarness(reply{status: 503})
-		h.budget.DefaultReadPercent, h.budget.Burst = 2, 2
+		h.budget.DefaultPercent, h.budget.Burst = 2, 2
 		h.options.Timeout = 30 * time.Second
 		start := time.Now()
 		w := get(t, h.handler(t), ordersURL)

@@ -6,14 +6,12 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
-
-	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 )
 
 func TestNewRegistryRejectsBadConfig(t *testing.T) {
 	for name, change := range map[string]func(*Config){
-		"no rate":            func(c *Config) { c.DefaultReadPercent = 0 },
-		"no write rate":      func(c *Config) { c.DefaultWritePercent = 101 },
+		"no rate":            func(c *Config) { c.DefaultPercent = 0 },
+		"excess rate":        func(c *Config) { c.DefaultPercent = 101 },
 		"no spare token":     func(c *Config) { c.Burst = 1 },
 		"no spare slot":      func(c *Config) { c.MaxConcurrent = 1 },
 		"excess burst":       func(c *Config) { c.Burst = 5 },
@@ -87,7 +85,7 @@ func TestAccountsAreIndependent(t *testing.T) {
 		r := newRegistry(t, cfg)
 		a, b := r.For("a"), r.For("b")
 
-		if err := a.SetShare(accounts.BudgetShare{ReadPercent: 10, WritePercent: 75}); err != nil {
+		if err := a.SetSchedule(oneShare(10)); err != nil {
 			t.Fatal(err)
 		}
 		// Account a uses a slot and a token, and gets a block.

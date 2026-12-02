@@ -59,7 +59,7 @@ func (b *Budget) Observe(lane Lane, status int, h http.Header) (limited bool) {
 	quota := &b.quotas[lane.quota()]
 	if status >= http.StatusOK && status < http.StatusMultipleChoices && hasLimit && limit > 0 {
 		quota.reported = limit
-		quota.updateRate(now)
+		quota.updateRate(now, b.percent)
 	}
 
 	reset, hasReset := b.cfg.reset(h)

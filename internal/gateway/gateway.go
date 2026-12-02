@@ -81,7 +81,7 @@ func New(c config.Config, d Dependencies) (*Gateway, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := loadBudgetShares(d.Store, budgets); err != nil {
+	if err := loadBudgetSchedules(d.Store, budgets); err != nil {
 		return nil, err
 	}
 	metrics := telemetry.NewRegistry()

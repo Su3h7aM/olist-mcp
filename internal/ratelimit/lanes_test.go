@@ -6,8 +6,6 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
-
-	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 )
 
 func TestPriorityOverSlotsAndTokens(t *testing.T) {
@@ -230,7 +228,7 @@ func TestShareChangeReschedulesQueuedWork(t *testing.T) {
 		budget, clock := newBudget(t, testConfig())
 		budget.Observe(LaneLive, http.StatusOK, headers(headerLimit, "50"))
 		budget.Observe(LaneWrite, http.StatusOK, headers(headerLimit, "30"))
-		if err := budget.SetShare(accounts.BudgetShare{ReadPercent: 20, WritePercent: 100}); err != nil {
+		if err := budget.SetSchedule(oneShare(20)); err != nil {
 			t.Fatal(err)
 		}
 		for range 2 {
@@ -239,15 +237,15 @@ func TestShareChangeReschedulesQueuedWork(t *testing.T) {
 		waiting := start(t.Context(), budget)
 		clock.advance(600 * time.Millisecond)
 		mustPending(t, waiting)
-		if err := budget.SetShare(accounts.BudgetShare{ReadPercent: 100, WritePercent: 10}); err != nil {
+		if err := budget.SetSchedule(oneShare(100)); err != nil {
 			t.Fatal(err)
 		}
 		clock.advance(1080*time.Millisecond - time.Nanosecond)
 		mustPending(t, waiting)
 		clock.advance(time.Nanosecond)
 		mustGrant(t, waiting)()
-		if got := budget.quotas[writeQuota].limiter.Limit(); got != perMinute(3) {
-			t.Fatalf("updated write rate = %v, want %v", got, perMinute(3))
+		if got := budget.quotas[writeQuota].limiter.Limit(); got != perMinute(30) {
+			t.Fatalf("updated write rate = %v, want %v", got, perMinute(30))
 		}
 	})
 }

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -63,44 +64,62 @@ func TestAccountCredentialsFailureAndDeletePostgres(t *testing.T) {
 
 	a := add("creds_")
 	other := add("budget_")
-	defaultShare := accounts.BudgetShare{}
-	if got, _ := summary(a.Slug); got.BudgetShare != defaultShare {
-		t.Fatalf("default budget share = %+v", got.BudgetShare)
+	if got, _ := summary(a.Slug); !got.Budget.UsesDefault() {
+		t.Fatalf("default budget = %+v", got.Budget)
 	}
-	share := accounts.BudgetShare{ReadPercent: 80, WritePercent: 25}
+	weekdays := accounts.WeekdaySet(time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday)
+	schedule := accounts.Schedule{
+		{Days: weekdays, Start: 8 * 60, End: 18 * 60, Percent: 10},
+		{Days: weekdays, Start: 18 * 60, End: 8 * 60, Percent: 90},
+		{Days: accounts.WeekdaySet(time.Saturday, time.Sunday), Start: 8 * 60, End: 8 * 60, Percent: 90},
+	}
 	budgetEvent := AuditEvent{Action: "account.budget"}
-	if id, err := s.UpdateBudgetShare(ctx, a.Slug, share, budgetEvent); err != nil || id != a.ID {
+	if id, err := s.UpdateBudgetSchedule(ctx, a.Slug, schedule, budgetEvent); err != nil || id != a.ID {
 		t.Fatalf("budget update = %q, %v", id, err)
 	}
 	badAudit := AuditEvent{Action: budgetEvent.Action, ActorID: "invalid-uuid"}
-	if id, err := s.UpdateBudgetShare(ctx, a.Slug, defaultShare, badAudit); err == nil || id != "" {
+	if id, err := s.UpdateBudgetSchedule(ctx, a.Slug, nil, badAudit); err == nil || id != "" {
 		t.Fatalf("budget update with failed audit = %q, %v", id, err)
 	}
-	for _, invalid := range []accounts.BudgetShare{{ReadPercent: -1, WritePercent: 25}, {ReadPercent: 80, WritePercent: 101}} {
-		if _, err := s.UpdateBudgetShare(ctx, a.Slug, invalid, budgetEvent); err == nil {
-			t.Fatalf("invalid budget share saved: %+v", invalid)
+	for name, invalid := range map[string]accounts.Schedule{
+		"share":  {{Days: accounts.AllWeekdays, Percent: 101}},
+		"gap":    {{Days: weekdays, Percent: 50}},
+		"nodays": {{Percent: 50}},
+	} {
+		if _, err := s.UpdateBudgetSchedule(ctx, a.Slug, invalid, budgetEvent); err == nil {
+			t.Fatalf("invalid budget schedule saved (%s): %+v", name, invalid)
 		}
 	}
-	if got, _ := summary(a.Slug); got.BudgetShare != share {
-		t.Fatalf("updated budget share = %+v", got.BudgetShare)
+	// The schedule makes the round trip with its ranges in order.
+	if got, _ := summary(a.Slug); !slices.Equal(got.Budget, schedule) {
+		t.Fatalf("updated budget = %+v, want %+v", got.Budget, schedule)
 	}
-	if got, _ := summary(other.Slug); got.BudgetShare != defaultShare {
-		t.Fatalf("other account budget share = %+v", got.BudgetShare)
+	if got, _ := summary(other.Slug); !got.Budget.UsesDefault() {
+		t.Fatalf("other account budget = %+v", got.Budget)
 	}
 	var budgetAudits int
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM admin_audit WHERE target=$1 AND action=$2", a.ID, budgetEvent.Action).Scan(&budgetAudits); err != nil || budgetAudits != 1 {
 		t.Fatalf("budget audit rows = %d, %v", budgetAudits, err)
 	}
-	inheritRead := accounts.BudgetShare{WritePercent: 25}
-	if _, err := s.UpdateBudgetShare(ctx, a.Slug, inheritRead, budgetEvent); err != nil {
+	if _, err := s.UpdateBudgetSchedule(ctx, a.Slug, nil, budgetEvent); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := summary(a.Slug); got.BudgetShare != inheritRead {
-		t.Fatalf("budget share after reset = %+v", got.BudgetShare)
+	if got, _ := summary(a.Slug); !got.Budget.UsesDefault() {
+		t.Fatalf("budget after reset = %+v", got.Budget)
 	}
-	var readNull bool
-	if err := pool.QueryRow(ctx, "SELECT budget_read_percent IS NULL FROM accounts WHERE id=$1", a.ID).Scan(&readNull); err != nil || !readNull {
-		t.Fatalf("read override stored as NULL = %t: %v", readNull, err)
+	var stored bool
+	if err := pool.QueryRow(ctx, "SELECT budget_schedule IS NULL FROM accounts WHERE id=$1", a.ID).Scan(&stored); err != nil || !stored {
+		t.Fatalf("default budget stored as NULL = %t: %v", stored, err)
+	}
+	// A row that was not written by this code is checked when it is read.
+	if _, err := pool.Exec(ctx, `UPDATE accounts SET budget_schedule='[{"days":[1],"start":"08:00","end":"18:00","percent":10}]' WHERE id=$1`, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AccountSummaries(ctx); err == nil {
+		t.Fatal("a stored schedule with a gap was read")
+	}
+	if _, err := pool.Exec(ctx, "UPDATE accounts SET budget_schedule=NULL WHERE id=$1", a.ID); err != nil {
+		t.Fatal(err)
 	}
 	if err := s.RecordAuthorizationFailure(ctx, a.ID, accounts.FailureClient, AuditEvent{Action: "account.authorize_failed"}); err != nil {
 		t.Fatal(err)

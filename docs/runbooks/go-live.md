@@ -50,18 +50,17 @@ Writes need one `Idempotency-Key` header per intended write on the mirror, or on
 
 ## 4. Set the call budget from the Olist plan limit
 
-Each Olist account has separate read and write limits per minute. All applications on the account share those limits. The Gateway applies each share to the limit from a successful `X-RateLimit-Limit` response. Before Olist reports a limit for a request type, the Gateway uses the lowest documented Olist plan limit. See the [Gateway runbook](gateway-compose.md#set-an-accounts-olist-budget) for upgrade steps.
+Each Olist account has separate read and write limits per minute. All applications on the account share those limits. The Gateway applies one share to both limits, each taken from a successful `X-RateLimit-Limit` response. Before Olist reports a limit for a request type, the Gateway uses the lowest documented Olist plan limit. See the [Gateway runbook](gateway-compose.md#set-an-accounts-olist-budget) for upgrade steps.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `GATEWAY_BUDGET_DEFAULT_READ_PERCENT` | 50 | Default read share, from 1 to 100 percent |
-| `GATEWAY_BUDGET_DEFAULT_WRITE_PERCENT` | 50 | Default write share, from 1 to 100 percent |
+| `GATEWAY_BUDGET_DEFAULT_PERCENT` | 50 | Default share for reads and writes, from 1 to 100 percent |
 | `GATEWAY_BUDGET_BURST` | 3 | Short-limit burst, from 2 to 4 |
 | `GATEWAY_BUDGET_MAX_CONCURRENT` | 2 | Parallel upstream slots, from 2 to 4 |
 
-The Gateway uses a default when no share is set for the account in the dashboard. A dashboard share takes precedence. Set 100% for an account that only the Gateway uses. The **Usage** page shows each share, the effective calls per minute when known, and upstream attempts in the last minute. Background sync uses the share that clients leave available and keeps one token and one slot for clients.
+The Gateway uses the default for an account that has no schedule. In the account dialog, choose "Schedule" to set the share by weekday and time (São Paulo time), for example 10% from Monday to Friday between 08:00 and 18:00 and 90% the rest of the week. The ranges must cover the whole week. Set 100% for an account that only the Gateway uses. The **Usage** page shows the share in effect now, the effective calls per minute when known, and upstream attempts in the last minute. Background sync uses the share that clients leave available and keeps one token and one slot for clients.
 
-`scripts/preflight` reports the default shares and request controls from the running Gateway container. Set `GATEWAY_COMPOSE_FILE` if the deployment uses a different base file.
+`scripts/preflight` reports the default share and request controls from the running Gateway container. Set `GATEWAY_COMPOSE_FILE` if the deployment uses a different base file.
 
 ## 5. First-load expectations
 

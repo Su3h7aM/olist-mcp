@@ -56,17 +56,14 @@ func TestCommandRejectsInvalidInputs(t *testing.T) {
 	}
 }
 
-func TestBudgetConfigReportsConfiguredShares(t *testing.T) {
-	t.Setenv("GATEWAY_BUDGET_DEFAULT_READ_PERCENT", "65")
-	t.Setenv("GATEWAY_BUDGET_DEFAULT_WRITE_PERCENT", "")
+func TestBudgetConfigReportsConfiguredShare(t *testing.T) {
+	t.Setenv("GATEWAY_BUDGET_DEFAULT_PERCENT", "65")
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"budget-config"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("budget-config exited %d: %s", code, stderr.String())
 	}
-	for _, want := range []string{"GATEWAY_BUDGET_DEFAULT_READ_PERCENT=65\n", "GATEWAY_BUDGET_DEFAULT_WRITE_PERCENT=50\n"} {
-		if !strings.Contains(stdout.String(), want) {
-			t.Errorf("budget-config output %q lacks %q", stdout.String(), want)
-		}
+	if want := "GATEWAY_BUDGET_DEFAULT_PERCENT=65\n"; !strings.Contains(stdout.String(), want) {
+		t.Errorf("budget-config output %q lacks %q", stdout.String(), want)
 	}
 }
 

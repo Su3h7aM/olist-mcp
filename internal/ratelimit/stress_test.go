@@ -15,7 +15,7 @@ import (
 func TestConcurrentUse(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const accounts, callers, requests = 4, 25, 20
-		cfg := Config{DefaultReadPercent: 100, DefaultWritePercent: 100, Burst: 3, MaxConcurrent: 3, MaxBlock: time.Minute}
+		cfg := Config{DefaultPercent: 100, Burst: 3, MaxConcurrent: 3, MaxBlock: time.Minute}
 		r := newRegistry(t, cfg)
 		begin := time.Now()
 
