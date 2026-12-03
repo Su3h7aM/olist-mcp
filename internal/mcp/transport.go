@@ -18,7 +18,12 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/writes"
 )
 
-const maxRequestBytes = 16 << 10
+const (
+	maxRequestBytes = 16 << 10
+	// Bound wire memory to twice the decoded limit, enough for typical escaping.
+	// Escape-heavy bodies, such as repeated \u00XX, can still receive HTTP 413.
+	maxEscapedBodyBytes = 2 * writes.MaxBodyBytes
+)
 
 func transport(service *sdk.Server, tools map[string]tool, publicOrigin string) (http.Handler, error) {
 	var publicHost string
@@ -36,7 +41,7 @@ func transport(service *sdk.Server, tools map[string]tool, publicOrigin string) 
 		JSONResponse:                 true,
 		DisableLocalhostProtection:   true,
 		PropagateRequestCancellation: true,
-		MaxRequestBodyBytes:          maxRequestBytes + writes.MaxBodyBytes,
+		MaxRequestBodyBytes:          maxRequestBytes + maxEscapedBodyBytes,
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -57,7 +62,7 @@ func transport(service *sdk.Server, tools map[string]tool, publicOrigin string) 
 			http.Error(w, "query strings and session IDs are unsupported", http.StatusBadRequest)
 			return
 		}
-		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequestBytes+writes.MaxBodyBytes))
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequestBytes+maxEscapedBodyBytes))
 		if err != nil {
 			var limit *http.MaxBytesError
 			if errors.As(err, &limit) {
@@ -98,7 +103,11 @@ func fitsWriteRequest(request *jsonrpc.Request, tools map[string]tool, size int)
 		return false
 	}
 	bodySize := len(params.Arguments.Body)
-	return bodySize <= writes.MaxBodyBytes && size-bodySize <= maxRequestBytes
+	limit := writes.MaxBodyBytes
+	if isJSONString(params.Arguments.Body) {
+		limit = maxEscapedBodyBytes
+	}
+	return bodySize <= limit && size-bodySize <= maxRequestBytes
 }
 
 type noStoreWriter struct{ http.ResponseWriter }

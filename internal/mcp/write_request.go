@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
@@ -32,13 +31,13 @@ type writeTool struct {
 }
 
 func writeTools() []writeTool {
-	descriptions := make(map[string]string)
-	for _, row := range strings.Split(strings.TrimSpace(descriptionsTSV), "\n") {
-		name, description, ok := strings.Cut(row, "\t")
-		if !ok || name == "" || description == "" || descriptions[name] != "" {
-			panic("invalid MCP write description row: " + row)
-		}
-		descriptions[name] = description
+	rows, err := parseTSVRows(descriptionsTSV, 2)
+	if err != nil {
+		panic(err)
+	}
+	descriptions := make(map[string]string, len(rows))
+	for _, fields := range rows {
+		descriptions[fields[0]] = fields[1]
 	}
 	var result []writeTool
 	for _, op := range catalog.Operations() {
@@ -67,11 +66,41 @@ func registerWriteTools(tools *tools, service *sdk.Server) {
 			files = multipartFields(schema)
 		}
 		mutation.spec.fullSchema = describeWriteSchema(schema)
-		op := mutation.op
-		destructive := op.Method == http.MethodDelete || op.Method == http.MethodPut || op.Method == http.MethodPatch ||
-			strings.Contains(op.Path, "/estornar") || strings.HasSuffix(op.Path, "/cancelar")
+		resolved, err := schema.Resolve(nil)
+		if err != nil {
+			panic(err)
+		}
+		validation := *schema
+		validation.Properties = maps.Clone(schema.Properties)
+		if body := schema.Properties["body"]; body != nil {
+			validation.Properties["body"] = &jsonschema.Schema{AnyOf: []*jsonschema.Schema{body, {Type: "string"}}}
+		}
+		listing := compactWriteSchema(schema)
+		if schema.Properties["body"] != nil {
+			listing.Properties["body"] = compactWriteArg{}
+		}
+		destructive := destructiveHint([]catalog.Operation{mutation.op})
 		annotations := &sdk.ToolAnnotations{DestructiveHint: &destructive, IdempotentHint: true}
-		registerTool(tools, service, mutation.spec, schema, compactWriteSchema(schema), annotations, func(ctx context.Context, raw json.RawMessage) *sdk.CallToolResult {
+		registerTool(tools, service, mutation.spec, &validation, listing, annotations, func(ctx context.Context, raw json.RawMessage) *sdk.CallToolResult {
+			var data map[string]any
+			if err := json.Unmarshal(raw, &data); err != nil {
+				return mutation.spec.invalidArguments()
+			}
+			if _, ok := data["body"].(string); ok {
+				var fields map[string]json.RawMessage
+				if json.Unmarshal(raw, &fields) != nil {
+					return mutation.spec.invalidArguments()
+				}
+				body, err := decodeWriteBody(fields["body"])
+				var dataBody any
+				if err != nil || json.Unmarshal(body, &dataBody) != nil {
+					return mutation.spec.invalidArguments()
+				}
+				data["body"] = dataBody
+				if resolved.Validate(data) != nil {
+					return mutation.spec.invalidArguments()
+				}
+			}
 			input, err := mutation.request(raw, files)
 			if err != nil {
 				return mutation.spec.invalidArguments()
@@ -268,6 +297,11 @@ func (mutation writeTool) request(raw json.RawMessage, files map[string]bool) (p
 	if len(args.Body) == 0 {
 		return input, nil
 	}
+	bodyBytes, err := decodeWriteBody(args.Body)
+	if err != nil {
+		return proxy.ToolWrite{}, err
+	}
+	args.Body = bodyBytes
 	if op.WriteMedia == multipartMedia {
 		body, media, err := encodeMultipart(args.Body, files)
 		input.Body, input.ContentType = body, media
@@ -279,4 +313,22 @@ func (mutation writeTool) request(raw json.RawMessage, files map[string]bool) (p
 	}
 	input.Body, input.ContentType = body.Bytes(), op.WriteMedia
 	return input, nil
+}
+
+func isJSONString(raw []byte) bool {
+	return len(raw) > 0 && raw[0] == '"'
+}
+
+func decodeWriteBody(raw json.RawMessage) (json.RawMessage, error) {
+	if isJSONString(raw) {
+		var decoded string
+		if err := json.Unmarshal(raw, &decoded); err != nil {
+			return nil, err
+		}
+		raw = json.RawMessage(decoded)
+	}
+	if len(raw) > writes.MaxBodyBytes {
+		return nil, fmt.Errorf("body too large")
+	}
+	return raw, nil
 }

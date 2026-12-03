@@ -136,6 +136,7 @@ Fields: issue, harness/model/effort, kind, result (gate first pass y/n), coordin
 | 0138 | codex sol medium | tools/list input schemas are objects (no boolean schema); compact write args `{}` within the 50 KB bound (P0138-1) | y | coordinator diff check | none | one run | Developer client rejected boolean property schemas. |
 | 0139 | claude sonnet 5.5 high | one budget share for reads and writes plus a weekly schedule of time ranges per account (D0084) | y | coordinator diff check + dashboard review skill | none | one run | Developer request 2026-12-02. |
 | 0141 | codex terra high | synthetic `<relation>_id` reference keys in `internal/query` (D0085, D0086, `ARCH.md:145`) | y | haiku 5.5 high review: deduplicate `referenceJoin`/`aliases.column`, drop dead `field.target` branches, strengthen SQL/PG assertions — fixed & squashed | none (3 scope stops on skill/file/PG) | one run + fix | Clean 2-commit line (`68091f8c..82ee8b3d`). |
+| 0145 | codex terra high | JSON-string `body` unwrap, 4 MiB escaped wire cap / 2 MiB decoded cap, reviewed 143-op `write_destructive.tsv` (D0086) | y | haiku 5.5 high review: 0 blockers; deduplicated TSV parser / JSON-string / size checks, aligned 3 `settle`/`link` destructive rows, added exact 2 MiB test — fixed & squashed | none | one run + fix | Clean 2-commit line (`7bcd0c69..c4a3bf81`), zero conflict with 0140/0146. |
 
 ## Parallelism
 - Parallel only when `touches:` are disjoint or the overlap is small, additive and announced to both agents.
