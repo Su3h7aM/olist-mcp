@@ -1,6 +1,6 @@
 # 0141: Synthetic `<relation>_id` reference keys in replica queries
 
-- status: open
+- status: in-progress
 - agent: agent-2
 - branch: issue/0141-synthetic-reference-keys
 - depends-on: -
@@ -31,6 +31,8 @@ Implement synthetic `<relation>_id` reference keys per D0085, D0086, `ARCH.md:14
 - Run only focused tests (`go test -race ./internal/query/...` and `mise run check`).
 
 ## Log
+
+- The coordinator approved changes to `internal/query/descriptor.go` and other query files, except `typed_request.go` and its dedicated tests.
 
 ## Follow-ups
 

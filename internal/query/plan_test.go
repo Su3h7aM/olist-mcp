@@ -140,15 +140,15 @@ func TestReadArgumentDiagnostics(t *testing.T) {
 	for _, tc := range []struct {
 		input, path, hint string
 	}{
-		{`{"fields":["unknown"]}`, "fields[0]", "Allowed values are id, order_number, status, amount, created_at."},
+		{`{"fields":["unknown"]}`, "fields[0]", "Call describe for the allowed values."},
 		{`{"fields":["id","id"]}`, "fields[1]", "Select each field once."},
 		{`{}`, "fields", "Select at least one field."},
-		{`{"fields":["id"],"include":[{"relation":"items","limit":1}]}`, "include[0].fields", "Allowed values are quantity."},
-		{`{"fields":["id"],"include":[{"relation":"items","fields":["quantity","missing"],"limit":1}]}`, "include[0].fields[1]", "Allowed values are quantity."},
-		{`{"fields":["id"],"include":[{"relation":"items","fields":["quantity"],"limit":1,"include":[{"relation":"product","fields":["missing"]}]}]}`, "include[0].include[0].fields[0]", "Allowed values are id, description."},
+		{`{"fields":["id"],"include":[{"relation":"items","limit":1}]}`, "include[0].fields", "Allowed values are quantity, order_id, product_id."},
+		{`{"fields":["id"],"include":[{"relation":"items","fields":["quantity","missing"],"limit":1}]}`, "include[0].fields[1]", "Allowed values are quantity, order_id, product_id."},
+		{`{"fields":["id"],"include":[{"relation":"items","fields":["quantity"],"limit":1,"include":[{"relation":"product","fields":["missing"]}]}]}`, "include[0].include[0].fields[0]", "Allowed values are id, description, brand_id, product_category_id."},
 		{`{"fields":["id"],"include":[{"relation":"unknown"}]}`, "include[0].relation", "Select an allowed relation."},
 		{`{"fields":["id"],"include":[{"relation":"items","fields":["quantity"],"limit":1},{"relation":"items"}]}`, "include[1].relation", "Select each relation once."},
-		{`{"fields":["id"],"where":[{"field":"amount","operator":"eq","values":[1]}]}`, "where[0].field", "Allowed values are id, order_number, status, created_at."},
+		{`{"fields":["id"],"where":[{"field":"amount","operator":"eq","values":[1]}]}`, "where[0].field", "Call describe for the allowed values."},
 		{`{"fields":["id"],"where":[{"field":"status","operator":"gte","values":["open"]}]}`, "where[0].operator", "Allowed values are eq, in."},
 		{`{"fields":["id"],"where":[{"field":"id","operator":"other","values":[1]}]}`, "where[0].operator", "Allowed values are eq, in, gte, lte."},
 		{`{"fields":["id"],"where":[{"field":"id","operator":"eq","values":[1,2]}]}`, "where[0].values", "Supply one filter value"},

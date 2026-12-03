@@ -145,3 +145,51 @@ func TestReadModelRejectsPayloadPaths(t *testing.T) {
 		})
 	}
 }
+
+func TestReferenceObservationsAndRequirements(t *testing.T) {
+	model, err := testReadModel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, edge := range model.relations {
+		if edge.collection {
+			continue
+		}
+		entity := model.entities[edge.from]
+		field, ok := queryField(entity, edge.name+"_id")
+		if !ok || field.reference == nil || field.observed != edge.fkObservation || field.reference.target != model.entities[edge.to].name {
+			t.Fatalf("bad field for %s.%s: %+v", entity.name, edge.name, field)
+		}
+	}
+	checks, err := model.relationRequirements(queryTestTable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, check := range checks {
+		for _, entity := range model.entities {
+			if entity.name != check.TargetTable {
+				continue
+			}
+			for _, field := range entity.fields {
+				if field.reference != nil {
+					if _, ok := check.TargetFields[field.column]; ok {
+						t.Fatalf("synthetic foreign key checked as target payload: %s.%s", entity.name, field.column)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestReferenceFieldCollisions(t *testing.T) {
+	for _, existing := range []fieldDescriptor{
+		{name: "customer_id", column: "other", kind: integer},
+		{name: "other", column: "customer_id", kind: integer},
+		{name: "customer_id", column: "other_id", reference: &referenceField{target: "contacts", foreignKey: "other_id"}},
+	} {
+		model := readModel{entities: []entityDescriptor{{name: "orders", fields: []fieldDescriptor{existing}}, {name: "contacts"}}}
+		if err := model.addReferenceField(relationDescriptor{from: 0, to: 1, name: "customer", foreignKey: "customer_id"}); err == nil {
+			t.Fatalf("accepted collision with %+v", existing)
+		}
+	}
+}

@@ -39,9 +39,15 @@ type fieldDescriptor struct {
 	enumSlug, positiveID      bool
 	enumValues                []enumValue
 	observed                  observation
+	reference                 *referenceField
 	// rangeKey is empty for fields without ordered predicates. indexKey is
 	// the next column after account_id, or empty when this field cannot be filtered.
 	rangeKey, indexKey string
+}
+
+type referenceField struct {
+	target     string
+	foreignKey string
 }
 
 type enumValue struct{ code, slug string }
@@ -111,7 +117,7 @@ func (m readModel) relationRequirements(tableFor func(string) (string, bool)) ([
 		seen[key] = true
 		fields := make(map[string]string, len(target.fields))
 		for _, field := range target.fields {
-			if field.documentPath == "" {
+			if field.documentPath == "" && field.reference == nil {
 				fields[field.column] = field.storageType
 			}
 		}

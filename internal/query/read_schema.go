@@ -285,12 +285,12 @@ func compactInclude() schema {
 func addFieldProperties(props schema, entity entityDescriptor, dimensions []describedDimension) (sums, dimensionGroups []schema) {
 	type fieldGroup struct {
 		kind, enumScope, description string
-		detailOnly                   bool
+		detailOnly, singleAccount    bool
 	}
 	var choices []schema
 	groupIndex := make(map[fieldGroup]int)
 	for _, field := range entity.fields {
-		group := fieldGroup{kind: readFieldType(field), description: field.description, detailOnly: field.observed == detailObservation}
+		group := fieldGroup{kind: readFieldType(field), description: field.description, detailOnly: field.observed == detailObservation, singleAccount: field.reference != nil}
 		if !filterField(field) {
 			group.enumScope = field.enumScope
 		}
@@ -302,6 +302,9 @@ func addFieldProperties(props schema, entity entityDescriptor, dimensions []desc
 		choice["x-type"] = group.kind
 		if group.description != "" {
 			choice["description"] = group.description
+		}
+		if group.singleAccount {
+			choice["x-single-account"] = true
 		}
 		if group.detailOnly {
 			choice["x-detail-only"] = true
@@ -376,7 +379,7 @@ func fieldPredicates(fields []fieldDescriptor) (predicates, dimensionGroups []sc
 		// Keep groupable paths in their own enums for reuse in group_by.
 		dimension := strings.Contains(field.name, ".")
 		groupDimension := dimension && groupField(field)
-		singleAccount := dimension && field.positiveID
+		singleAccount := (dimension && field.positiveID) || field.reference != nil
 		key, _ := json.Marshal([]any{operators, values, groupDimension, singleAccount})
 		i, exists := groupIndex[string(key)]
 		if !exists {

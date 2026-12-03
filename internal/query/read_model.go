@@ -202,6 +202,9 @@ func (m *readModel) addRelations(specs []replica.ResourceSpec, index map[string]
 				}
 			}
 			edge := relationDescriptor{name: name, module: target.module, from: from, to: to, foreignKey: ref.Column, fkObservation: fkObservation}
+			if err := m.addReferenceField(edge); err != nil {
+				return err
+			}
 			m.relations = append(m.relations, edge)
 
 			// Owned rows and explicitly named inverse links form collections. Only
@@ -247,6 +250,23 @@ func (m *readModel) addRelations(specs []replica.ResourceSpec, index map[string]
 			}
 		}
 	}
+	return nil
+}
+
+func (m *readModel) addReferenceField(edge relationDescriptor) error {
+	entity, target := &m.entities[edge.from], m.entities[edge.to]
+	name := edge.name + "_id"
+	for _, field := range entity.fields {
+		if field.name == name || field.column == name && field.reference == nil {
+			return fmt.Errorf("synthetic reference collision %s.%s", entity.name, name)
+		}
+	}
+	entity.fields = append(entity.fields, fieldDescriptor{
+		name: name, column: edge.foreignKey, kind: integer, storageType: "bigint", positiveID: true,
+		indexKey: edge.foreignKey, observed: edge.fkObservation,
+		reference:   &referenceField{target: target.name, foreignKey: edge.foreignKey},
+		description: "Partial list responses can retain an earlier reference when they omit its identity.",
+	})
 	return nil
 }
 
