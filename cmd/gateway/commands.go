@@ -29,12 +29,13 @@ type commandEnv struct {
 type commandFunc func(commandEnv, []string) error
 
 var commands = map[string]commandFunc{
-	"serve":         serveCommand,
-	"budget-config": budgetConfigCommand,
-	"user":          userCommand,
+	"serve":           serveCommand,
+	"budget-config":   budgetConfigCommand,
+	"grant-preflight": grantPreflightCommand,
+	"user":            userCommand,
 }
 
-const commandUsage = "usage: gateway <serve|user|budget-config>"
+const commandUsage = "usage: gateway <serve|user|budget-config|grant-preflight>"
 
 func dispatch(env commandEnv, args []string, table map[string]commandFunc, usage string) error {
 	if len(args) > 0 {

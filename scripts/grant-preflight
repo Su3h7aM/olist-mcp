@@ -1,0 +1,8 @@
+#!/bin/sh
+#MISE description="Print the changes of the module grant cutover and their approval digest (read-only)"
+set -eu
+
+cd -- "$(dirname -- "$0")/.."
+
+# Set GATEWAY_DATABASE_URL_FILE to the database of the Gateway.
+exec timeout 300 go run ./cmd/gateway grant-preflight
