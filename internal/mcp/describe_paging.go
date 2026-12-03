@@ -2,6 +2,10 @@ package mcp
 
 import (
 	"bytes"
+	"crypto/cipher"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,13 +14,16 @@ import (
 	"strconv"
 	"strings"
 
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/Su3h7aM/olist-mcp/internal/query"
 )
 
 // A describe document is a JSON Schema object with extra members. The caller
 // puts the schema keywords at the top level, not under a member of its own:
-// "properties" and "$defs" hold the schemas, and each local "$ref" is a JSON
-// Pointer from the document root. Other top-level members are metadata.
+// "properties" and "$defs" hold the schemas that pages divide, and each local
+// "$ref" is a JSON Pointer from the document root. Other top-level members are
+// metadata. Only "omitted_relations" is divided among pages.
 
 var (
 	pointerEscaper   = strings.NewReplacer("~", "~0", "/", "~1")
@@ -540,4 +547,566 @@ func selectProperty(document map[string]any, path string) (map[string]any, error
 	}
 	// The result shares schemas with the source. A copy makes each place independent.
 	return describeDocument(result)
+}
+
+const (
+	// The purpose keeps describe tokens apart from other data of the same cipher.
+	describePagePurpose  = "describe-page/v1"
+	describeTokenVersion = 1
+	maxDescribeToken     = 512
+	maxDescribePages     = 999999
+
+	fragmentMode = "fragments"
+	chunkMode    = "chunks"
+
+	omittedMember = "omitted_relations"
+)
+
+var (
+	invalidPage = query.ReadError{Code: "invalid_page", Message: "The page token does not belong to these arguments. Call describe again without page."}
+	stalePage   = query.ReadError{Code: "stale_page", Message: "The description or the grants changed. Call describe again without page."}
+	// errPageOverflow marks content that fragments cannot divide below the wire bound.
+	errPageOverflow = errors.New("describe content exceeds one page")
+)
+
+type describeSelector struct {
+	Kind string `json:"kind"` // entity, action or document
+	Name string `json:"name"`
+}
+
+// describeCall holds the values of one describe request that a page token binds.
+type describeCall struct {
+	Credential          string
+	Selector            describeSelector
+	Relations, Accounts []string // Accounts is the effective account set
+	Property, Page      string
+	Grants              [sha256.Size]byte // effective grants and fixed filters of Accounts
+}
+
+func (c describeCall) additionalData() ([]byte, error) {
+	set := func(values []string) []string { return slices.Compact(slices.Sorted(slices.Values(values))) }
+	return json.Marshal([]any{describePagePurpose, c.Credential, c.Selector, set(c.Relations), set(c.Accounts), c.Property})
+}
+
+type describeToken struct {
+	Version   int    `json:"v"`
+	Mode      string `json:"mode"`
+	Index     int    `json:"index"`
+	GrantHash string `json:"grant_hash"`
+	Digest    string `json:"digest"`
+}
+
+// describePager answers describe calls in replies of at most wireBytes, without
+// server state. The cipher must be an AEAD that generates its own nonces.
+type describePager struct {
+	cipher    cipher.AEAD
+	wireBytes int
+}
+
+func (p describePager) seal(token describeToken, additional []byte) (string, error) {
+	body, err := json.Marshal(token)
+	if err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(p.cipher.Seal(nil, nil, body, additional)), nil
+}
+
+func (p describePager) open(value string, additional []byte) (describeToken, error) {
+	var token describeToken
+	if len(value) > maxDescribeToken {
+		return token, invalidPage
+	}
+	data, err := base64.RawURLEncoding.DecodeString(value)
+	if err != nil {
+		return token, invalidPage
+	}
+	body, err := p.cipher.Open(nil, nil, data, additional)
+	if err != nil || json.Unmarshal(body, &token) != nil || token.Version != describeTokenVersion {
+		return describeToken{}, invalidPage
+	}
+	return token, nil
+}
+
+type describeHeader struct {
+	Mode        string  `json:"mode"`
+	PageIndex   int     `json:"page_index"`
+	TotalPages  int     `json:"total_pages"`
+	NextPage    *string `json:"next_page"`
+	Instruction string  `json:"instruction"`
+}
+
+// newDescribeHeader builds the navigation of one page. next is empty on the last page.
+func newDescribeHeader(mode string, index, total int, next string) describeHeader {
+	header := describeHeader{Mode: mode, PageIndex: index, TotalPages: total}
+	if next != "" {
+		header.NextPage = &next
+	}
+	switch {
+	case mode == chunkMode:
+		header.Instruction = fmt.Sprintf("Chunked response (page %d/%d). Concatenate chunk strings in page_index order, verify sha256(utf8) == schema_digest, then parse JSON.", index, total)
+	case next != "":
+		header.Instruction = fmt.Sprintf(`Partial response (page %d/%d). Call describe again with page="%s" until next_page is null, or pass property="<name>" for one section.`, index, total, next)
+	default:
+		header.Instruction = fmt.Sprintf(`Partial response (page %d/%d). This is the last page. Pass property="<name>" for one section.`, index, total)
+	}
+	return header
+}
+
+type describeFragment struct {
+	Pointer string `json:"pointer"`
+	Value   any    `json:"value"`
+}
+
+type fragmentPage struct {
+	describeHeader
+	Metadata   map[string]any     `json:"metadata,omitempty"`
+	Fragments  []describeFragment `json:"fragments"`
+	SharedDeps []describeFragment `json:"shared_deps,omitempty"`
+	Omitted    []any              `json:"omitted_relations,omitempty"`
+}
+
+type chunkPage struct {
+	describeHeader
+	SchemaDigest string `json:"schema_digest"`
+	Chunk        string `json:"chunk"`
+}
+
+type describePage interface{ setHeader(describeHeader) }
+
+func (h *describeHeader) setHeader(value describeHeader) { *h = value }
+
+func (p describePager) fits(page any) (bool, error) {
+	_, size, err := encodeResult(page, false)
+	return size <= p.wireBytes, err
+}
+
+// reply answers one describe call with the complete response, or with one page
+// of it. The response is rebuilt on each call, so a page needs no stored state.
+// A request that the caller can correct fails with a query.ReadError.
+func (p describePager) reply(response any, call describeCall) (*sdk.CallToolResult, error) {
+	additional, err := call.additionalData()
+	if err != nil {
+		return nil, err
+	}
+	grants := hex.EncodeToString(call.Grants[:])
+	var token describeToken
+	if call.Page != "" {
+		if token, err = p.open(call.Page, additional); err != nil {
+			return nil, err
+		}
+		if token.GrantHash != grants {
+			return nil, stalePage
+		}
+	}
+	document, err := describeDocument(response)
+	if err != nil {
+		return nil, err
+	}
+	if call.Property != "" {
+		if document, err = selectProperty(document, call.Property); err != nil {
+			return nil, err
+		}
+	}
+	if err := dedupeSchema(document); err != nil {
+		return nil, err
+	}
+	canonical, err := json.Marshal(document)
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(canonical)
+	digest := hex.EncodeToString(sum[:])
+	if call.Page != "" && token.Digest != digest {
+		return nil, stalePage
+	}
+	whole, size, err := encodeResult(json.RawMessage(canonical), false)
+	if err != nil {
+		return nil, err
+	}
+	if size <= p.wireBytes {
+		if call.Page != "" {
+			return nil, invalidPage
+		}
+		return whole, nil
+	}
+
+	next := describeToken{Version: describeTokenVersion, Mode: fragmentMode, Index: maxDescribePages, GrantHash: grants, Digest: digest}
+	longest, err := p.seal(next, additional)
+	if err != nil {
+		return nil, err
+	}
+	// Pages are measured with the longest possible navigation.
+	reserve := func(mode string) describeHeader {
+		return newDescribeHeader(mode, maxDescribePages, maxDescribePages, strings.Repeat("A", len(longest)))
+	}
+	pages, err := p.fragmentPages(document, reserve(fragmentMode))
+	if errors.Is(err, errPageOverflow) {
+		next.Mode = chunkMode
+		pages, err = p.chunkPages(string(canonical), digest, reserve(chunkMode))
+	}
+	if err != nil {
+		return nil, err
+	}
+	index := 1
+	if call.Page != "" {
+		if index = token.Index; token.Mode != next.Mode || index < 2 || index > len(pages) {
+			return nil, invalidPage
+		}
+	}
+	following := ""
+	if index < len(pages) {
+		next.Index = index + 1
+		if following, err = p.seal(next, additional); err != nil {
+			return nil, err
+		}
+	}
+	page := pages[index-1]
+	page.setHeader(newDescribeHeader(next.Mode, index, len(pages), following))
+	result, size, err := encodeResult(page, false)
+	if err == nil && size > p.wireBytes {
+		err = fmt.Errorf("describe page has %d bytes, above the bound of %d", size, p.wireBytes)
+	}
+	return result, err
+}
+
+// pageItem is an indivisible part of a fragment page: one fragment or one omitted relation.
+type pageItem struct {
+	fragment *describeFragment
+	omitted  any
+	deps     []string
+	shell    bool // the properties of the fragment follow as their own fragments
+}
+
+func (item pageItem) covers(pointer string) bool {
+	if item.fragment == nil || !pointerWithin(pointer, item.fragment.Pointer) {
+		return false
+	}
+	return !item.shell || pointer != item.fragment.Pointer && !pointerWithin(pointer, item.fragment.Pointer+"/properties")
+}
+
+type fragmentSplitter struct {
+	pager        describePager
+	document     map[string]any
+	metadata     map[string]any
+	metadataDeps []string
+	header       describeHeader
+}
+
+// build makes a page of items, with the referenced schemas that it does not already hold.
+func (s *fragmentSplitter) build(items []pageItem, first bool) (*fragmentPage, error) {
+	page := &fragmentPage{describeHeader: s.header, Fragments: []describeFragment{}}
+	needed := make(map[string]bool)
+	if first {
+		page.Metadata = s.metadata
+		for _, pointer := range s.metadataDeps {
+			needed[pointer] = true
+		}
+	}
+	for _, item := range items {
+		if item.fragment == nil {
+			page.Omitted = append(page.Omitted, item.omitted)
+			continue
+		}
+		page.Fragments = append(page.Fragments, *item.fragment)
+		for _, pointer := range item.deps {
+			needed[pointer] = true
+		}
+	}
+	held := func(pointer string) bool {
+		if tokens := pointerTokens(pointer); first && len(tokens) != 0 {
+			if _, ok := s.metadata[tokens[0]]; ok {
+				return true
+			}
+		}
+		if slices.ContainsFunc(items, func(item pageItem) bool { return item.covers(pointer) }) {
+			return true
+		}
+		for other := range needed {
+			if other != pointer && pointerWithin(pointer, other) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, pointer := range slices.Sorted(maps.Keys(needed)) {
+		if held(pointer) {
+			continue
+		}
+		value, ok := lookupPointer(s.document, pointer)
+		if !ok {
+			return nil, fmt.Errorf("unresolved schema reference #%s", pointer)
+		}
+		page.SharedDeps = append(page.SharedDeps, describeFragment{pointer, value})
+	}
+	return page, nil
+}
+
+func (s *fragmentSplitter) fits(items []pageItem, first bool) (*fragmentPage, bool, error) {
+	page, err := s.build(items, first)
+	if err != nil {
+		return nil, false, err
+	}
+	ok, err := s.pager.fits(page)
+	return page, ok, err
+}
+
+// items returns the schema at pointer as one fragment. A schema that exceeds a
+// page is divided into its shell and its properties.
+func (s *fragmentSplitter) items(pointer string, value any, shell bool) ([]pageItem, error) {
+	item := pageItem{fragment: &describeFragment{pointer, value}, shell: shell}
+	schema, isSchema := value.(map[string]any)
+	if isSchema {
+		var err error
+		if item.deps, err = refClosure(s.document, schema); err != nil {
+			return nil, err
+		}
+	}
+	if _, ok, err := s.fits([]pageItem{item}, false); err != nil || ok {
+		return []pageItem{item}, err
+	}
+	properties, _ := schema["properties"].(map[string]any)
+	if shell || len(properties) == 0 {
+		return nil, errPageOverflow
+	}
+	outer := maps.Clone(schema)
+	outer["properties"] = map[string]any{}
+	result, err := s.items(pointer, outer, true)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range slices.Sorted(maps.Keys(properties)) {
+		inner, err := s.items(pointer+pointerTo("properties", name), properties[name], false)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, inner...)
+	}
+	return result, nil
+}
+
+// fragmentPages divides a document by its root properties and definitions.
+// Page 1 holds the metadata. Each page holds the targets of its references.
+func (p describePager) fragmentPages(document map[string]any, header describeHeader) ([]describePage, error) {
+	s := &fragmentSplitter{pager: p, document: document, metadata: maps.Clone(document), header: header}
+	var items []pageItem
+	if omitted, _ := document[omittedMember].([]any); len(omitted) != 0 {
+		delete(s.metadata, omittedMember)
+		for _, relation := range omitted {
+			items = append(items, pageItem{omitted: relation})
+		}
+	}
+	containers := make(map[string]map[string]any)
+	for _, container := range []string{"properties", "$defs"} {
+		if members, _ := document[container].(map[string]any); len(members) != 0 {
+			delete(s.metadata, container)
+			containers[container] = members
+		}
+	}
+	var err error
+	if s.metadataDeps, err = refClosure(document, s.metadata); err != nil {
+		return nil, err
+	}
+	// A definition that no earlier part references travels as its own fragment.
+	delivered := make(map[string]bool)
+	deliver := func(pointers []string) {
+		for _, pointer := range pointers {
+			delivered[pointer] = true
+		}
+	}
+	deliver(s.metadataDeps)
+	for _, container := range []string{"properties", "$defs"} {
+		for _, name := range slices.Sorted(maps.Keys(containers[container])) {
+			pointer := pointerTo(container, name)
+			if container == "$defs" && delivered[pointer] {
+				continue
+			}
+			parts, err := s.items(pointer, containers[container][name], false)
+			if err != nil {
+				return nil, err
+			}
+			for _, part := range parts {
+				deliver(part.deps)
+			}
+			items = append(items, parts...)
+		}
+	}
+
+	var pages []describePage
+	current, ok, err := s.fits(nil, true)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, errPageOverflow
+	}
+	var pending []pageItem // the items of the current page
+	for _, item := range items {
+		page, ok, err := s.fits(append(pending, item), len(pages) == 0)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			pages = append(pages, current)
+			pending = nil
+			if page, ok, err = s.fits([]pageItem{item}, false); err != nil {
+				return nil, err
+			}
+			if !ok {
+				return nil, errPageOverflow
+			}
+		}
+		pending, current = append(pending, item), page
+	}
+	return append(pages, current), nil
+}
+
+// chunkPages divides the encoded document at code point boundaries. JSON escapes
+// each code point on its own, so the reply grows by a fixed cost for each one.
+func (p describePager) chunkPages(text, digest string, header describeHeader) ([]describePage, error) {
+	page := &chunkPage{describeHeader: header, SchemaDigest: digest}
+	size := func(chunk string) (int, error) {
+		page.Chunk = chunk
+		_, size, err := encodeResult(page, false)
+		return size, err
+	}
+	empty, err := size("")
+	if err != nil {
+		return nil, err
+	}
+	costs := make(map[rune]int)
+	var pages []describePage
+	start, used := 0, empty
+	cut := func(end int) {
+		pages = append(pages, &chunkPage{header, digest, text[start:end]})
+		start, used = end, empty
+	}
+	for offset, point := range text {
+		cost, known := costs[point]
+		if !known {
+			single, err := size(string(point))
+			if err != nil {
+				return nil, err
+			}
+			cost = single - empty
+			costs[point] = cost
+		}
+		if used+cost > p.wireBytes {
+			if offset == start {
+				return nil, fmt.Errorf("describe wire bound of %d bytes cannot hold a chunk", p.wireBytes)
+			}
+			cut(offset)
+		}
+		used += cost
+	}
+	cut(len(text))
+	return pages, nil
+}
+
+func setPointer(document map[string]any, pointer string, value any) error {
+	tokens := pointerTokens(pointer)
+	if len(tokens) == 0 {
+		return errors.New("a fragment cannot replace the document")
+	}
+	node := document
+	for _, token := range tokens[:len(tokens)-1] {
+		child, exists := node[token]
+		if !exists {
+			child = map[string]any{}
+			node[token] = child
+		}
+		var ok bool
+		if node, ok = child.(map[string]any); !ok {
+			return fmt.Errorf("pointer %s does not lead through objects", pointer)
+		}
+	}
+	node[tokens[len(tokens)-1]] = value
+	return nil
+}
+
+// reconstructDescribe applies the merge rule of describe pages. It takes every
+// page of one answer in page order and returns the encoded complete document.
+func reconstructDescribe(pages [][]byte) ([]byte, error) {
+	type received struct {
+		describeHeader
+		Metadata     map[string]any     `json:"metadata"`
+		Fragments    []describeFragment `json:"fragments"`
+		SharedDeps   []describeFragment `json:"shared_deps"`
+		Omitted      []any              `json:"omitted_relations"`
+		SchemaDigest string             `json:"schema_digest"`
+		Chunk        string             `json:"chunk"`
+	}
+	if len(pages) == 0 {
+		return nil, errors.New("no describe pages")
+	}
+	parts := make([]received, len(pages))
+	for i, data := range pages {
+		part := &parts[i]
+		if err := decodeExact(data, part); err != nil {
+			return nil, err
+		}
+		if part.PageIndex != i+1 || part.TotalPages != len(pages) || part.Mode != parts[0].Mode || part.SchemaDigest != parts[0].SchemaDigest {
+			return nil, fmt.Errorf("describe page %d does not continue the answer", i+1)
+		}
+	}
+	switch parts[0].Mode {
+	case chunkMode:
+		var text strings.Builder
+		for _, part := range parts {
+			text.WriteString(part.Chunk)
+		}
+		data := []byte(text.String())
+		if sum := sha256.Sum256(data); hex.EncodeToString(sum[:]) != parts[0].SchemaDigest {
+			return nil, errors.New("describe chunks do not match schema_digest")
+		}
+		return data, nil
+	case fragmentMode:
+	default:
+		return nil, fmt.Errorf("unknown describe mode %q", parts[0].Mode)
+	}
+	document := parts[0].Metadata
+	if document == nil {
+		document = map[string]any{}
+	}
+	var omitted []any
+	shared := make(map[string]string)
+	values := make(map[string]any)
+	for _, part := range parts {
+		omitted = append(omitted, part.Omitted...)
+		for _, fragment := range part.Fragments {
+			if err := setPointer(document, fragment.Pointer, fragment.Value); err != nil {
+				return nil, err
+			}
+		}
+		for _, dependency := range part.SharedDeps {
+			shape, err := schemaShape(dependency.Value)
+			if err != nil {
+				return nil, err
+			}
+			if previous, ok := shared[dependency.Pointer]; ok && previous != shape {
+				return nil, fmt.Errorf("conflicting shared_deps at %s", dependency.Pointer)
+			}
+			shared[dependency.Pointer], values[dependency.Pointer] = shape, dependency.Value
+		}
+	}
+	// Order puts each target before its descendants.
+	for _, pointer := range slices.Sorted(maps.Keys(shared)) {
+		existing, ok := lookupPointer(document, pointer)
+		if !ok {
+			if err := setPointer(document, pointer, values[pointer]); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		shape, err := schemaShape(existing)
+		if err != nil {
+			return nil, err
+		}
+		if shape != shared[pointer] {
+			return nil, fmt.Errorf("conflicting shared_deps at %s", pointer)
+		}
+	}
+	if len(omitted) != 0 {
+		document[omittedMember] = omitted
+	}
+	return json.Marshal(document)
 }
