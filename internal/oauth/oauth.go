@@ -7,15 +7,12 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/netip"
 	"net/url"
-	"strings"
 	"time"
 
 	"golang.org/x/oauth2"
@@ -76,8 +73,6 @@ type Config struct {
 	TokenURL string
 	// RedirectURL is the OAuth callback URL.
 	RedirectURL string
-	// APIURL is the Olist API base URL.
-	APIURL string
 	// StateTTL is the authorization state lifetime.
 	StateTTL time.Duration
 	// PKCE enables the PKCE challenge.
@@ -91,7 +86,8 @@ type Config struct {
 	Jitter func(time.Duration) time.Duration
 	// OnRefresh reports a completed refresh without credentials. Nil reports nothing.
 	OnRefresh func(accountSlug string, result RefreshResult)
-	// Logger records refresh failures. Nil selects the default logger.
+	// Logger records authorization and refresh failures. Nil selects the default
+	// logger.
 	Logger *slog.Logger
 }
 
@@ -193,20 +189,27 @@ func (m *Manager) Callback(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintln(w, result.Message)
 }
 
+// CompleteAuthorization consumes the state of a provider response, exchanges
+// the code and stores the tokens. It authenticates only and calls no data
+// endpoint (D0087). Each failure is logged.
 func (m *Manager) CompleteAuthorization(ctx context.Context, q url.Values, browserNonceHash []byte, ip netip.Addr) AuthorizationResult {
 	var result AuthorizationResult
 	finish := func(status int, message string) AuthorizationResult {
 		result.Status, result.Message = status, message
 		return result
 	}
+	fail := func(status int, message string, failure authorizationFailure) AuthorizationResult {
+		m.logAuthorizationFailure(result.AccountID, failure)
+		return finish(status, message)
+	}
 	if len(q["state"]) != 1 || q.Get("state") == "" {
-		return finish(http.StatusBadRequest, "Invalid authorization state")
+		return fail(http.StatusBadRequest, "Invalid authorization state", authorizationFailure{stage: stageState, reason: "missing_or_repeated"})
 	}
 	hash := sha256.Sum256([]byte(q.Get("state")))
 	state, err := m.store.ConsumeState(ctx, hash[:], browserNonceHash, m.config.Clock.Now())
 	result.AccountID, result.ActorID = state.AccountID, state.ActorID
 	if err != nil {
-		return finish(http.StatusBadRequest, "Invalid or expired authorization state")
+		return fail(http.StatusBadRequest, "Invalid or expired authorization state", authorizationFailure{stage: stageState, reason: storeReason(err)})
 	}
 	if q.Get("error") != "" {
 		switch q.Get("error") {
@@ -217,39 +220,34 @@ func (m *Manager) CompleteAuthorization(ctx context.Context, q url.Values, brows
 		default:
 			result.Failure = accounts.FailureError
 		}
-		return finish(http.StatusBadRequest, "Authorization was denied or failed")
+		return fail(http.StatusBadRequest, "Authorization was denied or failed", authorizationFailure{stage: stageProviderError, reason: errorCodeReason(q.Get("error"))})
 	}
 	if len(q["code"]) != 1 || q.Get("code") == "" {
 		result.Failure = accounts.FailureError
-		return finish(http.StatusBadRequest, "Missing authorization code")
+		return fail(http.StatusBadRequest, "Missing authorization code", authorizationFailure{stage: stageCode, reason: "missing_or_repeated"})
 	}
 	c, err := m.store.CredentialsByID(ctx, state.AccountID)
 	if err != nil {
 		result.Failure = accounts.FailureError
-		return finish(http.StatusBadRequest, "Account is not available")
+		return fail(http.StatusBadRequest, "Account is not available", authorizationFailure{stage: stageCredentials, reason: storeReason(err)})
 	}
 	cfg := m.oauthConfig(c)
 	var opts []oauth2.AuthCodeOption
 	if state.Verifier != "" {
 		opts = append(opts, oauth2.VerifierOption(state.Verifier))
 	}
-	ctx = context.WithValue(ctx, oauth2.HTTPClient, m.client)
 	obtained := m.config.Clock.Now()
-	token, err := cfg.Exchange(ctx, q.Get("code"), opts...)
+	token, err := cfg.Exchange(context.WithValue(ctx, oauth2.HTTPClient, m.client), q.Get("code"), opts...)
 	if err != nil {
 		// The usual cause is a wrong client ID or secret.
 		result.Failure = accounts.FailureClient
-		return finish(http.StatusBadGateway, "Token exchange failed")
+		return fail(http.StatusBadGateway, "Token exchange failed", exchangeFailure(err))
 	}
 	stored, err := storedTokens(token, obtained)
 	if err != nil {
 		result.Failure = accounts.FailureError
-		return finish(http.StatusBadGateway, "Invalid token response")
-	}
-	identity, name, err := m.info(ctx, stored.Access)
-	if err != nil {
-		result.Failure = accounts.FailureError
-		return finish(http.StatusBadGateway, "Account identity check failed")
+		// The error of storedTokens is our own text and quotes no value.
+		return fail(http.StatusBadGateway, "Invalid token response", authorizationFailure{stage: stageTokenResponse, reason: err.Error()})
 	}
 	var actors []storage.AuthorizationActor
 	if state.ActorID != "" {
@@ -257,57 +255,9 @@ func (m *Manager) CompleteAuthorization(ctx context.Context, q url.Values, brows
 			ActorID: state.ActorID, Action: "account.authorize", Target: state.AccountID, ClientIP: ip,
 		}})
 	}
-	if err := m.store.SaveTokens(ctx, state.AccountID, identity, stored, actors...); err != nil {
-		if errors.Is(err, storage.ErrIdentityMismatch) {
-			result.Failure = accounts.FailureIdentity
-			return finish(http.StatusConflict, fmt.Sprintf("This Olist login belongs to a different company than account %s. Log in with the correct Olist account.", c.Account.Slug))
-		}
+	if err := m.store.SaveTokens(ctx, state.AccountID, nil, stored, actors...); err != nil {
 		result.Failure = accounts.FailureError
-		return finish(http.StatusInternalServerError, "Account authorization could not be saved")
+		return fail(http.StatusInternalServerError, "Account authorization could not be saved", authorizationFailure{stage: stageSaveTokens, reason: storeReason(err)})
 	}
-	if state.ActorID != "" {
-		return finish(http.StatusOK, fmt.Sprintf("Account %s is authorized.", c.Account.Slug))
-	}
-	return finish(http.StatusOK, fmt.Sprintf("Account %s authorized: %s", c.Account.Slug, name))
-}
-
-func (m *Manager) info(ctx context.Context, access string) ([]byte, string, error) {
-	var zero []byte
-	u, err := url.Parse(m.config.APIURL)
-	if err != nil {
-		return zero, "", err
-	}
-	u.Path = strings.TrimRight(u.Path, "/") + "/info"
-	u.RawQuery = ""
-	u.Fragment = ""
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
-	if err != nil {
-		return zero, "", err
-	}
-	req.Header.Set("Authorization", "Bearer "+access)
-	resp, err := m.client.Do(req)
-	if err != nil {
-		return zero, "", err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return zero, "", errors.New("identity request failed")
-	}
-	var result struct {
-		CPF  string `json:"cpfCnpj"`
-		Name string `json:"razaoSocial"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&result); err != nil || result.CPF == "" || result.Name == "" {
-		return zero, "", errors.New("invalid identity response")
-	}
-	digits := make([]byte, 0, len(result.CPF))
-	for i := 0; i < len(result.CPF); i++ {
-		if result.CPF[i] >= '0' && result.CPF[i] <= '9' {
-			digits = append(digits, result.CPF[i])
-		}
-	}
-	if len(digits) == 0 {
-		return zero, "", errors.New("invalid identity response")
-	}
-	return digits, result.Name, nil
+	return finish(http.StatusOK, fmt.Sprintf("Account %s is authorized.", c.Account.Slug))
 }

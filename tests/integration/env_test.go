@@ -244,7 +244,7 @@ func (e *env) assertNoSecretsIn(where, text string, more ...string) {
 	e.t.Helper()
 	secrets := append(e.provider.knownSecrets(), metricsToken, privateData, privateQuery)
 	for _, company := range companies {
-		secrets = append(secrets, clientSecret(company), identity(company))
+		secrets = append(secrets, clientSecret(company))
 	}
 	secrets = append(secrets, e.states...)
 	secrets = append(secrets, e.tokens...)

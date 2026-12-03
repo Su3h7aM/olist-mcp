@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -182,7 +183,7 @@ func TestDashboardAccountWorkflow(t *testing.T) {
 	}
 	deniedState, deniedCookie := start()
 	denied := callback(url.Values{"state": {deniedState}, "error": {"access_denied"}}, deniedCookie)
-	check(denied, http.StatusBadRequest)
+	check(denied, http.StatusOK, `http-equiv="refresh"`)
 	// A failed attempt sets no toast; the card shows it and the status stays.
 	for _, cookie := range denied.Cookies() {
 		if cookie.Name == "gateway_notice" && cookie.MaxAge > 0 {
@@ -190,6 +191,11 @@ func TestDashboardAccountWorkflow(t *testing.T) {
 		}
 	}
 	check(send(http.MethodGet, path, nil, session), http.StatusOK, "Last authorization attempt failed", "Access was refused", "Active")
+	// A failed token exchange also answers 200, so that a proxy keeps the way
+	// back to the account (D0087).
+	failedState, failedCookie := start()
+	check(callback(url.Values{"state": {failedState}, "code": {"fake-unknown-code"}}, failedCookie), http.StatusOK, `http-equiv="refresh"`, path)
+	check(send(http.MethodGet, path, nil, session), http.StatusOK, "Last authorization attempt failed", "Olist did not accept the client ID or secret", "Active")
 	disabled := post(path+"/disable", nil)
 	check(disabled, http.StatusSeeOther)
 	notice(disabled, ">Fictional Outlet</span>", "disabled.", "Disabled", "Enable")
@@ -230,10 +236,20 @@ func TestDashboardAccountWorkflow(t *testing.T) {
  count(*) FILTER (WHERE action <> 'user.create' AND client_ip IS DISTINCT FROM '192.0.2.7'::inet) FROM admin_audit`).Scan(&actions, &missingActors, &badIPs); err != nil {
 		t.Fatal(err)
 	}
-	const expected = "user.create,user.login,account.add,account.rename,account.authorize_start,account.authorize,account.authorize_start,account.authorize,account.authorize_start,account.authorize_failed,account.disable,account.enable,user.logout"
+	const expected = "user.create,user.login,account.add,account.rename,account.authorize_start,account.authorize,account.authorize_start,account.authorize,account.authorize_start,account.authorize_failed,account.authorize_start,account.authorize_failed,account.disable,account.enable,user.logout"
 	if strings.Join(actions, ",") != expected || missingActors != 0 || badIPs != 0 {
 		t.Errorf("audit actions %v, missing actors %d, incorrect client IPs %d", actions, missingActors, badIPs)
 	}
 	g.stop()
-	e.assertNoSecretsIn("dashboard logs", e.logs.String(), passphrase, clientSecret(company), sessionSecret)
+	var stages []any
+	for _, entry := range e.logs.entries(t, "account authorization failed") {
+		if entry["stage"] == "exchange" && (entry["reason"] != "invalid_grant" || entry["http_status"] != 400.0 || entry["account_id"] == nil) {
+			t.Errorf("exchange failure log = %v", entry)
+		}
+		stages = append(stages, entry["stage"])
+	}
+	if !slices.Equal(stages, []any{"state", "state", "provider_error", "exchange"}) {
+		t.Errorf("logged authorization failures = %v", stages)
+	}
+	e.assertNoSecretsIn("dashboard logs", e.logs.String(), passphrase, clientSecret(company), sessionSecret, "fake-unknown-code")
 }

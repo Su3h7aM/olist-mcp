@@ -145,11 +145,11 @@ func (s *Store) ConsumeState(ctx context.Context, hash, browserNonceHash []byte,
 	return state, err
 }
 
-// SaveTokens binds the identity and saves the pair in one transaction.
+// SaveTokens saves the token pair and activates the account in one
+// transaction. The company identity is optional (D0087): a given one binds the
+// account at its first use and must match later ones, and without one a stored
+// identity stays as it is.
 func (s *Store) SaveTokens(ctx context.Context, id string, identity []byte, token Tokens, actors ...AuthorizationActor) error {
-	if len(identity) == 0 {
-		return errors.New("invalid identity")
-	}
 	tx, err := s.lockAccount(ctx, id)
 	if err != nil {
 		return err
@@ -164,7 +164,13 @@ func (s *Store) SaveTokens(ctx context.Context, id string, identity []byte, toke
 	if err != nil {
 		return fmt.Errorf("lock account: %w", err)
 	}
-	if keyID != nil {
+	switch {
+	case len(identity) == 0:
+	case keyID == nil:
+		if err := s.bindIdentity(ctx, tx, id, identity); err != nil {
+			return err
+		}
+	default:
 		existing.KeyID = *keyID
 		plain, err := s.Open(id, FieldIdentity, existing)
 		if err != nil {
@@ -173,16 +179,10 @@ func (s *Store) SaveTokens(ctx context.Context, id string, identity []byte, toke
 		if subtle.ConstantTimeCompare(plain, identity) != 1 {
 			return ErrIdentityMismatch
 		}
-	} else {
-		existing, err = s.Seal(id, FieldIdentity, identity)
-		if err != nil {
-			return err
-		}
 	}
-	args := append([]any{id}, existing.Values()...)
-	_, err = tx.Exec(ctx, "UPDATE accounts SET identity_key_id=$2,identity_nonce=$3,identity_ciphertext=$4,status='active',authorization_failure=NULL,authorization_failed_at=NULL,credentials_unverified=false,updated_at=now() WHERE id=$1", args...)
+	_, err = tx.Exec(ctx, "UPDATE accounts SET status='active',authorization_failure=NULL,authorization_failed_at=NULL,credentials_unverified=false,updated_at=now() WHERE id=$1", id)
 	if err != nil {
-		return fmt.Errorf("bind identity: %w", err)
+		return fmt.Errorf("activate account: %w", err)
 	}
 	if err := s.writeTokens(ctx, tx, id, token); err != nil {
 		return err
@@ -199,4 +199,17 @@ func (s *Store) SaveTokens(ctx context.Context, id string, identity []byte, toke
 		}
 	}
 	return tx.Commit(ctx)
+}
+
+func (s *Store) bindIdentity(ctx context.Context, tx pgx.Tx, accountID string, identity []byte) error {
+	sealed, err := s.Seal(accountID, FieldIdentity, identity)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, "UPDATE accounts SET identity_key_id=$2,identity_nonce=$3,identity_ciphertext=$4 WHERE id=$1",
+		append([]any{accountID}, sealed.Values()...)...)
+	if err != nil {
+		return fmt.Errorf("bind identity: %w", err)
+	}
+	return nil
 }

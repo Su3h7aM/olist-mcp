@@ -274,7 +274,7 @@ func (d dashboard) callback(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if slug == "" {
-		render(w, r, result.Status, authorizationProblem(d.base, result.Message))
+		render(w, r, http.StatusBadRequest, authorizationProblem(d.base, result.Message))
 		return
 	}
 	// A failed attempt shows only in the account card, from the recorded
@@ -282,7 +282,9 @@ func (d dashboard) callback(w http.ResponseWriter, r *http.Request) {
 	if result.Status == http.StatusOK {
 		d.setNotice(w, noticeAuthorized, slug)
 	}
-	render(w, r, result.Status, callbackRedirect(d.base, d.base+"/accounts/"+slug))
+	// The answer is 200 also after a failure: a reverse proxy can replace an
+	// error answer with its own page, and then the way back is lost (D0087).
+	render(w, r, http.StatusOK, callbackRedirect(d.base, d.accountPath(slug)))
 }
 
 func (current session) operator(r *http.Request) admin.Actor {

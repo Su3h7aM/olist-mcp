@@ -216,7 +216,6 @@ func NewManager(store *storage.Store, c config.Config, logger *slog.Logger, hook
 	return oauth.New(store, oauth.Config{
 		AuthorizationURL: c.AuthorizationURL,
 		TokenURL:         c.TokenURL,
-		APIURL:           c.APIURL,
 		RedirectURL:      c.RedirectURL(),
 		StateTTL:         c.StateTTL,
 		PKCE:             c.PKCE,

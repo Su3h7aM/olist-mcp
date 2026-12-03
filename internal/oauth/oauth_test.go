@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -33,7 +32,6 @@ func TestAuthorizationPostgres(t *testing.T) {
 	ctx := testContext(t)
 	a, clientID := addAccount(t, pool, store)
 	slug := a.Slug
-	identity := "11111111111111"
 	tokenFail := false
 	var verifier string
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -53,17 +51,13 @@ func TestAuthorizationPostgres(t *testing.T) {
 			}
 			w.Header().Set("Content-Type", "application/json")
 			fmt.Fprint(w, `{"access_token":"fake-access","refresh_token":"fake-refresh","token_type":"Bearer","expires_in":3600,"refresh_expires_in":7200}`)
-		case "/info":
-			if r.Header.Get("Authorization") != "Bearer fake-access" {
-				t.Error("bearer missing")
-			}
-			_ = json.NewEncoder(w).Encode(map[string]string{"cpfCnpj": identity, "razaoSocial": "Fictional Company"})
 		default:
-			http.NotFound(w, r)
+			t.Errorf("authorization requested %s", r.URL.Path)
+			http.Error(w, "forbidden", http.StatusForbidden)
 		}
 	}))
 	defer fake.Close()
-	m := New(store, Config{AuthorizationURL: fake.URL + "/auth", TokenURL: fake.URL + "/token", APIURL: fake.URL, RedirectURL: "http://localhost/callback", StateTTL: time.Minute, PKCE: true})
+	m := New(store, Config{AuthorizationURL: fake.URL + "/auth", TokenURL: fake.URL + "/token", RedirectURL: "http://localhost/callback", StateTTL: time.Minute, PKCE: true})
 	makeState := func() (string, string) {
 		t.Helper()
 		raw, err := m.Authorize(ctx, slug)
@@ -84,7 +78,7 @@ func TestAuthorizationPostgres(t *testing.T) {
 		t.Helper()
 		w := httptest.NewRecorder()
 		m.Callback(w, httptest.NewRequest("GET", "/callback?state="+url.QueryEscape(state)+extra, nil))
-		for _, secret := range []string{"fake-secret", "fake-code", "fake-access", "fake-refresh", identity, verifier} {
+		for _, secret := range []string{"fake-secret", "fake-code", "fake-access", "fake-refresh", verifier} {
 			if secret != "" && strings.Contains(w.Body.String(), secret) {
 				t.Errorf("secret in response")
 			}
@@ -94,7 +88,7 @@ func TestAuthorizationPostgres(t *testing.T) {
 	if _, err := m.Token(ctx, a.ID); err != ErrNotAuthorized {
 		t.Fatalf("pending account token: %v", err)
 	}
-	noPKCE := New(store, Config{AuthorizationURL: fake.URL + "/auth", TokenURL: fake.URL + "/token", APIURL: fake.URL, RedirectURL: "http://localhost/callback", StateTTL: time.Minute})
+	noPKCE := New(store, Config{AuthorizationURL: fake.URL + "/auth", TokenURL: fake.URL + "/token", RedirectURL: "http://localhost/callback", StateTTL: time.Minute})
 	noPKCEURL, err := noPKCE.Authorize(ctx, slug)
 	if err != nil {
 		t.Fatal(err)
@@ -144,7 +138,7 @@ func TestAuthorizationPostgres(t *testing.T) {
 	}
 	state, challenge := makeState()
 	w := callback(state, "&code=fake-code")
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Fictional Company") {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Account "+slug+" is authorized.") {
 		t.Fatalf("callback: %d %s", w.Code, w.Body)
 	}
 	digest := sha256.Sum256([]byte(verifier))
@@ -188,10 +182,38 @@ func TestAuthorizationPostgres(t *testing.T) {
 		t.Fatalf("client rejected at consent: %+v", result)
 	}
 	tokenFail = false
+	// The first authorization binds no company identity, and the account still
+	// counts as authorized.
+	var sealed storage.SealedColumns
+	var bound bool
+	if err := pool.QueryRow(ctx, "SELECT identity_key_id IS NOT NULL FROM accounts WHERE id=$1", a.ID).Scan(&bound); err != nil || bound {
+		t.Fatal("identity bound without one", err)
+	}
+	if err := store.DeleteAccount(ctx, slug, storage.AuditEvent{Action: "account.delete"}); !errors.Is(err, storage.ErrAccountAuthorized) {
+		t.Fatalf("delete of an authorized account: %v", err)
+	}
+	// An account of an earlier version keeps its stored identity.
+	if err := store.SaveTokens(ctx, a.ID, []byte("11111111111111"), storage.Tokens{Access: "old-access", Refresh: "old-refresh", AccessExpiry: time.Now().Add(time.Hour), ObtainedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	identityColumns := func() string {
+		t.Helper()
+		if err := pool.QueryRow(ctx, "SELECT identity_key_id,identity_nonce,identity_ciphertext FROM accounts WHERE id=$1", a.ID).Scan(sealed.Destinations()...); err != nil {
+			t.Fatal(err)
+		}
+		plain, err := store.Open(a.ID, storage.FieldIdentity, sealed)
+		if err != nil || string(plain) != "11111111111111" || strings.Contains(string(sealed.Ciphertext), string(plain)) {
+			t.Fatal("identity was not sealed", err)
+		}
+		return fmt.Sprintf("%s %x %x", sealed.KeyID, sealed.Nonce, sealed.Ciphertext)
+	}
+	before := identityColumns()
 	state, _ = makeState()
-	identity = "22222222222222"
-	if w := callback(state, "&code=fake-code"); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "This Olist login belongs to a different company than account "+slug+". Log in with the correct Olist account.") {
-		t.Fatalf("identity mismatch: %d %s", w.Code, w.Body)
+	if w := callback(state, "&code=fake-code"); w.Code != http.StatusOK {
+		t.Fatalf("second authorization: %d %s", w.Code, w.Body)
+	}
+	if identityColumns() != before {
+		t.Fatal("authorization changed the stored identity")
 	}
 	var version int
 	var refreshExpiry *time.Time
@@ -199,24 +221,8 @@ func TestAuthorizationPostgres(t *testing.T) {
 	if err := pool.QueryRow(ctx, "SELECT version,refresh_expires_at,access_ciphertext FROM oauth_tokens WHERE account_id=$1", a.ID).Scan(&version, &refreshExpiry, &ciphertext); err != nil {
 		t.Fatal(err)
 	}
-	if version != 1 || refreshExpiry == nil || strings.Contains(string(ciphertext), "fake-access") {
+	if version != 3 || refreshExpiry == nil || strings.Contains(string(ciphertext), "fake-access") {
 		t.Fatal("invalid persisted tokens")
-	}
-	identity = "11.111.111/1111-11"
-	state, _ = makeState()
-	if w := callback(state, "&code=fake-code"); w.Code != 200 {
-		t.Fatal("second authorization failed")
-	}
-	if err := pool.QueryRow(ctx, "SELECT version FROM oauth_tokens WHERE account_id=$1", a.ID).Scan(&version); err != nil || version != 2 {
-		t.Fatal("version did not increment", err)
-	}
-	var sealed storage.SealedColumns
-	if err := pool.QueryRow(ctx, "SELECT identity_key_id,identity_nonce,identity_ciphertext FROM accounts WHERE id=$1", a.ID).Scan(sealed.Destinations()...); err != nil {
-		t.Fatal(err)
-	}
-	plain, err := store.Open(a.ID, storage.FieldIdentity, sealed)
-	if err != nil || string(plain) != "11111111111111" || strings.Contains(string(sealed.Ciphertext), string(plain)) {
-		t.Fatal("identity was not normalized and sealed", err)
 	}
 	state, _ = makeState()
 	failing := New(failingStore{Store: store}, m.config)
@@ -231,7 +237,7 @@ func TestAuthorizationPostgres(t *testing.T) {
 	if got, err := m.Token(ctx, a.ID); err != nil || got != "fake-access" {
 		t.Fatalf("expired token was not refreshed: %v", err)
 	}
-	if err := pool.QueryRow(ctx, "SELECT version FROM oauth_tokens WHERE account_id=$1", a.ID).Scan(&version); err != nil || version != 3 {
+	if err := pool.QueryRow(ctx, "SELECT version FROM oauth_tokens WHERE account_id=$1", a.ID).Scan(&version); err != nil || version != 4 {
 		t.Fatal("refresh did not store the pair", version, err)
 	}
 

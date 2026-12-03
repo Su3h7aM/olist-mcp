@@ -85,18 +85,10 @@ func TestOnlyAuthorizedAccountsRead(t *testing.T) {
 	// The user denies the consent of an account.
 	deniedState, deniedCookie := g.consentURL("empresa_02")
 	denied := url.Values{"state": {deniedState}, "error": {"access_denied"}}
-	if res := g.send(request{url: g.callback + "/oauth/callback?" + denied.Encode(), header: map[string]string{"Cookie": deniedCookie}}); res.status != http.StatusBadRequest {
+	if res := g.send(request{url: g.callback + "/oauth/callback?" + denied.Encode(), header: map[string]string{"Cookie": deniedCookie}}); res.status != http.StatusOK {
 		t.Errorf("denied consent = %d", res.status)
 	}
 	e.assertError(g.get("empresa_02", "/pedidos"), http.StatusConflict, "account_not_authorized")
-
-	// A login to another company is refused.
-	g.authorize("empresa_03")
-	wrongState, wrongCookie := g.consentURL("empresa_03")
-	wrong := url.Values{"state": {wrongState}, "code": {e.provider.consent("empresa_04")}}
-	if res := g.send(request{url: g.callback + "/oauth/callback?" + wrong.Encode(), header: map[string]string{"Cookie": wrongCookie}}); res.status == http.StatusOK {
-		t.Errorf("consent of another company = %d %s", res.status, res.body)
-	}
 
 	if err := e.store.Disable(t.Context(), "empresa_01"); err != nil {
 		t.Fatal(err)
@@ -109,6 +101,19 @@ func TestOnlyAuthorizedAccountsRead(t *testing.T) {
 		`gateway_account_state{account="empresa_01",state="disabled"} 1`,
 		`gateway_account_state{account="empresa_02",state="pending_authorization"} 1`,
 	)
+}
+
+// Authorization needs no data permission of the Olist application.
+func TestAuthorizationCallsNoDataEndpoint(t *testing.T) {
+	e := newEnv(t, nil)
+	e.start().authorize(companies...)
+	for _, company := range companies {
+		for _, c := range e.olist.callsOf(company) {
+			if c.path == "/info" {
+				t.Errorf("%s: authorization called %s", company, c.path)
+			}
+		}
+	}
 }
 
 func TestRestartKeepsTheTokens(t *testing.T) {
@@ -158,7 +163,7 @@ func TestStoredCredentialsAreSealed(t *testing.T) {
 			}
 		}
 		for _, company := range companies {
-			if contains(dump, clientSecret(company)) || contains(dump, identity(company)) {
+			if contains(dump, clientSecret(company)) {
 				t.Errorf("%s holds data of %s in the clear", table, company)
 			}
 		}

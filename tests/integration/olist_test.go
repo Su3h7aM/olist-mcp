@@ -4,7 +4,6 @@ package integration
 
 import (
 	"bytes"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -142,11 +141,6 @@ func (o *fakeOlist) serveWrites(w http.ResponseWriter, r *http.Request, company,
 	return true
 }
 
-// identity is the company document that /info returns.
-func identity(company string) string {
-	return fmt.Sprintf("%014d", 11000000000000+int64(company[len(company)-1]-'0'))
-}
-
 func (o *fakeOlist) serve(w http.ResponseWriter, r *http.Request, stop <-chan struct{}) {
 	company, ok := o.provider.companyOf(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
 	if !ok {
@@ -156,10 +150,6 @@ func (o *fakeOlist) serve(w http.ResponseWriter, r *http.Request, stop <-chan st
 	path, ok := strings.CutPrefix(r.URL.Path, olistPrefix)
 	if !ok {
 		http.NotFound(w, r)
-		return
-	}
-	if path == "/info" {
-		writeJSON(w, http.StatusOK, map[string]string{"cpfCnpj": identity(company), "razaoSocial": "Fictional " + company})
 		return
 	}
 
