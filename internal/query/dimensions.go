@@ -98,8 +98,9 @@ func (e entityDescriptor) dimensionField(name string) (field, label fieldDescrip
 
 type fieldReference struct {
 	fieldDescriptor
-	target *selectorPlan
-	label  fieldDescriptor
+	target         *selectorPlan
+	label          fieldDescriptor
+	referenceTable string
 }
 
 func (p *planner) bindField(plan *selectorPlan, index int, name, argument string, depth int, allowed func(fieldDescriptor) bool, paths bool) (fieldReference, error) {
@@ -127,13 +128,20 @@ func (p *planner) bindField(plan *selectorPlan, index int, name, argument string
 		field.name == "tax_id_display" && entity.name == "contacts"
 	if paths && len(p.grants) > 1 && localKey {
 		hint := "Select one account to use this field."
-		if key != "" {
+		if key != "" && field.reference == nil {
 			prefix := name[:strings.LastIndexByte(name, '.')+1]
 			hint = "Select one account to use this field, or use " + prefix + key + "."
 		}
 		return fieldReference{}, invalidArgument(p.rootEntity, argument, hint, nil)
 	}
 	ref := fieldReference{fieldDescriptor: field}
+	if field.reference != nil {
+		table, ok := p.tableFor(field.reference.target)
+		if !ok || !columnName(table) {
+			return fieldReference{}, readRefusal{"resource_unavailable", "Select another resource and try again."}
+		}
+		ref.referenceTable = table
+	}
 	input := "field " + name
 	if len(path.edges) != 0 {
 		for _, edge := range path.edges {

@@ -205,10 +205,11 @@ func (b *sqlRead) rowTieKey(key *readKey) string {
 const accountArray = "($1::text[])::uuid[]"
 
 type sqlRead struct {
-	args     []any
-	accounts []string
-	aliases  int
-	slugs    []string
+	args       []any
+	accounts   []string
+	aliases    int
+	slugs      []string
+	references map[string]string
 }
 
 func (b *sqlRead) arg(value any, kind string) string {
@@ -264,18 +265,21 @@ func (b *sqlRead) rootSource(plan *selectorPlan, alias string) (string, dimensio
 	source.WriteString(replicaTable(plan.Owner.Table) + " " + ownerAlias + " JOIN " + replicaTable(plan.Table) + " " + alias + " ON " +
 		joinOn(plan.Entity.owner.collection, ownerAlias, alias))
 	b.dimensionJoins(&source, aliases, plan.Owner, ownerAlias)
+	b.referenceJoins(&source, plan.Owner, ownerAlias)
 	b.dimensionJoins(&source, aliases, plan, alias)
+	b.referenceJoins(&source, plan, alias)
 	return "(" + source.String() + ")", aliases
 }
 
 func (b *sqlRead) source(plan *selectorPlan, alias string) (string, dimensionAliases) {
 	from := replicaTable(plan.Table) + " " + alias
-	if len(plan.Dimensions) == 0 {
+	if len(plan.Dimensions) == 0 && !hasReferences(plan) {
 		return from, nil
 	}
 	var joins strings.Builder
 	aliases := make(dimensionAliases)
 	b.dimensionJoins(&joins, aliases, plan, alias)
+	b.referenceJoins(&joins, plan, alias)
 	return "(" + from + joins.String() + ")", aliases
 }
 
@@ -288,13 +292,61 @@ func (b *sqlRead) dimensionJoins(joins *strings.Builder, aliases dimensionAliase
 		conditions = append(conditions, b.fixedConditions(child, alias)...)
 		joins.WriteString(" LEFT JOIN " + replicaTable(child.Table) + " " + alias + " ON " + strings.Join(conditions, " AND "))
 		b.dimensionJoins(joins, aliases, child, alias)
+		b.referenceJoins(joins, child, alias)
 	}
+}
+
+func referenceFields(plan *selectorPlan, includeFields bool, visit func(fieldReference)) {
+	if includeFields {
+		for _, field := range plan.Fields {
+			if field.reference != nil {
+				visit(field)
+			}
+		}
+	}
+	for _, filter := range plan.Where {
+		if filter.Field.reference != nil {
+			visit(filter.Field)
+		}
+	}
+}
+
+func hasReferences(plan *selectorPlan) bool {
+	found := false
+	referenceFields(plan, plan.Grouped, func(fieldReference) { found = true })
+	return found
+}
+
+func referenceJoin(table, alias, parent, column string) string {
+	return " LEFT JOIN " + replicaTable(table) + " " + alias + " ON " + alias + ".account_id=" + parent + ".account_id AND " + alias + ".id=" + parent + "." + ident(column)
+}
+
+func (b *sqlRead) referenceJoins(joins *strings.Builder, plan *selectorPlan, parent string) {
+	referenceFields(plan, plan.Grouped, func(field fieldReference) {
+		if b.references == nil {
+			b.references = make(map[string]string)
+		}
+		key := parent + "." + field.name
+		if _, ok := b.references[key]; ok {
+			return
+		}
+		alias := b.alias()
+		b.references[key] = alias
+		joins.WriteString(referenceJoin(field.referenceTable, alias, parent, field.reference.foreignKey))
+	})
+}
+
+func (b *sqlRead) referenceColumn(aliases dimensionAliases, root string, field fieldReference) string {
+	if field.reference != nil {
+		return b.references[root+"."+field.name] + ".olist_id"
+	}
+	return aliases.column(root, field)
 }
 
 func (b *sqlRead) conditions(plan *selectorPlan, alias string, aliases dimensionAliases) []string {
 	predicates := []string{alias + ".account_id=ANY(" + accountArray + ")", visibleRow(plan, alias)}
 	for _, filter := range plan.Where {
-		predicates = append(predicates, b.filter(aliases.column(alias, filter.Field), filter))
+		predicates = append(predicates, b.filter(b.referenceColumn(aliases, alias, filter.Field), filter))
 	}
 	predicates = append(predicates, b.fixedConditions(plan, alias)...)
 	for _, include := range plan.Include {
@@ -351,6 +403,11 @@ func (b *sqlRead) projection(plan *selectorPlan, alias string) (string, string, 
 	var joins strings.Builder
 	for _, field := range plan.Fields {
 		column := alias + "." + ident(field.column)
+		if field.reference != nil {
+			refAlias := b.alias()
+			joins.WriteString(referenceJoin(field.referenceTable, refAlias, alias, field.reference.foreignKey))
+			column = refAlias + ".olist_id"
+		}
 		value, issue := b.fieldValue(field.fieldDescriptor, column, alias)
 		if issue != "" {
 			issues = append(issues, issue)

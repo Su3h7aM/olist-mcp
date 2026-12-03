@@ -21,7 +21,7 @@ func (b *sqlRead) groupStatement(plan readPlan, root, source string, aliases dim
 	keys := []sortKey{{expr: alias + ".account_id", kind: "uuid"}}
 	var group, issues, metrics []string
 	for i, field := range plan.Root.Fields {
-		expr := aliases.column(root, field)
+		expr := b.referenceColumn(aliases, root, field)
 		if period := plan.GroupPeriods[i]; period != "" {
 			expr = b.periodStart(expr, field.kind, period)
 			field.kind = date

@@ -74,7 +74,8 @@ func describeMCPArguments(t *testing.T, g *instance, token, args string) mcpDesc
 		t.Fatalf("describe %s failed (HTTP %d, %d bytes)", args, res.status, len(res.body))
 	}
 	description.Size = len(envelope.Result.Data)
-	const maxReadDescriptionBytes = 10 << 10
+	// D0086 adds synthetic <relation>_id fields; issue 0143 replaces this with the measured wire bound and paging.
+	const maxReadDescriptionBytes = 12 << 10
 	if description.Relations != nil && description.Size > maxReadDescriptionBytes {
 		t.Errorf("describe %s uses %d bytes, want at most %d", args, description.Size, maxReadDescriptionBytes)
 	}

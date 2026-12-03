@@ -98,6 +98,8 @@ func TestMCPReadParity(t *testing.T) {
 					count++
 				}
 			}
+			// Each declared forward relation adds an account-local reference ID.
+			count += len(spec.Relations)
 			if spec.TableName() == "invoices" {
 				count++ // document_url is derived from the invoice ID.
 			}

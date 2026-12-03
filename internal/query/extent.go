@@ -22,7 +22,7 @@ func (p readPlan) extentRoot() *selectorPlan {
 func (p readPlan) extentPredicates(account string) []boundPredicate {
 	filters := slices.Clone(p.extentRoot().Fixed[account])
 	for _, filter := range p.Root.Where {
-		if filter.Field.target == p.Root.Owner {
+		if filter.Field.target == p.Root.Owner && filter.Field.reference == nil {
 			filters = append(filters, filter)
 		}
 	}
@@ -121,10 +121,25 @@ func (r *TypedReader) proveExtent(ctx context.Context, tx pgx.Tx, plan readPlan,
 // The whole-list revision admits rows, but only a changed member set or data
 // changes its cursor identity. The extent can be a separate table from the root.
 func readDependencies(ctx context.Context, tx pgx.Tx, account string, root *selectorPlan) ([]readDependency, error) {
+	names := readDependencyTables(root)
+	rows, err := tx.Query(ctx, `SELECT d.name, COALESCE(c.change_count,0)
+ FROM unnest($2::text[]) AS d(name)
+ LEFT JOIN replica.change_count c ON c.account_id=$1 AND c.table_name=d.name
+ ORDER BY d.name`, account, names)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[readDependency])
+}
+
+func readDependencyTables(root *selectorPlan) []string {
 	dependencies := make(map[string]struct{})
 	var visit func(*selectorPlan)
 	visit = func(parent *selectorPlan) {
 		dependencies[parent.Table] = struct{}{}
+		referenceFields(parent, true, func(field fieldReference) {
+			dependencies[field.referenceTable] = struct{}{}
+		})
 		if parent.Owner != nil {
 			visit(parent.Owner)
 		}
@@ -137,14 +152,7 @@ func readDependencies(ctx context.Context, tx pgx.Tx, account string, root *sele
 	for name := range dependencies {
 		names = append(names, name)
 	}
-	rows, err := tx.Query(ctx, `SELECT d.name, COALESCE(c.change_count,0)
- FROM unnest($2::text[]) AS d(name)
- LEFT JOIN replica.change_count c ON c.account_id=$1 AND c.table_name=d.name
- ORDER BY d.name`, account, names)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[readDependency])
+	return names
 }
 
 // Check the full extent before applying caller predicates or paging. A stale

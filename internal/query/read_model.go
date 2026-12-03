@@ -265,7 +265,7 @@ func (m *readModel) addReferenceField(edge relationDescriptor) error {
 		name: name, column: edge.foreignKey, kind: integer, storageType: "bigint", positiveID: true,
 		indexKey: edge.foreignKey, observed: edge.fkObservation,
 		reference:   &referenceField{target: target.name, foreignKey: edge.foreignKey},
-		description: "Partial list responses can retain an earlier reference when they omit its identity.",
+		description: "May keep prior ID on partial list.",
 	})
 	return nil
 }

@@ -114,6 +114,7 @@ type selectorPlan struct {
 	Fixed                  map[string][]boundPredicate
 	Include, Dimensions    []includePlan
 	Limit                  int
+	Grouped                bool
 	Observation            observation
 	listInput, detailInput string
 	dimensionInput         string
@@ -320,7 +321,7 @@ func (p *planner) selector(index int, s readSelection, prefix, fieldArg string, 
 		return nil, nodeLimit(p.limits.Nodes)
 	}
 	p.nodes += len(s.Fields)
-	plan.Limit = s.Limit
+	plan.Limit, plan.Grouped = s.Limit, fieldArg == "group_by"
 	if owner := entity.owner; owner != nil && depth == 1 {
 		if p.nodes >= p.limits.Nodes {
 			return nil, nodeLimit(p.limits.Nodes)
@@ -423,7 +424,7 @@ func (p *planner) bindFixed(plan *selectorPlan, caller []readPredicate) error {
 				return fixedFilterOverride
 			}
 			field, ok := queryField(plan.Entity, pred.Field)
-			if !ok || !filterField(field) {
+			if !ok || !filterField(field) || field.reference != nil {
 				return unsupportedReadGrant
 			}
 			bound, err := p.predicate(fieldReference{fieldDescriptor: field}, pred, "")
