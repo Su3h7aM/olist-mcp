@@ -1,6 +1,6 @@
 # 0145: JSON-string body unwrap, 4 MiB escaped wire cap, and reviewed destructive table
 
-- status: open
+- status: in-progress
 - agent: agent-2
 - branch: issue/0145-mcp-write-body-unwrap-destructive
 - depends-on: -
@@ -41,6 +41,8 @@ Implement two self-contained P0140 (D0086, `.agents/scratch/mcp-modules/plan.md`
 - Parallelism rule: `0140` is running in parallel and edits `internal/mcp/transport_test.go` and `internal/mcp/writes_test.go`. Do **not** edit `transport_test.go`, `writes_test.go`, or `describe_test.go`; put all new tests in `write_body_unwrap_test.go` and `write_destructive_test.go`.
 
 ## Log
+
+- Added the operation classification table and coverage test. Stock updates and service conversion can change existing state. The Olist contract lists them as POST operations.
 
 ## Follow-ups
 
