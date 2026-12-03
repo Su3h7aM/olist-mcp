@@ -56,7 +56,8 @@ func TestCredentialsAndAccessLogPostgres(t *testing.T) {
 
 	grants := []ModuleGrant{{
 		AccountSlug:  slug,
-		Scope:        catalog.Scope{Module: "receivables", Capability: catalog.Read},
+		Module:       "receivables",
+		Level:        catalog.Read,
 		FixedFilters: map[string]map[string][]string{"ListarContasReceberAction": {"situacao": {"atrasadas"}}},
 	}}
 	if err := s.SetCredentialPermissions(ctx, cred.ID, []string{slug}, grants, AuditEvent{}); err != nil {
@@ -181,13 +182,7 @@ func TestCredentialAccountPermissionsPostgres(t *testing.T) {
 	}
 	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), "DELETE FROM credentials WHERE id=$1", cred.ID) })
 	grant := func(account, module string) ModuleGrant {
-		return ModuleGrant{AccountSlug: account, Scope: catalog.Scope{Module: module, Capability: catalog.Read}}
-	}
-	set := func(slug string, operations ...ModuleGrant) {
-		t.Helper()
-		if err := s.SetCredentialAccountPermissions(ctx, cred.ID, []string{slug}, operations, nil, AuditEvent{Action: "credential.permissions"}); err != nil {
-			t.Fatal(err)
-		}
+		return ModuleGrant{AccountSlug: account, Module: module, Level: catalog.Read}
 	}
 	operations := func() []ModuleGrant {
 		t.Helper()
@@ -197,6 +192,13 @@ func TestCredentialAccountPermissionsPostgres(t *testing.T) {
 		}
 		return got.Grants
 	}
+	set := func(slug string, grants ...ModuleGrant) {
+		t.Helper()
+		reviewed := []string{LevelsRevision(cred.ID, slug, operations())}
+		if err := s.SetCredentialAccountPermissions(ctx, cred.ID, []string{slug}, grants, reviewed, AuditEvent{Action: "credential.permissions"}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	set(first, grant(first, "orders"))
 	set(second, grant(second, "products"))
 	set(first, grant(first, "contacts"))
@@ -204,6 +206,24 @@ func TestCredentialAccountPermissionsPostgres(t *testing.T) {
 	if got := operations(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("operations = %+v, want %+v", got, want)
 	}
+	// Two editors load the same level without a fixed filter. The second save
+	// is stale, whether the first one lowered the level or removed it.
+	deletes := ModuleGrant{AccountSlug: first, Module: "contacts", Level: catalog.Delete}
+	set(first, deletes)
+	loaded := []string{LevelsRevision(cred.ID, first, operations())}
+	for _, next := range [][]ModuleGrant{{grant(first, "contacts")}, nil} {
+		set(first, next...)
+		err := s.SetCredentialAccountPermissions(ctx, cred.ID, []string{first}, []ModuleGrant{deletes}, loaded, AuditEvent{Action: "credential.permissions"})
+		if !errors.Is(err, ErrUnreviewedAccess) {
+			t.Fatalf("stale save over %+v = %v, want ErrUnreviewedAccess", next, err)
+		}
+		set(first, deletes)
+	}
+	// A save that keeps the stored levels needs no revision.
+	if err := s.SetCredentialAccountPermissions(ctx, cred.ID, []string{first}, []ModuleGrant{deletes}, nil, AuditEvent{Action: "credential.permissions"}); err != nil {
+		t.Fatalf("unchanged save = %v", err)
+	}
+	set(first, grant(first, "contacts"))
 	if err := s.RemoveCredentialAccount(ctx, cred.ID, first, AuditEvent{Action: "credential.account_remove"}); err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +263,11 @@ func TestCredentialAccountPermissionsPostgres(t *testing.T) {
 	if actions, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
 		t.Fatal(err)
 	}
-	wantActions := []string{"credential.create", "credential.permissions", "credential.permissions", "credential.permissions", "credential.account_remove", "credential.revoke"}
+	wantActions := []string{"credential.create"}
+	for range 10 {
+		wantActions = append(wantActions, "credential.permissions")
+	}
+	wantActions = append(wantActions, "credential.account_remove", "credential.revoke")
 	if !reflect.DeepEqual(actions, wantActions) {
 		t.Errorf("audit = %v, want %v", actions, wantActions)
 	}

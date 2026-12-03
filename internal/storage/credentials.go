@@ -20,32 +20,34 @@ const (
 	CredentialStatusRevoked = "revoked"
 )
 
-// ModuleGrant gives one account access to a module capability. Fixed filters
-// are indexed by operation ID because routes can have different parameters.
+// ModuleGrant gives one account one level of a module. The level includes the
+// lower ones. Fixed filters are indexed by operation ID because routes can
+// have different parameters.
 type ModuleGrant struct {
-	AccountSlug string
-	catalog.Scope
+	AccountSlug  string
+	Module       string
+	Level        catalog.Capability
 	FixedFilters map[string]map[string][]string
 }
 
-type GrantMigrationLoss struct {
-	Account, Operation, Module, Capability, Reason string
+// Scope is the module with the highest capability that the grant gives.
+func (g ModuleGrant) Scope() catalog.Scope {
+	return catalog.Scope{Module: g.Module, Capability: g.Level}
 }
 
 // Credential is a caller credential with its granted accounts and modules.
 // It never holds a plaintext token.
 type Credential struct {
-	ID              string
-	Name            string
-	TokenPrefix     string
-	Status          string
-	RatePerMinute   *int
-	Accounts        []string
-	Grants          []ModuleGrant
-	MigrationLosses []GrantMigrationLoss
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
-	RevokedAt       *time.Time
+	ID            string
+	Name          string
+	TokenPrefix   string
+	Status        string
+	RatePerMinute *int
+	Accounts      []string
+	Grants        []ModuleGrant
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+	RevokedAt     *time.Time
 }
 
 // AuthenticatedCredential holds a credential and its stored SHA-256 digest for
@@ -109,10 +111,10 @@ func (s *Store) CredentialByTokenHash(ctx context.Context, tokenHash [sha256.Siz
 func (s *Store) GetCredential(ctx context.Context, id string) (Credential, error) {
 	var c Credential
 	row := s.pool.QueryRow(ctx,
-		"SELECT "+credentialColumns+", grant_migration_losses FROM credentials c WHERE id = $1",
+		"SELECT "+credentialColumns+" FROM credentials c WHERE id = $1",
 		id,
 	)
-	err := scanCredential(row, &c, &c.MigrationLosses)
+	err := scanCredential(row, &c)
 	if errors.Is(err, pgx.ErrNoRows) || isInvalidUUID(err) {
 		return Credential{}, ErrNotFound
 	}
@@ -126,7 +128,7 @@ func (s *Store) GetCredential(ctx context.Context, id string) (Credential, error
 // with their granted accounts and module grants.
 func (s *Store) ListCredentials(ctx context.Context) ([]Credential, error) {
 	rows, err := s.pool.Query(ctx,
-		"SELECT "+credentialColumns+", grant_migration_losses FROM credentials c ORDER BY created_at, name, id",
+		"SELECT "+credentialColumns+" FROM credentials c ORDER BY created_at, name, id",
 	)
 	if err != nil {
 		return nil, fmt.Errorf("list credentials: %w", err)
@@ -136,7 +138,7 @@ func (s *Store) ListCredentials(ctx context.Context) ([]Credential, error) {
 	var result []Credential
 	for rows.Next() {
 		var c Credential
-		if err := scanCredential(rows, &c, &c.MigrationLosses); err != nil {
+		if err := scanCredential(rows, &c); err != nil {
 			return nil, fmt.Errorf("scan credential: %w", err)
 		}
 		result = append(result, c)
@@ -152,9 +154,9 @@ const credentialColumns = `c.id::text, c.name, c.token_prefix, c.status, c.rate_
   FROM credential_accounts ca JOIN accounts a ON a.id = ca.account_id
   WHERE ca.credential_id = c.id),
  (SELECT jsonb_agg(jsonb_build_object(
-   'AccountSlug', a.slug, 'Module', g.module, 'Capability', g.capability,
+   'AccountSlug', a.slug, 'Module', g.module, 'Level', g.level,
    'FixedFilters', NULLIF(g.fixed_filters, '{}'::jsonb)
-  ) ORDER BY a.slug, g.module, g.capability)
+  ) ORDER BY a.slug, g.module)
   FROM credential_module_grants g JOIN accounts a ON a.id = g.account_id
   WHERE g.credential_id = c.id)`
 
@@ -212,10 +214,13 @@ func (s *Store) SetCredentialPermissions(ctx context.Context, id string, account
 
 // SetCredentialAccountPermissions grants the listed accounts to an active
 // credential and replaces the grants of those accounts only. The other
-// accounts keep their grants. An existing filter can change only if reviewed
-// contains the revision that the editor showed.
+// accounts keep their grants. The levels of an account and an existing filter
+// can change only if reviewed contains the revision that the editor showed.
 func (s *Store) SetCredentialAccountPermissions(ctx context.Context, id string, accountSlugs []string, grants []ModuleGrant, reviewed []string, event AuditEvent) error {
 	return s.changeCredential(ctx, id, event, func(tx pgx.Tx, audit *AuditEvent) error {
+		if err := checkLevelChanges(ctx, tx, id, accountSlugs, grants, reviewed); err != nil {
+			return err
+		}
 		check := func(filter FixedFilterChange, values []string) bool {
 			return slices.Contains(reviewed, FixedFilterRevision(id, filter.Account, filter.Operation, filter.Parameter, values))
 		}
@@ -321,8 +326,8 @@ func insertGrants(ctx context.Context, tx pgx.Tx, credentialID string, accountID
 			filters = map[string]map[string][]string{}
 		}
 		if _, err := tx.Exec(ctx,
-			"INSERT INTO credential_module_grants (credential_id, account_id, module, capability, fixed_filters) VALUES ($1, $2, $3, $4, $5)",
-			credentialID, accountID, grant.Module, grant.Capability, filters,
+			"INSERT INTO credential_module_grants (credential_id, account_id, module, level, fixed_filters) VALUES ($1, $2, $3, $4, $5)",
+			credentialID, accountID, grant.Module, grant.Level, filters,
 		); err != nil {
 			return fmt.Errorf("insert credential module grant: %w", err)
 		}

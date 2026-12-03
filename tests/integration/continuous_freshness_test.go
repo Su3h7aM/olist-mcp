@@ -176,8 +176,8 @@ func TestTypedListStaysFreshAcrossSyncs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	credential := &policy.Credential{ID: "reader", Accounts: map[string]map[catalog.Scope]policy.Grant{
-		"first": {catalog.ParseScope("orders:read"): nil},
+	credential := &policy.Credential{ID: "reader", Accounts: map[string]map[string]policy.ModuleGrant{
+		"first": {"orders": {Level: catalog.Read}},
 	}}
 	const list = `{"entity":"orders","accounts":["first"],"fields":["id"]`
 	read := func(extra string) (query.ReadPage, error) {

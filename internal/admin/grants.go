@@ -10,14 +10,27 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 )
 
-// Fields of the permission form. FilterField names the field of one filter.
+// Fields of the permission form. LevelField and FilterField name the field of
+// one module and of one filter.
 const (
 	FieldAccounts = "accounts"
-	FieldScopes   = "scopes"
+	FieldLevels   = "levels"
+	// FieldDropFilters is the choice to remove the filters that the chosen
+	// levels do not include.
+	FieldDropFilters = "drop_filters"
 )
+
+const levelPrefix = "level."
 
 // maxFilterLength is the longest fixed filter value, in characters.
 const maxFilterLength = 256
+
+// LevelField names the form field of the level of a module. Its value is a
+// level as "<module>.<level>", or empty for no access.
+func LevelField(module string) string { return levelPrefix + module }
+
+// IsLevelField reports whether a LevelField wrote the name.
+func IsLevelField(field string) bool { return strings.HasPrefix(field, levelPrefix) }
 
 // FilterField names the form field of the fixed filter on one parameter of an
 // operation.
@@ -44,46 +57,102 @@ func Ungrantable(op catalog.Operation) string {
 	return "This route is not available"
 }
 
-// PermissionDraft holds selected module capabilities and route filters.
+// PermissionDraft holds the chosen module levels and route filters.
 type PermissionDraft struct {
-	Accounts        []string
-	Scopes          []string
-	Filters         map[string]map[string][]string
-	Loaded          []string
-	ReviewedFilters []string
-	Confirmed       string
+	Accounts []string
+	// Levels are the chosen levels as "<module>.<level>", one at most for a
+	// module.
+	Levels  []string
+	Filters map[string]map[string][]string
+	// Loaded are the accounts whose stored access the editor showed, and
+	// Reviewed holds the revisions of what it showed.
+	Loaded, Reviewed []string
+	// DropFilters removes the filters of routes that the levels do not include.
+	DropFilters bool
+	Confirmed   string
 }
 
-// Selected previews the module grants, with the filters of their routes.
+// Selected previews the module grants, each with the filters of the routes that
+// its level includes.
 func (d PermissionDraft) Selected() []storage.ModuleGrant {
-	grants := make([]storage.ModuleGrant, 0, len(d.Scopes))
-	for _, value := range slices.Compact(slices.Sorted(slices.Values(d.Scopes))) {
-		grants = append(grants, storage.ModuleGrant{Scope: catalog.ParseScope(value)})
+	grants := make([]storage.ModuleGrant, 0, len(d.Levels))
+	for _, value := range slices.Compact(slices.Sorted(slices.Values(d.Levels))) {
+		scope := catalog.ParseScope(value)
+		grants = append(grants, storage.ModuleGrant{Module: scope.Module, Level: scope.Capability})
 	}
 	for operation, values := range d.Filters {
-		op, _ := catalog.ByID(operation)
-		if i := slices.IndexFunc(grants, func(grant storage.ModuleGrant) bool { return grant.Scope == op.Scope() }); i >= 0 {
-			if filters := enteredFilters(values); len(filters) > 0 {
-				if grants[i].FixedFilters == nil {
-					grants[i].FixedFilters = map[string]map[string][]string{}
-				}
-				grants[i].FixedFilters[operation] = filters
+		i := slices.IndexFunc(grants, includesOperation(operation))
+		if filters := enteredFilters(values); i >= 0 && len(filters) > 0 {
+			if grants[i].FixedFilters == nil {
+				grants[i].FixedFilters = map[string]map[string][]string{}
 			}
+			grants[i].FixedFilters[operation] = filters
 		}
 	}
 	return grants
 }
 
-func (d PermissionDraft) Grants() ([]storage.ModuleGrant, error) {
-	for _, id := range slices.Sorted(maps.Keys(d.Filters)) {
-		op, ok := catalog.ByID(id)
-		for _, name := range slices.Sorted(maps.Keys(enteredFilters(d.Filters[id]))) {
-			if !ok || !slices.Contains(d.Scopes, op.Scope().String()) {
-				return nil, FormError{FilterField(id, name), "Select the module capability or clear this filter."}
-			}
+// includesOperation matches the grants whose level includes the operation.
+func includesOperation(id string) func(storage.ModuleGrant) bool {
+	op, known := catalog.ByID(id)
+	return func(grant storage.ModuleGrant) bool { return known && grant.Scope().Includes(op.Scope()) }
+}
+
+// ExcludedFilter is an entered filter on a route that no chosen level includes.
+type ExcludedFilter struct {
+	Operation, Parameter string
+	Values               []string
+}
+
+// Excluded returns the entered filters that the chosen levels do not include,
+// by operation and parameter.
+func (d PermissionDraft) Excluded() []ExcludedFilter {
+	grants := d.Selected()
+	var excluded []ExcludedFilter
+	for _, operation := range slices.Sorted(maps.Keys(d.Filters)) {
+		if slices.ContainsFunc(grants, includesOperation(operation)) {
+			continue
+		}
+		filters := enteredFilters(d.Filters[operation])
+		for _, name := range slices.Sorted(maps.Keys(filters)) {
+			excluded = append(excluded, ExcludedFilter{operation, name, filters[name]})
 		}
 	}
+	return excluded
+}
+
+// ExcludedFiltersError refuses a draft with filters on routes that its levels
+// do not include. DropFilters accepts their removal.
+type ExcludedFiltersError struct{ Filters []ExcludedFilter }
+
+func (e *ExcludedFiltersError) Error() string { return e.form().Message }
+
+// Unwrap shows the error on the choice that resolves it.
+func (e *ExcludedFiltersError) Unwrap() error { return e.form() }
+
+func (e *ExcludedFiltersError) form() FormError {
+	names := make([]string, len(e.Filters))
+	for i, filter := range e.Filters {
+		name := filter.Operation
+		if op, ok := catalog.ByID(name); ok {
+			name = op.Summary
+		}
+		names[i] = name + " (" + filter.Parameter + ")"
+	}
+	return FormError{FieldDropFilters, "The chosen levels do not include these filters: " + strings.Join(names, ", ") + ". Raise the level, or remove the filters when you save."}
+}
+
+// Grants validates the draft and returns its module grants.
+func (d PermissionDraft) Grants() ([]storage.ModuleGrant, error) {
 	grants := d.Selected()
+	for i := 1; i < len(grants); i++ {
+		if grants[i].Module == grants[i-1].Module {
+			return nil, FormError{FieldLevels, "Choose one level for each module."}
+		}
+	}
+	if excluded := d.Excluded(); len(excluded) > 0 && !d.DropFilters {
+		return nil, &ExcludedFiltersError{excluded}
+	}
 	for _, grant := range grants {
 		if err := validateGrant(grant); err != nil {
 			return nil, err
@@ -93,14 +162,14 @@ func (d PermissionDraft) Grants() ([]storage.ModuleGrant, error) {
 }
 
 func validateGrant(grant storage.ModuleGrant) error {
-	if !grant.Scope.Offered() {
-		return FormError{FieldScopes, "A module capability is unavailable. Reload the page."}
+	if !grant.Scope().Offered() {
+		return FormError{FieldLevels, "A module level is unavailable. Reload the page."}
 	}
 	for _, id := range slices.Sorted(maps.Keys(grant.FixedFilters)) {
-		op, ok := catalog.ByID(id)
-		if !ok || op.Scope() != grant.Scope {
-			return FormError{FieldScopes, "A filter belongs to a route outside the selected module capability."}
+		if !includesOperation(id)(grant) {
+			return FormError{FieldLevels, "A filter belongs to a route that the module level does not include."}
 		}
+		op, _ := catalog.ByID(id)
 		filters := grant.FixedFilters[id]
 		for _, name := range slices.Sorted(maps.Keys(filters)) {
 			field := FilterField(id, name)
@@ -171,10 +240,11 @@ type Exposure struct {
 func UnfilteredRoutes(grants []storage.ModuleGrant) []Exposure {
 	var lists, routes []catalog.Operation
 	for _, grant := range grants {
-		if grant.Capability != catalog.Read {
+		read := catalog.Scope{Module: grant.Module, Capability: catalog.Read}
+		if !grant.Scope().Includes(read) {
 			continue
 		}
-		for _, op := range catalog.ScopeOperations(grant.Scope) {
+		for _, op := range catalog.ScopeOperations(read) {
 			if !op.MirrorRead() {
 				continue
 			}

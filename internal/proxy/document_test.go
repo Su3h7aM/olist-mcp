@@ -74,8 +74,8 @@ func TestInvoiceDocumentRefusals(t *testing.T) {
 
 func TestInvoiceDocumentRequiresInvoiceReadGrant(t *testing.T) {
 	h := newHarness()
-	cred := &policy.Credential{ID: "other-reader", Accounts: map[string]map[catalog.Scope]policy.Grant{
-		"empresa_01": {{Module: "orders", Capability: catalog.Read}: nil},
+	cred := &policy.Credential{ID: "other-reader", Accounts: map[string]map[string]policy.ModuleGrant{
+		"empresa_01": {"orders": {Level: catalog.Delete}},
 	}}
 	r := httptest.NewRequest(http.MethodGet, documentURL, nil)
 	r = r.WithContext(WithCredential(r.Context(), cred))
@@ -87,8 +87,8 @@ func TestInvoiceDocumentRequiresInvoiceReadGrant(t *testing.T) {
 
 func TestInvoiceDocumentAppliesRouteFilter(t *testing.T) {
 	h := newHarness(reply{status: http.StatusOK, body: "%PDF", headers: []string{"Content-Type", "application/pdf"}})
-	cred := &policy.Credential{ID: "invoice-reader", Accounts: map[string]map[catalog.Scope]policy.Grant{
-		"empresa_01": {{Module: "invoices", Capability: catalog.Read}: {catalog.InvoiceDocument: {"format": {"pdf"}}}},
+	cred := &policy.Credential{ID: "invoice-reader", Accounts: map[string]map[string]policy.ModuleGrant{
+		"empresa_01": {"invoices": {Level: catalog.Read, Filters: map[string]map[string][]string{catalog.InvoiceDocument: {"format": {"pdf"}}}}},
 	}}
 	handler := h.handler(t)
 	request := func(query string) *httptest.ResponseRecorder {

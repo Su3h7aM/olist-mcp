@@ -235,7 +235,7 @@ func TestTypedMCPInvoiceURL(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.tokens = append(e.tokens, client.Token)
-	grants := []storage.ModuleGrant{{Scope: catalog.ParseScope("orders:read")}, {Scope: catalog.ParseScope("invoices:read")}}
+	grants := []storage.ModuleGrant{{Module: "orders", Level: catalog.Read}, {Module: "invoices", Level: catalog.Read}}
 	if err := e.creds.SetPermissions(t.Context(), actor, client.Credential.ID, []string{slug}, grants); err != nil {
 		t.Fatal(err)
 	}

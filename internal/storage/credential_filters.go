@@ -2,10 +2,7 @@ package storage
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -13,23 +10,11 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// ErrUnreviewedFixedFilter means a scoped save would change a stored filter
-// whose current value was not loaded in the editor.
-var ErrUnreviewedFixedFilter = errors.New("storage: fixed filter was not reviewed")
-
 // FixedFilterChange identifies a changed filter without recording its values.
 type FixedFilterChange struct {
 	Account   string `json:"account"`
 	Operation string `json:"operation"`
 	Parameter string `json:"parameter"`
-}
-
-// FixedFilterRevision binds the editor's copy of a filter to its scope and value.
-func FixedFilterRevision(id, account, operation, parameter string, values []string) string {
-	// JSON preserves the boundaries between names and between filter values.
-	raw, _ := json.Marshal(append([]string{id, account, operation, parameter}, values...))
-	hash := sha256.Sum256(raw)
-	return hex.EncodeToString(hash[:])
 }
 
 func filtersByKey(grants []ModuleGrant) map[FixedFilterChange][]string {
@@ -72,7 +57,7 @@ func checkFixedFilterChanges(ctx context.Context, tx pgx.Tx, id string, matches 
 				continue
 			}
 			if check != nil && !check(filter, old) {
-				return ErrUnreviewedFixedFilter
+				return ErrUnreviewedAccess
 			}
 			changes = append(changes, filter)
 		}

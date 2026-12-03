@@ -651,7 +651,7 @@ func accessDetails(path string, block accessBlock, editable bool) templ.Componen
 			}
 		}
 		if len(block.broken) > 0 {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 46, "<div><p class=\"font-medium\">These grants no longer work. A save of this access removes them.</p>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 46, "<div><p class=\"font-medium\">These levels are no longer offered. A save of this access changes them.</p>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

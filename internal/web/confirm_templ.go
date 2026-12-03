@@ -513,7 +513,7 @@ func changeBlock(group changeGroup) templ.Component {
 			}
 		}
 		if len(group.invalid) > 0 {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 33, "<div class=\"min-w-0\"><p class=\"font-medium\">Removes grants that no longer work</p>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 33, "<div class=\"min-w-0\"><p class=\"font-medium\">Changes levels that are no longer offered</p>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

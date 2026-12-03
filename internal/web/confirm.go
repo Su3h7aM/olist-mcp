@@ -52,10 +52,10 @@ func buildConfirmation(credential storage.Credential, accountList []storage.Acco
 		group := changeGroup{accounts: []string{account.Name}, replaced: change.Replaced, filters: change.Filters, invalid: change.Invalid, exposures: notesOf(change.Exposures)}
 		// What can change data comes first.
 		for _, level := range []admin.Level{admin.LevelDelete, admin.LevelWrite, admin.LevelRead} {
-			if added := accessAt(resources, idSet(change.Added), level); added.granted() > 0 {
+			if added := accessAt(resources, idSet(change.Added()), level); added.granted() > 0 {
 				group.added = append(group.added, added)
 			}
-			if removed := accessAt(resources, idSet(change.Removed), level); removed.granted() > 0 {
+			if removed := accessAt(resources, idSet(change.Removed()), level); removed.granted() > 0 {
 				group.removed = append(group.removed, removed)
 			}
 		}

@@ -5,7 +5,6 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/policy"
 	"github.com/Su3h7aM/olist-mcp/internal/proxy"
 )
@@ -14,11 +13,11 @@ func TestDescribeHidesUngrantedWrite(t *testing.T) {
 	writes := writeTools()
 	granted := writes[0]
 	for _, ungranted := range writes[1:] {
-		if ungranted.op.Scope() == granted.op.Scope() {
+		if granted.op.Scope().Includes(ungranted.op.Scope()) {
 			continue
 		}
-		credential := &policy.Credential{ID: "test", Accounts: map[string]map[catalog.Scope]policy.Grant{
-			"test": {granted.op.Scope(): nil},
+		credential := &policy.Credential{ID: "test", Accounts: map[string]map[string]policy.ModuleGrant{
+			"test": {granted.op.Scope().Module: {Level: granted.op.Scope().Capability}},
 		}}
 		granted.spec.fullSchema = describeWriteSchema(granted.schema())
 		ungranted.spec.fullSchema = describeWriteSchema(ungranted.schema())

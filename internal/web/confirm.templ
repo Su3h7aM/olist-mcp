@@ -108,7 +108,7 @@ templ changeBlock(group changeGroup) {
 		}
 		if len(group.invalid) > 0 {
 			<div class="min-w-0">
-				<p class="font-medium">Removes grants that no longer work</p>
+				<p class="font-medium">Changes levels that are no longer offered</p>
 				for _, id := range group.invalid {
 					<p class="mt-1 break-words">{ brokenGrant(id) }</p>
 				}

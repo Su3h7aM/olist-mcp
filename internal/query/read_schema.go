@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/policy"
 )
 
@@ -150,7 +149,7 @@ func (r *TypedReader) DescribeRead(credential *policy.Credential, name string, p
 	return &ReadDescription{InputSchema: result, Relations: relations, Dimensions: dimensionMetadata(dimensions)}
 }
 
-func (r *TypedReader) rootAccounts(credential *policy.Credential, index int) map[string]map[catalog.Scope]policy.Grant {
+func (r *TypedReader) rootAccounts(credential *policy.Credential, index int) map[string]map[string]policy.ModuleGrant {
 	entity := r.model.entities[index]
 	if credential == nil || credential.ID == "" || entity.demand.operation == "" && entity.listOperation == "" {
 		return nil
@@ -237,8 +236,8 @@ func predicateSchema(field schema, operators []string, values schema) schema {
 	}, "field", "operator", "values")
 }
 
-func filterSchemaAccounts(accounts map[string]map[catalog.Scope]policy.Grant, module string) map[string]map[catalog.Scope]policy.Grant {
-	out := make(map[string]map[catalog.Scope]policy.Grant)
+func filterSchemaAccounts(accounts map[string]map[string]policy.ModuleGrant, module string) map[string]map[string]policy.ModuleGrant {
+	out := make(map[string]map[string]policy.ModuleGrant)
 	for slug, scopes := range accounts {
 		if hasModule(scopes, module) {
 			out[slug] = scopes
@@ -247,7 +246,7 @@ func filterSchemaAccounts(accounts map[string]map[catalog.Scope]policy.Grant, mo
 	return out
 }
 
-func (r *TypedReader) relationMap(index int, accounts map[string]map[catalog.Scope]policy.Grant, depth int) map[string]ReadRelation {
+func (r *TypedReader) relationMap(index int, accounts map[string]map[string]policy.ModuleGrant, depth int) map[string]ReadRelation {
 	result := make(map[string]ReadRelation)
 	if depth >= maxReadDepth {
 		return result

@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
@@ -30,7 +32,13 @@ func bootstrap(ctx context.Context, contract *olistfake.Contract, path, account 
 		return err
 	}
 	defer pool.Close()
-	if err := storage.Migrate(ctx, pool); err != nil {
+	// The copy is disposable and every copied credential is revoked below, so
+	// its grant cutover needs no review.
+	cutover, err := storage.PreflightGrantCutover(ctx, pool)
+	if err != nil {
+		return stageError("read the grants of the database copy", err)
+	}
+	if err := storage.Migrate(ctx, pool, storage.ApproveGrantCutover(cutover.Digest)); err != nil {
 		return stageError("migrate the database copy", err)
 	}
 	var id, slug string
@@ -124,14 +132,16 @@ func createCredential(ctx context.Context, store *storage.Store, slug string) (s
 	if err != nil {
 		return "", stageError("create the sandbox credential", err)
 	}
-	var grants []storage.ModuleGrant
-	seen := make(map[catalog.Scope]bool)
+	levels := make(map[string]catalog.Capability)
 	for _, op := range catalog.Operations() {
 		scope := op.Scope()
-		if scope.Supported() && !seen[scope] && (op.MirrorRead() || op.MirrorWrite()) {
-			seen[scope] = true
-			grants = append(grants, storage.ModuleGrant{Scope: scope})
+		if scope.Offered() && (op.MirrorRead() || op.MirrorWrite()) && !levels[scope.Module].Includes(scope.Capability) {
+			levels[scope.Module] = scope.Capability
 		}
+	}
+	var grants []storage.ModuleGrant
+	for _, module := range slices.Sorted(maps.Keys(levels)) {
+		grants = append(grants, storage.ModuleGrant{Module: module, Level: levels[module]})
 	}
 	if err := service.SetPermissions(ctx, actor, created.Credential.ID, []string{slug}, grants); err != nil {
 		return "", stageError("grant sandbox permissions", err)

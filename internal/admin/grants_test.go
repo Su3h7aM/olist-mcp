@@ -15,7 +15,7 @@ import (
 
 const (
 	receivables     = "ListarContasReceberAction"
-	receivablesRead = "receivables:read"
+	receivablesRead = "receivables.read"
 )
 
 func TestGrantScopesAccountsAndCleansFilters(t *testing.T) {
@@ -23,7 +23,7 @@ func TestGrantScopesAccountsAndCleansFilters(t *testing.T) {
 	svc := NewCredentials(store)
 	err := svc.Grant(context.Background(), testActor, "cred-1", PermissionDraft{
 		Accounts: []string{"empresa_02", "empresa_01"},
-		Scopes:   []string{receivablesRead, receivablesRead},
+		Levels:   []string{receivablesRead, receivablesRead},
 		Filters: map[string]map[string][]string{
 			receivables:           {"situacao": {" atrasadas "}, "marcadores": {"vip", " ", "cobranca"}, "nomeCliente": {""}},
 			"ListarPedidosAction": {"numero": {""}},
@@ -40,7 +40,7 @@ func TestGrantScopesAccountsAndCleansFilters(t *testing.T) {
 		if !reflect.DeepEqual(grant.FixedFilters[receivables], want) {
 			t.Errorf("filters = %v, want %v", grant.FixedFilters, want)
 		}
-		if grant.Capability != catalog.Read || grant.AccountSlug == "" {
+		if grant.Level != catalog.Read || grant.AccountSlug == "" {
 			t.Errorf("grant = %+v", grant)
 		}
 	}
@@ -66,18 +66,20 @@ func TestPermissionFormValidation(t *testing.T) {
 		draft          PermissionDraft
 		field, message string
 	}{
-		{"no account", PermissionDraft{Scopes: []string{receivablesRead}}, FieldAccounts, "Choose at least one account."},
-		{"bad account", PermissionDraft{Accounts: []string{"Bad Slug"}, Scopes: []string{receivablesRead}}, FieldAccounts, "Choose accounts from the list."},
-		{"no operation", PermissionDraft{Accounts: valid}, FieldScopes, "Choose at least one module capability."},
-		{"unknown operation", PermissionDraft{Accounts: valid, Scopes: []string{"Nope"}}, FieldScopes, "module capability is unavailable"},
-		{"unsupported write operation", PermissionDraft{Accounts: valid, Scopes: []string{write.Scope().String()}}, FieldScopes, "module capability is unavailable"},
-		{"filter without operation", PermissionDraft{Accounts: valid, Filters: filter("situacao", "pago")}, FilterField(receivables, "situacao"), "Select the module capability"},
-		{"enum", PermissionDraft{Accounts: valid, Scopes: []string{receivablesRead}, Filters: filter("situacao", "late")}, FilterField(receivables, "situacao"), "listed values"},
-		{"integer", PermissionDraft{Accounts: valid, Scopes: []string{receivablesRead}, Filters: filter("idVenda", "abc")}, FilterField(receivables, "idVenda"), "whole number"},
-		{"two values", PermissionDraft{Accounts: valid, Scopes: []string{receivablesRead}, Filters: filter("situacao", "pago", "aberto")}, FilterField(receivables, "situacao"), "listed values"},
-		{"unknown parameter", PermissionDraft{Accounts: valid, Scopes: []string{receivablesRead}, Filters: filter("naoExiste", "1")}, FilterField(receivables, "naoExiste"), UnknownFilter},
-		{"long value", PermissionDraft{Accounts: valid, Scopes: []string{receivablesRead}, Filters: filter("nomeCliente", strings.Repeat("é", maxFilterLength+1))}, FilterField(receivables, "nomeCliente"), "at most 256"},
-		{"control byte", PermissionDraft{Accounts: valid, Scopes: []string{receivablesRead}, Filters: filter("nomeCliente", "a\x00b")}, FilterField(receivables, "nomeCliente"), "not valid"},
+		{"no account", PermissionDraft{Levels: []string{receivablesRead}}, FieldAccounts, "Choose at least one account."},
+		{"bad account", PermissionDraft{Accounts: []string{"Bad Slug"}, Levels: []string{receivablesRead}}, FieldAccounts, "Choose accounts from the list."},
+		{"no level", PermissionDraft{Accounts: valid}, FieldLevels, "Choose a level for at least one module."},
+		{"unknown module", PermissionDraft{Accounts: valid, Levels: []string{"Nope"}}, FieldLevels, "module level is unavailable"},
+		{"level that is not offered", PermissionDraft{Accounts: valid, Levels: []string{"shipping.delete"}}, FieldLevels, "module level is unavailable"},
+		{"unsupported write level", PermissionDraft{Accounts: valid, Levels: []string{write.Scope().String()}}, FieldLevels, "module level is unavailable"},
+		{"two levels", PermissionDraft{Accounts: valid, Levels: []string{receivablesRead, "receivables.insert_edit"}}, FieldLevels, "one level for each module"},
+		{"filter without level", PermissionDraft{Accounts: valid, Filters: filter("situacao", "pago")}, FieldDropFilters, "(situacao)"},
+		{"enum", PermissionDraft{Accounts: valid, Levels: []string{receivablesRead}, Filters: filter("situacao", "late")}, FilterField(receivables, "situacao"), "listed values"},
+		{"integer", PermissionDraft{Accounts: valid, Levels: []string{receivablesRead}, Filters: filter("idVenda", "abc")}, FilterField(receivables, "idVenda"), "whole number"},
+		{"two values", PermissionDraft{Accounts: valid, Levels: []string{receivablesRead}, Filters: filter("situacao", "pago", "aberto")}, FilterField(receivables, "situacao"), "listed values"},
+		{"unknown parameter", PermissionDraft{Accounts: valid, Levels: []string{receivablesRead}, Filters: filter("naoExiste", "1")}, FilterField(receivables, "naoExiste"), UnknownFilter},
+		{"long value", PermissionDraft{Accounts: valid, Levels: []string{receivablesRead}, Filters: filter("nomeCliente", strings.Repeat("é", maxFilterLength+1))}, FilterField(receivables, "nomeCliente"), "at most 256"},
+		{"control byte", PermissionDraft{Accounts: valid, Levels: []string{receivablesRead}, Filters: filter("nomeCliente", "a\x00b")}, FilterField(receivables, "nomeCliente"), "not valid"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := &fakeCredentialStore{}
@@ -122,8 +124,8 @@ func TestParseRate(t *testing.T) {
 }
 
 func TestUnfilteredRoutes(t *testing.T) {
-	filtered := storage.ModuleGrant{Scope: catalog.ParseScope(receivablesRead), FixedFilters: map[string]map[string][]string{receivables: {"situacao": {"atrasadas"}}}}
-	other := storage.ModuleGrant{Scope: catalog.ParseScope("payables:read")}
+	filtered := storage.ModuleGrant{Module: "receivables", Level: catalog.Read, FixedFilters: map[string]map[string][]string{receivables: {"situacao": {"atrasadas"}}}}
+	other := storage.ModuleGrant{Module: "payables", Level: catalog.Read}
 	var found []string
 	for _, exposure := range UnfilteredRoutes([]storage.ModuleGrant{filtered, other}) {
 		found = append(found, exposure.List.ID+">"+exposure.Route.ID)
@@ -133,8 +135,46 @@ func TestUnfilteredRoutes(t *testing.T) {
 	if !reflect.DeepEqual(found, want) {
 		t.Fatalf("exposures = %v, want %v", found, want)
 	}
+	// A higher level includes the reads, so it keeps the warning.
+	for _, level := range []catalog.Capability{catalog.InsertEdit, catalog.Delete} {
+		filtered.Level = level
+		if got := UnfilteredRoutes([]storage.ModuleGrant{filtered}); len(got) != len(want) {
+			t.Errorf("%s exposures = %v", level, got)
+		}
+	}
 	filtered.FixedFilters = nil
 	if got := UnfilteredRoutes([]storage.ModuleGrant{filtered, other}); got != nil {
 		t.Errorf("a list without a filter warns: %v", got)
+	}
+}
+
+// A level that does not include the route of a filter refuses the draft with
+// the filters at fault, until the operator accepts their removal.
+func TestPermissionDraftExcludedFilters(t *testing.T) {
+	const create = "CriarContaReceberAction"
+	draft := PermissionDraft{
+		Accounts: []string{"empresa_01"},
+		Levels:   []string{receivablesRead, "orders.read"},
+		Filters: map[string]map[string][]string{
+			receivables: {"situacao": {"atrasadas"}},
+			create:      {"origem": {"fictional"}},
+		},
+	}
+	_, err := draft.Grants()
+	var excluded *ExcludedFiltersError
+	var form FormError
+	want := []ExcludedFilter{{create, "origem", []string{"fictional"}}}
+	if !errors.As(err, &excluded) || !reflect.DeepEqual(excluded.Filters, want) || !errors.As(err, &form) || form.Field != FieldDropFilters {
+		t.Fatalf("grants = %#v", err)
+	}
+	draft.DropFilters = true
+	grants, err := draft.Grants()
+	if err != nil || len(grants) != 2 || len(grants[1].FixedFilters) != 1 || grants[1].FixedFilters[receivables] == nil {
+		t.Fatalf("grants without the excluded filters = %+v, %v", grants, err)
+	}
+	// Without a level the module excludes its read filters too.
+	draft.Levels, draft.DropFilters = []string{"orders.read"}, false
+	if _, err = draft.Grants(); !errors.As(err, &excluded) || len(excluded.Filters) != 2 {
+		t.Fatalf("grants without the module = %#v", err)
 	}
 }

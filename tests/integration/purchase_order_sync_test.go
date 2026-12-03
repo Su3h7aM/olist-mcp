@@ -141,9 +141,8 @@ func TestPurchaseOrderSync(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		scope := catalog.Scope{Module: "purchase_orders", Capability: catalog.Read}
-		credential := &policy.Credential{ID: "purchase-reader", Accounts: map[string]map[catalog.Scope]policy.Grant{
-			"first": {scope: nil},
+		credential := &policy.Credential{ID: "purchase-reader", Accounts: map[string]map[string]policy.ModuleGrant{
+			"first": {"purchase_orders": {Level: catalog.Read}},
 		}}
 		description, err := json.Marshal(reader.DescribeRead(credential, replica.PurchaseOrders.Name))
 		if err != nil || !strings.Contains(string(description), `"description":"A 10% discount reads 10.","enum":["discount"]`) {

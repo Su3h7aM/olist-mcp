@@ -25,7 +25,7 @@ func TestWriteToolsCoverMirrorOperations(t *testing.T) {
 		covered[op.ID], names[spec.name] = true, true
 		schema := mutation.schema()
 		spec.fullSchema = describeWriteSchema(schema)
-		credential := &policy.Credential{ID: "test", Accounts: map[string]map[catalog.Scope]policy.Grant{"test": {op.Scope(): nil}}}
+		credential := &policy.Credential{ID: "test", Accounts: map[string]map[string]policy.ModuleGrant{"test": {op.Scope().Module: {Level: op.Scope().Capability}}}}
 		full := spec.describeWrite(credential)
 		if full == nil {
 			t.Fatalf("%s has no described schema for a granted credential", spec.name)

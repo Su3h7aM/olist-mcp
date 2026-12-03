@@ -175,13 +175,13 @@ func businessPredicates(t *testing.T, pool *pgxpool.Pool) map[string]businessPre
 	if err != nil {
 		t.Fatal(err)
 	}
-	grants := make(map[catalog.Scope]policy.Grant)
-	for _, op := range catalog.Operations() {
-		if scope := op.Scope(); scope.Capability == catalog.Read {
-			grants[scope] = nil
+	grants := make(map[string]policy.ModuleGrant)
+	for _, module := range catalog.Modules() {
+		if (catalog.Scope{Module: module, Capability: catalog.Read}).Offered() {
+			grants[module] = policy.ModuleGrant{Level: catalog.Read}
 		}
 	}
-	credential := &policy.Credential{ID: "fixture", Accounts: map[string]map[catalog.Scope]policy.Grant{"first": grants}}
+	credential := &policy.Credential{ID: "fixture", Accounts: map[string]map[string]policy.ModuleGrant{"first": grants}}
 	predicates := make(map[string]businessPredicate)
 	for _, entity := range reader.ReadEntities(credential) {
 		description := reader.DescribeRead(credential, entity)

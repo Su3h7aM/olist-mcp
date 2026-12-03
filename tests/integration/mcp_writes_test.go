@@ -40,7 +40,7 @@ func TestGatewayMCPWrites(t *testing.T) {
 	wantTools := []string{
 		"add_order_markers", "add_quote_markers", "convert_quote_to_order", "create_order", "create_order_invoice",
 		"create_order_production", "create_quote", "delete_quote", "delete_quote_markers", "describe", "post_order_accounts",
-		"post_order_stock", "replace_order_items", "reverse_order_accounts", "reverse_order_stock", "set_order_status",
+		"post_order_stock", "read", "replace_order_items", "reverse_order_accounts", "reverse_order_stock", "set_order_status",
 		"set_quote_status", "update_order", "update_order_markers", "update_order_tracking", "update_quote",
 	}
 	var names []string
@@ -51,9 +51,10 @@ func TestGatewayMCPWrites(t *testing.T) {
 		t.Fatalf("write tools = %v, want %v", names, wantTools)
 	}
 	for _, tool := range listing.Result.Tools {
-		if tool.Name == "describe" {
+		// Insert/edit includes read, so the write credential reads too.
+		if tool.Name == "describe" || tool.Name == "read" {
 			if !tool.Annotations["readOnlyHint"] {
-				t.Fatal("describe lacks the read-only annotation")
+				t.Fatalf("%s lacks the read-only annotation", tool.Name)
 			}
 			continue
 		}

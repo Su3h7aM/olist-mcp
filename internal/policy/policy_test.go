@@ -12,11 +12,15 @@ func TestAuthorize(t *testing.T) {
 	const list = "ListarContasReceberAction"
 	const detail = "ObterContaPagarAction"
 	const write = "CriarPedidoAction"
-	scope := catalog.Scope{Module: "receivables", Capability: catalog.Read}
-	writeScope := catalog.Scope{Module: "orders", Capability: catalog.InsertEdit}
-	credential := &Credential{ID: "credential", Accounts: map[string]map[catalog.Scope]Grant{
-		"a": {scope: {list: {"situacao": {"atrasadas"}}}, writeScope: nil},
-		"b": {scope: {list: {"situacao": {"pago"}}}, writeScope: nil},
+	grants := func(situation string) map[string]ModuleGrant {
+		return map[string]ModuleGrant{
+			"receivables": {Level: catalog.Read, Filters: map[string]map[string][]string{list: {"situacao": {situation}}}},
+			"orders":      {Level: catalog.InsertEdit},
+		}
+	}
+	credential := &Credential{ID: "credential", Accounts: map[string]map[string]ModuleGrant{
+		"a": grants("atrasadas"),
+		"b": grants("pago"),
 	}}
 	parameters := map[string][]string{"limit": {"2"}}
 	got, err := Authorize(credential, Request{OperationID: list, Parameters: parameters})
@@ -32,7 +36,7 @@ func TestAuthorize(t *testing.T) {
 	}
 	got[0].Parameters["limit"][0] = "1"
 	got[0].Parameters["situacao"][0] = "pago"
-	if parameters["limit"][0] != "2" || credential.Accounts["a"][scope][list]["situacao"][0] != "atrasadas" {
+	if parameters["limit"][0] != "2" || credential.Accounts["a"]["receivables"].Filters[list]["situacao"][0] != "atrasadas" {
 		t.Fatal("decision changed its inputs")
 	}
 	for _, test := range []struct {
@@ -56,9 +60,9 @@ func TestAuthorize(t *testing.T) {
 func TestAuthorizeSelectsAccountsWithTheModule(t *testing.T) {
 	const list = "ListarContasReceberAction"
 	const detail = "ObterContaReceberAction"
-	scope := catalog.Scope{Module: "receivables", Capability: catalog.Read}
-	credential := &Credential{ID: "credential", Accounts: map[string]map[catalog.Scope]Grant{
-		"a": {scope: nil},
+	read := ModuleGrant{Level: catalog.Read}
+	credential := &Credential{ID: "credential", Accounts: map[string]map[string]ModuleGrant{
+		"a": {"receivables": read},
 		"b": {},
 	}}
 	got, err := Authorize(credential, Request{OperationID: list})
@@ -71,11 +75,11 @@ func TestAuthorizeSelectsAccountsWithTheModule(t *testing.T) {
 	if _, err := Authorize(credential, Request{OperationID: detail}); err != nil {
 		t.Fatalf("read scope must also grant detail: %v", err)
 	}
-	credential.Accounts["b"][scope] = nil
+	credential.Accounts["b"]["receivables"] = read
 	if _, err := Authorize(credential, Request{OperationID: detail}); !errors.Is(err, AccountCount) {
 		t.Fatalf("detail on two granted accounts = %v, want %v", err, AccountCount)
 	}
-	delete(credential.Accounts["b"], scope)
+	delete(credential.Accounts["b"], "receivables")
 	if _, err := Authorize(credential, Request{OperationID: list, Accounts: []string{"b"}}); !errors.Is(err, DeniedOperation) {
 		t.Fatalf("explicit account without the grant = %v, want %v", err, DeniedOperation)
 	}
@@ -83,9 +87,9 @@ func TestAuthorizeSelectsAccountsWithTheModule(t *testing.T) {
 
 func TestAuthorizeChecksAccountGrantsBeforeParameters(t *testing.T) {
 	const list = "ListarContasReceberAction"
-	scope := catalog.Scope{Module: "receivables", Capability: catalog.Read}
-	credential := &Credential{ID: "credential", Accounts: map[string]map[catalog.Scope]Grant{
-		"a": {scope: nil},
+	read := ModuleGrant{Level: catalog.Read}
+	credential := &Credential{ID: "credential", Accounts: map[string]map[string]ModuleGrant{
+		"a": {"receivables": read},
 		"b": {},
 	}}
 	for _, tt := range []struct {
@@ -102,6 +106,29 @@ func TestAuthorizeChecksAccountGrantsBeforeParameters(t *testing.T) {
 			})
 			if got != nil || !errors.Is(err, tt.want) {
 				t.Errorf("accounts %v, limit %q: got %v, %v, want %v", tt.accounts, limit, got, err, tt.want)
+			}
+		}
+	}
+}
+
+// One rule turns a level into access: a level includes the lower ones.
+func TestAuthorizeAppliesTheLevelHierarchy(t *testing.T) {
+	routes := map[catalog.Capability]string{
+		catalog.Read:       "ListarPedidosAction",
+		catalog.InsertEdit: "CriarPedidoAction",
+		catalog.Delete:     "ExcluirMarcadoresPedidoAction",
+	}
+	for capability, id := range routes {
+		if op, ok := catalog.ByID(id); !ok || op.Scope() != (catalog.Scope{Module: "orders", Capability: capability}) {
+			t.Fatalf("%s is not an orders %s route", id, capability)
+		}
+	}
+	for _, level := range []catalog.Capability{"", catalog.Read, catalog.InsertEdit, catalog.Delete, "owner"} {
+		credential := &Credential{ID: "credential", Accounts: map[string]map[string]ModuleGrant{"a": {"orders": {Level: level}}}}
+		for capability, id := range routes {
+			_, err := Authorize(credential, Request{OperationID: id, Accounts: []string{"a"}})
+			if allowed := level.Includes(capability); allowed != (err == nil) || !allowed && !errors.Is(err, DeniedOperation) {
+				t.Errorf("level %q on %s = %v", level, capability, err)
 			}
 		}
 	}

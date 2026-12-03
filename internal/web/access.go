@@ -97,7 +97,7 @@ func operationName(id string) string {
 	return id
 }
 
-// brokenGrant names a grant that no longer works, with the reason.
+// brokenGrant names a stored level that is no longer offered.
 func brokenGrant(id string) string {
 	scope := catalog.ParseScope(id)
 	if name := catalog.ModuleLabel(scope.Module); name != "" {
@@ -139,6 +139,19 @@ var levels = []admin.Level{admin.LevelRead, admin.LevelWrite, admin.LevelDelete}
 // account.
 type denialsByAccount map[string]map[string]time.Time
 
+// among returns the denials of the operations on the accounts.
+func (d denialsByAccount) among(operations []catalog.Operation, list []accountAccess) []denial {
+	var found []denial
+	for _, op := range operations {
+		for _, account := range list {
+			if refused, ok := d.of(op.ID, account.slug, account.name); ok {
+				found = append(found, refused)
+			}
+		}
+	}
+	return found
+}
+
 // of returns the denial of one operation on one account.
 func (d denialsByAccount) of(operation, slug, name string) (denial, bool) {
 	when, ok := d[slug][operation]
@@ -153,7 +166,7 @@ type accessBlock struct {
 	levels   []levelAccess
 	// filters are the grants with a fixed filter.
 	filters []grantLine
-	// broken are the granted operations that no longer work.
+	// broken are the stored levels that are no longer offered, as scope IDs.
 	broken  []string
 	denials []denial
 }
@@ -175,7 +188,8 @@ func (b accessBlock) names() []string {
 }
 
 // attention says in one line what of the block needs the operator: denials by
-// Olist, routes that a fixed filter leaves open, and grants that no longer work.
+// Olist, routes that a fixed filter leaves open, and levels that are no longer
+// offered.
 // It is empty when nothing does.
 func (b accessBlock) attention() string {
 	var sentences []string
@@ -195,9 +209,9 @@ func (b accessBlock) attention() string {
 	}
 	switch n := len(b.broken); {
 	case n == 1:
-		sentences = append(sentences, "1 grant no longer works.")
+		sentences = append(sentences, "1 level is no longer offered.")
 	case n > 1:
-		sentences = append(sentences, count(n, "grant")+" no longer work.")
+		sentences = append(sentences, count(n, "level")+" are no longer offered.")
 	}
 	return strings.Join(sentences, " ")
 }
@@ -217,28 +231,19 @@ func accessBlocks(list []accountAccess, denials denialsByAccount) []accessBlock 
 	resources := admin.Resources()
 	for i := range blocks {
 		block := &blocks[i]
-		chosen := map[string]bool{}
 		for _, grant := range block.grants {
-			chosen[grant.Scope.String()] = true
-			served := false
-			for _, op := range catalog.ScopeOperations(grant.Scope) {
-				if admin.Ungrantable(op) != "" {
-					continue
-				}
-				served = true
-				for _, account := range block.accounts {
-					if refused, ok := denials.of(op.ID, account.slug, account.name); ok {
-						block.denials = append(block.denials, refused)
-					}
-				}
-			}
-			if !served {
-				block.broken = append(block.broken, grant.Scope.String())
+			if !grant.Scope().Offered() {
+				block.broken = append(block.broken, grant.Scope().String())
 			}
 		}
 		block.filters = grantLines(block.grants)
+		included := admin.Included(block.grants)
 		for _, level := range levels {
-			block.levels = append(block.levels, accessAt(resources, chosen, level))
+			access := accessAt(resources, included, level)
+			block.levels = append(block.levels, access)
+			for _, resource := range access.resources {
+				block.denials = append(block.denials, denials.among(resource.Granted, block.accounts)...)
+			}
 		}
 	}
 	return blocks

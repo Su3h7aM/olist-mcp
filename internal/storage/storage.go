@@ -9,6 +9,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -99,8 +100,23 @@ func (s *Store) Open(accountID string, field Field, columns SealedColumns) ([]by
 	})
 }
 
+// MigrateOption configures one run of Migrate.
+type MigrateOption func(*migrationRun)
+
+type migrationRun struct{ grantApproval string }
+
+// ApproveGrantCutover gives Migrate the digest of the grant changes that the
+// operator approved. An empty digest approves nothing.
+func ApproveGrantCutover(digest string) MigrateOption {
+	return func(run *migrationRun) { run.grantApproval = digest }
+}
+
 // Migrate applies embedded migrations under a database lock.
-func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
+func Migrate(ctx context.Context, pool *pgxpool.Pool, options ...MigrateOption) error {
+	var run migrationRun
+	for _, option := range options {
+		option(&run)
+	}
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
 		return fmt.Errorf("acquire migration connection: %w", err)
@@ -142,7 +158,7 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 		if err != nil {
 			return fmt.Errorf("begin migration %s: %w", name, err)
 		}
-		if _, err = tx.Exec(ctx, string(sql)); err == nil {
+		if err = run.apply(ctx, tx, name, string(sql)); err == nil {
 			_, err = tx.Exec(ctx, "INSERT INTO schema_migrations(name) VALUES($1)", name)
 		}
 		if err != nil {
@@ -154,6 +170,15 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 		}
 	}
 	return nil
+}
+
+// apply runs one migration in its transaction. Most are SQL only.
+func (run migrationRun) apply(ctx context.Context, tx pgx.Tx, name, sql string) error {
+	if name == grantCutoverMigration {
+		return applyGrantCutover(ctx, tx, sql, run.grantApproval)
+	}
+	_, err := tx.Exec(ctx, sql)
+	return err
 }
 
 // Add registers an account and seals its client secret.

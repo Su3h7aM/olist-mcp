@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"maps"
 	"slices"
 	"testing"
 
@@ -40,61 +41,43 @@ func TestResourcesGroupTheCatalog(t *testing.T) {
 	}
 }
 
-// A bulk choice of one level never brings an operation of another level.
-func TestBulkChangeKeepsLevelsApart(t *testing.T) {
-	resources := Resources()
-	grantable := map[Level]int{}
-	for _, resource := range resources {
-		for _, level := range []Level{LevelRead, LevelWrite, LevelDelete} {
-			if len(resource.Grantable(level)) > 0 {
-				grantable[level]++
+func TestEveryModuleCapsTheLevel(t *testing.T) {
+	if got := EveryModule(""); got != nil {
+		t.Errorf("no access = %v", got)
+	}
+	for _, level := range []Level{LevelRead, LevelWrite, LevelDelete} {
+		got := EveryModule(level)
+		var offered int
+		for _, module := range catalog.Modules() {
+			if len(catalog.OfferedLevels(module)) > 0 {
+				offered++
+			}
+		}
+		if len(got) != offered {
+			t.Fatalf("%s covers %d modules, want %d", level, len(got), offered)
+		}
+		counts := levelsOf(t, got)
+		for higher := range counts {
+			if !level.Includes(higher) {
+				t.Errorf("%s gives a module %s", level, higher)
 			}
 		}
 	}
-	if grantable[LevelRead] == 0 || grantable[LevelWrite] == 0 || grantable[LevelDelete] == 0 {
-		t.Fatalf("grantable = %v", grantable)
-	}
-	for _, level := range []Level{LevelRead, LevelWrite, LevelDelete} {
-		got := levelsOf(t, BulkChange{Mode: BulkSelect, Levels: []Level{level}}.Apply(resources, nil))
-		if len(got) != 1 || got[level] != grantable[level] {
-			t.Errorf("select %s = %v, want %d", level, got, grantable[level])
-		}
-	}
-	everything := BulkChange{Mode: BulkSelect, Levels: []Level{LevelRead, LevelWrite, LevelDelete}}.Apply(resources, nil)
-	readsOnly := BulkChange{Mode: BulkClear, Levels: []Level{LevelWrite, LevelDelete}}.Apply(resources, everything)
-	if got := levelsOf(t, readsOnly); len(got) != 1 || got[LevelRead] != grantable[LevelRead] {
-		t.Errorf("no changes = %v", got)
+	if got := EveryModule(LevelDelete); !slices.Contains(got, "shipping.insert_edit") || !slices.Contains(got, "users.read") {
+		t.Errorf("modules without delete = %v", got)
 	}
 }
 
-func TestBulkChangeOfOneResource(t *testing.T) {
-	resources := Resources()
-	toggle := BulkChange{Mode: BulkToggle, Levels: []Level{LevelRead}, Resource: "orders"}
-	other := "products:read"
-	full := toggle.Apply(resources, []string{other})
-	if want := []string{"orders:read", other}; !slices.Equal(full, want) {
-		t.Fatalf("toggle adds the scope: %v, want %v", full, want)
-	}
-	if got := toggle.Apply(resources, full); !slices.Equal(got, []string{other}) {
-		t.Fatalf("toggle removes the scope: %v", got)
-	}
-}
-
-func TestBulkChangeFormValue(t *testing.T) {
-	change := BulkChange{Mode: BulkClear, Levels: []Level{LevelWrite, LevelDelete}, Resource: "receivables"}
-	got, ok := ParseBulkChange(change.String())
-	if !ok || got.Mode != change.Mode || got.Resource != change.Resource || !slices.Equal(got.Levels, change.Levels) {
-		t.Fatalf("parse %q = %+v %v", change.String(), got, ok)
-	}
-	for _, value := range []string{"", "accounts", "select:read", "drop:read:", "select:admin:", "select::"} {
-		if _, ok := ParseBulkChange(value); ok {
-			t.Errorf("parsed %q", value)
-		}
+func TestIncludedExpandsEachLevel(t *testing.T) {
+	got := Included([]storage.ModuleGrant{{Module: "orders", Level: LevelDelete}, {Module: "shipping", Level: LevelWrite}, {Module: "gone", Level: LevelRead}})
+	want := map[string]bool{"orders.read": true, "orders.insert_edit": true, "orders.delete": true, "shipping.read": true, "shipping.insert_edit": true}
+	if !maps.Equal(got, want) {
+		t.Fatalf("included = %v, want %v", got, want)
 	}
 }
 
 func TestAccessSummarizesByResource(t *testing.T) {
-	chosen := map[string]bool{"orders:read": true, "orders:insert_edit": true, "gone:read": true}
+	chosen := map[string]bool{"orders.read": true, "orders.insert_edit": true, "gone.read": true}
 	reads := Access(Resources(), chosen, LevelRead)
 	if len(reads) != 1 || reads[0].Resource != "Orders" || len(reads[0].Granted) != 3 {
 		t.Fatalf("reads = %+v", reads)
@@ -106,7 +89,7 @@ func TestAccessSummarizesByResource(t *testing.T) {
 
 func TestSameAccess(t *testing.T) {
 	grant := func(id string, values ...string) storage.ModuleGrant {
-		g := storage.ModuleGrant{Scope: catalog.Scope{Module: id, Capability: catalog.Read}}
+		g := storage.ModuleGrant{Module: id, Level: catalog.Read}
 		if len(values) > 0 {
 			g.FixedFilters = map[string]map[string][]string{receivables: {"situacao": values}}
 		}
@@ -121,6 +104,7 @@ func TestSameAccess(t *testing.T) {
 		"other operation":  {grant("a", "pago"), grant("c")},
 		"other filter":     {grant("a", "aberto"), grant("b")},
 		"no filter":        {grant("a"), grant("b")},
+		"other level":      {grant("a", "pago"), {Module: "b", Level: catalog.Delete}},
 	} {
 		if SameAccess(base, other) {
 			t.Errorf("%s counts as the same access", name)

@@ -19,14 +19,14 @@ func TestDescribeReadExtendsCompactListing(t *testing.T) {
 	}
 	reader := TypedReader{model: model}
 	var roots []any
-	scopes := make(map[catalog.Scope]policy.Grant)
+	scopes := make(map[string]policy.ModuleGrant)
 	for _, entity := range model.entities {
-		scopes[catalog.Scope{Module: entity.module, Capability: catalog.Read}] = nil
+		scopes[entity.module] = policy.ModuleGrant{Level: catalog.Read}
 		if entity.demand.operation != "" || entity.listOperation != "" {
 			roots = append(roots, entity.name)
 		}
 	}
-	credential := &policy.Credential{ID: "test", Accounts: map[string]map[catalog.Scope]policy.Grant{"test": scopes}}
+	credential := &policy.Credential{ID: "test", Accounts: map[string]map[string]policy.ModuleGrant{"test": scopes}}
 	compact := decodeReadSchema(t, reader.ReadSchema(credential))
 	if got := compact.Properties["entity"].Enum; !slices.Equal(got, roots) {
 		t.Fatalf("compact root entities = %v, want %v", got, roots)
@@ -92,8 +92,9 @@ func TestReadDiscoveryLimitsAndRelations(t *testing.T) {
 		t.Fatal(err)
 	}
 	reader := TypedReader{model: model}
-	credential := &policy.Credential{ID: "test", Accounts: map[string]map[catalog.Scope]policy.Grant{
-		"test": {catalog.ParseScope("orders:read"): nil, catalog.ParseScope("products:read"): nil, catalog.ParseScope("service_orders:read"): nil},
+	read := policy.ModuleGrant{Level: catalog.Read}
+	credential := &policy.Credential{ID: "test", Accounts: map[string]map[string]policy.ModuleGrant{
+		"test": {"orders": read, "products": read, "service_orders": read},
 	}}
 	service := reader.DescribeRead(credential, "service_orders")
 	fields := service.InputSchema["properties"].(schema)["fields"].(schema)
@@ -133,8 +134,8 @@ func TestReadDiscoveryLimitsAndRelations(t *testing.T) {
 		t.Fatal("discovery accepted a path beyond the depth limit")
 	}
 
-	credential.Accounts["other"] = map[catalog.Scope]policy.Grant{catalog.ParseScope("products:read"): nil}
-	delete(credential.Accounts["test"], catalog.ParseScope("products:read"))
+	credential.Accounts["other"] = map[string]policy.ModuleGrant{"products": read}
+	delete(credential.Accounts["test"], "products")
 	items = reader.DescribeRead(credential, "orders", "items")
 	if _, present := items.Relations["product"]; present || reader.DescribeRead(credential, "orders", "items", "product") != nil {
 		t.Fatal("discovery combined grants from two accounts")
@@ -147,8 +148,8 @@ func TestReadDiscoveryDateAndGroupOptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	reader := TypedReader{model: model}
-	credential := &policy.Credential{ID: "test", Accounts: map[string]map[catalog.Scope]policy.Grant{
-		"test": {catalog.ParseScope("orders:read"): nil},
+	credential := &policy.Credential{ID: "test", Accounts: map[string]map[string]policy.ModuleGrant{
+		"test": {"orders": {Level: catalog.Read}},
 	}}
 	compact := reader.ReadSchema(credential)
 	include := compact["$defs"].(schema)["include"].(schema)["properties"].(schema)
@@ -190,15 +191,15 @@ func TestDiscoveredRelationsCompile(t *testing.T) {
 		t.Fatal(err)
 	}
 	reader := TypedReader{model: model}
-	scopes := make(map[catalog.Scope]policy.Grant)
+	scopes := make(map[string]policy.ModuleGrant)
 	grant := readGrant{AccountID: accountA, ReadModules: make(map[string]bool)}
 	entities := make(map[string]entityDescriptor)
 	for _, entity := range model.entities {
 		entities[entity.name] = entity
-		scopes[catalog.Scope{Module: entity.module, Capability: catalog.Read}] = nil
+		scopes[entity.module] = policy.ModuleGrant{Level: catalog.Read}
 		grant.ReadModules[entity.module] = true
 	}
-	credential := &policy.Credential{ID: "test", Accounts: map[string]map[catalog.Scope]policy.Grant{"test": scopes}}
+	credential := &policy.Credential{ID: "test", Accounts: map[string]map[string]policy.ModuleGrant{"test": scopes}}
 	for _, rootName := range reader.ReadEntities(credential) {
 		t.Run(rootName, func(t *testing.T) {
 			root := entities[rootName]
@@ -253,15 +254,15 @@ func TestReadDimensionSchemaUsesCommonAccountGrants(t *testing.T) {
 		t.Fatal(err)
 	}
 	reader := TypedReader{model: model}
-	orders, contacts := catalog.ParseScope("orders:read"), catalog.ParseScope("contacts:read")
-	credential := &policy.Credential{ID: "test", Accounts: map[string]map[catalog.Scope]policy.Grant{
-		"first": {orders: nil}, "second": {contacts: nil},
+	read := policy.ModuleGrant{Level: catalog.Read}
+	credential := &policy.Credential{ID: "test", Accounts: map[string]map[string]policy.ModuleGrant{
+		"first": {"orders": read}, "second": {"contacts": read},
 	}}
 	const name = "customer.tax_id"
 	if _, found := reader.DescribeRead(credential, "orders").Dimensions[name]; found {
 		t.Fatal("dimension used grants from different accounts")
 	}
-	credential.Accounts["first"][contacts] = nil
+	credential.Accounts["first"]["contacts"] = read
 	description := reader.DescribeRead(credential, "orders")
 	entry := description.Dimensions["customer.id"]
 	if description.Dimensions[name].Type != "string" || entry.BusinessKey != "tax_id" || entry.Label != "name" {

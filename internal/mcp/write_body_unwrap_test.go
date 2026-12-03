@@ -94,7 +94,7 @@ func TestWriteBodyTransport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	credential := &policy.Credential{ID: "test", Accounts: map[string]map[catalog.Scope]policy.Grant{"test": {mutation.op.Scope(): nil}}}
+	credential := &policy.Credential{ID: "test", Accounts: map[string]map[string]policy.ModuleGrant{"test": {mutation.op.Scope().Module: {Level: mutation.op.Scope().Capability}}}}
 	call := func(name, body string) int {
 		t.Helper()
 		payload := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"` + name + `","arguments":` + body + `}}`

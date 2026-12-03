@@ -97,12 +97,9 @@ func TestMCPCompactDiscovery(t *testing.T) {
 	}
 	e.tokens = append(e.tokens, grantee.Token)
 	var grants []storage.ModuleGrant
-	seen := make(map[catalog.Scope]bool)
-	for _, op := range catalog.Operations() {
-		scope := op.Scope()
-		if scope.Supported() && !seen[scope] {
-			grants = append(grants, storage.ModuleGrant{Scope: scope})
-			seen[scope] = true
+	for _, module := range catalog.Modules() {
+		if offered := catalog.OfferedLevels(module); len(offered) > 0 {
+			grants = append(grants, storage.ModuleGrant{Module: module, Level: offered[len(offered)-1]})
 		}
 	}
 	if err := e.creds.SetPermissions(t.Context(), actor, grantee.Credential.ID, []string{account, companies[1]}, grants); err != nil {

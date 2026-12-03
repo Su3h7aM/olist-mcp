@@ -68,9 +68,9 @@ templ permissionsFields(path, csrf string, form permissionForm) {
 		@confirmationOutlet(form.confirm)
 		<div data-on:change={ form.post(path + "/permissions/check") }>
 			@accountFields(path, form)
-			@readZone(path, form)
-			@changeZone(path, form)
+			@moduleMatrix(path, form)
 		</div>
+		@excludedFilters(form)
 		@grantWarnings(form.selection)
 		<div class={ components.Section, components.Separated, "flex flex-col gap-3 bg-card sm:sticky sm:bottom-0 sm:z-10 lg:flex-row lg:items-center lg:justify-between lg:gap-6", templ.KV("rounded-b-xl", len(form.loaded) != 1) }>
 			@saveSummary(form.selection)
@@ -121,16 +121,10 @@ templ accountFields(path string, form permissionForm) {
 	</fieldset>
 }
 
-// accountBox and operationBox have IDs, so that a bulk change replaces them.
+// accountBox has an ID, so that a bulk change replaces it.
 templ accountBox(account accountChoice) {
 	<span id={ "box-account-" + account.slug } class="inline-flex">
 		@components.Checkbox("account", account.slug, account.checked, false)
-	</span>
-}
-
-templ scopeBox(resource resourceChoice, toggle levelToggle) {
-	<span id={ "box-scope-" + resource.key + "-" + string(toggle.level) } class="inline-flex">
-		@components.Checkbox("scope", toggle.scope, toggle.granted > 0, toggle.total == 0)
 	</span>
 }
 
@@ -138,12 +132,8 @@ templ editorChecks(form permissionForm) {
 	for _, account := range form.accounts {
 		@accountBox(account)
 	}
-	for _, zone := range [][]resourceChoice{form.reads, form.changes} {
-		for _, resource := range zone {
-			for _, toggle := range resource.toggles {
-				@scopeBox(resource, toggle)
-			}
-		}
+	for _, module := range form.modules {
+		@levelRadios(module)
 	}
 }
 
@@ -151,26 +141,22 @@ templ editorChecks(form permissionForm) {
 // values, except the controls that the operator sets.
 templ editorStatus(path string, form permissionForm) {
 	@selectAccountsButton(path, form)
-	@readZoneStatus(form.selection)
-	@changeZoneStatus(form.selection)
-	for _, button := range append(readButtons(form.selection), changeButtons(form.selection)...) {
+	@modulesStatus(form)
+	for _, button := range form.selection.bulk {
 		@bulkButton(path, form, button)
 	}
-	for _, zone := range [][]resourceChoice{form.reads, form.changes} {
-		for _, resource := range zone {
-			for _, op := range resource.operations {
-				if op.deniable {
-					@operationDenials(op)
-				}
+	for _, module := range form.modules {
+		@moduleNotes(module)
+		for _, group := range module.groups {
+			@groupHead(module, group)
+		}
+		for _, op := range module.operations {
+			if op.deniable {
+				@operationDenials(op)
 			}
 		}
 	}
-	for _, resource := range form.reads {
-		@resourceNotes(resource)
-	}
-	for _, resource := range form.changes {
-		@resourceNotes(resource)
-	}
+	@excludedFilters(form)
 	@grantWarnings(form.selection)
 	@saveSummary(form.selection)
 }
@@ -179,8 +165,8 @@ templ selectAccountsButton(path string, form permissionForm) {
 	@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: idleChoice, Attributes: idleAttributes(choiceAttributes(form, path, "choose-accounts", choiceAccounts), form.selection.allAccounts)}) { Select all accounts }
 }
 
-templ bulkButton(path string, form permissionForm, button zoneButton) {
-	@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: idleChoice + " " + button.class, Attributes: idleAttributes(choiceAttributes(form, path, button.id, button.change.String()), button.idle)}) { { button.label } }
+templ bulkButton(path string, form permissionForm, button bulkChoice) {
+	@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: button.class(), Attributes: idleAttributes(choiceAttributes(form, path, button.id, button.value), button.idle)}) { { button.label } }
 }
 
 templ zoneHead(title string, status templ.Component) {
@@ -190,22 +176,11 @@ templ zoneHead(title string, status templ.Component) {
 	</div>
 }
 
-templ readZoneStatus(selected selection) {
-	{{ reads := selected.level(admin.LevelRead) }}
-	<span id="status-reads" class="text-sm text-muted-foreground">{ strconv.Itoa(reads.granted()) } of { strconv.Itoa(reads.total) }</span>
+templ modulesStatus(form permissionForm) {
+	<span id="status-modules" class="text-sm text-muted-foreground">{ strconv.Itoa(form.selection.modules) } of { strconv.Itoa(len(form.modules)) } with access</span>
 }
 
-templ changeZoneStatus(selected selection) {
-	<span id="status-changes" class="inline-flex flex-wrap gap-x-2 text-sm text-muted-foreground">
-		if changes := granted(selected.level(admin.LevelWrite), selected.level(admin.LevelDelete)); len(changes) > 0 {
-			@levelCounts(changes)
-		} else {
-			None
-		}
-	</span>
-}
-
-// levelCounts writes how many operations of each level are chosen. Only deletes
+// levelCounts writes how many modules have access at each level. Only deletes
 // have a color.
 templ levelCounts(list []levelAccess) {
 	for i, access := range list {
@@ -216,64 +191,95 @@ templ levelCounts(list []levelAccess) {
 	}
 }
 
-templ readZone(path string, form permissionForm) {
-	{{ half := (len(form.reads) + 1) / 2 }}
-	<fieldset class={ components.Separated } aria-describedby="scopes-note">
-		<legend class="sr-only">Read</legend>
-		<div class={ components.Section, "flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6" }>
+// moduleMatrix chooses one level for each module.
+templ moduleMatrix(path string, form permissionForm) {
+	<fieldset class={ components.Separated } aria-describedby="levels-hint levels-note">
+		<legend class="sr-only">Module access</legend>
+		<div class={ components.Section, "flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between lg:gap-6" }>
 			<div class="min-w-0">
-				@zoneHead("Read modules", readZoneStatus(form.selection))
-				@groupProblem("scopes-note", form.problem, admin.FieldScopes)
+				@zoneHead("Modules", modulesStatus(form))
+				<p id="levels-hint" class={ "mt-1", components.Hint }>A higher level includes the lower ones: Delete includes insert/edit and read.</p>
+				@groupProblem("levels-note", form.problem, admin.FieldLevels)
 			</div>
-			<div class="grid grid-cols-2 gap-3 sm:flex sm:shrink-0">
-				for _, button := range readButtons(form.selection) {
+			<div role="group" aria-labelledby="bulk-label" class="grid grid-cols-2 items-center gap-3 sm:flex sm:shrink-0">
+				<span id="bulk-label" class="col-span-2 text-sm text-muted-foreground">Set every module to</span>
+				for _, button := range form.selection.bulk {
 					@bulkButton(path, form, button)
 				}
 			</div>
 		</div>
-		// Two lists side by side: opening a resource moves only its column.
-		<div class="grid border-t lg:grid-cols-2 lg:items-start lg:gap-x-6">
-			<ul class="min-w-0 divide-y">
-				for _, resource := range form.reads[:half] {
-					@readResource(path, form, resource)
-				}
-			</ul>
-			<ul class="min-w-0 divide-y border-t lg:border-t-0">
-				for _, resource := range form.reads[half:] {
-					@readResource(path, form, resource)
-				}
-			</ul>
-		</div>
+		<ul class="divide-y border-t">
+			for _, module := range form.modules {
+				@moduleRow(module, form.problem)
+			}
+		</ul>
 	</fieldset>
 }
 
-// readResource is one resource of the read zone: its toggle, and the reads and
-// unsupported operations behind a disclosure.
-templ readResource(path string, form permissionForm, resource resourceChoice) {
-	<li class="relative min-w-0">
-		<div class="absolute top-0.5 left-2 sm:left-4">
-			for _, toggle := range resource.toggles {
-				@readToggle(resource, toggle)
-			}
+// moduleRow is one module of the matrix: its name, its level and, behind a
+// disclosure, its operations with their fixed filters.
+templ moduleRow(module moduleChoice, problem admin.FormError) {
+	<li class="min-w-0">
+		<div class="flex flex-col gap-1 px-4 pt-2 sm:flex-row sm:items-center sm:gap-6 sm:px-6">
+			<div class="flex min-h-10 min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+				<h3 id={ "module-" + module.id } class="min-w-0 text-sm font-medium break-words">{ module.name }</h3>
+				@moduleNotes(module)
+			</div>
+			@levelRadios(module)
 		</div>
-		<details open?={ resource.open }>
-			<summary class="flex min-h-11 cursor-pointer list-none items-center gap-2 py-1 pr-4 pl-14 text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset sm:pr-6 sm:pl-16 [&::-webkit-details-marker]:hidden">
-				<span class="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
-					<span class="min-w-0 font-medium break-words">{ resource.name }</span>
-					@resourceNotes(resource)
-				</span>
-								@chevron()
+		<details open?={ module.open }>
+			<summary class="flex min-h-10 cursor-pointer list-none items-center gap-2 px-4 text-sm text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset sm:px-6 [&::-webkit-details-marker]:hidden">
+				@chevron()
+				{ count(len(module.operations), "operation") }
+				<span class="sr-only">of { module.name }</span>
 			</summary>
-			<ul class="grid border-t bg-background/60 px-4 py-2 sm:px-6">
-				for _, op := range resource.operations {
-					if op.blocked == "" {
-						@operationRow(op, form.problem)
-					}
+			<div class="grid gap-3 border-t bg-background/60 px-4 py-3 sm:px-6">
+				for _, group := range module.groups {
+					<div class="min-w-0">
+						@groupHead(module, group)
+						<ul class="grid lg:grid-cols-2 lg:items-start lg:gap-x-6">
+							for _, op := range group.operations {
+								@operationRow(op, problem)
+							}
+						</ul>
+					</div>
 				}
-				@unsupportedOperations(resource.operations)
-			</ul>
+				@unsupportedOperations(module.operations)
+			</div>
 		</details>
 	</li>
+}
+
+// levelRadios has an ID, so that a bulk change replaces it. A level that the
+// module does not offer leaves its column empty.
+templ levelRadios(module moduleChoice) {
+	<div id={ "levels-" + module.id } role="radiogroup" aria-labelledby={ "module-" + module.id } class="grid grid-cols-2 gap-x-1 min-[390px]:grid-cols-[4rem_4rem_6.25rem_4.25rem] min-[390px]:justify-between sm:shrink-0 sm:grid-cols-[5rem_5rem_7rem_5rem] sm:justify-start lg:grid-cols-[8rem_8rem_10rem_8rem]">
+		for _, radio := range module.levels {
+			if radio.offered {
+				<label class={ "flex min-h-10 min-w-0 cursor-pointer items-center gap-1.5 text-sm sm:gap-2", templ.KV("text-destructive", radio.level == admin.LevelDelete) }>
+					@components.Radio(admin.LevelField(module.id), radio.value, radio.checked, radio.level == admin.LevelDelete)
+					<span class="min-w-0 break-words">{ radio.label }</span>
+				</label>
+			} else {
+				<span aria-hidden="true"></span>
+			}
+		}
+	</div>
+}
+
+// groupHead names the level of a group of operations and says whether the
+// chosen level includes it.
+templ groupHead(module moduleChoice, group operationGroup) {
+	<p id={ "group-" + module.id + "-" + string(group.level) } class="text-xs font-medium text-muted-foreground">
+		<span class={ templ.KV("text-destructive", group.included && group.level == admin.LevelDelete), templ.KV("text-foreground", group.included && group.level != admin.LevelDelete) }>{ levelTitle(group.level) }</span>
+		<span class="font-normal">
+			if group.included {
+				· Included
+			} else {
+				· Not included
+			}
+		</span>
+	</p>
 }
 
 // unsupportedOperations lists, one step away, the operations of a resource
@@ -294,80 +300,18 @@ templ unsupportedOperations(operations []operationChoice) {
 	}
 }
 
-// resourceNotes stand at the end of the name of a resource, before its counts.
-templ resourceNotes(resource resourceChoice) {
-	<span id={ "notes-" + resource.key } class="ml-auto inline-flex flex-wrap items-center gap-x-3 text-xs empty:hidden">
-		if resource.filtered {
+// moduleNotes stand at the end of the name of a module.
+templ moduleNotes(module moduleChoice) {
+	<span id={ "notes-" + module.id } class="ml-auto inline-flex flex-wrap items-center gap-x-3 text-xs empty:hidden sm:ml-0">
+		if module.filtered {
 			<span class="text-muted-foreground">Filtered</span>
 		}
-		if resource.denied {
+		if module.denied {
 			@components.Notice("") {
 				Denied by Olist
 			}
 		}
 	</span>
-}
-
-templ readToggle(resource resourceChoice, toggle levelToggle) {
-	<label class={ components.IconControl, "grid cursor-pointer place-items-center rounded-md hover:bg-accent" }>
-		@scopeBox(resource, toggle)
-		<span class="sr-only">Read { resource.name }</span>
-	</label>
-}
-
-templ changeZone(path string, form permissionForm) {
-	<fieldset class={ components.Separated }>
-		<legend class="sr-only">Change data</legend>
-		<div class={ components.Section, "flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6" }>
-			@zoneHead("Change data", changeZoneStatus(form.selection))
-			<div class="grid grid-cols-2 gap-3 sm:flex sm:shrink-0">
-				for _, button := range changeButtons(form.selection) {
-					@bulkButton(path, form, button)
-				}
-			</div>
-		</div>
-		<ul class="divide-y border-t">
-			for _, resource := range form.changes {
-				@changeResource(path, form, resource)
-			}
-		</ul>
-	</fieldset>
-}
-
-templ changeResource(path string, form permissionForm, resource resourceChoice) {
-	<li class="min-w-0">
-		<div class="flex flex-col gap-2 px-4 pt-2 sm:flex-row sm:items-center sm:gap-6 sm:px-6">
-			<div class="flex min-h-10 min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
-				<h3 class="min-w-0 text-sm font-medium break-words">{ resource.name }</h3>
-				@resourceNotes(resource)
-			</div>
-			<div class="grid grid-cols-2 gap-3 sm:flex">
-				for _, toggle := range resource.toggles {
-					@changeToggle(resource, toggle)
-				}
-			</div>
-		</div>
-		<details open?={ resource.open }>
-			<summary class="flex min-h-11 cursor-pointer list-none items-center gap-2 px-4 text-sm text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset sm:px-6 [&::-webkit-details-marker]:hidden">
-				@chevron()
-				{ count(len(resource.operations), "operation") }
-				<span class="sr-only">of { resource.name }</span>
-			</summary>
-			<ul class="grid border-t bg-background/60 px-4 py-2 sm:px-6 lg:grid-cols-2 lg:items-start lg:gap-x-6">
-				for _, op := range resource.operations {
-					@operationRow(op, form.problem)
-				}
-			</ul>
-		</details>
-	</li>
-}
-
-templ changeToggle(resource resourceChoice, toggle levelToggle) {
-	<label class={ components.Action, "flex min-h-10 cursor-pointer items-center gap-2 text-sm", templ.KV("text-destructive", toggle.level == admin.LevelDelete) }>
-		@scopeBox(resource, toggle)
-		{ levelTitle(toggle.level) }
-		<span class="sr-only">{ resource.name }</span>
-	</label>
 }
 
 templ groupProblem(id string, problem admin.FormError, field string) {
@@ -405,8 +349,7 @@ templ operationDenials(op operationChoice) {
 }
 
 // filterList holds the fixed filters of an operation. The filters with a value
-// always show; the empty ones are one step away, while the operation is
-// selected.
+// always show; the empty ones are one step away.
 templ filterList(op operationChoice, problem admin.FormError) {
 	{{ set, empty := splitFilters(op.filters, problem) }}
 	if len(set) > 0 {
@@ -472,6 +415,35 @@ templ filterInput(filter filterChoice, problem admin.FormError) {
 	</div>
 }
 
+// excludedFilters lists the entered filters that the chosen levels do not
+// include and offers to remove them in the same save.
+templ excludedFilters(form permissionForm) {
+	if len(form.excluded) == 0 {
+		<div id="excluded-filters" hidden></div>
+	} else {
+		<div id="excluded-filters" class={ components.Section, components.Separated, "grid gap-2 text-sm" }>
+			@components.Notice("font-medium") {
+				The chosen levels do not include these filters
+			}
+			<ul class="grid gap-1">
+				for _, filter := range form.excluded {
+					<li class="break-words">
+						{ operationName(filter.Operation) }
+						@filterCode(filterValues(filter.Parameter, filter.Values))
+					</li>
+				}
+			</ul>
+			<label class="flex min-h-10 w-fit cursor-pointer items-center gap-3">
+				@components.Checkbox(admin.FieldDropFilters, fieldDropValue, form.dropFilters, false)
+				Remove them when you save
+			</label>
+			if form.problem.Field == admin.FieldDropFilters {
+				@groupProblem("drop-note", admin.FormError{Field: admin.FieldDropFilters, Message: excludedRecovery}, admin.FieldDropFilters)
+			}
+		</div>
+	}
+}
+
 // grantWarnings are the warnings of what the form would grant, one step away.
 // A patch keeps the disclosure as the operator left it.
 templ grantWarnings(selected selection) {
@@ -509,7 +481,7 @@ templ saveSummary(selected selection) {
 				<span>{ count(selected.filters, "fixed filter") }</span>
 			}
 		} else {
-			<span class="text-muted-foreground">No module capability selected</span>
+			<span class="text-muted-foreground">No module level selected</span>
 		}
 	</div>
 }

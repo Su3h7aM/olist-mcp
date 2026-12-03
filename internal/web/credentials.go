@@ -9,7 +9,6 @@ import (
 
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
-	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 	"github.com/a-h/templ"
 	"github.com/starfederation/datastar-go/datastar"
@@ -292,32 +291,4 @@ func credentialAccess(credential storage.Credential, list []storage.AccountSumma
 		result = append(result, accountAccess{slug: account.Slug, name: account.Name, shared: shared[strings.ToLower(account.Name)], status: account.Status, grants: admin.GrantsOf(credential, account.Slug)})
 	}
 	return result
-}
-
-func migrationLossText(loss storage.GrantMigrationLoss, accounts []storage.AccountSummary) string {
-	account := loss.Account
-	if i := slices.IndexFunc(accounts, func(a storage.AccountSummary) bool { return a.Slug == loss.Account }); i >= 0 {
-		account = accounts[i].Name
-	}
-	if account == "" {
-		account = "No account"
-	}
-	var reason string
-	switch loss.Reason {
-	case "unassigned":
-		reason = "The grant had no account."
-	case "unknown_operation":
-		reason = "The route is missing from the catalog."
-	case "invalid_method":
-		reason = "The saved method did not match the route."
-	case "invalid_filters":
-		reason = "The credential had an invalid filter."
-	default:
-		reason = "The credential held only part of the module capability."
-	}
-	operation := operationName(loss.Operation)
-	if module := catalog.ModuleLabel(loss.Module); module != "" {
-		operation = module + " · " + levelTitle(catalog.Capability(loss.Capability)) + " · " + operation
-	}
-	return account + " · " + operation + ". " + reason
 }

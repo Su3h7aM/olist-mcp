@@ -27,23 +27,68 @@ It checks `/healthz` and `/readyz`, the highest-numbered migration file, the Oli
 
 `gateway serve` applies pending migrations at startup under an advisory lock (`internal/storage/storage.go:110`). `/readyz` returns success only when PostgreSQL is reachable, so a passed `/readyz` after a fresh start proves that the startup migration ran. The highest-numbered file in `internal/storage/migrations/` is the current version. `scripts/preflight` prints it and, when database access is configured, compares it with `schema_migrations`. Never edit a migration after `main`; add a new one.
 
+### One-time upgrade to module levels
+
+The migration `060_hierarchical_module_grants.sql` replaces one grant for each capability with one level for each module (D0086). A higher level includes the lower ones, so some credentials gain access: for example, a grant that only wrote now reads too. The migration runs only with the approval of the operator, and the Gateway does not start without it. A new database, or one without grants, needs no approval.
+
+1. Check out the release and build the new image. Do not start it: `timeout 12m podman compose -f compose.yaml -f compose.backup.yaml build gateway`.
+2. In the running release, open **Credentials** and record each **Access removed when permissions moved to modules** notice that you still need to act on. The upgrade keeps these notices in the column `credentials.grant_migration_loss_archive`, and the new dashboard does not show them.
+3. Stop every Gateway instance that uses the database. Keep PostgreSQL running: `timeout 3m podman compose -f compose.yaml -f compose.backup.yaml stop gateway`.
+4. Run the preflight on the host of the database. It only reads:
+
+```sh
+timeout 5m podman compose -f compose.yaml -f compose.backup.yaml run --rm --no-deps gateway grant-preflight
+```
+
+Without a container, set `GATEWAY_DATABASE_URL_FILE` and run `mise run grant-preflight`.
+
+5. Review the report. It never prints a filter value.
+   - **Grants that block the cutover**: two capabilities hold different values for one filter, or a filter belongs to a route that the level cannot include. Start the old release, correct these grants in **Credentials**, stop it and run the preflight again.
+   - **Access that credentials gain**: every new capability. A gained capability has no fixed filter. This also applies when an earlier upgrade removed a filtered read and kept the write grant. If a credential must not gain access, remove its write level in the old release first.
+   - **Levels that the module does not offer**: the level is lowered or removed.
+   - **Fixed filters that stay**: the operations and parameter names.
+6. Take the restore point before the migration, on protected storage, and keep the previous image:
+
+```sh
+umask 077
+timeout 15m podman compose -f compose.yaml -f compose.backup.yaml exec -T -u postgres postgres pg_dump -Fc -d gateway > <protected-dir>/before-module-levels.dump
+```
+
+7. Start the new release with the digest of the report: `GATEWAY_GRANT_SNAPSHOT=<digest> timeout 12m podman compose -f compose.yaml -f compose.backup.yaml up -d gateway`. If the grants or the catalog changed after the preflight, the start stops and changes nothing: run the preflight again. This includes a newer release with another catalog. Later starts ignore the variable.
+8. Check `/readyz` and one limited read. Tell clients that read cursors from the old release are invalid.
+
+To return to the previous release, restore the dump, because the old release cannot read the new grants. On the upgraded database it starts and reports ready, but requests with a credential fail. To restore:
+
+1. Stop traffic at the tunnel and stop the Gateway.
+2. Restore the dump into a new database and keep the upgraded one for the write list:
+
+```sh
+pg() { timeout 30m podman compose -f compose.yaml -f compose.backup.yaml exec -T -u postgres postgres "$@"; }
+pg createdb gateway_restore
+pg pg_restore --exit-on-error -d gateway_restore < <protected-dir>/before-module-levels.dump
+pg psql -v ON_ERROR_STOP=1 -d postgres -c 'ALTER DATABASE gateway RENAME TO gateway_upgraded' -c 'ALTER DATABASE gateway_restore RENAME TO gateway'
+```
+
+3. Reconcile the writes after the restore point as in [Rollback](#8-rollback), steps 3, 4 and 6 to 8. Take the write list from the `write_log` table of `gateway_upgraded`.
+4. Start the previous image.
+
 ## 3. Create the real-account credential with write grants
 
-Permissions are per credential: accounts plus module capabilities (D0041, D0065). The unit is the Olist application module plus `read`, `insert_edit` or `delete`. The catalog maps each operation to one module and one capability (`internal/catalog/modules.json`). Grants only narrow the upstream scope. Nothing is granted by default (D0047).
+A credential holds one level for each Olist application module on each account: `read`, `insert_edit` or `delete` (D0041, D0086). A higher level includes the lower ones: `delete` includes `insert_edit` and `read`. The catalog maps each operation to one module and one capability (`internal/catalog/modules.json`). Grants only narrow the upstream scope. Nothing is granted by default (D0047).
 
-Module capabilities that Olist offers (`internal/catalog/modules.json`):
+Levels that the Gateway offers:
 
-| modules | read | insert/edit | delete |
-| --- | --- | --- | --- |
-| account_information, deposits, intermediaries, payment_methods, receiving_methods, shipping_methods, triggers, users | yes | no | no |
-| ads, brands, payables, picking, price_lists, purchase_orders, receivables, service_orders, stock | yes | yes | no |
-| bank_statements, cash, categories, contacts, crm, invoices, orders, products, quotes, services, shipping | yes | yes | yes |
+| modules | offered levels |
+| --- | --- |
+| account_information, deposits, intermediaries, payment_methods, receiving_methods, shipping_methods, users | read |
+| brands, payables, picking, price_lists, purchase_orders, receivables, service_orders, shipping, stock | read, insert/edit |
+| bank_statements, cash, categories, contacts, crm, invoices, orders, products, quotes, services | read, insert/edit, delete |
 
-Eight modules are read-only. Nine modules offer read plus insert/edit without delete. Eleven modules offer all three capabilities. Seventeen modules have no delete. The dashboard shows only the capabilities that Olist offers for each module.
+The modules `ads` and `triggers` have no route that the Gateway serves, so the dashboard does not show them.
 
 1. In the dashboard open **Credentials**, create one credential for the real account. Save the token once; the Gateway stores only its hash (D0041).
-2. For a read-only agent: grant `read` on the needed modules for the real account only. Add fixed filters where the client must see a slice (for example `overdue_only` on receivables). A fixed filter is always applied; the caller cannot override it (D0041).
-3. For a write agent: add `insert_edit` and, only where needed, `delete` on the same modules. A write grant covers all routes of that capability. Review **Access removed when permissions moved to modules** after an upgrade and re-select the needed capabilities.
+2. For a read-only agent: choose **Read** on the needed modules for the real account only. Add fixed filters where the client must see a slice (for example `overdue_only` on receivables). A fixed filter is always applied; the caller cannot override it (D0041).
+3. For a write agent: choose **Insert/edit** and, only where needed, **Delete** on the same modules. A level covers all routes of its capability and of the capabilities below it. A fixed filter limits one route; the level of the module must include that route.
 4. Create a separate short-lived credential for the first manual write checks below. Revoke it when the checks are done.
 
 Writes need one `Idempotency-Key` header per intended write on the mirror, or one `idempotency_key` argument per intended write on the MCP (D0055). The key has 1 to 128 ASCII letters, digits, `-`, `.` or `_`, scoped to the credential and the account. A repeat with the same key and the same request replays the stored Olist result. A repeat with a different request returns `409`. A write without the key is refused. The Gateway never makes the key for the client.
@@ -91,7 +136,7 @@ Run the checks on the real account with the short-lived credential. Each row in 
 
 ## 8. Rollback
 
-1. Disable write grants: in **Credentials** remove `insert_edit` and `delete` or revoke the credential. New writes stop at once with `403`. Reads continue.
+1. Disable write grants: in **Credentials** lower each level to **Read** or revoke the credential. New writes stop at once with `403`. Reads continue.
 2. Stop traffic at the tunnel, then stop writers. Keep PostgreSQL running.
 3. Choose an explicit UTC restore point before the bad write. On the stopped deployment's database, list the `write_log` entries with `intended_at` or `finished_at` at or after that point. Include all entries with `finished_at IS NULL`, even those started before the restore point. Keep the list on protected storage. If the database is unavailable, restore a separate copy through the latest available WAL to recover the write list. Keep traffic stopped while you resolve any gap in the list.
 4. Make a separate list of uncertain writes from those entries. Select rows with `response_body IS NULL`. This includes unfinished writes (`finished_at IS NULL`) and finished writes with no saved response. A recorded `lookup_status` only describes a later read and cannot establish whether the write ran.
@@ -102,7 +147,7 @@ Run the checks on the real account with the short-lived credential. Each row in 
 
 ## 9. What to watch
 
-Dashboard: **Sync** (coverage per account and resource, last sync, last error, pending details), **Usage** (upstream attempts per account in the last minute, share use), **Credentials** (grants, migration losses), **Access log** (one row per request with credential, account, operation, status and error code; read source and internal failures stay here, never in client answers per D0058), **Audit** (account budget changes, grant changes). Logs: `replica sync job completed`, `replica sync job failed` and `replica sync cycle completed` lines with `olist_calls`, `olist_429s` and `rate_limit_wait_ms`. Metrics (`/metrics` with its own bearer, `GATEWAY_METRICS_TOKEN_FILE`): `gateway_requests_total`, `gateway_request_duration_seconds`, `gateway_upstream_attempts_total`. Page on failed backup, backup age over 26 hours (full over 170 hours), WAL lag over 8 minutes and free space below `BACKUP_WAL_RESERVE_KIB` (D0054).
+Dashboard: **Sync** (coverage per account and resource, last sync, last error, pending details), **Usage** (upstream attempts per account in the last minute, share use), **Credentials** (grants), **Access log** (one row per request with credential, account, operation, status and error code; read source and internal failures stay here, never in client answers per D0058), **Audit** (account budget changes, grant changes). Logs: `replica sync job completed`, `replica sync job failed` and `replica sync cycle completed` lines with `olist_calls`, `olist_429s` and `rate_limit_wait_ms`. Metrics (`/metrics` with its own bearer, `GATEWAY_METRICS_TOKEN_FILE`): `gateway_requests_total`, `gateway_request_duration_seconds`, `gateway_upstream_attempts_total`. Page on failed backup, backup age over 26 hours (full over 170 hours), WAL lag over 8 minutes and free space below `BACKUP_WAL_RESERVE_KIB` (D0054).
 
 ## Commands used in this runbook
 
@@ -113,6 +158,7 @@ Dashboard: **Sync** (coverage per account and resource, last sync, last error, p
 | `curl --fail --max-time 5 http://127.0.0.1:8080/readyz` | [the Gateway runbook](gateway-compose.md) |
 | `timeout 30s podman compose -f compose.yaml -f compose.backup.yaml ps` | [the Gateway runbook](gateway-compose.md) |
 | `scripts/preflight` | this issue, `scripts/preflight` |
+| `gateway grant-preflight` (`mise run grant-preflight`) | `cmd/gateway/grants.go`, `scripts/grant-preflight` |
 | `scripts/postgres-backup full` | [the backup runbook](postgres-backup.md) |
 | `BACKUP_WAL_RESERVE_KIB=<kib> scripts/postgres-backup health` | [the backup runbook](postgres-backup.md), `scripts/postgres-backup` |
 | `timeout 3m podman compose -f compose.yaml -f compose.backup.yaml exec -T -u postgres postgres pgbackrest --stanza=gateway info` | [the backup runbook](postgres-backup.md) |

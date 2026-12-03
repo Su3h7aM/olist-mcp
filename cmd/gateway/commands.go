@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -105,7 +106,10 @@ func serveCommand(env commandEnv, args []string) error {
 	logger := telemetry.NewLogger(env.stderr, slog.LevelInfo)
 	slog.SetDefault(logger)
 	return withStore(env, true, func(c config.Config, pool *pgxpool.Pool, store *storage.Store) error {
-		if err := storage.Migrate(ctx, pool); err != nil {
+		// The cutover to module levels runs only with the approval of the
+		// operator (D0086); every other migration ignores it.
+		approval := strings.TrimSpace(os.Getenv(storage.GrantSnapshotVariable))
+		if err := storage.Migrate(ctx, pool, storage.ApproveGrantCutover(approval)); err != nil {
 			return err
 		}
 		g, err := gateway.New(c, gateway.Dependencies{Pool: pool, Store: store, Logger: logger})

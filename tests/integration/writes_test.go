@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"testing"
@@ -27,11 +28,36 @@ func (e *env) writer(accounts []string, grants ...storage.ModuleGrant) string {
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	if err := e.creds.SetPermissions(ctx, admin.Actor{}, credential.Credential.ID, accounts, grants); err != nil {
+	if err := e.creds.SetPermissions(ctx, admin.Actor{}, credential.Credential.ID, accounts, mergeGrants(grants)); err != nil {
 		e.t.Fatal(err)
 	}
 	e.tokens = append(e.tokens, credential.Token)
 	return credential.Token
+}
+
+// mergeGrants keeps one grant for each account and module, at the highest of
+// their levels, because a credential holds one level of a module.
+func mergeGrants(grants []storage.ModuleGrant) []storage.ModuleGrant {
+	var merged []storage.ModuleGrant
+	for _, grant := range grants {
+		i := slices.IndexFunc(merged, func(held storage.ModuleGrant) bool {
+			return held.AccountSlug == grant.AccountSlug && held.Module == grant.Module
+		})
+		if i < 0 {
+			grant.FixedFilters = maps.Clone(grant.FixedFilters)
+			merged = append(merged, grant)
+			continue
+		}
+		if grant.Level.Includes(merged[i].Level) {
+			merged[i].Level = grant.Level
+		}
+		if merged[i].FixedFilters == nil {
+			merged[i].FixedFilters = maps.Clone(grant.FixedFilters)
+		} else {
+			maps.Copy(merged[i].FixedFilters, grant.FixedFilters)
+		}
+	}
+	return merged
 }
 
 func writeGrant(method, path, account string) storage.ModuleGrant {
@@ -39,7 +65,7 @@ func writeGrant(method, path, account string) storage.ModuleGrant {
 	if !ok {
 		panic("missing fixture operation")
 	}
-	return storage.ModuleGrant{AccountSlug: account, Scope: op.Scope()}
+	return storage.ModuleGrant{AccountSlug: account, Module: op.Scope().Module, Level: op.Scope().Capability}
 }
 
 func (i *instance) writeRequest(token, account, method, route, key, body string) request {

@@ -4,9 +4,9 @@ package integration
 
 import (
 	"encoding/json"
+	"errors"
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 
@@ -28,21 +28,10 @@ func TestCredentialGrantsMigrationDoesNotWidenAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	if _, err := pool.Exec(ctx, "CREATE TABLE schema_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())"); err != nil {
-		t.Fatal(err)
-	}
+	createMigrationTable(t, pool)
 	apply := func(name string) {
 		t.Helper()
-		data, err := os.ReadFile(filepath.Join("..", "..", "internal", "storage", "migrations", name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := pool.Exec(ctx, string(data)); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := pool.Exec(ctx, "INSERT INTO schema_migrations (name) VALUES ($1)", name); err != nil {
-			t.Fatal(err)
-		}
+		applyMigration(t, pool, name)
 	}
 	for _, name := range []string{"001_initial.sql", "002_account_identity.sql", "003_credentials_access_log.sql", "004_dashboard.sql"} {
 		apply(name)
@@ -149,12 +138,7 @@ func TestCredentialGrantsMigrationDoesNotWidenAccess(t *testing.T) {
 	}
 
 	// Start with the grants that the previous release would have stored.
-	migrations, err := filepath.Glob(filepath.Join("..", "..", "internal", "storage", "migrations", "*.sql"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, path := range migrations {
-		name := filepath.Base(path)
+	for _, name := range migrationNames(t) {
 		if name > "005_credential_operation_accounts.sql" && name <= "025_credential_module_grants.sql" {
 			apply(name)
 		}
@@ -208,14 +192,15 @@ func TestCredentialGrantsMigrationDoesNotWidenAccess(t *testing.T) {
 		t.Fatal("fixture needs supported and unsupported grants")
 	}
 
-	for range 2 {
-		if err := storage.Migrate(ctx, pool); err != nil {
-			t.Fatal(err)
-		}
+	// The migrations stop before the cutover to module levels, which waits for
+	// an approval.
+	if err := storage.Migrate(ctx, pool); !errors.Is(err, storage.ErrGrantApprovalRequired) {
+		t.Fatalf("migration without approval = %v", err)
 	}
 	if got := snapshot(); !maps.Equal(got, wantGrants) {
 		t.Error("module capability cleanup must only remove unsupported grants and preserve all other rows and filters")
 	}
+	gains := approveGrantCutover(t, pool)
 	store := storage.New(pool, nil)
 	for name, f := range fixtures {
 		t.Run(name, func(t *testing.T) {
@@ -223,9 +208,10 @@ func TestCredentialGrantsMigrationDoesNotWidenAccess(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			credential := &policy.Credential{ID: f.id, Accounts: map[string]map[catalog.Scope]policy.Grant{"a": {}, "b": {}}}
+			losses := archivedLosses(t, pool, f.id)
+			credential := &policy.Credential{ID: f.id, Accounts: map[string]map[string]policy.ModuleGrant{"a": {}, "b": {}}}
 			for _, grant := range stored.Grants {
-				credential.Accounts[grant.AccountSlug][grant.Scope] = grant.FixedFilters
+				credential.Accounts[grant.AccountSlug][grant.Module] = policy.ModuleGrant{Level: grant.Level, Filters: grant.FixedFilters}
 			}
 			for account, old := range f.legacy {
 				for _, op := range catalog.Operations() {
@@ -239,18 +225,22 @@ func TestCredentialGrantsMigrationDoesNotWidenAccess(t *testing.T) {
 						legacyAllowed = false
 					}
 					decision, err := policy.Authorize(credential, policy.Request{OperationID: op.ID, Accounts: []string{account}})
-					if err == nil && (!legacyAllowed || !maps.EqualFunc(decision[0].FixedFilters, legacy.filters, slices.Equal)) {
+					// The cutover widens access only as its preflight said: a gained
+					// capability has no stored filter, also when an earlier release
+					// held and then dropped a filtered grant of it.
+					approved := gains[grantGain{f.id, account, op.Scope()}]
+					if err == nil && !approved && (!legacyAllowed || !maps.EqualFunc(decision[0].FixedFilters, legacy.filters, slices.Equal)) {
 						t.Errorf("%s on %s widened access or changed filters: %v", op.ID, account, decision)
 					}
-					if err != nil && (f.complete || legacyAllowed && !slices.ContainsFunc(stored.MigrationLosses, func(loss storage.GrantMigrationLoss) bool {
+					if err != nil && (f.complete || legacyAllowed && !slices.ContainsFunc(losses, func(loss migrationLoss) bool {
 						return loss.Account == account && loss.Operation == op.ID
 					})) {
 						t.Errorf("%s on %s lost access without a report: %v", op.ID, account, err)
 					}
 				}
 			}
-			if f.complete && len(stored.MigrationLosses) != 0 {
-				t.Fatalf("complete grants lost access: %+v", stored.MigrationLosses)
+			if f.complete && len(losses) != 0 {
+				t.Fatalf("complete grants lost access: %+v", losses)
 			}
 		})
 	}
@@ -259,12 +249,12 @@ func TestCredentialGrantsMigrationDoesNotWidenAccess(t *testing.T) {
 		if err != nil || len(stored.Grants) != 0 {
 			t.Fatalf("%s acquired a grant: %+v %v", name, stored.Grants, err)
 		}
-		details, err := store.GetCredential(ctx, stored.ID)
-		if err != nil || len(details.MigrationLosses) != len(accounts) {
-			t.Fatalf("%s migration report = %v %v", name, details.MigrationLosses, err)
+		losses := archivedLosses(t, pool, stored.ID)
+		if len(losses) != len(accounts) {
+			t.Fatalf("%s migration report = %v", name, losses)
 		}
 		for i, account := range accounts {
-			if loss := details.MigrationLosses[i]; loss.Account != account || loss.Operation != list {
+			if loss := losses[i]; loss.Account != account || loss.Operation != list {
 				t.Errorf("%s lost grant = %+v", name, loss)
 			}
 		}

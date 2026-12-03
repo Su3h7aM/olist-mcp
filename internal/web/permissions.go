@@ -17,15 +17,17 @@ import (
 	"github.com/starfederation/datastar-go/datastar"
 )
 
-// Names of the editor's form fields beside the accounts, operations and fixed
+// Names of the editor's form fields beside the accounts, module levels and fixed
 // filters of a draft.
 const (
 	// fieldLoaded names each account whose stored access the editor showed,
-	// and fieldReviewed holds the revisions of the fixed filters it showed.
+	// and fieldReviewed holds the revisions of the levels and filters it showed.
 	fieldLoaded   = "edit"
 	fieldReviewed = "reviewed"
-	// fieldChoice is the button that changes the form without saving it: a
-	// bulk change of admin, or one of the choices below.
+	// fieldDropValue is the value of the checkbox admin.FieldDropFilters.
+	fieldDropValue = "on"
+	// fieldChoice is the button that changes the form without saving it: one of
+	// the choices below.
 	fieldChoice = "set"
 	// fieldCopy names the account whose access choiceCopy loads.
 	fieldCopy = "copy"
@@ -35,6 +37,9 @@ const (
 	// choiceCancel leaves a confirmation. With scripts the button only closes
 	// the dialog; without them it shows the form again.
 	choiceCancel = "cancel"
+	// choiceLevel followed by a level, or by choiceNone, sets every module.
+	choiceLevel = "level:"
+	choiceNone  = "none"
 )
 
 // permissionForm is the permission editor of one credential.
@@ -45,11 +50,14 @@ type permissionForm struct {
 	loaded   []accountChoice
 	accounts []accountChoice
 	reviewed []string
-	// reads holds each resource with its reads and with the operations that
-	// cannot be granted; changes holds the writes and deletes that can.
-	reads, changes []resourceChoice
-	selection      selection
-	problem        admin.FormError
+	// modules are the rows of the matrix: the modules that offer a level.
+	modules   []moduleChoice
+	selection selection
+	// excluded are the entered filters that the chosen levels do not include,
+	// and dropFilters is the choice to remove them.
+	excluded    []admin.ExcludedFilter
+	dropFilters bool
+	problem     admin.FormError
 	// dialog is set when the editor is in the dialog of the credential.
 	dialog bool
 	// confirm is set while a save waits for the operator.
@@ -72,40 +80,42 @@ type accountChoice struct {
 type selection struct {
 	accounts    int
 	allAccounts bool
+	// modules counts the modules with a level.
+	modules int
 	// levels is the chosen access at each level, in the order of levels.
 	levels    []levelAccess
 	filters   int
 	exposures []exposureNote
+	// bulk are the choices that set every module.
+	bulk []bulkChoice
 }
 
-func (s selection) level(level admin.Level) levelAccess {
-	return s.levels[slices.Index(levels, level)]
-}
-
-// operations counts the chosen operations.
-func (s selection) operations() int {
-	var n int
-	for _, access := range s.levels {
-		n += access.granted()
-	}
-	return n
-}
-
-// resourceChoice is the operations of one resource in one zone of the editor.
-type resourceChoice struct {
-	// key names the elements of the resource in the page.
-	key, name        string
+// moduleChoice is one row of the matrix: the level of a module, and its
+// operations behind a disclosure.
+type moduleChoice struct {
+	id, name         string
 	open             bool
 	filtered, denied bool
-	toggles          []levelToggle
-	operations       []operationChoice
+	// levels are the radio buttons, no access first. Each level of the catalog
+	// keeps its place, so that the columns line up.
+	levels     []levelRadio
+	groups     []operationGroup
+	operations []operationChoice
 }
 
-// levelToggle selects or clears the operations of one level of a resource.
-type levelToggle struct {
-	level          admin.Level
-	granted, total int
-	scope          string
+// levelRadio is the choice of one level; an empty value is no access.
+type levelRadio struct {
+	level            admin.Level
+	label, value     string
+	offered, checked bool
+}
+
+// operationGroup is the operations of a module that one level adds.
+type operationGroup struct {
+	level admin.Level
+	// included is set when the chosen level of the module includes them.
+	included   bool
+	operations []operationChoice
 }
 
 type operationChoice struct {
@@ -117,10 +127,14 @@ type operationChoice struct {
 	// denials are those of the selected accounts.
 	deniable bool
 	denials  []denial
-	checked  bool
 	// filtered is set when a filter holds a value or the error of the form.
 	filtered bool
 	filters  []filterChoice
+}
+
+// hasValue reports whether a filter of the operation holds a value.
+func (o operationChoice) hasValue() bool {
+	return slices.ContainsFunc(o.filters, func(filter filterChoice) bool { return filter.value != "" })
 }
 
 // filterChoice is the fixed filter on one query parameter.
@@ -162,11 +176,11 @@ func buildPermissionForm(credential storage.Credential, list []storage.AccountSu
 		}
 	}
 	resources := admin.Resources()
-	chosen := idSet(draft.Scopes)
+	chosen := idSet(draft.Levels)
 	for _, resource := range resources {
-		var reads, changes []operationChoice
+		operations := make([]operationChoice, 0, len(resource.Operations))
 		for _, op := range resource.Operations {
-			choice := buildOperationChoice(op, chosen[op.Scope().String()], values, problem)
+			choice := buildOperationChoice(op, values, problem)
 			for _, account := range form.accounts {
 				if refused, ok := denials.of(op.ID, account.slug, account.name); ok && choice.blocked == "" {
 					choice.deniable = true
@@ -175,61 +189,62 @@ func buildPermissionForm(credential storage.Credential, list []storage.AccountSu
 					}
 				}
 			}
-			if choice.blocked == "" && choice.level != admin.LevelRead {
-				changes = append(changes, choice)
-			} else {
-				reads = append(reads, choice)
-			}
+			operations = append(operations, choice)
 		}
-		key := resource.ID
-		form.reads = append(form.reads, buildResourceChoice("read-"+key, resource, reads, admin.LevelRead))
-		if len(changes) > 0 {
-			form.changes = append(form.changes, buildResourceChoice("change-"+key, resource, changes, admin.LevelWrite, admin.LevelDelete))
+		if len(catalog.OfferedLevels(resource.ID)) > 0 {
+			form.modules = append(form.modules, buildModuleChoice(resource, operations, chosen))
 		}
 	}
-	// An operation that cannot be granted never counts, whatever the form says.
-	grants := slices.DeleteFunc(draft.Selected(), func(grant storage.ModuleGrant) bool {
-		return len(catalog.ScopeOperations(grant.Scope)) == 0
-	})
-	form.selection = selection{accounts: selected, allAccounts: selected == len(form.accounts), exposures: exposureNotes(grants)}
+	// A level that cannot be granted never counts, whatever the form says.
+	grants := slices.DeleteFunc(draft.Selected(), func(grant storage.ModuleGrant) bool { return !grant.Scope().Offered() })
+	form.selection = selection{accounts: selected, allAccounts: selected == len(form.accounts), modules: len(grants), exposures: exposureNotes(grants), bulk: bulkChoices(draft.Levels)}
+	included := admin.Included(grants)
 	for _, level := range levels {
-		form.selection.levels = append(form.selection.levels, accessAt(resources, chosen, level))
+		form.selection.levels = append(form.selection.levels, accessAt(resources, included, level))
 	}
 	for _, grant := range grants {
 		for _, parameters := range grant.FixedFilters {
 			form.selection.filters += len(parameters)
 		}
 	}
+	form.excluded, form.dropFilters = draft.Excluded(), draft.DropFilters
 	return form
 }
 
-// buildResourceChoice gives the operations of one zone their toggles. A
-// resource starts open when the operator must see something in it.
-func buildResourceChoice(key string, resource admin.Resource, operations []operationChoice, zone ...admin.Level) resourceChoice {
-	choice := resourceChoice{key: key, name: resource.Name, operations: operations}
-	for _, op := range operations {
-		choice.open = choice.open || op.filtered || len(op.denials) > 0
-		choice.denied = choice.denied || len(op.denials) > 0
-		choice.filtered = choice.filtered || op.checked && slices.ContainsFunc(op.filters, func(filter filterChoice) bool { return filter.value != "" })
+// buildModuleChoice builds the row of a module; chosen holds the scope IDs of
+// the chosen levels. A row starts open when the operator must see something in
+// it.
+func buildModuleChoice(resource admin.Resource, operations []operationChoice, chosen map[string]bool) moduleChoice {
+	module := moduleChoice{id: resource.ID, name: resource.Name, operations: operations}
+	offered := catalog.OfferedLevels(resource.ID)
+	radios := []levelRadio{{label: "None", offered: true}}
+	var current admin.Level
+	for _, level := range levels {
+		scope := catalog.Scope{Module: resource.ID, Capability: level}.String()
+		radio := levelRadio{level: level, label: levelTitle(level), value: scope, offered: slices.Contains(offered, level)}
+		if radio.checked = radio.offered && chosen[scope]; radio.checked {
+			current = level
+		}
+		radios = append(radios, radio)
 	}
-	for _, level := range zone {
-		toggle := levelToggle{level: level, scope: (catalog.Scope{Module: resource.ID, Capability: level}).String()}
+	radios[0].checked = current == ""
+	module.levels = radios
+	for _, level := range levels {
+		group := operationGroup{level: level, included: current.Includes(level)}
 		for _, op := range operations {
-			if op.level == level && op.blocked == "" {
-				toggle.total = 1
-				if op.checked {
-					toggle.granted = 1
-				}
-				break
+			if op.blocked != "" || op.level != level {
+				continue
 			}
+			group.operations = append(group.operations, op)
+			module.open = module.open || op.filtered || len(op.denials) > 0
+			module.denied = module.denied || len(op.denials) > 0
+			module.filtered = module.filtered || group.included && op.hasValue()
 		}
-		// A level that the resource does not have has no toggle, except the
-		// reads: their row keeps its place.
-		if toggle.total > 0 || level == admin.LevelRead {
-			choice.toggles = append(choice.toggles, toggle)
+		if len(group.operations) > 0 {
+			module.groups = append(module.groups, group)
 		}
 	}
-	return choice
+	return module
 }
 
 // filterOptions are the values that the control of a parameter offers; none
@@ -241,9 +256,9 @@ func filterOptions(parameter catalog.Parameter) []string {
 	return parameter.Enum
 }
 
-func buildOperationChoice(op catalog.Operation, chosen bool, values url.Values, problem admin.FormError) operationChoice {
+func buildOperationChoice(op catalog.Operation, values url.Values, problem admin.FormError) operationChoice {
 	blocked := admin.Ungrantable(op)
-	choice := operationChoice{id: op.ID, summary: op.Summary, route: op.Method + " " + op.Path, level: admin.LevelOf(op), blocked: blocked, checked: chosen && blocked == ""}
+	choice := operationChoice{id: op.ID, summary: op.Summary, route: op.Method + " " + op.Path, level: admin.LevelOf(op), blocked: blocked}
 	if blocked != "" {
 		return choice
 	}
@@ -269,10 +284,17 @@ func buildOperationChoice(op catalog.Operation, chosen bool, values url.Values, 
 // values separated by commas.
 func parseDraft(form url.Values) admin.PermissionDraft {
 	draft := admin.PermissionDraft{
-		Accounts: form["account"], Scopes: form["scope"], Filters: map[string]map[string][]string{},
-		Loaded: form[fieldLoaded], ReviewedFilters: form[fieldReviewed], Confirmed: form.Get("confirm"),
+		Accounts: form["account"], Filters: map[string]map[string][]string{},
+		Loaded: form[fieldLoaded], Reviewed: form[fieldReviewed],
+		DropFilters: form.Get(admin.FieldDropFilters) == fieldDropValue, Confirmed: form.Get("confirm"),
 	}
 	for field, values := range form {
+		if admin.IsLevelField(field) {
+			if level := form.Get(field); level != "" {
+				draft.Levels = append(draft.Levels, level)
+			}
+			continue
+		}
 		operationID, name, ok := admin.ParseFilterField(field)
 		if !ok {
 			continue
@@ -310,27 +332,43 @@ func storedValues(credential storage.Credential, requested []string) url.Values 
 		}
 		values.Add(fieldLoaded, slug)
 		values.Add("account", slug)
+		values.Add(fieldReviewed, storage.LevelsRevision(credential.ID, slug, grants))
 		values[fieldReviewed] = append(values[fieldReviewed], shownRevisions(credential.ID, slug, grants)...)
 	}
 	return values
 }
 
-// setAccess puts the operations and fixed filters of grants into the form
-// values, in place of those that it holds. A grant that no longer works has no
-// field.
+// setAccess puts the module levels and fixed filters of grants into the form
+// values, in place of those that it holds. A level that is no longer offered
+// shows the highest offered level below it; a save confirms the difference.
 func setAccess(values url.Values, grants []storage.ModuleGrant) {
-	values.Del("scope")
 	maps.DeleteFunc(values, func(field string, _ []string) bool {
 		_, _, filter := admin.ParseFilterField(field)
-		return filter
+		return filter || admin.IsLevelField(field)
 	})
+	values.Del(admin.FieldDropFilters)
 	for _, grant := range grants {
-		values.Add("scope", grant.Scope.String())
+		if level := catalog.CapLevel(grant.Module, grant.Level); level != "" {
+			setLevel(values, catalog.Scope{Module: grant.Module, Capability: level})
+		}
 		for operation, parameters := range grant.FixedFilters {
 			for name, filter := range parameters {
 				values.Set(admin.FilterField(operation, name), strings.Join(filter, ", "))
 			}
 		}
+	}
+}
+
+func setLevel(values url.Values, scope catalog.Scope) {
+	values.Set(admin.LevelField(scope.Module), scope.String())
+}
+
+// setEveryModule gives every module the level, or the highest level below it
+// that the module offers; an empty level gives none. The filters stay.
+func setEveryModule(values url.Values, level admin.Level) {
+	maps.DeleteFunc(values, func(field string, _ []string) bool { return admin.IsLevelField(field) })
+	for _, scope := range admin.EveryModule(level) {
+		setLevel(values, catalog.ParseScope(scope))
 	}
 }
 
@@ -347,7 +385,11 @@ func shownRevisions(credentialID, slug string, grants []storage.ModuleGrant) []s
 			for _, name := range slices.Sorted(maps.Keys(filters)) {
 				stored, value := filters[name], strings.Join(filters[name], ", ")
 				field := admin.FilterField(op.ID, name)
-				submitted := parseDraft(url.Values{"scope": {grant.Scope.String()}, field: {value}}).Selected()
+				// The level of the operation itself includes it, whatever the grant
+				// holds now.
+				shown := url.Values{field: {value}}
+				setLevel(shown, op.Scope())
+				submitted := parseDraft(shown).Selected()
 				parameter, _ := op.QueryParameter(name)
 				options := filterOptions(parameter)
 				if slices.Equal(submitted[0].FixedFilters[id][name], stored) && (len(options) == 0 || slices.Contains(options, value)) {
@@ -371,9 +413,11 @@ func applyChoice(values url.Values, choice string, credential storage.Credential
 		if source := values.Get(fieldCopy); slices.Contains(credential.Accounts, source) {
 			setAccess(values, admin.GrantsOf(credential, source))
 		}
+	case choiceLevel + choiceNone:
+		setEveryModule(values, "")
 	default:
-		if change, ok := admin.ParseBulkChange(choice); ok {
-			values["scope"] = change.Apply(admin.Resources(), values["scope"])
+		if name, ok := strings.CutPrefix(choice, choiceLevel); ok && slices.Contains(levels, admin.Level(name)) {
+			setEveryModule(values, admin.Level(name))
 		}
 	}
 }
@@ -537,7 +581,8 @@ func (d dashboard) askConfirmation(w http.ResponseWriter, r *http.Request, curre
 
 // checkPermissions answers a change of the editor and saves nothing. A change
 // by the operator gets the counts and warnings of the new values. A bulk
-// button gets the checkboxes too, and a copy of access the whole form: a patch
+// button gets the checkboxes and radio buttons too, and a copy of access the
+// whole form: a patch
 // replaces them, because a morph keeps the checked state and the values that
 // the browser holds.
 func (d dashboard) checkPermissions(w http.ResponseWriter, r *http.Request, current session) {

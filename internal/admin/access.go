@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"maps"
 	"slices"
-	"strings"
 
 	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
@@ -73,97 +72,57 @@ func Access(resources []Resource, chosen map[string]bool, level Level) []Resourc
 	return summary
 }
 
-// BulkMode specifies how a bulk choice changes module capabilities.
-type BulkMode string
-
-const (
-	BulkSelect BulkMode = "select"
-	BulkClear  BulkMode = "clear"
-	// BulkToggle clears all selected capabilities or selects all targets.
-	BulkToggle BulkMode = "toggle"
-)
-
-// BulkChange selects or clears capabilities in one module or all modules.
-type BulkChange struct {
-	Mode     BulkMode
-	Levels   []Level
-	Resource string
-}
-
-// String is the form value of the change; ParseBulkChange reads it.
-func (c BulkChange) String() string {
-	levels := make([]string, len(c.Levels))
-	for i, level := range c.Levels {
-		levels[i] = string(level)
-	}
-	return string(c.Mode) + ":" + strings.Join(levels, "+") + ":" + c.Resource
-}
-
-// ParseBulkChange reads a form value that BulkChange.String wrote.
-func ParseBulkChange(value string) (BulkChange, bool) {
-	parts := strings.SplitN(value, ":", 3)
-	if len(parts) != 3 {
-		return BulkChange{}, false
-	}
-	change := BulkChange{Mode: BulkMode(parts[0]), Resource: parts[2]}
-	if !slices.Contains([]BulkMode{BulkSelect, BulkClear, BulkToggle}, change.Mode) {
-		return BulkChange{}, false
-	}
-	for _, name := range strings.Split(parts[1], "+") {
-		level := Level(name)
-		if !slices.Contains([]Level{LevelRead, LevelWrite, LevelDelete}, level) {
-			return BulkChange{}, false
-		}
-		change.Levels = append(change.Levels, level)
-	}
-	return change, true
-}
-
-// Apply returns the selected capabilities in sorted order.
-func (c BulkChange) Apply(resources []Resource, chosen []string) []string {
-	set := make(map[string]bool, len(chosen))
-	for _, id := range chosen {
-		set[id] = true
-	}
-	var targets []string
-	for _, resource := range resources {
-		if c.Resource != "" && resource.ID != c.Resource {
-			continue
-		}
-		for _, level := range c.Levels {
-			if len(resource.Grantable(level)) > 0 {
-				targets = append(targets, (catalog.Scope{Module: resource.ID, Capability: level}).String())
-			}
-		}
-	}
-	selected := c.Mode == BulkSelect
-	if c.Mode == BulkToggle {
-		selected = slices.ContainsFunc(targets, func(id string) bool { return !set[id] })
-	}
-	for _, id := range targets {
-		if selected {
+// Included returns the capabilities that the grants of one account give, as
+// scope IDs.
+func Included(grants []storage.ModuleGrant) map[string]bool {
+	set := make(map[string]bool)
+	for _, grant := range grants {
+		for _, id := range capabilities(grant.Module, grant.Level, "") {
 			set[id] = true
-		} else {
-			delete(set, id)
 		}
 	}
-	return slices.Sorted(maps.Keys(set))
+	return set
 }
 
-// SameAccess reports whether the accounts grant the same module capabilities
-// with the same fixed filters.
+// capabilities returns the scope IDs of the offered capabilities of a module
+// that the level has includes and the level lacks does not.
+func capabilities(module string, has, lacks catalog.Capability) []string {
+	var ids []string
+	for _, capability := range catalog.OfferedLevels(module) {
+		if has.Includes(capability) && !lacks.Includes(capability) {
+			ids = append(ids, catalog.Scope{Module: module, Capability: capability}.String())
+		}
+	}
+	return ids
+}
+
+// EveryModule returns the levels that give every module the level, or the
+// highest level below it that the module offers. An empty level gives none.
+func EveryModule(level Level) []string {
+	var levels []string
+	for _, module := range catalog.Modules() {
+		if capped := catalog.CapLevel(module, level); capped != "" {
+			levels = append(levels, catalog.Scope{Module: module, Capability: capped}.String())
+		}
+	}
+	return levels
+}
+
+// SameAccess reports whether two accounts grant the same module levels with the
+// same fixed filters.
 func SameAccess(a, b []storage.ModuleGrant) bool {
-	return maps.EqualFunc(filtersByScope(a), filtersByScope(b), func(x, y map[string]map[string][]string) bool {
-		return maps.EqualFunc(x, y, func(left, right map[string][]string) bool {
+	return maps.EqualFunc(byModule(a), byModule(b), func(x, y storage.ModuleGrant) bool {
+		return x.Level == y.Level && maps.EqualFunc(x.FixedFilters, y.FixedFilters, func(left, right map[string][]string) bool {
 			return maps.EqualFunc(left, right, slices.Equal)
 		})
 	})
 }
 
-func filtersByScope(grants []storage.ModuleGrant) map[string]map[string]map[string][]string {
-	index := make(map[string]map[string]map[string][]string, len(grants))
+// byModule indexes the grants of one account.
+func byModule(grants []storage.ModuleGrant) map[string]storage.ModuleGrant {
+	index := make(map[string]storage.ModuleGrant, len(grants))
 	for _, grant := range grants {
-		index[grant.Scope.String()] = grant.FixedFilters
+		index[grant.Module] = grant
 	}
 	return index
 }

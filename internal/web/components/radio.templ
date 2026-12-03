@@ -1,0 +1,15 @@
+package components
+
+// Radio is a native radio button drawn like Checkbox: the adapted library has
+// no radio group. The row of its label is the touch target. A destructive
+// choice, such as a delete level, is red while it is checked.
+templ Radio(name, value string, checked, destructive bool) {
+	<input
+		type="radio"
+		data-slot="radio"
+		name={ name }
+		value={ value }
+		checked?={ checked }
+		class={ "size-5 shrink-0 appearance-none rounded-full border border-muted-foreground bg-background shadow-xs outline-none motion-safe:transition-shadow checked:border-[6px] focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/10", templ.KV("checked:border-primary", !destructive), templ.KV("checked:border-destructive", destructive) }
+	/>
+}

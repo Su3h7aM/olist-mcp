@@ -182,10 +182,10 @@ func newEnv(t *testing.T, settings map[string]string) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	allReads := admin.BulkChange{Mode: admin.BulkSelect, Levels: []admin.Level{admin.LevelRead}}
 	var grants []storage.ModuleGrant
-	for _, scope := range allReads.Apply(admin.Resources(), nil) {
-		grants = append(grants, storage.ModuleGrant{Scope: catalog.ParseScope(scope)})
+	for _, level := range admin.EveryModule(admin.LevelRead) {
+		scope := catalog.ParseScope(level)
+		grants = append(grants, storage.ModuleGrant{Module: scope.Module, Level: scope.Capability})
 	}
 	if err := e.creds.SetPermissions(ctx, admin.Actor{}, created.Credential.ID, companies, grants); err != nil {
 		t.Fatal(err)
@@ -527,7 +527,8 @@ func filteredGrant(account, operation string, filters map[string][]string) stora
 	}
 	return storage.ModuleGrant{
 		AccountSlug:  account,
-		Scope:        op.Scope(),
+		Module:       op.Scope().Module,
+		Level:        op.Scope().Capability,
 		FixedFilters: map[string]map[string][]string{operation: filters},
 	}
 }

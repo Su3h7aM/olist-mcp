@@ -71,17 +71,17 @@ func (r *TypedReader) Read(ctx context.Context, credential *policy.Credential, r
 		}
 		slugs[id] = account.Account
 		grant := readGrant{AccountID: id, AccountSlug: account.Account, ReadModules: make(map[string]bool), Fixed: make(map[string][]readPredicate)}
-		scopes := credential.Accounts[account.Account]
-		for scope := range scopes {
-			if scope.Capability == catalog.Read {
-				grant.ReadModules[scope.Module] = true
+		modules := credential.Accounts[account.Account]
+		for module := range modules {
+			if hasModule(modules, module) {
+				grant.ReadModules[module] = true
 			}
 		}
 		for _, e := range r.model.entities {
 			if e.module == "" || !grant.ReadModules[e.module] {
 				continue
 			}
-			grant.Fixed[e.name] = e.fixedPredicates(scopes[catalog.Scope{Module: e.module, Capability: catalog.Read}])
+			grant.Fixed[e.name] = e.fixedPredicates(modules[e.module].Filters)
 		}
 		grants = append(grants, grant)
 		accountScopes = append(accountScopes, account.Account)
@@ -91,7 +91,7 @@ func (r *TypedReader) Read(ctx context.Context, credential *policy.Credential, r
 	input.Cursor = ""
 	scoped := input
 	scoped.Offset = 0
-	scope := cursorScope(credential, scoped, grants)
+	scope := cursorScope(entity.module, credential, scoped, grants)
 	cursor, err := r.parseCursor(cursorValue, scope)
 	if err != nil {
 		return ReadPage{}, err
@@ -109,34 +109,55 @@ func (e entityDescriptor) operationFor(id int64) string {
 	return e.listOperation
 }
 
-func cursorScope(credential *policy.Credential, input readInput, grants []readGrant) [32]byte {
-	filters := make(map[string]map[string]policy.Grant, len(input.Accounts))
-	for _, account := range input.Accounts {
-		filters[account] = make(map[string]policy.Grant)
-		for scope, grant := range credential.Accounts[account] {
-			if scope.Capability == catalog.Read {
-				filters[account][scope.String()] = grant
-			}
+// cursorScope binds a cursor to the tool, the caller, the request and the read
+// access of each selected account. The level itself is not part of it: a level
+// above read does not change what a read returns, so it keeps a cursor open.
+func cursorScope(tool string, credential *policy.Credential, input readInput, grants []readGrant) [32]byte {
+	type moduleAccess struct {
+		Read    bool
+		Filters map[string]map[string][]string
+	}
+	type accountAccess struct {
+		ID, Slug string
+		Modules  map[string]moduleAccess
+	}
+	selected := make([]accountAccess, len(grants))
+	for i, grant := range grants {
+		modules := credential.Accounts[grant.AccountSlug]
+		selected[i] = accountAccess{grant.AccountID, grant.AccountSlug, make(map[string]moduleAccess, len(modules))}
+		for module, access := range modules {
+			selected[i].Modules[module] = moduleAccess{hasModule(modules, module), readFilters(access.Filters)}
 		}
 	}
+	// Strings, numbers, slices and maps with string keys always marshal.
 	data, _ := json.Marshal(struct {
-		Credential string
-		Input      readInput
-		Grants     []readGrant
-		Filters    map[string]map[string]policy.Grant
-	}{credential.ID, input, grants, filters})
+		Tool, Credential string
+		Input            readInput
+		Accounts         []accountAccess
+	}{tool, credential.ID, input, selected})
 	return sha256.Sum256(data)
+}
+
+// readFilters returns the fixed filters of the read operations.
+func readFilters(filters map[string]map[string][]string) map[string]map[string][]string {
+	result := make(map[string]map[string][]string)
+	for operation, parameters := range filters {
+		if op, ok := catalog.ByID(operation); ok && op.Scope().Capability == catalog.Read {
+			result[operation] = parameters
+		}
+	}
+	return result
 }
 
 // Use only filters with an equivalent predicate on a typed field. If a grant
 // cannot be translated, the compiler refuses every query that touches it.
-func (e entityDescriptor) fixedPredicates(grant policy.Grant) []readPredicate {
+func (e entityDescriptor) fixedPredicates(fixed map[string]map[string][]string) []readPredicate {
 	if e.owner != nil {
 		return nil
 	}
 	var predicates []readPredicate
 	for _, operation := range []string{e.listOperation, e.demand.operation} {
-		filters := grant[operation]
+		filters := fixed[operation]
 		if len(filters) == 0 {
 			continue
 		}
@@ -184,7 +205,8 @@ func (e entityDescriptor) fixedPredicates(grant policy.Grant) []readPredicate {
 	return predicates
 }
 
-func hasModule(scopes map[catalog.Scope]policy.Grant, module string) bool {
-	_, ok := scopes[catalog.Scope{Module: module, Capability: catalog.Read}]
-	return module == "" || ok
+// hasModule reports whether the grants of one account let a read use a module.
+// A root without a module needs no grant.
+func hasModule(grants map[string]policy.ModuleGrant, module string) bool {
+	return module == "" || policy.Granted(grants, catalog.Scope{Module: module, Capability: catalog.Read})
 }

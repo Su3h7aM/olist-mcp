@@ -138,11 +138,10 @@ func TestSetPermissionsValidatesCatalog(t *testing.T) {
 	store := &fakeCredentialStore{}
 	svc := NewCredentials(store)
 	ctx := t.Context()
-	read := catalog.ParseScope(receivablesRead)
 	grant := func(operation, name string, values ...string) storage.ModuleGrant {
-		return storage.ModuleGrant{Scope: read, FixedFilters: map[string]map[string][]string{operation: {name: values}}}
+		return storage.ModuleGrant{Module: "receivables", Level: catalog.Read, FixedFilters: map[string]map[string][]string{operation: {name: values}}}
 	}
-	valid := storage.ModuleGrant{Scope: read, FixedFilters: map[string]map[string][]string{
+	valid := storage.ModuleGrant{Module: "receivables", Level: catalog.Read, FixedFilters: map[string]map[string][]string{
 		receivables: {"situacao": {"atrasadas"}, "marcadores": {"cobranca", "vip"}},
 	}}
 	accounts := []string{"empresa_02", "empresa_01", "empresa_01"}
@@ -152,15 +151,15 @@ func TestSetPermissionsValidatesCatalog(t *testing.T) {
 	if !reflect.DeepEqual(store.permAccounts, []string{"empresa_01", "empresa_02"}) {
 		t.Fatalf("accounts = %v", store.permAccounts)
 	}
-	if len(store.permOps) != 2 || store.permOps[0].Scope != read ||
+	if len(store.permOps) != 2 || store.permOps[0].Level != catalog.Read ||
 		store.permOps[0].AccountSlug != "empresa_01" || store.permOps[1].AccountSlug != "empresa_02" {
 		t.Fatalf("grants = %+v", store.permOps)
 	}
 	for name, grants := range map[string][]storage.ModuleGrant{
-		"unknown scope":               {{Scope: catalog.ParseScope("missing:read")}},
-		"unsupported write":           {{Scope: catalog.ParseScope("deposits:insert_edit")}},
-		"absent capability":           {{Scope: catalog.ParseScope("receivables:delete")}},
-		"duplicate scope":             {valid, valid},
+		"unknown module":              {{Module: "missing", Level: catalog.Read}},
+		"unsupported write":           {{Module: "deposits", Level: catalog.InsertEdit}},
+		"absent capability":           {{Module: "receivables", Level: catalog.Delete}},
+		"two levels of a module":      {valid, {Module: "receivables", Level: catalog.InsertEdit}},
 		"outside scope":               {grant("ListarPedidosAction", "limit", "1")},
 		"unknown filter":              {grant(receivables, "naoExiste", "1")},
 		"empty values":                {grant(receivables, "situacao")},

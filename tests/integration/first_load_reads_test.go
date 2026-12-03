@@ -86,8 +86,8 @@ func TestFirstLoadListOnlyReadAnswers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	credential := &policy.Credential{ID: "reader", Accounts: map[string]map[catalog.Scope]policy.Grant{
-		"first": {catalog.ParseScope("invoices:read"): nil},
+	credential := &policy.Credential{ID: "reader", Accounts: map[string]map[string]policy.ModuleGrant{
+		"first": {"invoices": {Level: catalog.Read}},
 	}}
 	read := func(fields string) (query.ReadPage, error) {
 		return reader.Read(ctx, credential, json.RawMessage(`{"entity":"invoices","accounts":["first"],"fields":[`+fields+`]}`), query.ReadActions{

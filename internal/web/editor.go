@@ -2,11 +2,14 @@ package web
 
 import (
 	"slices"
-	"strconv"
 
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/a-h/templ"
 )
+
+// excludedRecovery says what resolves a save with filters that the levels do
+// not include. The notice above it already names the filters.
+const excludedRecovery = "Not saved. Raise the level, or remove these filters when you save."
 
 // denialRecovery says what the operator can do about a denial by Olist.
 const denialRecovery = "Check the application permissions in Olist and authorize the account again."
@@ -78,42 +81,34 @@ func idleAttributes(attributes templ.Attributes, idle bool) templ.Attributes {
 	return attributes
 }
 
-// zoneButton is a bulk change of every resource.
-type zoneButton struct {
-	id, label, class string
-	change           admin.BulkChange
+// bulkChoice is a button that sets every module.
+type bulkChoice struct {
+	id, label, value string
+	destructive      bool
 	// idle is set when the change would alter nothing.
 	idle bool
 }
 
-func newZoneButton(id, label string, mode admin.BulkMode, idle bool, changed ...admin.Level) zoneButton {
-	return zoneButton{id: id, label: label, change: admin.BulkChange{Mode: mode, Levels: changed}, idle: idle}
+func (c bulkChoice) class() string {
+	if c.destructive {
+		return idleChoice + " text-destructive hover:text-destructive"
+	}
+	return idleChoice
 }
 
-// readButtons are the bulk changes of the read zone.
-func readButtons(selected selection) []zoneButton {
-	reads := selected.level(admin.LevelRead)
-	return []zoneButton{
-		newZoneButton("choose-reads", "Read all", admin.BulkSelect, reads.granted() == reads.total, admin.LevelRead),
-		newZoneButton("clear-reads", "Clear reads", admin.BulkClear, reads.granted() == 0, admin.LevelRead),
+// bulkChoices are the buttons for no access and for each level; chosen are the
+// levels that the form holds.
+func bulkChoices(chosen []string) []bulkChoice {
+	current := slices.Sorted(slices.Values(chosen))
+	choices := []bulkChoice{{id: "bulk-" + choiceNone, label: "None", value: choiceLevel + choiceNone, idle: len(current) == 0}}
+	for _, level := range levels {
+		every := slices.Sorted(slices.Values(admin.EveryModule(level)))
+		choices = append(choices, bulkChoice{
+			id: "bulk-" + string(level), label: levelTitle(level), value: choiceLevel + string(level),
+			destructive: level == admin.LevelDelete, idle: slices.Equal(current, every),
+		})
 	}
-}
-
-// changeButtons are the bulk changes of the writes and deletes. Each level has
-// its own button, so one never brings the other.
-func changeButtons(selected selection) []zoneButton {
-	writes, deletes := selected.level(admin.LevelWrite), selected.level(admin.LevelDelete)
-	all := func(label string, access levelAccess) string { return label + " (" + strconv.Itoa(access.total) + ")" }
-	allDeletes := newZoneButton("choose-deletes", all("All deletes", deletes), admin.BulkSelect, deletes.granted() == deletes.total, admin.LevelDelete)
-	allDeletes.class = "text-destructive hover:text-destructive"
-	none := newZoneButton("clear-changes", "No changes", admin.BulkClear, writes.granted()+deletes.granted() == 0, admin.LevelWrite, admin.LevelDelete)
-	// On a phone it takes the whole row under the two other buttons.
-	none.class = "col-span-2"
-	return []zoneButton{
-		newZoneButton("choose-writes", all("All inserts and edits", writes), admin.BulkSelect, writes.granted() == writes.total, admin.LevelWrite),
-		allDeletes,
-		none,
-	}
+	return choices
 }
 
 // splitFilters separates the filters that hold a value, or an error, from the
@@ -165,7 +160,7 @@ func levelTitle(level admin.Level) string {
 	case admin.LevelDelete:
 		return "Delete"
 	case admin.LevelWrite:
-		return "Insert or edit"
+		return "Insert/edit"
 	}
 	return "Read"
 }

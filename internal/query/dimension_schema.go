@@ -1,7 +1,6 @@
 package query
 
 import (
-	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/policy"
 )
 
@@ -11,10 +10,10 @@ type describedDimension struct {
 	businessKey  string
 }
 
-func (m readModel) describeDimensions(index int, accounts map[string]map[catalog.Scope]policy.Grant, depth int) []describedDimension {
+func (m readModel) describeDimensions(index int, accounts map[string]map[string]policy.ModuleGrant, depth int) []describedDimension {
 	var out []describedDimension
-	var visit func(int, string, map[string]map[catalog.Scope]policy.Grant, int)
-	visit = func(index int, prefix string, accounts map[string]map[catalog.Scope]policy.Grant, depth int) {
+	var visit func(int, string, map[string]map[string]policy.ModuleGrant, int)
+	visit = func(index int, prefix string, accounts map[string]map[string]policy.ModuleGrant, depth int) {
 		entity := m.entities[index]
 		if prefix != "" {
 			add := func(name string) {

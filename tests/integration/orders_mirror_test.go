@@ -41,7 +41,7 @@ func TestOrderMirrorReplicaParity(t *testing.T) {
 		}
 		return cred.Token
 	}
-	token := issueToken("order-reader", []storage.ModuleGrant{{Scope: catalog.ParseScope("orders:read")}})
+	token := issueToken("order-reader", []storage.ModuleGrant{{Module: "orders", Level: catalog.Read}})
 	fixed := issueToken("order-filter", []storage.ModuleGrant{
 		filteredGrant(first, replica.ListOrders, map[string][]string{"situacao": {"3"}}),
 		filteredGrant(second, replica.ListOrders, map[string][]string{"nomeCliente": {"Example"}}),

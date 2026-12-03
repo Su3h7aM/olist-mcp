@@ -28,10 +28,11 @@ func TestCredentialAuthorizationAndFixedFilters(t *testing.T) {
 		ID:          "cred-partner",
 		Name:        "partner",
 		TokenPrefix: "olgw_12345678",
-		Accounts: map[string]map[catalog.Scope]policy.Grant{"empresa_01": {
-			{Module: "receivables", Capability: catalog.Read}: {
+		// A level above read keeps the read routes and their fixed filters.
+		Accounts: map[string]map[string]policy.ModuleGrant{"empresa_01": {
+			"receivables": {Level: catalog.InsertEdit, Filters: map[string]map[string][]string{
 				"ListarContasReceberAction": {"situacao": {"atrasadas"}},
-			},
+			}},
 		}},
 	}
 
@@ -115,8 +116,8 @@ func TestPerCredentialRateLimit(t *testing.T) {
 		Name:          "slow",
 		TokenPrefix:   "olgw_slow1234",
 		RatePerMinute: 1, // 1 request per minute -> 60s wait on 2nd request
-		Accounts: map[string]map[catalog.Scope]policy.Grant{"empresa_01": {
-			{Module: "orders", Capability: catalog.Read}: nil,
+		Accounts: map[string]map[string]policy.ModuleGrant{"empresa_01": {
+			"orders": {Level: catalog.Read},
 		}},
 	}
 	other := &policy.Credential{

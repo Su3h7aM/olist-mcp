@@ -103,7 +103,7 @@ func Seed(ctx context.Context, pool *pgxpool.Pool, store *storage.Store) (map[st
 	if err != nil {
 		return nil, err
 	}
-	tokens, err := seedCredentials(ctx, pool, store, admin.Actor{ID: user.ID, ClientIP: netip.MustParseAddr("127.0.0.1")})
+	tokens, err := seedCredentials(ctx, store, admin.Actor{ID: user.ID, ClientIP: netip.MustParseAddr("127.0.0.1")})
 	if err != nil {
 		return nil, err
 	}

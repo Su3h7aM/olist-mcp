@@ -126,13 +126,13 @@ func (discoveryReader) ReadSchema(*policy.Credential) map[string]any {
 }
 
 func TestToolListUsesObjectSchemas(t *testing.T) {
-	grants := make(map[catalog.Scope]policy.Grant)
-	for _, op := range catalog.Operations() {
-		if scope := op.Scope(); scope.Supported() {
-			grants[scope] = nil
+	grants := make(map[string]policy.ModuleGrant)
+	for _, module := range catalog.Modules() {
+		if offered := catalog.OfferedLevels(module); len(offered) > 0 {
+			grants[module] = policy.ModuleGrant{Level: offered[len(offered)-1]}
 		}
 	}
-	credential := &policy.Credential{ID: "test", Accounts: map[string]map[catalog.Scope]policy.Grant{"test": grants}}
+	credential := &policy.Credential{ID: "test", Accounts: map[string]map[string]policy.ModuleGrant{"test": grants}}
 	handler, err := New(TypedRead{Reader: discoveryReader{}}, nil, struct{ Writer }{}, struct{ DocumentReader }{}, "")
 	if err != nil {
 		t.Fatal(err)

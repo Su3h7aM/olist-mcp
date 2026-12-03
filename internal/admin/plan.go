@@ -27,15 +27,42 @@ type AccountChange struct {
 	Account string
 	// Replaced marks stored access that the editor did not show.
 	Replaced bool
-	// Added and Removed are the IDs of module capabilities that can be granted.
-	Added, Removed []string
-	// Invalid are removed module capabilities that are unavailable.
+	// Levels are the modules whose level changes.
+	Levels []LevelChange
+	// Invalid are the changed stored levels that are unavailable.
 	Invalid []string
 	// Filters are the fixed filters that change.
 	Filters []FilterChange
 	// Exposures are the routes that read past a fixed filter only after the
 	// save. They follow from the other changes, so the token leaves them out.
 	Exposures []Exposure `json:"-"`
+	// stored are the grants of the account before the save.
+	stored []storage.ModuleGrant
+}
+
+// LevelChange is the level of one module before and after a save. An empty
+// level is no access.
+type LevelChange struct {
+	Module   string
+	From, To catalog.Capability
+}
+
+// Added are the capabilities, as scope IDs, that the save gives the account.
+func (c AccountChange) Added() []string {
+	var ids []string
+	for _, level := range c.Levels {
+		ids = append(ids, capabilities(level.Module, level.To, level.From)...)
+	}
+	return ids
+}
+
+// Removed are the capabilities, as scope IDs, that the save takes away.
+func (c AccountChange) Removed() []string {
+	var ids []string
+	for _, level := range c.Levels {
+		ids = append(ids, capabilities(level.Module, level.From, level.To)...)
+	}
+	return ids
 }
 
 // FilterChange is one fixed filter before and after a save. Before is empty for
@@ -62,7 +89,7 @@ func (c AccountChange) sensitive() bool {
 
 // AddsChanges tells whether the account gets a new write or delete.
 func (c AccountChange) AddsChanges() bool {
-	return slices.ContainsFunc(c.Added, func(id string) bool {
+	return slices.ContainsFunc(c.Added(), func(id string) bool {
 		return catalog.ParseScope(id).Capability != LevelRead
 	})
 }
@@ -72,11 +99,12 @@ func (p SavePlan) NeedsConfirmation() bool {
 	return slices.ContainsFunc(p.Accounts, AccountChange.sensitive)
 }
 
-// filterRevisions names the stored filters that the plan changes, in the form
-// that the store checks. A confirmed plan showed each of them.
-func (p SavePlan) filterRevisions(credentialID string) []string {
+// revisions names the stored levels and filters that the plan changes, in the
+// form that the store checks. A confirmed plan showed each of them.
+func (p SavePlan) revisions(credentialID string) []string {
 	var revisions []string
 	for _, account := range p.Accounts {
+		revisions = append(revisions, storage.LevelsRevision(credentialID, account.Account, account.stored))
 		for _, filter := range account.Filters {
 			if len(filter.Before) > 0 {
 				revisions = append(revisions, storage.FixedFilterRevision(credentialID, account.Account, filter.Operation, filter.Parameter, filter.Before))
@@ -102,10 +130,9 @@ func GrantsOf(credential storage.Credential, slug string) []storage.ModuleGrant 
 	return grants
 }
 
-// planSave compares the stored grants of the accounts with the grants that a
-// save gives each of them. loaded are the accounts whose stored access the
-// editor showed.
-func planSave(credential storage.Credential, slugs []string, grants []storage.ModuleGrant, loaded []string) SavePlan {
+// planSave compares the stored grants of the accounts with the grants that the
+// draft gives each of them.
+func planSave(credential storage.Credential, slugs []string, grants []storage.ModuleGrant, draft PermissionDraft) SavePlan {
 	var plan SavePlan
 	for _, slug := range slugs {
 		stored := GrantsOf(credential, slug)
@@ -114,7 +141,7 @@ func planSave(credential storage.Credential, slugs []string, grants []storage.Mo
 		}
 		change := accountChange(stored, grants)
 		change.Account = slug
-		change.Replaced = len(stored) > 0 && !slices.Contains(loaded, slug)
+		change.Replaced = !shown(credential.ID, slug, stored, draft)
 		plan.Accounts = append(plan.Accounts, change)
 	}
 	// Strings, slices and booleans always marshal.
@@ -127,30 +154,36 @@ func planSave(credential storage.Credential, slugs []string, grants []storage.Mo
 	return plan
 }
 
-func accountChange(stored, next []storage.ModuleGrant) AccountChange {
-	var change AccountChange
-	before, after := filtersByScope(stored), filtersByScope(next)
-	for _, id := range slices.Sorted(maps.Keys(after)) {
-		if _, ok := before[id]; !ok {
-			change.Added = append(change.Added, id)
-		}
+// shown tells whether the editor showed the stored levels of an account. An
+// account that it did not load had nothing to show.
+func shown(credentialID, slug string, stored []storage.ModuleGrant, draft PermissionDraft) bool {
+	if !slices.Contains(draft.Loaded, slug) {
+		return len(stored) == 0
 	}
-	for _, id := range slices.Sorted(maps.Keys(before)) {
-		if _, ok := after[id]; ok {
+	return slices.Contains(draft.Reviewed, storage.LevelsRevision(credentialID, slug, stored))
+}
+
+func accountChange(stored, next []storage.ModuleGrant) AccountChange {
+	change := AccountChange{stored: stored}
+	before, after := byModule(stored), byModule(next)
+	modules := slices.AppendSeq(slices.Collect(maps.Keys(before)), maps.Keys(after))
+	slices.Sort(modules)
+	for _, module := range slices.Compact(modules) {
+		from, to := before[module].Level, after[module].Level
+		if from == to {
 			continue
 		}
-		if catalog.ParseScope(id).Offered() {
-			change.Removed = append(change.Removed, id)
-		} else {
-			change.Invalid = append(change.Invalid, id)
+		change.Levels = append(change.Levels, LevelChange{module, from, to})
+		if scope := before[module].Scope(); from != "" && !scope.Offered() {
+			change.Invalid = append(change.Invalid, scope.String())
 		}
 	}
-	change.Filters = filterChanges(filtersByOperation(stored), filtersByOperation(next), after)
+	change.Filters = filterChanges(filtersByOperation(stored), filtersByOperation(next), next)
 	change.Exposures = newExposures(stored, next)
 	return change
 }
 
-func filterChanges(before, after map[string]map[string][]string, selected map[string]map[string]map[string][]string) []FilterChange {
+func filterChanges(before, after map[string]map[string][]string, next []storage.ModuleGrant) []FilterChange {
 	type key struct{ operation, parameter string }
 	keys := map[key]bool{}
 	for _, filters := range []map[string]map[string][]string{before, after} {
@@ -168,9 +201,7 @@ func filterChanges(before, after map[string]map[string][]string, selected map[st
 		if slices.Equal(old, updated) {
 			continue
 		}
-		op, ok := catalog.ByID(k.operation)
-		_, granted := selected[op.Scope().String()]
-		granted = ok && granted
+		granted := slices.ContainsFunc(next, includesOperation(k.operation))
 		changes = append(changes, FilterChange{Operation: k.operation, Parameter: k.parameter, Before: old, After: updated, Granted: granted})
 	}
 	return changes

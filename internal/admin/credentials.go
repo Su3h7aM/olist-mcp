@@ -14,7 +14,6 @@ import (
 	"strings"
 
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
-	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/policy"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 )
@@ -103,8 +102,8 @@ func (c *Credentials) Revoke(ctx context.Context, actor Actor, id string) error 
 	return c.store.RevokeCredential(ctx, id, actor.audit("credential.revoke"))
 }
 
-// SetPermissions validates accounts, module capabilities and fixed filters,
-// then replaces the credential's grants. A module grant without AccountSlug
+// SetPermissions validates accounts, module levels and fixed filters, then
+// replaces the credential's grants. A module grant without AccountSlug
 // applies to all supplied accounts.
 func (c *Credentials) SetPermissions(ctx context.Context, actor Actor, id string, accountSlugs []string, moduleGrants []storage.ModuleGrant) error {
 	if err := requireID(id); err != nil {
@@ -126,7 +125,8 @@ func (c *Credentials) SetPermissions(ctx context.Context, actor Actor, id string
 	return c.store.SetCredentialPermissions(ctx, id, slugs, grants, actor.audit("credential.permissions"))
 }
 
-// Grant sets the module capabilities and fixed filters for selected accounts. Other accounts keep their grants. An invalid draft is a
+// Grant sets the module levels and fixed filters for the selected accounts.
+// Other accounts keep their grants. An invalid draft is a
 // FormError. A sensitive change waits for the operator: the error is a
 // *ConfirmationError until the draft holds the token of its plan.
 func (c *Credentials) Grant(ctx context.Context, actor Actor, id string, draft PermissionDraft) error {
@@ -145,38 +145,44 @@ func (c *Credentials) Grant(ctx context.Context, actor Actor, id string, draft P
 		return err
 	}
 	if len(moduleGrants) == 0 {
-		return FormError{FieldScopes, "Choose at least one module capability."}
+		return FormError{FieldLevels, "Choose a level for at least one module."}
 	}
 	grants, err := assignGrants(slugs, moduleGrants)
 	if err != nil {
 		return err
 	}
-	plan, err := c.plan(ctx, id, slugs, moduleGrants, draft.Loaded)
+	plan, err := c.plan(ctx, id, slugs, moduleGrants, draft)
 	if err != nil {
 		return err
 	}
-	reviewed := draft.ReviewedFilters
+	reviewed := slices.Clone(draft.Reviewed)
+	for _, slug := range slugs {
+		// The operator saw no access on an account that the editor did not load.
+		if !slices.Contains(draft.Loaded, slug) {
+			reviewed = append(reviewed, storage.LevelsRevision(id, slug, nil))
+		}
+	}
 	switch {
 	case draft.Confirmed == plan.Token:
-		reviewed = append(slices.Clone(reviewed), plan.filterRevisions(id)...)
+		reviewed = append(reviewed, plan.revisions(id)...)
 	case plan.NeedsConfirmation():
 		return &ConfirmationError{plan}
 	}
 	err = c.store.SetCredentialAccountPermissions(ctx, id, slugs, grants, reviewed, actor.audit("credential.permissions"))
-	if !errors.Is(err, storage.ErrUnreviewedFixedFilter) {
+	if !errors.Is(err, storage.ErrUnreviewedAccess) {
 		return err
 	}
-	// The store found a change of a filter that nobody showed, for example one
-	// saved after the plan. The operator confirms the plan of the grants as they
-	// are now.
-	if plan, err = c.plan(ctx, id, slugs, moduleGrants, draft.Loaded); err != nil {
+	// The store found a change of a level or a filter that nobody showed, for
+	// example one saved after the plan. The operator confirms the plan of the
+	// grants as they are now.
+	if plan, err = c.plan(ctx, id, slugs, moduleGrants, draft); err != nil {
 		return err
 	}
 	return &ConfirmationError{plan}
 }
 
 // plan reads the credential and compares its grants with the drafted ones.
-func (c *Credentials) plan(ctx context.Context, id string, slugs []string, moduleGrants []storage.ModuleGrant, loaded []string) (SavePlan, error) {
+func (c *Credentials) plan(ctx context.Context, id string, slugs []string, moduleGrants []storage.ModuleGrant, draft PermissionDraft) (SavePlan, error) {
 	credential, err := c.store.GetCredential(ctx, id)
 	switch {
 	case err != nil:
@@ -184,7 +190,7 @@ func (c *Credentials) plan(ctx context.Context, id string, slugs []string, modul
 	case credential.Status == storage.CredentialStatusRevoked:
 		return SavePlan{}, ErrCredentialRevoked
 	}
-	return planSave(credential, slugs, moduleGrants, loaded), nil
+	return planSave(credential, slugs, moduleGrants, draft), nil
 }
 
 // RemoveAccount takes all access to one account away from a credential.
@@ -263,11 +269,8 @@ func normalizeSlugs(slugs []string) ([]string, error) {
 }
 
 func assignGrants(accounts []string, grants []storage.ModuleGrant) ([]storage.ModuleGrant, error) {
-	type scope struct {
-		account string
-		grant   catalog.Scope
-	}
-	seen := make(map[scope]struct{}, len(grants))
+	type module struct{ account, module string }
+	seen := make(map[module]struct{}, len(grants))
 	var out []storage.ModuleGrant
 	for _, grant := range grants {
 		slugs := accounts
@@ -280,9 +283,9 @@ func assignGrants(accounts []string, grants []storage.ModuleGrant) ([]storage.Mo
 			return nil, errors.New("admin: a module grant requires an account")
 		}
 		for _, slug := range slugs {
-			key := scope{account: slug, grant: grant.Scope}
+			key := module{slug, grant.Module}
 			if _, duplicate := seen[key]; duplicate {
-				return nil, fmt.Errorf("admin: duplicate grant for %q and account %q", grant.Scope, slug)
+				return nil, fmt.Errorf("admin: two grants of module %q for account %q", grant.Module, slug)
 			}
 			seen[key] = struct{}{}
 			grant.AccountSlug = slug

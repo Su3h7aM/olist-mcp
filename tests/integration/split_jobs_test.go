@@ -246,8 +246,8 @@ func TestSplitListRefreshesDuringLongDetailLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	credential := &policy.Credential{ID: "reader", Accounts: map[string]map[catalog.Scope]policy.Grant{
-		"first": {catalog.ParseScope("orders:read"): nil},
+	credential := &policy.Credential{ID: "reader", Accounts: map[string]map[string]policy.ModuleGrant{
+		"first": {"orders": {Level: catalog.Read}},
 	}}
 	page, err := reader.Read(ctx, credential, json.RawMessage(`{"entity":"orders","accounts":["first"],"fields":["id"]}`), query.ReadActions{
 		Resolve: func(context.Context, string) (string, error) { return firstReplicaAccount, nil },

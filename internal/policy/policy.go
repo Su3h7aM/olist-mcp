@@ -12,11 +12,22 @@ import (
 type Credential struct {
 	ID, Name, TokenPrefix string
 	RatePerMinute         int
-	Accounts              map[string]map[catalog.Scope]Grant
+	// Accounts holds the grants of each account, by account slug and module ID.
+	Accounts map[string]map[string]ModuleGrant
 }
 
-// Grant holds the fixed filters of a module capability, keyed by operation ID.
-type Grant map[string]map[string][]string
+// ModuleGrant is the level of a credential on a module of one account and the
+// fixed filters of the module's routes, keyed by operation ID.
+type ModuleGrant struct {
+	Level   catalog.Capability
+	Filters map[string]map[string][]string
+}
+
+// Granted reports whether the grants of one account give a capability on a
+// module. This is the only rule that turns a level into access.
+func Granted(grants map[string]ModuleGrant, scope catalog.Scope) bool {
+	return grants[scope.Module].Level.Includes(scope.Capability)
+}
 
 type Request struct {
 	OperationID         string
@@ -60,7 +71,7 @@ func Authorize(credential *Credential, request Request) ([]Selection, error) {
 		// Without contas the request covers every account where this
 		// operation is granted, not every account of the credential.
 		for slug, grants := range credential.Accounts {
-			if _, ok := grants[scope]; ok {
+			if Granted(grants, scope) {
 				slugs = append(slugs, slug)
 			}
 		}
@@ -84,11 +95,11 @@ func Authorize(credential *Credential, request Request) ([]Selection, error) {
 	}
 	for index := range selected {
 		selection := &selected[index]
-		grant, ok := credential.Accounts[selection.Account][scope]
-		if !ok {
+		grants := credential.Accounts[selection.Account]
+		if !Granted(grants, scope) {
 			return nil, DeniedOperation
 		}
-		selection.FixedFilters = grant[op.ID]
+		selection.FixedFilters = grants[scope.Module].Filters[op.ID]
 	}
 	if (op.Method != "GET" || !op.List || len(op.PathParams) != 0) && len(selected) != 1 {
 		return nil, AccountCount

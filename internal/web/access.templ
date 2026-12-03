@@ -125,7 +125,7 @@ templ accessDetails(path string, block accessBlock, editable bool) {
 			}
 			if len(block.broken) > 0 {
 				<div>
-					<p class="font-medium">These grants no longer work. A save of this access removes them.</p>
+					<p class="font-medium">These levels are no longer offered. A save of this access changes them.</p>
 					for _, id := range block.broken {
 						<p class="mt-1 break-words">{ brokenGrant(id) }</p>
 					}

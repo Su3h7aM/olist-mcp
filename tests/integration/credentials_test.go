@@ -29,7 +29,7 @@ func TestPartnerCredentialPermissionsAndFixedFilters(t *testing.T) {
 	if err := e.creds.SetPermissions(ctx, admin.Actor{}, partner.Credential.ID,
 		[]string{"empresa_01", "empresa_02"},
 		[]storage.ModuleGrant{{
-			Scope: catalog.ParseScope("receivables:read"), FixedFilters: map[string]map[string][]string{"ListarContasReceberAction": {"situacao": {"atrasadas"}}}}},
+			Module: "receivables", Level: catalog.Read, FixedFilters: map[string]map[string][]string{"ListarContasReceberAction": {"situacao": {"atrasadas"}}}}},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestPerCredentialRateLimit(t *testing.T) {
 	}
 	e.tokens = append(e.tokens, slow.Token)
 	if err := e.creds.SetPermissions(ctx, admin.Actor{}, slow.Credential.ID, []string{"empresa_01"}, []storage.ModuleGrant{
-		{Scope: catalog.ParseScope("orders:read")},
+		{Module: "orders", Level: catalog.Read},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func TestAccessLogWrittenPurgedAndSecretFree(t *testing.T) {
 	if err := e.creds.SetPermissions(ctx, admin.Actor{}, partner.Credential.ID,
 		[]string{"empresa_01"},
 		[]storage.ModuleGrant{{
-			Scope: catalog.ParseScope("receivables:read"), FixedFilters: map[string]map[string][]string{"ListarContasReceberAction": {"situacao": {"atrasadas"}}}}},
+			Module: "receivables", Level: catalog.Read, FixedFilters: map[string]map[string][]string{"ListarContasReceberAction": {"situacao": {"atrasadas"}}}}},
 	); err != nil {
 		t.Fatal(err)
 	}

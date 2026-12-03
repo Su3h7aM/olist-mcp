@@ -23,7 +23,7 @@ func TestMirrorPages(t *testing.T) {
 	}
 	e.tokens = append(e.tokens, credential.Token)
 	if err := e.creds.SetPermissions(t.Context(), admin.Actor{}, credential.Credential.ID, []string{first, second}, []storage.ModuleGrant{
-		{Scope: catalog.ParseScope("orders:read")},
+		{Module: "orders", Level: catalog.Read},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestMirrorAppliesEachAccountGrant(t *testing.T) {
 	if err := e.creds.SetPermissions(t.Context(), admin.Actor{}, credential.Credential.ID, []string{first, second}, []storage.ModuleGrant{
 		filteredGrant(first, "ListarContasReceberAction", map[string][]string{"situacao": {"atrasadas"}, "limit": {"1"}}),
 		filteredGrant(second, "ListarContasReceberAction", map[string][]string{"situacao": {"pago"}}),
-		{AccountSlug: first, Scope: catalog.ParseScope("orders:read")},
+		{AccountSlug: first, Module: "orders", Level: catalog.Read},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func TestMirrorInvoiceDocumentAccessLog(t *testing.T) {
 	}
 	e.tokens = append(e.tokens, credential.Token)
 	if err := e.creds.SetPermissions(t.Context(), admin.Actor{}, credential.Credential.ID, []string{account}, []storage.ModuleGrant{
-		{Scope: catalog.ParseScope("invoices:read")},
+		{Module: "invoices", Level: catalog.Read},
 	}); err != nil {
 		t.Fatal(err)
 	}

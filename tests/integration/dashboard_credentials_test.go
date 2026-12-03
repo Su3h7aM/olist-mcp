@@ -92,7 +92,7 @@ func TestDashboardCredentialWorkflow(t *testing.T) {
 	const createOrder = "CriarPedidoAction"
 	// A grant with a write waits for the operator.
 	grant := url.Values{
-		"account": {company}, "scope": {"receivables:read", "orders:insert_edit"},
+		"account": {company}, "level.receivables": {"receivables.read"}, "level.orders": {"orders.insert_edit"},
 		admin.FilterField(receivables, "situacao"): {"atrasadas"},
 	}
 	asked := page(http.MethodPost, path+"/permissions", grant, http.StatusOK, "change data in Olist?", "Adds 1 module with insert/edit access")
@@ -116,10 +116,12 @@ func TestDashboardCredentialWorkflow(t *testing.T) {
 		t.Fatalf("the live view ended without %q: %v", fragment, live.Err())
 	}
 	await("Listar contas a receber")
-	e.assertError(g.getAs(token, company, "/pedidos"), http.StatusForbidden, "operation_not_allowed")
+	// Insert/edit includes read; a module without a level stays closed.
+	e.assertData(g.getAs(token, company, "/pedidos"), company, "/pedidos")
+	e.assertError(g.getAs(token, company, "/produtos"), http.StatusForbidden, "operation_not_allowed")
 	await("operation_not_allowed")
 
-	page(http.MethodPost, path+"/permissions", url.Values{"account": {otherCompany}, "scope": {"receivables:read"}}, http.StatusSeeOther)
+	page(http.MethodPost, path+"/permissions", url.Values{"account": {otherCompany}, "level.receivables": {"receivables.read"}}, http.StatusSeeOther)
 	listing := parseMCP(t, sendMCP(t, g, token, "tools/list", "", `{}`))
 	listedWrite := false
 	for _, tool := range listing.Tools {
@@ -176,7 +178,7 @@ func TestDashboardCredentialWorkflow(t *testing.T) {
 	stamp := waitForOlistDenial(t, e, company, createOrder)
 	const notice = "Olist denied this operation for"
 	page(http.MethodGet, path+"/permissions?account="+company, nil, http.StatusOK, notice, stamp,
-		`name="scope" value="orders:insert_edit" checked`)
+		`name="level.orders" value="orders.insert_edit" checked`)
 	page(http.MethodGet, path, nil, http.StatusOK, "Olist denied “Criar pedido” for", stamp)
 	otherEditor := page(http.MethodGet, path+"/permissions?account="+otherCompany, nil, http.StatusOK)
 	if strings.Contains(otherEditor, notice) {
@@ -225,8 +227,8 @@ func TestDashboardPermissionSaveKeepsUnseenFixedFilters(t *testing.T) {
 	}
 	id := created.Credential.ID
 	if err := e.creds.SetPermissions(ctx, admin.Actor{}, id, []string{first, second}, []storage.ModuleGrant{
-		{AccountSlug: first, Scope: catalog.ParseScope("receivables:read")},
-		{AccountSlug: second, Scope: catalog.ParseScope("receivables:read"), FixedFilters: map[string]map[string][]string{operation: {parameter: {"atrasadas"}}}},
+		{AccountSlug: first, Module: "receivables", Level: catalog.Read},
+		{AccountSlug: second, Module: "receivables", Level: catalog.Read, FixedFilters: map[string]map[string][]string{operation: {parameter: {"atrasadas"}}}},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -311,7 +313,7 @@ func TestDashboardPermissionSaveKeepsUnseenFixedFilters(t *testing.T) {
 	}
 	// A save that would drop the filter of an account that the editor did not
 	// load changes nothing until the operator confirms it.
-	ask(url.Values{"edit": {first}, "account": {first, second}, "scope": {"receivables:read"}, field: {""}},
+	ask(url.Values{"edit": {first}, "account": {first, second}, "level.receivables": {"receivables.read"}, field: {""}},
 		"Replaces the stored access", "Removes a fixed filter", "situacao=atrasadas")
 	assertFilters(map[string][]string{parameter: {"atrasadas"}})
 	if count := audit(parameter); count != initialAudit {
@@ -324,11 +326,14 @@ func TestDashboardPermissionSaveKeepsUnseenFixedFilters(t *testing.T) {
 	openSecond := func(value string) url.Values {
 		t.Helper()
 		status, body := request(http.MethodGet, "?account="+second, nil)
-		match := revision.FindStringSubmatch(body)
-		if status != http.StatusOK || !strings.Contains(body, `value="`+value+`" selected`) || match == nil {
-			t.Fatalf("second editor status %d, want the stored %q filter and its revision", status, value)
+		var revisions []string
+		for _, match := range revision.FindAllStringSubmatch(body, -1) {
+			revisions = append(revisions, match[1])
 		}
-		return url.Values{"edit": {second}, "account": {second}, "scope": {"receivables:read"}, field: {value}, reviewField: {match[1]}}
+		if status != http.StatusOK || !strings.Contains(body, `value="`+value+`" selected`) || len(revisions) != 2 {
+			t.Fatalf("second editor status %d, want the stored %q filter and the revisions of it and of the levels", status, value)
+		}
+		return url.Values{"edit": {second}, "account": {second}, "level.receivables": {"receivables.read"}, field: {value}, reviewField: revisions}
 	}
 	stale := openSecond("atrasadas")
 	fresh := openSecond("atrasadas")
@@ -364,6 +369,29 @@ func TestDashboardPermissionSaveKeepsUnseenFixedFilters(t *testing.T) {
 	if count := audit(added, parameter); count != initialAudit+3 {
 		t.Fatalf("audit row count = %d, want %d", count, initialAudit+3)
 	}
+
+	// Another administrator lowers a level that no filter guards. The editor
+	// that loaded the higher level cannot restore it without a confirmation.
+	levels := func(level catalog.Capability) []storage.ModuleGrant {
+		return []storage.ModuleGrant{{Module: "receivables", Level: level}}
+	}
+	if err := e.creds.SetPermissions(ctx, admin.Actor{}, id, []string{first}, levels(catalog.InsertEdit)); err != nil {
+		t.Fatal(err)
+	}
+	status, body := request(http.MethodGet, "?account="+first, nil)
+	loaded := revision.FindStringSubmatch(body)
+	if status != http.StatusOK || loaded == nil {
+		t.Fatalf("first editor status %d, want the revision of the levels", status)
+	}
+	if err := e.creds.SetPermissions(ctx, admin.Actor{}, id, []string{first}, levels(catalog.Read)); err != nil {
+		t.Fatal(err)
+	}
+	restore := url.Values{"edit": {first}, "account": {first}, "level.receivables": {"receivables.insert_edit"}, reviewField: {loaded[1]}}
+	token = ask(restore, "Replaces the stored access")
+	if stored, err := e.creds.Get(ctx, id); err != nil || len(stored.Grants) != 1 || stored.Grants[0].Level != catalog.Read {
+		t.Fatalf("a stale save changed the lowered level: %+v, %v", stored.Grants, err)
+	}
+	confirm(restore, token)
 }
 
 // TestDashboardBulkGrant grants every read to two accounts with one button and
@@ -402,24 +430,23 @@ func TestDashboardBulkGrant(t *testing.T) {
 		}
 		return string(body)
 	}
-	allReads := admin.BulkChange{Mode: admin.BulkSelect, Levels: []admin.Level{admin.LevelRead}}
-	shown := post(url.Values{"account": {first, second}, "set": {allReads.String()}}, http.StatusOK)
-	var operations []string
-	for _, found := range regexp.MustCompile(`name="scope" value="([a-z_:]+)" checked`).FindAllStringSubmatch(shown, -1) {
-		operations = append(operations, found[1])
+	shown := post(url.Values{"account": {first, second}, "set": {"level:read"}}, http.StatusOK)
+	form := url.Values{"account": {first, second}}
+	for _, found := range regexp.MustCompile(`name="level\.[a-z_]+" value="([a-z_]+\.read)" checked`).FindAllStringSubmatch(shown, -1) {
+		form.Set(admin.LevelField(catalog.ParseScope(found[1]).Module), found[1])
 	}
-	post(url.Values{"account": {first, second}, "scope": operations}, http.StatusSeeOther)
+	post(form, http.StatusSeeOther)
 	stored, err := e.creds.Get(t.Context(), created.Credential.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := len(allReads.Apply(admin.Resources(), nil))
+	want := len(admin.EveryModule(admin.LevelRead))
 	if want == 0 || len(stored.Grants) != 2*want {
 		t.Fatalf("stored %d grants, want %d for each account", len(stored.Grants), want)
 	}
 	for _, grant := range stored.Grants {
-		if grant.Capability != catalog.Read {
-			t.Fatalf("all reads granted %s", grant.Scope)
+		if grant.Level != catalog.Read {
+			t.Fatalf("all reads granted %s", grant.Scope())
 		}
 	}
 	e.assertData(g.getAs(created.Token, second, "/contas-receber"), second, "/contas-receber")

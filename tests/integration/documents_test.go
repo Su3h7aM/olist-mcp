@@ -61,9 +61,9 @@ func TestLiveDocuments(t *testing.T) {
 	e.config.TokenURL = upstream.URL + olistfake.TokenPath
 	g := e.start()
 	defer g.stop()
-	invoiceGrant := storage.ModuleGrant{Scope: catalog.Scope{Module: "invoices", Capability: catalog.Read}}
+	invoiceGrant := storage.ModuleGrant{Module: "invoices", Level: catalog.Read}
 	invoiceOnly := e.writer([]string{account}, invoiceGrant)
-	noDocuments := e.writer([]string{account}, storage.ModuleGrant{Scope: catalog.Scope{Module: "orders", Capability: catalog.Read}})
+	noDocuments := e.writer([]string{account}, storage.ModuleGrant{Module: "orders", Level: catalog.Read})
 
 	const tool = "read_document"
 	listing := listMCPSchemas(t, g, e.serviceToken)[tool]

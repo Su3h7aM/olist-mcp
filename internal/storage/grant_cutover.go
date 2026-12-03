@@ -24,9 +24,22 @@ import (
 
 const grantCutoverMigration = "060_hierarchical_module_grants.sql"
 
-// GrantSnapshotVariable is the environment variable that holds the digest of the
-// grant changes that the operator approved.
-const GrantSnapshotVariable = "GATEWAY_GRANT_SNAPSHOT"
+const (
+	// GrantSnapshotVariable is the environment variable that holds the digest
+	// of the grant changes that the operator approved.
+	GrantSnapshotVariable = "GATEWAY_GRANT_SNAPSHOT"
+	// GrantPreflightCommand prints the grant changes and their digest.
+	GrantPreflightCommand = "mise run grant-preflight (in a container: gateway grant-preflight)"
+)
+
+var (
+	// ErrGrantApprovalRequired means the database holds grants in the old
+	// format and nobody approved their conversion.
+	ErrGrantApprovalRequired = errors.New("storage: module grants in the old format need approval: run " + GrantPreflightCommand + ", review the changes and set " + GrantSnapshotVariable + " to the digest")
+	// ErrGrantApprovalStale means the approved digest does not describe the
+	// grants and the catalog as they are now.
+	ErrGrantApprovalStale = errors.New("storage: " + GrantSnapshotVariable + " does not match the current grants and catalog: nothing changed; run " + GrantPreflightCommand + " again")
+)
 
 // GrantRef names the grants of one credential on one module of one account.
 type GrantRef struct {
@@ -260,6 +273,40 @@ func readCapabilityGrants(ctx context.Context, tx pgx.Tx) ([]capabilityGrant, er
 		return nil, fmt.Errorf("read grants: %w", err)
 	}
 	return result, nil
+}
+
+// applyGrantCutover converts the grants inside the transaction of the cutover
+// migration. It holds the old table locked from the read that it verifies to
+// the commit. schema is the SQL of the migration.
+func applyGrantCutover(ctx context.Context, tx pgx.Tx, schema, approval string) error {
+	if _, err := tx.Exec(ctx, "LOCK TABLE credential_module_grants IN ACCESS EXCLUSIVE MODE"); err != nil {
+		return fmt.Errorf("lock grants: %w", err)
+	}
+	rows, err := readCapabilityGrants(ctx, tx)
+	if err != nil {
+		return err
+	}
+	plan, output := planGrantCutover(rows, catalogInputs())
+	switch {
+	case len(plan.Blocked) > 0:
+		return &GrantBlockedError{plan.Blocked}
+	case approval == "" && plan.Rows > 0:
+		return ErrGrantApprovalRequired
+	case approval != "" && approval != plan.Digest:
+		return ErrGrantApprovalStale
+	}
+	if _, err := tx.Exec(ctx, schema); err != nil {
+		return err
+	}
+	for _, grant := range output {
+		if _, err := tx.Exec(ctx,
+			"INSERT INTO credential_module_grants (credential_id, account_id, module, level, fixed_filters) VALUES ($1, $2, $3, $4, $5)",
+			grant.CredentialID, grant.AccountID, grant.Module, grant.Level, grant.Filters,
+		); err != nil {
+			return fmt.Errorf("convert grant of credential %s, module %q: %w", grant.CredentialID, grant.Module, err)
+		}
+	}
+	return nil
 }
 
 // PreflightGrantCutover reports what the cutover would do to the grants of the

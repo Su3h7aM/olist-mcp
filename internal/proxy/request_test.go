@@ -183,7 +183,7 @@ func TestForwardsOnlyAllowedParts(t *testing.T) {
 func TestDeniedRequestIgnoresQueryParameters(t *testing.T) {
 	h := newHarness()
 	handler := h.handler(t)
-	credential := &policy.Credential{ID: "denied", Accounts: map[string]map[catalog.Scope]policy.Grant{
+	credential := &policy.Credential{ID: "denied", Accounts: map[string]map[string]policy.ModuleGrant{
 		"empresa_01": {},
 	}}
 	for _, tt := range []struct {

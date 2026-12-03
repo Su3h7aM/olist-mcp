@@ -364,7 +364,7 @@ func TestTypedMCPShipmentPackages(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.tokens = append(e.tokens, client.Token)
-	if err := e.creds.SetPermissions(ctx, actor, client.Credential.ID, []string{slug}, []storage.ModuleGrant{{Scope: catalog.ParseScope("shipping:read")}}); err != nil {
+	if err := e.creds.SetPermissions(ctx, actor, client.Credential.ID, []string{slug}, []storage.ModuleGrant{{Module: "shipping", Level: catalog.Read}}); err != nil {
 		t.Fatal(err)
 	}
 	shipmentToken := client.Token

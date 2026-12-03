@@ -35,11 +35,17 @@ type Scope struct {
 	Capability Capability
 }
 
-func (s Scope) String() string { return s.Module + ":" + string(s.Capability) }
+// String writes the scope as "<module>.<capability>"; ParseScope reads it.
+func (s Scope) String() string { return s.Module + "." + string(s.Capability) }
 
 func ParseScope(value string) Scope {
-	module, capability, _ := strings.Cut(value, ":")
+	module, capability, _ := strings.Cut(value, ".")
 	return Scope{Module: module, Capability: Capability(capability)}
+}
+
+// Includes reports whether the level s of a module grants the capability other.
+func (s Scope) Includes(other Scope) bool {
+	return s.Module == other.Module && s.Capability.Includes(other.Capability)
 }
 
 //go:embed modules.json
