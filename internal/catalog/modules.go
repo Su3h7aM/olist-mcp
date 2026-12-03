@@ -3,6 +3,8 @@ package catalog
 import (
 	_ "embed"
 	"encoding/json"
+	"maps"
+	"slices"
 	"strings"
 )
 
@@ -13,6 +15,19 @@ const (
 	InsertEdit Capability = "insert_edit"
 	Delete     Capability = "delete"
 )
+
+// hierarchy orders the capabilities from lowest to highest. A level includes
+// every capability before it (D0086).
+var hierarchy = []Capability{Read, InsertEdit, Delete}
+
+func (c Capability) rank() int { return slices.Index(hierarchy, c) + 1 }
+
+// Includes reports whether the level c grants capability: delete includes
+// insert_edit and read, and insert_edit includes read. An unknown value grants
+// nothing and is never granted.
+func (c Capability) Includes(capability Capability) bool {
+	return capability.rank() > 0 && c.rank() >= capability.rank()
+}
 
 // Scope is one application module capability.
 type Scope struct {
@@ -31,6 +46,8 @@ func ParseScope(value string) Scope {
 var moduleData []byte
 
 var scopesByOperation, moduleLabels, supportedScopes = loadModules(moduleData)
+
+var offeredLevels = offered()
 
 func loadModules(raw []byte) (map[string]Scope, map[string]string, map[Scope]struct{}) {
 	var data struct {
@@ -97,8 +114,52 @@ func (s Scope) Supported() bool {
 	return ok
 }
 
-func knownCapability(capability Capability) bool {
-	return capability == Read || capability == InsertEdit || capability == Delete
+func knownCapability(capability Capability) bool { return capability.rank() > 0 }
+
+// offered keeps the levels of each module that Olist offers and that cover at
+// least one operation the Gateway serves. Every read root and document is
+// served by a read operation, so a module with one offers read.
+func offered() map[string][]Capability {
+	covered := make(map[Scope]bool)
+	for _, op := range operations {
+		if op.Served() {
+			covered[scopesByOperation[op.ID]] = true
+		}
+	}
+	result := make(map[string][]Capability, len(moduleLabels))
+	for module := range moduleLabels {
+		result[module] = nil
+		for _, level := range hierarchy {
+			scope := Scope{Module: module, Capability: level}
+			if scope.Supported() && covered[scope] {
+				result[module] = append(result[module], level)
+			}
+		}
+	}
+	return result
+}
+
+// Modules returns the IDs of the application modules, sorted.
+func Modules() []string { return slices.Sorted(maps.Keys(moduleLabels)) }
+
+// OfferedLevels returns the levels that a credential can hold on module, from
+// lowest to highest. It is empty for an unknown module and for one without
+// operations. The dashboard, the permission validation and the grant cutover
+// all use it.
+func OfferedLevels(module string) []Capability { return slices.Clone(offeredLevels[module]) }
+
+// Offered reports whether a credential can hold the level of the scope.
+func (s Scope) Offered() bool { return slices.Contains(offeredLevels[s.Module], s.Capability) }
+
+// CapLevel returns the highest level of module that level includes, or "" when
+// the module offers none of them.
+func CapLevel(module string, level Capability) Capability {
+	for _, candidate := range slices.Backward(offeredLevels[module]) {
+		if level.Includes(candidate) {
+			return candidate
+		}
+	}
+	return ""
 }
 
 func ModuleLabel(module string) string { return moduleLabels[module] }

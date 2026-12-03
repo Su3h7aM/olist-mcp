@@ -83,6 +83,9 @@ func (o Operation) MirrorRead() bool {
 	return live
 }
 
+// Served reports whether the Gateway serves this catalog operation.
+func (o Operation) Served() bool { return o.MirrorRead() || o.MirrorWrite() }
+
 // QueryParameter finds a query parameter by name.
 func (o Operation) QueryParameter(name string) (Parameter, bool) {
 	for _, p := range o.Query {

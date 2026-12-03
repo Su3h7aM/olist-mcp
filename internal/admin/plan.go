@@ -139,7 +139,7 @@ func accountChange(stored, next []storage.ModuleGrant) AccountChange {
 		if _, ok := after[id]; ok {
 			continue
 		}
-		if canGrant(catalog.ParseScope(id)) {
+		if catalog.ParseScope(id).Offered() {
 			change.Removed = append(change.Removed, id)
 		} else {
 			change.Invalid = append(change.Invalid, id)

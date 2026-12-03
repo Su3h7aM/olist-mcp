@@ -38,19 +38,10 @@ func ParseFilterField(field string) (operationID, parameter string, ok bool) {
 
 // Ungrantable reports why the Gateway cannot serve a catalog route.
 func Ungrantable(op catalog.Operation) string {
-	if op.Scope().Supported() && (op.MirrorRead() || op.MirrorWrite()) {
+	if op.Scope().Supported() && op.Served() {
 		return ""
 	}
 	return "This route is not available"
-}
-
-func canGrant(scope catalog.Scope) bool {
-	for _, op := range catalog.ScopeOperations(scope) {
-		if Ungrantable(op) == "" {
-			return true
-		}
-	}
-	return false
 }
 
 // PermissionDraft holds selected module capabilities and route filters.
@@ -102,7 +93,7 @@ func (d PermissionDraft) Grants() ([]storage.ModuleGrant, error) {
 }
 
 func validateGrant(grant storage.ModuleGrant) error {
-	if policy.ValidateScope(grant.Scope) != nil || !canGrant(grant.Scope) {
+	if !grant.Scope.Offered() {
 		return FormError{FieldScopes, "A module capability is unavailable. Reload the page."}
 	}
 	for _, id := range slices.Sorted(maps.Keys(grant.FixedFilters)) {

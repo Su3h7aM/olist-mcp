@@ -13,7 +13,7 @@ func levelsOf(t *testing.T, ids []string) map[Level]int {
 	count := map[Level]int{}
 	for _, id := range ids {
 		scope := catalog.ParseScope(id)
-		if !canGrant(scope) {
+		if !scope.Offered() {
 			t.Fatalf("%s cannot be granted", id)
 		}
 		count[scope.Capability]++

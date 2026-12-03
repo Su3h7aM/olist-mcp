@@ -1,6 +1,6 @@
 # 0140: Hierarchical module grants, cutover protocol, and dashboard matrix
 
-- status: open
+- status: in-progress
 - agent: agent-1
 - branch: issue/0140-hierarchical-module-grants
 - depends-on: -
