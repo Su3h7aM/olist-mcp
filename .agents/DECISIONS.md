@@ -992,3 +992,20 @@ A retry after an uncertain result is safe because its worst outcome (`invalid_gr
 5. **Write parity.** `<module>_write` and `<module>_delete` accept native JSON or JSON-string `body` (2 MiB decoded `writes.MaxBodyBytes`, 4 MiB wire cap for escaped strings) while preserving the existing outgoing-request fingerprint for JSON and multipart replays.
 
 **Consequences.** Replaces related parts of D0051, D0062, D0065 (grants by module and capability), D0077, and P0138-1. Amends `ARCH.md:145` for project-only scalar reference-ID lookups. Single-step cutover with no legacy tool aliases. Full specification in `.agents/scratch/mcp-modules/plan.md` (v11).
+
+
+### D0087: OAuth callback authenticates only (no `/info` check), logs every failure, and never returns 502 to the browser
+
+- Date: 2026-12-03
+- Issue: 0148 (developer decision)
+- Category: Olist API
+- Status: accepted (developer)
+
+**Context.** During real multi-account onboarding behind Cloudflare Tunnel, `CompleteAuthorization` called `GET /public-api/v3/info` after the OAuth token exchange, failed silently without logging the cause, and the dashboard callback returned HTTP `502 Bad Gateway` on the HTML redirect page. Cloudflare intercepted the `502` and replaced the dashboard redirect with a generic Cloudflare error page, hiding the error from the operator. Calling `/info` during OAuth also mixes authentication with data-endpoint permissions: an account that does not grant `/info` could never authenticate.
+
+**Decision.**
+1. **No `/info` call during OAuth callback.** OAuth authorization only validates the state, exchanges the authorization code for tokens, validates the token response, and stores the tokens. Any endpoint permission or data error is handled later by sync or reads, never by blocking OAuth authentication.
+2. **Structured logging on every authorization failure.** `oauth.Manager.CompleteAuthorization` logs every failure with `stage` (`state`, `provider_error`, `code`, `credentials`, `exchange`, `token_response`, `save_tokens`), `account_id` (when known), upstream `http_status` (when present), and a sanitized `reason` — never logging tokens, client secrets, or personal data.
+3. **Browser callback never returns `502` on dashboard redirect.** When the account `slug` is known, `dashboard.callback` returns `200 OK` for `callbackRedirect` so reverse proxies (Cloudflare) never replace the redirect page; the recorded failure is displayed on the account card. When `slug` is unknown, return `400 Bad Request` for invalid state/request errors (never `502`).
+
+**Consequences.** Refines D0031. `SaveTokens` no longer requires an Olist `/info` identity payload to save tokens (optional/nil identity). Existing accounts keep their stored data; `mozarlandia`, `crixas`, and accounts without `/info` permission can authenticate cleanly and report clear diagnostics if any OAuth step fails.

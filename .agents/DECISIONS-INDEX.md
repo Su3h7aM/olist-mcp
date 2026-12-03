@@ -55,6 +55,7 @@ Rules:
 
 - [D0068](DECISIONS.md#d0068-documents-are-fetched-from-olist-on-each-request-with-no-cache) Documents are fetched from Olist on each request, with no cache (answers P0064-1). accepted.
 - [D0031](DECISIONS.md#d0031-olist-oauth-flow-as-documented-with-a-daily-refresh-deadline) Olist OAuth flow as documented, with a daily refresh deadline. accepted.
+- [D0087](DECISIONS.md#d0087-oauth-callback-authenticates-only-no-info-check-logs-every-failure-and-never-returns-502-to-the-browser) OAuth callback authenticates only (no `/info` check), logs every failure, and never returns 502 to the browser. accepted.
 - [D0032](DECISIONS.md#d0032-gateway-budget-follows-the-olist-rate-limit-headers) Gateway budget follows the Olist rate-limit headers. accepted.
 - [D0039](DECISIONS.md#d0039-refresh-retry-policy-after-an-uncertain-result) Refresh retry policy after an uncertain result (answers P0007-1). accepted.
 - [D0057](DECISIONS.md#d0057-the-gateway-share-of-the-olist-limit-is-set-per-account-sync-uses-what-clients-leave) The Gateway share of the Olist limit is set per account; sync uses what clients leave. accepted.
