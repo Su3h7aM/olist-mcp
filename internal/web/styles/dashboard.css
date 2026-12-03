@@ -2,4 +2,7 @@
 @import "./theme.css";
 @import "./log-filters.css";
 @source "../**/*.templ";
+/* Go files of the pages and components hold classes too. */
+@source "../*.go";
 @source "../components/*.go";
+@source not "../*_test.go";
