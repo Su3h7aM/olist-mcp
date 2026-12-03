@@ -973,3 +973,22 @@ A retry after an uncertain result is safe because its worst outcome (`invalid_gr
 4. Without the grant of the related module, a read shows only the related record's Olist ID (the relation key). The related fields come only through `include`, filters or groups, under that module's grant (refines P0140 decision 3).
 
 **Consequences.** Extends D0082 item 5 ("no copied columns") to the whole replica. P0140 plan v6 drops the orders projection. An audit lists the references that are not declared relations yet; the coordinator creates issues from it.
+
+
+### D0086: MCP tools and hierarchical grants grouped by Olist module and capability
+
+- Date: 2026-12-03
+- Issue: 0140, 0141, 0142, 0143, 0144 (P0140, developer decision)
+- Category: Architecture
+- Status: accepted (developer)
+
+**Context.** The MCP server exposed 146 tools (`read`, `describe`, `read_document`, and 143 write tools), and credential grants stored independent rows per capability. End users could not toggle tools by Olist module and capability in the MCP client without overwhelming tool lists and token cost.
+
+**Decision.**
+1. **Hierarchical grants.** Each `(credential, account, module)` stores one capability level (`read`, `insert_edit`, or `delete`), where higher levels include lower levels (`delete >= insert_edit >= read`), matching the Olist application permission screen. Fixed filters stay keyed by operation ID. Modules offer only levels that have at least one catalog operation or read root. Cutover uses a read-only preflight approval digest, `LOCK TABLE`, fail-closed startup without `GATEWAY_GRANT_SNAPSHOT`, and `grant_migration_losses` archival.
+2. **Module × capability tool set (56 tools).** Expose `<module>_read` (26), `<module>_write` (19), `<module>_delete` (10), and shared `describe` (1), built from the catalog and read model. Documents move into `<module>_read` (`invoices_read`, `shipping_read`). Client tool switches control which tools the agent sees; credential grants enforce data isolation on every call.
+3. **Synthetic `<relation>_id` reference keys.** Every declared forward to-one relation exposes `<relation>_id` under the owning entity's module grant via an account-local `LEFT JOIN` selecting only `target.olist_id` (amends `ARCH.md:145`), without target grants, fixed filters, payload columns, or freshness checks. Target-table change counters conservatively invalidate open cursors when `<relation>_id` is used.
+4. **Discovery, runtime validation, and `describe`.** Separate compact discovery schemas (`< 50,000 B` hard bound, `<= 45,000 B` target on real transport, all four annotations serialized) from envelope-only runtime schemas so grant resolution precedes strict field/body validation and unknown/denied/wrong-module selectors return unified public refusals. `describe` supports `entity`, `action`, `document`, `relations`, `property` subsection selection, `$defs` deduplication, and AEAD-authenticated stateless pagination (Mode 1 fragments, Mode 2 chunks).
+5. **Write parity.** `<module>_write` and `<module>_delete` accept native JSON or JSON-string `body` (2 MiB decoded `writes.MaxBodyBytes`, 4 MiB wire cap for escaped strings) while preserving the existing outgoing-request fingerprint for JSON and multipart replays.
+
+**Consequences.** Replaces related parts of D0051, D0062, D0065 (grants by module and capability), D0077, and P0138-1. Amends `ARCH.md:145` for project-only scalar reference-ID lookups. Single-step cutover with no legacy tool aliases. Full specification in `.agents/scratch/mcp-modules/plan.md` (v11).
