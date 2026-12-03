@@ -1,6 +1,6 @@
 # 0146: Authenticated `describe` pagination engine, `$defs` dedup, and `property` selector
 
-- status: open
+- status: in-progress
 - agent: agent-3
 - branch: issue/0146-mcp-describe-paging-engine
 - depends-on: -
