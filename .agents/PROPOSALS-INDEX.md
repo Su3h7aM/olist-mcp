@@ -17,6 +17,7 @@ Rules:
 
 
 ## Accepted
+- [P0151-1](PROPOSALS.md#p0151-1-permit-budget-schedule-objects-in-postgresql) Permit budget schedule objects in PostgreSQL. Issue 0151. accepted (D0089).
 - [P0138-1](PROPOSALS.md#p0138-1-fit-typed-write-schemas-within-the-tool-listing-limit) Fit typed write schemas within the tool listing limit. Issue 0138. accepted (coordinator).
 - [P0123-1](PROPOSALS.md#p0123-1-add-business-dates-window-coverage-and-dimensions-to-mcp-reads) Add business dates, window coverage and dimensions to MCP reads. Issue 0123. accepted (D0083).
 - [P0121-1](PROPOSALS.md#p0121-1-return-live-documents-through-mcp) Return live documents through MCP. Issue 0121. accepted as D0081.

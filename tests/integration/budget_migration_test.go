@@ -5,17 +5,15 @@ package integration
 import (
 	"os"
 	"path/filepath"
-	"slices"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 )
 
 // TestBudgetScheduleMigration applies every migration before 059, stores the
-// two-share form of D0080, and checks what migration 059 makes of it (D0084).
+// two-share form of D0080, and checks that the legacy arrays survive 061.
 func TestBudgetScheduleMigration(t *testing.T) {
 	dsn := os.Getenv("GATEWAY_TEST_DSN")
 	if dsn == "" {
@@ -61,6 +59,10 @@ func TestBudgetScheduleMigration(t *testing.T) {
 	if _, err := pool.Exec(ctx, "INSERT INTO accounts (slug,name) VALUES ('new_account','New account')"); err != nil {
 		t.Fatal(err)
 	}
+	var legacyRows int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM accounts WHERE jsonb_typeof(budget_schedule) = 'array'`).Scan(&legacyRows); err != nil || legacyRows != 6 {
+		t.Fatalf("legacy arrays after migration 061 = %d, %v", legacyRows, err)
+	}
 	list, err := storage.New(pool, nil).AccountSummaries(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -85,9 +87,9 @@ func TestBudgetScheduleMigration(t *testing.T) {
 			continue
 		}
 		// One range for the whole week: 24 hours on each of the seven days.
-		wholeWeek := accounts.Schedule{{Days: accounts.AllWeekdays, Percent: percent}}
-		if !slices.Equal(account.Budget, wholeWeek) {
-			t.Errorf("%s budget = %+v, want %+v", account.Slug, account.Budget, wholeWeek)
+		share, fixed := account.Budget.FixedShare()
+		if !fixed || share != percent {
+			t.Errorf("%s budget = %+v, want fixed %d%%", account.Slug, account.Budget, percent)
 		}
 	}
 }

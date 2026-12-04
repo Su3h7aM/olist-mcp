@@ -766,3 +766,19 @@ Run A, B's protocol work and C in parallel where their `touches:` stay disjoint.
 **Recommendation.** Keep the limit and permit `{}` for enough common write arguments to fit. Keep the body type, required names, annotations, and descriptions. The full schema and call validation retain all types.
 
 **Answer (coordinator, 2026-11-30).** Keep the 50,000-byte bound (do not raise it). In the compact write listing, emit the JSON object `{}` (never the boolean `true`) for the common arguments `account`, `idempotency_key` and path IDs as needed to fit; keep the real top-level `type` of `body`, and of `query` if it fits. Keep the wire regression test (no boolean schema anywhere in `tools/list`) and assert that `{}` stays an object after marshal. Full types stay in `describe`.
+
+
+### P0151-1: Permit budget schedule objects in PostgreSQL
+
+- Date: 2026-12-04
+- Issue: 0151
+- Author: agent-1
+- Status: accepted (D0089)
+
+**Context.** D0089 specifies a JSON object with `base_share` and `ranges`, legacy array reads, and zero SQL migrations. Migration 059 limits `accounts.budget_schedule` to nonempty JSON arrays or SQL NULL. A throwaway PostgreSQL container rejected the object insert with SQLSTATE `23514` after applying migration 059. The migration populated the legacy array and preserved the NULL default.
+
+**Options.** Add a schema migration that accepts both JSON formats. Keeping zero SQL migrations requires defining an array encoding that can retain the base share and identify exception windows separately. A legacy full-week array alone cannot retain this distinction in all cases.
+
+**Recommendation.** Approve one schema migration that replaces the check constraint. Keep both shapes readable, write the canonical object, and keep SQL NULL for the environment default. Apply the migration without converting existing rows. Test legacy reads, object writes and reads, and a reset against PostgreSQL.
+
+**Answer (coordinator, 2026-12-04).** Add schema migration 061. PostgreSQL accepts both JSON formats and SQL NULL. Keep existing rows as they are and store new saves as objects.

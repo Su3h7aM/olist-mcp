@@ -1,6 +1,6 @@
 # 0151: Budget schedule UX upgrade — base share + exception windows, read-only 7-day preview, and reset to default
 
-- status: open
+- status: in-progress
 - agent: agent-1
 - branch: issue/0151-budget-base-exceptions-preview
 - depends-on: 0150
@@ -20,7 +20,7 @@ Implement D0089 to make the dashboard budget scheduler effortless and crystal cl
   - Support `BaseShare` (`1–100%`) plus `Ranges` (0 or more non-overlapping exception ranges, using D0088's within-day semantics).
   - Any minute not covered by an exception range evaluates to `BaseShare` (no gap validation error!). Overlapping exception ranges are still strictly rejected with deterministic row-order tie-breaking naming both rows and the overlap span.
   - One shared expansion helper builds the resolved 7-day timeline (segments per weekday, including overlaps when invalid) for validation, runtime `At`, AND the dashboard weekly preview — zero duplicated logic (`AGENTS.md` non-negotiable).
-  - JSON marshaling/unmarshaling is backward-compatible with legacy full-week `[]BudgetRange` arrays stored in PostgreSQL (zero SQL migration needed).
+  - JSON marshaling/unmarshaling is backward-compatible with legacy full-week `[]BudgetRange` arrays stored in PostgreSQL (schema-only migration 061, with no row conversion).
   - Verify `internal/ratelimit` transitions accurately between exception windows and `BaseShare` (fake-clock tests).
 - [ ] **Admin & storage (`internal/admin/budget.go`, `internal/storage/accounts.go`):**
   - Support saving Fixed share (`1–100%`), Schedule (`BaseShare` + exception ranges), and resetting to environment default (`nil` schedule).
@@ -45,6 +45,8 @@ Implement D0089 to make the dashboard budget scheduler effortless and crystal cl
 - Keep `components.TimeInput` (0150) as the 24-hour clock picker.
 
 ## Log
+
+- PostgreSQL rejected `{"base_share":50,"ranges":[]}` with SQLSTATE `23514` after migration 059. The same migration populated a legacy array and preserved a NULL default. Migration 060 changes grants. D0089 accepts P0151-1 and authorizes schema-only migration 061.
 
 ## Follow-ups
 
