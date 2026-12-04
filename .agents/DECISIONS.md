@@ -1028,3 +1028,21 @@ A retry after an uncertain result is safe because its worst outcome (`invalid_gr
 2. **Project-styled 24-hour time picker (`components.TimeInput`).** Build a reusable 24-hour time input + popover picker in `internal/web/components/` following `DateTimeInput` (`date_time.templ`): themed `popover="auto"` card (`bg-card`, `border`, `text-foreground`, `shadow-lg`), Solar clock icon trigger, 24-hour hour (`00`–`23`, plus `24:00` for End) and minute selection, Datastar-only (D0060), zero native `<input type="time">` AM/PM popup, and direct `HH:MM` keyboard typing with full no-JS fallback.
 
 **Consequences.** Refines D0084 item 2 (replaces cross-midnight next-day spillover with within-day wrap-around on each selected weekday). Keeps the existing JSON storage format and migrations unchanged.
+
+
+### D0089: Budget schedules use a base share plus exception windows with a read-only weekly preview
+
+- Date: 2026-12-04
+- Issue: 0151 (developer decision)
+- Category: Olist API
+- Status: accepted (developer)
+
+**Context.** Requiring operators to partition all 168 hours of the week manually creates unnecessary gap-validation errors when they only want to set a normal share and a few peak or weekend windows. Independent research across real bandwidth/quota editors confirmed that a base share plus non-overlapping exception windows eliminates gap errors, and a read-only 7-day visual preview makes active shares, base coverage, and overlaps immediately obvious.
+
+**Decision.**
+1. **Base share plus exception windows.** A budget schedule consists of a `base_share` (`1–100%`, applied to all minutes not covered by any exception window) and zero or more non-overlapping exception ranges (using D0088's within-day weekday semantics). Uncovered minutes fall back to `base_share`, so gap errors no longer exist; only overlapping exception windows are rejected.
+2. **Backward-compatible JSON storage (schema-only migration 061, answers P0151-1).** Migration `061` updates the `CHECK` constraint on `accounts.budget_schedule` (from migration 059) to accept `NULL`, a legacy nonempty JSON array (`[]BudgetRange`), or the new JSON object form (`{"base_share": N, "ranges": [...]}`). Existing rows stay untouched; `accounts.BudgetSchedule` JSON unmarshaling accepts both formats, new saves write the object format, and reset stores `NULL`.
+3. **Read-only 7-day weekly preview.** The dashboard schedule editor renders a read-only 7-row (Mon–Sun) 00:00–24:00 visual preview built from the same expansion helper that runs validation and runtime evaluation, labeling each band with its share percentage (never color alone) and highlighting overlaps.
+4. **Reset to environment default.** Operators can return an account with a saved fixed share or schedule back to the environment default (`GATEWAY_BUDGET_DEFAULT_PERCENT`).
+
+**Consequences.** Refines D0084 item 3 (replaces full-week gap rejection with base-share fallback; overlap rejection stays strict) and builds on D0088 (`TimeInput` 24-hour picker and within-day range semantics).
