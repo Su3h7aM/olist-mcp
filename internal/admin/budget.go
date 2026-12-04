@@ -11,13 +11,15 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 )
 
-// The budget form has a mode and rows. Each row has a day box for each
-// weekday, a start, an end and a share. A field name is the row index and one
-// of the parts below, so the page and the validation agree on the names.
+// The budget form has a mode, a fixed share and rows. Each row has a day box
+// for each weekday, a start, an end and a share. A field name of a row is the
+// row index and one of the parts below, so the page and the validation agree
+// on the names.
 const (
 	BudgetModeField     = "mode"
-	BudgetModeDefault   = "default"
+	BudgetModeFixed     = "fixed"
 	BudgetModeSchedule  = "schedule"
+	BudgetShareField    = "share"    // the share of the fixed mode
 	BudgetScheduleField = "schedule" // the error of the schedule as a whole
 
 	BudgetStartPart   = "start"
@@ -74,11 +76,19 @@ type BudgetRow struct {
 	Start, End, Percent string
 }
 
-// EditBudget replaces the budget of an account: the default share, or the
-// schedule of the rows. The schedule is checked as a whole (accounts.Schedule),
-// so a gap or an overlap is one error on BudgetScheduleField.
-func (a *Accounts) EditBudget(ctx context.Context, actor Actor, slug, mode string, rows []BudgetRow) error {
-	schedule, scheduleErr := budgetSchedule(mode, rows)
+// BudgetForm is the budget form as the operator typed it. The mode tells
+// which of Share and Rows counts.
+type BudgetForm struct {
+	Mode, Share string
+	Rows        []BudgetRow
+}
+
+// EditBudget replaces the budget of an account: one share at all times
+// (accounts.FixedSchedule), or the schedule of the rows. The schedule is
+// checked as a whole (accounts.Schedule), so a gap or an overlap is one error
+// on BudgetScheduleField.
+func (a *Accounts) EditBudget(ctx context.Context, actor Actor, slug string, form BudgetForm) error {
+	schedule, scheduleErr := budgetSchedule(form)
 	if err := collectFormErrors(scheduleErr, validateSlug(slug)); err != nil {
 		return err
 	}
@@ -86,14 +96,19 @@ func (a *Accounts) EditBudget(ctx context.Context, actor Actor, slug, mode strin
 	return err
 }
 
-func budgetSchedule(mode string, rows []BudgetRow) (accounts.Schedule, error) {
-	switch mode {
-	case BudgetModeDefault:
-		return nil, nil
+func budgetSchedule(form BudgetForm) (accounts.Schedule, error) {
+	switch form.Mode {
+	case BudgetModeFixed:
+		percent, err := budgetPercent(BudgetShareField, form.Share)
+		if err != nil {
+			return nil, err
+		}
+		return accounts.FixedSchedule(percent), nil
 	case BudgetModeSchedule:
 	default:
-		return nil, FormError{BudgetModeField, "Choose the default share or a schedule."}
+		return nil, FormError{BudgetModeField, "Choose a fixed share or a schedule."}
 	}
+	rows := form.Rows
 	if len(rows) == 0 {
 		return nil, FormError{BudgetScheduleField, "Add at least one range."}
 	}
@@ -136,11 +151,17 @@ func budgetEnd(text string) string {
 }
 
 func budgetPercent(field, text string) (int, error) {
-	percent, err := strconv.Atoi(text)
-	if err != nil || !accounts.ValidBudgetPercent(percent) || strconv.Itoa(percent) != text {
+	percent, ok := ParseBudgetPercent(text)
+	if !ok {
 		return 0, FormError{field, BudgetPercentRule}
 	}
 	return percent, nil
+}
+
+// ParseBudgetPercent reads a share as BudgetPercentRule asks for it.
+func ParseBudgetPercent(text string) (int, bool) {
+	percent, err := strconv.Atoi(text)
+	return percent, err == nil && accounts.ValidBudgetPercent(percent) && strconv.Itoa(percent) == text
 }
 
 // sentence makes an error text of the domain a sentence for the operator.

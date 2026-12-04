@@ -8,7 +8,9 @@ import "github.com/Su3h7aM/olist-mcp/internal/web/components/solar"
 // muted text color, so that an empty box stays visible (3:1). The row around
 // it is the touch target.
 
-templ Checkbox(name, value string, checked, disabled bool) {
+// focus works like InputArgs.Focus: autofocus for a full page, and focus when
+// a patch brings the box in.
+templ Checkbox(name, value string, checked, disabled, focus bool) {
 	<span class="relative inline-grid size-5 shrink-0 place-items-center">
 		<input
 			type="checkbox"
@@ -17,6 +19,10 @@ templ Checkbox(name, value string, checked, disabled bool) {
 			value={ value }
 			checked?={ checked }
 			disabled?={ disabled }
+			autofocus?={ focus }
+			if focus {
+				data-init="el.focus()"
+			}
 			class="peer size-5 appearance-none rounded-sm border border-muted-foreground bg-background shadow-xs outline-none motion-safe:transition-shadow checked:border-primary checked:bg-primary focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:border-border disabled:bg-muted dark:bg-input/10"
 		/>
 		@solar.Check("pointer-events-none absolute hidden size-3.5 text-primary-foreground peer-checked:block")

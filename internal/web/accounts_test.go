@@ -211,7 +211,15 @@ var correctedRows = []admin.BudgetRow{
 	{Days: accounts.WeekdaySet(time.Saturday, time.Sunday), Start: "00:00", End: "24:00", Percent: "100"},
 }
 
-func TestAccountBudgetDefaultAndScheduleSave(t *testing.T) {
+// fixedValues builds the fields of the budget form in the fixed mode. The page
+// sends the hidden first range too.
+func fixedValues(csrf, share string) url.Values {
+	values := budgetValues(csrf, admin.BudgetModeFixed, admin.BudgetRow{Days: accounts.AllWeekdays, Start: "00:00", End: "24:00", Percent: share})
+	values.Set(admin.BudgetShareField, share)
+	return values
+}
+
+func TestAccountBudgetFixedShareAndScheduleSave(t *testing.T) {
 	handler, store, session, csrf := accountsHandler(t, summary("north", "North", accounts.StatusActive))
 	const page = "/operator/accounts/north"
 	edit := func(values url.Values) (int, string) {
@@ -219,9 +227,21 @@ func TestAccountBudgetDefaultAndScheduleSave(t *testing.T) {
 		res := sendForm(handler, http.MethodPost, page+"/budget", values, session)
 		return res.Code, res.Body.String()
 	}
+	// An account with no budget of its own shows the default as a fixed share,
+	// and the first range of a schedule starts from it.
 	body := sendForm(handler, http.MethodGet, page, nil, session).Body.String()
-	mustContain(t, "budget defaults", body, `<option value="default" selected>Use the default (45%)</option>`, "In effect now: 45%.", "Add range", "Save budget")
-	mustNotContain(t, "unknown rates", body, "calls/min", "Range 1")
+	mustContain(t, "budget defaults", body, `<option value="fixed" selected>Fixed share</option>`, `<option value="schedule">Schedule</option>`,
+		`name="share" value="45"`, "Until you save, this account uses the environment default of 45%.", "In effect now: 45%.",
+		`name="range_0_end" value="24:00"`, `name="range_0_percent" value="45"`, `name="range_0_day_0" value="1" checked`, "Add range", "Save budget")
+	mustNotContain(t, "unknown rates", body, "calls/min", "Range 2", "Use the default")
+
+	// A fixed share is one range for the whole week and opens as a fixed share.
+	if code, _ := edit(fixedValues(csrf, "30")); code != http.StatusSeeOther || !slices.Equal(store.list[0].Budget, accounts.FixedSchedule(30)) {
+		t.Fatalf("fixed save = %d, budget = %+v", code, store.list[0].Budget)
+	}
+	body = sendForm(handler, http.MethodGet, page, nil, session).Body.String()
+	mustContain(t, "saved fixed share", body, `<option value="fixed" selected>`, `name="share" value="30"`, "Applies at all times.", `name="range_0_percent" value="30"`)
+	mustNotContain(t, "saved fixed share", body, "environment default", "Range 2")
 
 	// A schedule saves, and the form shows its rows again.
 	rows := append([]admin.BudgetRow{businessHours}, otherHours...)
@@ -244,10 +264,29 @@ func TestAccountBudgetDefaultAndScheduleSave(t *testing.T) {
 		`name="range_2_end" value="24:00"`, budgetScheduleHint, `maxlength="5"`, `placeholder="e.g. 24:00"`)
 	mustNotContain(t, "midnight ends", body, `type="time"`, `name="range_1_end" value="00:00"`, "AM", "PM")
 
-	// The default mode saves with no row and ignores the rows that it gets.
-	if code, _ := edit(budgetValues(csrf, admin.BudgetModeDefault, admin.BudgetRow{Start: "bad"})); code != http.StatusSeeOther || !store.list[0].Budget.UsesDefault() || store.mutations != 3 {
-		t.Fatalf("default save = %d, budget = %+v, changes = %d", code, store.list[0].Budget, store.mutations)
+	// A schedule of one whole-week range is a fixed share.
+	if code, _ := edit(budgetValues(csrf, admin.BudgetModeSchedule, admin.BudgetRow{Days: accounts.AllWeekdays, Start: "00:00", End: "24:00", Percent: "60"})); code != http.StatusSeeOther {
+		t.Fatalf("whole-week schedule = %d", code)
 	}
+	body = sendForm(handler, http.MethodGet, page, nil, session).Body.String()
+	mustContain(t, "whole-week schedule", body, `<option value="fixed" selected>`, `name="share" value="60"`)
+
+	// The fixed mode ignores the rows that it gets.
+	values := fixedValues(csrf, "45")
+	values.Set(admin.BudgetRowField(0, admin.BudgetStartPart), "bad")
+	if code, _ := edit(values); code != http.StatusSeeOther || !slices.Equal(store.list[0].Budget, accounts.FixedSchedule(45)) || store.mutations != 5 {
+		t.Fatalf("fixed save with a bad row = %d, budget = %+v, changes = %d", code, store.list[0].Budget, store.mutations)
+	}
+
+	// A bad share keeps the typed text and names the rule.
+	res := sendForm(handler, http.MethodPost, page+"/budget", fixedValues(csrf, "0"), session)
+	mustContain(t, "bad share", res.Body.String(), `name="share" value="0"`, admin.BudgetPercentRule, `<option value="fixed" selected>`)
+	if res.Code != http.StatusBadRequest || store.mutations != 5 {
+		t.Fatalf("bad share = %d, changes %d", res.Code, store.mutations)
+	}
+	req := newFormRequest(http.MethodPost, page+"/budget", fixedValues(csrf, "101"), session)
+	req.Header.Set("Datastar-Request", "true")
+	mustContain(t, "patched share", serve(handler, req).Body.String(), `id="budget-share-note"`, "data-field-error data-field-focus", admin.BudgetPercentRule)
 }
 
 func TestAccountBudgetRejectedScheduleShowsFieldErrors(t *testing.T) {
@@ -272,7 +311,7 @@ func TestAccountBudgetRejectedScheduleShowsFieldErrors(t *testing.T) {
 	noMode := budgetValues(csrf, admin.BudgetModeSchedule, admin.BudgetRow{Days: businessHours.Days, Start: "07:00", End: "7 PM", Percent: "30"})
 	noMode.Del(admin.BudgetModeField)
 	res = sendForm(handler, http.MethodPost, page, noMode, session)
-	mustContain(t, "no mode", res.Body.String(), "Choose the default share or a schedule.", `name="range_0_start" value="07:00"`, `name="range_0_end" value="7 PM"`)
+	mustContain(t, "no mode", res.Body.String(), "Choose a fixed share or a schedule.", `name="range_0_start" value="07:00"`, `name="range_0_end" value="7 PM"`)
 	if res.Code != http.StatusBadRequest || store.mutations != 0 {
 		t.Fatalf("form with no mode = %d, changes %d", res.Code, store.mutations)
 	}
@@ -284,7 +323,8 @@ func TestAccountBudgetRejectedScheduleShowsFieldErrors(t *testing.T) {
 		t.Fatalf("bad row = %d, changes %d", res.Code, store.mutations)
 	}
 	mustContain(t, "bad row", body, "Choose at least one day.", admin.BudgetStartRule, admin.BudgetPercentRule, `value="8h"`, `value="101"`,
-		`id="budget-range_0_days" class="flex flex-wrap gap-x-4" aria-invalid="true" aria-describedby="budget-range_0_days-note" data-init="(el.matches(`)
+		`id="budget-range_0_days" class="flex flex-wrap gap-x-4" aria-invalid="true" aria-describedby="budget-range_0_days-note">`,
+		`name="range_0_day_1" value="1" autofocus data-init="el.focus()"`)
 
 	// A Datastar submit patches the notes in place and keeps the typed rows.
 	req := newFormRequest(http.MethodPost, page, bad, session)

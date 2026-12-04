@@ -13,13 +13,9 @@ import (
 	"github.com/a-h/templ"
 )
 
-// budgetInput is what the budget form holds: the mode and one row for each
-// range. The rows are the text that the operator typed, so a rejected form
-// shows the same text again.
-type budgetInput struct {
-	mode string
-	rows []admin.BudgetRow
-}
+// budgetInput is what the budget form holds: the text that the operator
+// typed, so a rejected form shows the same text again.
+type budgetInput admin.BudgetForm
 
 // budgetState is the budget form after the server answered it. A form that
 // was not submitted shows the stored budget of the account.
@@ -41,15 +37,28 @@ const budgetScheduleHint = "Use 24-hour São Paulo time. Each range starts on th
 // when it is checked.
 var budgetTextParts = [...]string{admin.BudgetStartPart, admin.BudgetEndPart, admin.BudgetPercentPart}
 
-func budgetInputOf(schedule accounts.Schedule) budgetInput {
+// budgetInputOf is the form of a stored budget. An account with no budget of
+// its own shows the default as a fixed share. A fixed share also fills the
+// first range, so a switch to a schedule starts from the same share.
+func budgetInputOf(schedule accounts.Schedule, defaultPercent int) budgetInput {
+	percent, fixed := schedule.FixedShare()
 	if schedule.UsesDefault() {
-		return budgetInput{mode: admin.BudgetModeDefault}
+		percent, fixed = defaultPercent, true
 	}
-	input := budgetInput{mode: admin.BudgetModeSchedule, rows: make([]admin.BudgetRow, len(schedule))}
+	if fixed {
+		share := strconv.Itoa(percent)
+		return budgetInput{Mode: admin.BudgetModeFixed, Share: share, Rows: []admin.BudgetRow{wholeWeekRow(share)}}
+	}
+	input := budgetInput{Mode: admin.BudgetModeSchedule, Share: strconv.Itoa(defaultPercent), Rows: make([]admin.BudgetRow, len(schedule))}
 	for index, r := range schedule {
-		input.rows[index] = admin.BudgetRow{Days: r.Days, Start: r.Start.String(), End: admin.BudgetEndText(r.End), Percent: strconv.Itoa(r.Percent)}
+		input.Rows[index] = admin.BudgetRow{Days: r.Days, Start: r.Start.String(), End: admin.BudgetEndText(r.End), Percent: strconv.Itoa(r.Percent)}
 	}
 	return input
+}
+
+// wholeWeekRow is a range of every day from 00:00 to 24:00 at one share.
+func wholeWeekRow(percent string) admin.BudgetRow {
+	return admin.BudgetRow{Days: accounts.AllWeekdays, Start: accounts.TimeOfDay(0).String(), End: admin.BudgetDayEnd, Percent: percent}
 }
 
 // budgetInputFrom reads the budget form of a request. The rows are numbered
@@ -57,7 +66,7 @@ func budgetInputOf(schedule accounts.Schedule) budgetInput {
 // always sends them so, so a form with a missing part is refused as a whole:
 // reading up to the hole would drop the rows after it in silence.
 func budgetInputFrom(post url.Values) (budgetInput, bool) {
-	input := budgetInput{mode: post.Get(admin.BudgetModeField)}
+	input := budgetInput{Mode: post.Get(admin.BudgetModeField), Share: post.Get(admin.BudgetShareField)}
 	rows := 0
 	for field := range post {
 		if index, ok := admin.BudgetRowIndex(field); ok {
@@ -83,7 +92,7 @@ func budgetInputFrom(post url.Values) (budgetInput, bool) {
 				row.Days |= accounts.WeekdaySet(day)
 			}
 		}
-		input.rows = append(input.rows, row)
+		input.Rows = append(input.Rows, row)
 	}
 	return input, true
 }
@@ -92,6 +101,7 @@ func budgetInputFrom(post url.Values) (budgetInput, bool) {
 func budgetSpecFor(rows int) formSpec {
 	spec := formSpec{id: formBudget, fields: []formFieldSpec{
 		{admin.BudgetModeField, ""},
+		{admin.BudgetShareField, ""},
 		{admin.BudgetScheduleField, ""},
 	}}
 	for index := range rows {
@@ -102,15 +112,20 @@ func budgetSpecFor(rows int) formSpec {
 	return spec
 }
 
-// addRow adds a range. The first one covers the whole week at the default
-// share, so a schedule is valid from the start. The next one is empty: the
-// end of the last row is not always the start that the operator wants.
+// addRow adds a range. The first one covers the whole week at the fixed
+// share of the form, or the default when that share is not valid, so a
+// schedule is valid from the start. The next one is empty: the end of the
+// last row is not always the start that the operator wants.
 func (input budgetInput) addRow(defaultPercent int) budgetInput {
 	row := admin.BudgetRow{}
-	if len(input.rows) == 0 {
-		row = admin.BudgetRow{Days: accounts.AllWeekdays, Start: accounts.TimeOfDay(0).String(), End: admin.BudgetDayEnd, Percent: strconv.Itoa(defaultPercent)}
+	if len(input.Rows) == 0 {
+		share := strconv.Itoa(defaultPercent)
+		if _, ok := admin.ParseBudgetPercent(input.Share); ok {
+			share = input.Share
+		}
+		row = wholeWeekRow(share)
 	}
-	input.rows = append(input.rows[:len(input.rows):len(input.rows)], row)
+	input.Rows = append(input.Rows[:len(input.Rows):len(input.Rows)], row)
 	return input
 }
 
@@ -118,12 +133,12 @@ func (input budgetInput) addRow(defaultPercent int) budgetInput {
 // names no row.
 func (input budgetInput) removeRow(text string) (budgetInput, bool) {
 	index, err := strconv.Atoi(text)
-	if err != nil || index < 0 || index >= len(input.rows) || strconv.Itoa(index) != text {
+	if err != nil || index < 0 || index >= len(input.Rows) || strconv.Itoa(index) != text {
 		return input, false
 	}
-	rows := make([]admin.BudgetRow, 0, len(input.rows)-1)
-	rows = append(rows, input.rows[:index]...)
-	input.rows = append(rows, input.rows[index+1:]...)
+	rows := make([]admin.BudgetRow, 0, len(input.Rows)-1)
+	rows = append(rows, input.Rows[:index]...)
+	input.Rows = append(rows, input.Rows[index+1:]...)
 	return input, true
 }
 
@@ -134,8 +149,8 @@ func (d dashboard) editBudget(w http.ResponseWriter, r *http.Request, current se
 		invalidForm(w)
 		return
 	}
-	err := d.accounts.EditBudget(r.Context(), current.operator(r), slug, input.mode, input.rows)
-	d.finishForm(w, r, err, d.accountEnd(noticeBudget, slug), budgetSpecFor(len(input.rows)), func(form formState) {
+	err := d.accounts.EditBudget(r.Context(), current.operator(r), slug, admin.BudgetForm(input))
+	d.finishForm(w, r, err, d.accountEnd(noticeBudget, slug), budgetSpecFor(len(input.Rows)), func(form formState) {
 		d.showAccount(w, r, current, http.StatusBadRequest, accountForms{budget: budgetState{formState: form, input: input, submitted: true}})
 	})
 }
@@ -159,7 +174,7 @@ func (d dashboard) budgetRows(w http.ResponseWriter, r *http.Request, current se
 		return
 	}
 	usage := d.accountBudget(account)
-	input.mode = admin.BudgetModeSchedule
+	input.Mode = admin.BudgetModeSchedule
 	if query := r.URL.Query(); query.Has(budgetRemoveQuery) {
 		if input, ok = input.removeRow(query.Get(budgetRemoveQuery)); !ok {
 			invalidForm(w)
@@ -168,7 +183,7 @@ func (d dashboard) budgetRows(w http.ResponseWriter, r *http.Request, current se
 	} else {
 		input = input.addRow(usage.DefaultPercent)
 	}
-	state := budgetState{formState: formState{formSpec: budgetSpecFor(len(input.rows))}, input: input, submitted: true, dirty: true}
+	state := budgetState{formState: formState{formSpec: budgetSpecFor(len(input.Rows))}, input: input, submitted: true, dirty: true}
 	fragment := budgetForm(d.accountPath(account.Slug), current.csrf, usage, state)
 	showAgain(w, r, fragment, func() {
 		d.showAccount(w, r, current, http.StatusOK, accountForms{budget: state})
@@ -224,18 +239,30 @@ var weekdayLabels = map[time.Weekday]string{
 	time.Friday: "Fri", time.Saturday: "Sat", time.Sunday: "Sun",
 }
 
-func budgetModeOptions(defaultPercent int) []budgetModeOption {
-	return []budgetModeOption{
-		{admin.BudgetModeDefault, "Use the default (" + strconv.Itoa(defaultPercent) + "%)"},
-		{admin.BudgetModeSchedule, "Schedule"},
-	}
+var budgetModeOptions = [...]budgetModeOption{
+	{admin.BudgetModeFixed, "Fixed share"},
+	{admin.BudgetModeSchedule, "Schedule"},
 }
 
 type budgetModeOption struct{ value, label string }
 
-// rowInput is the input of one part of a row. A row is not in form.values: its
-// text is the value that the page got.
-func (f formState) rowInput(name, value string, attributes templ.Attributes) components.InputArgs {
+// budgetFixedHint says that a fixed share applies at all times, and which
+// share applies before an account has a budget of its own.
+func budgetFixedHint(usage admin.AccountBudgetUsage) string {
+	if usage.Budget.UsesDefault() {
+		return "Applies at all times. Until you save, this account uses the environment default of " + strconv.Itoa(usage.DefaultPercent) + "%."
+	}
+	return "Applies at all times."
+}
+
+// budgetPercentAttributes make a field for a whole share.
+func budgetPercentAttributes() templ.Attributes {
+	return templ.Attributes{"inputmode": "numeric", "pattern": admin.BudgetPercentPattern}
+}
+
+// budgetFieldInput is the input of one budget field. The budget form is not in
+// form.values: its text is the value that the page got.
+func (f formState) budgetFieldInput(name, value string, attributes templ.Attributes) components.InputArgs {
 	args := f.input(name, components.InputArgs{Autocomplete: "off", Attributes: attributes})
 	args.Value = value
 	return args
@@ -246,6 +273,9 @@ func budgetShareText(account admin.AccountBudgetUsage) string {
 	text := strconv.Itoa(account.Percent) + "%"
 	if account.Budget.UsesDefault() {
 		return text + " (default)"
+	}
+	if _, fixed := account.Budget.FixedShare(); fixed {
+		return text + " (fixed)"
 	}
 	return text + " (schedule)"
 }

@@ -157,6 +157,22 @@ func TestScheduleAtMidnightBoundaries(t *testing.T) {
 	}
 }
 
+func TestFixedShare(t *testing.T) {
+	if percent, ok := FixedSchedule(35).FixedShare(); !ok || percent != 35 || FixedSchedule(35).Validate() != nil {
+		t.Fatalf("FixedSchedule(35).FixedShare() = %d, %t", percent, ok)
+	}
+	for name, schedule := range map[string]Schedule{
+		"default":         nil,
+		"some days":       {rng(t, weekdays, "00:00", "00:00", 35)},
+		"24 hours from 8": {rng(t, AllWeekdays, "08:00", "08:00", 35)},
+		"two ranges":      {rng(t, AllWeekdays, "00:00", "12:00", 35), rng(t, AllWeekdays, "12:00", "00:00", 35)},
+	} {
+		if percent, ok := schedule.FixedShare(); ok {
+			t.Errorf("%s: FixedShare() = %d, true", name, percent)
+		}
+	}
+}
+
 func TestParseTimeOfDay(t *testing.T) {
 	for text, want := range map[string]TimeOfDay{"00:00": 0, "08:30": 510, "23:59": 1439} {
 		if got, err := ParseTimeOfDay(text); err != nil || got != want || got.String() != text {

@@ -42,8 +42,9 @@ func TestDashboardBudgetChangeAppliesToRunningGateway(t *testing.T) {
 	edit := func(mode, percent string) response {
 		t.Helper()
 		values := url.Values{
-			"csrf": {admin.SessionCSRF(session)}, admin.BudgetModeField: {mode}, admin.BudgetRowField(0, admin.BudgetStartPart): {"00:00"},
-			admin.BudgetRowField(0, admin.BudgetEndPart): {"00:00"}, admin.BudgetRowField(0, admin.BudgetPercentPart): {percent},
+			"csrf": {admin.SessionCSRF(session)}, admin.BudgetModeField: {mode}, admin.BudgetShareField: {percent},
+			admin.BudgetRowField(0, admin.BudgetStartPart): {"00:00"}, admin.BudgetRowField(0, admin.BudgetEndPart): {"24:00"},
+			admin.BudgetRowField(0, admin.BudgetPercentPart): {percent},
 		}
 		for _, day := range accounts.WeekFromMonday {
 			values.Set(admin.BudgetRowField(0, admin.BudgetDayPart(day)), "1")
@@ -52,25 +53,26 @@ func TestDashboardBudgetChangeAppliesToRunningGateway(t *testing.T) {
 			"Content-Type": "application/x-www-form-urlencoded", "Cookie": "gateway_session=" + session,
 		}})
 	}
-	if res := edit(admin.BudgetModeSchedule, "101"); res.status != http.StatusBadRequest || !strings.Contains(res.body, admin.BudgetPercentRule) || !strings.Contains(res.body, `value="101"`) {
+	if res := edit(admin.BudgetModeFixed, "101"); res.status != http.StatusBadRequest || !strings.Contains(res.body, admin.BudgetPercentRule) || !strings.Contains(res.body, `value="101"`) {
 		t.Fatalf("invalid budget did not retain the values and show an error, status %d", res.status)
 	}
-	if res := edit(admin.BudgetModeSchedule, "100"); res.status != http.StatusSeeOther || res.header.Get("Location") != "/accounts/"+company {
+	if res := edit(admin.BudgetModeFixed, "100"); res.status != http.StatusSeeOther || res.header.Get("Location") != "/accounts/"+company {
 		t.Fatalf("save budget status = %d, location = %s", res.status, res.header.Get("Location"))
 	}
 	e.assertData(g.get(company, "/pedidos"), company, "/pedidos")
 	usage := g.send(request{url: g.callback + "/usage", header: map[string]string{"Cookie": "gateway_session=" + session}})
-	for _, fragment := range []string{"Olist requests by account", "100% (schedule)", "120 calls/min", "40% (default)", "48 calls/min", "Read-through", `class="tabular-nums">3</dd>`} {
+	for _, fragment := range []string{"Olist requests by account", "100% (fixed)", "120 calls/min", "40% (default)", "48 calls/min", "Read-through", `class="tabular-nums">3</dd>`} {
 		if usage.status != http.StatusOK || !strings.Contains(usage.body, fragment) {
 			t.Errorf("Usage missing %q, status %d", fragment, usage.status)
 		}
 	}
-	if res := edit(admin.BudgetModeDefault, ""); res.status != http.StatusSeeOther {
-		t.Fatalf("reset to the default status = %d", res.status)
+	// A whole-week schedule row at the default share saves as that fixed share.
+	if res := edit(admin.BudgetModeSchedule, "40"); res.status != http.StatusSeeOther {
+		t.Fatalf("whole-week schedule at the default share status = %d", res.status)
 	}
 	usage = g.send(request{url: g.callback + "/usage", header: map[string]string{"Cookie": "gateway_session=" + session}})
-	if usage.status != http.StatusOK || strings.Count(usage.body, "48 calls/min") != 2 || strings.Contains(usage.body, "120 calls/min") {
-		t.Fatalf("reset did not restore the configured read rate, status %d", usage.status)
+	if usage.status != http.StatusOK || strings.Count(usage.body, "48 calls/min") != 2 || strings.Contains(usage.body, "120 calls/min") || !strings.Contains(usage.body, "40% (fixed)") {
+		t.Fatalf("a share of 40%% did not give the read rate of the default, status %d", usage.status)
 	}
 	var audits int
 	if err := e.pool.QueryRow(t.Context(), `SELECT count(*) FROM admin_audit WHERE action='account.budget' AND target=$1 AND actor_id=$2`, e.ids[company], actor.ID).Scan(&audits); err != nil || audits != 3 {

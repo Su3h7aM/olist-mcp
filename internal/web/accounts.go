@@ -73,11 +73,11 @@ func (d dashboard) accountView(current session, account storage.AccountSummary, 
 	if forms.credentials.values == nil {
 		forms.credentials.values = map[string]string{"client_id": account.ClientID}
 	}
-	if !forms.budget.submitted {
-		forms.budget.input = budgetInputOf(account.Budget)
-		forms.budget.formSpec = budgetSpecFor(len(forms.budget.input.rows))
-	}
 	budget := d.accountBudget(account)
+	if !forms.budget.submitted {
+		forms.budget.input = budgetInputOf(account.Budget, budget.DefaultPercent)
+		forms.budget.formSpec = budgetSpecFor(len(forms.budget.input.Rows))
+	}
 	return rowDetail{
 		title: account.Name, url: d.accountPath(account.Slug), back: d.base + "/",
 		body: accountDetail(d.base, current.csrf, budget, forms, now, note),

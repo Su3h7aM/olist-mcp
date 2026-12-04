@@ -40,14 +40,20 @@ templ budgetForm(path, csrf string, budget admin.AccountBudgetUsage, state budge
 		<h2 class="text-sm font-semibold">Olist request budget</h2>
 		<p class={ components.Hint }>The share of the Olist limit that the Gateway may use, for reads and for writes.</p>
 		<div class={ components.Field }>
-			@components.Label(form.fieldID(admin.BudgetModeField), "") { Share }
+			@components.Label(form.fieldID(admin.BudgetModeField), "") { Mode }
 			@components.Select(form.input(admin.BudgetModeField, components.InputArgs{})) {
-				for _, option := range budgetModeOptions(budget.DefaultPercent) {
-					@components.Option(option.value, state.input.mode, option.label)
+				for _, option := range budgetModeOptions {
+					@components.Option(option.value, state.input.Mode, option.label)
 				}
 			}
 			@fieldNote(form, admin.BudgetModeField)
 			<p class={ components.Hint }>{ budgetNowText(budget) }</p>
+		</div>
+		<div class="hidden gap-3 group-has-[option[value=fixed]:checked]/budget:grid">
+			<div class="grid grid-cols-3 gap-3">
+				@budgetField(form, admin.BudgetShareField, "Share (%)", state.input.Share, budgetPercentAttributes())
+			</div>
+			<p class={ components.Hint }>{ budgetFixedHint(budget) }</p>
 		</div>
 		<div
 			id={ form.fieldID(schedule) }
@@ -65,9 +71,9 @@ templ budgetForm(path, csrf string, budget admin.AccountBudgetUsage, state budge
 			}
 		>
 			<p class={ components.Hint }>{ budgetScheduleHint }</p>
-			if len(state.input.rows) > 0 {
+			if len(state.input.Rows) > 0 {
 				<ol class="divide-y rounded-lg border">
-					for index, row := range state.input.rows {
+					for index, row := range state.input.Rows {
 						<li>
 							@budgetRow(form, path, index, row)
 						</li>
@@ -108,14 +114,12 @@ templ budgetRow(form formState, path string, index int, row admin.BudgetRow) {
 					aria-invalid="true"
 					aria-describedby={ form.fieldID(days) + "-note" }
 				}
-				if form.first == days && !form.inPlace {
-					data-init={ focusField("el") }
-				}
 			>
 				<legend class="sr-only">Days of range { number }</legend>
 				for _, day := range accounts.WeekFromMonday {
 					<label class="flex min-h-10 items-center gap-2 text-sm">
-						@components.Checkbox(admin.BudgetRowField(index, admin.BudgetDayPart(day)), "1", row.Days.Has(day), false)
+						// A fieldset cannot take the focus, so a day error focuses its first box.
+						@components.Checkbox(admin.BudgetRowField(index, admin.BudgetDayPart(day)), "1", row.Days.Has(day), false, form.first == days && day == accounts.WeekFromMonday[0])
 						{ weekdayLabels[day] }
 					</label>
 				}
@@ -123,17 +127,17 @@ templ budgetRow(form formState, path string, index int, row admin.BudgetRow) {
 			@fieldNote(form, days)
 		</div>
 		<div class="grid grid-cols-3 gap-3">
-			@budgetRowField(form, admin.BudgetRowField(index, admin.BudgetStartPart), "Start", row.Start, budgetTimeAttributes(admin.BudgetStartPattern, "e.g. 08:00"))
-			@budgetRowField(form, admin.BudgetRowField(index, admin.BudgetEndPart), "End", row.End, budgetTimeAttributes(admin.BudgetEndPattern, "e.g. "+admin.BudgetDayEnd))
-			@budgetRowField(form, admin.BudgetRowField(index, admin.BudgetPercentPart), "Share (%)", row.Percent, templ.Attributes{"inputmode": "numeric", "pattern": admin.BudgetPercentPattern})
+			@budgetField(form, admin.BudgetRowField(index, admin.BudgetStartPart), "Start", row.Start, budgetTimeAttributes(admin.BudgetStartPattern, "e.g. 08:00"))
+			@budgetField(form, admin.BudgetRowField(index, admin.BudgetEndPart), "End", row.End, budgetTimeAttributes(admin.BudgetEndPattern, "e.g. "+admin.BudgetDayEnd))
+			@budgetField(form, admin.BudgetRowField(index, admin.BudgetPercentPart), "Share (%)", row.Percent, budgetPercentAttributes())
 		</div>
 	</div>
 }
 
-templ budgetRowField(form formState, name, label, value string, attributes templ.Attributes) {
+templ budgetField(form formState, name, label, value string, attributes templ.Attributes) {
 	<div class={ components.Field }>
 		@components.Label(form.fieldID(name), "") { { label } }
-		@components.Input(form.rowInput(name, value, attributes))
+		@components.Input(form.budgetFieldInput(name, value, attributes))
 		@fieldNote(form, name)
 	</div>
 }

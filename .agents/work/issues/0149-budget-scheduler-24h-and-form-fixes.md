@@ -49,12 +49,20 @@ Fix the weekly budget scheduler UX and validation bugs diagnosed from real usage
 - `web`: `budgetInputFrom` returns `ok=false` for a hole in the row indexes, a missing Start/End/Share key, or more rows than form keys; save and rows actions answer `400 Invalid form` (`invalidForm`, now shared with `validForm` in `web.go`, one line outside `touches`). `removeRow` refuses an index that is not a canonical number of an existing row. `budgetState.submitted` replaces the `mode == ""` test, so a missing mode no longer replaces submitted rows with the stored budget.
 - Focus: the schedule group is `#budget-schedule` (`role="group"`, `tabindex="-1"`, `outline-none`), the target of the schedule note. `syncFieldNote` now uses `focusField`, which focuses the first control of a fieldset, and `closest('form')`, because a `div` has no `form` property. The full page uses the same `focusField("el")` in `data-init`.
 - Add and Remove range became submit buttons with `formaction` plus `data-on:click__prevent` (`postForm`, D0060). Implicit submission presses the first submit button in tree order, which would then be "Remove range 1", so a visually hidden Save (`sr-only`, `aria-hidden`, `tabindex="-1"`, same disabled binding) comes first. Checked in the browser with and without scripts: Enter saves.
-- Incident: to stop my demo I sent SIGINT to every process that matched `scripts/dashboard-demo`. The pattern also matched the `deploy` workspace demo (user unit `olist-dashboard-demo`, port 8788). The unit has `Restart=always` and came back at 12:15:15 (NRestarts=1), but its demo database was seeded again. Stop demos by exact PID only.
+- Incident (first round): to stop my demo I sent SIGINT to every process that matched `scripts/dashboard-demo`. The pattern also matched the `deploy` workspace demo (user unit `olist-dashboard-demo`, port 8788). The unit has `Restart=always` and came back at 12:15:15 (NRestarts=1), but its demo database was seeded again. Stop demos by exact PID only.
+- 2026-12-04, follow-up after the cross-check review (`gpt-6-luna`, 0 defects) and a developer request: "Use the default" became "Fixed share".
+    - `accounts.FixedSchedule(percent)` is one whole-week range from midnight; `Schedule.FixedShare()` recognizes it. No storage or migration change.
+    - `admin.BudgetForm{Mode, Share, Rows}` replaces the mode and rows arguments of `EditBudget`. `BudgetModeFixed` and `BudgetShareField` replace `BudgetModeDefault`. A fixed share saves `FixedSchedule`, and the rows are ignored. `ParseBudgetPercent` is the one share parser (the form and the seed row use it).
+    - `web`: `budgetInput` is a defined type of `admin.BudgetForm`. A stored fixed share, or no budget, opens as "Fixed share" (no budget shows the environment default and the hint "Until you save, this account uses the environment default of N%."). The hidden first range is seeded with every day, `00:00`–`24:00` and the fixed share, so the CSS mode switch shows a valid schedule with or without scripts. The Usage page says "(fixed)". The select label is now "Mode", so it does not compete with "Share (%)".
+    - Decision for the coordinator: the dashboard can no longer return an account to the environment default (`nil` budget); a saved fixed share stays when `GATEWAY_BUDGET_DEFAULT_PERCENT` changes later. This follows the request ("stays on the fallback until saved"). Both runbooks say so.
+    - `components.Checkbox` takes `focus` like `InputArgs.Focus` (`autofocus` plus `data-init="el.focus()"`); the first day box of a day error uses it, also without scripts. The two calls in `permissions.templ` pass `false`.
+    - Outside `touches`: `internal/accounts/schedule.go` helpers (in scope by package), `internal/web/components/checkbox.templ`, `internal/web/permissions.templ` (two call sites), `tests/integration/budget_test.go` (fixed mode, `(fixed)` label), `docs/runbooks/gateway-compose.md` (it told operators to choose "Use the default").
+    - Demo stopped by exact PID (process group of the `setsid` session I started); `olist-dashboard-demo` on 8788 kept its start time and restart count.
 
 ## Follow-ups
 
-- Without scripts, a day error cannot autofocus the first day box: `components.Checkbox` has no focus argument (outside `touches`). With scripts, `data-init` and the patched note focus it.
-- `docs/runbooks/gateway-compose.md` ("Set an account's Olist budget") does not mention `24:00` yet (outside `docs:`).
+- The `Section` padding (`px-4 sm:px-6`) moves form controls 8 px at 639→640 px, and Save becomes right-aligned (its `Action` arrangement). Both are dashboard-wide and older than this issue; the rule "sizes stay fixed across breakpoints" may want a coordinator look at `Section`.
+- A way back to the environment default (`nil` budget) from the dashboard, if the developer wants one.
 - DST transitions of the schedule clock in `internal/ratelimit` stay out of scope (see Notes).
 
 ## Result
@@ -81,4 +89,20 @@ UI review (`dashboard-ui-review`, demo on port 8849, headless Chromium with Play
 - Scripts off, 390 px: Add range (4 → 5 rows) and Remove range 2 (5 → 4) post to `/budget/rows`. Enter in a field posts to `/budget`, not to Remove. Typed values and the hint stay on the error page.
 - Not checked: widths 639/640/1024/1920/2560 (the layout grid of the form did not change), the no-flash checks and the contrast ratios (no new colors or tokens).
 
-Known gaps: see Follow-ups (no-script autofocus of the day box, `gateway-compose.md` text, DST).
+Follow-up commit 4, `feat(web)`: Fixed share mode (1–100%, stored as one whole-week range, no migration), Schedule mode seeded from the fixed share, "(fixed)" on Usage, and no-script focus of the first day box (`components.Checkbox` focus flag). Unit tests, `tests/integration/budget_test.go`, `go-live.md` and `gateway-compose.md` updated.
+
+Checks of the follow-up:
+
+- `mise run gate`: passed (`.agents/scratch/0149/gate2.log`).
+- Integration on a throwaway PostgreSQL (port 55449, `-run 'Budget|DashboardDemo'`): `TestBudgetScheduleMigration`, `TestDashboardBudgetChangeAppliesToRunningGateway`, `TestDashboardDemoSeed`, `TestWaitForTheBudgetShowsInTheMetrics`, `TestMirrorDuplicateWritesDoNotWaitForBudget` pass; container removed.
+- Full `dashboard-ui-review` (demo port 8849; `.agents/scratch/0149/review/report.json`, `review.mjs`, `fresh.mjs`, screenshots):
+    - Widths 390, 639, 640, 1024, 1440, 1920, 2560 × Light, Dark, System-light, System-dark × `en-US` and `pt-BR` (56 views): no horizontal overflow, every control 40 px, 0 `type="time"`, no AM/PM, no console error. Dialog: 1 rem from the edges up to 1023 px, 672 px wide and centred from 1024 px.
+    - 639 vs 640: only the dashboard-wide `Section` padding and the `Action` arrangement of Save change (see Follow-ups).
+    - System follows a live change of `prefers-color-scheme` (dialog `rgb(255,255,255)` → `rgb(27,30,36)`).
+    - No flash: with `dashboard.css` blocked, the page luminance is 0.96 (light) and 0.09 (dark) in each theme, also System without scripts. Screencast of reload plus tab switch with 250 ms latency: 15 frames per theme, 0 in the other theme. Header and card edges match between tabs (`[0, 104, 24, 1401]`). The tab switch loaded no asset. The first load and the reload did fetch `dashboard.css` and `datastar.js` again: the reload revalidates, and the context was new. Not caused by this change.
+    - Contrast (light / dark): label 17.41 / 14.63, hint 6.12 / 6.43, error 6.65 / 7.31, input text 17.41 / 14.63, input border 3.38 / 3.35, invalid border 6.65 / 7.31, checkbox border 6.12 / 6.43.
+    - Flows: an account with no budget opens as Fixed share 50% with the default hint, and switching to Schedule shows range 1 as every day, `00:00`–`24:00`, 50%. Share `0` gives an error with focus on the field; `35` saves and reopens as Fixed share 35% ("Applies at all times."). A day error focuses Mon. The weekend gap names Saturday 12:00 to Sunday 00:00 and keeps the hint. The corrected schedule reloads with `24:00` ends.
+    - Keyboard: Fixed: Mode → Share (%) → Save budget. Schedule: Mode → Remove range 1 → Mon…Sun → Start → End → Share. Every stop shows a focus ring.
+    - Scripts off (`pt-BR`, 390 px): the share error focuses the share field, a day error focuses Mon (`autofocus`), and Enter saves.
+
+Known gaps: see Follow-ups.

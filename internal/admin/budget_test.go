@@ -29,20 +29,21 @@ var (
 	weekend  = accounts.WeekdaySet(time.Saturday, time.Sunday)
 )
 
-func TestEditBudgetStoresTheDefaultOrASchedule(t *testing.T) {
+func TestEditBudgetStoresAFixedShareOrASchedule(t *testing.T) {
 	store := &budgetStore{}
 	useCases := NewAccounts(store, nil)
 	actor := Actor{ID: "operator"}
-	// Rows are ignored in default mode.
-	if err := useCases.EditBudget(t.Context(), actor, "north", BudgetModeDefault, []BudgetRow{{Start: "bad"}}); err != nil || !store.schedule.UsesDefault() || store.changes != 1 {
-		t.Fatalf("default mode: %v, schedule %v, changes %d", err, store.schedule, store.changes)
+	// A fixed share is one range for the whole week; the rows do not count.
+	fixed := BudgetForm{Mode: BudgetModeFixed, Share: "35", Rows: []BudgetRow{{Start: "bad"}}}
+	if err := useCases.EditBudget(t.Context(), actor, "north", fixed); err != nil || !slices.Equal(store.schedule, accounts.FixedSchedule(35)) || store.changes != 1 {
+		t.Fatalf("fixed mode: %v, schedule %v, changes %d", err, store.schedule, store.changes)
 	}
 	rows := []BudgetRow{
 		{Days: weekdays, Start: "08:00", End: "18:00", Percent: "10"},
 		{Days: weekdays, Start: "18:00", End: "08:00", Percent: "90"},
 		{Days: weekend, Start: "08:00", End: "08:00", Percent: "90"},
 	}
-	if err := useCases.EditBudget(t.Context(), actor, "north", BudgetModeSchedule, rows); err != nil {
+	if err := useCases.EditBudget(t.Context(), actor, "north", BudgetForm{Mode: BudgetModeSchedule, Rows: rows}); err != nil {
 		t.Fatal(err)
 	}
 	want := accounts.Schedule{
@@ -62,8 +63,9 @@ func TestEditBudgetRejectsWithFieldErrors(t *testing.T) {
 		rows []BudgetRow
 		want FormErrors
 	}{
-		"unknown mode": {"other", nil, FormErrors{{BudgetModeField, "Choose the default share or a schedule."}}},
-		"no rows":      {BudgetModeSchedule, nil, FormErrors{{BudgetScheduleField, "Add at least one range."}}},
+		"unknown mode":     {"other", nil, FormErrors{{BudgetModeField, "Choose a fixed share or a schedule."}}},
+		"old default mode": {"default", nil, FormErrors{{BudgetModeField, "Choose a fixed share or a schedule."}}},
+		"no rows":          {BudgetModeSchedule, nil, FormErrors{{BudgetScheduleField, "Add at least one range."}}},
 		"bad fields": {BudgetModeSchedule, []BudgetRow{good, {Start: "24:00", End: "12", Percent: "0"}}, FormErrors{
 			{BudgetRowField(1, BudgetDaysPart), "Choose at least one day."},
 			{BudgetRowField(1, BudgetStartPart), BudgetStartRule},
@@ -76,7 +78,7 @@ func TestEditBudgetRejectsWithFieldErrors(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			store := &budgetStore{}
-			err := NewAccounts(store, nil).EditBudget(t.Context(), Actor{}, "north", tc.mode, tc.rows)
+			err := NewAccounts(store, nil).EditBudget(t.Context(), Actor{}, "north", BudgetForm{Mode: tc.mode, Rows: tc.rows})
 			var fields FormErrors
 			if len(tc.want) == 1 {
 				var one FormError
@@ -91,6 +93,17 @@ func TestEditBudgetRejectsWithFieldErrors(t *testing.T) {
 				t.Fatalf("field errors = %#v, changes %d; want %#v", fields, store.changes, tc.want)
 			}
 		})
+	}
+}
+
+func TestEditBudgetRejectsABadFixedShare(t *testing.T) {
+	for _, share := range []string{"", "0", "101", "+5", "05", "50%", "x"} {
+		store := &budgetStore{}
+		err := NewAccounts(store, nil).EditBudget(t.Context(), Actor{}, "north", BudgetForm{Mode: BudgetModeFixed, Share: share})
+		var field FormError
+		if !errors.As(err, &field) || field != (FormError{BudgetShareField, BudgetPercentRule}) || store.changes != 0 {
+			t.Errorf("share %q: error = %#v, changes %d", share, err, store.changes)
+		}
 	}
 }
 
@@ -117,7 +130,7 @@ func TestEditBudgetReadsTimesOnA24HourClock(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			store := &budgetStore{}
-			err := NewAccounts(store, nil).EditBudget(t.Context(), Actor{}, "north", BudgetModeSchedule, tc.rows)
+			err := NewAccounts(store, nil).EditBudget(t.Context(), Actor{}, "north", BudgetForm{Mode: BudgetModeSchedule, Rows: tc.rows})
 			fields := FormErrors{}
 			var one FormError
 			if !errors.As(err, &fields) {
@@ -150,7 +163,7 @@ func TestEditBudgetReadsTimesOnA24HourClock(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			store := &budgetStore{}
-			if err := NewAccounts(store, nil).EditBudget(t.Context(), Actor{}, "north", BudgetModeSchedule, tc.rows); err != nil {
+			if err := NewAccounts(store, nil).EditBudget(t.Context(), Actor{}, "north", BudgetForm{Mode: BudgetModeSchedule, Rows: tc.rows}); err != nil {
 				t.Fatal(err)
 			}
 			if !slices.Equal(store.schedule, tc.want) {
@@ -205,7 +218,7 @@ func TestEditBudgetNamesTheFirstGapOrOverlap(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			store := &budgetStore{}
-			err := NewAccounts(store, nil).EditBudget(t.Context(), Actor{}, "north", BudgetModeSchedule, tc.rows)
+			err := NewAccounts(store, nil).EditBudget(t.Context(), Actor{}, "north", BudgetForm{Mode: BudgetModeSchedule, Rows: tc.rows})
 			var field FormError
 			if !errors.As(err, &field) || field != (FormError{BudgetScheduleField, tc.want}) || store.changes != 0 {
 				t.Fatalf("error = %#v, changes %d; want %q", err, store.changes, tc.want)

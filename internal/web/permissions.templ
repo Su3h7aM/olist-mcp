@@ -124,7 +124,7 @@ templ accountFields(path string, form permissionForm) {
 // accountBox has an ID, so that a bulk change replaces it.
 templ accountBox(account accountChoice) {
 	<span id={ "box-account-" + account.slug } class="inline-flex">
-		@components.Checkbox("account", account.slug, account.checked, false)
+		@components.Checkbox("account", account.slug, account.checked, false, false)
 	</span>
 }
 
@@ -434,7 +434,7 @@ templ excludedFilters(form permissionForm) {
 				}
 			</ul>
 			<label class="flex min-h-10 w-fit cursor-pointer items-center gap-3">
-				@components.Checkbox(admin.FieldDropFilters, fieldDropValue, form.dropFilters, false)
+				@components.Checkbox(admin.FieldDropFilters, fieldDropValue, form.dropFilters, false, false)
 				Remove them when you save
 			</label>
 			if form.problem.Field == admin.FieldDropFilters {

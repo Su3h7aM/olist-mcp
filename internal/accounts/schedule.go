@@ -93,6 +93,19 @@ type Schedule []Range
 // UsesDefault reports that the account has no schedule of its own.
 func (s Schedule) UsesDefault() bool { return len(s) == 0 }
 
+// FixedSchedule is one share at all times: one range of 24 hours from
+// midnight on every day.
+func FixedSchedule(percent int) Schedule { return Schedule{{Days: AllWeekdays, Percent: percent}} }
+
+// FixedShare returns the share of a schedule that FixedSchedule makes. ok is
+// false for any other schedule.
+func (s Schedule) FixedShare() (percent int, ok bool) {
+	if len(s) != 1 || s[0] != FixedSchedule(s[0].Percent)[0] {
+		return 0, false
+	}
+	return s[0].Percent, true
+}
+
 // Validate checks every range and the cover of the week. The error of the
 // cover names the first gap or overlap, with its weekday and time.
 func (s Schedule) Validate() error {
