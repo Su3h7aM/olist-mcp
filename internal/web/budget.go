@@ -28,7 +28,8 @@ type budgetState struct {
 	submitted bool
 	// dirty marks a form that the server changed (a row added or removed) and
 	// that the operator did not save yet.
-	dirty bool
+	dirty       bool
+	previewOpen bool
 }
 
 // budgetScheduleHint stays under the ranges, also next to an error.
@@ -128,7 +129,7 @@ func (d dashboard) editBudget(w http.ResponseWriter, r *http.Request, current se
 	}
 	err := d.accounts.EditBudget(r.Context(), current.operator(r), slug, admin.BudgetForm(input))
 	d.finishForm(w, r, err, d.accountEnd(noticeBudget, slug), budgetSpecFor(len(input.Rows)), func(form formState) {
-		d.showAccount(w, r, current, http.StatusBadRequest, accountForms{budget: budgetState{formState: form, input: input, submitted: true}})
+		d.showAccount(w, r, current, http.StatusBadRequest, accountForms{budget: budgetState{formState: form, input: input, submitted: true, previewOpen: r.PostForm.Get("preview_open") == "true"}})
 	})
 }
 
@@ -160,7 +161,7 @@ func (d dashboard) budgetRows(w http.ResponseWriter, r *http.Request, current se
 	} else {
 		input.Rows = append(input.Rows, admin.BudgetRow{})
 	}
-	state := budgetState{formState: formState{formSpec: budgetSpecFor(len(input.Rows))}, input: input, submitted: true, dirty: true}
+	state := budgetState{formState: formState{formSpec: budgetSpecFor(len(input.Rows))}, input: input, submitted: true, dirty: true, previewOpen: r.PostForm.Get("preview_open") == "true"}
 	fragment := budgetForm(d.accountPath(account.Slug), current.csrf, usage, state)
 	showAgain(w, r, fragment, func() {
 		d.showAccount(w, r, current, http.StatusOK, accountForms{budget: state})
@@ -278,3 +279,79 @@ func budgetNowText(usage admin.AccountBudgetUsage) string {
 func budgetRateText(perMinute float64) string {
 	return strconv.FormatFloat(perMinute, 'f', -1, 64) + " calls/min"
 }
+
+// The picker holds a draft until Apply, so closing it leaves the form alone.
+const budgetRangeOpen = `const dialog = el.closest('dialog');
+	if (evt.newState !== 'open') {
+		if (dialog && el._budgetRangeScroll) dialog.removeEventListener('scroll', el._budgetRangeScroll);
+		return;
+	}
+	if (dialog) {
+		const panel = el;
+		const reposition = () => {
+			if (!panel.isConnected) { dialog.removeEventListener('scroll', reposition); return; }
+			const trigger = panel.previousElementSibling.getBoundingClientRect();
+			panel.classList.toggle('budget-range-above', trigger.top > innerHeight - trigger.bottom);
+			panel.classList.toggle('budget-range-refresh');
+		};
+		el._budgetRangeScroll = reposition;
+		dialog.addEventListener('scroll', reposition, {passive: true});
+		reposition();
+	}
+	$range.draftStart = document.getElementById(el.dataset.start).value;
+	$range.draftEnd = document.getElementById(el.dataset.end).value;
+	for (const name of ['start', 'end']) {
+		const field = document.getElementById(el.dataset[name]);
+		const draft = el.querySelector('[data-range-draft="' + name + '"]');
+		for (const attr of ['aria-invalid', 'aria-describedby']) {
+			if (field.hasAttribute(attr)) draft.setAttribute(attr, field.getAttribute(attr));
+			else draft.removeAttribute(attr);
+		}
+	}
+	$range.choosingEnd = false`
+
+const budgetRangeChoose = `const button = evt.target.closest('[data-hour]');
+	if (!button) return;
+	if (!$range.choosingEnd && button.dataset.hour !== '24') {
+		$range.draftStart = button.dataset.hour + ':00';
+		$range.draftEnd = '';
+		$range.choosingEnd = true;
+	} else if ($range.choosingEnd) {
+		$range.draftEnd = button.dataset.hour + ':00';
+		$range.choosingEnd = false;
+	}`
+
+const budgetRangeDraw = `const start = $range.draftStart, end = $range.draftEnd;
+	const valid = /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(start) && /^(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$/.test(end);
+	const a = Number(start.slice(0,2)), b = Number(end.slice(0,2));
+	const earlier = end < start;
+	for (const button of el.querySelectorAll('[data-hour]')) {
+		const h = Number(button.dataset.hour);
+		const edge = (start && h === a) || (end && h === b);
+		const inside = valid && (start === end ? h !== a : earlier ? h > a || h < b || (a === b && h !== a) : h > a && h < b);
+		button.classList.toggle('bg-primary', !!edge);
+		button.classList.toggle('text-primary-foreground', !!edge);
+		button.classList.toggle('bg-accent', !edge && inside);
+		button.setAttribute('aria-pressed', String(!!edge));
+	}`
+
+const budgetRangePreset = `const button = evt.target.closest('[data-range]');
+	if (!button) return;
+	[$range.draftStart, $range.draftEnd] = button.dataset.range.split(',');
+	$range.choosingEnd = false`
+
+const budgetRangeApply = `const panel = el.closest('[popover]');
+	for (const [id, value] of [[panel.dataset.start, $range.draftStart], [panel.dataset.end, $range.draftEnd]]) {
+		const field = document.getElementById(id);
+		field.value = value;
+		field.dispatchEvent(new Event('input', {bubbles: true}));
+	}
+	$range.start = $range.draftStart;
+	$range.end = $range.draftEnd;
+	panel.hidePopover()`
+
+const budgetRangeFocus = `if (!el.classList.contains('sr-only') || evt.target.tagName !== 'INPUT') return;
+	const panel = el.parentElement.querySelector('[popover]');
+	if (!panel.matches(':popover-open')) panel.showPopover();
+	const name = evt.target.id === panel.dataset.start ? 'start' : 'end';
+	panel.querySelector('[data-range-draft="' + name + '"]').focus()`

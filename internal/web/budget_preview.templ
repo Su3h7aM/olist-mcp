@@ -10,8 +10,7 @@ import (
 
 templ budgetPreview(input budgetInput) {
 	{{ week, incomplete := admin.BudgetForm(input).Preview() }}
-	<section id="budget-preview" aria-labelledby="budget-preview-title" class={ components.Field, "min-w-0" }>
-		<h3 id="budget-preview-title" class="text-sm font-semibold">Weekly preview</h3>
+	<section id="budget-preview" aria-label="Weekly preview" class={ components.Field, "min-w-0 mt-3" }>
 		if len(week) == 0 {
 			<p class={ components.Hint } role="status">Enter a base share from 1 to 100 to see the preview.</p>
 		} else {
@@ -41,10 +40,10 @@ templ budgetPreview(input budgetInput) {
 									<rect class={ class } x={ strconv.Itoa(int(segment.Start)) } width={ strconv.Itoa(int(segment.End - segment.Start)) }></rect>
 								}
 							</svg>
-							<ul class="flex flex-wrap gap-x-3 gap-y-1 pt-1">
+							<ul class="sr-only">
 								for _, segment := range day.segments {
 									{{ class, kind, text := budgetBand(segment) }}
-									<li class="inline-flex items-center gap-1">
+									<li>
 										<span class={ "budget-preview-key", class } aria-hidden="true"></span>
 										if !segment.Overlap {
 											<span class="sr-only">{ kind }</span>

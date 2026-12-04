@@ -47,3 +47,32 @@ rect.budget-band-overlap {
 .budget-preview-key.budget-band-base {
     height: var(--spacing);
 }
+
+@supports (position-area: bottom span-right) {
+    .field-picker-popover.budget-range-popover {
+        position-anchor: auto;
+        position-area: bottom span-all;
+        justify-self: anchor-center;
+        position-try-fallbacks: flip-block;
+        position-try-order: most-height;
+        margin: .375rem 1rem;
+        max-height: calc(100% - .75rem);
+        width: min(31rem, calc(100vw - 4rem));
+    }
+    .field-picker-popover.budget-range-popover.budget-range-above { position-area: top span-all; }
+    .field-picker-popover.budget-range-popover.budget-range-refresh { position-try-fallbacks: flip-block, flip-inline flip-block; }
+}
+.budget-range-layout { display: grid; gap: .75rem; }
+.budget-range-hours { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); }
+.budget-range-hour { height: 2.5rem; }
+.budget-range-end { grid-column: 1 / -1; height: 2.5rem; }
+.budget-range-presets { display: flex; flex-wrap: wrap; gap: .25rem; align-items: center; }
+.budget-range-presets p { display: none; }
+.budget-range-presets button { min-height: 2.5rem; padding: 0 .5rem; font-size: .875rem; border-radius: var(--radius-sm); }
+.budget-range-presets button:hover { background: var(--color-accent); }
+@media (width >= 40rem) {
+    .budget-range-layout { grid-template-columns: minmax(0, 1fr) 8rem; }
+    .budget-range-presets { display: grid; align-content: start; }
+    .budget-range-presets p { display: block; }
+    .budget-range-presets button { text-align: left; }
+}

@@ -229,31 +229,18 @@ func mustUse24HourClock(t *testing.T, body string) {
 	}
 }
 
-// The start and end of a range are 24-hour text fields with a clock popover.
-// The popover takes no display class, which would show it while it is closed.
-// The popover button stays hidden until a script finds popover support, so
-// without scripts the typed field is the whole control. Only an end offers
-// 24:00.
+// Each range has one picker while the original text fields still submit.
 func TestAccountBudgetTimesHaveA24HourPicker(t *testing.T) {
 	handler, _, session, csrf := accountsHandler(t, summary("north", "North", accounts.StatusActive))
 	body := sendForm(handler, http.MethodPost, "/operator/accounts/north/budget/rows", budgetValues(csrf, admin.BudgetModeSchedule, businessHours), session).Body.String()
-	for _, field := range []string{"budget-range_0_start", "budget-range_0_end"} {
-		mustContain(t, field, body, `id="`+field+`-clock" popover="auto"`, `data-field="`+field+`"`,
-			`popovertarget="`+field+`-clock"`, `id="`+field+`-clock-trigger"`, `data-hour="00">00</button>`,
-			`data-hour="23">23</button>`, `data-minute="55">:55</button>`, "_clock_"+strings.ReplaceAll(field, "-", "_"))
+	for _, index := range []string{"0", "1"} {
+		id := "budget-range_" + index + "_start-range"
+		mustContain(t, "range picker", body, `id="`+id+`" popover="auto"`, `popovertarget="`+id+`"`,
+			`name="range_`+index+`_start"`, `name="range_`+index+`_end"`)
 	}
-	for _, label := range []string{"Start of exception window 1", "End of exception window 1", "Start of exception window 2", "End of exception window 2"} {
-		mustContain(t, "clock names", body, `aria-label="Choose time for `+label+`"`, `aria-label="`+label+` time"`)
-	}
-	mustContain(t, "popover style", body, `class="field-picker-popover rounded-xl border bg-card p-3 text-foreground shadow-lg"`)
-	start := body[strings.Index(body, `id="budget-range_0_start-clock"`):strings.Index(body, `id="budget-range_0_end-clock"`)]
-	mustContain(t, "start", start, `data-day-end="false"`)
-	mustNotContain(t, "start", start, `data-hour="24"`)
-	mustContain(t, "end", body, `data-day-end="true"`, `data-hour="24">24:00 (end of day)</button>`)
+	mustContain(t, "range choices", body, `data-hour="00"`, `data-hour="23"`, `data-hour="24"`,
+		`data-range="19:00,07:00"`, `data-range-draft="start"`, `data-range-draft="end"`, "Cancel", "Apply")
 	mustUse24HourClock(t, body)
-	if hidden := strings.Count(body, `hidden id="budget-range_0_end-clock-trigger"`); hidden != 1 {
-		t.Fatalf("the end clock button is hidden %d times in the page that the server sends", hidden)
-	}
 }
 
 func TestAccountBudgetFixedShareAndScheduleSave(t *testing.T) {
@@ -344,6 +331,19 @@ func TestAccountBudgetRejectedScheduleShowsFieldErrors(t *testing.T) {
 	}
 	mustContain(t, "overlap", body, "Ranges 1 and 2 overlap on Monday from 08:00 to 18:00.", `name="range_0_start" value="08:00"`, `<option value="schedule" selected>`,
 		budgetScheduleHint, `id="budget-schedule" role="group" aria-label="Schedule" tabindex="-1"`, `aria-invalid="true" aria-describedby="budget-schedule-note" autofocus`, "08:00–18:00 Overlap")
+
+	// A rejected plain save keeps the preview disclosure in its submitted state.
+	for _, open := range []bool{false, true} {
+		values := budgetValues(csrf, admin.BudgetModeSchedule, businessHours, businessHours)
+		if open {
+			values.Set("preview_open", "true")
+		}
+		result := sendForm(handler, http.MethodPost, page, values, session)
+		disclosureOpen := strings.Contains(result.Body.String(), `<details class="budget-preview-disclosure" open`)
+		if result.Code != http.StatusBadRequest || disclosureOpen != open {
+			t.Errorf("rejected save with preview open=%t: status %d, disclosure open=%t", open, result.Code, disclosureOpen)
+		}
+	}
 
 	// A form with no mode shows the submitted rows, not the stored budget.
 	noMode := budgetValues(csrf, admin.BudgetModeSchedule, admin.BudgetRow{Days: businessHours.Days, Start: "07:00", End: "7 PM", Percent: "30"})

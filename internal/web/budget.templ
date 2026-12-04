@@ -2,6 +2,7 @@ package web
 
 import (
 	"crypto/rand"
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -93,7 +94,11 @@ templ budgetForm(path, csrf string, budget admin.AccountBudgetUsage, state budge
 					Add exception window
 				}
 			</div>
-			@budgetPreview(state.input)
+			<input type="hidden" name="preview_open" value={ strconv.FormatBool(state.previewOpen) }/>
+			<details class="budget-preview-disclosure" open?={ state.previewOpen } data-on:toggle="el.closest('form').elements.preview_open.value = el.open ? 'true' : 'false'">
+				<summary class="cursor-pointer text-sm font-medium text-primary">Preview week</summary>
+				@budgetPreview(state.input)
+			</details>
 			<noscript>
 				@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Attributes: templ.Attributes{"formaction": budgetPreviewAction(path)}}) { Update preview }
 			</noscript>
@@ -138,11 +143,8 @@ templ budgetRow(form formState, path string, index int, row admin.BudgetRow) {
 			</fieldset>
 			@fieldNote(form, days)
 		</div>
-		// On a phone a time and its clock button need half the row, so the
-		// share goes under the times.
-		<div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
-			@budgetTimeField(form, admin.BudgetRowField(index, admin.BudgetStartPart), "Start", clockContext, row.Start, false)
-			@budgetTimeField(form, admin.BudgetRowField(index, admin.BudgetEndPart), "End", clockContext, row.End, true)
+		<div class="grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-3">
+			@budgetTimeRange(form, index, row, clockContext)
 			@budgetField(form, percent, "Share (%)", components.Input(form.budgetFieldInput(percent, row.Percent, budgetPercentAttributes())))
 		</div>
 	</div>
@@ -158,9 +160,62 @@ templ budgetField(form formState, name, label string, control templ.Component) {
 	</div>
 }
 
-// budgetTimeField is a start or an end time. Only an end takes 24:00.
-templ budgetTimeField(form formState, name, label, clockContext, value string, end bool) {
-	@budgetField(form, name, label, components.TimeInput(form.budgetFieldInput(name, value, budgetTimeAttributes(end)), components.TimePicker{Label: label + clockContext, AllowDayEnd: end}))
+// budgetTimeRange keeps the submitted fields usable without scripts. The
+// picker edits a draft until Apply copies it to those fields.
+templ budgetTimeRange(form formState, index int, row admin.BudgetRow, clockContext string) {
+	{{
+		start := admin.BudgetRowField(index, admin.BudgetStartPart)
+		end := admin.BudgetRowField(index, admin.BudgetEndPart)
+		id := form.fieldID(start) + "-range"
+		key := "_range_" + strconv.Itoa(index)
+		expr := func(s string) string { return strings.ReplaceAll(s, "$range", "$"+key) }
+	}}
+	<div class="grid gap-2 min-w-0" data-signals={ "{" + key + ": {start: " + jsString(row.Start) + ", end: " + jsString(row.End) + ", draftStart: '', draftEnd: '', choosingEnd: false}}" }>
+		<div data-init="if (typeof HTMLElement.prototype.showPopover === 'function') { el.classList.add('sr-only'); for (const input of el.querySelectorAll('input')) input.tabIndex = -1 }" data-on:focusin={ budgetRangeFocus }>
+			@components.Label(form.fieldID(start), "") { Start }
+			@components.Input(form.budgetFieldInput(start, row.Start, budgetTimeAttributes(false)))
+			@components.Label(form.fieldID(end), "") { End }
+			@components.Input(form.budgetFieldInput(end, row.End, budgetTimeAttributes(true)))
+		</div>
+		<div class="field-picker min-w-0">
+			<p class="mb-2 text-sm font-medium">Time range</p>
+			@components.Button(components.ButtonArgs{Variant: "outline", Class: "w-full justify-start", Attributes: templ.Attributes{"hidden": true, "data-init": "el.hidden = typeof HTMLElement.prototype.showPopover !== 'function'", "popovertarget": id, "aria-label": "Choose time range" + clockContext}}) {
+				@solar.ClockCircle("")
+				<span data-text={ expr("($range.start || 'Start') + ' → ' + ($range.end || 'End')") }>{ row.Start } → { row.End }</span>
+			}
+			<div id={ id } popover="auto" class="field-picker-popover budget-range-popover rounded-xl border bg-card p-3 text-foreground shadow-lg" data-ignore-morph data-start={ form.fieldID(start) } data-end={ form.fieldID(end) } data-on:beforetoggle={ expr(budgetRangeOpen) }>
+				<div class="budget-range-layout">
+					<div class="grid gap-3">
+						<p class="text-sm font-medium">Choose start, then end</p>
+						<div class="budget-range-hours" role="group" aria-label="Hours" data-on:click={ expr(budgetRangeChoose) } data-effect={ expr(budgetRangeDraw) }>
+							for hour := 0; hour < 24; hour++ {
+								{{ value := fmt.Sprintf("%02d", hour) }}
+								<button type="button" class="budget-range-hour rounded-sm text-sm tabular-nums focus-visible:ring-2 focus-visible:ring-ring" data-hour={ value } aria-pressed="false">{ value }</button>
+							}
+							<button type="button" class="budget-range-end text-sm rounded-sm hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring" data-hour="24" aria-pressed="false">24:00 end of day</button>
+						</div>
+						<div class="grid grid-cols-2 gap-3" data-on:input="evt.stopPropagation()">
+							<label class="grid gap-2 text-sm font-medium">Start<input data-range-draft="start" data-bind={ key + ".draftStart" } class="h-10 min-w-0 rounded-md border border-input bg-background px-3 text-sm" placeholder="e.g. 08:00" maxlength="5"/></label>
+							<label class="grid gap-2 text-sm font-medium">End<input data-range-draft="end" data-bind={ key + ".draftEnd" } class="h-10 min-w-0 rounded-md border border-input bg-background px-3 text-sm" placeholder="e.g. 18:00" maxlength="5"/></label>
+						</div>
+					</div>
+					<div class="budget-range-presets" data-on:click={ expr(budgetRangePreset) }>
+						<p class="text-sm font-medium">Presets</p>
+						<button type="button" data-range="08:00,18:00">Business</button>
+						<button type="button" data-range="07:00,19:00">Daytime</button>
+						<button type="button" data-range="19:00,07:00">Overnight</button>
+						<button type="button" data-range="18:00,24:00">Evening</button>
+					</div>
+				</div>
+				<div class="sticky bottom-0 mt-3 flex justify-end gap-2 border-t bg-card pt-3">
+					@components.Button(components.ButtonArgs{Variant: "ghost", Attributes: templ.Attributes{"popovertarget": id, "popovertargetaction": "hide"}}) { Cancel }
+					@components.Button(components.ButtonArgs{Attributes: templ.Attributes{"data-on:click": expr(budgetRangeApply)}}) { Apply }
+				</div>
+			</div>
+		</div>
+		@fieldNote(form, start)
+		@fieldNote(form, end)
+	</div>
 }
 
 templ budgetUsage(base string, budgets []admin.AccountBudgetUsage) {
