@@ -28,9 +28,9 @@ const enableAccount = `UPDATE accounts a SET status=CASE
 
 type AccountSummary struct {
 	accounts.Account
-	// Budget is the weekly share of the account. It is empty when the account
+	// Budget is the weekly share of the account. It is nil when the account
 	// uses the default share.
-	Budget        accounts.Schedule
+	Budget        *accounts.Schedule
 	AccessExpiry  *time.Time
 	RefreshExpiry *time.Time
 	// ClientID is the OAuth client ID; it is not a secret.
@@ -77,10 +77,10 @@ func (s *Store) RenameAccount(ctx context.Context, slug, name string, event Audi
 	return err
 }
 
-// UpdateBudgetSchedule replaces the weekly budget share of an account. An
-// empty schedule means the default share. It refuses a schedule that is not
+// UpdateBudgetSchedule replaces the weekly budget share of an account. A
+// nil schedule means the default share. It refuses a schedule that is not
 // valid, so no write path stores one.
-func (s *Store) UpdateBudgetSchedule(ctx context.Context, slug string, schedule accounts.Schedule, event AuditEvent) (string, error) {
+func (s *Store) UpdateBudgetSchedule(ctx context.Context, slug string, schedule *accounts.Schedule, event AuditEvent) (string, error) {
 	if err := schedule.Validate(); err != nil {
 		return "", fmt.Errorf("budget schedule: %w", err)
 	}

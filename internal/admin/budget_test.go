@@ -14,11 +14,11 @@ import (
 type budgetStore struct {
 	accountStore
 	slug     string
-	schedule accounts.Schedule
+	schedule *accounts.Schedule
 	changes  int
 }
 
-func (s *budgetStore) UpdateBudgetSchedule(_ context.Context, slug string, schedule accounts.Schedule, event storage.AuditEvent) (string, error) {
+func (s *budgetStore) UpdateBudgetSchedule(_ context.Context, slug string, schedule *accounts.Schedule, event storage.AuditEvent) (string, error) {
 	s.slug, s.schedule, s.event = slug, schedule, event
 	s.changes++
 	return "id", nil
@@ -35,7 +35,7 @@ func TestEditBudgetStoresAFixedShareOrASchedule(t *testing.T) {
 	actor := Actor{ID: "operator"}
 	// A fixed share is one range for the whole week; the rows do not count.
 	fixed := BudgetForm{Mode: BudgetModeFixed, Share: "35", Rows: []BudgetRow{{Start: "bad"}}}
-	if err := useCases.EditBudget(t.Context(), actor, "north", fixed); err != nil || !slices.Equal(store.schedule, accounts.FixedSchedule(35)) || store.changes != 1 {
+	if err := useCases.EditBudget(t.Context(), actor, "north", fixed); err != nil || store.schedule == nil || store.schedule.BaseShare != 35 || !slices.Equal(store.schedule.Ranges, accounts.FixedSchedule(35).Ranges) || store.changes != 1 {
 		t.Fatalf("fixed mode: %v, schedule %v, changes %d", err, store.schedule, store.changes)
 	}
 	rows := []BudgetRow{
@@ -43,15 +43,15 @@ func TestEditBudgetStoresAFixedShareOrASchedule(t *testing.T) {
 		{Days: weekdays, Start: "18:00", End: "08:00", Percent: "90"},
 		{Days: weekend, Start: "08:00", End: "08:00", Percent: "90"},
 	}
-	if err := useCases.EditBudget(t.Context(), actor, "north", BudgetForm{Mode: BudgetModeSchedule, Rows: rows}); err != nil {
+	if err := useCases.EditBudget(t.Context(), actor, "north", BudgetForm{Mode: BudgetModeSchedule, BaseShare: "45", Rows: rows}); err != nil {
 		t.Fatal(err)
 	}
-	want := accounts.Schedule{
+	want := &accounts.Schedule{BaseShare: 45, Ranges: []accounts.Range{
 		{Days: weekdays, Start: 8 * 60, End: 18 * 60, Percent: 10},
 		{Days: weekdays, Start: 18 * 60, End: 8 * 60, Percent: 90},
 		{Days: weekend, Start: 8 * 60, End: 8 * 60, Percent: 90},
-	}
-	if !slices.Equal(store.schedule, want) || store.slug != "north" || store.event.Action != "account.budget" || store.event.ActorID != "operator" {
+	}}
+	if store.schedule.BaseShare != want.BaseShare || !slices.Equal(store.schedule.Ranges, want.Ranges) || store.slug != "north" || store.event.Action != "account.budget" || store.event.ActorID != "operator" {
 		t.Fatalf("stored %v for %q with event %+v", store.schedule, store.slug, store.event)
 	}
 }
@@ -63,9 +63,7 @@ func TestEditBudgetRejectsWithFieldErrors(t *testing.T) {
 		rows []BudgetRow
 		want FormErrors
 	}{
-		"unknown mode":     {"other", nil, FormErrors{{BudgetModeField, "Choose a fixed share or a schedule."}}},
-		"old default mode": {"default", nil, FormErrors{{BudgetModeField, "Choose a fixed share or a schedule."}}},
-		"no rows":          {BudgetModeSchedule, nil, FormErrors{{BudgetScheduleField, "Add at least one range."}}},
+		"unknown mode": {"other", nil, FormErrors{{BudgetModeField, "Choose a budget mode."}}},
 		"bad fields": {BudgetModeSchedule, []BudgetRow{good, {Start: "24:00", End: "12", Percent: "0"}}, FormErrors{
 			{BudgetRowField(1, BudgetDaysPart), "Choose at least one day."},
 			{BudgetRowField(1, BudgetStartPart), BudgetStartRule},
@@ -78,7 +76,7 @@ func TestEditBudgetRejectsWithFieldErrors(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			store := &budgetStore{}
-			err := NewAccounts(store, nil).EditBudget(t.Context(), Actor{}, "north", BudgetForm{Mode: tc.mode, Rows: tc.rows})
+			err := NewAccounts(store, nil).EditBudget(t.Context(), Actor{}, "north", BudgetForm{Mode: tc.mode, BaseShare: "45", Rows: tc.rows})
 			var fields FormErrors
 			if len(tc.want) == 1 {
 				var one FormError
@@ -130,7 +128,7 @@ func TestEditBudgetReadsTimesOnA24HourClock(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			store := &budgetStore{}
-			err := NewAccounts(store, nil).EditBudget(t.Context(), Actor{}, "north", BudgetForm{Mode: BudgetModeSchedule, Rows: tc.rows})
+			err := NewAccounts(store, nil).EditBudget(t.Context(), Actor{}, "north", BudgetForm{Mode: BudgetModeSchedule, BaseShare: "45", Rows: tc.rows})
 			fields := FormErrors{}
 			var one FormError
 			if !errors.As(err, &fields) {
@@ -146,27 +144,27 @@ func TestEditBudgetReadsTimesOnA24HourClock(t *testing.T) {
 	}
 	for name, tc := range map[string]struct {
 		rows []BudgetRow
-		want accounts.Schedule
+		want *accounts.Schedule
 	}{
-		"whole day with 24:00": {full("00:00", "24:00"), accounts.Schedule{{Days: accounts.AllWeekdays, Start: 0, End: 0, Percent: 50}}},
-		"whole day with 00:00": {full("00:00", "00:00"), accounts.Schedule{{Days: accounts.AllWeekdays, Start: 0, End: 0, Percent: 50}}},
-		"24 hours from 08:00":  {full("08:00", "08:00"), accounts.Schedule{{Days: accounts.AllWeekdays, Start: 8 * 60, End: 8 * 60, Percent: 50}}},
+		"whole day with 24:00": {full("00:00", "24:00"), &accounts.Schedule{BaseShare: 45, Ranges: []accounts.Range{{Days: accounts.AllWeekdays, Start: 0, End: 0, Percent: 50}}}},
+		"whole day with 00:00": {full("00:00", "00:00"), &accounts.Schedule{BaseShare: 45, Ranges: []accounts.Range{{Days: accounts.AllWeekdays, Start: 0, End: 0, Percent: 50}}}},
+		"24 hours from 08:00":  {full("08:00", "08:00"), &accounts.Schedule{BaseShare: 45, Ranges: []accounts.Range{{Days: accounts.AllWeekdays, Start: 8 * 60, End: 8 * 60, Percent: 50}}}},
 		"weekday nights to 24:00": {[]BudgetRow{
 			{Days: weekdays, Start: "00:00", End: "19:00", Percent: "20"},
 			{Days: weekdays, Start: "19:00", End: "24:00", Percent: "80"},
 			{Days: weekend, Start: "00:00", End: "24:00", Percent: "100"},
-		}, accounts.Schedule{
+		}, &accounts.Schedule{BaseShare: 45, Ranges: []accounts.Range{
 			{Days: weekdays, Start: 0, End: 19 * 60, Percent: 20},
 			{Days: weekdays, Start: 19 * 60, End: 0, Percent: 80},
 			{Days: weekend, Start: 0, End: 0, Percent: 100},
-		}},
+		}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			store := &budgetStore{}
-			if err := NewAccounts(store, nil).EditBudget(t.Context(), Actor{}, "north", BudgetForm{Mode: BudgetModeSchedule, Rows: tc.rows}); err != nil {
+			if err := NewAccounts(store, nil).EditBudget(t.Context(), Actor{}, "north", BudgetForm{Mode: BudgetModeSchedule, BaseShare: "45", Rows: tc.rows}); err != nil {
 				t.Fatal(err)
 			}
-			if !slices.Equal(store.schedule, tc.want) {
+			if store.schedule.BaseShare != tc.want.BaseShare || !slices.Equal(store.schedule.Ranges, tc.want.Ranges) {
 				t.Fatalf("stored %v, want %v", store.schedule, tc.want)
 			}
 		})
@@ -196,7 +194,7 @@ func TestBudgetEndTextShowsMidnightAsTheEndOfTheDay(t *testing.T) {
 	}
 }
 
-func TestEditBudgetNamesTheFirstGapOrOverlap(t *testing.T) {
+func TestEditBudgetChecksOverlap(t *testing.T) {
 	for name, tc := range map[string]struct {
 		rows []BudgetRow
 		want string
@@ -205,20 +203,26 @@ func TestEditBudgetNamesTheFirstGapOrOverlap(t *testing.T) {
 			{Days: weekdays, Start: "08:00", End: "18:00", Percent: "10"},
 			{Days: weekdays, Start: "19:00", End: "08:00", Percent: "90"},
 			{Days: weekend, Start: "08:00", End: "08:00", Percent: "90"},
-		}, "No range covers Monday 18:00 to Monday 19:00."},
+		}, ""},
 		"overlap": {[]BudgetRow{
 			{Days: accounts.AllWeekdays, Start: "00:00", End: "12:00", Percent: "10"},
 			{Days: accounts.AllWeekdays, Start: "11:00", End: "00:00", Percent: "20"},
-		}, "Ranges 1 and 2 overlap at Monday 11:00."},
+		}, "Ranges 1 and 2 overlap on Monday from 11:00 to 12:00."},
 		"weekend that ends at noon": {[]BudgetRow{
 			{Days: weekdays, Start: "00:00", End: "19:00", Percent: "20"},
 			{Days: weekdays, Start: "19:00", End: "24:00", Percent: "80"},
 			{Days: weekend, Start: "00:00", End: "12:00", Percent: "100"},
-		}, "No range covers Saturday 12:00 to Sunday 00:00."},
+		}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			store := &budgetStore{}
-			err := NewAccounts(store, nil).EditBudget(t.Context(), Actor{}, "north", BudgetForm{Mode: BudgetModeSchedule, Rows: tc.rows})
+			err := NewAccounts(store, nil).EditBudget(t.Context(), Actor{}, "north", BudgetForm{Mode: BudgetModeSchedule, BaseShare: "45", Rows: tc.rows})
+			if tc.want == "" {
+				if err != nil || store.changes != 1 {
+					t.Fatalf("save with base share = %v, changes %d", err, store.changes)
+				}
+				return
+			}
 			var field FormError
 			if !errors.As(err, &field) || field != (FormError{BudgetScheduleField, tc.want}) || store.changes != 0 {
 				t.Fatalf("error = %#v, changes %d; want %q", err, store.changes, tc.want)

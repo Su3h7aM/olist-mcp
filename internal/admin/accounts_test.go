@@ -189,7 +189,7 @@ func TestAccountUseCasesCollectFieldErrors(t *testing.T) {
 			{"name", MissingName}, {"slug", SlugRule},
 		}},
 		{"budget", func() error {
-			return useCases.EditBudget(ctx, actor, "Bad Slug", BudgetForm{Mode: BudgetModeSchedule, Rows: []BudgetRow{{Start: "8:00", End: "18:00", Percent: "101"}}})
+			return useCases.EditBudget(ctx, actor, "Bad Slug", BudgetForm{Mode: BudgetModeSchedule, BaseShare: "45", Rows: []BudgetRow{{Start: "8:00", End: "18:00", Percent: "101"}}})
 		}, FormErrors{
 			{BudgetRowField(0, BudgetDaysPart), "Choose at least one day."},
 			{BudgetRowField(0, BudgetStartPart), BudgetStartRule},

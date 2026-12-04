@@ -3,7 +3,7 @@ package web
 import (
 	"net/http"
 	"net/url"
-	"slices"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -182,7 +182,7 @@ func TestAccountFormsShowErrorsInline(t *testing.T) {
 // budgetValues builds the fields of the budget form: the mode and the rows. A
 // row is start, end, share and the weekdays that are checked.
 func budgetValues(csrf, mode string, rows ...admin.BudgetRow) url.Values {
-	values := url.Values{"csrf": {csrf}, admin.BudgetModeField: {mode}}
+	values := url.Values{"csrf": {csrf}, admin.BudgetModeField: {mode}, admin.BudgetBaseField: {"45"}}
 	for index, row := range rows {
 		values.Set(admin.BudgetRowField(index, admin.BudgetStartPart), row.Start)
 		values.Set(admin.BudgetRowField(index, admin.BudgetEndPart), row.End)
@@ -219,25 +219,38 @@ func fixedValues(csrf, share string) url.Values {
 	return values
 }
 
+var meridiemText = regexp.MustCompile(`>[^<>]*\b(?:AM|PM)\b[^<>]*<`)
+
+func mustUse24HourClock(t *testing.T, body string) {
+	t.Helper()
+	mustNotContain(t, "native time input", body, `type="time"`)
+	if meridiemText.MatchString(body) {
+		t.Error("the page shows an AM or PM marker")
+	}
+}
+
 // The start and end of a range are 24-hour text fields with a clock popover.
 // The popover takes no display class, which would show it while it is closed.
 // The popover button stays hidden until a script finds popover support, so
 // without scripts the typed field is the whole control. Only an end offers
 // 24:00.
 func TestAccountBudgetTimesHaveA24HourPicker(t *testing.T) {
-	handler, _, session, _ := accountsHandler(t, summary("north", "North", accounts.StatusActive))
-	body := sendForm(handler, http.MethodGet, "/operator/accounts/north", nil, session).Body.String()
+	handler, _, session, csrf := accountsHandler(t, summary("north", "North", accounts.StatusActive))
+	body := sendForm(handler, http.MethodPost, "/operator/accounts/north/budget/rows", budgetValues(csrf, admin.BudgetModeSchedule, businessHours), session).Body.String()
 	for _, field := range []string{"budget-range_0_start", "budget-range_0_end"} {
 		mustContain(t, field, body, `id="`+field+`-clock" popover="auto"`, `data-field="`+field+`"`,
 			`popovertarget="`+field+`-clock"`, `id="`+field+`-clock-trigger"`, `data-hour="00">00</button>`,
 			`data-hour="23">23</button>`, `data-minute="55">:55</button>`, "_clock_"+strings.ReplaceAll(field, "-", "_"))
 	}
-	mustContain(t, "labels", body, `aria-label="Choose time for Start"`, `aria-label="Choose time for End"`, `class="field-picker-popover rounded-xl border bg-card p-3 text-foreground shadow-lg"`)
+	for _, label := range []string{"Start of exception window 1", "End of exception window 1", "Start of exception window 2", "End of exception window 2"} {
+		mustContain(t, "clock names", body, `aria-label="Choose time for `+label+`"`, `aria-label="`+label+` time"`)
+	}
+	mustContain(t, "popover style", body, `class="field-picker-popover rounded-xl border bg-card p-3 text-foreground shadow-lg"`)
 	start := body[strings.Index(body, `id="budget-range_0_start-clock"`):strings.Index(body, `id="budget-range_0_end-clock"`)]
 	mustContain(t, "start", start, `data-day-end="false"`)
 	mustNotContain(t, "start", start, `data-hour="24"`)
 	mustContain(t, "end", body, `data-day-end="true"`, `data-hour="24">24:00 (end of day)</button>`)
-	mustNotContain(t, "native time input", body, `type="time"`, "AM", "PM")
+	mustUse24HourClock(t, body)
 	if hidden := strings.Count(body, `hidden id="budget-range_0_end-clock-trigger"`); hidden != 1 {
 		t.Fatalf("the end clock button is hidden %d times in the page that the server sends", hidden)
 	}
@@ -251,54 +264,52 @@ func TestAccountBudgetFixedShareAndScheduleSave(t *testing.T) {
 		res := sendForm(handler, http.MethodPost, page+"/budget", values, session)
 		return res.Code, res.Body.String()
 	}
-	// An account with no budget of its own shows the default as a fixed share,
-	// and the first range of a schedule starts from it.
 	body := sendForm(handler, http.MethodGet, page, nil, session).Body.String()
-	mustContain(t, "budget defaults", body, `<option value="fixed" selected>Fixed share</option>`, `<option value="schedule">Schedule</option>`,
-		`name="share" value="45"`, "Until you save, this account uses the environment default of 45%.", "In effect now: 45%.",
-		`name="range_0_end" value="24:00"`, `name="range_0_percent" value="45"`, `name="range_0_day_0" value="1" checked`, "Add range", "Save budget")
-	mustNotContain(t, "unknown rates", body, "calls/min", "Range 2", "Use the default")
+	mustContain(t, "budget defaults", body, `<option value="default" selected>Use environment default (45%)</option>`, `<option value="schedule">Schedule</option>`,
+		`name="share" value="45"`, `name="base_share" value="45"`, "In effect now: 45%.", "Add exception window", "Save budget")
+	mustNotContain(t, "unknown rates", body, "calls/min", "Exception window 1")
 
 	// A fixed share is one range for the whole week and opens as a fixed share.
-	if code, _ := edit(fixedValues(csrf, "30")); code != http.StatusSeeOther || !slices.Equal(store.list[0].Budget, accounts.FixedSchedule(30)) {
+	if code, _ := edit(fixedValues(csrf, "30")); code != http.StatusSeeOther || !hasFixedShare(store.list[0].Budget, 30) {
 		t.Fatalf("fixed save = %d, budget = %+v", code, store.list[0].Budget)
 	}
 	body = sendForm(handler, http.MethodGet, page, nil, session).Body.String()
-	mustContain(t, "saved fixed share", body, `<option value="fixed" selected>`, `name="share" value="30"`, "Applies at all times.", `name="range_0_percent" value="30"`)
-	mustNotContain(t, "saved fixed share", body, "environment default", "Range 2")
+	mustContain(t, "saved fixed share", body, `<option value="fixed" selected>`, `name="share" value="30"`, "Applies at all times.", `name="base_share" value="30"`)
+	mustNotContain(t, "saved fixed share", body, "Exception window 1")
 
 	// A schedule saves, and the form shows its rows again.
 	rows := append([]admin.BudgetRow{businessHours}, otherHours...)
-	if code, _ := edit(budgetValues(csrf, admin.BudgetModeSchedule, rows...)); code != http.StatusSeeOther || store.list[0].Budget.UsesDefault() || len(store.list[0].Budget) != 3 {
+	if code, _ := edit(budgetValues(csrf, admin.BudgetModeSchedule, rows...)); code != http.StatusSeeOther || store.list[0].Budget.UsesDefault() || len(store.list[0].Budget.Ranges) != 3 {
 		t.Fatalf("schedule save = %d, budget = %+v", code, store.list[0].Budget)
 	}
 	body = sendForm(handler, http.MethodGet, page, nil, session).Body.String()
-	mustContain(t, "saved schedule", body, `<option value="schedule" selected>Schedule</option>`, "Range 1", "Range 3",
+	mustContain(t, "saved schedule", body, `<option value="schedule" selected>Schedule</option>`, "Exception window 1", "Exception window 3",
 		`name="range_0_start" value="08:00"`, `name="range_2_end" value="08:00"`, `name="range_1_percent" value="90"`,
 		`name="range_0_day_1" value="1" checked`)
-	mustNotContain(t, "saved schedule", body, "Range 4", `name="range_0_day_6" value="1" checked`)
+	mustNotContain(t, "saved schedule", body, "Exception window 4", `name="range_0_day_6" value="1" checked`)
 
 	// Midnight ends save from 24:00 and show as 24:00 again, in 24-hour text
 	// fields that never follow the locale of the browser.
-	if code, _ := edit(budgetValues(csrf, admin.BudgetModeSchedule, correctedRows...)); code != http.StatusSeeOther || len(store.list[0].Budget) != 3 || store.list[0].Budget[1].End != 0 {
+	if code, _ := edit(budgetValues(csrf, admin.BudgetModeSchedule, correctedRows...)); code != http.StatusSeeOther || len(store.list[0].Budget.Ranges) != 3 || store.list[0].Budget.Ranges[1].End != 0 {
 		t.Fatalf("schedule with 24:00 = %d, budget = %+v", code, store.list[0].Budget)
 	}
 	body = sendForm(handler, http.MethodGet, page, nil, session).Body.String()
 	mustContain(t, "midnight ends", body, `name="range_0_end" value="19:00"`, `name="range_1_end" value="24:00"`, `name="range_2_start" value="00:00"`,
 		`name="range_2_end" value="24:00"`, budgetScheduleHint, `maxlength="5"`, `placeholder="e.g. 24:00"`)
-	mustNotContain(t, "midnight ends", body, `type="time"`, `name="range_1_end" value="00:00"`, "AM", "PM")
+	mustNotContain(t, "midnight ends", body, `name="range_1_end" value="00:00"`)
+	mustUse24HourClock(t, body)
 
-	// A schedule of one whole-week range is a fixed share.
-	if code, _ := edit(budgetValues(csrf, admin.BudgetModeSchedule, admin.BudgetRow{Days: accounts.AllWeekdays, Start: "00:00", End: "24:00", Percent: "60"})); code != http.StatusSeeOther {
-		t.Fatalf("whole-week schedule = %d", code)
+	// Zero exception windows preserve Schedule mode and use only its base.
+	if code, _ := edit(budgetValues(csrf, admin.BudgetModeSchedule)); code != http.StatusSeeOther {
+		t.Fatalf("base-only schedule = %d", code)
 	}
 	body = sendForm(handler, http.MethodGet, page, nil, session).Body.String()
-	mustContain(t, "whole-week schedule", body, `<option value="fixed" selected>`, `name="share" value="60"`)
+	mustContain(t, "base-only schedule", body, `<option value="schedule" selected>`, `name="base_share" value="45"`, "00:00–24:00 45%")
 
 	// The fixed mode ignores the rows that it gets.
 	values := fixedValues(csrf, "45")
 	values.Set(admin.BudgetRowField(0, admin.BudgetStartPart), "bad")
-	if code, _ := edit(values); code != http.StatusSeeOther || !slices.Equal(store.list[0].Budget, accounts.FixedSchedule(45)) || store.mutations != 5 {
+	if code, _ := edit(values); code != http.StatusSeeOther || !hasFixedShare(store.list[0].Budget, 45) || store.mutations != 5 {
 		t.Fatalf("fixed save with a bad row = %d, budget = %+v, changes = %d", code, store.list[0].Budget, store.mutations)
 	}
 
@@ -311,31 +322,34 @@ func TestAccountBudgetFixedShareAndScheduleSave(t *testing.T) {
 	req := newFormRequest(http.MethodPost, page+"/budget", fixedValues(csrf, "101"), session)
 	req.Header.Set("Datastar-Request", "true")
 	mustContain(t, "patched share", serve(handler, req).Body.String(), `id="budget-share-note"`, "data-field-error data-field-focus", admin.BudgetPercentRule)
+	if code, _ := edit(budgetValues(csrf, admin.BudgetModeDefault)); code != http.StatusSeeOther || store.list[0].Budget != nil || store.mutations != 6 {
+		t.Fatalf("reset = %d, budget = %v, changes = %d", code, store.list[0].Budget, store.mutations)
+	}
+
+}
+
+func hasFixedShare(schedule *accounts.Schedule, want int) bool {
+	percent, fixed := schedule.FixedShare()
+	return fixed && percent == want
 }
 
 func TestAccountBudgetRejectedScheduleShowsFieldErrors(t *testing.T) {
 	handler, store, session, csrf := accountsHandler(t, summary("north", "North", accounts.StatusActive))
 	const page = "/operator/accounts/north/budget"
-	gap := budgetValues(csrf, admin.BudgetModeSchedule, businessHours)
-	res := sendForm(handler, http.MethodPost, page, gap, session)
+	overlap := budgetValues(csrf, admin.BudgetModeSchedule, businessHours, businessHours)
+	res := sendForm(handler, http.MethodPost, page, overlap, session)
 	body := res.Body.String()
 	if res.Code != http.StatusBadRequest || store.mutations != 0 {
-		t.Fatalf("schedule with a gap = %d, changes %d", res.Code, store.mutations)
+		t.Fatalf("overlapping schedule = %d, changes %d", res.Code, store.mutations)
 	}
-	mustContain(t, "gap", body, "No range covers Monday 00:00 to Monday 08:00.", `name="range_0_start" value="08:00"`, `<option value="schedule" selected>`,
-		budgetScheduleHint, `id="budget-schedule" role="group" aria-label="Schedule" tabindex="-1"`, `aria-invalid="true" aria-describedby="budget-schedule-note" autofocus`)
-
-	// The reported weekend that ends at noon names its gap; the hint stays.
-	noon := slices.Clone(correctedRows)
-	noon[2].End = "12:00"
-	body = sendForm(handler, http.MethodPost, page, budgetValues(csrf, admin.BudgetModeSchedule, noon...), session).Body.String()
-	mustContain(t, "weekend gap", body, "No range covers Saturday 12:00 to Sunday 00:00.", budgetScheduleHint, `name="range_2_end" value="12:00"`, `name="range_1_end" value="24:00"`)
+	mustContain(t, "overlap", body, "Ranges 1 and 2 overlap on Monday from 08:00 to 18:00.", `name="range_0_start" value="08:00"`, `<option value="schedule" selected>`,
+		budgetScheduleHint, `id="budget-schedule" role="group" aria-label="Schedule" tabindex="-1"`, `aria-invalid="true" aria-describedby="budget-schedule-note" autofocus`, "08:00–18:00 Overlap")
 
 	// A form with no mode shows the submitted rows, not the stored budget.
 	noMode := budgetValues(csrf, admin.BudgetModeSchedule, admin.BudgetRow{Days: businessHours.Days, Start: "07:00", End: "7 PM", Percent: "30"})
 	noMode.Del(admin.BudgetModeField)
 	res = sendForm(handler, http.MethodPost, page, noMode, session)
-	mustContain(t, "no mode", res.Body.String(), "Choose a fixed share or a schedule.", `name="range_0_start" value="07:00"`, `name="range_0_end" value="7 PM"`)
+	mustContain(t, "no mode", res.Body.String(), "Choose a budget mode.", `name="range_0_start" value="07:00"`, `name="range_0_end" value="7 PM"`)
 	if res.Code != http.StatusBadRequest || store.mutations != 0 {
 		t.Fatalf("form with no mode = %d, changes %d", res.Code, store.mutations)
 	}
@@ -357,12 +371,12 @@ func TestAccountBudgetRejectedScheduleShowsFieldErrors(t *testing.T) {
 	mustContain(t, "patched notes", stream.Body.String(), "mode replace", `id="budget-range_0_days-note"`, `id="budget-range_0_start-note"`, `id="budget-range_0_percent-note"`, "Choose at least one day.")
 	mustNotContain(t, "patched notes", stream.Body.String(), "<form", "<input")
 
-	// A gap patches the note of the schedule, which takes the focus.
-	req = newFormRequest(http.MethodPost, page, gap, session)
+	// An overlap patches the note of the schedule, which takes the focus.
+	req = newFormRequest(http.MethodPost, page, overlap, session)
 	req.Header.Set("Datastar-Request", "true")
 	stream = serve(handler, req)
-	mustContain(t, "patched gap", stream.Body.String(), `id="budget-schedule-note"`, "data-field-error data-field-focus", "No range covers Monday 00:00 to Monday 08:00.")
-	mustNotContain(t, "patched gap", stream.Body.String(), "<form", "<input", budgetScheduleHint)
+	mustContain(t, "patched overlap", stream.Body.String(), `id="budget-schedule-note"`, "data-field-error data-field-focus", "Ranges 1 and 2 overlap on Monday from 08:00 to 18:00.")
+	mustNotContain(t, "patched overlap", stream.Body.String(), "<form", "<input", budgetScheduleHint)
 }
 
 func TestAccountBudgetRefusesFormsWithMissingRowParts(t *testing.T) {
@@ -407,20 +421,20 @@ func TestAccountBudgetRowsAddAndRemove(t *testing.T) {
 		}
 		return res.Body.String()
 	}
-	// The first row covers the whole week at the default share.
 	first := post(page, budgetValues(csrf, admin.BudgetModeSchedule))
-	mustContain(t, "first row", first, "mode replace", `id="budget-form"`, "Range 1", `name="range_0_start" value="00:00"`, `name="range_0_end" value="24:00"`,
-		`name="range_0_percent" value="45"`, `name="range_0_day_0" value="1" checked`, `name="range_0_day_6" value="1" checked`, "data-dirty", "budgetChanged: true")
-	mustNotContain(t, "first row", first, "Range 2")
+	mustContain(t, "first row", first, "mode replace", `id="budget-form"`, "Exception window 1", `name="range_0_start" autocomplete="off"`,
+		"00:00–24:00 45%", "data-dirty", "budgetChanged: true")
+	mustNotContain(t, "first row", first, "Exception window 2")
+
 	// The next row is empty and the typed rows stay.
 	second := post(page, budgetValues(csrf, admin.BudgetModeSchedule, businessHours))
-	mustContain(t, "second row", second, "Range 2", `name="range_0_end" value="18:00"`, `name="range_1_start" autocomplete="off"`, `name="range_1_end" autocomplete="off"`)
+	mustContain(t, "second row", second, "Exception window 2", `name="range_0_end" value="18:00"`, `name="range_1_start" autocomplete="off"`, `name="range_1_end" autocomplete="off"`)
 	mustNotContain(t, "second row", second, `name="range_1_start" value=`, `name="range_1_end" value=`, `name="range_1_percent" value=`, `name="range_1_day_1" value="1" checked`)
 	// Remove closes the gap in the numbering.
 	rows := append([]admin.BudgetRow{businessHours}, otherHours...)
 	removed := post(page+"?remove=1", budgetValues(csrf, admin.BudgetModeSchedule, rows...))
-	mustContain(t, "removed row", removed, "Range 2", `name="range_0_start" value="08:00"`, `name="range_1_start" value="08:00"`, `name="range_1_end" value="08:00"`)
-	mustNotContain(t, "removed row", removed, "Range 3", `name="range_1_start" value="18:00"`)
+	mustContain(t, "removed row", removed, "Exception window 2", `name="range_0_start" value="08:00"`, `name="range_1_start" value="08:00"`, `name="range_1_end" value="08:00"`)
+	mustNotContain(t, "removed row", removed, "Exception window 3", `name="range_1_start" value="18:00"`)
 	if store.mutations != 0 {
 		t.Fatalf("a row change saved the budget: %d changes", store.mutations)
 	}
@@ -428,15 +442,44 @@ func TestAccountBudgetRowsAddAndRemove(t *testing.T) {
 	// actions, after a hidden Save that Enter presses.
 	res := sendForm(handler, http.MethodPost, page, budgetValues(csrf, admin.BudgetModeSchedule, businessHours), session)
 	body := res.Body.String()
-	mustContain(t, "plain rows", body, "<html", "Range 2", `name="range_0_start" value="08:00"`,
+	mustContain(t, "plain rows", body, "<html", "Exception window 2", `name="range_0_start" value="08:00"`,
 		`formaction="/operator/accounts/north/budget/rows"`, `formaction="/operator/accounts/north/budget/rows?remove=1"`)
 	save, add := strings.Index(body, `class="sr-only`), strings.Index(body, `formaction="/operator/accounts/north/budget/rows`)
 	if save < 0 || add < 0 || save > add {
 		t.Fatalf("the hidden Save is not the first submit button: save at %d, rows action at %d", save, add)
 	}
 	res = sendForm(handler, http.MethodPost, page+"?remove=0", budgetValues(csrf, admin.BudgetModeSchedule, rows...), session)
-	mustContain(t, "plain remove", res.Body.String(), "<html", "Range 2", `name="range_0_start" value="18:00"`)
-	mustNotContain(t, "plain remove", res.Body.String(), "Range 3")
+	mustContain(t, "plain remove", res.Body.String(), "<html", "Exception window 2", `name="range_0_start" value="18:00"`)
+	mustNotContain(t, "plain remove", res.Body.String(), "Exception window 3")
+}
+
+func TestAccountBudgetPreviewUsesDraftWithoutSaving(t *testing.T) {
+	handler, store, session, csrf := accountsHandler(t, summary("north", "North", accounts.StatusActive))
+	const path = "/operator/accounts/north/budget/preview"
+	values := budgetValues(csrf, admin.BudgetModeSchedule, businessHours)
+	values.Set(admin.BudgetBaseField, "63")
+	for _, streaming := range []bool{false, true} {
+		target := path
+		if streaming {
+			target += "?draft=TEST"
+		}
+		req := newFormRequest(http.MethodPost, target, values, session)
+		if streaming {
+			req.Header.Set("Datastar-Request", "true")
+		}
+		res := serve(handler, req)
+		body := res.Body.String()
+		mustContain(t, "preview", body, `id="budget-preview"`, "00:00–08:00 63%", "08:00–18:00 10%", "18:00–24:00 63%", "00:00–24:00 63%")
+		if streaming {
+			mustContain(t, "draft selector", body, `selector [data-budget-draft="TEST"] #budget-preview`)
+			mustNotContain(t, "streaming preview", body, "<form", "<input")
+		} else {
+			mustContain(t, "plain preview", body, "<html", `name="base_share" value="63"`, "Update preview")
+		}
+		if res.Code != http.StatusOK || store.mutations != 0 {
+			t.Fatalf("preview = %d, changes %d", res.Code, store.mutations)
+		}
+	}
 }
 
 func TestRejectedAddAccountPatchesNotesWithoutValues(t *testing.T) {

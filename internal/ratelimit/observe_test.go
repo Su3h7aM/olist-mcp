@@ -169,7 +169,7 @@ func TestEffectiveRate(t *testing.T) {
 	}
 	setShare := func(percent int) {
 		t.Helper()
-		var schedule accounts.Schedule
+		var schedule *accounts.Schedule
 		if percent > 0 {
 			schedule = oneShare(percent)
 		}

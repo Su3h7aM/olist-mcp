@@ -41,7 +41,7 @@ func (s *securityAccountStore) RenameAccount(_ context.Context, _, _ string, _ s
 	return nil
 }
 
-func (s *securityAccountStore) UpdateBudgetSchedule(_ context.Context, slug string, schedule accounts.Schedule, _ storage.AuditEvent) (string, error) {
+func (s *securityAccountStore) UpdateBudgetSchedule(_ context.Context, slug string, schedule *accounts.Schedule, _ storage.AuditEvent) (string, error) {
 	for i := range s.list {
 		if s.list[i].Slug == slug {
 			s.mutations++

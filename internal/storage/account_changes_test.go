@@ -68,11 +68,9 @@ func TestAccountCredentialsFailureAndDeletePostgres(t *testing.T) {
 		t.Fatalf("default budget = %+v", got.Budget)
 	}
 	weekdays := accounts.WeekdaySet(time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday)
-	schedule := accounts.Schedule{
+	schedule := &accounts.Schedule{BaseShare: 90, Ranges: []accounts.Range{
 		{Days: weekdays, Start: 8 * 60, End: 18 * 60, Percent: 10},
-		{Days: weekdays, Start: 18 * 60, End: 8 * 60, Percent: 90},
-		{Days: accounts.WeekdaySet(time.Saturday, time.Sunday), Start: 8 * 60, End: 8 * 60, Percent: 90},
-	}
+	}}
 	budgetEvent := AuditEvent{Action: "account.budget"}
 	if id, err := s.UpdateBudgetSchedule(ctx, a.Slug, schedule, budgetEvent); err != nil || id != a.ID {
 		t.Fatalf("budget update = %q, %v", id, err)
@@ -81,17 +79,18 @@ func TestAccountCredentialsFailureAndDeletePostgres(t *testing.T) {
 	if id, err := s.UpdateBudgetSchedule(ctx, a.Slug, nil, badAudit); err == nil || id != "" {
 		t.Fatalf("budget update with failed audit = %q, %v", id, err)
 	}
-	for name, invalid := range map[string]accounts.Schedule{
-		"share":  {{Days: accounts.AllWeekdays, Percent: 101}},
-		"gap":    {{Days: weekdays, Percent: 50}},
-		"nodays": {{Percent: 50}},
+	for name, invalid := range map[string]*accounts.Schedule{
+		"base":    {BaseShare: 101},
+		"share":   {BaseShare: 50, Ranges: []accounts.Range{{Days: accounts.AllWeekdays, Percent: 101}}},
+		"overlap": {BaseShare: 50, Ranges: []accounts.Range{{Days: weekdays, Percent: 50}, {Days: weekdays, Percent: 40}}},
+		"no days": {BaseShare: 50, Ranges: []accounts.Range{{Percent: 50}}},
 	} {
 		if _, err := s.UpdateBudgetSchedule(ctx, a.Slug, invalid, budgetEvent); err == nil {
 			t.Fatalf("invalid budget schedule saved (%s): %+v", name, invalid)
 		}
 	}
 	// The schedule makes the round trip with its ranges in order.
-	if got, _ := summary(a.Slug); !slices.Equal(got.Budget, schedule) {
+	if got, _ := summary(a.Slug); got.Budget == nil || got.Budget.BaseShare != schedule.BaseShare || !slices.Equal(got.Budget.Ranges, schedule.Ranges) {
 		t.Fatalf("updated budget = %+v, want %+v", got.Budget, schedule)
 	}
 	if got, _ := summary(other.Slug); !got.Budget.UsesDefault() {

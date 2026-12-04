@@ -113,8 +113,8 @@ func newBudget(t *testing.T, cfg Config) (*Budget, *fakeClock) {
 }
 
 // oneShare is a schedule with one share for the whole week.
-func oneShare(percent int) accounts.Schedule {
-	return accounts.Schedule{{Days: accounts.AllWeekdays, Percent: percent}}
+func oneShare(percent int) *accounts.Schedule {
+	return accounts.FixedSchedule(percent)
 }
 
 // headers builds response headers from name and value pairs.

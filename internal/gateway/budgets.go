@@ -32,7 +32,7 @@ func loadBudgetSchedules(store *storage.Store, budgets *ratelimit.Registry) erro
 	return nil
 }
 
-func (s *budgetAccountStore) UpdateBudgetSchedule(ctx context.Context, slug string, schedule accounts.Schedule, event storage.AuditEvent) (string, error) {
+func (s *budgetAccountStore) UpdateBudgetSchedule(ctx context.Context, slug string, schedule *accounts.Schedule, event storage.AuditEvent) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	id, err := s.Store.UpdateBudgetSchedule(ctx, slug, schedule, event)

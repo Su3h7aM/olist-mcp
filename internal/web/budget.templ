@@ -1,6 +1,7 @@
 package web
 
 import (
+	"crypto/rand"
 	"strconv"
 	"strings"
 
@@ -16,6 +17,7 @@ templ budgetForm(path, csrf string, budget admin.AccountBudgetUsage, state budge
 		form := state.formState
 		dirty := form.rejected() || state.dirty
 		schedule := admin.BudgetScheduleField
+		draft := rand.Text()
 	}}
 	<form
 		id={ form.id + "-form" }
@@ -29,12 +31,13 @@ templ budgetForm(path, csrf string, budget admin.AccountBudgetUsage, state budge
 		class={ components.Section, components.Separated, components.Field, "group/budget" }
 		data-signals={ "{budgetChanged: " + strconv.FormatBool(dirty) + "}" }
 		data-on:input="$budgetChanged = true"
-		data-on:change="$budgetChanged = true"
+		data-budget-draft={ draft }
+		data-on:input__debounce.400ms={ budgetPreviewOnInput(path, draft) }
 		data-on:submit__prevent={ postForm(path + "/budget") }
 	>
 		@formToken(csrf)
 		// Enter in a field presses the first submit button of the form. Add and
-		// Remove range are submit buttons too, so this hidden copy of Save comes
+		// Remove exception window are submit buttons too, so this hidden copy of Save comes
 		// first and keeps Enter a save.
 		@components.Button(components.ButtonArgs{Type: "submit", Class: "sr-only", Attributes: templ.Attributes{"tabindex": "-1", "aria-hidden": "true", "data-attr:disabled": budgetUnchanged}}) { Save budget }
 		<h2 class="text-sm font-semibold">Olist request budget</h2>
@@ -42,7 +45,7 @@ templ budgetForm(path, csrf string, budget admin.AccountBudgetUsage, state budge
 		<div class={ components.Field }>
 			@components.Label(form.fieldID(admin.BudgetModeField), "") { Mode }
 			@components.Select(form.input(admin.BudgetModeField, components.InputArgs{})) {
-				for _, option := range budgetModeOptions {
+				for _, option := range budgetModeOptions(budget.DefaultPercent) {
 					@components.Option(option.value, state.input.Mode, option.label)
 				}
 			}
@@ -53,14 +56,14 @@ templ budgetForm(path, csrf string, budget admin.AccountBudgetUsage, state budge
 			<div class="grid grid-cols-3 gap-3">
 				@budgetField(form, admin.BudgetShareField, "Share (%)", components.Input(form.budgetFieldInput(admin.BudgetShareField, state.input.Share, budgetPercentAttributes())))
 			</div>
-			<p class={ components.Hint }>{ budgetFixedHint(budget) }</p>
+			<p class={ components.Hint }>Applies at all times.</p>
 		</div>
 		<div
 			id={ form.fieldID(schedule) }
 			role="group"
 			aria-label="Schedule"
 			tabindex="-1"
-			class="hidden gap-3 outline-none group-has-[option[value=schedule]:checked]/budget:grid"
+			class="hidden min-w-0 gap-3 outline-none group-has-[option[value=schedule]:checked]/budget:grid"
 			if form.problems[schedule] != "" {
 				aria-invalid="true"
 				aria-describedby={ form.fieldID(schedule) + "-note" }
@@ -70,6 +73,9 @@ templ budgetForm(path, csrf string, budget admin.AccountBudgetUsage, state budge
 				data-init={ focusField("el") }
 			}
 		>
+			<div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
+				@budgetField(form, admin.BudgetBaseField, "Base share (%)", components.Input(form.budgetFieldInput(admin.BudgetBaseField, state.input.BaseShare, budgetPercentAttributes())))
+			</div>
 			<p class={ components.Hint }>{ budgetScheduleHint }</p>
 			if len(state.input.Rows) > 0 {
 				<ol class="divide-y rounded-lg border">
@@ -84,9 +90,13 @@ templ budgetForm(path, csrf string, budget admin.AccountBudgetUsage, state budge
 			<div class="flex">
 				@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Size: "sm", Attributes: budgetRowsButton(path, -1)}) {
 					@solar.Add()
-					Add range
+					Add exception window
 				}
 			</div>
+			@budgetPreview(state.input)
+			<noscript>
+				@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Attributes: templ.Attributes{"formaction": budgetPreviewAction(path)}}) { Update preview }
+			</noscript>
 		</div>
 		<div class="flex justify-end">
 			@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: components.Action, Attributes: templ.Attributes{"data-attr:disabled": budgetUnchanged}}) { Save budget }
@@ -97,12 +107,13 @@ templ budgetForm(path, csrf string, budget admin.AccountBudgetUsage, state budge
 templ budgetRow(form formState, path string, index int, row admin.BudgetRow) {
 	{{
 		number := strconv.Itoa(index + 1)
+		clockContext := " of exception window " + number
 		days := admin.BudgetRowField(index, admin.BudgetDaysPart)
 		percent := admin.BudgetRowField(index, admin.BudgetPercentPart)
 	}}
 	<div class="grid gap-3 p-3">
 		<div class="flex items-center justify-between gap-3">
-			<p class="text-sm font-medium">Range { number }</p>
+			<p class="text-sm font-medium">Exception window { number }</p>
 			@components.Button(components.ButtonArgs{Type: "submit", Variant: "ghost", Size: "icon", Attributes: budgetRemoveButton(path, index, number)}) {
 				@solar.Close("")
 			}
@@ -116,7 +127,7 @@ templ budgetRow(form formState, path string, index int, row admin.BudgetRow) {
 					aria-describedby={ form.fieldID(days) + "-note" }
 				}
 			>
-				<legend class="sr-only">Days of range { number }</legend>
+				<legend class="sr-only">Days of exception window { number }</legend>
 				for _, day := range accounts.WeekFromMonday {
 					<label class="flex min-h-10 items-center gap-2 text-sm">
 						// A fieldset cannot take the focus, so a day error focuses its first box.
@@ -130,8 +141,8 @@ templ budgetRow(form formState, path string, index int, row admin.BudgetRow) {
 		// On a phone a time and its clock button need half the row, so the
 		// share goes under the times.
 		<div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
-			@budgetTimeField(form, admin.BudgetRowField(index, admin.BudgetStartPart), "Start", row.Start, false)
-			@budgetTimeField(form, admin.BudgetRowField(index, admin.BudgetEndPart), "End", row.End, true)
+			@budgetTimeField(form, admin.BudgetRowField(index, admin.BudgetStartPart), "Start", clockContext, row.Start, false)
+			@budgetTimeField(form, admin.BudgetRowField(index, admin.BudgetEndPart), "End", clockContext, row.End, true)
 			@budgetField(form, percent, "Share (%)", components.Input(form.budgetFieldInput(percent, row.Percent, budgetPercentAttributes())))
 		</div>
 	</div>
@@ -148,8 +159,8 @@ templ budgetField(form formState, name, label string, control templ.Component) {
 }
 
 // budgetTimeField is a start or an end time. Only an end takes 24:00.
-templ budgetTimeField(form formState, name, label, value string, end bool) {
-	@budgetField(form, name, label, components.TimeInput(form.budgetFieldInput(name, value, budgetTimeAttributes(end)), components.TimePicker{Label: label, AllowDayEnd: end}))
+templ budgetTimeField(form formState, name, label, clockContext, value string, end bool) {
+	@budgetField(form, name, label, components.TimeInput(form.budgetFieldInput(name, value, budgetTimeAttributes(end)), components.TimePicker{Label: label + clockContext, AllowDayEnd: end}))
 }
 
 templ budgetUsage(base string, budgets []admin.AccountBudgetUsage) {

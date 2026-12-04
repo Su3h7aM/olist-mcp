@@ -17,8 +17,10 @@ import (
 // on the names.
 const (
 	BudgetModeField     = "mode"
+	BudgetModeDefault   = "default"
 	BudgetModeFixed     = "fixed"
 	BudgetModeSchedule  = "schedule"
+	BudgetBaseField     = "base_share"
 	BudgetShareField    = "share"    // the share of the fixed mode
 	BudgetScheduleField = "schedule" // the error of the schedule as a whole
 
@@ -33,6 +35,7 @@ const (
 	// BudgetDayEnd is an End only: midnight at the end of the start day. It
 	// is stored as 00:00, which an End also accepts.
 	BudgetDayEnd       = "24:00"
+	budgetMidnight     = "00:00"
 	BudgetStartRule    = "Enter a start time from 00:00 to 23:59, like 08:00."
 	BudgetEndRule      = "Enter an end time from 00:00 to 24:00, like 19:00."
 	BudgetStartPattern = `([01][0-9]|2[0-3]):[0-5][0-9]`
@@ -42,10 +45,15 @@ const (
 // BudgetEndText is the text of a stored End: midnight is the end of the day,
 // so it shows as BudgetDayEnd.
 func BudgetEndText(end accounts.TimeOfDay) string {
-	if end == 0 {
-		return BudgetDayEnd
+	return budgetEndClock(end.String(), BudgetDayEnd)
+}
+
+// budgetEndClock writes either midnight spelling in the requested form.
+func budgetEndClock(text, midnight string) string {
+	if text == BudgetDayEnd || text == budgetMidnight {
+		return midnight
 	}
-	return end.String()
+	return text
 }
 
 const budgetRowPrefix = "range_"
@@ -79,14 +87,11 @@ type BudgetRow struct {
 // BudgetForm is the budget form as the operator typed it. The mode tells
 // which of Share and Rows counts.
 type BudgetForm struct {
-	Mode, Share string
-	Rows        []BudgetRow
+	Mode, Share, BaseShare string
+	Rows                   []BudgetRow
 }
 
-// EditBudget replaces the budget of an account: one share at all times
-// (accounts.FixedSchedule), or the schedule of the rows. The schedule is
-// checked as a whole (accounts.Schedule), so a gap or an overlap is one error
-// on BudgetScheduleField.
+// EditBudget saves the selected budget mode and records the change.
 func (a *Accounts) EditBudget(ctx context.Context, actor Actor, slug string, form BudgetForm) error {
 	schedule, scheduleErr := budgetSchedule(form)
 	if err := collectFormErrors(scheduleErr, validateSlug(slug)); err != nil {
@@ -96,8 +101,10 @@ func (a *Accounts) EditBudget(ctx context.Context, actor Actor, slug string, for
 	return err
 }
 
-func budgetSchedule(form BudgetForm) (accounts.Schedule, error) {
+func budgetSchedule(form BudgetForm) (*accounts.Schedule, error) {
 	switch form.Mode {
+	case BudgetModeDefault:
+		return nil, nil
 	case BudgetModeFixed:
 		percent, err := budgetPercent(BudgetShareField, form.Share)
 		if err != nil {
@@ -105,33 +112,45 @@ func budgetSchedule(form BudgetForm) (accounts.Schedule, error) {
 		}
 		return accounts.FixedSchedule(percent), nil
 	case BudgetModeSchedule:
+		schedule, err := form.exceptionSchedule()
+		if err != nil {
+			return nil, err
+		}
+		if err := schedule.Validate(); err != nil {
+			return nil, FormError{BudgetScheduleField, sentence(err.Error())}
+		}
+		return schedule, nil
 	default:
-		return nil, FormError{BudgetModeField, "Choose a fixed share or a schedule."}
+		return nil, FormError{BudgetModeField, "Choose a budget mode."}
 	}
-	rows := form.Rows
-	if len(rows) == 0 {
-		return nil, FormError{BudgetScheduleField, "Add at least one range."}
-	}
-	schedule := make(accounts.Schedule, 0, len(rows))
-	var problems []error
-	for index, row := range rows {
+}
+
+// Preview shows complete rows while the operator fills in other rows.
+func (form BudgetForm) Preview() (timeline accounts.Timeline, incomplete bool) {
+	schedule, fieldErr := form.exceptionSchedule()
+	timeline, _ = schedule.Expand()
+	return timeline, fieldErr != nil
+}
+
+func (form BudgetForm) exceptionSchedule() (*accounts.Schedule, error) {
+	base, baseErr := budgetPercent(BudgetBaseField, form.BaseShare)
+	schedule := &accounts.Schedule{BaseShare: base, Ranges: make([]accounts.Range, 0, len(form.Rows))}
+	problems := []error{baseErr}
+	for index, row := range form.Rows {
 		start, startErr := budgetTime(BudgetRowField(index, BudgetStartPart), row.Start, BudgetStartRule)
-		end, endErr := budgetTime(BudgetRowField(index, BudgetEndPart), budgetEnd(row.End), BudgetEndRule)
+		end, endErr := budgetTime(BudgetRowField(index, BudgetEndPart), budgetEndClock(row.End, budgetMidnight), BudgetEndRule)
 		percent, percentErr := budgetPercent(BudgetRowField(index, BudgetPercentPart), row.Percent)
 		var daysErr error
-		if row.Days == 0 {
+		if row.Days == 0 || row.Days > accounts.AllWeekdays {
 			daysErr = FormError{BudgetRowField(index, BudgetDaysPart), "Choose at least one day."}
 		}
-		problems = append(problems, daysErr, startErr, endErr, percentErr)
-		schedule = append(schedule, accounts.Range{Days: row.Days, Start: start, End: end, Percent: percent})
+		if err := collectFormErrors(daysErr, startErr, endErr, percentErr); err != nil {
+			problems = append(problems, err)
+			continue
+		}
+		schedule.Ranges = append(schedule.Ranges, accounts.Range{Days: row.Days, Start: start, End: end, Percent: percent})
 	}
-	if err := collectFormErrors(problems...); err != nil {
-		return nil, err
-	}
-	if err := schedule.Validate(); err != nil {
-		return nil, FormError{BudgetScheduleField, sentence(err.Error())}
-	}
-	return schedule, nil
+	return schedule, collectFormErrors(problems...)
 }
 
 func budgetTime(field, text, rule string) (accounts.TimeOfDay, error) {
@@ -140,14 +159,6 @@ func budgetTime(field, text, rule string) (accounts.TimeOfDay, error) {
 		return 0, FormError{field, rule}
 	}
 	return at, nil
-}
-
-// budgetEnd reads BudgetDayEnd as the midnight that ends the day.
-func budgetEnd(text string) string {
-	if text == BudgetDayEnd {
-		return accounts.TimeOfDay(0).String()
-	}
-	return text
 }
 
 func budgetPercent(field, text string) (int, error) {

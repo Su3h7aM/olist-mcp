@@ -21,7 +21,7 @@ type AccountStore interface {
 	AccountSummaries(context.Context) ([]storage.AccountSummary, error)
 	AddAccount(context.Context, string, string, string, []byte, storage.AuditEvent) (accounts.Account, error)
 	RenameAccount(context.Context, string, string, storage.AuditEvent) error
-	UpdateBudgetSchedule(context.Context, string, accounts.Schedule, storage.AuditEvent) (string, error)
+	UpdateBudgetSchedule(context.Context, string, *accounts.Schedule, storage.AuditEvent) (string, error)
 	DisableAccount(context.Context, string, storage.AuditEvent) error
 	EnableAccount(context.Context, string, storage.AuditEvent) error
 	UpdateClientCredentials(context.Context, string, string, []byte, storage.AuditEvent) error

@@ -52,11 +52,9 @@ func Seed(ctx context.Context, pool *pgxpool.Pool, store *storage.Store) (map[st
 		ids[account.Slug] = account.ID
 		if example.slug == "central" {
 			weekdays := accounts.WeekdaySet(time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday)
-			schedule := accounts.Schedule{
+			schedule := &accounts.Schedule{BaseShare: 80, Ranges: []accounts.Range{
 				{Days: weekdays, Start: 8 * 60, End: 18 * 60, Percent: 25},
-				{Days: weekdays, Start: 18 * 60, End: 8 * 60, Percent: 80},
-				{Days: accounts.WeekdaySet(time.Saturday, time.Sunday), Start: 8 * 60, End: 8 * 60, Percent: 80},
-			}
+			}}
 			if _, err := store.UpdateBudgetSchedule(ctx, account.Slug, schedule, storage.AuditEvent{Action: "account.budget"}); err != nil {
 				return nil, err
 			}

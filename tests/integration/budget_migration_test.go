@@ -3,10 +3,12 @@
 package integration
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
@@ -92,4 +94,19 @@ func TestBudgetScheduleMigration(t *testing.T) {
 			t.Errorf("%s budget = %+v, want fixed %d%%", account.Slug, account.Budget, percent)
 		}
 	}
+	for _, tc := range []struct{ name, json string }{
+		{"empty array", `[]`},
+		{"scalar", `50`},
+		{"empty object", `{}`},
+		{"missing ranges", `{"base_share":50}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := pool.Exec(t.Context(), `UPDATE accounts SET budget_schedule=$1::jsonb WHERE slug='new_account'`, tc.json)
+			var pgErr *pgconn.PgError
+			if !errors.As(err, &pgErr) || pgErr.Code != "23514" {
+				t.Fatalf("budget_schedule %s: got %v, want SQLSTATE 23514", tc.json, err)
+			}
+		})
+	}
+
 }

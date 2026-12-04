@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"math"
-	"slices"
 	"sync"
 	"time"
 
@@ -33,7 +32,7 @@ type Budget struct {
 	// percent is the share in effect, for both quotas. It follows schedule
 	// through shareTimer, which fires at each boundary of the schedule.
 	percent    int
-	schedule   accounts.Schedule
+	timeline   accounts.Timeline
 	shareTimer Timer
 	shareID    uint64
 }
@@ -180,16 +179,17 @@ func (b *Budget) usage() BudgetUsage {
 	return usage
 }
 
-// SetSchedule sets the weekly share of the account. An empty schedule uses
+// SetSchedule sets the weekly share of the account. A nil schedule uses
 // the default share. The rates change now and at each boundary of the
 // schedule, without clearing blocks, tokens or queued work.
-func (b *Budget) SetSchedule(schedule accounts.Schedule) error {
-	if err := schedule.Validate(); err != nil {
+func (b *Budget) SetSchedule(schedule *accounts.Schedule) error {
+	timeline, err := schedule.Expand()
+	if err != nil {
 		return fmt.Errorf("ratelimit: %w", err)
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.schedule = slices.Clone(schedule)
+	b.timeline = timeline
 	b.applyShare(b.cfg.Clock.Now())
 	return nil
 }
@@ -199,8 +199,8 @@ func (b *Budget) SetSchedule(schedule accounts.Schedule) error {
 func (b *Budget) applyShare(now time.Time) {
 	var next time.Time
 	b.percent = b.cfg.DefaultPercent
-	if !b.schedule.UsesDefault() {
-		b.percent, next = b.schedule.At(now)
+	if len(b.timeline) > 0 {
+		b.percent, next = b.timeline.At(now)
 	}
 	for kind := range b.quotas {
 		b.quotas[kind].updateRate(now, b.percent)

@@ -1,0 +1,49 @@
+.budget-preview-grid {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    column-gap: calc(var(--spacing) * 2);
+    row-gap: calc(var(--spacing) * 2);
+}
+
+.budget-preview-axis {
+    grid-column: 2;
+    display: flex;
+    justify-content: space-between;
+}
+
+.budget-preview-bar {
+    display: block;
+    fill: currentColor;
+}
+
+.budget-preview-key {
+    width: calc(var(--spacing) * 3);
+    height: calc(var(--spacing) * 2);
+    background-color: currentColor;
+}
+
+.budget-band-base {
+    color: var(--color-muted-foreground);
+}
+
+.budget-band-exception {
+    color: var(--color-primary);
+}
+
+.budget-band-overlap {
+    color: var(--color-destructive);
+}
+
+rect.budget-band-base {
+    height: 4px;
+    y: 3px;
+}
+
+rect.budget-band-exception,
+rect.budget-band-overlap {
+    height: 10px;
+}
+
+.budget-preview-key.budget-band-base {
+    height: var(--spacing);
+}

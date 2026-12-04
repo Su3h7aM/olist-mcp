@@ -16,44 +16,41 @@ func local(day, hour, minute, second int) time.Time {
 
 // businessSchedule gives 10% from Monday to Friday between 08:00 and 18:00
 // and 90% the rest of the week.
-func businessSchedule() accounts.Schedule {
+func businessSchedule() *accounts.Schedule {
 	weekdays := accounts.WeekdaySet(time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday)
-	weekend := accounts.WeekdaySet(time.Saturday, time.Sunday)
-	return accounts.Schedule{
+	return &accounts.Schedule{BaseShare: 90, Ranges: []accounts.Range{
 		{Days: weekdays, Start: 8 * 60, End: 18 * 60, Percent: 10},
-		{Days: weekdays, Start: 18 * 60, End: 8 * 60, Percent: 90},
-		{Days: weekend, Start: 8 * 60, End: 8 * 60, Percent: 90},
-	}
+	}}
 }
 
 // correctedSchedule gives 20% from Monday to Friday until 19:00, 80% until
 // midnight, and 100% on the weekend. Each midnight end is "24:00" in the form.
-func correctedSchedule() accounts.Schedule {
+func correctedSchedule() *accounts.Schedule {
 	weekdays := accounts.WeekdaySet(time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday)
 	weekend := accounts.WeekdaySet(time.Saturday, time.Sunday)
-	return accounts.Schedule{
+	return &accounts.Schedule{BaseShare: 90, Ranges: []accounts.Range{
 		{Days: weekdays, Start: 0, End: 19 * 60, Percent: 20},
 		{Days: weekdays, Start: 19 * 60, End: 0, Percent: 80},
 		{Days: weekend, Start: 0, End: 0, Percent: 100},
-	}
+	}}
 }
 
 // dayAndNightSchedule is the schedule of D0088: 25% from Monday to Friday
 // between 07:00 and 19:00, 75% for the rest of each weekday (19:00 to 07:00
 // wraps inside the day), and 100% on the weekend.
-func dayAndNightSchedule() accounts.Schedule {
+func dayAndNightSchedule() *accounts.Schedule {
 	weekdays := accounts.WeekdaySet(time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday)
 	weekend := accounts.WeekdaySet(time.Saturday, time.Sunday)
-	return accounts.Schedule{
+	return &accounts.Schedule{BaseShare: 90, Ranges: []accounts.Range{
 		{Days: weekdays, Start: 7 * 60, End: 19 * 60, Percent: 25},
 		{Days: weekdays, Start: 19 * 60, End: 7 * 60, Percent: 75},
 		{Days: weekend, Start: 0, End: 0, Percent: 100},
-	}
+	}}
 }
 
 // newScheduledBudget returns a budget on a fake clock that starts at the given
 // time, with Olist limits of 60 reads and 30 writes a minute.
-func newScheduledBudget(t *testing.T, at time.Time, schedule accounts.Schedule) (*Budget, *fakeClock) {
+func newScheduledBudget(t *testing.T, at time.Time, schedule *accounts.Schedule) (*Budget, *fakeClock) {
 	t.Helper()
 	clock := newFakeClock()
 	clock.now = at
@@ -200,7 +197,7 @@ func TestEmptyScheduleReturnsToTheDefault(t *testing.T) {
 		clock.advance(24 * time.Hour)
 		assertShare(t, budget, 50)
 		// An invalid schedule changes nothing.
-		if err := budget.SetSchedule(accounts.Schedule{{Days: accounts.AllWeekdays, Percent: 101}}); err == nil {
+		if err := budget.SetSchedule(&accounts.Schedule{BaseShare: 90, Ranges: []accounts.Range{{Days: accounts.AllWeekdays, Percent: 101}}}); err == nil {
 			t.Fatal("invalid schedule accepted")
 		}
 		assertShare(t, budget, 50)

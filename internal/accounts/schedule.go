@@ -1,6 +1,7 @@
 package accounts
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"errors"
@@ -98,119 +99,162 @@ func (r Range) spans() (parts [2]span, n int) {
 	return parts, 1
 }
 
-// Schedule is the weekly share of an account. An empty schedule means that
-// the account uses the default share. A schedule that is not empty covers
-// every minute of the week once, with no gap and no overlap (Validate).
-type Schedule []Range
-
-// UsesDefault reports that the account has no schedule of its own.
-func (s Schedule) UsesDefault() bool { return len(s) == 0 }
-
-// FixedSchedule is one share at all times: one range of 24 hours from
-// midnight on every day.
-func FixedSchedule(percent int) Schedule { return Schedule{{Days: AllWeekdays, Percent: percent}} }
-
-// FixedShare returns the share of a schedule that FixedSchedule makes. ok is
-// false for any other schedule.
-func (s Schedule) FixedShare() (percent int, ok bool) {
-	if len(s) != 1 || s[0] != FixedSchedule(s[0].Percent)[0] {
-		return 0, false
-	}
-	return s[0].Percent, true
+// Schedule is the weekly share of an account. A nil schedule uses the
+// environment default. The base share applies outside the exception ranges.
+type Schedule struct {
+	BaseShare int     `json:"base_share"`
+	Ranges    []Range `json:"ranges"`
 }
 
-// Validate checks every range and the cover of the week. The error of the
-// cover names the first gap or overlap, with its weekday and time.
-func (s Schedule) Validate() error {
-	_, err := s.intervals()
+func (s *Schedule) UsesDefault() bool { return s == nil }
+
+// FixedSchedule uses the existing whole-week range to identify Fixed share.
+// An empty range list can therefore stay in Schedule mode after a save.
+func FixedSchedule(percent int) *Schedule {
+	return &Schedule{BaseShare: percent, Ranges: []Range{{Days: AllWeekdays, Percent: percent}}}
+}
+
+func (s *Schedule) FixedShare() (percent int, ok bool) {
+	if s == nil || len(s.Ranges) != 1 || s.Ranges[0] != (Range{Days: AllWeekdays, Percent: s.BaseShare}) {
+		return 0, false
+	}
+	return s.BaseShare, true
+}
+
+func (s *Schedule) Validate() error {
+	_, err := s.Expand()
 	return err
 }
 
-// weekMinute is a minute of the week from Monday 00:00, so that the first gap
-// or overlap of a week is the first one that an operator reads.
+// DayEnd is the 24:00 boundary of one day.
+const DayEnd = TimeOfDay(minutesPerDay)
+
+// Segment is part of one weekday. Row is the one-based exception row, or 0
+// for the base share. An overlap has no effective share.
+type Segment struct {
+	Day        time.Weekday
+	Start, End TimeOfDay
+	Percent    int
+	Row        int
+	Overlap    bool
+}
+
+// Timeline is the resolved week in day and time order, starting on Monday.
+type Timeline []Segment
+
+type boundary struct {
+	minute int
+	row    int
+	end    int // zero for an end boundary
+}
+
+// Expand resolves each day, including gaps filled by the base share and
+// all overlapping spans. It also returns the first overlap error.
+func (s *Schedule) Expand() (Timeline, error) {
+	if s == nil {
+		return nil, nil
+	}
+	if !ValidBudgetPercent(s.BaseShare) {
+		return nil, errors.New("base share must be from 1 to 100 percent")
+	}
+	var days [7][]boundary
+	for index, r := range s.Ranges {
+		row := index + 1
+		switch {
+		case r.Days == 0 || r.Days > AllWeekdays:
+			return nil, fmt.Errorf("range %d needs at least one weekday", row)
+		case !r.Start.Valid() || !r.End.Valid():
+			return nil, fmt.Errorf("range %d needs times from 00:00 to 23:59", row)
+		case !ValidBudgetPercent(r.Percent):
+			return nil, fmt.Errorf("range %d needs a share from 1 to 100 percent", row)
+		}
+		parts, n := r.spans()
+		for _, day := range WeekFromMonday {
+			if r.Days.Has(day) {
+				for _, part := range parts[:n] {
+					days[day] = append(days[day], boundary{part.start, row, part.end}, boundary{part.end, row, 0})
+				}
+			}
+		}
+	}
+	week := make(Timeline, 0, len(WeekFromMonday)+2*len(s.Ranges))
+	var firstOverlap error
+	for _, day := range WeekFromMonday {
+		events := days[day]
+		slices.SortFunc(events, func(a, b boundary) int {
+			return cmp.Compare(a.minute, b.minute)
+		})
+		var active []boundary // sorted by row so ties report the same pair
+		for start := 0; start < minutesPerDay; {
+			for len(events) > 0 && events[0].minute == start {
+				event := events[0]
+				events = events[1:]
+				i, _ := slices.BinarySearchFunc(active, event.row, func(a boundary, row int) int {
+					return cmp.Compare(a.row, row)
+				})
+				if event.end == 0 {
+					active = slices.Delete(active, i, i+1)
+				} else {
+					active = slices.Insert(active, i, event)
+				}
+			}
+			end := minutesPerDay
+			if len(events) > 0 {
+				end = events[0].minute
+			}
+			segment := Segment{Day: day, Start: TimeOfDay(start), End: TimeOfDay(end)}
+			switch len(active) {
+			case 0:
+				segment.Percent = s.BaseShare
+			case 1:
+				segment.Row = active[0].row
+				segment.Percent = s.Ranges[segment.Row-1].Percent
+			default:
+				segment.Overlap = true
+				if firstOverlap == nil {
+					a, b := active[0], active[1]
+					firstOverlap = fmt.Errorf("ranges %d and %d overlap on %s from %s to %s", a.row, b.row, day, segment.Start, TimeOfDay(min(a.end, b.end)))
+				}
+			}
+			week = append(week, segment)
+			start = end
+		}
+	}
+	return week, firstOverlap
+}
+
 func weekMinute(day time.Weekday, at TimeOfDay) int {
 	return (int(day)+6)%7*minutesPerDay + int(at)
 }
 
-func describeWeekMinute(minute int) string {
-	return WeekFromMonday[minute/minutesPerDay%7].String() + " " + TimeOfDay(minute%minutesPerDay).String()
+// At returns the effective share and the next instant when it changes.
+func (s *Schedule) At(t time.Time) (percent int, next time.Time) {
+	week, err := s.Expand()
+	if err != nil {
+		return 0, time.Time{}
+	}
+	return week.At(t)
 }
 
-// interval is the part of the week with one share: [start, end) in week minutes.
-type interval struct {
-	start, end int
-	percent    int
-	row        int
-}
-
-// intervals checks the schedule and returns its cover, sorted by start.
-func (s Schedule) intervals() ([]interval, error) {
-	var list []interval
-	for row, r := range s {
-		switch {
-		case r.Days == 0 || r.Days > AllWeekdays:
-			return nil, fmt.Errorf("range %d needs at least one weekday", row+1)
-		case !r.Start.Valid() || !r.End.Valid():
-			return nil, fmt.Errorf("range %d needs times from 00:00 to 23:59", row+1)
-		case !ValidBudgetPercent(r.Percent):
-			return nil, fmt.Errorf("range %d needs a share from 1 to 100 percent", row+1)
-		}
-		for _, day := range WeekFromMonday {
-			if !r.Days.Has(day) {
-				continue
-			}
-			dayStart := weekMinute(day, 0)
-			parts, n := r.spans()
-			for _, part := range parts[:n] {
-				list = append(list, interval{dayStart + part.start, dayStart + part.end, r.Percent, row})
-			}
-		}
-	}
-	if len(list) == 0 {
-		return nil, nil
-	}
-	// Row order breaks a tie, so an overlap always names the same two rows.
-	slices.SortFunc(list, func(a, b interval) int { return cmp.Or(cmp.Compare(a.start, b.start), cmp.Compare(a.row, b.row)) })
-	covered, owner := 0, 0
-	for _, iv := range list {
-		switch {
-		case iv.start > covered:
-			return nil, fmt.Errorf("no range covers %s to %s", describeWeekMinute(covered), describeWeekMinute(iv.start))
-		case iv.start < covered:
-			return nil, fmt.Errorf("ranges %d and %d overlap at %s", min(owner, iv.row)+1, max(owner, iv.row)+1, describeWeekMinute(iv.start))
-		}
-		covered, owner = iv.end, iv.row
-	}
-	if covered < minutesPerWeek {
-		return nil, fmt.Errorf("no range covers %s to %s", describeWeekMinute(covered), describeWeekMinute(minutesPerWeek))
-	}
-	return list, nil
-}
-
-// At returns the share in effect at t and the instant of its next change, or
-// the zero time when the share never changes. A boundary between two ranges
-// with the same share is no change. The schedule must be valid and not empty.
-func (s Schedule) At(t time.Time) (percent int, next time.Time) {
-	list, err := s.intervals()
-	if err != nil || len(list) == 0 {
+// At evaluates a timeline from a valid schedule. Adjacent segments with the
+// same share do not cause a rate change.
+func (week Timeline) At(t time.Time) (percent int, next time.Time) {
+	if len(week) == 0 {
 		return 0, time.Time{}
 	}
 	local := t.In(ScheduleZone)
 	weekStart := time.Date(local.Year(), local.Month(), local.Day()-(int(local.Weekday())+6)%7, 0, 0, 0, 0, ScheduleZone)
 	minute := weekMinute(local.Weekday(), TimeOfDay(local.Hour()*60+local.Minute()))
-	index := sort.Search(len(list), func(i int) bool { return list[i].start > minute }) - 1
-	percent, end := list[index].percent, list[index].end
-	for step := 1; ; step++ {
-		if step > len(list) {
-			return percent, time.Time{}
+	index := sort.Search(len(week), func(i int) bool { return weekMinute(week[i].Day, week[i].End) > minute })
+	percent = week[index].Percent
+	for step := 1; step < len(week); step++ {
+		following := week[(index+step)%len(week)]
+		if following.Percent != percent {
+			start := weekMinute(following.Day, following.Start) + (index+step)/len(week)*minutesPerWeek
+			return percent, time.Date(weekStart.Year(), weekStart.Month(), weekStart.Day()+start/minutesPerDay, start%minutesPerDay/60, start%60, 0, 0, ScheduleZone)
 		}
-		following := list[(index+step)%len(list)]
-		if following.percent != percent {
-			break
-		}
-		end = following.end + (index+step)/len(list)*minutesPerWeek
 	}
-	return percent, time.Date(weekStart.Year(), weekStart.Month(), weekStart.Day()+end/minutesPerDay, end%minutesPerDay/60, end%60, 0, 0, ScheduleZone)
+	return percent, time.Time{}
 }
 
 // rangeJSON is the stored form of a range: weekday numbers (Sunday is 0) and
@@ -253,9 +297,49 @@ func (r *Range) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// MarshalJSON writes the object format with an array even for zero ranges.
+func (s Schedule) MarshalJSON() ([]byte, error) {
+	type stored Schedule
+	value := stored(s)
+	if value.Ranges == nil {
+		value.Ranges = []Range{}
+	}
+	return json.Marshal(value)
+}
+
+// UnmarshalJSON reads new objects and the full-week legacy arrays from 059.
+func (s *Schedule) UnmarshalJSON(data []byte) error {
+	data = bytes.TrimSpace(data)
+	type stored Schedule
+	if len(data) == 0 || data[0] != '[' {
+		return json.Unmarshal(data, (*stored)(s))
+	}
+	var ranges []Range
+	if err := json.Unmarshal(data, &ranges); err != nil {
+		return err
+	}
+	if len(ranges) == 0 {
+		return errors.New("legacy schedule needs at least one range")
+	}
+	// The legacy format covers the whole week. Its first share only matters
+	// if an operator later removes one of the old ranges.
+	value := Schedule{BaseShare: ranges[0].Percent, Ranges: ranges}
+	week, err := value.Expand()
+	if err != nil {
+		return err
+	}
+	for _, segment := range week {
+		if segment.Row == 0 {
+			return fmt.Errorf("legacy schedule has no range on %s from %s to %s", segment.Day, segment.Start, segment.End)
+		}
+	}
+	*s = value
+	return nil
+}
+
 // ParseSchedule reads the stored form of a schedule and validates it.
-func ParseSchedule(data []byte) (Schedule, error) {
-	var s Schedule
+func ParseSchedule(data []byte) (*Schedule, error) {
+	var s *Schedule
 	if err := json.Unmarshal(data, &s); err != nil {
 		return nil, err
 	}

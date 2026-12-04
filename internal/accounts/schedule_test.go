@@ -29,79 +29,87 @@ func rng(t *testing.T, days Weekdays, start, end string, percent int) Range {
 
 func TestScheduleValidate(t *testing.T) {
 	// The whole week in one range: 24 hours on each day.
-	whole := Schedule{{Days: AllWeekdays, Percent: 40}}
+	whole := &Schedule{BaseShare: 50, Ranges: []Range{{Days: AllWeekdays, Percent: 40}}}
 	// Business hours, then the rest of each weekday night and the weekend.
-	businessAndRest := func(t *testing.T) Schedule {
-		return Schedule{
+	businessAndRest := func(t *testing.T) *Schedule {
+		return &Schedule{BaseShare: 50, Ranges: []Range{
 			rng(t, weekdays, "08:00", "18:00", 10),
 			rng(t, weekdays, "18:00", "08:00", 90),
 			// Equal times cover the whole of Saturday and Sunday.
 			rng(t, weekend, "08:00", "08:00", 90),
-		}
+		}}
 	}
 	for _, tc := range []struct {
 		name     string
-		schedule func(t *testing.T) Schedule
+		schedule func(t *testing.T) *Schedule
 		want     string // empty: valid
 	}{
-		{"default", func(*testing.T) Schedule { return nil }, ""},
-		{"whole week in one range", func(*testing.T) Schedule { return whole }, ""},
+		{"default", func(*testing.T) *Schedule { return nil }, ""},
+		{"base only", func(*testing.T) *Schedule { return &Schedule{BaseShare: 50} }, ""},
+		{"invalid base", func(*testing.T) *Schedule { return &Schedule{BaseShare: 101} }, "base share must be from 1 to 100 percent"},
+		{"whole week in one range", func(*testing.T) *Schedule { return whole }, ""},
 		{"business hours and the rest", businessAndRest, ""},
-		{"range across midnight on every day", func(t *testing.T) Schedule {
-			return Schedule{rng(t, AllWeekdays, "22:00", "06:00", 80), rng(t, AllWeekdays, "06:00", "22:00", 20)}
+		{"range across midnight on every day", func(t *testing.T) *Schedule {
+			return &Schedule{BaseShare: 50, Ranges: []Range{rng(t, AllWeekdays, "22:00", "06:00", 80), rng(t, AllWeekdays, "06:00", "22:00", 20)}}
 		}, ""},
-		{"Sunday night wraps inside Sunday", func(t *testing.T) Schedule {
-			return Schedule{rng(t, WeekdaySet(time.Sunday), "20:00", "08:00", 70), rng(t, WeekdaySet(time.Sunday), "08:00", "20:00", 10),
-				rng(t, WeekdaySet(time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday, time.Saturday), "00:00", "00:00", 10)}
+		{"Sunday night wraps inside Sunday", func(t *testing.T) *Schedule {
+			return &Schedule{BaseShare: 50, Ranges: []Range{rng(t, WeekdaySet(time.Sunday), "20:00", "08:00", 70), rng(t, WeekdaySet(time.Sunday), "08:00", "20:00", 10),
+				rng(t, WeekdaySet(time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday, time.Saturday), "00:00", "00:00", 10)}}
 		}, ""},
-		{"Sunday night does not reach Monday", func(t *testing.T) Schedule {
-			return Schedule{rng(t, WeekdaySet(time.Sunday), "20:00", "08:00", 70), rng(t, WeekdaySet(time.Sunday), "08:00", "20:00", 10),
-				rng(t, WeekdaySet(time.Monday), "08:00", "00:00", 10), rng(t, WeekdaySet(time.Tuesday, time.Wednesday, time.Thursday, time.Friday, time.Saturday), "00:00", "00:00", 10)}
-		}, "no range covers Monday 00:00 to Monday 08:00"},
-		{"gap on the weekend", func(t *testing.T) Schedule {
-			return Schedule{rng(t, weekdays, "00:00", "00:00", 50)}
-		}, "no range covers Saturday 00:00 to Monday 00:00"},
-		{"gap inside a day", func(t *testing.T) Schedule {
-			return Schedule{rng(t, weekdays, "08:00", "18:00", 10), rng(t, weekdays, "19:00", "08:00", 90), rng(t, weekend, "08:00", "08:00", 90)}
-		}, "no range covers Monday 18:00 to Monday 19:00"},
-		{"gap at the end of the week", func(t *testing.T) Schedule {
-			return Schedule{rng(t, WeekdaySet(time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday, time.Saturday), "00:00", "00:00", 50),
-				rng(t, WeekdaySet(time.Sunday), "00:00", "23:00", 50)}
-		}, "no range covers Sunday 23:00 to Monday 00:00"},
-		{"overlap", func(t *testing.T) Schedule {
-			return Schedule{rng(t, AllWeekdays, "00:00", "12:00", 10), rng(t, AllWeekdays, "11:00", "00:00", 20)}
-		}, "ranges 1 and 2 overlap at Monday 11:00"},
-		{"overlap through a wrapped range", func(t *testing.T) Schedule {
-			return Schedule{rng(t, WeekdaySet(time.Monday), "22:00", "02:00", 10), rng(t, AllWeekdays, "00:00", "00:00", 20)}
-		}, "ranges 1 and 2 overlap at Monday 00:00"},
-		{"overlap with the morning of a wrapped range", func(t *testing.T) Schedule {
-			return Schedule{rng(t, WeekdaySet(time.Monday), "19:00", "07:00", 75), rng(t, WeekdaySet(time.Monday), "00:00", "08:00", 25)}
-		}, "ranges 1 and 2 overlap at Monday 00:00"},
-		{"overlap with the evening of a wrapped range", func(t *testing.T) Schedule {
-			return Schedule{rng(t, WeekdaySet(time.Monday), "19:00", "07:00", 75), rng(t, WeekdaySet(time.Monday), "07:00", "20:00", 25)}
-		}, "ranges 1 and 2 overlap at Monday 19:00"},
-		{"gap inside a wrapped day", func(t *testing.T) Schedule {
-			return Schedule{rng(t, AllWeekdays, "19:00", "07:00", 75), rng(t, AllWeekdays, "08:00", "19:00", 25)}
-		}, "no range covers Monday 07:00 to Monday 08:00"},
-		{"equal starts name the first rows in row order", func(t *testing.T) Schedule {
-			return Schedule{rng(t, AllWeekdays, "00:00", "00:00", 10), rng(t, AllWeekdays, "00:00", "12:00", 20), rng(t, AllWeekdays, "00:00", "06:00", 30)}
-		}, "ranges 1 and 2 overlap at Monday 00:00"},
-		{"equal starts in reverse row order", func(t *testing.T) Schedule {
-			return Schedule{rng(t, AllWeekdays, "00:00", "06:00", 30), rng(t, AllWeekdays, "00:00", "12:00", 20), rng(t, AllWeekdays, "00:00", "00:00", 10)}
-		}, "ranges 1 and 2 overlap at Monday 00:00"},
+		{"Sunday night does not reach Monday", func(t *testing.T) *Schedule {
+			return &Schedule{BaseShare: 50, Ranges: []Range{rng(t, WeekdaySet(time.Sunday), "20:00", "08:00", 70), rng(t, WeekdaySet(time.Sunday), "08:00", "20:00", 10),
+				rng(t, WeekdaySet(time.Monday), "08:00", "00:00", 10), rng(t, WeekdaySet(time.Tuesday, time.Wednesday, time.Thursday, time.Friday, time.Saturday), "00:00", "00:00", 10)}}
+		}, ""},
+		{"gap on the weekend", func(t *testing.T) *Schedule {
+			return &Schedule{BaseShare: 50, Ranges: []Range{rng(t, weekdays, "00:00", "00:00", 50)}}
+		}, ""},
+		{"gap inside a day", func(t *testing.T) *Schedule {
+			return &Schedule{BaseShare: 50, Ranges: []Range{rng(t, weekdays, "08:00", "18:00", 10), rng(t, weekdays, "19:00", "08:00", 90), rng(t, weekend, "08:00", "08:00", 90)}}
+		}, ""},
+		{"gap at the end of the week", func(t *testing.T) *Schedule {
+			return &Schedule{BaseShare: 50, Ranges: []Range{rng(t, WeekdaySet(time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday, time.Saturday), "00:00", "00:00", 50),
+				rng(t, WeekdaySet(time.Sunday), "00:00", "23:00", 50)}}
+		}, ""},
+		{"overlap", func(t *testing.T) *Schedule {
+			return &Schedule{BaseShare: 50, Ranges: []Range{rng(t, AllWeekdays, "00:00", "12:00", 10), rng(t, AllWeekdays, "11:00", "00:00", 20)}}
+		}, "ranges 1 and 2 overlap on Monday from 11:00 to 12:00"},
+		{"overlap through a wrapped range", func(t *testing.T) *Schedule {
+			return &Schedule{BaseShare: 50, Ranges: []Range{rng(t, WeekdaySet(time.Monday), "22:00", "02:00", 10), rng(t, AllWeekdays, "00:00", "00:00", 20)}}
+		}, "ranges 1 and 2 overlap on Monday from 00:00 to 02:00"},
+		{"overlap with the morning of a wrapped range", func(t *testing.T) *Schedule {
+			return &Schedule{BaseShare: 50, Ranges: []Range{rng(t, WeekdaySet(time.Monday), "19:00", "07:00", 75), rng(t, WeekdaySet(time.Monday), "00:00", "08:00", 25)}}
+		}, "ranges 1 and 2 overlap on Monday from 00:00 to 07:00"},
+		{"overlap with the evening of a wrapped range", func(t *testing.T) *Schedule {
+			return &Schedule{BaseShare: 50, Ranges: []Range{rng(t, WeekdaySet(time.Monday), "19:00", "07:00", 75), rng(t, WeekdaySet(time.Monday), "07:00", "20:00", 25)}}
+		}, "ranges 1 and 2 overlap on Monday from 19:00 to 20:00"},
+		{"gap inside a wrapped day", func(t *testing.T) *Schedule {
+			return &Schedule{BaseShare: 50, Ranges: []Range{rng(t, AllWeekdays, "19:00", "07:00", 75), rng(t, AllWeekdays, "08:00", "19:00", 25)}}
+		}, ""},
+		{"equal starts name the first rows in row order", func(t *testing.T) *Schedule {
+			return &Schedule{BaseShare: 50, Ranges: []Range{rng(t, AllWeekdays, "00:00", "00:00", 10), rng(t, AllWeekdays, "00:00", "12:00", 20), rng(t, AllWeekdays, "00:00", "06:00", 30)}}
+		}, "ranges 1 and 2 overlap on Monday from 00:00 to 12:00"},
+		{"equal starts in reverse row order", func(t *testing.T) *Schedule {
+			return &Schedule{BaseShare: 50, Ranges: []Range{rng(t, AllWeekdays, "00:00", "06:00", 30), rng(t, AllWeekdays, "00:00", "12:00", 20), rng(t, AllWeekdays, "00:00", "00:00", 10)}}
+		}, "ranges 1 and 2 overlap on Monday from 00:00 to 06:00"},
 		// The schedule of the report: the weekend ended at noon.
-		{"weekend that ends at noon leaves a gap", func(t *testing.T) Schedule {
-			return Schedule{rng(t, weekdays, "00:00", "19:00", 20), rng(t, weekdays, "19:00", "00:00", 80), rng(t, weekend, "00:00", "12:00", 100)}
-		}, "no range covers Saturday 12:00 to Sunday 00:00"},
+		{"weekend that ends at noon leaves a gap", func(t *testing.T) *Schedule {
+			return &Schedule{BaseShare: 50, Ranges: []Range{rng(t, weekdays, "00:00", "19:00", 20), rng(t, weekdays, "19:00", "00:00", 80), rng(t, weekend, "00:00", "12:00", 100)}}
+		}, ""},
 		{"corrected schedule with midnight ends", correctedSchedule, ""},
 		{"day and night of each weekday, and whole weekend days", dayAndNight, ""},
-		{"equal times that are not midnight cover the whole day", func(t *testing.T) Schedule {
-			return Schedule{rng(t, AllWeekdays, "08:00", "08:00", 40)}
+		{"equal times that are not midnight cover the whole day", func(t *testing.T) *Schedule {
+			return &Schedule{BaseShare: 50, Ranges: []Range{rng(t, AllWeekdays, "08:00", "08:00", 40)}}
 		}, ""},
-		{"no weekday", func(t *testing.T) Schedule { return Schedule{rng(t, 0, "08:00", "18:00", 10)} }, "range 1 needs at least one weekday"},
-		{"share too high", func(*testing.T) Schedule { return Schedule{{Days: AllWeekdays, Percent: 101}} }, "range 1 needs a share from 1 to 100 percent"},
-		{"share zero", func(*testing.T) Schedule { return Schedule{{Days: AllWeekdays}} }, "range 1 needs a share from 1 to 100 percent"},
-		{"time out of range", func(*testing.T) Schedule { return Schedule{{Days: AllWeekdays, Start: 24 * 60, Percent: 10}} }, "range 1 needs times from 00:00 to 23:59"},
+		{"no weekday", func(t *testing.T) *Schedule {
+			return &Schedule{BaseShare: 50, Ranges: []Range{rng(t, 0, "08:00", "18:00", 10)}}
+		}, "range 1 needs at least one weekday"},
+		{"share too high", func(*testing.T) *Schedule {
+			return &Schedule{BaseShare: 50, Ranges: []Range{{Days: AllWeekdays, Percent: 101}}}
+		}, "range 1 needs a share from 1 to 100 percent"},
+		{"share zero", func(*testing.T) *Schedule { return &Schedule{BaseShare: 50, Ranges: []Range{{Days: AllWeekdays}}} }, "range 1 needs a share from 1 to 100 percent"},
+		{"time out of range", func(*testing.T) *Schedule {
+			return &Schedule{BaseShare: 50, Ranges: []Range{{Days: AllWeekdays, Start: 24 * 60, Percent: 10}}}
+		}, "range 1 needs times from 00:00 to 23:59"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := tc.schedule(t).Validate()
@@ -117,21 +125,21 @@ func TestScheduleValidate(t *testing.T) {
 
 // correctedSchedule is the schedule of the report after the fix: 20% on
 // weekdays until 19:00, 80% until midnight, and 100% on the weekend.
-func correctedSchedule(t *testing.T) Schedule {
-	return Schedule{rng(t, weekdays, "00:00", "19:00", 20), rng(t, weekdays, "19:00", "00:00", 80), rng(t, weekend, "00:00", "00:00", 100)}
+func correctedSchedule(t *testing.T) *Schedule {
+	return &Schedule{BaseShare: 50, Ranges: []Range{rng(t, weekdays, "00:00", "19:00", 20), rng(t, weekdays, "19:00", "00:00", 80), rng(t, weekend, "00:00", "00:00", 100)}}
 }
 
 // dayAndNight is the schedule of D0088: 25% on weekdays from 07:00 to 19:00,
 // 75% for the rest of each weekday (19:00 to 07:00 wraps inside the day), and
 // 100% on the weekend. The form shows each weekend End of 00:00 as 24:00.
-func dayAndNight(t *testing.T) Schedule {
-	return Schedule{rng(t, weekdays, "07:00", "19:00", 25), rng(t, weekdays, "19:00", "07:00", 75), rng(t, weekend, "00:00", "00:00", 100)}
+func dayAndNight(t *testing.T) *Schedule {
+	return &Schedule{BaseShare: 50, Ranges: []Range{rng(t, weekdays, "07:00", "19:00", 25), rng(t, weekdays, "19:00", "07:00", 75), rng(t, weekend, "00:00", "00:00", 100)}}
 }
 
 func TestScheduleAtMidnightBoundaries(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
-		schedule func(t *testing.T) Schedule
+		schedule func(t *testing.T) *Schedule
 		when     time.Time
 		percent  int
 		next     time.Time
@@ -160,6 +168,31 @@ func TestScheduleAtMidnightBoundaries(t *testing.T) {
 	}
 }
 
+func TestExpandSeparatesBaseExceptionAndOverlap(t *testing.T) {
+	monday := WeekdaySet(time.Monday)
+	schedule := &Schedule{BaseShare: 75, Ranges: []Range{
+		rng(t, monday, "19:00", "07:00", 25),
+		rng(t, monday, "06:00", "08:00", 50),
+	}}
+	week, err := schedule.Expand()
+	if err == nil || err.Error() != "ranges 1 and 2 overlap on Monday from 06:00 to 07:00" {
+		t.Fatalf("Expand overlap = %v", err)
+	}
+	want := []Segment{
+		{Day: time.Monday, Start: 0, End: 360, Row: 1, Percent: 25},
+		{Day: time.Monday, Start: 360, End: 420, Overlap: true},
+		{Day: time.Monday, Start: 420, End: 480, Row: 2, Percent: 50},
+		{Day: time.Monday, Start: 480, End: 1140, Percent: 75},
+		{Day: time.Monday, Start: 1140, End: DayEnd, Row: 1, Percent: 25},
+	}
+	for _, day := range WeekFromMonday[1:] {
+		want = append(want, Segment{Day: day, End: DayEnd, Percent: 75})
+	}
+	if !slices.Equal(week, want) {
+		t.Fatalf("Expand = %+v, want %+v", week, want)
+	}
+}
+
 func TestRangeSpans(t *testing.T) {
 	for _, tc := range []struct {
 		start, end string
@@ -183,11 +216,12 @@ func TestFixedShare(t *testing.T) {
 	if percent, ok := FixedSchedule(35).FixedShare(); !ok || percent != 35 || FixedSchedule(35).Validate() != nil {
 		t.Fatalf("FixedSchedule(35).FixedShare() = %d, %t", percent, ok)
 	}
-	for name, schedule := range map[string]Schedule{
+	for name, schedule := range map[string]*Schedule{
 		"default":         nil,
-		"some days":       {rng(t, weekdays, "00:00", "00:00", 35)},
-		"24 hours from 8": {rng(t, AllWeekdays, "08:00", "08:00", 35)},
-		"two ranges":      {rng(t, AllWeekdays, "00:00", "12:00", 35), rng(t, AllWeekdays, "12:00", "00:00", 35)},
+		"some days":       {BaseShare: 35, Ranges: []Range{rng(t, weekdays, "00:00", "00:00", 35)}},
+		"base only":       {BaseShare: 35},
+		"24 hours from 8": {BaseShare: 35, Ranges: []Range{rng(t, AllWeekdays, "08:00", "08:00", 35)}},
+		"two ranges":      {BaseShare: 35, Ranges: []Range{rng(t, AllWeekdays, "00:00", "12:00", 35), rng(t, AllWeekdays, "12:00", "00:00", 35)}},
 	} {
 		if percent, ok := schedule.FixedShare(); ok {
 			t.Errorf("%s: FixedShare() = %d, true", name, percent)
@@ -214,11 +248,7 @@ func at(day int, hour, minute int) time.Time {
 }
 
 func TestScheduleAt(t *testing.T) {
-	schedule := Schedule{
-		rng(t, weekdays, "08:00", "18:00", 10),
-		rng(t, weekdays, "18:00", "08:00", 90),
-		rng(t, weekend, "08:00", "08:00", 90),
-	}
+	schedule := &Schedule{BaseShare: 90, Ranges: []Range{rng(t, weekdays, "08:00", "18:00", 10)}}
 	if err := schedule.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -245,37 +275,38 @@ func TestScheduleAt(t *testing.T) {
 			}
 		})
 	}
-	if percent, next := (Schedule{{Days: AllWeekdays, Percent: 40}}).At(at(3, 9, 0)); percent != 40 || !next.IsZero() {
+	if percent, next := FixedSchedule(40).At(at(3, 9, 0)); percent != 40 || !next.IsZero() {
 		t.Fatalf("whole week range: At = %d, %s", percent, next)
 	}
 	// Two ranges with the same share are no change.
-	same := Schedule{rng(t, AllWeekdays, "00:00", "12:00", 30), rng(t, AllWeekdays, "12:00", "00:00", 30)}
+	same := &Schedule{BaseShare: 30, Ranges: []Range{rng(t, AllWeekdays, "00:00", "12:00", 30), rng(t, AllWeekdays, "12:00", "00:00", 30)}}
 	if percent, next := same.At(at(1, 5, 0)); percent != 30 || !next.IsZero() {
 		t.Fatalf("same share: At = %d, %s", percent, next)
 	}
 }
 
 func TestScheduleJSONRoundTrip(t *testing.T) {
-	schedule := Schedule{
+	schedule := &Schedule{BaseShare: 50, Ranges: []Range{
 		rng(t, weekdays, "08:00", "18:00", 10),
 		rng(t, weekdays, "18:00", "08:00", 90),
 		rng(t, weekend, "08:00", "08:00", 90),
-	}
+	}}
 	data, err := json.Marshal(schedule)
 	if err != nil {
 		t.Fatal(err)
 	}
 	const want = `[{"days":[1,2,3,4,5],"start":"08:00","end":"18:00","percent":10},{"days":[1,2,3,4,5],"start":"18:00","end":"08:00","percent":90},{"days":[0,6],"start":"08:00","end":"08:00","percent":90}]`
-	if string(data) != want {
+	if string(data) != `{"base_share":50,"ranges":`+want+`}` {
 		t.Fatalf("schedule JSON = %s", data)
 	}
-	got, err := ParseSchedule(data)
-	if err != nil || len(got) != len(schedule) {
-		t.Fatalf("ParseSchedule = %v, %v", got, err)
-	}
-	for i := range got {
-		if got[i] != schedule[i] {
-			t.Errorf("range %d = %+v, want %+v", i, got[i], schedule[i])
+	for index, encoded := range [][]byte{data, []byte(want)} {
+		got, err := ParseSchedule(encoded)
+		base := 50
+		if index == 1 {
+			base = 10
+		}
+		if err != nil || got.BaseShare != base || !slices.Equal(got.Ranges, schedule.Ranges) {
+			t.Fatalf("ParseSchedule(%s) = %v, %v", encoded, got, err)
 		}
 	}
 	for _, bad := range []string{
