@@ -140,8 +140,8 @@ func TestSyncPageStates(t *testing.T) {
 		action      string
 	}{
 		"current":  {row: []string{">Current<", resourceProgressText(len(replica.SyncedResources())), resourceProgressBar(len(replica.SyncedResources())), "4 min old"}, detail: []string{resourceProgressText(len(replica.SyncedResources())), resourceProgressBar(len(replica.SyncedResources())), ">4 min ago<", "List age 4 min"}},
-		"behind":   {row: []string{"Needs attention", "Behind: all resources", resourceProgressText(0), "3 h old"}, detail: []string{resourceProgressText(0), ">Behind<", ">3 h ago<"}},
-		"failed":   {row: []string{"Needs attention", resourceProgressText(len(replica.SyncedResources())), "Last attempt failed: all resources"}, detail: []string{resourceProgressText(len(replica.SyncedResources())), ">Current<", "A sync attempt failed: Orders, Receivables", "The sync retries by itself. This message clears when the sync works again."}},
+		"behind":   {row: []string{"Needs attention", fmt.Sprintf("%d behind", len(replica.SyncedResources())), resourceProgressText(0), "3 h old"}, detail: []string{resourceProgressText(0), ">Behind<", ">3 h ago<"}},
+		"failed":   {row: []string{"Needs attention", resourceProgressText(len(replica.SyncedResources())), fmt.Sprintf("%d failed", len(replica.SyncedResources()))}, detail: []string{resourceProgressText(len(replica.SyncedResources())), ">Current<", ">Orders, Receivables", "The sync retries by itself. This message clears when the sync works again."}},
 		"loading":  {row: []string{">Loading<", resourceProgressText(0)}, detail: []string{resourceProgressText(0), ">Incomplete<", "List incomplete"}},
 		"fresh":    {row: []string{">Not started<", resourceProgressText(0)}, detail: []string{resourceProgressText(0), ">Not started<"}},
 		"pending":  {row: []string{"Pending authorization", "Sync waits for authorization"}, detail: []string{">Not started<"}, action: "Authorize in Olist"},
@@ -186,11 +186,11 @@ func TestSyncPageStates(t *testing.T) {
 
 	// The account dialog that "Open account" puts in place of this one keeps the
 	// address of the Sync list to return to.
-	mustContain(t, "return address", f.detail("current"), `data-preserve-attr="data-back"`)
+	mustContain(t, "detail patch", f.detail("current"), `data-preserve-attr="data-back"`, `max-w-[60rem]`)
 
 	// The address of a detail shows the list with the dialog over it.
 	loaded := f.get("/sync/behind", http.StatusOK)
-	mustContain(t, "loaded detail", loaded, `id="detail-dialog"`, `data-back="/operator/sync"`, `<li id="sync-row-current"`)
+	mustContain(t, "loaded detail", loaded, `id="detail-dialog"`, `max-w-[60rem]`, `data-back="/operator/sync"`, `<li id="sync-row-current"`)
 	f.get("/sync/unknown", http.StatusNotFound)
 }
 
@@ -213,10 +213,12 @@ func TestSyncPageExplainsFailuresOncePerCause(t *testing.T) {
 	store.cover(account, replica.Orders, synced(time.Minute, replica.CoverageSyncFailed))
 	store.cover(account, replica.Receivables, synced(time.Minute, replica.Receivables.SyncFailure()))
 	store.cover(account, replica.Payables, synced(time.Minute, replica.CoverageAuthorizationRequired))
-	mustContain(t, "row", listRow(t, f.get("/sync", http.StatusOK), "north"), "Last attempt failed: Orders, Receivables")
+	row := listRow(t, f.get("/sync", http.StatusOK), "north")
+	mustContain(t, "row", row, "2 failed")
+	mustNotContain(t, "row", row, "Orders", "Receivables", "Payables")
 	detail := f.detail("north")
 	mustContain(t, "notices", detail,
-		"A sync attempt failed: Orders, Receivables", "A sync attempt failed: Payables", "The account is authorized now")
+		">Orders, Receivables</span>", ">Payables</span>", "The account is authorized now")
 	for text, want := range map[string]int{"A sync attempt failed": 2, "The sync retries by itself.": 1} {
 		if got := strings.Count(detail, text); got != want {
 			t.Errorf("%q shown %d times, want %d", text, got, want)
@@ -227,9 +229,12 @@ func TestSyncPageExplainsFailuresOncePerCause(t *testing.T) {
 func TestSyncPageNeverShowsRecordedText(t *testing.T) {
 	f, store := newSyncFixture(t)
 	const recorded = `status 500: {"access_token":"fake-upstream-secret","cliente":"Maria Teste"}`
-	store.add(summary("north", "North Store", accounts.StatusActive), synced(time.Minute, recorded))
+	account := summary("north", "North Store", accounts.StatusActive)
+	store.add(account, synced(time.Minute, ""))
+	store.cover(account, replica.Orders, synced(time.Minute, recorded))
 	body := f.get("/sync", http.StatusOK)
-	mustContain(t, "failure", body, "Last attempt failed", "1 up to date · 0 loading · 1 needs attention")
+	mustContain(t, "failure", listRow(t, body, "north"), ">1 failed<")
+	mustContain(t, "summary", body, "1 up to date · 0 loading · 1 needs attention")
 	for _, page := range []string{body, f.detail("north")} {
 		mustNotContain(t, "failure", page, "status 500", "fake-upstream-secret", "Maria Teste", "access_token")
 	}
@@ -320,13 +325,13 @@ func TestSyncPageShowsLoadProgress(t *testing.T) {
 	mustContain(t, "mixed summary", body, "0 up to date · 1 loading · 1 needs attention")
 	row = listRow(t, body, "north")
 	mustContain(t, "mixed row", row, "Needs attention", resourceProgressText(1), load,
-		`max="3400" value="1200"`, `class="min-w-0 break-words">Behind: Payables`,
-		`class="break-words text-destructive">Last attempt failed: Products`)
+		`max="3400" value="1200"`, "1 behind · 1 failed")
+	mustNotContain(t, "mixed row", row, "Payables", "Products")
 	if got := strings.Count(row, `data-slot="badge"`); got != 1 {
 		t.Errorf("%d badges in the mixed row", got)
 	}
 	mustContain(t, "mixed detail", f.detail("north"), resourceProgressText(1), resourceProgressBar(1),
-		"List: 1,200 of 3,400 (35%) · about 3 h left", ">Behind<", "A sync attempt failed: Products")
+		"List: 1,200 of 3,400 (35%) · about 3 h left", ">Behind<", ">Products</span>")
 
 	// Without a recent load there is no estimate.
 	store.loaded = 0

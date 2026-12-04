@@ -8,11 +8,11 @@ import (
 )
 
 // rowDetail is one row of a list, shown in a dialog over it. url is the address of
-// the detail and back is the address of its list. wide marks a detail with a
-// long form in it.
+// the detail, back is the address of its list, and width sets its maximum-width
+// class when it needs more space.
 type rowDetail struct {
 	title, url, back string
-	wide             bool
+	width            string
 	body             templ.Component
 }
 

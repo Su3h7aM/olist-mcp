@@ -62,15 +62,22 @@ func seedSync(ctx context.Context, pool *pgxpool.Pool, ids map[string]string) er
 			}
 		}
 	}
+	mixed := map[replica.Resource]demoSync{
+		replica.Orders:      {age: 5 * time.Hour, failed: true, records: 4210},
+		replica.Receivables: {age: 7 * time.Minute, records: 980},
+		replica.Contacts:    {stage: ordersync.StageDetail, records: 655, total: 655, loaded: 270, recent: 55},
+		replica.Products:    {age: 9 * time.Minute, records: 312},
+		replica.Payables:    {age: 12 * time.Hour, records: 90},
+	}
+	resources := replica.SyncedResources()
+	for i, resource := range resources[:min(30, len(resources))] {
+		if _, seeded := mixed[resource]; !seeded {
+			mixed[resource] = demoSync{age: 10 * time.Hour, failed: i%3 != 0, records: 20 + i}
+		}
+	}
 	for slug, states := range map[string]map[replica.Resource]demoSync{
 		currentAccount: everyResource(demoSync{age: 3 * time.Minute}),
-		mixedAccount: {
-			replica.Orders:      {age: 5 * time.Hour, failed: true, records: 4210},
-			replica.Receivables: {age: 7 * time.Minute, records: 980},
-			replica.Contacts:    {stage: ordersync.StageDetail, records: 655, total: 655, loaded: 270, recent: 55},
-			replica.Products:    {age: 9 * time.Minute, records: 312},
-			replica.Payables:    {age: 12 * time.Hour, records: 90},
-		},
+		mixedAccount:   mixed,
 		loadingAccount: {
 			replica.Orders:      {stage: ordersync.StageList, records: 1200, total: 3400, recent: 400},
 			replica.Receivables: {stage: ordersync.StageDetail, records: 860, total: 860, loaded: 540, recent: 120},

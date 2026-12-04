@@ -22,6 +22,8 @@ const (
 	// WideDialog is the dialog of a detail that holds a long form: as wide as
 	// WideFormPage. Modal keeps it inside the window at every width.
 	WideDialog = "max-w-5xl"
+	// SyncDetailDialog takes two thirds of the full list column.
+	SyncDetailDialog = "max-w-[60rem]"
 	// Section is the padding of each card section; sections after the first
 	// add Separated.
 	Section   = "px-4 py-5 sm:px-6"

@@ -13,6 +13,7 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
+	"github.com/Su3h7aM/olist-mcp/internal/web/components"
 )
 
 func (d dashboard) syncPage(w http.ResponseWriter, r *http.Request, current session) {
@@ -39,6 +40,7 @@ func (d dashboard) syncDetailPage(w http.ResponseWriter, r *http.Request, curren
 		title: list[at].Account.Name,
 		url:   d.base + "/sync/" + slug,
 		back:  d.base + "/sync",
+		width: components.SyncDetailDialog,
 		body:  syncDetail(d.base, current.csrf, list[at], now),
 	}
 	d.showDetail(w, r, view, func(dialog templ.Component) {
@@ -92,6 +94,7 @@ func syncSummary(list []admin.AccountSync) string {
 // that is behind is loaded but not up to date.
 type syncProgress struct {
 	current, total int64
+	behind, failed int
 	loading        bool
 }
 
@@ -103,6 +106,11 @@ func initialSyncProgress(account admin.AccountSync) syncProgress {
 			progress.current++
 		case admin.SyncIncomplete:
 			progress.loading = true
+		case admin.SyncBehind:
+			progress.behind++
+		}
+		if resource.Failure == admin.SyncFailed {
+			progress.failed++
 		}
 	}
 	return progress
@@ -112,22 +120,19 @@ func (p syncProgress) text() string {
 	return grouped(p.current) + " of " + grouped(p.total) + " resources up to date"
 }
 
+func (p syncProgress) attention() string {
+	var counts []string
+	if p.behind > 0 {
+		counts = append(counts, strconv.Itoa(p.behind)+" behind")
+	}
+	if p.failed > 0 {
+		counts = append(counts, strconv.Itoa(p.failed)+" failed")
+	}
+	return strings.Join(counts, " · ")
+}
+
 // resourceLabel names a replica resource in words.
 func resourceLabel(resource string) string { return replica.SyncedResource(resource).Label }
-
-// resourceList names the resources that match, in words.
-func resourceList(account admin.AccountSync, match func(admin.ResourceSync) bool) string {
-	var labels []string
-	for _, resource := range account.Resources {
-		if match(resource) {
-			labels = append(labels, resourceLabel(resource.Resource))
-		}
-	}
-	if len(labels) > 0 && len(labels) == len(account.Resources) {
-		return "all resources"
-	}
-	return strings.Join(labels, ", ")
-}
 
 func syncRowStop(account admin.AccountSync) string {
 	if needsNewCredentials(account.Account) {
@@ -135,14 +140,6 @@ func syncRowStop(account admin.AccountSync) string {
 	}
 	title, _ := syncStop(account)
 	return title
-}
-
-func syncBehind(resource admin.ResourceSync) bool {
-	return resource.State == admin.SyncBehind
-}
-
-func syncFailed(resource admin.ResourceSync) bool {
-	return resource.Failure == admin.SyncFailed
 }
 
 type accountLoad struct {

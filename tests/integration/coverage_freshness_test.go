@@ -52,7 +52,10 @@ func TestDashboardAndMCPUseInternalCoverage(t *testing.T) {
 			}
 		}
 		page, row := syncDetail(t, g, session, company, replica.Orders)
-		if !strings.Contains(row, ">"+test.state+"<") || strings.Contains(page, "A sync attempt failed: "+replica.Orders.Label) != test.failed {
+		_, notice, _ := strings.Cut(page, "A sync attempt failed:")
+		notice, _, _ = strings.Cut(notice, "</p>")
+		failed := strings.Contains(notice, ">"+replica.Orders.Label+"</span>")
+		if !strings.Contains(row, ">"+test.state+"<") || failed != test.failed {
 			t.Fatalf("dashboard: expected %s, failed=%v, got %s", test.state, test.failed, row)
 		}
 		before := e.olist.callCount()
@@ -115,7 +118,7 @@ func TestDashboardShowsProgressWithStaleCoverage(t *testing.T) {
 	mixedProgress := fmt.Sprintf("%d of %d resources up to date", total-2, total)
 	completeProgress := fmt.Sprintf("%d of %d resources up to date", total, total)
 	for slug, fragments := range map[string][]string{
-		mixed:    {"Needs attention", mixedProgress, "Behind: Payables", `value="100" aria-label="Contacts initial load"`},
+		mixed:    {"Needs attention", mixedProgress, ">1 behind<", `value="100" aria-label="Contacts initial load"`},
 		complete: {">Current<", completeProgress, fmt.Sprintf(`value="%d" aria-label="Resources up to date"`, total)},
 	} {
 		_, row, found := strings.Cut(page, `<li id="sync-row-`+slug+`"`)
@@ -123,6 +126,9 @@ func TestDashboardShowsProgressWithStaleCoverage(t *testing.T) {
 			t.Fatalf("missing account %s", slug)
 		}
 		row, _, _ = strings.Cut(row, "</li>")
+		if strings.Contains(row, replica.Payables.Label) {
+			t.Errorf("%s row lists the behind resource %s", slug, replica.Payables.Label)
+		}
 		for _, fragment := range fragments {
 			if !strings.Contains(row, fragment) {
 				t.Errorf("%s row missing %q", slug, fragment)
@@ -135,6 +141,10 @@ func TestDashboardShowsProgressWithStaleCoverage(t *testing.T) {
 	if !strings.Contains(resource, "List: 100 of 400 (25%)") {
 		t.Error("Contacts detail does not show progress")
 	}
+	payables := syncResourceRow(t, page, replica.Payables)
+	if !strings.Contains(payables, ">"+replica.Payables.Label+"<") || !strings.Contains(payables, ">Behind<") {
+		t.Error("Payables detail does not show the behind state")
+	}
 	_, detail, _ := strings.Cut(page, `id="detail-dialog"`)
 	if !strings.Contains(detail, mixedProgress) {
 		t.Error("sync detail does not show account progress")
@@ -146,10 +156,18 @@ func TestDashboardShowsProgressWithStaleCoverage(t *testing.T) {
 func syncDetail(t *testing.T, g *instance, session, account string, resource replica.Resource) (page, row string) {
 	t.Helper()
 	res := g.send(request{url: g.callback + "/sync/" + account, header: map[string]string{"Cookie": "gateway_session=" + session}})
-	_, row, found := strings.Cut(res.body, `<li id="sync-resource-`+resource.Name+`"`)
-	if res.status != http.StatusOK || !found {
-		t.Fatalf("sync detail of %s: HTTP %d, resource found %v", account, res.status, found)
+	if res.status != http.StatusOK {
+		t.Fatalf("sync detail of %s: HTTP %d", account, res.status)
+	}
+	return res.body, syncResourceRow(t, res.body, resource)
+}
+
+func syncResourceRow(t *testing.T, page string, resource replica.Resource) string {
+	t.Helper()
+	_, row, found := strings.Cut(page, `<li id="sync-resource-`+resource.Name+`"`)
+	if !found {
+		t.Fatalf("sync detail is missing resource %s", resource.Name)
 	}
 	row, _, _ = strings.Cut(row, "</li>")
-	return res.body, row
+	return row
 }

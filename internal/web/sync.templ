@@ -45,9 +45,18 @@ templ syncRow(base string, account admin.AccountSync, shared map[string]bool) {
 	{{
 		summary := account.Account
 		stop := syncRowStop(account)
+		active := summary.Status == accounts.StatusActive
+		var progress syncProgress
+		rowClass := "grid grid-cols-[minmax(0,1fr)_auto] content-center items-center gap-x-3 gap-y-1 lg:grid-cols-[minmax(0,2fr)_10rem_minmax(0,3fr)_8rem_5rem] lg:gap-x-6"
+		if active {
+			progress = initialSyncProgress(account)
+			rowClass += " min-h-36 lg:min-h-24"
+		} else {
+			rowClass += " min-h-14"
+		}
 	}}
 	<li id={ "sync-row-" + summary.Slug } { filterRow(summary.Name, summary.Slug)... }>
-		@rowLink(base+"/sync/"+summary.Slug, "grid min-h-14 grid-cols-[minmax(0,1fr)_auto] content-center items-center gap-x-3 gap-y-1.5 lg:grid-cols-[minmax(0,2fr)_10rem_minmax(0,3fr)_minmax(0,2fr)_5rem] lg:gap-x-6") {
+		@rowLink(base+"/sync/"+summary.Slug, rowClass) {
 			<span class="flex min-w-0 flex-wrap items-baseline gap-x-2">
 				<span class="min-w-0 text-sm font-medium break-words">{ summary.Name }</span>
 				if shared[strings.ToLower(summary.Name)] {
@@ -57,13 +66,12 @@ templ syncRow(base string, account admin.AccountSync, shared map[string]bool) {
 			<span class="justify-self-end lg:justify-self-start">
 				@syncBadge(account)
 			</span>
-			<span class={ "grid min-w-0 gap-1.5 text-sm break-words text-muted-foreground", templ.KV("col-span-2 lg:col-span-1", summary.Status == accounts.StatusActive) }>
-				if summary.Status == accounts.StatusActive {
-					{{ progress := initialSyncProgress(account) }}
+			<span class={ "grid min-w-0 gap-1.5 text-sm break-words text-muted-foreground", templ.KV("col-span-2 lg:col-span-1", active) }>
+				if active {
 					<span class="text-foreground">{ progress.text() }</span>
 					{{ row, loading := rowLoad(account) }}
 					if loading {
-						<span>{ row.text() }</span>
+						<span class="text-xs">{ row.text() }</span>
 					}
 					if row.load.Of > 0 {
 						@components.Progress(row.load.Done, row.load.Of, row.resource+" initial load")
@@ -74,20 +82,17 @@ templ syncRow(base string, account admin.AccountSync, shared map[string]bool) {
 					<span>{ stop }</span>
 				}
 			</span>
-			<span class="grid min-w-0 gap-1.5 text-sm text-muted-foreground empty:hidden lg:col-start-4 lg:empty:block">
-				if summary.Status == accounts.StatusActive {
+			<span class="grid min-w-0 gap-1.5 text-sm text-muted-foreground tabular-nums empty:hidden lg:col-start-4 lg:empty:block">
+				if active {
 					if stop != "" {
 						<span>{ stop }</span>
 					}
-					if behind := resourceList(account, syncBehind); behind != "" {
-						@components.Notice("") { Behind: { behind } }
-					}
-					if failed := resourceList(account, syncFailed); failed != "" {
-						<span class="break-words text-destructive">Last attempt failed: { failed }</span>
+					if attention := progress.attention(); attention != "" {
+						<span>{ attention }</span>
 					}
 				}
 			</span>
-			<span class="col-start-2 justify-self-end text-xs whitespace-nowrap text-muted-foreground tabular-nums empty:hidden lg:col-start-5">
+			<span class={ "col-start-2 justify-self-end text-xs whitespace-nowrap text-muted-foreground tabular-nums empty:hidden lg:col-start-5", templ.KV("row-start-3 lg:row-start-1", active) }>
 				if age, ok := account.DataAge(); ok {
 					{ span(age) } old
 				}
@@ -154,7 +159,7 @@ templ syncDetail(base, csrf string, account admin.AccountSync, now time.Time) {
 		<div class={ components.Section, components.Separated, "*:first:mt-0" }>
 			for _, notice := range notices {
 				@errorPanel(notice.help) {
-					A sync attempt failed: { strings.Join(notice.resources, ", ") }
+					A sync attempt failed: <span class="font-normal text-muted-foreground">{ strings.Join(notice.resources, ", ") }</span>
 				}
 			}
 		</div>
@@ -175,7 +180,7 @@ templ syncDetail(base, csrf string, account admin.AccountSync, now time.Time) {
 // syncResource is one resource of an account: what the replica holds, and
 // how far its initial load is.
 templ syncResource(resource admin.ResourceSync, now time.Time) {
-	<li id={ "sync-resource-" + resource.Resource } class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 px-4 py-3 sm:grid-cols-[7rem_7rem_minmax(0,1fr)] sm:px-6">
+	<li id={ "sync-resource-" + resource.Resource } class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 px-4 py-3 sm:grid-cols-[minmax(7rem,1fr)_7rem_minmax(0,3fr)] sm:px-6">
 		<h3 class="text-sm font-medium">{ resourceLabel(resource.Resource) }</h3>
 		<span class="justify-self-end sm:justify-self-start">
 			@components.Badge(syncStateTone(resource.State)) {

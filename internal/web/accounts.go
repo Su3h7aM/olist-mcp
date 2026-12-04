@@ -12,6 +12,7 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/server"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
+	"github.com/Su3h7aM/olist-mcp/internal/web/components"
 	"github.com/a-h/templ"
 	"github.com/starfederation/datastar-go/datastar"
 )
@@ -110,7 +111,7 @@ func (d dashboard) showAddPage(w http.ResponseWriter, r *http.Request, current s
 	target := d.addAccountTarget(r, first)
 	body := addAccountForm(current.csrf, form, target)
 	if opensDetail(r) {
-		view := rowDetail{title: "Add account", url: d.base + "/add", back: target.back, wide: true, body: body}
+		view := rowDetail{title: "Add account", url: d.base + "/add", back: target.back, width: components.WideDialog, body: body}
 		openDetailDialog(w, r, view)
 		return
 	}

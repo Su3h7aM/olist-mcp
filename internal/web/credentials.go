@@ -10,6 +10,7 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
+	"github.com/Su3h7aM/olist-mcp/internal/web/components"
 	"github.com/a-h/templ"
 	"github.com/starfederation/datastar-go/datastar"
 )
@@ -55,7 +56,7 @@ func (d dashboard) showAddCredential(w http.ResponseWriter, r *http.Request, cur
 	target := d.addCredentialTarget(r, first)
 	body := addCredentialForm(current.csrf, form, target)
 	if opensDetail(r) {
-		view := rowDetail{title: "Add credential", url: d.base + "/credentials/add", back: target.back, wide: true, body: body}
+		view := rowDetail{title: "Add credential", url: d.base + "/credentials/add", back: target.back, width: components.WideDialog, body: body}
 		openDetailDialog(w, r, view)
 		return
 	}
@@ -168,7 +169,7 @@ func (d dashboard) readCredential(w http.ResponseWriter, r *http.Request) (crede
 
 func (d dashboard) credentialView(current session, data credentialData, rate formState, now time.Time, note notice) rowDetail {
 	return rowDetail{
-		title: data.credential.Name, url: d.credentialPath(data.credential.ID), back: d.base + "/credentials", wide: true,
+		title: data.credential.Name, url: d.credentialPath(data.credential.ID), back: d.base + "/credentials", width: components.WideDialog,
 		body: credentialDetail(d.base, current.csrf, data.credential, data.accounts, data.denials, rate, now, note),
 	}
 }

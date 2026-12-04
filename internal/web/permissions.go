@@ -14,6 +14,7 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/policy"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
+	"github.com/Su3h7aM/olist-mcp/internal/web/components"
 	"github.com/starfederation/datastar-go/datastar"
 )
 
@@ -511,7 +512,7 @@ func (d dashboard) showPermissions(w http.ResponseWriter, r *http.Request, curre
 		path := d.credentialPath(credential.ID)
 		// The query of the request also holds the Datastar signals.
 		address := editorAddress(path, r.URL.Query()["account"]...)
-		d.showDetail(w, r, rowDetail{title: editorAction(form.loaded), url: address, back: d.base + "/credentials", wide: true, body: dialogEditor(path, current.csrf, form)}, nil)
+		d.showDetail(w, r, rowDetail{title: editorAction(form.loaded), url: address, back: d.base + "/credentials", width: components.WideDialog, body: dialogEditor(path, current.csrf, form)}, nil)
 		return
 	}
 	page := func() {

@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"strings"
 
 	"github.com/Su3h7aM/olist-mcp/internal/web/components"
@@ -67,19 +68,13 @@ templ detailDialog(view rowDetail, loaded bool) {
 			attributes["data-back"] = view.back
 		}
 	}}
-	{{
-		class := "max-w-2xl"
-		if view.wide {
-			class = components.WideDialog
-		}
-	}}
 	if part, _ := fragmentOf(ctx); part.part == partDialog {
 		@detailBody(view)
 	} else {
 	@components.Modal(components.ModalArgs{
 		ID:         "detail-dialog",
 		LabelledBy: "detail-title",
-		Class:      class,
+		Class:      cmp.Or(view.width, "max-w-2xl"),
 		Open:       true,
 		OnShow:     "el.dataset.back = el.dataset.back || location.pathname + location.search; history.replaceState(null, '', " + jsString(view.url) + ")",
 		Attributes: attributes,

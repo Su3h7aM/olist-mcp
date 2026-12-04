@@ -1,7 +1,7 @@
 ---
 id: 0153
 title: Compact uniform Sync list rows and 960px responsive Sync detail dialog
-status: open
+status: done
 phase: 4
 depends_on: []
 touches:
@@ -9,13 +9,19 @@ touches:
   - internal/web/sync.templ
   - internal/web/sync_templ.go
   - internal/web/sync_test.go
+  - internal/web/accounts.go
+  - internal/web/credentials.go
+  - internal/web/permissions.go
   - internal/web/detail.go
   - internal/web/detail.templ
   - internal/web/detail_templ.go
   - internal/web/detail_test.go
   - internal/web/components/layout.go
   - internal/web/assets/dashboard.css
+  - tests/integration/coverage_freshness_test.go
+  - tests/integration/dashboard_demo_seed_test.go
   - tests/dashboarddemo/fixture/seed.go
+  - tests/dashboarddemo/fixture/sync.go
 ---
 
 # Compact uniform Sync list rows and 960px responsive Sync detail dialog
@@ -43,16 +49,51 @@ Live visual review of the Sync page (`user-sync-1.png`, `user-sync-2.png` in `.a
 
 ## Acceptance criteria
 
-- [ ] Sync list rows have a clean, uncluttered layout with uniform/consistent height across accounts even when an account has 15+ behind or failed resources (details remain inside the Sync detail dialog).
-- [ ] Sync detail dialog measures `960px` wide at `1440px`, `1280px`, and `1024px` viewports, and shrinks cleanly without horizontal overflow at `900px`, `640px`, and `390px`.
-- [ ] Visual inspection completed: before/after screenshots saved in `.agents/scratch/0153/` (Sync list and Sync detail dialog at `390px`, `640px`, `900px`, `1024px`, `1440px` in light and dark themes) and visually verified by opening the PNG files.
-- [ ] `mise run generate` is clean, `go test -race ./internal/web/...` passes, and `mise run gate` passes.
-- [ ] Temporary demo stopped by exact PID only; port `8788` (`olist-dashboard-demo`) left untouched.
+- [x] Sync list rows have a clean, uncluttered layout with uniform/consistent height across accounts even when an account has 15+ behind or failed resources (details remain inside the Sync detail dialog).
+- [x] Sync detail dialog measures `960px` wide at `1440px`, `1280px`, and `1024px` viewports, and shrinks cleanly without horizontal overflow at `900px`, `640px`, and `390px`.
+- [x] Visual inspection completed: before/after screenshots saved in `.agents/scratch/0153/` (Sync list and Sync detail dialog at `390px`, `640px`, `900px`, `1024px`, `1440px` in light and dark themes) and visually verified by opening the PNG files.
+- [x] `mise run generate` is clean, `go test -race ./internal/web/...` passes, and `mise run gate` passes.
+- [x] Temporary demo stopped by exact PID only; port `8788` (`olist-dashboard-demo`) left untouched.
 
 ## Log
 
+- 2026-12-04. Updated the integration tests for the compact list count, the resource names and status in the detail, and the larger East Depot fixture. The demo test requires the five original resources and at least 25 resources with coverage and 15 with failures.
+- 2026-12-04. The dialog has one width field. The four existing wide-dialog callers in `accounts.go`, `credentials.go` and `permissions.go` use `components.WideDialog`. The dense demo account is in `tests/dashboarddemo/fixture/sync.go`, which holds the Sync fixture data.
 - 2026-12-04: Issue opened from developer live visual feedback and screenshots (`user-sync-1.png`, `user-sync-2.png`).
 
 ## Result
+
+Sync rows show plain counts of resources that are behind and resources whose last sync attempt failed. The detail dialog shows each resource, the failed resource names grouped by cause, and recovery guidance. East Depot exercises 27 behind and 18 failed resources. The current and loading accounts have the same row height as East Depot in each measured layout. The first preview showed a 2 px difference at 390 px. The final row spacing removed it.
+
+| Viewport (px) | Active row height (px), including divider | Sync dialog width (px) |
+| ---: | ---: | ---: |
+| 390 | 145 | 343 |
+| 639 | 145 | 592 |
+| 640 | 145 | 593 |
+| 900 | 145 | 853 |
+| 1024 | 97 | 960 |
+| 1280 | 97 | 960 |
+| 1440 | 97 | 960 |
+| 1920 | 97 | 960 |
+| 2560 | 97 | 960 |
+
+Results match in light and dark. At narrow widths Chromium reserves 15 px for the page scrollbar in addition to the two 16 px modal gutters. The page and dialog have no horizontal overflow. Contrast for the count text is 6.12:1 in light and 6.43:1 in dark. The full row measurements are in `.agents/scratch/0153/report.json`. The baseline measurements are in `.agents/scratch/0153/before-report.json`.
+
+Checked click, Enter, Ctrl+click, filter retention, direct load with JavaScript off, reload, Escape with focus return, Close, backdrop dismissal, Tab inside the modal, and theme persistence. Chromium reported zero console errors on the measured Sync pages. The Add account dialog measured 1024 px at a 1440 px viewport.
+
+Opened both reference screenshots, [user-sync-1.png](../../scratch/0153/user-sync-1.png) and [user-sync-2.png](../../scratch/0153/user-sync-2.png), and each capture in the table. The final list has one line of counts on East Depot and the long Valley account wraps on the phone. The detail uses columns on desktop and wraps the resource facts on the phone. The Close control stays visible after scrolling to the last resource.
+
+| Viewport | Baseline PNGs | Final PNGs |
+| --- | --- | --- |
+| 390 px | `.agents/scratch/0153/before-list-390-light.png`<br>`.agents/scratch/0153/before-list-390-dark.png`<br>`.agents/scratch/0153/before-detail-390-light.png`<br>`.agents/scratch/0153/before-detail-390-dark.png` | `.agents/scratch/0153/after-list-390-light.png`<br>`.agents/scratch/0153/after-list-390-dark.png`<br>`.agents/scratch/0153/after-detail-390-light.png`<br>`.agents/scratch/0153/after-detail-390-dark.png` |
+| 640 px | `.agents/scratch/0153/before-list-640-light.png`<br>`.agents/scratch/0153/before-list-640-dark.png`<br>`.agents/scratch/0153/before-detail-640-light.png`<br>`.agents/scratch/0153/before-detail-640-dark.png` | `.agents/scratch/0153/after-list-640-light.png`<br>`.agents/scratch/0153/after-list-640-dark.png`<br>`.agents/scratch/0153/after-detail-640-light.png`<br>`.agents/scratch/0153/after-detail-640-dark.png` |
+| 900 px | `.agents/scratch/0153/before-list-900-light.png`<br>`.agents/scratch/0153/before-list-900-dark.png`<br>`.agents/scratch/0153/before-detail-900-light.png`<br>`.agents/scratch/0153/before-detail-900-dark.png` | `.agents/scratch/0153/after-list-900-light.png`<br>`.agents/scratch/0153/after-list-900-dark.png`<br>`.agents/scratch/0153/after-detail-900-light.png`<br>`.agents/scratch/0153/after-detail-900-dark.png` |
+| 1024 px | `.agents/scratch/0153/before-list-1024-light.png`<br>`.agents/scratch/0153/before-list-1024-dark.png`<br>`.agents/scratch/0153/before-detail-1024-light.png`<br>`.agents/scratch/0153/before-detail-1024-dark.png` | `.agents/scratch/0153/after-list-1024-light.png`<br>`.agents/scratch/0153/after-list-1024-dark.png`<br>`.agents/scratch/0153/after-detail-1024-light.png`<br>`.agents/scratch/0153/after-detail-1024-dark.png` |
+| 1440 px | `.agents/scratch/0153/before-list-1440-light.png`<br>`.agents/scratch/0153/before-list-1440-dark.png`<br>`.agents/scratch/0153/before-detail-1440-light.png`<br>`.agents/scratch/0153/before-detail-1440-dark.png` | `.agents/scratch/0153/after-list-1440-light.png`<br>`.agents/scratch/0153/after-list-1440-dark.png`<br>`.agents/scratch/0153/after-detail-1440-light.png`<br>`.agents/scratch/0153/after-detail-1440-dark.png` |
+| 1920 px | — | `.agents/scratch/0153/after-list-1920-dark.png`<br>`.agents/scratch/0153/after-detail-1920-dark.png` |
+| 2560 px | — | `.agents/scratch/0153/after-list-2560-dark.png`<br>`.agents/scratch/0153/after-detail-2560-dark.png` |
+| 390 px, scrolled | — | `.agents/scratch/0153/after-detail-scrolled-390-light.png`<br>`.agents/scratch/0153/after-detail-scrolled-390-dark.png` |
+
+`mise run generate`, `mise run generate --check`, `go test -race ./internal/web/...` and `mise run gate` passed. Stopped the three isolated demo runs by PID 3240852, 3258008 and 3274099. Port 8822 cleared and `olist-dashboard-demo-postgres-8822` was gone. Port 8788 was still listening.
 
 ## Follow-ups
