@@ -1,11 +1,11 @@
 package web
 
 import (
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -177,23 +177,25 @@ func TestStateChangingActionsNeverRetry(t *testing.T) {
 	}
 	// Nothing else writes such an action: the helper post is the one place.
 	methods := regexp.MustCompile(`@(post|put|patch|delete)\(`)
-	for _, pattern := range []string{"*.go", "*.templ", "components/*.go", "components/*.templ"} {
-		files, err := filepath.Glob(pattern)
+	err := fs.WalkDir(os.DirFS("."), ".", func(file string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		if (!strings.HasSuffix(file, ".go") && !strings.HasSuffix(file, ".templ")) ||
+			strings.HasSuffix(file, "_test.go") || strings.HasSuffix(file, "_templ.go") || file == "forms.go" {
+			return nil
+		}
+		source, err := os.ReadFile(file)
 		if err != nil {
-			t.Fatal(err)
+			return err
 		}
-		for _, file := range files {
-			if strings.HasSuffix(file, "_test.go") || strings.HasSuffix(file, "_templ.go") || file == "forms.go" {
-				continue
-			}
-			source, err := os.ReadFile(file)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if methods.Match(source) {
-				t.Errorf("%s writes a state-changing action: use post in forms.go", file)
-			}
+		if methods.Match(source) {
+			t.Errorf("%s writes a state-changing action: use post in forms.go", file)
 		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 	// The rendered pages hold none without it either.
 	f := newCredentialsFixture(t)

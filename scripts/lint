@@ -1,8 +1,46 @@
 #!/bin/sh
-#MISE description="Lint Go sources: gofmt check and go vet (warnings are errors)"
+#MISE description="Lint Go sources and POSIX shell scripts (warnings are errors)"
 set -eu
 
 cd -- "$(dirname -- "$0")/.."
+
+# POSIX script policy: #!/bin/sh, set -eu, #MISE on task scripts, syntax clean.
+check_shell() {
+    file=$1
+    sh -n "$file"
+    if command -v dash >/dev/null 2>&1; then
+        dash -n "$file"
+    fi
+}
+
+for script in scripts/*; do
+    [ -f "$script" ] || continue
+    first=$(head -n 1 "$script")
+    if [ "$first" != "#!/bin/sh" ]; then
+        echo "lint: $script must start with #!/bin/sh" >&2
+        exit 1
+    fi
+    if ! head -n 8 "$script" | awk '$0 == "set -eu" { ok=1 } END { exit !ok }'; then
+        echo "lint: $script must enable set -eu near the top" >&2
+        exit 1
+    fi
+    case "$script" in
+        scripts/gateway-healthcheck) ;;
+        *)
+            if ! head -n 8 "$script" | awk '/^#MISE / { ok=1 } END { exit !ok }'; then
+                echo "lint: $script is missing #MISE metadata" >&2
+                exit 1
+            fi
+            ;;
+    esac
+    check_shell "$script"
+done
+
+for lib in scripts/lib/*.sh scripts/backup/pgbackrest scripts/backup/postgres-backup-health; do
+    [ -f "$lib" ] || continue
+    check_shell "$lib"
+done
+
 dirs=$(timeout 120 go list -f '{{.Dir}}' ./...)
 if [ -n "$dirs" ]; then
     unformatted=$(timeout 120 gofmt -l $dirs)

@@ -24,7 +24,7 @@ scripts/build
 echo "gate: Compose" >&2
 scripts/compose-check
 
-echo "gate: replica schema identifiers" >&2
+echo "gate: replica schema identifiers and security catalog" >&2
 (
     . scripts/lib/postgres.sh
     if [ -z "${GATEWAY_TEST_DSN:-}" ]; then
@@ -33,7 +33,7 @@ echo "gate: replica schema identifiers" >&2
         start_postgres postgres "gateway-schema-gate-$$"
         export GATEWAY_TEST_DSN="postgres://postgres@127.0.0.1:$database_port/postgres?sslmode=disable"
     fi
-    timeout 180s go test -tags integration -race -count=1 -timeout 120s ./tests/integration -run '^TestReplicaIdentifiers$'
+    timeout 180s go test -tags integration -race -count=1 -timeout 120s ./tests/integration -run '^TestReplica(Identifiers|SecurityCatalog)$'
 )
 
 echo "gate: secret scan" >&2

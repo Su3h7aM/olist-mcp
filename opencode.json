@@ -10,5 +10,15 @@
       },
       "enabled": true
     }
+  },
+  "tools": {
+    "xerj_memory_store": false,
+    "xerj_memory_recall": false,
+    "xerj_brain_ego": false,
+    "xerj_brain_link": false,
+    "xerj_brain_unlink": false,
+    "xerj_brain_overview": false,
+    "xerj_field_report": false,
+    "xerj_corpus_feedback": false
   }
 }
