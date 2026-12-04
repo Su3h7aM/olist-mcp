@@ -249,7 +249,7 @@ func TestAccountBudgetRejectedScheduleShowsFieldErrors(t *testing.T) {
 	if res.Code != http.StatusBadRequest || store.mutations != 0 {
 		t.Fatalf("bad row = %d, changes %d", res.Code, store.mutations)
 	}
-	mustContain(t, "bad row", body, "Choose at least one day.", "Enter a time from 00:00 to 23:59, like 08:00.", admin.BudgetPercentRule, `value="8h"`, `value="101"`)
+	mustContain(t, "bad row", body, "Choose at least one day.", admin.BudgetStartRule, admin.BudgetPercentRule, `value="8h"`, `value="101"`)
 
 	// A Datastar submit patches the notes in place and keeps the typed rows.
 	req := newFormRequest(http.MethodPost, page, bad, session)

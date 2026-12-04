@@ -27,12 +27,42 @@ const (
 
 	BudgetPercentRule    = "Enter a whole number from 1 to 100."
 	BudgetPercentPattern = `[1-9][0-9]?|100`
-	BudgetTimePattern    = `([01][0-9]|2[0-3]):[0-5][0-9]`
+
+	// BudgetDayEnd is an End only: midnight at the end of the start day. It
+	// is stored as 00:00, which an End also accepts.
+	BudgetDayEnd       = "24:00"
+	BudgetStartRule    = "Enter a start time from 00:00 to 23:59, like 08:00."
+	BudgetEndRule      = "Enter an end time from 00:00 to 24:00, like 19:00."
+	BudgetStartPattern = `([01][0-9]|2[0-3]):[0-5][0-9]`
+	BudgetEndPattern   = BudgetStartPattern + "|" + BudgetDayEnd
 )
+
+// BudgetEndText is the text of a stored End: midnight is the end of the day,
+// so it shows as BudgetDayEnd.
+func BudgetEndText(end accounts.TimeOfDay) string {
+	if end == 0 {
+		return BudgetDayEnd
+	}
+	return end.String()
+}
+
+const budgetRowPrefix = "range_"
 
 // BudgetRowField is the form field of one part of a row.
 func BudgetRowField(index int, part string) string {
-	return "range_" + strconv.Itoa(index) + "_" + part
+	return budgetRowPrefix + strconv.Itoa(index) + "_" + part
+}
+
+// BudgetRowIndex reads the row index of a field that BudgetRowField named.
+// ok is false for any other name.
+func BudgetRowIndex(field string) (index int, ok bool) {
+	rest, found := strings.CutPrefix(field, budgetRowPrefix)
+	digits, _, cut := strings.Cut(rest, "_")
+	index, err := strconv.Atoi(digits)
+	if !found || !cut || err != nil || index < 0 || strconv.Itoa(index) != digits {
+		return 0, false
+	}
+	return index, true
 }
 
 // BudgetDayPart is the part of a row that holds the box of one weekday.
@@ -70,8 +100,8 @@ func budgetSchedule(mode string, rows []BudgetRow) (accounts.Schedule, error) {
 	schedule := make(accounts.Schedule, 0, len(rows))
 	var problems []error
 	for index, row := range rows {
-		start, startErr := budgetTime(BudgetRowField(index, BudgetStartPart), row.Start)
-		end, endErr := budgetTime(BudgetRowField(index, BudgetEndPart), row.End)
+		start, startErr := budgetTime(BudgetRowField(index, BudgetStartPart), row.Start, BudgetStartRule)
+		end, endErr := budgetTime(BudgetRowField(index, BudgetEndPart), budgetEnd(row.End), BudgetEndRule)
 		percent, percentErr := budgetPercent(BudgetRowField(index, BudgetPercentPart), row.Percent)
 		var daysErr error
 		if row.Days == 0 {
@@ -89,12 +119,20 @@ func budgetSchedule(mode string, rows []BudgetRow) (accounts.Schedule, error) {
 	return schedule, nil
 }
 
-func budgetTime(field, text string) (accounts.TimeOfDay, error) {
+func budgetTime(field, text, rule string) (accounts.TimeOfDay, error) {
 	at, err := accounts.ParseTimeOfDay(text)
 	if err != nil {
-		return 0, FormError{field, "Enter a time from 00:00 to 23:59, like 08:00."}
+		return 0, FormError{field, rule}
 	}
 	return at, nil
+}
+
+// budgetEnd reads BudgetDayEnd as the midnight that ends the day.
+func budgetEnd(text string) string {
+	if text == BudgetDayEnd {
+		return accounts.TimeOfDay(0).String()
+	}
+	return text
 }
 
 func budgetPercent(field, text string) (int, error) {
