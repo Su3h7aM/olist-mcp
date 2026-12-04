@@ -5,17 +5,12 @@ package integration
 import (
 	"bytes"
 	"encoding/json"
-	"maps"
-	"slices"
 	"strings"
 	"testing"
 
-	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/Su3h7aM/olist-mcp/internal/catalog"
-	"github.com/Su3h7aM/olist-mcp/internal/policy"
 	"github.com/Su3h7aM/olist-mcp/internal/query"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
@@ -55,7 +50,6 @@ func TestBusinessFieldMigration(t *testing.T) {
 	}
 	beforeList := readMirror(replica.ListOrders, 0)
 	beforeDetail := readMirror(replica.GetOrder, 2)
-	beforePredicates := businessPredicates(t, pool)
 	if err := storage.Migrate(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +81,7 @@ func TestBusinessFieldMigration(t *testing.T) {
 	checkBusinessValues(t, pool, `SELECT COALESCE(cpf,'') FROM replica.sellers WHERE account_id=$1 AND olist_id=1`, "01234567890", "")
 	checkBusinessValues(t, pool, `SELECT COALESCE(sku,'') FROM replica.products WHERE account_id=$1 AND olist_id=1`, "", "keep")
 	checkBusinessValues(t, pool, `SELECT COALESCE(sku,'') FROM replica.stock_items WHERE account_id=$1 AND olist_id=1`, "", "keep")
-	assertBusinessPredicates(t, pool, beforePredicates)
+	assertBusinessSchema(t, pool)
 }
 
 func checkBusinessValues(t *testing.T, pool *pgxpool.Pool, sql, first, second string) {
@@ -167,63 +161,9 @@ func jsonString(value string) string {
 	return string(body)
 }
 
-type businessPredicate struct{ Operators, Format string }
-
-func businessPredicates(t *testing.T, pool *pgxpool.Pool) map[string]businessPredicate {
-	t.Helper()
-	reader, err := query.NewTypedReader(t.Context(), pool)
-	if err != nil {
-		t.Fatal(err)
-	}
-	grants := make(map[string]policy.ModuleGrant)
-	for _, module := range catalog.Modules() {
-		if (catalog.Scope{Module: module, Capability: catalog.Read}).Offered() {
-			grants[module] = policy.ModuleGrant{Level: catalog.Read}
-		}
-	}
-	credential := &policy.Credential{ID: "fixture", Accounts: map[string]map[string]policy.ModuleGrant{"first": grants}}
-	predicates := make(map[string]businessPredicate)
-	for _, entity := range reader.ReadEntities(credential) {
-		description := reader.DescribeRead(credential, entity)
-		if description == nil {
-			t.Fatalf("missing description for %s", entity)
-		}
-		body, err := json.Marshal(description.InputSchema)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var schema jsonschema.Schema
-		if err := json.Unmarshal(body, &schema); err != nil {
-			t.Fatal(err)
-		}
-		if schema.Properties["entity"] == nil {
-			t.Fatalf("missing input schema for %s", entity)
-		}
-		where := schema.Properties["where"]
-		if where == nil {
-			continue
-		}
-		if where.Items == nil || len(where.Items.OneOf) == 0 {
-			t.Fatalf("missing predicate choices for %s", entity)
-		}
-		for _, entry := range where.Items.OneOf {
-			var operators []string
-			for _, op := range entry.Properties["operator"].Enum {
-				operators = append(operators, op.(string))
-			}
-			predicate := businessPredicate{strings.Join(operators, ","), entry.Properties["values"].Items.Format}
-			for _, value := range entry.Properties["field"].Enum {
-				name := value.(string)
-				if !strings.Contains(name, ".") {
-					predicates[entity+"."+name] = predicate
-				}
-			}
-		}
-	}
-	return predicates
-}
-
-func assertBusinessPredicates(t *testing.T, pool *pgxpool.Pool, before map[string]businessPredicate) {
+// assertBusinessSchema checks the column types and the indexes that make the
+// business fields of the replica usable in filters.
+func assertBusinessSchema(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 	dateFields := strings.Fields(`orders.created_at receivables.issue_date receivables.due_date payables.issue_date payables.due_date
  invoices.issue_date invoices.expected_date cash_entries.date cash_entries.accrual_date bank_statements.date
@@ -232,36 +172,34 @@ func assertBusinessPredicates(t *testing.T, pool *pgxpool.Pool, before map[strin
 	keyFields := strings.Fields(`receivables.status receivables.document_number payables.status payables.document_number invoices.status invoices.type
  cash_entries.type quotes.status quotes.quote_number purchase_orders.status purchase_orders.number service_orders.status service_orders.service_order_number
  contacts.status contacts.tax_id products.status products.sku stock_items.sku stock_items.code picking_orders.status sellers.cpf`)
-	want := maps.Clone(before)
-	for _, field := range dateFields {
-		format := "date"
-		if field == "contacts.created_at" || field == "service_orders.expected_date" {
-			format = "date-time"
-		}
-		want[field] = businessPredicate{"eq,in,gte,lte", format}
-	}
-	for _, field := range keyFields {
-		want[field] = businessPredicate{"eq,in", ""}
-	}
-	// The order_items root (0134) exposes the indexed generated line total as a numeric range predicate.
-	want["order_items.line_total"] = businessPredicate{"eq,in,gte,lte", ""}
-	got := businessPredicates(t, pool)
-	for _, field := range slices.Sorted(maps.Keys(want)) {
-		if got[field] != want[field] {
-			t.Errorf("%s predicate = %+v, want %+v", field, got[field], want[field])
-		}
-		delete(got, field)
-	}
-	if len(got) != 0 {
-		t.Errorf("unexpected predicates: %v", got)
-	}
 	for _, field := range dateFields {
 		table, column, _ := strings.Cut(field, ".")
-		var count int
-		err := pool.QueryRow(t.Context(), `SELECT count(*) FROM pg_indexes WHERE schemaname='replica' AND tablename=$1
- AND indexdef LIKE '% USING btree (account_id, ' || $2 || ' DESC NULLS LAST, olist_id)'`, table, column).Scan(&count)
-		if err != nil || count != 1 {
-			t.Errorf("%s has %d unconditional date indexes in the required order: %v", field, count, err)
+		want := "date"
+		if field == "contacts.created_at" || field == "service_orders.expected_date" {
+			want = "timestamp with time zone"
 		}
+		var kind string
+		var count int
+		err := pool.QueryRow(t.Context(), `SELECT
+ (SELECT data_type FROM information_schema.columns WHERE table_schema='replica' AND table_name=$1 AND column_name=$2),
+ (SELECT count(*) FROM pg_indexes WHERE schemaname='replica' AND tablename=$1
+  AND indexdef LIKE '% USING btree (account_id, ' || $2 || ' DESC NULLS LAST, olist_id)')`, table, column).Scan(&kind, &count)
+		if err != nil || kind != want || count != 1 {
+			t.Errorf("%s is %q with %d unconditional date indexes in the required order, want %q and one: %v", field, kind, count, want, err)
+		}
+	}
+	for _, field := range keyFields {
+		table, column, _ := strings.Cut(field, ".")
+		var indexed bool
+		err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT FROM pg_indexes WHERE schemaname='replica' AND tablename=$1
+ AND indexdef LIKE '%(account_id, ' || $2 || '%')`, table, column).Scan(&indexed)
+		if err != nil || !indexed {
+			t.Errorf("%s has no index on (account_id, %s): %v", field, column, err)
+		}
+	}
+	var generated string
+	if err := pool.QueryRow(t.Context(), `SELECT data_type||':'||is_generated FROM information_schema.columns
+ WHERE table_schema='replica' AND table_name='order_items' AND column_name='line_total'`).Scan(&generated); err != nil || generated != "numeric:ALWAYS" {
+		t.Errorf("order_items.line_total = %q, want a generated numeric column: %v", generated, err)
 	}
 }

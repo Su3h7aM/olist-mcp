@@ -24,8 +24,6 @@ const (
 type Config struct {
 	// PublicURL is the public base URL of the web listener.
 	PublicURL string
-	// MCPOrigin is the external origin of the API listener, when published.
-	MCPOrigin string
 	// ListenAddr is the listen address of the internal API: the proxy, the
 	// probes and the metrics (D0038).
 	ListenAddr string
@@ -66,7 +64,6 @@ func (c Config) RedirectURL() string {
 func Load() (Config, error) {
 	var c Config
 	c.PublicURL = value("GATEWAY_PUBLIC_URL", "http://127.0.0.1:8787")
-	c.MCPOrigin = value("GATEWAY_MCP_ORIGIN", "")
 	c.ListenAddr = value("GATEWAY_LISTEN_ADDR", "127.0.0.1:8080")
 	c.CallbackListenAddr = value("GATEWAY_CALLBACK_LISTEN_ADDR", "127.0.0.1:8787")
 	var err error

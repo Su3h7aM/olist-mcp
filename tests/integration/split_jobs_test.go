@@ -8,15 +8,13 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/jobs"
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
-	"github.com/Su3h7aM/olist-mcp/internal/policy"
-	"github.com/Su3h7aM/olist-mcp/internal/query"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
 	replicasync "github.com/Su3h7aM/olist-mcp/internal/sync"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -242,18 +240,8 @@ func TestSplitListRefreshesDuringLongDetailLoad(t *testing.T) {
 	if !refreshed.After(observed) || done || splitDetailPending(t, ctx, pool, firstReplicaAccount) != 3 {
 		t.Fatalf("after refresh: observed %v after %v, done %v", refreshed, observed, done)
 	}
-	reader, err := query.NewTypedReaderWithClock(ctx, pool, clock.Now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	credential := &policy.Credential{ID: "reader", Accounts: map[string]map[string]policy.ModuleGrant{
-		"first": {"orders": {Level: catalog.Read}},
-	}}
-	page, err := reader.Read(ctx, credential, json.RawMessage(`{"entity":"orders","accounts":["first"],"fields":["id"]}`), query.ReadActions{
-		Resolve: func(context.Context, string) (string, error) { return firstReplicaAccount, nil },
-	})
-	if err != nil || len(page.Rows) != 3 {
-		t.Fatalf("list-only read during detail load = %+v, err = %v", page, err)
+	if ids := replicaListIDs(t, pool, firstReplicaAccount, replica.Orders, 100, 0); !listFreshAt(t, pool, firstReplicaAccount, replica.Orders, clock.Now()) || !slices.Equal(ids, []int64{11, 22, 33}) {
+		t.Fatalf("list during detail load = %v", ids)
 	}
 }
 

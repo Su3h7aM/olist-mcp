@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"slices"
 
-	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
 	"github.com/Su3h7aM/olist-mcp/internal/policy"
@@ -16,31 +15,6 @@ import (
 )
 
 var errDocumentNotFound = failure{status: http.StatusNotFound, code: "not_found", message: "the document does not exist"}
-
-// ReadDocument fetches a catalog document through the same policy and live
-// request path as the HTTP mirror.
-func (h *Handler) ReadDocument(ctx context.Context, cred *policy.Credential, path, account string, query url.Values) (*olist.Response, Report, string) {
-	var report Report
-	if accounts.ValidateSlug(account) == nil {
-		report.RequestedAccount = account
-	}
-	op, _ := catalog.Find(http.MethodGet, path)
-	document, ok := op.Document()
-	if !ok {
-		report.Status, report.Code = errDocumentNotFound.status, errDocumentNotFound.code
-		return nil, report, errDocumentNotFound.message
-	}
-	report.OperationID = op.ID
-	res, f := h.serveDocument(ctx, cred, target{
-		op: op, accounts: []string{account}, parameters: query, read: olist.Request{Path: path},
-	}, document, &report)
-	if f != nil {
-		report.Status, report.Code, report.Cause = f.status, f.code, f.cause
-		return nil, report, f.message
-	}
-	report.Status = res.Status
-	return res, report, ""
-}
 
 func (h *Handler) serveDocument(ctx context.Context, cred *policy.Credential, target target, document catalog.Document, report *Report) (*olist.Response, *failure) {
 	selections, err := policy.Authorize(cred, target.authorizationRequest())

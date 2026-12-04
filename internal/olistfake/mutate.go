@@ -2,11 +2,15 @@ package olistfake
 
 import (
 	"bytes"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"mime/multipart"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -43,6 +47,59 @@ func (c *Contract) multipartBody(data []byte, boundary string, op operation) (ob
 			result[part.FormName()] = string(text)
 		}
 	}
+}
+
+// EncodeBody renders a sample body in the media type of the operation. It is the
+// inverse of the form that the fake decodes: a binary property holds base64 text
+// in the sample and becomes a file part.
+func (c *Contract) EncodeBody(operationID string, body any) ([]byte, string, error) {
+	op := c.operations[operationID]
+	if body == nil {
+		return nil, "", nil
+	}
+	if op.mediaType != "multipart/form-data" {
+		data, err := json.Marshal(body)
+		return data, op.mediaType, err
+	}
+	values, ok := body.(object)
+	if !ok {
+		return nil, "", errors.New("a form body must be an object")
+	}
+	fields := c.shape(op.requestBody).properties
+	var data bytes.Buffer
+	writer := multipart.NewWriter(&data)
+	for _, name := range slices.Sorted(maps.Keys(values)) {
+		if values[name] == nil {
+			continue
+		}
+		if err := writeFormField(writer, name, values[name], fields[name]["format"] == "binary"); err != nil {
+			return nil, "", fmt.Errorf("encode form field %s: %w", name, err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		return nil, "", err
+	}
+	return data.Bytes(), writer.FormDataContentType(), nil
+}
+
+func writeFormField(writer *multipart.Writer, name string, value any, binary bool) error {
+	if !binary {
+		return writer.WriteField(name, scalarString(value))
+	}
+	text, ok := value.(string)
+	if !ok {
+		return errors.New("a file must be base64 text")
+	}
+	content, err := base64.StdEncoding.DecodeString(text)
+	if err != nil {
+		return err
+	}
+	part, err := writer.CreateFormFile(name, name)
+	if err != nil {
+		return err
+	}
+	_, err = part.Write(content)
+	return err
 }
 
 func (s *Server) mutate(path string, op operation, body any) response {

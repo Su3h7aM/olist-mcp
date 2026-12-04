@@ -14,11 +14,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/olistfake"
-	"github.com/Su3h7aM/olist-mcp/internal/query"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
 	"github.com/Su3h7aM/olist-mcp/internal/vocabulary"
 	"github.com/jackc/pgx/v5"
@@ -26,12 +24,11 @@ import (
 )
 
 type checker struct {
-	mcp                mcpClient
+	api                gatewayClient
 	contract           *olistfake.Contract
 	pool               *pgxpool.Pool
 	account, accountID string
 	seed               olistfake.Seed
-	entities           map[string]*schemaNode
 	resources          map[string]replica.ResourceSpec
 	tracked            map[string]bool
 	orderInvoiceID     int64
@@ -56,77 +53,39 @@ func check(ctx context.Context, contract *olistfake.Contract, state string) erro
 		return err
 	}
 	defer pool.Close()
+	slug := strings.TrimSpace(string(account))
 	c := checker{
-		mcp:      mcpClient{client: localHTTP(), token: strings.TrimSpace(string(secret))},
-		contract: contract, pool: pool, account: strings.TrimSpace(string(account)), seed: seed,
-		entities: make(map[string]*schemaNode), resources: make(map[string]replica.ResourceSpec), tracked: make(map[string]bool),
+		api:      gatewayClient{client: localHTTP(), token: strings.TrimSpace(string(secret)), account: slug},
+		contract: contract, pool: pool, account: slug, seed: seed,
+		resources: make(map[string]replica.ResourceSpec), tracked: make(map[string]bool),
 	}
 	if err := pool.QueryRow(ctx, "SELECT id::text FROM accounts WHERE slug = $1", c.account).Scan(&c.accountID); err != nil {
 		return stageError("look up the sandbox account", err)
 	}
-	var listing struct{ Tools []sandboxTool }
-	if err := c.mcp.request(ctx, "tools/list", "", nil, &listing); err != nil {
-		return err
-	}
 	for _, spec := range replica.Registry() {
 		c.resources[spec.Name] = spec
 	}
-	available := make(map[string]sandboxTool)
-	for _, tool := range listing.Tools {
-		available[tool.Name] = tool
-	}
-	read := available["read"].InputSchema
-	if read == nil {
-		return errors.New("the sandbox credential cannot discover read")
-	}
-	entities := read.property("entity").Enum
-	if len(entities) == 0 {
-		return errors.New("the sandbox credential has no readable entities")
-	}
 	failures := 0
-	for _, value := range entities {
-		var entity string
-		if err := json.Unmarshal(value, &entity); err != nil {
-			return errors.New("invalid entity name in the MCP read schema")
+	for _, name := range slices.Sorted(maps.Keys(c.resources)) {
+		if spec := c.resources[name]; readable(spec) {
+			failures += printCheck("read/"+name, c.checkRead(ctx, spec))
 		}
-		root, err := c.mcp.describe(ctx, "entity", entity)
-		if err != nil {
-			failures += printCheck("describe/"+entity, err)
-			continue
-		}
-		c.entities[entity] = root
-		_, err = c.read(ctx, entity, 0)
-		failures += printCheck("read/"+entity, err)
 	}
 	for _, document := range catalog.Documents() {
-		failures += printCheck(readDocumentTool+"/"+document.Kind, c.checkDocument(ctx, document, available[readDocumentTool]))
+		failures += printCheck("document/"+document.Kind, c.checkDocument(ctx, document))
 	}
 	for _, item := range expectedWrites() {
-		tool, ok := available[item.name]
-		if !ok {
-			tool, ok = available[legacyNames[item.op.ID]]
-		}
-		if !ok {
-			failures += printCheck(item.name, errors.New("tool is absent from discovery"))
-			continue
-		}
-		delete(available, tool.Name)
-		err := c.write(ctx, item.op, tool)
+		err := c.write(ctx, item.op)
 		if reason := transportOnly[item.op.ID]; err == nil && reason != "" {
-			fmt.Printf("%s ok (transport only: %s)\n", tool.Name, reason)
+			fmt.Printf("%s ok (transport only: %s)\n", item.name, reason)
 		} else {
-			failures += printCheck(tool.Name, err)
+			failures += printCheck(item.name, err)
 		}
 		if item.op.ID == serviceOrderStockPosting {
 			if err != nil {
 				c.serviceStockResult = errors.New("service-order write failed before the stock effect could be checked")
 			}
-			failures += printCheck(tool.Name+"/stock_effect", c.serviceStockResult)
-		}
-	}
-	for _, name := range slices.Sorted(maps.Keys(available)) {
-		if name != "read" && !available[name].Annotations.ReadOnlyHint {
-			failures += printCheck(name, errors.New("no pinned operation mapping"))
+			failures += printCheck(item.name+"/stock_effect", c.serviceStockResult)
 		}
 	}
 	if failures != 0 {
@@ -144,62 +103,135 @@ func printCheck(name string, err error) int {
 	return 0
 }
 
-func (c *checker) read(ctx context.Context, entity string, id int64, fields ...string) (query.ReadPage, error) {
-	root := c.entities[entity]
-	if root == nil {
-		return query.ReadPage{}, errors.New("entity is absent from the MCP read schema")
-	}
-	args := map[string]any{"entity": entity, "accounts": []string{c.account}, "fields": append([]string{"id"}, fields...)}
-	if root.Properties["count"] != nil {
-		args["limit"] = 1
-	}
-	if root.Properties["id"] != nil {
-		if id == 0 {
-			id = c.exampleID(ctx, entity)
-			if id == 0 && root.Properties["count"] == nil {
-				return query.ReadPage{}, errors.New("no seeded ID for the detail-only entity")
-			}
-		}
-		if id > 0 {
-			args["id"] = id
-		}
-	} else if id > 0 && root.Properties["where"] != nil {
-		args["where"] = []map[string]any{{"field": "id", "operator": "eq", "values": []int64{id}}}
-	}
-	var res mcpResult
-	for attempt := 0; ; attempt++ {
-		res = mcpResult{}
-		if err := c.mcp.request(ctx, "tools/call", "read", args, &res); err != nil {
-			return query.ReadPage{}, err
-		}
-		if !res.IsError {
-			break
-		}
-		var problem struct{ Error query.ReadError }
-		_ = json.Unmarshal(res.StructuredContent, &problem)
-		if problem.Error.Code != "data_not_ready" || attempt >= 2 {
-			return query.ReadPage{}, query.ReadError{Code: problem.Error.Code, Message: "read returned " + publicCode(problem.Error.Code)}
-		}
-		wait := time.NewTimer(time.Duration(max(2, min(problem.Error.RetryAfter, 10))) * time.Second)
-		select {
-		case <-ctx.Done():
-			wait.Stop()
-			return query.ReadPage{}, errors.New("read deadline expired")
-		case <-wait.C:
-		}
-	}
-	var page query.ReadPage
-	if json.Unmarshal(res.StructuredContent, &page) != nil || page.Rows == nil {
-		return query.ReadPage{}, errors.New("invalid read result")
-	}
-	return page, nil
+// mirrorRead returns the operation when the HTTP mirror serves it as a read.
+func mirrorRead(id string) (catalog.Operation, bool) {
+	op, ok := catalog.ByID(id)
+	return op, ok && op.Method == http.MethodGet && op.MirrorRead()
 }
 
-func publicCode(code string) string {
-	if code == "" || len(code) > 64 || strings.ContainsFunc(code, func(r rune) bool { return r != '_' && (r < 'a' || r > 'z') }) {
-		return "an unspecified error"
+func readable(spec replica.ResourceSpec) bool {
+	_, list := mirrorRead(spec.ListOperation)
+	_, detail := mirrorRead(spec.Detail.Operation)
+	return list || detail
+}
+
+// checkRead reads the mirror routes of one resource and its replica table.
+func (c *checker) checkRead(ctx context.Context, spec replica.ResourceSpec) error {
+	var rows int
+	if err := c.pool.QueryRow(ctx, `SELECT count(*) FROM `+tableName(spec.Name)+` WHERE account_id = $1`, c.accountID).Scan(&rows); err != nil {
+		return stageError("read the replica table", err)
 	}
-	return code
+	if op, ok := mirrorRead(spec.ListOperation); ok {
+		if err := c.checkList(ctx, op); err != nil {
+			return fmt.Errorf("list: %w", err)
+		}
+	}
+	if op, ok := mirrorRead(spec.Detail.Operation); ok {
+		_, path := c.writeTarget(ctx, op)
+		if err := c.checkDetail(ctx, path); err != nil {
+			return fmt.Errorf("detail: %w", err)
+		}
+	}
+	return nil
+}
+
+func (c *checker) checkList(ctx context.Context, op catalog.Operation) error {
+	_, path := c.writeTarget(ctx, op)
+	query := requiredQuery(op)
+	if _, paged := op.QueryParameter("limit"); paged {
+		query.Set("limit", "1")
+	}
+	res, err := c.api.get(ctx, path, query)
+	if err != nil {
+		return err
+	}
+	if res.status != http.StatusOK {
+		return res.problem("read")
+	}
+	records, ok := listRecords(res.body)
+	if !ok {
+		return errors.New("invalid list response")
+	}
+	for _, record := range records {
+		if record.Account != c.account {
+			return errors.New("a record does not name the selected account")
+		}
+	}
+	return nil
+}
+
+func (c *checker) checkDetail(ctx context.Context, path string) error {
+	res, err := c.api.get(ctx, path, nil)
+	if err != nil {
+		return err
+	}
+	if res.status != http.StatusOK {
+		return res.problem("read")
+	}
+	var record mirrorRecord
+	if json.Unmarshal(res.body, &record) != nil || record.Account != c.account {
+		return errors.New("invalid detail response")
+	}
+	return nil
+}
+
+type mirrorRecord struct {
+	ID      int64  `json:"id"`
+	Account string `json:"conta"`
+}
+
+// listRecords accepts the list shapes of the mirror: a page, an array, or the
+// single root of a category tree.
+func listRecords(body []byte) ([]mirrorRecord, bool) {
+	var records []mirrorRecord
+	if json.Unmarshal(body, &records) == nil {
+		return records, records != nil
+	}
+	var page struct {
+		Items   []mirrorRecord `json:"itens"`
+		Account string         `json:"conta"`
+	}
+	if json.Unmarshal(body, &page) != nil {
+		return nil, false
+	}
+	if page.Items == nil && page.Account != "" {
+		return []mirrorRecord{{Account: page.Account}}, true
+	}
+	return page.Items, page.Items != nil
+}
+
+func (c *checker) checkDocument(ctx context.Context, document catalog.Document) error {
+	op, _ := catalog.ByID(document.OperationID)
+	_, path := c.writeTarget(ctx, op)
+	before, err := c.upstreamCalls(ctx, op.ID)
+	if err != nil {
+		return err
+	}
+	res, err := c.api.send(ctx, gatewayRequest{method: http.MethodGet, path: path})
+	if err != nil {
+		return err
+	}
+	if res.status != http.StatusOK {
+		return res.problem("document")
+	}
+	if res.header.Get("Cache-Control") != "no-store" {
+		return errors.New("the document response can be stored")
+	}
+	if document.Binary() {
+		if res.header.Get("Content-Type") != "application/pdf" || res.header.Get("Content-Security-Policy") != "sandbox" || len(res.body) == 0 {
+			return errors.New("expected the fictional invoice PDF in a sandbox")
+		}
+	} else {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(res.body, &fields) != nil || len(fields) <= 1 {
+			return errors.New("expected the fictional document fields")
+		}
+	}
+	after, err := c.upstreamCalls(ctx, op.ID)
+	if err == nil && (after.Attempts != before.Attempts+1 || after.Succeeded != before.Succeeded+1) {
+		return errors.New("expected one successful upstream document fetch")
+	}
+	return err
 }
 
 func (c *checker) exampleID(ctx context.Context, entity string) int64 {
@@ -254,12 +286,14 @@ type expectedWrite struct {
 func expectedWrites() []expectedWrite {
 	var writes []expectedWrite
 	for _, op := range catalog.Operations() {
-		if op.Method == http.MethodGet {
+		if !op.MirrorWrite() {
 			continue
 		}
-		if name, ok := vocabulary.English(vocabulary.Operation, "", op.ID); ok {
-			writes = append(writes, expectedWrite{name, op})
+		name, ok := vocabulary.English(vocabulary.Operation, "", op.ID)
+		if !ok {
+			name = op.ID
 		}
+		writes = append(writes, expectedWrite{name, op})
 	}
 	rank := func(op catalog.Operation) int {
 		switch op.ID {
@@ -304,36 +338,20 @@ func expectedWrites() []expectedWrite {
 	return writes
 }
 
-func (c *checker) write(ctx context.Context, op catalog.Operation, tool sandboxTool) error {
-	inputSchema, err := c.mcp.describe(ctx, "tool", tool.Name)
-	if err != nil {
-		return fmt.Errorf("describe write tool: %w", err)
-	}
+func (c *checker) write(ctx context.Context, op catalog.Operation) error {
 	ids, path := c.writeTarget(ctx, op)
 	if len(ids) != len(op.PathParams) {
 		return errors.New("no matching record in the sandbox seed")
 	}
-	args := map[string]any{"account": c.account, "idempotency_key": rand.Text()}
-	for _, param := range op.PathParams {
-		name := "id"
-		if len(op.PathParams) != 1 {
-			name, _ = vocabulary.English(vocabulary.PathParameter, op.Path, param.Name)
-			if name == "" {
-				return errors.New("no reviewed path parameter")
-			}
-		}
-		args[name] = pathParameterID(op.Path, path, param.Name)
-	}
-	if schema := inputSchema.property("query"); len(schema.Required) != 0 {
-		args["query"] = requiredQuery(op, schema)
-	}
 	fields := c.fixtureFields(ctx, op)
-	if inputSchema.Properties["body"] != nil {
-		body, valid := c.contract.SampleBody(op.ID, c.bodyID(ids), c.writeFields(fields, op, path))
-		if !valid {
-			return errors.New("cannot generate a valid contract body")
-		}
-		args["body"] = body
+	request := gatewayRequest{method: op.Method, path: path, query: requiredQuery(op), key: rand.Text()}
+	body, valid := c.contract.SampleBody(op.ID, c.bodyID(ids), c.writeFields(fields, op, path))
+	if !valid {
+		return errors.New("cannot generate a valid contract body")
+	}
+	var err error
+	if request.body, request.contentType, err = c.contract.EncodeBody(op.ID, body); err != nil {
+		return errors.New("cannot encode the contract body")
 	}
 	entity := c.entityFor(op.Path)
 	var id int64
@@ -389,24 +407,12 @@ func (c *checker) write(ctx context.Context, op catalog.Operation, tool sandboxT
 	if err != nil {
 		return err
 	}
-	var res mcpResult
-	if err := c.mcp.request(ctx, "tools/call", tool.Name, args, &res); err != nil {
-		return fmt.Errorf("call write tool: %w", err)
+	res, err := c.api.send(ctx, request)
+	if err != nil {
+		return fmt.Errorf("send write: %w", err)
 	}
-	var write struct {
-		Status int
-		Code   string
-		Body   json.RawMessage
-	}
-	_ = json.Unmarshal(res.StructuredContent, &write)
-	if res.IsError || write.Status < 200 || write.Status >= 300 {
-		if write.Status != 0 {
-			if write.Code != "" {
-				return fmt.Errorf("write returned HTTP %d (%s)", write.Status, publicCode(write.Code))
-			}
-			return fmt.Errorf("write returned HTTP %d", write.Status)
-		}
-		return errors.New("MCP rejected the write arguments")
+	if res.status < 200 || res.status >= 300 {
+		return res.problem("write")
 	}
 	countAfter, err := c.upstreamCalls(ctx, op.ID)
 	if err != nil {
@@ -430,9 +436,9 @@ func (c *checker) write(ctx context.Context, op catalog.Operation, tool sandboxT
 		if countAfter.Attempts != countBefore.Attempts+1 {
 			return errors.New("expected exactly one upstream write attempt")
 		}
-		return c.verifyWriteReplay(ctx, op.ID, tool.Name, args, res, countAfter)
+		return c.verifyWriteReplay(ctx, op.ID, request, res, countAfter)
 	}
-	if newID := responseID(write.Body); newID > 0 && (op.Method == http.MethodPost || op.Method == http.MethodPut) {
+	if newID := responseID(res.body); newID > 0 && (op.Method == http.MethodPost || op.Method == http.MethodPut) {
 		newPath, newEntity := c.createdTarget(path, op, newID)
 		if newPath != "" {
 			c.tracked[newPath] = true
@@ -442,9 +448,9 @@ func (c *checker) write(ctx context.Context, op catalog.Operation, tool sandboxT
 			}
 		}
 	}
-	c.trackShipping(write.Body, op.ID)
+	c.trackShipping(res.body, op.ID)
 	if op.ID == "GerarNotaFiscalPedidoAction" {
-		c.orderInvoiceID = responseID(write.Body)
+		c.orderInvoiceID = responseID(res.body)
 	}
 	if op.Method == http.MethodDelete && numericTail(path) {
 		delete(c.tracked, path)
@@ -454,9 +460,7 @@ func (c *checker) write(ctx context.Context, op catalog.Operation, tool sandboxT
 		return errors.New("write succeeded, but no replica record can be read back")
 	}
 	deletesRecord := op.Method == http.MethodDelete && numericTail(path) && len(op.PathParams) == 1
-	page, err := c.read(ctx, entity, id)
-	var readErr query.ReadError
-	if err != nil && !(deletesRecord && errors.As(err, &readErr) && readErr.Code == "not_found") {
+	if err := c.readBack(ctx, entity, id, deletesRecord); err != nil {
 		return fmt.Errorf("write succeeded, but %w", err)
 	}
 	after, err := c.snapshot(ctx, entity, id)
@@ -466,15 +470,51 @@ func (c *checker) write(ctx context.Context, op catalog.Operation, tool sandboxT
 	if bytes.Equal(before, after) {
 		return errors.New("write succeeded, but the replica snapshot did not change")
 	}
-	found := slices.ContainsFunc(page.Rows, func(row query.ReadRow) bool {
-		var record struct{ ID int64 }
-		return json.Unmarshal(row.Data, &record) == nil && record.ID == id
-	})
-	if deletesRecord && found {
-		return errors.New("deleted record is still visible through read")
+	return c.checkReplicaRow(ctx, entity, id, deletesRecord)
+}
+
+// readBack reads the affected record through the mirror when its resource has a
+// detail route that the record ID alone names.
+func (c *checker) readBack(ctx context.Context, entity string, id int64, deleted bool) error {
+	op, ok := mirrorRead(c.resources[entity].Detail.Operation)
+	if !ok || len(op.PathParams) != 1 {
+		return nil
 	}
-	if !deletesRecord && !found {
-		return errors.New("write changed the replica, but read did not return the affected record")
+	path := strings.Replace(op.Path, "{"+op.PathParams[0].Name+"}", strconv.FormatInt(id, 10), 1)
+	res, err := c.api.get(ctx, path, nil)
+	if err != nil {
+		return err
+	}
+	if deleted {
+		if res.status != http.StatusNotFound {
+			return errors.New("the mirror still answers the deleted record")
+		}
+		return nil
+	}
+	if res.status != http.StatusOK {
+		return res.problem("read-back")
+	}
+	var record mirrorRecord
+	if json.Unmarshal(res.body, &record) != nil || record.Account != c.account || record.ID != 0 && record.ID != id {
+		return errors.New("the mirror did not return the affected record")
+	}
+	return nil
+}
+
+// checkReplicaRow checks that the replica holds a live row for the record, or
+// no live row after a delete.
+func (c *checker) checkReplicaRow(ctx context.Context, entity string, id int64, deleted bool) error {
+	var live bool
+	err := c.pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM `+tableName(entity)+` row
+ WHERE account_id = $1 AND olist_id = $2 AND to_jsonb(row)->>'deleted_at' IS NULL)`, c.accountID, id).Scan(&live)
+	if err != nil {
+		return stageError("read the replica row", err)
+	}
+	if live == deleted {
+		if deleted {
+			return errors.New("the deleted record is still live in the replica")
+		}
+		return errors.New("the affected record is not live in the replica")
 	}
 	return nil
 }
@@ -508,7 +548,7 @@ func (c *checker) trackShipping(body json.RawMessage, operation string) {
 func (c *checker) entityFor(path string) string {
 	best, length := "", 0
 	for _, spec := range c.resources {
-		if c.entities[spec.Name] == nil {
+		if !readable(spec) {
 			continue
 		}
 		for _, id := range []string{spec.ListOperation, spec.Detail.Operation, spec.MarkerOperation} {
@@ -542,7 +582,7 @@ func (c *checker) createdTarget(path string, op catalog.Operation, id int64) (st
 		return "", ""
 	}
 	if len(op.PathParams) != 0 {
-		// Child records use their own ID in subsequent writes. The read tool
+		// Child records use their own ID in subsequent writes. The read-back
 		// still reads the root entity, whose ID was taken from the request.
 		return base + "/" + strconv.FormatInt(id, 10), ""
 	}
@@ -564,17 +604,12 @@ var transportOnly = map[string]string{
 
 type callCounts struct{ Attempts, Succeeded int }
 
-func (c *checker) verifyWriteReplay(ctx context.Context, operation, tool string, args map[string]any, first mcpResult, before callCounts) error {
-	var replay mcpResult
-	if err := c.mcp.request(ctx, "tools/call", tool, args, &replay); err != nil {
+func (c *checker) verifyWriteReplay(ctx context.Context, operation string, request gatewayRequest, first gatewayResponse, before callCounts) error {
+	replay, err := c.api.send(ctx, request)
+	if err != nil {
 		return err
 	}
-	var original, repeated struct {
-		Status int
-		Body   json.RawMessage
-	}
-	if replay.IsError || json.Unmarshal(first.StructuredContent, &original) != nil ||
-		json.Unmarshal(replay.StructuredContent, &repeated) != nil || original.Status != repeated.Status || !bytes.Equal(original.Body, repeated.Body) {
+	if replay.status != first.status || !bytes.Equal(replay.body, first.body) {
 		return errors.New("replay did not return the original upstream result")
 	}
 	after, err := c.upstreamCalls(ctx, operation)
@@ -585,12 +620,12 @@ func (c *checker) verifyWriteReplay(ctx context.Context, operation, tool string,
 }
 
 func (c *checker) upstreamCalls(ctx context.Context, operation string) (callCounts, error) {
-	endpoint := "http://127.0.0.1:8788/_sandbox/calls?operation=" + url.QueryEscape(operation)
+	endpoint := fakeURL + "/_sandbox/calls?operation=" + url.QueryEscape(operation)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return callCounts{}, errors.New("cannot build the fake call history request")
 	}
-	res, err := c.mcp.client.Do(req)
+	res, err := c.api.client.Do(req)
 	if err != nil {
 		return callCounts{}, errors.New("cannot reach the fake call history")
 	}

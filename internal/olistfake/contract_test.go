@@ -1,6 +1,8 @@
 package olistfake
 
 import (
+	"bytes"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -40,5 +42,42 @@ func TestMutationSamplesFitPinnedContract(t *testing.T) {
 		if _, valid := c.SampleBody(op.ID, 1, nil); !valid {
 			t.Errorf("%s has no valid example", op.ID)
 		}
+	}
+}
+
+// A sample body that the fake refuses would hide a broken sandbox write.
+func TestEncodedSamplesDecodeInTheFake(t *testing.T) {
+	c := fixtureContract(t)
+	forms := 0
+	for _, entry := range catalog.Operations() {
+		if !entry.MirrorWrite() {
+			continue
+		}
+		op := c.operations[entry.ID]
+		sample, valid := c.SampleBody(entry.ID, 1, nil)
+		if !valid {
+			t.Fatalf("%s has no valid example", entry.ID)
+		}
+		data, media, err := c.EncodeBody(entry.ID, sample)
+		if err != nil {
+			t.Fatalf("%s: %v", entry.ID, err)
+		}
+		if op.request == nil {
+			if data != nil {
+				t.Errorf("%s encoded a body without a schema", entry.ID)
+			}
+			continue
+		}
+		if op.mediaType == "multipart/form-data" {
+			forms++
+		}
+		request := httptest.NewRequest(entry.Method, "/", bytes.NewReader(data))
+		request.Header.Set("Content-Type", media)
+		if _, err := c.readBody(request, op); err != nil {
+			t.Errorf("%s: %v", entry.ID, err)
+		}
+	}
+	if forms == 0 {
+		t.Fatal("no multipart operation was checked")
 	}
 }

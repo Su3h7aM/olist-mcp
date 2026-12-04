@@ -21,8 +21,7 @@ type Operation struct {
 	JSON                           bool
 	List                           bool
 	Query, PathParams              []Parameter
-	WriteMedia, WriteSchema        string
-	BodyRequired                   bool
+	WriteMedia                     string
 }
 
 func ByID(id string) (Operation, bool) {
@@ -95,20 +94,6 @@ func (o Operation) QueryParameter(name string) (Parameter, bool) {
 		}
 	}
 	return Parameter{}, false
-}
-
-// EnglishQueryDescription returns reviewed public text for a query parameter.
-// The original catalog descriptions come from the Portuguese Olist contract.
-func (o Operation) EnglishQueryDescription(name string) string {
-	if o.ID == InvoiceDocument {
-		switch name {
-		case "format":
-			return "Proof format. Default pdf. Use png only for NFC-e (model 65) with layout P. The PNG is 384 pixels wide for 58 mm thermal printers."
-		case "layout":
-			return "DANFE layout. P is standard (default), S is simplified, and E is a label."
-		}
-	}
-	return ""
 }
 
 // Valid reports whether one value has the parameter type and enum. For arrays,

@@ -318,19 +318,11 @@ func TestOtherRoutes(t *testing.T) {
 }
 
 func TestCredentialResponsesAreNotStored(t *testing.T) {
-	f := newFixture(t)
-	f.api.MCP = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-	})
-	h := f.handler(t)
-	for _, route := range []struct{ method, path string }{{http.MethodGet, ordersURL}, {http.MethodGet, "/v1"}, {http.MethodGet, mcpPath}, {http.MethodPost, mcpPath}} {
-		w := send(h, route.method, route.path, "Bearer "+serviceToken)
+	h := newFixture(t).handler(t)
+	for _, target := range []string{ordersURL, "/v1"} {
+		w := send(h, http.MethodGet, target, "Bearer "+serviceToken)
 		if got := w.Header().Get("Cache-Control"); got != "no-store" {
-			t.Errorf("%s %s: Cache-Control = %q", route.method, route.path, got)
+			t.Errorf("GET %s: Cache-Control = %q", target, got)
 		}
 	}
 }

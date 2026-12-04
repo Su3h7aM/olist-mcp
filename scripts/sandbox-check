@@ -1,5 +1,5 @@
 #!/bin/sh
-#MISE description="Check every discovered MCP entity and write against the sandbox"
+#MISE description="Check the HTTP mirror, its writes and the replica against the sandbox"
 set -eu
 
 cd -- "$(dirname -- "$0")/.."

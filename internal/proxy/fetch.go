@@ -37,9 +37,6 @@ func (h *Handler) FetchForSync(ctx context.Context, accountID string, request ol
 // a final failure. Each attempt uses the budget of the account. A 401 gets one
 // retry with a new token; that retry does not count against the retry policy.
 func (h *Handler) fetch(ctx context.Context, cred *policy.Credential, accountID string, request olist.Request, lane ratelimit.Lane, report *Report) (*olist.Response, *failure) {
-	if report.readLimitReached() {
-		return nil, errReadLimit.because(nil)
-	}
 	budget := h.budgets.For(accountID)
 	token, f := h.token(ctx, accountID)
 	if f != nil {
@@ -52,9 +49,6 @@ func (h *Handler) fetch(ctx context.Context, cred *policy.Credential, accountID 
 		res, limited, err := h.attempt(ctx, cred, accountID, budget, request, lane, report)
 
 		if res != nil && res.Status == http.StatusUnauthorized && !limited {
-			if report.readLimitReached() {
-				return nil, errReadLimit.because(nil)
-			}
 			if renewed {
 				failure := errCredential.because(nil)
 				failure.upstreamStatus = res.Status
@@ -100,12 +94,6 @@ func (h *Handler) fetch(ctx context.Context, cred *policy.Credential, accountID 
 		failures++
 		if !transient || failures >= h.retry.Attempts {
 			return nil, f
-		}
-		if report.readLimitReached() {
-			if f.code == errRateLimited.code {
-				return nil, f
-			}
-			return nil, errReadLimit.because(f.cause)
 		}
 		if !retry.Pause(ctx, max(h.retry.Backoff(failures, h.jitter), f.retryAfter)) {
 			if ctx.Err() != nil {
@@ -214,8 +202,4 @@ func tokenFailure(ctx context.Context, err error) *failure {
 		return errUnavailable.because(err)
 	}
 	return errTokenUnavailable.because(err)
-}
-
-func (r *Report) readLimitReached() bool {
-	return r.readAttemptLimit > 0 && r.Attempts >= r.readAttemptLimit
 }

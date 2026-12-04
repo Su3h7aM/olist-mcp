@@ -4,26 +4,22 @@ package integration
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
-	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/jobs"
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
-	"github.com/Su3h7aM/olist-mcp/internal/policy"
-	"github.com/Su3h7aM/olist-mcp/internal/query"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
 	replicasync "github.com/Su3h7aM/olist-mcp/internal/sync"
 )
 
-// A complete list with pending details answers list-only reads while the
-// first detail load still runs. Detail-only fields of pending rows stay
-// not ready (D0074). The initial-load flag stays false until the detail
-// stage finishes, as on the pilot for 0114.
-func TestFirstLoadListOnlyReadAnswers(t *testing.T) {
+// A list with pending details is current while the first detail load still
+// runs. The detail of a pending row stays absent (D0074). The initial-load flag
+// stays false until the detail stage finishes, as on the pilot for 0114.
+func TestFirstLoadReadsListWithPendingDetails(t *testing.T) {
 	pool := newOrderReplicaPool(t)
 	ctx := t.Context()
 	handlers := replicasync.Handlers(pool, func(_ context.Context, _ string, req olist.Request) (*olist.Response, error) {
@@ -82,41 +78,27 @@ func TestFirstLoadListOnlyReadAnswers(t *testing.T) {
  WHERE account_id=$1 AND detail_pending AND deleted_at IS NULL`, firstReplicaAccount).Scan(&pending); err != nil || pending != 1 {
 		t.Fatalf("pending invoice details = %d, err = %v", pending, err)
 	}
-	reader, err := query.NewTypedReader(ctx, pool)
-	if err != nil {
-		t.Fatal(err)
+	resource := replica.SyncedResource("invoices")
+	if !listFreshAt(t, pool, firstReplicaAccount, resource, time.Now()) {
+		t.Fatal("the first invoice list is not current")
 	}
-	credential := &policy.Credential{ID: "reader", Accounts: map[string]map[string]policy.ModuleGrant{
-		"first": {"invoices": {Level: catalog.Read}},
-	}}
-	read := func(fields string) (query.ReadPage, error) {
-		return reader.Read(ctx, credential, json.RawMessage(`{"entity":"invoices","accounts":["first"],"fields":[`+fields+`]}`), query.ReadActions{
-			Resolve: func(context.Context, string) (string, error) { return firstReplicaAccount, nil },
-			Demand: func(ctx context.Context, account string, resource replica.Resource) (time.Duration, error) {
-				return replicasync.RequestList(ctx, pool, account, resource, time.Now)
-			},
-		})
+	if ids := replicaListIDs(t, pool, firstReplicaAccount, resource, 100, 0); !slices.Equal(ids, []int64{7}) {
+		t.Fatalf("invoice list rows = %v", ids)
 	}
-	page, err := read(`"id"`)
-	if err != nil || len(page.Rows) != 1 {
-		t.Fatalf("list-only read = %+v, err = %v", page, err)
-	}
-	var row struct {
-		ID int `json:"id"`
-	}
-	if err := json.Unmarshal(page.Rows[0].Data, &row); err != nil || row.ID != 7 {
-		t.Fatalf("list-only row = %s, err = %v", page.Rows[0].Data, err)
-	}
-	if _, err := read(`"id","notes"`); query.PublicReadError(err).Code != "data_not_ready" {
-		t.Fatalf("detail-only field read = %v, want data_not_ready", err)
+	// The list fields are stored. The detail is not, so nothing can answer it.
+	var number string
+	var noDetail bool
+	if err := pool.QueryRow(ctx, `SELECT number, detail IS NULL FROM replica.invoices
+ WHERE account_id=$1 AND olist_id=7`, firstReplicaAccount).Scan(&number, &noDetail); err != nil || number != "007" || !noDetail {
+		t.Fatalf("pending invoice = %q, no detail = %t, %v", number, noDetail, err)
 	}
 	// 0114 pilot state: the list observation ages out while the first
-	// detail load still runs. A list-only read then waits too (P0114-1).
+	// detail load still runs. The list is then not current either (P0114-1).
 	if _, err := pool.Exec(ctx, `UPDATE replica_coverage SET list_observed_at = statement_timestamp() - interval '8 hours'
  WHERE account_id=$1 AND resource='invoices'`, firstReplicaAccount); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := read(`"id"`); query.PublicReadError(err).Code != "data_not_ready" {
-		t.Fatalf("stale-list read = %v, want data_not_ready", err)
+	if listFreshAt(t, pool, firstReplicaAccount, resource, time.Now()) {
+		t.Fatal("an aged list observation is still current")
 	}
 }

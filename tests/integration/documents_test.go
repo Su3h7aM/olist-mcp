@@ -3,19 +3,14 @@
 package integration
 
 import (
-	"bytes"
 	"crypto/rand"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
-
-	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/olistfake"
@@ -28,7 +23,7 @@ func TestLiveDocuments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := newEnv(t, map[string]string{"GATEWAY_MCP_ORIGIN": mcpTestOrigin})
+	e := newEnv(t, nil)
 	account := companies[0]
 	seed := olistfake.Seed{Access: rand.Text(), Refresh: rand.Text()}
 	if err := json.Unmarshal([]byte(`{"Records":{"/notas/8":{"id":8},"/expedicao/3":{"id":3},"/expedicao/3/expedicao/9":{"id":9}},"Lists":{}}`), &seed); err != nil {
@@ -65,104 +60,54 @@ func TestLiveDocuments(t *testing.T) {
 	invoiceOnly := e.writer([]string{account}, invoiceGrant)
 	noDocuments := e.writer([]string{account}, storage.ModuleGrant{Module: "orders", Level: catalog.Read})
 
-	const tool = "read_document"
-	listing := listMCPSchemas(t, g, e.serviceToken)[tool]
-	schema := describeMCPSchema(t, g, e.serviceToken, "tool", tool)
-	validator, err := schema.Resolve(nil)
-	if err != nil || !listing.Annotations.ReadOnlyHint || len(schema.OneOf) != len(catalog.Documents()) {
-		t.Fatal("document discovery does not list every granted kind")
-	}
-	restricted := listMCPSchemas(t, g, invoiceOnly)[tool]
-	if !slices.Equal(restricted.InputSchema.Properties["kind"].Enum, []any{"invoice_xml", "invoice_link", "invoice_proof"}) ||
-		strings.Contains(restricted.Description, "shipment") || listMCPSchemas(t, g, noDocuments)[tool].Name != "" {
-		t.Fatal("document listing exposed ungranted kinds")
-	}
-
 	for _, tc := range []struct {
-		kind, path, missing, marker string
-		owner, group                int
+		name, path, missing, field string
 	}{
-		{"invoice_xml", "/notas/8/xml", "/notas/99/xml", "xml", 8, 0},
-		{"invoice_link", "/notas/8/link", "/notas/99/link", "link", 8, 0},
-		{"invoice_proof", "/notas/8/comprovante", "/notas/99/comprovante", "application/pdf", 8, 0},
-		{"shipment_group_labels", "/expedicao/3/etiquetas", "/expedicao/99/etiquetas", "urls", 3, 0},
-		{"shipment_labels", "/expedicao/3/expedicao/9/etiquetas", "/expedicao/3/expedicao/99/etiquetas", "urls", 9, 3},
+		{"invoice_xml", "/notas/8/xml", "/notas/99/xml", "xmlNfe"},
+		{"invoice_link", "/notas/8/link", "/notas/99/link", "link"},
+		{"invoice_proof", "/notas/8/comprovante", "/notas/99/comprovante", ""},
+		{"shipment_group_labels", "/expedicao/3/etiquetas", "/expedicao/99/etiquetas", "urls"},
+		{"shipment_labels", "/expedicao/3/expedicao/9/etiquetas", "/expedicao/3/expedicao/99/etiquetas", "urls"},
 	} {
-		t.Run(tc.kind, func(t *testing.T) {
-			args := map[string]any{"kind": tc.kind, "account": account, "owner_id": tc.owner}
-			if tc.group != 0 {
-				args["group_id"] = tc.group
-			}
-			if err := validator.Validate(args); err != nil || !strings.Contains(listing.Description, tc.kind) {
-				t.Fatalf("discovery omitted the kind or rejected its arguments: %v", err)
-			}
-			call := func(token string) (sdk.CallToolResult, string) {
-				res := sendMCP(t, g, token, "tools/call", tool, mcpArgumentJSON(t, args))
-				var envelope struct{ Result sdk.CallToolResult }
-				if res.status != http.StatusOK || json.Unmarshal([]byte(res.body), &envelope) != nil || len(envelope.Result.Content) != 1 {
-					t.Fatal("invalid MCP document result")
-				}
-				return envelope.Result, res.body
-			}
+		t.Run(tc.name, func(t *testing.T) {
 			for range 2 {
-				httpResult := g.get(account, tc.path)
-				if httpResult.status != http.StatusOK || httpResult.header.Get("Cache-Control") != "no-store" {
-					t.Fatalf("HTTP document status = %d", httpResult.status)
+				res := g.get(account, tc.path)
+				if res.status != http.StatusOK || res.header.Get("Cache-Control") != "no-store" {
+					t.Fatalf("document status = %d", res.status)
 				}
-				mcpResult, _ := call(e.serviceToken)
-				if mcpResult.IsError {
-					t.Fatal("MCP refused a granted document")
+				if tc.field == "" {
+					if res.header.Get("Content-Type") != "application/pdf" || res.header.Get("Content-Security-Policy") != "sandbox" || res.body == "" {
+						t.Fatal("invoice proof media type, bytes or sandbox differs")
+					}
+					continue
 				}
-				if tc.kind == "invoice_proof" {
-					resource, ok := mcpResult.Content[0].(*sdk.EmbeddedResource)
-					if !ok || resource.Resource.MIMEType != tc.marker || !bytes.Equal(resource.Resource.Blob, []byte(httpResult.body)) ||
-						httpResult.header.Get("Content-Security-Policy") != "sandbox" {
-						t.Fatal("invoice proof media type, bytes or HTTP sandbox differs")
-					}
-				} else {
-					text, ok := mcpResult.Content[0].(*sdk.TextContent)
-					var mcpFields, httpFields map[string]any
-					if !ok || json.Unmarshal([]byte(text.Text), &mcpFields) != nil || json.Unmarshal([]byte(httpResult.body), &httpFields) != nil {
-						t.Fatal("document result is not JSON text")
-					}
-					httpField := tc.marker
-					if tc.kind == "invoice_xml" {
-						httpField = "xmlNfe"
-						if mcpFields["cancellation_xml"] != httpFields["xmlCancelamento"] {
-							t.Fatal("cancellation XML differs")
-						}
-					}
-					if mcpFields["account"] != account || mcpFields[tc.marker] == nil || !reflect.DeepEqual(mcpFields[tc.marker], httpFields[httpField]) {
-						t.Fatal("document text or account differs")
-					}
+				var fields map[string]any
+				if json.Unmarshal([]byte(res.body), &fields) != nil || fields["conta"] != account || fields[tc.field] == nil {
+					t.Fatal("document fields or account differ")
+				}
+				if tc.name == "invoice_xml" && fields["xmlCancelamento"] == nil {
+					t.Fatal("cancellation XML is absent")
 				}
 			}
 			mu.Lock()
 			count := strings.Count(strings.Join(calls, "\n")+"\n", olistfake.APIPath+tc.path+"\n")
 			mu.Unlock()
-			if count != 4 {
-				t.Fatalf("two calls to each interface made %d upstream requests", count)
+			if count != 2 {
+				t.Fatalf("two reads made %d upstream requests", count)
 			}
 			denied := g.getAs(noDocuments, account, tc.path)
 			unknown := g.getAs(noDocuments, account, "/unknown-document")
 			if denied.status != http.StatusNotFound || denied.body != unknown.body {
-				t.Fatal("HTTP distinguishes a denied document route from an unknown route")
+				t.Fatal("a denied document route differs from an unknown route")
 			}
 			e.assertError(g.get(account, tc.missing), http.StatusNotFound, "not_found")
-			args["owner_id"] = 99
-			missing, missingBody := call(e.serviceToken)
-			args["kind"] = "unknown_document"
-			unknownKind, unknownBody := call(e.serviceToken)
-			if !missing.IsError || !unknownKind.IsError || missingBody != unknownBody || !strings.Contains(missingBody, `"not_found"`) {
-				t.Fatal("MCP missing owner and unknown kind did not give the same not-found result")
-			}
-			if tc.group != 0 || tc.kind == "shipment_group_labels" {
-				args["kind"], args["owner_id"] = tc.kind, tc.owner
-				_, deniedBody := call(invoiceOnly)
-				if deniedBody != unknownBody {
-					t.Fatal("MCP distinguished a denied document kind")
-				}
-			}
 		})
+	}
+	// A grant of one module reads only the documents of that module.
+	if res := g.getAs(invoiceOnly, account, "/notas/8/xml"); res.status != http.StatusOK {
+		t.Fatalf("granted invoice document = %d %s", res.status, res.body)
+	}
+	if res := g.getAs(invoiceOnly, account, "/expedicao/3/etiquetas"); res.status != http.StatusNotFound {
+		t.Fatalf("ungranted shipment document = %d %s", res.status, res.body)
 	}
 }

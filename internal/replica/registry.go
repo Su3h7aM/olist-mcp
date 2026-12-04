@@ -12,9 +12,7 @@ type ResourceSpec struct {
 	Resource
 	Parent    Resource
 	Relations []ResourceRelation
-	// ReadListFromParent exposes an observed owned collection as a list root.
-	ReadListFromParent bool
-	Reference          bool
+	Reference bool
 	// Singleton marks a resource with one record per account, Olist ID 1.
 	Singleton     bool
 	ListOperation string
@@ -331,7 +329,7 @@ func init() {
 			Relations:          []ResourceRelation{financialListContact.ResourceRelation, {"revenue_expense_category_id", revenueExpenseCategories}, {PayableAccount.methodColumn, paymentTypes}},
 			listReferencePaths: payloadListReferencePaths(financialListContact),
 		},
-		{Resource: orderItems, Parent: Orders, ReadListFromParent: true, typedFields: append(orderItemFields, typedField{column: "line_total", money: true}), Relations: []ResourceRelation{{"order_id", Orders}, {"product_id", Products}}},
+		{Resource: orderItems, Parent: Orders, typedFields: append(orderItemFields, typedField{column: "line_total", money: true}), Relations: []ResourceRelation{{"order_id", Orders}, {"product_id", Products}}},
 		{Resource: sellers, Reference: true, ListOperation: "ListarVendedoresAction",
 			DecodePage: decodeReferencePage, StorePage: sellers.storeStandaloneReferencePage},
 		{Resource: deposits, Reference: true, ListOperation: "ListarDepositosAction", Unpaginated: true,

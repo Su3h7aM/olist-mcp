@@ -188,9 +188,6 @@ func (o *Observer) record(ctx context.Context, rt route, id string, status int, 
 		slog.Float64("duration_ms", float64(elapsed.Microseconds())/1000),
 		slog.String("code", report.Code),
 	}
-	if report.ReadEstimatedRows != 0 {
-		attrs = append(attrs, slog.Int("read_estimated_rows", report.ReadEstimatedRows), slog.Int("read_returned_rows", report.ReadReturnedRows))
-	}
 	if report.Cause != nil {
 		attrs = append(attrs, slog.String("cause", telemetry.Describe(report.Cause)))
 		if telemetry.StageOf(report.Cause) != "" {
@@ -209,10 +206,6 @@ func buildAccessLogEntry(occurredAt time.Time, id string, r *http.Request, statu
 	}
 	accountSlug := cmp.Or(state.report.Account, state.report.RequestedAccount)
 	path := r.URL.EscapedPath()
-	var query string
-	if path != mcpPath {
-		query = sanitizeQueryString(r.URL.RawQuery)
-	}
 	return AccessLogEntry{
 		OccurredAt:     occurredAt.UTC(),
 		RequestID:      id,
@@ -224,7 +217,7 @@ func buildAccessLogEntry(occurredAt time.Time, id string, r *http.Request, statu
 		OperationID:    state.report.OperationID,
 		Method:         r.Method,
 		Path:           path,
-		QueryString:    query,
+		QueryString:    sanitizeQueryString(r.URL.RawQuery),
 		FixedFilters:   state.report.FixedFilters,
 		Status:         status,
 		ErrorCode:      state.report.Code,

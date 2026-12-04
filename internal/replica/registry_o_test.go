@@ -78,7 +78,7 @@ func TestGroupORegistry(t *testing.T) {
 	}
 }
 
-// TestCRMReadEnums keeps the read model of the MCP on the contract: an enum
+// TestCRMReadEnums keeps the replica columns on the contract: an enum
 // column names its scope, and ingestion already writes the reviewed slug.
 func TestCRMReadEnums(t *testing.T) {
 	spec, ok := ResourceByName(crmActions.Name)

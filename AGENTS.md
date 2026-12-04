@@ -1,6 +1,10 @@
 # Repository guidance
 
-Go MCP server and HTTP gateway for Olist ERP API v3 (`github.com/Su3h7aM/olist-mcp`).
+Go HTTP gateway for Olist ERP API v3 (`github.com/Su3h7aM/olist-mcp`): a multi-account aggregator and a PostgreSQL replica.
+
+- The HTTP API is 1:1 with Olist API v3 (Portuguese routes and shapes). The `contas` parameter selects accounts: one, a list, or, when absent, all granted accounts. Only list routes without a path ID accept more than one.
+- The PostgreSQL replica uses standard English names.
+- This repository has no MCP surface. An MCP server is a separate external project. Do not add MCP code or the MCP SDK.
 
 - Commands: `scripts/generate` (templ/CSS), `scripts/lint`, `scripts/test`, `scripts/gate` (`mise run gate`). Run only what your change can break while iterating, then `scripts/gate` before finishing. Never weaken the gate.
 - Dashboard changes (`internal/web`): read `.agents/skills/dashboard-ui/SKILL.md` before editing and `.agents/skills/dashboard-ui-review/SKILL.md` before reporting done.

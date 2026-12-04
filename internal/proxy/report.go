@@ -28,14 +28,11 @@ type Report struct {
 	// Attempts is the number of requests sent to Olist.
 	Attempts int
 	// RateLimited counts HTTP 429 responses. BudgetWait measures time in the account budget queue.
-	RateLimited       int
-	BudgetWait        time.Duration
-	readAttemptLimit  int
-	AccountAttempts   map[string]int
-	ReadSource        string
-	ReadThroughs      int
-	ReadEstimatedRows int
-	ReadReturnedRows  int
+	RateLimited     int
+	BudgetWait      time.Duration
+	AccountAttempts map[string]int
+	ReadSource      string
+	ReadThroughs    int
 	// Cause is the error behind a failure, if there is one. Its text can hold
 	// data of a request or of a response: never write that text to a log.
 	Cause error

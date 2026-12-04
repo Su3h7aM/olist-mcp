@@ -3,17 +3,16 @@ package main
 import (
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/catalog"
-	"github.com/Su3h7aM/olist-mcp/internal/vocabulary"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -69,8 +68,8 @@ func (c *checker) writeTarget(ctx context.Context, op catalog.Operation) ([]int6
 			}
 		}
 	}
-	// A missing fixture is still a valid MCP request. Let the fake return
-	// the route's 404 so every advertised tool goes through the write path.
+	// A missing fixture is still a valid request. Let the fake return the
+	// route's 404 so that every served write goes through the write path.
 	var ids []int64
 	for i, part := range parts {
 		if !strings.HasPrefix(part, "{") {
@@ -156,30 +155,23 @@ func (c *checker) writeFields(fields map[string]any, op catalog.Operation, path 
 	return fields
 }
 
-func requiredQuery(op catalog.Operation, schema schemaProperty) map[string]any {
-	query := map[string]any{}
+func requiredQuery(op catalog.Operation) url.Values {
+	query := url.Values{}
 	for _, parameter := range op.Query {
-		name, _ := vocabulary.English(vocabulary.Query, op.ID, parameter.Name)
-		if !slices.Contains(schema.Required, name) {
+		if !parameter.Required {
 			continue
 		}
-		var value any = "Sandbox"
+		value := "Sandbox"
 		switch parameter.Type {
 		case "integer", "number":
-			value = 1
+			value = "1"
 		case "boolean":
-			value = true
+			value = "true"
 		}
 		if len(parameter.Enum) != 0 {
 			value = parameter.Enum[0]
-			if parameter.Type != "string" {
-				_ = json.Unmarshal([]byte(parameter.Enum[0]), &value)
-			}
 		}
-		if parameter.Array {
-			value = []any{value}
-		}
-		query[name] = value
+		query.Set(parameter.Name, value)
 	}
 	return query
 }
@@ -281,21 +273,4 @@ func (c *checker) fixtureFields(ctx context.Context, op catalog.Operation) map[s
 		out["situacao"] = 0.0
 	}
 	return out
-}
-
-// These tools had different names before the catalog-derived write surface.
-// Match a legacy name only when discovery does not return the current name.
-var legacyNames = map[string]string{
-	"CriarMarcadoresPedidoAction":           "add_order_markers",
-	"CriarMarcadoresOrcamentoAction":        "add_quote_markers",
-	"GerarVendaDoOrcamentoAction":           "convert_quote_to_order",
-	"GerarNotaFiscalPedidoAction":           "create_order_invoice",
-	"GerarOrdemProducaoPedidoAction":        "create_order_production",
-	"LancarContasPedidoAction":              "post_order_accounts",
-	"LancarEstoquePedidoAction":             "post_order_stock",
-	"AtualizarItensPedidoAction":            "replace_order_items",
-	"EstornarContasPedidoAction":            "reverse_order_accounts",
-	"AtualizarSituacaoPedidoAction":         "set_order_status",
-	"AtualizarSituacaoOrcamentoAction":      "set_quote_status",
-	"AtualizarInfoRastreamentoPedidoAction": "update_order_tracking",
 }

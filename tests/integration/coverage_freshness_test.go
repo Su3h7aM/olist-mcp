@@ -15,12 +15,12 @@ import (
 	replicasync "github.com/Su3h7aM/olist-mcp/internal/sync"
 )
 
-func TestDashboardAndMCPUseInternalCoverage(t *testing.T) {
-	e := newEnv(t, map[string]string{"GATEWAY_MCP_ORIGIN": mcpTestOrigin})
+func TestDashboardAndMirrorUseInternalCoverage(t *testing.T) {
+	e := newEnv(t, nil)
 	e.database.MaxConns = 1
 	e.olist.contractOrders = true
 	company := companies[0]
-	seedMCP(t, e, company, 100, "North")
+	seedOrderReplica(t, e, company, 100, "North")
 	g := e.start()
 	g.authorize(company)
 	_, session := e.operator()
@@ -59,14 +59,37 @@ func TestDashboardAndMCPUseInternalCoverage(t *testing.T) {
 			t.Fatalf("dashboard: expected %s, failed=%v, got %s", test.state, test.failed, row)
 		}
 		before := e.olist.callCount()
-		result := readMCP(t, g, e.serviceToken, `{"entity":"orders","accounts":["`+company+`"],"fields":["id"]}`)
-		if test.fresh && (result.Error != nil || len(result.Rows) != 2) || !test.fresh &&
-			(result.Error == nil || result.Error.Code != "data_not_ready" || len(result.Rows) != 0) {
-			t.Fatalf("MCP result for %s = %+v", test.state, result)
+		res := g.get(company, "/pedidos")
+		var list struct {
+			Items []json.RawMessage `json:"itens"`
 		}
-		if e.olist.callCount() != before {
-			t.Fatal("MCP list called Olist")
+		if res.status != http.StatusOK || json.Unmarshal([]byte(res.body), &list) != nil {
+			t.Fatalf("mirror list for %s = %d %s", test.state, res.status, res.body)
 		}
+		// A current list answers from the replica. Any other list reads through.
+		calls := e.olist.callCount() - before
+		if test.fresh && (calls != 0 || len(list.Items) != 2) || !test.fresh && calls != 1 {
+			t.Fatalf("mirror list for %s made %d Olist calls: %s", test.state, calls, res.body)
+		}
+	}
+}
+
+func TestReplicaCoverageIsAccountScoped(t *testing.T) {
+	e := newEnv(t, nil)
+	first, second := companies[0], companies[1]
+	seedOrderReplica(t, e, first, 100, "North")
+	seedOrderReplica(t, e, second, 200, "South")
+	ctx := t.Context()
+	tx, err := replica.BeginSnapshotRead(ctx, e.pool, []string{e.ids[first]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var permitted, denied bool
+	err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM replica.read_coverage($1, $3)),
+ EXISTS (SELECT FROM replica.read_coverage($2, $3))`, e.ids[first], e.ids[second], replica.Orders.Name).Scan(&permitted, &denied)
+	if err != nil || !permitted || denied {
+		t.Fatalf("coverage scope permitted=%v denied=%v: %v", permitted, denied, err)
 	}
 }
 

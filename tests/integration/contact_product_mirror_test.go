@@ -5,16 +5,17 @@ package integration
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/jobs"
+	"github.com/Su3h7aM/olist-mcp/internal/query"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 	replicasync "github.com/Su3h7aM/olist-mcp/internal/sync"
@@ -97,35 +98,39 @@ func TestContactProductMirrorParity(t *testing.T) {
 	}
 }
 
-func TestContactProductMCPCoverage(t *testing.T) {
-	e := newEnv(t, map[string]string{"GATEWAY_MCP_ORIGIN": mcpTestOrigin})
+func TestContactProductSyncServesTheMirror(t *testing.T) {
+	e := newEnv(t, nil)
 	e.olist.contractContactsProducts = true
 	g := e.start()
 	g.authorize(companies[0], companies[1])
+	mirror := query.NewMirror(e.pool)
 	for _, test := range []struct {
-		kind, resource, tool, field, label string
+		resource                  replica.Resource
+		list, detail, path, label string
+		field                     string
 	}{
-		{replicasync.JobKind(replica.Contacts), replica.Contacts.Name, "contacts", "name", "Contact"},
-		{replicasync.JobKind(replica.Products), replica.Products.Name, "products", "description", "Product"},
+		{replica.Contacts, replica.ListContacts, replica.GetContact, "/contatos", "Contact", "nome"},
+		{replica.Products, replica.ListProducts, replica.GetProduct, "/produtos", "Product", "descricao"},
 	} {
-		args := fmt.Sprintf(`{"entity":%q,"accounts":[%q,%q],"fields":[%q]}`, test.tool, companies[0], companies[1], test.field)
-		before := readMCP(t, g, e.serviceToken, args)
-		if before.Error == nil || before.Error.Code != "data_not_ready" || len(before.Rows) != 0 {
-			t.Fatalf("%s before sync = %+v", test.tool, before)
+		kind, resource := replicasync.JobKind(test.resource), test.resource.Name
+		for _, company := range companies[:2] {
+			if body, err := mirror.Read(t.Context(), e.ids[company], test.list, 0, url.Values{}); err != nil || body != nil {
+				t.Fatalf("%s before sync = %s, %v", resource, body, err)
+			}
 		}
 		queue := jobs.NewQueue(e.pool)
 		for _, company := range companies[:2] {
-			if _, err := queue.Enqueue(t.Context(), jobs.Request{Kind: test.kind, IdempotencyKey: test.kind, AccountID: e.ids[company]}); err != nil {
+			if _, err := queue.Enqueue(t.Context(), jobs.Request{Kind: kind, IdempotencyKey: kind, AccountID: e.ids[company]}); err != nil {
 				t.Fatal(err)
 			}
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 		for {
 			var loaded int
-			err := e.pool.QueryRow(ctx, `SELECT count(*) FROM replica_coverage WHERE resource=$1 AND initial_load_done`, test.resource).Scan(&loaded)
+			err := e.pool.QueryRow(ctx, `SELECT count(*) FROM replica_coverage WHERE resource=$1 AND initial_load_done`, resource).Scan(&loaded)
 			if err != nil {
 				cancel()
-				t.Fatalf("waiting for %s coverage: %v", test.tool, err)
+				t.Fatalf("waiting for %s coverage: %v", resource, err)
 			}
 			if loaded == 2 {
 				break
@@ -133,30 +138,30 @@ func TestContactProductMCPCoverage(t *testing.T) {
 			time.Sleep(10 * time.Millisecond)
 		}
 		cancel()
-		list := readMCP(t, g, e.serviceToken, args)
-		count := readMCP(t, g, e.serviceToken, fmt.Sprintf(`{"entity":%q,"accounts":[%q,%q],"count":true}`, test.tool, companies[0], companies[1]))
-		if list.Error != nil || len(list.Rows) != 4 || count.Error != nil || len(count.Rows) != 2 {
-			t.Fatalf("%s after sync: list = %+v, count = %+v", test.tool, list, count)
+		before := e.olist.callCount()
+		merged := g.get(companies[0]+","+companies[1], test.path)
+		var list struct {
+			Items []map[string]any    `json:"itens"`
+			Page  struct{ Total int } `json:"paginacao"`
 		}
-		for _, row := range count.Rows {
-			if !strings.Contains(string(row.Data), `"count":2`) {
-				t.Fatalf("wrong count: %s", row.Data)
-			}
+		if merged.status != http.StatusOK || json.Unmarshal([]byte(merged.body), &list) != nil || len(list.Items) != 4 || list.Page.Total != 4 {
+			t.Fatalf("%s after sync = %d %s", resource, merged.status, merged.body)
 		}
 		for _, company := range companies[:2] {
-			found := false
-			for _, row := range list.Rows {
-				if row.Account == company && strings.Contains(string(row.Data), test.label+" 1 of "+company) {
-					found = true
-				}
+			name := test.label + " 1 of " + company
+			if !slices.ContainsFunc(list.Items, func(item map[string]any) bool { return item["conta"] == company && item[test.field] == name }) {
+				t.Fatalf("%s missing %s in %s", resource, company, merged.body)
 			}
-			if !found {
-				t.Fatalf("%s missing %s in %+v", test.tool, company, list)
+			body, err := mirror.Read(t.Context(), e.ids[company], test.detail, 1, url.Values{})
+			if err != nil || !strings.Contains(string(body), name) {
+				t.Fatalf("%s replica detail in %s = %s, %v", resource, company, body, err)
 			}
-			got := readMCP(t, g, e.serviceToken, fmt.Sprintf(`{"entity":%q,"accounts":[%q],"id":1,"fields":[%q]}`, test.tool, company, test.field))
-			if got.Error != nil || len(got.Rows) != 1 || !strings.Contains(string(got.Rows[0].Data), test.label+" 1 of "+company) {
-				t.Fatalf("%s detail in %s = %+v", test.tool, company, got)
+			if got := g.get(company, test.path+"/1"); got.status != http.StatusOK || !strings.Contains(got.body, name) {
+				t.Fatalf("%s mirror detail in %s = %d %s", resource, company, got.status, got.body)
 			}
+		}
+		if got := e.olist.callCount(); got != before {
+			t.Fatalf("warm %s reads made %d Olist calls", resource, got-before)
 		}
 		view, err := admin.NewSync(e.store).Status(t.Context(), time.Now())
 		if err != nil {
@@ -165,12 +170,12 @@ func TestContactProductMCPCoverage(t *testing.T) {
 		for _, account := range view[:2] {
 			current := false
 			for _, resource := range account.Resources {
-				if resource.Resource == test.resource {
+				if resource.Resource == test.resource.Name {
 					current = resource.State == admin.SyncCurrent
 				}
 			}
 			if !current {
-				t.Fatalf("Sync page data for %s in %s = %+v", test.resource, account.Account.Slug, account.Resources)
+				t.Fatalf("Sync page data for %s in %s = %+v", resource, account.Account.Slug, account.Resources)
 			}
 		}
 	}

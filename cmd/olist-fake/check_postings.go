@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"net/url"
@@ -12,7 +13,6 @@ import (
 	"strings"
 
 	"github.com/Su3h7aM/olist-mcp/internal/olistfake"
-	"github.com/Su3h7aM/olist-mcp/internal/query"
 )
 
 func postingFilter(operation, path string) url.Values {
@@ -30,7 +30,7 @@ func postingFilter(operation, path string) url.Values {
 }
 
 func (c *checker) postedReceivables(ctx context.Context, filter url.Values) ([]int64, error) {
-	endpoint := "http://127.0.0.1:8788" + olistfake.APIPath + "/contas-receber?" + filter.Encode()
+	endpoint := fakeURL + olistfake.APIPath + "/contas-receber?" + filter.Encode()
 	res, err := c.fakeGET(ctx, endpoint)
 	if err != nil {
 		return nil, err
@@ -68,16 +68,11 @@ func (c *checker) checkReceivablePosting(ctx context.Context, filter url.Values,
 			continue
 		}
 		changed++
-		page, err := c.read(ctx, "receivables", id)
-		if reversal {
-			var readErr query.ReadError
-			if errors.As(err, &readErr) && readErr.Code == "not_found" || err == nil && len(page.Rows) == 0 {
-				continue
-			}
-			return errors.New("reversed receivable is still visible or its read failed")
+		if err := c.readBack(ctx, "receivables", id, reversal); err != nil {
+			return fmt.Errorf("posted receivable: %w", err)
 		}
-		if err != nil || len(page.Rows) != 1 {
-			return errors.New("posted receivable could not be read back")
+		if err := c.checkReplicaRow(ctx, "receivables", id, reversal); err != nil {
+			return fmt.Errorf("posted receivable: %w", err)
 		}
 	}
 	if changed == 0 {
@@ -95,7 +90,7 @@ func (c *checker) fakeStockBalance(ctx context.Context, productID int64) (float6
 	if productID <= 0 {
 		return 0, errors.New("no fictional service-order part product")
 	}
-	endpoint := "http://127.0.0.1:8788" + olistfake.APIPath + "/estoque/" + strconv.FormatInt(productID, 10)
+	endpoint := fakeURL + olistfake.APIPath + "/estoque/" + strconv.FormatInt(productID, 10)
 	res, err := c.fakeGET(ctx, endpoint)
 	if err != nil {
 		return 0, err
@@ -121,7 +116,7 @@ func (c *checker) fakeGET(ctx context.Context, endpoint string) (*http.Response,
 		return nil, errors.New("cannot build the fake GET request")
 	}
 	req.Header.Set("Authorization", "Bearer "+c.seed.Access)
-	res, err := c.mcp.client.Do(req)
+	res, err := c.api.client.Do(req)
 	if err != nil {
 		return nil, errors.New("cannot reach the fake GET endpoint")
 	}
@@ -151,20 +146,31 @@ func (c *checker) checkStockPosting(ctx context.Context, operation string, produ
 	if operation == serviceOrderStockPosting {
 		return nil
 	}
-	page, err := c.read(ctx, "stock_items", product, "balance")
+	var quantity float64
+	err = c.pool.QueryRow(ctx, `SELECT balance::float8 FROM replica.stock_items
+ WHERE account_id = $1 AND olist_id = $2 AND deleted_at IS NULL AND balance IS NOT NULL`, c.accountID, product).Scan(&quantity)
+	if err != nil {
+		return stageError("read the replica stock balance", err)
+	}
+	if !(math.Abs(quantity-want) <= 1e-8) {
+		return errors.New("the replica stock balance did not change by the posted quantity")
+	}
+	return c.checkMirrorStock(ctx, product, want)
+}
+
+func (c *checker) checkMirrorStock(ctx context.Context, product int64, want float64) error {
+	res, err := c.api.get(ctx, "/estoque/"+strconv.FormatInt(product, 10), nil)
 	if err != nil {
 		return err
 	}
-	var row struct {
-		ID      int64
-		Balance string
+	if res.status != http.StatusOK {
+		return res.problem("stock read")
 	}
-	if len(page.Rows) != 1 || json.Unmarshal(page.Rows[0].Data, &row) != nil || row.ID != product {
-		return errors.New("MCP stock did not return a decimal quantity for the product")
+	var stock struct {
+		Balance *float64 `json:"saldo"`
 	}
-	quantity, err := strconv.ParseFloat(row.Balance, 64)
-	if err != nil || !(math.Abs(quantity-want) <= 1e-8) {
-		return errors.New("MCP stock balance did not change by the posted quantity")
+	if json.Unmarshal(res.body, &stock) != nil || stock.Balance == nil || !(math.Abs(*stock.Balance-want) <= 1e-8) {
+		return errors.New("the mirror stock balance did not change by the posted quantity")
 	}
 	return nil
 }

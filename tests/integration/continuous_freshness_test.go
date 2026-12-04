@@ -8,22 +8,20 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/jobs"
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
-	"github.com/Su3h7aM/olist-mcp/internal/policy"
-	"github.com/Su3h7aM/olist-mcp/internal/query"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
 	replicasync "github.com/Su3h7aM/olist-mcp/internal/sync"
 )
 
-func TestTypedListStaysFreshAcrossSyncs(t *testing.T) {
+func TestListStaysFreshAcrossSyncs(t *testing.T) {
 	pool := newOrderReplicaPool(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
@@ -172,46 +170,38 @@ func TestTypedListStaysFreshAcrossSyncs(t *testing.T) {
 		return saved, next, attempts
 	}
 
-	reader, err := query.NewTypedReaderWithClock(ctx, pool, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	credential := &policy.Credential{ID: "reader", Accounts: map[string]map[string]policy.ModuleGrant{
-		"first": {"orders": {Level: catalog.Read}},
-	}}
-	const list = `{"entity":"orders","accounts":["first"],"fields":["id"]`
-	read := func(extra string) (query.ReadPage, error) {
-		return reader.Read(ctx, credential, json.RawMessage(list+extra+"}"), query.ReadActions{
-			Resolve: func(context.Context, string) (string, error) { return firstReplicaAccount, nil },
-			Demand: func(ctx context.Context, account string, resource replica.Resource) (time.Duration, error) {
-				return replicasync.RequestList(ctx, pool, account, resource, now)
-			},
-		})
-	}
-	warm := func(extra string, ids ...int) query.ReadPage {
+	// warm requires a current list observation at the synthetic time, and then
+	// compares one page of the replica list.
+	warm := func(limit, offset int, ids ...int64) {
 		t.Helper()
-		before := listCalls.Load()
-		page, err := read(extra)
-		if err != nil || len(page.Rows) != len(ids) || listCalls.Load() != before {
-			t.Fatalf("at %s, list = %+v, error = %v, want IDs %v from the replica", now(), page, err, ids)
+		if !listFreshAt(t, pool, firstReplicaAccount, resource, now()) {
+			t.Fatalf("at %s, the list is not current", now())
 		}
-		for i, id := range ids {
-			var row struct{ ID int }
-			if err := json.Unmarshal(page.Rows[i].Data, &row); err != nil || row.ID != id {
-				t.Fatalf("row %d = %s, want ID %d", i, page.Rows[i].Data, id)
-			}
+		if got := replicaListIDs(t, pool, firstReplicaAccount, resource, limit, offset); !slices.Equal(got, ids) {
+			t.Fatalf("at %s, replica list = %v, want %v", now(), got, ids)
 		}
-		return page
 	}
-	var stableCursor string
+	// overdue requires a list that is not current and returns the wait that a
+	// demand for it estimates.
+	overdue := func() time.Duration {
+		t.Helper()
+		if listFreshAt(t, pool, firstReplicaAccount, resource, now()) {
+			t.Fatalf("at %s, the list is still current", now())
+		}
+		delay, err := replicasync.RequestList(ctx, pool, firstReplicaAccount, resource, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return delay
+	}
 	for cycle := range 3 {
 		started := now()
 		step()
 		if cycle > 0 {
-			warm("", 1, 101)
+			warm(100, 0, 1, 101)
 		}
 		step()
-		warm("", 1, 101)
+		warm(100, 0, 1, 101)
 		for state, _, _ := job(); state.Stage != ""; state, _, _ = job() {
 			step()
 		}
@@ -219,16 +209,9 @@ func TestTypedListStaysFreshAcrossSyncs(t *testing.T) {
 		if want := started.Add(resource.Interval - startLead); !next.Equal(want) {
 			t.Fatalf("next start = %s, want %s", next, want)
 		}
-		if cycle == 0 {
-			stableCursor = warm(`,"limit":1`, 1).Cursor
-			if stableCursor == "" {
-				t.Fatal("missing initial cursor")
-			}
-		} else {
-			warm(fmt.Sprintf(`,"limit":1,"cursor":%q`, stableCursor), 101)
-		}
+		warm(1, 1, 101)
 		setTime(next.Add(-time.Microsecond))
-		warm("", 1, 101)
+		warm(100, 0, 1, 101)
 		setTime(next)
 	}
 	if got := listCalls.Load(); got != 3 {
@@ -241,23 +224,14 @@ func TestTypedListStaysFreshAcrossSyncs(t *testing.T) {
 	// Force the next daily full sweep. The worker has already claimed its next
 	// step, so use a fresh job checkpoint when the permit is released.
 	multiPage.Store(true)
-	cursor := warm(`,"limit":1`, 1).Cursor
-	if cursor == "" {
-		t.Fatal("missing cursor")
-	}
+	warm(1, 0, 1)
 	started := now()
 	forceFull.Store(true)
 	step()
-	warm(fmt.Sprintf(`,"limit":1,"cursor":%q`, cursor), 101)
+	warm(1, 1, 101)
 	step()
-	warm(`,"offset":100`, 101)
-	if _, err := read(fmt.Sprintf(`,"limit":1,"cursor":%q`, cursor)); query.PublicReadError(err).Code != "invalid_cursor" {
-		t.Fatalf("cursor after observing new IDs 2 through 100: %v", err)
-	}
-	resumedCursor := warm(`,"limit":1`, 1).Cursor
-	if resumedCursor == "" {
-		t.Fatal("missing cursor after restart")
-	}
+	warm(100, 100, 101)
+	warm(1, 1, 2)
 	advance()
 	select {
 	case <-pageInFlight:
@@ -265,8 +239,8 @@ func TestTypedListStaysFreshAcrossSyncs(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 	setTime(started.Add(startLead + time.Second))
-	if _, err := read(""); query.PublicReadError(err).Code != "data_not_ready" || query.PublicReadError(err).RetryAfter != 1 {
-		t.Fatalf("overdue running list: %+v, %v", query.PublicReadError(err), err)
+	if delay := overdue(); delay != time.Second {
+		t.Fatalf("overdue running list: retry in %s", delay)
 	}
 	close(failPage)
 	if err := waitStep(); err == nil {
@@ -283,13 +257,10 @@ func TestTypedListStaysFreshAcrossSyncs(t *testing.T) {
 			t.Fatal(ctx.Err())
 		}
 	}
-	if _, err := read(""); query.PublicReadError(err).Code != "data_not_ready" || query.PublicReadError(err).RetryAfter != int(listDuration.Seconds()) {
-		t.Fatalf("failed list: %+v, %v", query.PublicReadError(err), err)
+	if delay := overdue(); delay != listDuration {
+		t.Fatalf("failed list: retry in %s", delay)
 	}
 	step()
-	warm(`,"offset":100`, 101)
-	if _, err := read(fmt.Sprintf(`,"limit":1,"cursor":%q`, cursor)); query.PublicReadError(err).Code != "invalid_cursor" {
-		t.Fatalf("cursor after full-sweep publication: %v", err)
-	}
-	warm(fmt.Sprintf(`,"limit":1,"cursor":%q`, resumedCursor), 2)
+	warm(100, 100, 101)
+	warm(1, 1, 2)
 }

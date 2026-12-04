@@ -120,12 +120,12 @@ func generate(data []byte) ([]byte, error) {
 			fmt.Fprintf(&b, "{ID:%q, Method:%q, Path:%q, Tag:%q, Summary:%q, JSON:%t,", op.ID, strings.ToUpper(method), path, tag, op.Summary, isJSON)
 			switch method {
 			case "delete", "patch", "post", "put":
-				media, body, required, err := writeRequest(raw, source.Components.Schemas)
+				media, err := writeMedia(raw)
 				if err != nil {
 					return nil, fmt.Errorf("%s %s: %w", method, path, err)
 				}
 				if media != "" {
-					fmt.Fprintf(&b, "WriteMedia:%q, WriteSchema:%q, BodyRequired:%t,", media, body, required)
+					fmt.Fprintf(&b, "WriteMedia:%q,", media)
 				}
 			}
 			params := map[string]parameter{}

@@ -4,7 +4,6 @@ package integration
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -17,11 +16,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/jobs"
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
-	"github.com/Su3h7aM/olist-mcp/internal/policy"
-	"github.com/Su3h7aM/olist-mcp/internal/query"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
 	replicasync "github.com/Su3h7aM/olist-mcp/internal/sync"
 )
@@ -136,37 +132,15 @@ func TestPurchaseOrderSync(t *testing.T) {
 		}
 	})
 
-	t.Run("MCP describes discounts and reads installments through the parent", func(t *testing.T) {
-		reader, err := query.NewTypedReader(ctx, pool)
-		if err != nil {
-			t.Fatal(err)
-		}
-		credential := &policy.Credential{ID: "purchase-reader", Accounts: map[string]map[string]policy.ModuleGrant{
-			"first": {"purchase_orders": {Level: catalog.Read}},
-		}}
-		description, err := json.Marshal(reader.DescribeRead(credential, replica.PurchaseOrders.Name))
-		if err != nil || !strings.Contains(string(description), `"description":"A 10% discount reads 10.","enum":["discount"]`) {
-			t.Fatalf("purchase order schema does not describe percentage discounts: %v", err)
-		}
-		page, err := reader.Read(ctx, credential, []byte(`{"entity":"purchase_orders","accounts":["first"],"id":1,"fields":["id"],"include":[{"relation":"installments","fields":["id","amount","payment_method","accounting_account_id"],"limit":2}]}`), query.ReadActions{
-			Resolve: func(context.Context, string) (string, error) { return firstReplicaAccount, nil },
-			Demand:  func(context.Context, string, replica.Resource) (time.Duration, error) { return time.Minute, nil },
-		})
-		if err != nil || len(page.Rows) != 1 {
-			t.Fatalf("installment read: rows=%d error=%v", len(page.Rows), err)
-		}
-		var row map[string]any
-		if err := json.Unmarshal(page.Rows[0].Data, &row); err != nil {
-			t.Fatal(err)
-		}
-		installments := readChildPage(t, row, "installments")
-		if len(installments.Rows) != 2 || *installments.HasMore {
-			t.Fatalf("installments = %#v", row["installments"])
-		}
-		first := installments.Rows[0]
-		amount, ok := first["amount"].(map[string]any)
-		if first["id"] != float64(101) || !ok || amount["amount"] != "1234.56" || amount["currency"] != "BRL" || first["payment_method"] != "pix" || first["accounting_account_id"] != nil {
-			t.Fatalf("first installment = %#v", first)
+	t.Run("installments belong to their parent", func(t *testing.T) {
+		var live int
+		var amount, method string
+		var noLedger bool
+		if err := pool.QueryRow(ctx, `SELECT count(*) OVER (), i.amount::text, i.payment_method, i.accounting_account_id IS NULL
+ FROM replica.purchase_order_installments i JOIN replica.purchase_orders p ON p.id=i.purchase_order_id
+ WHERE p.account_id=$1 AND p.olist_id=1 AND i.deleted_at IS NULL ORDER BY i.olist_id LIMIT 1`, firstReplicaAccount).Scan(&live, &amount, &method, &noLedger); err != nil ||
+			live != 2 || amount != "1234.56" || method != "pix" || !noLedger {
+			t.Fatalf("first of %d installments = %q %q, no ledger = %t: %v", live, amount, method, noLedger, err)
 		}
 	})
 

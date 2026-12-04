@@ -25,18 +25,19 @@ func repoRoot(t *testing.T) string {
 	return root
 }
 
-// TestPackageImportBoundaries enforces the component boundaries in ARCH.md and D0053:
-// - MCP SDK stays contained inside internal/mcp (and cmd/olist-fake sandbox client).
-// - internal/query never reaches storage, Olist, HTTP, or web packages.
-// - Pure domain/storage packages stay decoupled from Olist, HTTP, MCP, and web.
+// TestPackageImportBoundaries enforces the component boundaries of the HTTP
+// Gateway and the PostgreSQL replica:
+// - No package imports an MCP SDK or an MCP package. MCP is a separate project.
+// - internal/query reads the replica. It never reaches storage, Olist, HTTP, or web packages.
+// - Pure domain/storage packages stay decoupled from Olist, HTTP, and web.
 // - internal/web talks through internal/admin, never directly to Olist or OAuth.
 func TestPackageImportBoundaries(t *testing.T) {
 	root := repoRoot(t)
 	fset := token.NewFileSet()
 
-	mcpSDKAllowed := map[string]bool{
-		"internal/mcp":   true,
-		"cmd/olist-fake": true,
+	mcpForbidden := []string{
+		"github.com/modelcontextprotocol/go-sdk",
+		modulePrefix + "internal/mcp",
 	}
 	queryForbidden := []string{
 		"net/http",
@@ -64,7 +65,6 @@ func TestPackageImportBoundaries(t *testing.T) {
 		modulePrefix + "internal/oauth",
 		modulePrefix + "internal/proxy",
 		modulePrefix + "internal/web",
-		modulePrefix + "internal/mcp",
 	}
 	webForbidden := []string{
 		modulePrefix + "internal/olist",
@@ -76,9 +76,10 @@ func TestPackageImportBoundaries(t *testing.T) {
 			if err != nil || entry.IsDir() {
 				return err
 			}
-			if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			if !strings.HasSuffix(path, ".go") {
 				return nil
 			}
+			isTest := strings.HasSuffix(path, "_test.go")
 			rel, err := filepath.Rel(root, path)
 			if err != nil {
 				return err
@@ -91,8 +92,12 @@ func TestPackageImportBoundaries(t *testing.T) {
 			}
 			for _, spec := range file.Imports {
 				imp := strings.Trim(spec.Path.Value, `"`)
-				if strings.HasPrefix(imp, "github.com/modelcontextprotocol/go-sdk") && !mcpSDKAllowed[pkgDir] {
-					t.Errorf("%s imports %q; MCP SDK is restricted to internal/mcp and cmd/olist-fake (D0053)", rel, imp)
+				if slices.ContainsFunc(mcpForbidden, func(root string) bool { return imp == root || strings.HasPrefix(imp, root+"/") }) {
+					t.Errorf("%s imports %q; this repository has no MCP surface", rel, imp)
+				}
+				// The layer boundaries below apply to production code only.
+				if isTest {
+					continue
 				}
 				if pkgDir == "internal/query" && slices.Contains(queryForbidden, imp) {
 					t.Errorf("%s imports forbidden package %q (query layer must stay isolated)", rel, imp)
@@ -116,15 +121,14 @@ func TestPackageImportBoundaries(t *testing.T) {
 // in go.mod is explicitly reviewed and recorded.
 func TestReviewedDirectDependencies(t *testing.T) {
 	reviewed := map[string]string{
-		"github.com/a-h/templ":                   "D0045 (dashboard templates)",
-		"github.com/google/jsonschema-go":        "D0053 (MCP SDK schema types)",
-		"github.com/jackc/pgx/v5":                "D0001 (PostgreSQL driver)",
-		"github.com/modelcontextprotocol/go-sdk": "D0053 (MCP server SDK)",
-		"github.com/starfederation/datastar-go":  "D0045/D0060 (Datastar SSE)",
-		"golang.org/x/crypto":                    "D0042 (Argon2id passwords)",
-		"golang.org/x/oauth2":                    "D0011 (Olist OAuth)",
-		"golang.org/x/term":                      "D0045 (CLI password prompt)",
-		"golang.org/x/time":                      "D0032 (rate limiter)",
+		"github.com/a-h/templ":                  "D0045 (dashboard templates)",
+		"github.com/google/jsonschema-go":       "pinned OpenAPI contract validation in internal/olistfake",
+		"github.com/jackc/pgx/v5":               "D0001 (PostgreSQL driver)",
+		"github.com/starfederation/datastar-go": "D0045/D0060 (Datastar SSE)",
+		"golang.org/x/crypto":                   "D0042 (Argon2id passwords)",
+		"golang.org/x/oauth2":                   "D0011 (Olist OAuth)",
+		"golang.org/x/term":                     "D0045 (CLI password prompt)",
+		"golang.org/x/time":                     "D0032 (rate limiter)",
 	}
 	data, err := os.ReadFile(filepath.Join(repoRoot(t), "go.mod"))
 	if err != nil {

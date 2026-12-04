@@ -192,19 +192,21 @@ func TestRunLabelsCheckDetectsDrift(t *testing.T) {
 	}
 }
 
-func TestWriteRequestSchema(t *testing.T) {
-	raw := []byte(`{"requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Node"}}}}}`)
-	components := map[string]json.RawMessage{"Node": json.RawMessage(`{"type":"object","required":["state"],"properties":{"state":{"type":"integer","enum":[1,2],"nullable":true},"children":{"type":"array","items":{"$ref":"#/components/schemas/Node"}}}}`)}
-	media, schema, required, err := writeRequest(raw, components)
-	if err != nil || media != "application/json" || !required {
-		t.Fatalf("writeRequest = %q, %v, %v", media, required, err)
-	}
-	for _, expected := range []string{`"body":{"$ref":"#/$defs/Node"}`, `"required":["state"]`, `"enum":[1,2]`, `"type":["integer","null"]`, `"items":{"$ref":"#/$defs/Node"}`} {
-		if !strings.Contains(schema, expected) {
-			t.Errorf("generated schema lacks %s: %s", expected, schema)
+func TestWriteMedia(t *testing.T) {
+	for _, tc := range []struct {
+		raw, media string
+		ok         bool
+	}{
+		{`{}`, "", true},
+		{`{"requestBody":{"content":{"application/json":{}}}}`, "application/json", true},
+		{`{"requestBody":{"content":{"multipart/form-data":{}}}}`, "multipart/form-data", true},
+		{`{"requestBody":{"content":{"text/plain":{}}}}`, "", false},
+		{`{"requestBody":{"content":{"application/json":{},"multipart/form-data":{}}}}`, "", false},
+		{`{"requestBody":{"content":{}}}`, "", false},
+	} {
+		media, err := writeMedia(json.RawMessage(tc.raw))
+		if media != tc.media || (err == nil) != tc.ok {
+			t.Errorf("writeMedia(%s) = %q, %v", tc.raw, media, err)
 		}
-	}
-	if _, _, _, err := writeRequest(raw, nil); err == nil {
-		t.Fatal("accepted an unresolved request schema reference")
 	}
 }

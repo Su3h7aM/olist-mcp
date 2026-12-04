@@ -87,5 +87,5 @@ sandbox_podman run -d --rm --pod "$sandbox_name" --name "$sandbox_name-gateway" 
     --entrypoint /sandbox/gateway "$sandbox_image" serve >/dev/null
 sandbox_wait_http "http://127.0.0.1:$sandbox_api_port/healthz" 'Gateway'
 
-printf 'Sandbox MCP at http://127.0.0.1:%s/mcp\n' "$sandbox_api_port"
+printf 'Sandbox Gateway API at http://127.0.0.1:%s/v1\n' "$sandbox_api_port"
 printf 'Credential file at .agents/scratch/sandbox/token\n'

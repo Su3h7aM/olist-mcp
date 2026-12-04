@@ -3,9 +3,11 @@
 package integration
 
 import (
-	"encoding/base64"
+	"bytes"
+	"errors"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"strings"
 	"testing"
@@ -14,21 +16,23 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 )
 
-func TestMCPContractMutationSchemaAndReadBack(t *testing.T) {
-	e := newEnv(t, map[string]string{"GATEWAY_MCP_ORIGIN": mcpTestOrigin})
+func TestMirrorMutationReadBack(t *testing.T) {
+	e := newEnv(t, nil)
 	account := companies[0]
 	token := e.writer([]string{account}, writeGrant(http.MethodPost, "/produtos", account),
 		writeGrant(http.MethodDelete, "/produtos/1", account), writeGrant(http.MethodPut, "/contatos/1/pessoas/1", account))
 	g := e.start()
 	g.authorize(account)
-	call := func(name, key, fields string) response {
-		return sendMCP(t, g, token, "tools/call", name, fmt.Sprintf(`{"account":%q,"idempotency_key":%q,%s}`, account, key, fields))
-	}
-	for _, fields := range []string{`"body":{"sku":"fixture","descricao":"Fixture"}`, `"body":{"sku":"fixture","descricao":"Fixture","tipo":"Z"}`} {
-		if reply := call("create_product", "invalid-schema", fields); !parseMCP(t, reply).IsError {
-			t.Fatal("accepted a missing required field or an invalid enum")
+	// replay sends one write two times with the same key.
+	replay := func(method, route, key, body string, status int) {
+		t.Helper()
+		for range 2 {
+			if res := g.send(g.writeRequest(token, account, method, route, key, body)); res.status != status {
+				t.Fatalf("%s %s = %d %s, want %d", method, route, res.status, res.body, status)
+			}
 		}
 	}
+	e.assertError(g.send(g.writeRequest(token, account, http.MethodPost, "/produtos", "invalid-body", `{`)), http.StatusBadRequest, "invalid_request")
 	if e.olist.callCount() != 0 {
 		t.Fatal("invalid body reached Olist")
 	}
@@ -40,9 +44,7 @@ func TestMCPContractMutationSchemaAndReadBack(t *testing.T) {
 		}
 	}})
 	e.olist.reply("/produtos/34", `{"id":34,"sku":"fixture","descricao":"Fictional product","tipo":"S","situacao":"A"}`)
-	for range 2 {
-		checkMCPWrite(t, call("create_product", "create-product", `"body":`+productBody), account, http.StatusOK, "")
-	}
+	replay(http.MethodPost, "/produtos", "create-product", productBody, http.StatusOK)
 	var name string
 	if err := e.pool.QueryRow(t.Context(), `SELECT name FROM replica.products WHERE account_id=$1 AND olist_id=34 AND deleted_at IS NULL`, e.ids[account]).Scan(&name); err != nil || name != "Fictional product" {
 		t.Fatalf("replica product = %q, %v", name, err)
@@ -52,9 +54,7 @@ func TestMCPContractMutationSchemaAndReadBack(t *testing.T) {
 	contactPath := fmt.Sprintf("/contatos/%d", contact)
 	e.olist.replyToWrite(http.MethodPut, fmt.Sprintf("%s/pessoas/%d", contactPath, person), writeReply{status: http.StatusNoContent})
 	e.olist.reply(contactPath, fmt.Sprintf(`{"id":%d,"nome":"Fictional contact","contatos":[{"id":%d,"nome":"Updated person"}]}`, contact, person))
-	for range 2 {
-		checkMCPWrite(t, call("update_contact_relation", "update-person", fmt.Sprintf(`"contact_id":%d,"person_id":%d,"body":{"nome":"Updated person"}`, contact, person)), account, http.StatusNoContent, "")
-	}
+	replay(http.MethodPut, fmt.Sprintf("%s/pessoas/%d", contactPath, person), "update-person", `{"nome":"Updated person"}`, http.StatusNoContent)
 	if err := e.pool.QueryRow(t.Context(), `SELECT p.name FROM replica.contact_people p JOIN replica.contacts c ON c.id=p.contact_id
  WHERE c.account_id=$1 AND c.olist_id=$2 AND p.olist_id=$3`, e.ids[account], contact, person).Scan(&name); err != nil || name != "Updated person" {
 		t.Fatalf("replica contact person = %q, %v", name, err)
@@ -62,9 +62,7 @@ func TestMCPContractMutationSchemaAndReadBack(t *testing.T) {
 
 	e.olist.replyToWrite(http.MethodDelete, "/produtos/34", writeReply{status: http.StatusNoContent})
 	e.olist.script(account, fault{}, fault{status: http.StatusNotFound})
-	for range 2 {
-		checkMCPWrite(t, call("delete_product", "delete-product", `"id":34`), account, http.StatusNoContent, "")
-	}
+	replay(http.MethodDelete, "/produtos/34", "delete-product", "", http.StatusNoContent)
 	var deleted bool
 	if err := e.pool.QueryRow(t.Context(), `SELECT deleted_at IS NOT NULL FROM replica.products WHERE account_id=$1 AND olist_id=34`, e.ids[account]).Scan(&deleted); err != nil || !deleted {
 		t.Fatalf("product tombstone = %t, %v", deleted, err)
@@ -134,8 +132,8 @@ func TestMirrorMutationReplayAcrossFamilies(t *testing.T) {
 	}
 }
 
-func TestMCPMultipartMutationReplay(t *testing.T) {
-	e := newEnv(t, map[string]string{"GATEWAY_MCP_ORIGIN": mcpTestOrigin})
+func TestMirrorMultipartMutationReplay(t *testing.T) {
+	e := newEnv(t, nil)
 	account := companies[0]
 	token := e.writer([]string{account}, writeGrant(http.MethodPost, "/extratos-bancarios", account))
 	g := e.start()
@@ -154,9 +152,24 @@ func TestMCPMultipartMutationReplay(t *testing.T) {
 		}
 	}})
 	e.olist.reply("/extratos-bancarios/17", `{"id":17}`)
-	args := fmt.Sprintf(`{"account":%q,"idempotency_key":"multipart-fixture","body":{"extratoBancario":%q,"idConta":4}}`, account, base64.StdEncoding.EncodeToString([]byte(fixture)))
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	file, err := form.CreateFormFile("extratoBancario", "extratoBancario")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(file, fixture); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(form.WriteField("idConta", "4"), form.Close()); err != nil {
+		t.Fatal(err)
+	}
+	request := g.writeRequest(token, account, http.MethodPost, "/extratos-bancarios", "multipart-fixture", body.String())
+	request.header["Content-Type"] = form.FormDataContentType()
 	for range 2 {
-		checkMCPWrite(t, sendMCP(t, g, token, "tools/call", "import_bank_statement", args), account, http.StatusOK, "")
+		if res := g.send(request); res.status != http.StatusOK {
+			t.Fatalf("upload = %d %s", res.status, res.body)
+		}
 	}
 	if got := len(e.olist.writesOf(account)); got != 1 {
 		t.Fatalf("got %d upload calls, want one", got)

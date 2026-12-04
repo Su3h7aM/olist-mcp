@@ -5,7 +5,7 @@ Use this runbook to move from the pilot to production on the real Olist account.
 ## 1. Build and deploy the release
 
 1. Select the release commit on `dev` that passed `mise run gate` and `mise run integration`.
-2. Prepare the host as in [the Gateway runbook](gateway-compose.md): set `GATEWAY_SECRET_DIR` with the three secret files, set `GATEWAY_PUBLIC_URL` and `GATEWAY_MCP_ORIGIN`, and route the two Cloudflare Tunnel hostnames to `http://127.0.0.1:8080` (API) and `http://127.0.0.1:8787` (web) (D0042). PostgreSQL has no public port. The Gateway image runs as UID `10001`, non-root, pinned by digest (`compose.yaml`, `Containerfile`).
+2. Prepare the host as in [the Gateway runbook](gateway-compose.md): set `GATEWAY_SECRET_DIR` with the three secret files, set `GATEWAY_PUBLIC_URL`, and route the two Cloudflare Tunnel hostnames to `http://127.0.0.1:8080` (API) and `http://127.0.0.1:8787` (web) (D0042). PostgreSQL has no public port. The Gateway image runs as UID `10001`, non-root, pinned by digest (`compose.yaml`, `Containerfile`).
 3. Use one Compose file list for every lifecycle command. Once the backup fragment is active, that list is `-f compose.yaml -f compose.backup.yaml`. Start the stack from the repository root:
 
 ```sh
@@ -55,7 +55,7 @@ timeout 15m podman compose -f compose.yaml -f compose.backup.yaml exec -T -u pos
 ```
 
 7. Start the new release with the digest of the report: `GATEWAY_GRANT_SNAPSHOT=<digest> timeout 12m podman compose -f compose.yaml -f compose.backup.yaml up -d gateway`. If the grants or the catalog changed after the preflight, the start stops and changes nothing: run the preflight again. This includes a newer release with another catalog. Later starts ignore the variable.
-8. Check `/readyz` and one limited read. Tell clients that read cursors from the old release are invalid.
+8. Check `/readyz` and one limited read.
 
 To return to the previous release, restore the dump, because the old release cannot read the new grants. On the upgraded database it starts and reports ready, but requests with a credential fail. To restore:
 
@@ -91,7 +91,7 @@ The modules `ads` and `triggers` have no route that the Gateway serves, so the d
 3. For a write agent: choose **Insert/edit** and, only where needed, **Delete** on the same modules. A level covers all routes of its capability and of the capabilities below it. A fixed filter limits one route; the level of the module must include that route.
 4. Create a separate short-lived credential for the first manual write checks below. Revoke it when the checks are done.
 
-Writes need one `Idempotency-Key` header per intended write on the mirror, or one `idempotency_key` argument per intended write on the MCP (D0055). The key has 1 to 128 ASCII letters, digits, `-`, `.` or `_`, scoped to the credential and the account. A repeat with the same key and the same request replays the stored Olist result. A repeat with a different request returns `409`. A write without the key is refused. The Gateway never makes the key for the client.
+Writes need one `Idempotency-Key` header per intended write (D0055). The key has 1 to 128 ASCII letters, digits, `-`, `.` or `_`, scoped to the credential and the account. A repeat with the same key and the same request replays the stored Olist result. A repeat with a different request returns `409`. A write without the key is refused. The Gateway never makes the key for the client.
 
 ## 4. Set the call budget from the Olist plan limit
 
@@ -113,7 +113,7 @@ Set 100% for an account that only the Gateway uses. The **Usage** page shows the
 
 ## 5. First-load expectations
 
-The initial load runs in two phases: list pages first (100 items per call), then details by priority (recent and open records first). Incremental sync uses overlapping update windows; other resources use periodic full scans. A record becomes a tombstone only after two complete scans miss it. A missing referenced record is fetched by the sync. A reauthorization pause stops jobs without retries. During the first load the API and the MCP still answer: a missing record is read through Olist, stored and returned (D0058). Allow one day per 20,000 records at a conservative share; the dashboard **Sync** page shows coverage per account and resource, last sync, last error and pending details.
+The initial load runs in two phases: list pages first (100 items per call), then details by priority (recent and open records first). Incremental sync uses overlapping update windows; other resources use periodic full scans. A record becomes a tombstone only after two complete scans miss it. A missing referenced record is fetched by the sync. A reauthorization pause stops jobs without retries. During the first load the API still answers: a missing record is read through Olist, stored and returned (D0058). Allow one day per 20,000 records at a conservative share; the dashboard **Sync** page shows coverage per account and resource, last sync, last error and pending details.
 
 ## 6. Back up before the first write
 

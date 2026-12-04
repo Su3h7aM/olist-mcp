@@ -7,18 +7,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/Su3h7aM/olist-mcp/internal/admin"
-	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/jobs"
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
-	"github.com/Su3h7aM/olist-mcp/internal/storage"
 	replicasync "github.com/Su3h7aM/olist-mcp/internal/sync"
 )
 
@@ -325,86 +321,5 @@ func TestShipmentSync(t *testing.T) {
 		if err := pool.QueryRow(ctx, `SELECT count(*) FROM replica.shipment_packages WHERE account_id=$1 AND deleted_at IS NULL`, secondReplicaAccount).Scan(&live); err != nil || live != want {
 			t.Fatalf("empty collection sweep %d: live=%d err=%v", sweep, live, err)
 		}
-	}
-}
-
-func TestTypedMCPShipmentPackages(t *testing.T) {
-	e := newEnv(t, map[string]string{"GATEWAY_MCP_ORIGIN": mcpTestOrigin})
-	e.database.MaxConns = 1
-	slug := companies[0]
-	ctx := t.Context()
-	if _, err := e.pool.Exec(ctx, `INSERT INTO replica.shipping_methods (account_id,olist_id,name,raw,revision)
- VALUES ($1,14,'Shipping','{"id":14,"nome":"Shipping"}',1)`, e.ids[slug]); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.pool.Exec(ctx, `INSERT INTO replica.shipments
- (account_id,olist_id,identification,date,object_count,shipping_method_id,list_item,list_revision,scan_revision,detail,detail_checked_at,raw,revision)
- SELECT $1,42,'GROUP-42','2026-11-29',2,id,'{"id":42}',1,1,'{"id":42}',statement_timestamp(),'{"id":42}',1 FROM replica.shipping_methods
- WHERE account_id=$1 AND olist_id=14`, e.ids[slug]); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.pool.Exec(ctx, `INSERT INTO replica.shipment_packages (account_id,olist_id,shipment_id,status,raw,revision)
- SELECT account_id,55,id,'posted','{"id":55,"situacao":"posted"}',1 FROM replica.shipments WHERE account_id=$1 AND olist_id=42`, e.ids[slug]); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.pool.Exec(ctx, `INSERT INTO replica.shipments_scan (account_id,revision,ready) VALUES ($1,1,true)
- ON CONFLICT (account_id) DO UPDATE SET revision=1,ready=true`, e.ids[slug]); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.pool.Exec(ctx, `INSERT INTO replica_coverage (account_id,resource,list_revision,list_observed_at,initial_load_done,last_sync)
- VALUES ($1,'shipments',1,statement_timestamp(),true,statement_timestamp())
- ON CONFLICT (account_id,resource) DO UPDATE SET list_revision=1,list_observed_at=statement_timestamp(),initial_load_done=true,last_sync=statement_timestamp()`, e.ids[slug]); err != nil {
-		t.Fatal(err)
-	}
-	g := e.start()
-	g.authorize(slug)
-	actor := admin.Actor{}
-	client, err := e.creds.Create(ctx, actor, "Shipment reader")
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.tokens = append(e.tokens, client.Token)
-	if err := e.creds.SetPermissions(ctx, actor, client.Credential.ID, []string{slug}, []storage.ModuleGrant{{Module: "shipping", Level: catalog.Read}}); err != nil {
-		t.Fatal(err)
-	}
-	shipmentToken := client.Token
-	var visible int
-	readTx, err := replica.BeginRead(ctx, e.pool, []string{e.ids[slug]})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := readTx.QueryRow(ctx, `SELECT count(*) FROM replica.shipments WHERE olist_id=42 AND deleted_at IS NULL`).Scan(&visible); err != nil || visible != 1 {
-		_ = readTx.Rollback(ctx)
-		t.Fatalf("shipment is not visible to the replica reader: count=%d err=%v", visible, err)
-	}
-	if err := readTx.Commit(ctx); err != nil {
-		t.Fatal(err)
-	}
-	before := e.olist.callCount()
-	got := readMCP(t, g, shipmentToken, `{"entity":"shipments","accounts":["empresa_01"],"fields":["id","identification"],"include":[{"relation":"packages","fields":["id","status"],"limit":1}],"limit":1}`)
-	if got.Error != nil || len(got.Rows) != 1 || !strings.Contains(string(got.Rows[0].Data), `"packages"`) || !strings.Contains(string(got.Rows[0].Data), `"posted"`) {
-		t.Fatalf("shipment package read = %+v", got)
-	}
-	if e.olist.callCount() != before {
-		t.Fatal("warm shipment read called Olist")
-	}
-	listing := listMCPSchemas(t, g, shipmentToken)
-	read, ok := listing["read"]
-	if !ok || read.InputSchema == nil {
-		t.Fatal("shipping credential cannot discover read")
-	}
-	found := false
-	for _, entity := range read.InputSchema.Properties["entity"].Enum {
-		if entity == "shipments" {
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Fatal("shipments are absent from compact read discovery")
-	}
-	desc := describeMCPArguments(t, g, shipmentToken, `{"entity":"shipments"}`)
-	if desc.Relations["packages"].Target != "shipment_packages" {
-		t.Fatal("shipment packages are absent from described relations")
 	}
 }

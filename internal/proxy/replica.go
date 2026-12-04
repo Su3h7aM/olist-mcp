@@ -4,39 +4,13 @@ import (
 	"context"
 	"net/http"
 	"net/url"
-	"strconv"
-	"strings"
-	"time"
 
-	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
 	"github.com/Su3h7aM/olist-mcp/internal/policy"
 	"github.com/Su3h7aM/olist-mcp/internal/ratelimit"
 	"github.com/Su3h7aM/olist-mcp/internal/readthrough"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
 )
-
-type ReadFailure struct {
-	Code       string
-	RetryAfter time.Duration
-}
-
-func (h *Handler) ReadAuthorized(ctx context.Context, cred *policy.Credential, accountID, operation string, id int64, params url.Values, report *Report) (*olist.Response, *ReadFailure) {
-	op, ok := catalog.ByID(operation)
-	if !ok || !op.JSON || op.Method != http.MethodGet || len(op.PathParams) > 1 || (len(op.PathParams) == 1) != (id > 0) {
-		return nil, &ReadFailure{Code: errInternal.code}
-	}
-	path := op.Path
-	if id > 0 {
-		path = strings.Replace(path, "{"+op.PathParams[0].Name+"}", strconv.FormatInt(id, 10), 1)
-	}
-	res, failure := h.readThrough(ctx, cred, accountID, operation, id, params, olist.Request{Path: path, RawQuery: params.Encode()}, true, report)
-	if failure != nil {
-		report.Cause = failure.cause
-		return nil, &ReadFailure{Code: failure.code, RetryAfter: failure.retryAfter}
-	}
-	return res, nil
-}
 
 // ReplicaReader answers a fully authorized request when the replica has data.
 type ReplicaReader interface {
@@ -99,22 +73,5 @@ func replicaID(operation, path string) (int64, bool) {
 		return id, true
 	default:
 		return 0, false
-	}
-}
-
-// LoadReadRecord fills one proved known-ID demand through the normal recorder.
-func (h *Handler) LoadReadRecord(ctx context.Context, cred *policy.Credential, accountID, operation string, id int64, maxAttempts int, report *Report) (bool, *ReadFailure) {
-	report.readAttemptLimit = maxAttempts
-	res, failure := h.ReadAuthorized(ctx, cred, accountID, operation, id, nil, report)
-	if failure != nil {
-		return false, failure
-	}
-	switch res.Status {
-	case http.StatusOK:
-		return true, nil
-	case http.StatusNotFound:
-		return false, nil
-	default:
-		return false, &ReadFailure{Code: "query_unavailable"}
 	}
 }

@@ -4,7 +4,6 @@ set -eu
 cd -- "$(dirname -- "$0")/.."
 
 export GATEWAY_PUBLIC_URL=https://web.example.invalid
-export GATEWAY_MCP_ORIGIN=https://api.example.invalid
 export GATEWAY_SECRET_DIR=/unused
 export GATEWAY_API_PORT=8080 GATEWAY_WEB_PORT=8787
 export BACKUP_SECRET_DIR=/unused

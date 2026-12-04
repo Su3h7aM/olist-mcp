@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -101,16 +102,33 @@ func TestInvoiceDocumentAppliesRouteFilter(t *testing.T) {
 	}
 }
 
-func TestInvoiceDocumentExcludedFromAuthorizedJSONReads(t *testing.T) {
-	h := newHarness()
-	handler, err := New(h.complete(t))
-	if err != nil {
-		t.Fatal(err)
+func TestDocumentBypassesTheReplica(t *testing.T) {
+	h := newHarness(reply{status: http.StatusOK, body: `{"link":"https://example.invalid/invoice"}`, headers: []string{"Content-Type", "application/json"}})
+	replica := &unusedReplica{t: t}
+	h.options.ReplicaReader, h.options.ReplicaRecorder = replica, replica
+	w := get(t, h.handler(t), PathPrefix+"notas/7/link?contas=empresa_01")
+	if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("Content-Security-Policy") != "" ||
+		w.Body.String() != `{"conta":"empresa_01","link":"https://example.invalid/invoice"}` || h.upstream.calls() != 1 {
+		t.Fatalf("response: %d %v %q after %d Olist calls", w.Code, w.Header(), w.Body.String(), h.upstream.calls())
 	}
-	response, failure := handler.ReadAuthorized(t.Context(), defaultTestCredential, "account", catalog.InvoiceDocument, 7, nil, &Report{})
-	if response != nil || failure == nil || h.upstream.calls() != 0 {
-		t.Fatalf("JSON read returned %v, %v after %d Olist calls", response, failure, h.upstream.calls())
-	}
+}
+
+// unusedReplica fails the test when a request reads or records the replica.
+type unusedReplica struct{ t *testing.T }
+
+func (r *unusedReplica) Read(context.Context, string, string, int64, url.Values) ([]byte, error) {
+	r.t.Error("a live document read the replica")
+	return nil, nil
+}
+
+func (r *unusedReplica) Reserve(context.Context) (int64, error) {
+	r.t.Error("a live document reserved a replica revision")
+	return 0, nil
+}
+
+func (r *unusedReplica) Record(context.Context, string, string, int64, int64, url.Values, []byte) error {
+	r.t.Error("a live document recorded a replica row")
+	return nil
 }
 
 func TestJSONDocumentRefusals(t *testing.T) {

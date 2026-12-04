@@ -7,7 +7,6 @@ services:
       GATEWAY_LISTEN_ADDR: 0.0.0.0:8080
       GATEWAY_CALLBACK_LISTEN_ADDR: 0.0.0.0:8787
       GATEWAY_PUBLIC_URL: ${GATEWAY_PUBLIC_URL:?Set the Gateway web URL}
-      GATEWAY_MCP_ORIGIN: ${GATEWAY_MCP_ORIGIN:-}
       GATEWAY_BUDGET_DEFAULT_PERCENT: "${GATEWAY_BUDGET_DEFAULT_PERCENT:-50}"
       # Approves the one-time conversion to module levels (docs/runbooks/go-live.md).
       GATEWAY_GRANT_SNAPSHOT: ${GATEWAY_GRANT_SNAPSHOT:-}

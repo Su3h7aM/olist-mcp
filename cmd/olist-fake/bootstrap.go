@@ -128,7 +128,7 @@ func clearPilotAuth(ctx context.Context, pool *pgxpool.Pool, account string) err
 func createCredential(ctx context.Context, store *storage.Store, slug string) (string, error) {
 	service := admin.NewCredentials(store)
 	actor := admin.Actor{}
-	created, err := service.Create(ctx, actor, "Sandbox MCP")
+	created, err := service.Create(ctx, actor, "Sandbox check")
 	if err != nil {
 		return "", stageError("create the sandbox credential", err)
 	}

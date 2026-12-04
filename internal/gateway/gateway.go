@@ -18,13 +18,11 @@ import (
 
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/config"
-	"github.com/Su3h7aM/olist-mcp/internal/mcp"
 	"github.com/Su3h7aM/olist-mcp/internal/oauth"
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
 	"github.com/Su3h7aM/olist-mcp/internal/proxy"
 	"github.com/Su3h7aM/olist-mcp/internal/query"
 	"github.com/Su3h7aM/olist-mcp/internal/ratelimit"
-	"github.com/Su3h7aM/olist-mcp/internal/replica"
 	"github.com/Su3h7aM/olist-mcp/internal/server"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 	replicasync "github.com/Su3h7aM/olist-mcp/internal/sync"
@@ -113,28 +111,8 @@ func New(c config.Config, d Dependencies) (*Gateway, error) {
 	})
 	metrics.Register(server.AccountMetrics(d.Logger, d.Store.List,
 		func(accountID string) ratelimit.Stats { return budgets.For(accountID).Stats() }))
-	startup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	typedReader, err := query.NewTypedReader(startup, d.Pool)
-	if err != nil {
-		return nil, fmt.Errorf("initialize MCP read model: %w", err)
-	}
-	demand := func(ctx context.Context, account string, resource replica.Resource) (time.Duration, error) {
-		return replicasync.RequestList(ctx, d.Pool, account, resource, time.Now)
-	}
-	demandWindows := func(ctx context.Context, account string, resource replica.Resource, windows []replica.Window) (time.Duration, error) {
-		return replicasync.RequestWindows(ctx, d.Pool, account, resource, windows, time.Now)
-	}
-	demandCollection := func(ctx context.Context, account string, child replica.Resource, parentID int64) (time.Duration, error) {
-		return replicasync.RequestCollection(ctx, d.Pool, account, child, parentID, time.Now)
-	}
-	agent, err := mcp.New(mcp.TypedRead{Reader: typedReader, Loader: reads, Demand: demand, DemandWindows: demandWindows, DemandCollection: demandCollection}, accountLookup{d.Store}, reads, reads, c.MCPOrigin)
-	if err != nil {
-		return nil, err
-	}
 	api, err := server.NewAPI(observer, server.API{
 		Proxy:       reads,
-		MCP:         agent,
 		Credentials: credentialAuth{d.Store},
 		Scrape:      scrape,
 		Metrics:     metrics,
