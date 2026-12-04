@@ -31,7 +31,7 @@ type budgetState struct {
 }
 
 // budgetScheduleHint stays under the ranges, also next to an error.
-const budgetScheduleHint = "Use 24-hour São Paulo time. Each range starts on the days you select. Use 24:00 for the end of a day. Earlier or equal end times finish the next day."
+const budgetScheduleHint = "Use 24-hour São Paulo time. Each range applies to the days you select. Use 24:00 for the end of the day; an earlier end (such as 19:00 to 07:00) covers 00:00–07:00 and 19:00–24:00 on those days."
 
 // budgetTextParts are the parts that every row sends; a day box is sent only
 // when it is checked.

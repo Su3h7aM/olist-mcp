@@ -1,6 +1,6 @@
 # 0150: Within-day budget schedule semantics and project-styled 24-hour `TimeInput` picker
 
-- status: open
+- status: in-progress
 - agent: agent-1
 - branch: issue/0150-budget-day-semantics-and-time-picker
 - depends-on: -
@@ -44,6 +44,9 @@ Implement D0088:
 - Read D0088 in `.agents/DECISIONS.md`, `internal/web/components/date_time.templ`, and both dashboard skills before editing.
 
 ## Log
+
+- 2026-12-04, agent-1: `Range.spans()` in `internal/accounts/schedule.go` returns the one or two parts of a day that a range covers (D0088); `intervals()` adds them per selected weekday, so no range reaches the next day. The unused `Range.Minutes()` is removed. Tests: within-day overlaps and gaps, the D0088 schedule (`dayAndNight`) at 00:00, 06:59, 07:00, 18:59, 19:00, 23:59, Friday 23:59, Saturday 00:00 and Sunday 23:59, and a fake-clock walk in `internal/ratelimit` through Monday midnight, 07:00, 19:00, Tuesday midnight (same share, no change), Friday 19:00, Saturday midnight and the next Monday. JSON format and migrations unchanged.
+- The schedule hint (`budgetScheduleHint`) and both runbooks now state the within-day rule. `docs/runbooks/gateway-compose.md` is outside `touches:`; it stated the old next-day rule, so I changed only that sentence.
 
 ## Follow-ups
 

@@ -68,21 +68,34 @@ func (t TimeOfDay) Valid() bool { return t >= 0 && t < minutesPerDay }
 
 func (t TimeOfDay) String() string { return fmt.Sprintf("%02d:%02d", int(t)/60, int(t)%60) }
 
-// Range is a share for some weekdays between two times. An End that is not
-// after Start ends on the next day, so the range belongs to its start day;
-// an equal Start and End make a range of 24 hours.
+// Range is a share for some weekdays between two times. It applies only
+// inside each of its days (D0088): an End that is not after Start wraps to the
+// start of the same day, an End of midnight is the end of the day, and an
+// equal Start and End cover the whole day.
 type Range struct {
 	Days       Weekdays
 	Start, End TimeOfDay
 	Percent    int
 }
 
-// Minutes is the length of the range on each of its days.
-func (r Range) Minutes() int {
-	if r.End > r.Start {
-		return int(r.End - r.Start)
+// span is a part of one day: [start, end) in minutes after midnight.
+type span struct{ start, end int }
+
+// spans returns the parts of each of its days that the range covers, in
+// order. A range covers one part, or two when its End wraps.
+func (r Range) spans() (parts [2]span, n int) {
+	start, end := int(r.Start), int(r.End)
+	switch {
+	case start == end:
+		parts[0] = span{0, minutesPerDay}
+	case end == 0:
+		parts[0] = span{start, minutesPerDay}
+	case start < end:
+		parts[0] = span{start, end}
+	default:
+		return [2]span{{0, end}, {start, minutesPerDay}}, 2
 	}
-	return int(r.End-r.Start) + minutesPerDay
+	return parts, 1
 }
 
 // Schedule is the weekly share of an account. An empty schedule means that
@@ -146,13 +159,11 @@ func (s Schedule) intervals() ([]interval, error) {
 			if !r.Days.Has(day) {
 				continue
 			}
-			start := weekMinute(day, r.Start)
-			end := start + r.Minutes()
-			if end > minutesPerWeek {
-				list = append(list, interval{0, end - minutesPerWeek, r.Percent, row})
-				end = minutesPerWeek
+			dayStart := weekMinute(day, 0)
+			parts, n := r.spans()
+			for _, part := range parts[:n] {
+				list = append(list, interval{dayStart + part.start, dayStart + part.end, r.Percent, row})
 			}
-			list = append(list, interval{start, end, r.Percent, row})
 		}
 	}
 	if len(list) == 0 {

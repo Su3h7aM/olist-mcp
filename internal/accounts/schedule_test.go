@@ -2,6 +2,7 @@ package accounts
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -34,7 +35,7 @@ func TestScheduleValidate(t *testing.T) {
 		return Schedule{
 			rng(t, weekdays, "08:00", "18:00", 10),
 			rng(t, weekdays, "18:00", "08:00", 90),
-			// Saturday 08:00 to Monday 08:00, as two ranges of 24 hours.
+			// Equal times cover the whole of Saturday and Sunday.
 			rng(t, weekend, "08:00", "08:00", 90),
 		}
 	}
@@ -49,10 +50,14 @@ func TestScheduleValidate(t *testing.T) {
 		{"range across midnight on every day", func(t *testing.T) Schedule {
 			return Schedule{rng(t, AllWeekdays, "22:00", "06:00", 80), rng(t, AllWeekdays, "06:00", "22:00", 20)}
 		}, ""},
-		{"Sunday night wraps to Monday", func(t *testing.T) Schedule {
-			return Schedule{rng(t, WeekdaySet(time.Sunday), "20:00", "08:00", 70), rng(t, WeekdaySet(time.Sunday), "00:00", "20:00", 10),
-				rng(t, WeekdaySet(time.Monday), "08:00", "00:00", 10), rng(t, WeekdaySet(time.Tuesday, time.Wednesday, time.Thursday, time.Friday, time.Saturday), "00:00", "00:00", 10)}
+		{"Sunday night wraps inside Sunday", func(t *testing.T) Schedule {
+			return Schedule{rng(t, WeekdaySet(time.Sunday), "20:00", "08:00", 70), rng(t, WeekdaySet(time.Sunday), "08:00", "20:00", 10),
+				rng(t, WeekdaySet(time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday, time.Saturday), "00:00", "00:00", 10)}
 		}, ""},
+		{"Sunday night does not reach Monday", func(t *testing.T) Schedule {
+			return Schedule{rng(t, WeekdaySet(time.Sunday), "20:00", "08:00", 70), rng(t, WeekdaySet(time.Sunday), "08:00", "20:00", 10),
+				rng(t, WeekdaySet(time.Monday), "08:00", "00:00", 10), rng(t, WeekdaySet(time.Tuesday, time.Wednesday, time.Thursday, time.Friday, time.Saturday), "00:00", "00:00", 10)}
+		}, "no range covers Monday 00:00 to Monday 08:00"},
 		{"gap on the weekend", func(t *testing.T) Schedule {
 			return Schedule{rng(t, weekdays, "00:00", "00:00", 50)}
 		}, "no range covers Saturday 00:00 to Monday 00:00"},
@@ -66,17 +71,18 @@ func TestScheduleValidate(t *testing.T) {
 		{"overlap", func(t *testing.T) Schedule {
 			return Schedule{rng(t, AllWeekdays, "00:00", "12:00", 10), rng(t, AllWeekdays, "11:00", "00:00", 20)}
 		}, "ranges 1 and 2 overlap at Monday 11:00"},
-		{"overlap through a midnight range", func(t *testing.T) Schedule {
+		{"overlap through a wrapped range", func(t *testing.T) Schedule {
 			return Schedule{rng(t, WeekdaySet(time.Monday), "22:00", "02:00", 10), rng(t, AllWeekdays, "00:00", "00:00", 20)}
-		}, "ranges 1 and 2 overlap at Monday 22:00"},
-		{"overlap of Sunday night with Monday", func(t *testing.T) Schedule {
-			return Schedule{
-				rng(t, WeekdaySet(time.Sunday), "22:00", "02:00", 10),
-				rng(t, WeekdaySet(time.Monday), "00:00", "00:00", 20),
-				rng(t, WeekdaySet(time.Tuesday, time.Wednesday, time.Thursday, time.Friday, time.Saturday), "00:00", "00:00", 20),
-				rng(t, WeekdaySet(time.Sunday), "00:00", "22:00", 20),
-			}
 		}, "ranges 1 and 2 overlap at Monday 00:00"},
+		{"overlap with the morning of a wrapped range", func(t *testing.T) Schedule {
+			return Schedule{rng(t, WeekdaySet(time.Monday), "19:00", "07:00", 75), rng(t, WeekdaySet(time.Monday), "00:00", "08:00", 25)}
+		}, "ranges 1 and 2 overlap at Monday 00:00"},
+		{"overlap with the evening of a wrapped range", func(t *testing.T) Schedule {
+			return Schedule{rng(t, WeekdaySet(time.Monday), "19:00", "07:00", 75), rng(t, WeekdaySet(time.Monday), "07:00", "20:00", 25)}
+		}, "ranges 1 and 2 overlap at Monday 19:00"},
+		{"gap inside a wrapped day", func(t *testing.T) Schedule {
+			return Schedule{rng(t, AllWeekdays, "19:00", "07:00", 75), rng(t, AllWeekdays, "08:00", "19:00", 25)}
+		}, "no range covers Monday 07:00 to Monday 08:00"},
 		{"equal starts name the first rows in row order", func(t *testing.T) Schedule {
 			return Schedule{rng(t, AllWeekdays, "00:00", "00:00", 10), rng(t, AllWeekdays, "00:00", "12:00", 20), rng(t, AllWeekdays, "00:00", "06:00", 30)}
 		}, "ranges 1 and 2 overlap at Monday 00:00"},
@@ -88,12 +94,8 @@ func TestScheduleValidate(t *testing.T) {
 			return Schedule{rng(t, weekdays, "00:00", "19:00", 20), rng(t, weekdays, "19:00", "00:00", 80), rng(t, weekend, "00:00", "12:00", 100)}
 		}, "no range covers Saturday 12:00 to Sunday 00:00"},
 		{"corrected schedule with midnight ends", correctedSchedule, ""},
-		{"Friday night that ends at 08:00 on Saturday", fridayUntilEight, ""},
-		{"Friday night that ends at 08:00 needs a weekend from 08:00", func(t *testing.T) Schedule {
-			return Schedule{rng(t, weekdays, "08:00", "19:00", 20), rng(t, weekdays, "19:00", "08:00", 80),
-				rng(t, WeekdaySet(time.Saturday), "00:00", "00:00", 100), rng(t, WeekdaySet(time.Sunday), "08:00", "08:00", 100)}
-		}, "ranges 2 and 3 overlap at Saturday 00:00"},
-		{"equal non-midnight ends make 24 hours", func(t *testing.T) Schedule {
+		{"day and night of each weekday, and whole weekend days", dayAndNight, ""},
+		{"equal times that are not midnight cover the whole day", func(t *testing.T) Schedule {
 			return Schedule{rng(t, AllWeekdays, "08:00", "08:00", 40)}
 		}, ""},
 		{"no weekday", func(t *testing.T) Schedule { return Schedule{rng(t, 0, "08:00", "18:00", 10)} }, "range 1 needs at least one weekday"},
@@ -119,11 +121,11 @@ func correctedSchedule(t *testing.T) Schedule {
 	return Schedule{rng(t, weekdays, "00:00", "19:00", 20), rng(t, weekdays, "19:00", "00:00", 80), rng(t, weekend, "00:00", "00:00", 100)}
 }
 
-// fridayUntilEight runs each weekday night, and Friday night, to 08:00 of the
-// next day; the weekend days then run from 08:00 to 08:00, so Sunday goes on
-// into Monday.
-func fridayUntilEight(t *testing.T) Schedule {
-	return Schedule{rng(t, weekdays, "08:00", "19:00", 20), rng(t, weekdays, "19:00", "08:00", 80), rng(t, weekend, "08:00", "08:00", 100)}
+// dayAndNight is the schedule of D0088: 25% on weekdays from 07:00 to 19:00,
+// 75% for the rest of each weekday (19:00 to 07:00 wraps inside the day), and
+// 100% on the weekend. The form shows each weekend End of 00:00 as 24:00.
+func dayAndNight(t *testing.T) Schedule {
+	return Schedule{rng(t, weekdays, "07:00", "19:00", 25), rng(t, weekdays, "19:00", "07:00", 75), rng(t, weekend, "00:00", "00:00", 100)}
 }
 
 func TestScheduleAtMidnightBoundaries(t *testing.T) {
@@ -139,10 +141,15 @@ func TestScheduleAtMidnightBoundaries(t *testing.T) {
 		{"Sunday last minute before midnight", correctedSchedule, at(6, 23, 59), 100, at(7, 0, 0)},
 		{"Monday midnight", correctedSchedule, at(7, 0, 0), 20, at(7, 19, 0)},
 		{"weekday night until midnight", correctedSchedule, at(1, 19, 0), 80, at(2, 0, 0)},
-		{"Friday night goes on into Saturday", fridayUntilEight, at(5, 7, 59), 80, at(5, 8, 0)},
-		{"weekend from Saturday 08:00", fridayUntilEight, at(5, 8, 0), 100, at(7, 8, 0)},
-		{"Sunday goes on into Monday", fridayUntilEight, at(7, 7, 59), 100, at(7, 8, 0)},
-		{"Monday 08:00", fridayUntilEight, at(7, 8, 0), 20, at(7, 19, 0)},
+		{"Monday midnight starts the weekday night", dayAndNight, at(0, 0, 0), 75, at(0, 7, 0)},
+		{"Monday before 07:00", dayAndNight, at(0, 6, 59), 75, at(0, 7, 0)},
+		{"Monday 07:00", dayAndNight, at(0, 7, 0), 25, at(0, 19, 0)},
+		{"Monday before 19:00", dayAndNight, at(0, 18, 59), 25, at(0, 19, 0)},
+		{"Monday 19:00 runs to Tuesday 07:00", dayAndNight, at(0, 19, 0), 75, at(1, 7, 0)},
+		{"Monday before midnight", dayAndNight, at(0, 23, 59), 75, at(1, 7, 0)},
+		{"Friday before midnight", dayAndNight, at(4, 23, 59), 75, at(5, 0, 0)},
+		{"Saturday midnight", dayAndNight, at(5, 0, 0), 100, at(7, 0, 0)},
+		{"Sunday before midnight", dayAndNight, at(6, 23, 59), 100, at(7, 0, 0)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			percent, next := tc.schedule(t).At(tc.when)
@@ -151,9 +158,24 @@ func TestScheduleAtMidnightBoundaries(t *testing.T) {
 			}
 		})
 	}
-	day := Range{Days: AllWeekdays, Start: clock(t, "08:00"), End: clock(t, "08:00"), Percent: 40}
-	if day.Minutes() != 24*60 {
-		t.Fatalf("08:00 to 08:00 lasts %d minutes", day.Minutes())
+}
+
+func TestRangeSpans(t *testing.T) {
+	for _, tc := range []struct {
+		start, end string
+		want       []span
+	}{
+		{"07:00", "19:00", []span{{7 * 60, 19 * 60}}},
+		{"19:00", "00:00", []span{{19 * 60, minutesPerDay}}},
+		{"19:00", "07:00", []span{{0, 7 * 60}, {19 * 60, minutesPerDay}}},
+		{"23:59", "00:01", []span{{0, 1}, {23*60 + 59, minutesPerDay}}},
+		{"00:00", "00:00", []span{{0, minutesPerDay}}},
+		{"08:00", "08:00", []span{{0, minutesPerDay}}},
+	} {
+		parts, n := rng(t, AllWeekdays, tc.start, tc.end, 10).spans()
+		if !slices.Equal(parts[:n], tc.want) {
+			t.Errorf("%s to %s covers %v, want %v", tc.start, tc.end, parts[:n], tc.want)
+		}
 	}
 }
 
@@ -210,8 +232,8 @@ func TestScheduleAt(t *testing.T) {
 		{"inside business hours", at(2, 12, 34), 10, at(2, 18, 0)},
 		{"last minute of business hours", at(4, 17, 59), 10, at(4, 18, 0)},
 		{"evening", at(1, 18, 0), 90, at(2, 8, 0)},
-		{"after midnight belongs to the start day", at(2, 3, 0), 90, at(2, 8, 0)},
-		{"Monday morning continues Sunday night", at(0, 0, 0), 90, at(0, 8, 0)},
+		{"early morning of a weekday", at(2, 3, 0), 90, at(2, 8, 0)},
+		{"Monday morning", at(0, 0, 0), 90, at(0, 8, 0)},
 		{"Friday night runs through the weekend", at(4, 23, 0), 90, at(7, 8, 0)},
 		{"Sunday evening", at(6, 20, 0), 90, at(7, 8, 0)},
 		{"another zone gives the same instant", at(0, 12, 0).UTC(), 10, at(0, 18, 0)},

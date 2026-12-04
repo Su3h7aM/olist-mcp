@@ -38,6 +38,19 @@ func correctedSchedule() accounts.Schedule {
 	}
 }
 
+// dayAndNightSchedule is the schedule of D0088: 25% from Monday to Friday
+// between 07:00 and 19:00, 75% for the rest of each weekday (19:00 to 07:00
+// wraps inside the day), and 100% on the weekend.
+func dayAndNightSchedule() accounts.Schedule {
+	weekdays := accounts.WeekdaySet(time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday)
+	weekend := accounts.WeekdaySet(time.Saturday, time.Sunday)
+	return accounts.Schedule{
+		{Days: weekdays, Start: 7 * 60, End: 19 * 60, Percent: 25},
+		{Days: weekdays, Start: 19 * 60, End: 7 * 60, Percent: 75},
+		{Days: weekend, Start: 0, End: 0, Percent: 100},
+	}
+}
+
 // newScheduledBudget returns a budget on a fake clock that starts at the given
 // time, with Olist limits of 60 reads and 30 writes a minute.
 func newScheduledBudget(t *testing.T, at time.Time, schedule accounts.Schedule) (*Budget, *fakeClock) {
@@ -125,6 +138,34 @@ func TestScheduleMidnightBoundariesOfTheWeekend(t *testing.T) {
 		assertShare(t, budget, 20)
 		clock.advance(local(7, 19, 0, 0).Sub(clock.Now()))
 		assertShare(t, budget, 80)
+	})
+}
+
+// advanceTo moves the clock to one nanosecond before at, checks that the share
+// is still before, and then moves it to at.
+func advanceTo(t *testing.T, budget *Budget, clock *fakeClock, at time.Time, before, after int) {
+	t.Helper()
+	clock.advance(at.Sub(clock.Now()) - time.Nanosecond)
+	assertShare(t, budget, before)
+	clock.advance(time.Nanosecond)
+	assertShare(t, budget, after)
+}
+
+func TestScheduleWrapsInsideEachWeekday(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// Sunday 23:00 before the week of 2026-11-30.
+		budget, clock := newScheduledBudget(t, local(-1, 23, 0, 0), dayAndNightSchedule())
+		assertShare(t, budget, 100)
+		advanceTo(t, budget, clock, local(0, 0, 0, 0), 100, 75) // Monday midnight
+		advanceTo(t, budget, clock, local(0, 7, 0, 0), 75, 25)
+		advanceTo(t, budget, clock, local(0, 19, 0, 0), 25, 75)
+		// Monday night and Tuesday morning have the same share.
+		advanceTo(t, budget, clock, local(1, 0, 0, 0), 75, 75)
+		advanceTo(t, budget, clock, local(1, 7, 0, 0), 75, 25)
+		advanceTo(t, budget, clock, local(4, 19, 0, 0), 25, 75) // Friday 19:00
+		advanceTo(t, budget, clock, local(5, 0, 0, 0), 75, 100) // Saturday midnight
+		advanceTo(t, budget, clock, local(7, 0, 0, 0), 100, 75) // next Monday midnight
+		advanceTo(t, budget, clock, local(7, 7, 0, 0), 75, 25)
 	})
 }
 
