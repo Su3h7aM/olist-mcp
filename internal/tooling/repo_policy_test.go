@@ -179,3 +179,19 @@ func TestAgentTrackingIntegrity(t *testing.T) {
 		}
 	}
 }
+
+// TestNoTrackedScratchOrTaskFiles prevents agent checklist/scratch files
+// (.agents/TASKS.md, .agents/scratch/) from leaking into version control.
+func TestNoTrackedScratchOrTaskFiles(t *testing.T) {
+	root := repoRoot(t)
+	ignore, err := os.ReadFile(filepath.Join(root, ".gitignore"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(ignore)
+	for _, want := range []string{"/.agents/TASKS.md", "/.agents/scratch/"} {
+		if !strings.Contains(text, want) {
+			t.Errorf(".gitignore must ignore %s", want)
+		}
+	}
+}

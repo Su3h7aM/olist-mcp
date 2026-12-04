@@ -206,3 +206,32 @@ func TestSignedInPagesHaveFocusableHeading(t *testing.T) {
 		}
 	}
 }
+
+// TestDashboardFilterAccessibility enforces progressive-enhancement and search
+// input hygiene on rendered dashboard filter surfaces:
+// - Every filter <form method="get"> has a <noscript> submit fallback.
+// - Every <input type="search"> sets autocomplete="off".
+func TestDashboardFilterAccessibility(t *testing.T) {
+	f := newCredentialsFixture(t)
+	a := newActivityFixture(t)
+	searchInput := regexp.MustCompile(`<input\b[^>]*type="search"[^>]*>`)
+	getForm := regexp.MustCompile(`<form\b[^>]*method="get"[^>]*>[\s\S]*?</form>`)
+
+	pages := map[string]string{
+		"/":            f.get("/", http.StatusOK),
+		"/credentials": f.get("/credentials", http.StatusOK),
+		"/log":         a.get("/log", http.StatusOK),
+	}
+	for path, body := range pages {
+		for _, tag := range searchInput.FindAllString(body, -1) {
+			if !strings.Contains(tag, `autocomplete="off"`) {
+				t.Errorf("%s: search input %q missing autocomplete=\"off\"", path, tag)
+			}
+		}
+		for _, form := range getForm.FindAllString(body, -1) {
+			if !strings.Contains(form, "<noscript>") {
+				t.Errorf("%s: GET filter form missing <noscript> submit fallback", path)
+			}
+		}
+	}
+}

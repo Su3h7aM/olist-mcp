@@ -205,3 +205,45 @@ func TestDefaultCollectionLimitChargesRowBudget(t *testing.T) {
 		t.Fatalf("row budget error = %+v", problem)
 	}
 }
+
+// TestPlanReadExactNodeBudgetBoundary verifies both sides of the exact node
+// budget (passing at exact N, failing at N-1) so off-by-one regressions fail.
+func TestPlanReadExactNodeBudgetBoundary(t *testing.T) {
+	model, err := testReadModel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	grants := []readGrant{{AccountID: accountA, ReadModules: map[string]bool{"orders": true}}}
+	request := readRequest{
+		Entity:        "orders",
+		GroupBy:       []readGroup{{Field: "status"}},
+		Sum:           []string{"amount"},
+		OrderBy:       []readOrder{{Metric: "sum", Field: "amount", Direction: "desc"}},
+		readSelection: readSelection{Limit: 2},
+	}
+	limits := readLimits{Accounts: 2, Nodes: 4, SelectorRows: 5, SelectedRows: 20, Offset: 2, InValues: 4}
+	if _, err := model.planRead(queryTestTable, request, grants, limits); err != nil {
+		t.Fatalf("request at exact node budget (Nodes=4) failed: %v", err)
+	}
+	limits.Nodes = 3
+	if _, err := model.planRead(queryTestTable, request, grants, limits); err == nil {
+		t.Fatal("request exceeding node budget (Nodes=3) was accepted")
+	}
+}
+
+// TestEmptySumArrayBehavior pins the behavior of an empty aggregate array
+// ({"sum":[]}) so aggregate detection stays explicit and regression-tested.
+func TestEmptySumArrayBehavior(t *testing.T) {
+	model, err := testReadModel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	grants := []readGrant{{AccountID: accountA, ReadModules: map[string]bool{"orders": true}}}
+	var req readRequest
+	if err := json.Unmarshal([]byte(`{"entity":"orders","group_by":["status"],"sum":[]}`), &req); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := model.planRead(queryTestTable, req, grants, runtimeReadLimits); err == nil {
+		t.Fatal("empty sum array with group_by must be rejected")
+	}
+}

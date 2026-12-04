@@ -1,0 +1,5 @@
+# XERJ-only ignore rules (gitignore syntax).
+# scratch/ is disposable task output; it must not be walked, indexed or watched.
+# A resident writer there (a demo, a log tail) otherwise wakes the live watcher
+# on every line it appends.
+scratch/

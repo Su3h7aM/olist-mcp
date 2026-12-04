@@ -293,3 +293,50 @@ func TestReadDimensionSchemaUsesCommonAccountGrants(t *testing.T) {
 		}
 	}
 }
+
+// TestCompactReadSchemaAcceptsMetricOrderUnderMixedGrants checks both that the
+// compact ReadSchema accepts valid metric order_by queries under mixed grants
+// and that DescribeRead keeps metric order_by compact (one branch per metric shape).
+func TestCompactReadSchemaAcceptsMetricOrderUnderMixedGrants(t *testing.T) {
+	model, err := testReadModel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := TypedReader{model: model}
+	cred := &policy.Credential{ID: "test", Accounts: map[string]map[string]policy.ModuleGrant{
+		"first": {
+			"orders":   {Level: catalog.Read},
+			"contacts": {Level: catalog.Read},
+		},
+	}}
+	compact := decodeReadSchema(t, reader.ReadSchema(cred))
+	resolved, err := compact.Resolve(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var args map[string]any
+	if err := json.Unmarshal([]byte(`{"entity":"orders","accounts":["first"],"group_by":["status"],"sum":["amount"],"order_by":[{"metric":"sum","field":"amount","direction":"desc"}]}`), &args); err != nil {
+		t.Fatal(err)
+	}
+	if err := resolved.Validate(args); err != nil {
+		t.Fatalf("compact ReadSchema rejected valid metric order_by: %v", err)
+	}
+
+	// Ensure sum.items in DescribeRead stays compact rather than duplicating choices.
+	desc := reader.DescribeRead(cred, "orders")
+	if desc == nil {
+		t.Fatal("DescribeRead(orders) returned nil")
+	}
+	orderBy := desc.InputSchema["properties"].(schema)["order_by"].(schema)
+	branches := orderBy["items"].(schema)["oneOf"].([]schema)
+	metricBranches := 0
+	for _, b := range branches {
+		props := b["properties"].(schema)
+		if _, hasMetric := props["metric"]; hasMetric {
+			metricBranches++
+		}
+	}
+	if metricBranches > 2 {
+		t.Errorf("DescribeRead emitted %d metric order_by branches (expected <= 2: count + decimal metric enum)", metricBranches)
+	}
+}

@@ -189,3 +189,29 @@ func TestCompileOptionalTotal(t *testing.T) {
 		}
 	}
 }
+
+// TestCompileUngroupedMetricOrderSeek verifies ungrouped aggregate ordering
+// with a 2-element cursor boundary [metric_value, account_id].
+func TestCompileUngroupedMetricOrderSeek(t *testing.T) {
+	model, err := testReadModel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	grants := []readGrant{{AccountID: accountA, ReadModules: map[string]bool{"orders": true}}}
+	req := readRequest{
+		Entity:        "orders",
+		Sum:           []string{"amount"},
+		OrderBy:       []readOrder{{Metric: "sum", Field: "amount", Direction: "desc"}},
+		After:         &readBoundary{Group: json.RawMessage(`["100.00","` + accountA + `"]`)},
+		readSelection: readSelection{Limit: 2},
+	}
+	stmt, _, _, err := model.compileRead(queryTestTable, req, grants, runtimeReadLimits)
+	if err != nil {
+		t.Fatalf("ungrouped metric seek failed: %v", err)
+	}
+	for _, want := range []string{"LEFT JOIN", `sum(root."total_value")`, "boundary", "DESC"} {
+		if !strings.Contains(stmt.SQL, want) {
+			t.Errorf("ungrouped metric seek SQL missing %q:\n%s", want, stmt.SQL)
+		}
+	}
+}
