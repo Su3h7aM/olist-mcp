@@ -1,21 +1,6 @@
 package components
 
-import (
-	"fmt"
-	"strings"
-)
-
-type calendarExpressions struct {
-	key string
-}
-
-func (calendar calendarExpressions) expression(expression string) string {
-	return strings.ReplaceAll(expression, "$picker", "$"+calendar.key)
-}
-
-func (calendar calendarExpressions) signals() string {
-	return fmt.Sprintf("{%s: {month: '', day: '', cursor: ''}}", calendar.key)
-}
+const calendarFields = "month: '', day: '', cursor: ''"
 
 const openCalendar = `if (evt.newState !== 'open') return;
 	const [date, time] = document.getElementById(el.dataset.field).value.split(/[T ]/, 2);

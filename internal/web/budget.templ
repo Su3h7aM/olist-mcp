@@ -51,7 +51,7 @@ templ budgetForm(path, csrf string, budget admin.AccountBudgetUsage, state budge
 		</div>
 		<div class="hidden gap-3 group-has-[option[value=fixed]:checked]/budget:grid">
 			<div class="grid grid-cols-3 gap-3">
-				@budgetField(form, admin.BudgetShareField, "Share (%)", state.input.Share, budgetPercentAttributes())
+				@budgetField(form, admin.BudgetShareField, "Share (%)", components.Input(form.budgetFieldInput(admin.BudgetShareField, state.input.Share, budgetPercentAttributes())))
 			</div>
 			<p class={ components.Hint }>{ budgetFixedHint(budget) }</p>
 		</div>
@@ -98,6 +98,7 @@ templ budgetRow(form formState, path string, index int, row admin.BudgetRow) {
 	{{
 		number := strconv.Itoa(index + 1)
 		days := admin.BudgetRowField(index, admin.BudgetDaysPart)
+		percent := admin.BudgetRowField(index, admin.BudgetPercentPart)
 	}}
 	<div class="grid gap-3 p-3">
 		<div class="flex items-center justify-between gap-3">
@@ -126,20 +127,29 @@ templ budgetRow(form formState, path string, index int, row admin.BudgetRow) {
 			</fieldset>
 			@fieldNote(form, days)
 		</div>
-		<div class="grid grid-cols-3 gap-3">
-			@budgetField(form, admin.BudgetRowField(index, admin.BudgetStartPart), "Start", row.Start, budgetTimeAttributes(admin.BudgetStartPattern, "e.g. 08:00"))
-			@budgetField(form, admin.BudgetRowField(index, admin.BudgetEndPart), "End", row.End, budgetTimeAttributes(admin.BudgetEndPattern, "e.g. "+admin.BudgetDayEnd))
-			@budgetField(form, admin.BudgetRowField(index, admin.BudgetPercentPart), "Share (%)", row.Percent, budgetPercentAttributes())
+		// On a phone a time and its clock button need half the row, so the
+		// share goes under the times.
+		<div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
+			@budgetTimeField(form, admin.BudgetRowField(index, admin.BudgetStartPart), "Start", row.Start, false)
+			@budgetTimeField(form, admin.BudgetRowField(index, admin.BudgetEndPart), "End", row.End, true)
+			@budgetField(form, percent, "Share (%)", components.Input(form.budgetFieldInput(percent, row.Percent, budgetPercentAttributes())))
 		</div>
 	</div>
 }
 
-templ budgetField(form formState, name, label, value string, attributes templ.Attributes) {
+// budgetField is a labeled budget control with its note. control is the input
+// of the field that form.budgetFieldInput makes.
+templ budgetField(form formState, name, label string, control templ.Component) {
 	<div class={ components.Field }>
 		@components.Label(form.fieldID(name), "") { { label } }
-		@components.Input(form.budgetFieldInput(name, value, attributes))
+		@control
 		@fieldNote(form, name)
 	</div>
+}
+
+// budgetTimeField is a start or an end time. Only an end takes 24:00.
+templ budgetTimeField(form formState, name, label, value string, end bool) {
+	@budgetField(form, name, label, components.TimeInput(form.budgetFieldInput(name, value, budgetTimeAttributes(end)), components.TimePicker{Label: label, AllowDayEnd: end}))
 }
 
 templ budgetUsage(base string, budgets []admin.AccountBudgetUsage) {

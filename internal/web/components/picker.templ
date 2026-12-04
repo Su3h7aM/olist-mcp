@@ -1,0 +1,12 @@
+package components
+
+// pickerTrigger opens the popover of a field picker. It stays hidden where
+// the browser has no popover, so the typed field is the whole control.
+templ pickerTrigger(panel, name string, icon templ.Component) {
+	@Button(ButtonArgs{Variant: "ghost", Size: "icon", Class: "field-picker-trigger text-muted-foreground", Attributes: templ.Attributes{
+		"id": panel + "-trigger", "hidden": true, "popovertarget": panel, "aria-label": name, "data-ignore-morph": true,
+		"data-init": "el.hidden = typeof el.popoverTargetElement?.showPopover !== 'function'",
+	}}) {
+		@icon
+	}
+}

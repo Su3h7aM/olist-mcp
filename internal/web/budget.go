@@ -221,8 +221,12 @@ func budgetRemoveButton(path string, index int, number string) templ.Attributes 
 
 // budgetTimeAttributes make a plain text field for a 24-hour time: a time
 // input follows the locale of the browser and can show AM and PM, and a
-// numeric keyboard has no colon.
-func budgetTimeAttributes(pattern, placeholder string) templ.Attributes {
+// numeric keyboard has no colon. Only an end takes 24:00.
+func budgetTimeAttributes(end bool) templ.Attributes {
+	pattern, placeholder := admin.BudgetStartPattern, "e.g. 08:00"
+	if end {
+		pattern, placeholder = admin.BudgetEndPattern, "e.g. "+admin.BudgetDayEnd
+	}
 	return templ.Attributes{"pattern": pattern, "maxlength": "5", "placeholder": placeholder, "spellcheck": "false"}
 }
 

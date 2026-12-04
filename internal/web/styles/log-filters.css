@@ -79,48 +79,6 @@
   padding-inline: .5rem 2.25rem;
 }
 
-.date-time > div:has(.date-trigger[hidden]) > input[data-slot="input"] {
+.date-time > div:has(.field-picker-trigger[hidden]) > input[data-slot="input"] {
   padding-inline-end: .5rem;
-}
-
-.date-trigger:not([hidden]) {
-  position: absolute;
-  inset-block: 0;
-  inset-inline-end: 1px;
-  width: 2rem;
-}
-
-.date-popover {
-  box-sizing: border-box;
-  width: min(19.25rem, calc(100% - 2rem));
-  max-height: calc(100dvh - 2rem);
-  overflow: auto;
-  inset: auto 0 1rem;
-  margin: 0 auto;
-}
-
-@supports (position-area: bottom span-right) and (anchor-scope: --date-field) {
-  .date-time { anchor-scope: --date-field; }
-  .date-time > div:has(.date-trigger) { anchor-name: --date-field; }
-
-  @media (width >= 23rem) and (height >= 40rem) {
-    .date-popover {
-      width: min(19.25rem, calc(100vw - 2rem));
-      inset: auto;
-      margin: .375rem;
-      position-anchor: --date-field;
-      position-area: bottom span-right;
-      position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline, --date-in-viewport;
-    }
-  }
-}
-
-@position-try --date-in-viewport {
-  position-area: none;
-  inset: auto 0 1rem;
-  margin: 0 auto;
-}
-
-@supports not selector(:popover-open) {
-  .date-popover { display: none; }
 }

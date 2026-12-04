@@ -1,0 +1,52 @@
+/* A field with a picker button inside its border and a popover under it
+   (components/picker.templ). Without popover support the button stays hidden
+   and the field is a plain typed input. */
+.field-picker > div > input[data-slot="input"] {
+  font-variant-numeric: tabular-nums;
+}
+
+.field-picker > div:has(.field-picker-trigger[hidden]) > input[data-slot="input"] {
+  padding-inline-end: .75rem;
+}
+
+.field-picker-trigger:not([hidden]) {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 1px;
+  width: 2rem;
+}
+
+.field-picker-popover {
+  box-sizing: border-box;
+  width: min(19.25rem, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  overflow: auto;
+  inset: auto 0 1rem;
+  margin: 0 auto;
+}
+
+@supports (position-area: bottom span-right) and (anchor-scope: --picker-field) {
+  .field-picker { anchor-scope: --picker-field; }
+  .field-picker > div:has(.field-picker-trigger) { anchor-name: --picker-field; }
+
+  @media (width >= 23rem) and (height >= 40rem) {
+    .field-picker-popover {
+      width: min(19.25rem, calc(100vw - 2rem));
+      inset: auto;
+      margin: .375rem;
+      position-anchor: --picker-field;
+      position-area: bottom span-right;
+      position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline, --picker-in-viewport;
+    }
+  }
+}
+
+@position-try --picker-in-viewport {
+  position-area: none;
+  inset: auto 0 1rem;
+  margin: 0 auto;
+}
+
+@supports not selector(:popover-open) {
+  .field-picker-popover { display: none; }
+}

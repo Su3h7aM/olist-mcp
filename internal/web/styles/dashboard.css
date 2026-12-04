@@ -1,5 +1,6 @@
 @import "tailwindcss" source(none);
 @import "./theme.css";
+@import "./field-picker.css";
 @import "./log-filters.css";
 @source "../**/*.templ";
 /* Go files of the pages and components hold classes too. */

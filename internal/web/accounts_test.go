@@ -219,6 +219,30 @@ func fixedValues(csrf, share string) url.Values {
 	return values
 }
 
+// The start and end of a range are 24-hour text fields with a clock popover.
+// The popover takes no display class, which would show it while it is closed.
+// The popover button stays hidden until a script finds popover support, so
+// without scripts the typed field is the whole control. Only an end offers
+// 24:00.
+func TestAccountBudgetTimesHaveA24HourPicker(t *testing.T) {
+	handler, _, session, _ := accountsHandler(t, summary("north", "North", accounts.StatusActive))
+	body := sendForm(handler, http.MethodGet, "/operator/accounts/north", nil, session).Body.String()
+	for _, field := range []string{"budget-range_0_start", "budget-range_0_end"} {
+		mustContain(t, field, body, `id="`+field+`-clock" popover="auto"`, `data-field="`+field+`"`,
+			`popovertarget="`+field+`-clock"`, `id="`+field+`-clock-trigger"`, `data-hour="00">00</button>`,
+			`data-hour="23">23</button>`, `data-minute="55">:55</button>`, "_clock_"+strings.ReplaceAll(field, "-", "_"))
+	}
+	mustContain(t, "labels", body, `aria-label="Choose time for Start"`, `aria-label="Choose time for End"`, `class="field-picker-popover rounded-xl border bg-card p-3 text-foreground shadow-lg"`)
+	start := body[strings.Index(body, `id="budget-range_0_start-clock"`):strings.Index(body, `id="budget-range_0_end-clock"`)]
+	mustContain(t, "start", start, `data-day-end="false"`)
+	mustNotContain(t, "start", start, `data-hour="24"`)
+	mustContain(t, "end", body, `data-day-end="true"`, `data-hour="24">24:00 (end of day)</button>`)
+	mustNotContain(t, "native time input", body, `type="time"`, "AM", "PM")
+	if hidden := strings.Count(body, `hidden id="budget-range_0_end-clock-trigger"`); hidden != 1 {
+		t.Fatalf("the end clock button is hidden %d times in the page that the server sends", hidden)
+	}
+}
+
 func TestAccountBudgetFixedShareAndScheduleSave(t *testing.T) {
 	handler, store, session, csrf := accountsHandler(t, summary("north", "North", accounts.StatusActive))
 	const page = "/operator/accounts/north"
