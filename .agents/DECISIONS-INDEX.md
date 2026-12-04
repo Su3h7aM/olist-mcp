@@ -60,6 +60,7 @@ Rules:
 - [D0039](DECISIONS.md#d0039-refresh-retry-policy-after-an-uncertain-result) Refresh retry policy after an uncertain result (answers P0007-1). accepted.
 - [D0057](DECISIONS.md#d0057-the-gateway-share-of-the-olist-limit-is-set-per-account-sync-uses-what-clients-leave) The Gateway share of the Olist limit is set per account; sync uses what clients leave. accepted.
 - [D0084](DECISIONS.md#d0084-one-budget-share-per-account-with-weekly-time-ranges) One budget share per account, with weekly time ranges (refines D0080). accepted.
+- [D0088](DECISIONS.md#d0088-budget-schedule-ranges-apply-within-each-selected-weekday-with-a-project-styled-24-hour-time-picker) Budget schedule ranges apply within each selected weekday, with a project-styled 24-hour time picker (refines D0084). accepted.
 - [D0080](DECISIONS.md#d0080-one-budget-setting-per-account-its-share-with-an-environment-default) One budget setting per account: its share, with an environment default. accepted.
 - [D0081](DECISIONS.md#d0081-live-documents-are-available-through-the-http-api-and-mcp) Live documents are available through the HTTP API and MCP (answers P0121-1). accepted.
 - [D0040](DECISIONS.md#d0040-the-budget-adapts-only-to-the-per-minute-limit) The budget adapts only to the per-minute limit (short limit found live). accepted.

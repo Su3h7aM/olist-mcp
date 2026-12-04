@@ -1009,3 +1009,22 @@ A retry after an uncertain result is safe because its worst outcome (`invalid_gr
 3. **Browser callback never returns `502` on dashboard redirect.** When the account `slug` is known, `dashboard.callback` returns `200 OK` for `callbackRedirect` so reverse proxies (Cloudflare) never replace the redirect page; the recorded failure is displayed on the account card. When `slug` is unknown, return `400 Bad Request` for invalid state/request errors (never `502`).
 
 **Consequences.** Refines D0031 and supersedes the OAuth-callback `/info` company-identity check of D0036 (explicit developer decision: authentication must not depend on data-endpoint permissions). `SaveTokens` no longer requires an Olist `/info` identity payload to save tokens (optional/nil identity). Existing accounts keep their stored data; `mozarlandia`, `crixas`, and accounts without `/info` permission can authenticate cleanly and report clear diagnostics if any OAuth step fails.
+
+
+### D0088: Budget schedule ranges apply within each selected weekday, with a project-styled 24-hour time picker
+
+- Date: 2026-12-04
+- Issue: 0150 (developer decision)
+- Category: Olist API
+- Status: accepted (developer)
+
+**Context.** Under D0084, a range whose end was earlier than its start (such as `Mon–Fri 19:00–07:00`) spilled into the following calendar day (`Sat 00:00–07:00`) while leaving `Mon 00:00–07:00` uncovered. Operators expect `Mon–Fri 07:00–19:00` + `Mon–Fri 19:00–07:00` + `Sat–Sun 00:00–24:00` to cover 100% of the week with no gap and no overlap. Replacing `<input type="time">` with plain text inputs also removed the clock picker UI; the dashboard needs a custom 24-hour time picker matching the project's `DateTimeInput` component styling.
+
+**Decision.**
+1. **Within-day range semantics.** Each budget range applies strictly within each selected weekday `d` (never spilling into unselected days):
+   - `Start < End` (or `End == 24:00` / `00:00` with `Start > 0`): covers `[Start, End)` (or `[Start, 1440)`) on day `d`.
+   - `Start > End` with `End > 0` (e.g. `19:00–07:00`): covers the wrap-around hours **within day `d`**, i.e. `[00:00, End)` and `[Start, 24:00)` on day `d`.
+   - `Start == End` (e.g. `00:00–00:00` or `00:00–24:00`): covers the full day `[00:00, 24:00)` on day `d`.
+2. **Project-styled 24-hour time picker (`components.TimeInput`).** Build a reusable 24-hour time input + popover picker in `internal/web/components/` following `DateTimeInput` (`date_time.templ`): themed `popover="auto"` card (`bg-card`, `border`, `text-foreground`, `shadow-lg`), Solar clock icon trigger, 24-hour hour (`00`–`23`, plus `24:00` for End) and minute selection, Datastar-only (D0060), zero native `<input type="time">` AM/PM popup, and direct `HH:MM` keyboard typing with full no-JS fallback.
+
+**Consequences.** Refines D0084 item 2 (replaces cross-midnight next-day spillover with within-day wrap-around on each selected weekday). Keeps the existing JSON storage format and migrations unchanged.
