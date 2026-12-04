@@ -5,7 +5,7 @@ description: How to verify and review a dashboard UI change (internal/web) befor
 
 # Dashboard UI review
 
-Unit tests and the gate do not show how a page looks. Check the rendered result yourself before you report done. Measure; do not trust your eye or a single screenshot. Fix everything one look shows, then look again.
+Unit tests, the gate and bounding-box numbers do not prove that a page looks right. Both implementers and reviewers MUST run the live demo in a real browser, capture screenshots of every changed surface and interactive state, and **visually inspect the PNG files** (read the image files directly with your file-reading/vision tool) before reporting done or approving. Do not rely on code reading or `report.json` alone. Fix every visual defect you see (misplaced popovers, clipping, dead whitespace, awkward wrapping, misalignment, poor hierarchy), then capture and inspect the screenshots again.
 
 ## Run the demo
 
@@ -22,7 +22,13 @@ GATEWAY_DEMO_PORT=8811 scripts/dashboard-demo   # prints URL, test user and pass
 
 ## Check
 
-Use headless Chromium (`/usr/bin/chromium`) with Playwright. Save screenshots and a `report.json` with the numbers in `.agents/scratch/<issue>/`.
+Use headless Chromium (`/usr/bin/chromium`) with Playwright (or an interactive browser session if available). Save screenshots and a `report.json` with the numbers in `.agents/scratch/<issue>/`.
+
+**Mandatory visual inspection:**
+- Capture full-page and element/dialog screenshots of every changed surface in both **default** and **interactive** states: open dialogs, open popovers/pickers (at top and after scrolling the container), expanded disclosures/previews, validation error states, and empty/populated states.
+- Capture at least phone (`390px`) and desktop (`1280px` or `1440px`) widths in both **light** and **dark** themes.
+- **Open and visually inspect every captured PNG file** with your image/file reader. Explicitly check for: misplaced or detached popovers, clipped panels, excessive empty whitespace, misaligned labels/controls, broken wrapping, and cramped or noisy layouts.
+- Never approve a UI change or mark an issue done without listing the exact screenshot paths you visually inspected and what you saw in them.
 
 1. **Widths:** 390, 639, 640, 1024, 1440, 1920, 2560 px, on every list, every form page and a dialog. No horizontal scroll, columns readable at each width, the maximum width of each page type. Compare 639 and 640: no element may move or resize across the `sm` breakpoint unless the arrangement is meant to change (rule: sizes are fixed, breakpoints change arrangement).
 2. **Themes:** Light, Dark and System (emulate `prefers-color-scheme` both ways and switch it live). Reload: the choice persists. System also works with JavaScript off.
