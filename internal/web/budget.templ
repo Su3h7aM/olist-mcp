@@ -15,6 +15,7 @@ templ budgetForm(path, csrf string, budget admin.AccountBudgetUsage, state budge
 	{{
 		form := state.formState
 		dirty := form.rejected() || state.dirty
+		schedule := admin.BudgetScheduleField
 	}}
 	<form
 		id={ form.id + "-form" }
@@ -32,6 +33,10 @@ templ budgetForm(path, csrf string, budget admin.AccountBudgetUsage, state budge
 		data-on:submit__prevent={ postForm(path + "/budget") }
 	>
 		@formToken(csrf)
+		// Enter in a field presses the first submit button of the form. Add and
+		// Remove range are submit buttons too, so this hidden copy of Save comes
+		// first and keeps Enter a save.
+		@components.Button(components.ButtonArgs{Type: "submit", Class: "sr-only", Attributes: templ.Attributes{"tabindex": "-1", "aria-hidden": "true", "data-attr:disabled": budgetUnchanged}}) { Save budget }
 		<h2 class="text-sm font-semibold">Olist request budget</h2>
 		<p class={ components.Hint }>The share of the Olist limit that the Gateway may use, for reads and for writes.</p>
 		<div class={ components.Field }>
@@ -44,7 +49,22 @@ templ budgetForm(path, csrf string, budget admin.AccountBudgetUsage, state budge
 			@fieldNote(form, admin.BudgetModeField)
 			<p class={ components.Hint }>{ budgetNowText(budget) }</p>
 		</div>
-		<div class="hidden gap-3 group-has-[option[value=schedule]:checked]/budget:grid">
+		<div
+			id={ form.fieldID(schedule) }
+			role="group"
+			aria-label="Schedule"
+			tabindex="-1"
+			class="hidden gap-3 outline-none group-has-[option[value=schedule]:checked]/budget:grid"
+			if form.problems[schedule] != "" {
+				aria-invalid="true"
+				aria-describedby={ form.fieldID(schedule) + "-note" }
+			}
+			if form.first == schedule && !form.inPlace {
+				autofocus
+				data-init={ focusField("el") }
+			}
+		>
+			<p class={ components.Hint }>{ budgetScheduleHint }</p>
 			if len(state.input.rows) > 0 {
 				<ol class="divide-y rounded-lg border">
 					for index, row := range state.input.rows {
@@ -54,16 +74,16 @@ templ budgetForm(path, csrf string, budget admin.AccountBudgetUsage, state budge
 					}
 				</ol>
 			}
-			@fieldNote(form, admin.BudgetScheduleField)
+			@fieldNote(form, schedule)
 			<div class="flex">
-				@components.Button(components.ButtonArgs{Type: "button", Variant: "outline", Size: "sm", Attributes: templ.Attributes{"data-on:click": postForm(path + "/budget/rows")}}) {
+				@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Size: "sm", Attributes: budgetRowsButton(path, -1)}) {
 					@solar.Add()
 					Add range
 				}
 			</div>
 		</div>
 		<div class="flex justify-end">
-			@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: components.Action, Attributes: templ.Attributes{"data-attr:disabled": "!$budgetChanged"}}) { Save budget }
+			@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: components.Action, Attributes: templ.Attributes{"data-attr:disabled": budgetUnchanged}}) { Save budget }
 		</div>
 	</form>
 }
@@ -76,10 +96,7 @@ templ budgetRow(form formState, path string, index int, row admin.BudgetRow) {
 	<div class="grid gap-3 p-3">
 		<div class="flex items-center justify-between gap-3">
 			<p class="text-sm font-medium">Range { number }</p>
-			@components.Button(components.ButtonArgs{Type: "button", Variant: "ghost", Size: "icon", Attributes: templ.Attributes{
-				"aria-label":    "Remove range " + number,
-				"data-on:click": postForm(path + "/budget/rows?remove=" + strconv.Itoa(index)),
-			}}) {
+			@components.Button(components.ButtonArgs{Type: "submit", Variant: "ghost", Size: "icon", Attributes: budgetRemoveButton(path, index, number)}) {
 				@solar.Close("")
 			}
 		</div>
@@ -90,6 +107,9 @@ templ budgetRow(form formState, path string, index int, row admin.BudgetRow) {
 				if form.problems[days] != "" {
 					aria-invalid="true"
 					aria-describedby={ form.fieldID(days) + "-note" }
+				}
+				if form.first == days && !form.inPlace {
+					data-init={ focusField("el") }
 				}
 			>
 				<legend class="sr-only">Days of range { number }</legend>
@@ -103,8 +123,8 @@ templ budgetRow(form formState, path string, index int, row admin.BudgetRow) {
 			@fieldNote(form, days)
 		</div>
 		<div class="grid grid-cols-3 gap-3">
-			@budgetRowField(form, admin.BudgetRowField(index, admin.BudgetStartPart), "Start", row.Start, templ.Attributes{"type": "time"})
-			@budgetRowField(form, admin.BudgetRowField(index, admin.BudgetEndPart), "End", row.End, templ.Attributes{"type": "time"})
+			@budgetRowField(form, admin.BudgetRowField(index, admin.BudgetStartPart), "Start", row.Start, budgetTimeAttributes(admin.BudgetStartPattern, "e.g. 08:00"))
+			@budgetRowField(form, admin.BudgetRowField(index, admin.BudgetEndPart), "End", row.End, budgetTimeAttributes(admin.BudgetEndPattern, "e.g. "+admin.BudgetDayEnd))
 			@budgetRowField(form, admin.BudgetRowField(index, admin.BudgetPercentPart), "Share (%)", row.Percent, templ.Attributes{"inputmode": "numeric", "pattern": admin.BudgetPercentPattern})
 		</div>
 	</div>

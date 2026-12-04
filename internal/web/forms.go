@@ -182,10 +182,22 @@ func (d dashboard) finishForm(w http.ResponseWriter, r *http.Request, err error,
 	page(form)
 }
 
-const syncFieldNote = "const field = document.getElementById(el.id.slice(0, -5)); if (!field) return; " +
+var syncFieldNote = "const field = document.getElementById(el.id.slice(0, -5)); if (!field) return; " +
 	"if (el.hasAttribute('data-field-error')) field.setAttribute('aria-invalid', 'true'); else field.removeAttribute('aria-invalid'); " +
 	"if (el.hidden) field.removeAttribute('aria-describedby'); else field.setAttribute('aria-describedby', el.id); " +
-	"if (el.hasAttribute('data-field-focus')) { if (field.form.matches('[data-warn-unsaved]')) field.form.setAttribute('data-dirty', ''); field.focus() }"
+	"if (el.hasAttribute('data-field-focus')) { const form = field.closest('form'); if (form.matches('[data-warn-unsaved]')) form.setAttribute('data-dirty', ''); " +
+	focusField("field") + " }"
+
+// focusField focuses the element that the JavaScript name holds. A fieldset
+// cannot take the focus, so its first control takes it.
+func focusField(name string) string {
+	return "(" + name + ".matches('fieldset') ? " + name + ".elements[0] : " + name + ").focus()"
+}
+
+// invalidForm answers a form that the dashboard did not send.
+func invalidForm(w http.ResponseWriter) {
+	http.Error(w, "Invalid form", http.StatusBadRequest)
+}
 
 // showAgain answers a form POST with new content: a Datastar request replaces
 // the element of the fragment, a plain POST runs page.

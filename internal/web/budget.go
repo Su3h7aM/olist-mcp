@@ -21,15 +21,25 @@ type budgetInput struct {
 	rows []admin.BudgetRow
 }
 
-// budgetState is the budget form after the server answered it. A zero input
-// means the stored budget of the account.
+// budgetState is the budget form after the server answered it. A form that
+// was not submitted shows the stored budget of the account.
 type budgetState struct {
 	formState
 	input budgetInput
+	// submitted marks input that came from the request, so that the page shows
+	// it also when its mode is missing.
+	submitted bool
 	// dirty marks a form that the server changed (a row added or removed) and
 	// that the operator did not save yet.
 	dirty bool
 }
+
+// budgetScheduleHint stays under the ranges, also next to an error.
+const budgetScheduleHint = "Use 24-hour São Paulo time. Each range starts on the days you select. Use 24:00 for the end of a day. Earlier or equal end times finish the next day."
+
+// budgetTextParts are the parts that every row sends; a day box is sent only
+// when it is checked.
+var budgetTextParts = [...]string{admin.BudgetStartPart, admin.BudgetEndPart, admin.BudgetPercentPart}
 
 func budgetInputOf(schedule accounts.Schedule) budgetInput {
 	if schedule.UsesDefault() {
@@ -37,16 +47,32 @@ func budgetInputOf(schedule accounts.Schedule) budgetInput {
 	}
 	input := budgetInput{mode: admin.BudgetModeSchedule, rows: make([]admin.BudgetRow, len(schedule))}
 	for index, r := range schedule {
-		input.rows[index] = admin.BudgetRow{Days: r.Days, Start: r.Start.String(), End: r.End.String(), Percent: strconv.Itoa(r.Percent)}
+		input.rows[index] = admin.BudgetRow{Days: r.Days, Start: r.Start.String(), End: admin.BudgetEndText(r.End), Percent: strconv.Itoa(r.Percent)}
 	}
 	return input
 }
 
-// budgetInputFrom reads the budget form of a request: a row exists while its
-// start field is in the request.
-func budgetInputFrom(post url.Values) budgetInput {
+// budgetInputFrom reads the budget form of a request. The rows are numbered
+// from 0 with no hole, and each one sends all of budgetTextParts. The page
+// always sends them so, so a form with a missing part is refused as a whole:
+// reading up to the hole would drop the rows after it in silence.
+func budgetInputFrom(post url.Values) (budgetInput, bool) {
 	input := budgetInput{mode: post.Get(admin.BudgetModeField)}
-	for index := 0; post.Has(admin.BudgetRowField(index, admin.BudgetStartPart)); index++ {
+	rows := 0
+	for field := range post {
+		if index, ok := admin.BudgetRowIndex(field); ok {
+			rows = max(rows, index+1)
+		}
+	}
+	if rows*len(budgetTextParts) > len(post) {
+		return budgetInput{}, false
+	}
+	for index := range rows {
+		for _, part := range budgetTextParts {
+			if !post.Has(admin.BudgetRowField(index, part)) {
+				return budgetInput{}, false
+			}
+		}
 		row := admin.BudgetRow{
 			Start:   post.Get(admin.BudgetRowField(index, admin.BudgetStartPart)),
 			End:     post.Get(admin.BudgetRowField(index, admin.BudgetEndPart)),
@@ -59,14 +85,14 @@ func budgetInputFrom(post url.Values) budgetInput {
 		}
 		input.rows = append(input.rows, row)
 	}
-	return input
+	return input, true
 }
 
 // budgetSpecFor names the fields of a form with that many rows.
 func budgetSpecFor(rows int) formSpec {
 	spec := formSpec{id: formBudget, fields: []formFieldSpec{
 		{admin.BudgetModeField, ""},
-		{admin.BudgetScheduleField, "The ranges cover the whole week, with no gap and no overlap. Times are São Paulo time. A range that ends before it starts goes on to the next day."},
+		{admin.BudgetScheduleField, ""},
 	}}
 	for index := range rows {
 		for _, part := range []string{admin.BudgetDaysPart, admin.BudgetStartPart, admin.BudgetEndPart, admin.BudgetPercentPart} {
@@ -77,39 +103,51 @@ func budgetSpecFor(rows int) formSpec {
 }
 
 // addRow adds a range. The first one covers the whole week at the default
-// share, so a schedule is valid from the start; the next one begins where the
-// last one ends.
+// share, so a schedule is valid from the start. The next one is empty: the
+// end of the last row is not always the start that the operator wants.
 func (input budgetInput) addRow(defaultPercent int) budgetInput {
-	row := admin.BudgetRow{Days: accounts.AllWeekdays, Start: "00:00", End: "00:00", Percent: strconv.Itoa(defaultPercent)}
-	if last := len(input.rows) - 1; last >= 0 {
-		row = admin.BudgetRow{Start: input.rows[last].End}
+	row := admin.BudgetRow{}
+	if len(input.rows) == 0 {
+		row = admin.BudgetRow{Days: accounts.AllWeekdays, Start: accounts.TimeOfDay(0).String(), End: admin.BudgetDayEnd, Percent: strconv.Itoa(defaultPercent)}
 	}
 	input.rows = append(input.rows[:len(input.rows):len(input.rows)], row)
 	return input
 }
 
-func (input budgetInput) removeRow(index int) budgetInput {
-	if index < 0 || index >= len(input.rows) {
-		return input
+// removeRow removes the row that the text index names. ok is false when it
+// names no row.
+func (input budgetInput) removeRow(text string) (budgetInput, bool) {
+	index, err := strconv.Atoi(text)
+	if err != nil || index < 0 || index >= len(input.rows) || strconv.Itoa(index) != text {
+		return input, false
 	}
 	rows := make([]admin.BudgetRow, 0, len(input.rows)-1)
 	rows = append(rows, input.rows[:index]...)
 	input.rows = append(rows, input.rows[index+1:]...)
-	return input
+	return input, true
 }
 
 func (d dashboard) editBudget(w http.ResponseWriter, r *http.Request, current session) {
 	slug := r.PathValue("slug")
-	input := budgetInputFrom(r.PostForm)
+	input, ok := budgetInputFrom(r.PostForm)
+	if !ok {
+		invalidForm(w)
+		return
+	}
 	err := d.accounts.EditBudget(r.Context(), current.operator(r), slug, input.mode, input.rows)
 	d.finishForm(w, r, err, d.accountEnd(noticeBudget, slug), budgetSpecFor(len(input.rows)), func(form formState) {
-		d.showAccount(w, r, current, http.StatusBadRequest, accountForms{budget: budgetState{formState: form, input: input}})
+		d.showAccount(w, r, current, http.StatusBadRequest, accountForms{budget: budgetState{formState: form, input: input, submitted: true}})
 	})
 }
 
 // budgetRows adds a row to the budget form or removes one, and shows the form
 // again with the other values as they are. It saves nothing.
 func (d dashboard) budgetRows(w http.ResponseWriter, r *http.Request, current session) {
+	input, ok := budgetInputFrom(r.PostForm)
+	if !ok {
+		invalidForm(w)
+		return
+	}
 	list, err := d.accounts.List(r.Context())
 	if err != nil {
 		serverError(w)
@@ -121,19 +159,56 @@ func (d dashboard) budgetRows(w http.ResponseWriter, r *http.Request, current se
 		return
 	}
 	usage := d.accountBudget(account)
-	input := budgetInputFrom(r.PostForm)
 	input.mode = admin.BudgetModeSchedule
-	if remove := r.URL.Query().Get("remove"); remove != "" {
-		index, _ := strconv.Atoi(remove)
-		input = input.removeRow(index)
+	if query := r.URL.Query(); query.Has(budgetRemoveQuery) {
+		if input, ok = input.removeRow(query.Get(budgetRemoveQuery)); !ok {
+			invalidForm(w)
+			return
+		}
 	} else {
 		input = input.addRow(usage.DefaultPercent)
 	}
-	state := budgetState{formState: formState{formSpec: budgetSpecFor(len(input.rows))}, input: input, dirty: true}
+	state := budgetState{formState: formState{formSpec: budgetSpecFor(len(input.rows))}, input: input, submitted: true, dirty: true}
 	fragment := budgetForm(d.accountPath(account.Slug), current.csrf, usage, state)
 	showAgain(w, r, fragment, func() {
 		d.showAccount(w, r, current, http.StatusOK, accountForms{budget: state})
 	})
+}
+
+// budgetRemoveQuery names the row that the rows action removes; without it,
+// the action adds a row.
+const budgetRemoveQuery = "remove"
+
+// budgetRowsAction is the address of the action that adds a row, or removes
+// the row at index when index is not negative.
+func budgetRowsAction(path string, index int) string {
+	if index < 0 {
+		return path + "/budget/rows"
+	}
+	return path + "/budget/rows?" + budgetRemoveQuery + "=" + strconv.Itoa(index)
+}
+
+// budgetUnchanged disables Save until the operator changes the form.
+const budgetUnchanged = "!$budgetChanged"
+
+// budgetRowsButton is a submit button of the rows action. Without scripts it
+// sends the form to that action; with them, Datastar sends it in place.
+func budgetRowsButton(path string, index int) templ.Attributes {
+	action := budgetRowsAction(path, index)
+	return templ.Attributes{"formaction": action, "data-on:click__prevent": postForm(action)}
+}
+
+func budgetRemoveButton(path string, index int, number string) templ.Attributes {
+	attributes := budgetRowsButton(path, index)
+	attributes["aria-label"] = "Remove range " + number
+	return attributes
+}
+
+// budgetTimeAttributes make a plain text field for a 24-hour time: a time
+// input follows the locale of the browser and can show AM and PM, and a
+// numeric keyboard has no colon.
+func budgetTimeAttributes(pattern, placeholder string) templ.Attributes {
+	return templ.Attributes{"pattern": pattern, "maxlength": "5", "placeholder": placeholder, "spellcheck": "false"}
 }
 
 // accountBudget is the budget of an account with its live usage.

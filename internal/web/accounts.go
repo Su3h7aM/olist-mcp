@@ -73,7 +73,7 @@ func (d dashboard) accountView(current session, account storage.AccountSummary, 
 	if forms.credentials.values == nil {
 		forms.credentials.values = map[string]string{"client_id": account.ClientID}
 	}
-	if forms.budget.input.mode == "" {
+	if !forms.budget.submitted {
 		forms.budget.input = budgetInputOf(account.Budget)
 		forms.budget.formSpec = budgetSpecFor(len(forms.budget.input.rows))
 	}

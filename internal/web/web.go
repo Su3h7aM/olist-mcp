@@ -160,7 +160,7 @@ func validForm(w http.ResponseWriter, r *http.Request, expected string) bool {
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, formLimit)
 	if err := r.ParseForm(); err != nil {
-		http.Error(w, "Invalid form", http.StatusBadRequest)
+		invalidForm(w)
 		return false
 	}
 	if !admin.ValidCSRF(expected, r.PostForm.Get("csrf")) {

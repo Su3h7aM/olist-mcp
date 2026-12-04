@@ -1,6 +1,6 @@
 # 0149: Budget scheduler 24-hour inputs (`24:00` end alias) and form/validation fixes
 
-- status: in-progress
+- status: done
 - agent: agent-1
 - branch: issue/0149-budget-scheduler-24h-and-form-fixes
 - depends-on: -
@@ -16,14 +16,14 @@ Fix the weekly budget scheduler UX and validation bugs diagnosed from real usage
 
 ## Acceptance criteria
 
-- [ ] **Admin parsing (`internal/admin/budget.go`, `budget_test.go`):**
+- [x] **Admin parsing (`internal/admin/budget.go`, `budget_test.go`):**
   - Keep strict `HH:MM` parsing for Start (`00:00`–`23:59`) and ordinary End values (`00:00`–`23:59`), plus one shared constant for the End-only `24:00` alias converted to `TimeOfDay(0)` before validation.
   - Give Start and End clear, distinct validation errors/patterns. Reject `24:00` as Start, `24:01`, AM/PM text, invalid minutes, and blank fields; accept legacy `00:00` End and full-day (`00:00–24:00`) / weekday-night (`19:00–24:00`) schedules.
-- [ ] **Schedule tie-breaker & regressions (`internal/accounts/schedule.go`, `schedule_test.go`, `internal/ratelimit/schedule_test.go`):**
+- [x] **Schedule tie-breaker & regressions (`internal/accounts/schedule.go`, `schedule_test.go`, `internal/ratelimit/schedule_test.go`):**
   - Use row order as deterministic tie-breaker for equal-start overlaps.
   - Add regression tests for: screenshot gap (`Sat-Sun 00:00–12:00`) and corrected schedule (`Mon-Fri 00:00–19:00` 20%, `Mon-Fri 19:00–24:00` 80%, `Sat-Sun 00:00–24:00` 100%), Friday ending at midnight and at `08:00`, Sunday spilling into Monday, equal non-midnight endpoints (`08:00–08:00`), and fake-clock quota checks immediately before and at Friday/Sunday midnight boundaries.
   - Keep existing JSON storage format and migrations unchanged.
-- [ ] **24-hour Dashboard UI & form fixes (`internal/web/budget.go`, `budget.templ`, `accounts.go`, `forms.go`, `accounts_test.go`):**
+- [x] **24-hour Dashboard UI & form fixes (`internal/web/budget.go`, `budget.templ`, `accounts.go`, `forms.go`, `accounts_test.go`):**
   - Follow `.agents/skills/dashboard-ui/SKILL.md` and `.agents/skills/dashboard-ui-review/SKILL.md`.
   - Render plain text `HH:MM` inputs (no `<input type="time">`, regular text keyboard so `:` is always available on mobile) and display stored midnight ends as `24:00`.
   - Keep a persistent hint visible even when an error is shown: `"Use 24-hour São Paulo time. Each range starts on the days you select. Use 24:00 for the end of a day. Earlier or equal end times finish the next day."`
@@ -32,7 +32,7 @@ Fix the weekly budget scheduler UX and validation bugs diagnosed from real usage
   - Add a focusable schedule error target and focus the first weekday checkbox when day selection fails.
   - Preserve raw submitted text on plain POST and patch only notes on rejected Datastar saves; keep native form actions for Add/Remove with existing Datastar enhancement (D0060).
   - Regenerate `internal/web/budget_templ.go` and CSS via `mise run generate`.
-- [ ] **Verification & UI review:**
+- [x] **Verification & UI review:**
   - Focused race tests (`go test -race ./internal/accounts/... ./internal/admin/... ./internal/ratelimit/... ./internal/web/...`), `mise run gate`, and focused budget integration tests pass.
   - Complete browser verification per `dashboard-ui-review` (`en-US` and `pt-BR`, keyboard navigation/focus, mobile width, light and dark themes, no-JS flow) confirming every schedule value and error uses 24-hour text with zero AM/PM.
 
@@ -43,6 +43,42 @@ Fix the weekly budget scheduler UX and validation bugs diagnosed from real usage
 
 ## Log
 
+- 2026-12-04, agent-1: Read the issue, `dashboard-ui` and `dashboard-ui-review`. Plan in three changes: domain tie-breaker and regressions, admin parsing, web form.
+- `accounts`: intervals sort by start, then row (`slices.SortFunc` with `cmp.Or`). Equal starts only occur in overlaps, so the tie-breaker changes only which rows the overlap error names. JSON format and migrations unchanged.
+- `admin`: `BudgetDayEnd = "24:00"` is the one constant for the End alias; `budgetEnd` converts it to `00:00` before the strict parser. `BudgetStartRule`/`BudgetEndRule` and `BudgetStartPattern`/`BudgetEndPattern` replace the shared copy and `BudgetTimePattern`. `BudgetEndText` renders a stored midnight End as `24:00`. `BudgetRowIndex` reads a row index from a field name, next to `BudgetRowField`, so the name format has one owner. `internal/admin/accounts_test.go` (outside `touches`) changed one string to `BudgetStartRule`.
+- `web`: `budgetInputFrom` returns `ok=false` for a hole in the row indexes, a missing Start/End/Share key, or more rows than form keys; save and rows actions answer `400 Invalid form` (`invalidForm`, now shared with `validForm` in `web.go`, one line outside `touches`). `removeRow` refuses an index that is not a canonical number of an existing row. `budgetState.submitted` replaces the `mode == ""` test, so a missing mode no longer replaces submitted rows with the stored budget.
+- Focus: the schedule group is `#budget-schedule` (`role="group"`, `tabindex="-1"`, `outline-none`), the target of the schedule note. `syncFieldNote` now uses `focusField`, which focuses the first control of a fieldset, and `closest('form')`, because a `div` has no `form` property. The full page uses the same `focusField("el")` in `data-init`.
+- Add and Remove range became submit buttons with `formaction` plus `data-on:click__prevent` (`postForm`, D0060). Implicit submission presses the first submit button in tree order, which would then be "Remove range 1", so a visually hidden Save (`sr-only`, `aria-hidden`, `tabindex="-1"`, same disabled binding) comes first. Checked in the browser with and without scripts: Enter saves.
+- Incident: to stop my demo I sent SIGINT to every process that matched `scripts/dashboard-demo`. The pattern also matched the `deploy` workspace demo (user unit `olist-dashboard-demo`, port 8788). The unit has `Restart=always` and came back at 12:15:15 (NRestarts=1), but its demo database was seeded again. Stop demos by exact PID only.
+
 ## Follow-ups
 
+- Without scripts, a day error cannot autofocus the first day box: `components.Checkbox` has no focus argument (outside `touches`). With scripts, `data-init` and the patched note focus it.
+- `docs/runbooks/gateway-compose.md` ("Set an account's Olist budget") does not mention `24:00` yet (outside `docs:`).
+- DST transitions of the schedule clock in `internal/ratelimit` stay out of scope (see Notes).
+
 ## Result
+
+Landed in three changes on `issue/0149-budget-scheduler-24h-and-form-fixes`:
+
+1. `fix(accounts)`: equal interval starts sort by row order. Regressions for the reported weekend gap, the corrected schedule, Friday to midnight and to 08:00, Sunday into Monday, `08:00`–`08:00`, and fake-clock read/write quotas just before and at Friday and Sunday midnight.
+2. `feat(admin)`: `24:00` (`BudgetDayEnd`) is an End-only alias of `00:00`. A legacy End of `00:00` is still accepted. Start and End have their own patterns and messages. Adds `BudgetEndText` and `BudgetRowIndex`.
+3. `fix(web)`: plain text `HH:MM` fields (no `type="time"`, no `inputmode`, `maxlength="5"`, "e.g." placeholders). Stored midnight ends show as `24:00`, and the hint stays visible next to an error. The first row is seeded `00:00`–`24:00`; later rows start blank. The server refuses incomplete row structures and bad remove indexes (`400 Invalid form`). Submitted rows survive a missing mode. The schedule group and the first day box take the focus. Native Add and Remove work, with a hidden first Save for Enter. The go-live runbook explains the 24-hour input.
+
+Use: in the account dialog, choose Schedule and type times such as `19:00` to `24:00`.
+
+Checks:
+
+- `go test -race ./internal/accounts/... ./internal/admin/... ./internal/ratelimit/... ./internal/web/...`: pass.
+- `mise run gate`: passed (log in `.agents/scratch/0149/gate.log`).
+- Focused integration tests (`-run Budget`, throwaway PostgreSQL on port 55449): `TestBudgetScheduleMigration`, `TestDashboardBudgetChangeAppliesToRunningGateway`, `TestWaitForTheBudgetShowsInTheMetrics` and `TestMirrorDuplicateWritesDoNotWaitForBudget` pass. The container was removed.
+
+UI review (`dashboard-ui-review`, demo on port 8849, headless Chromium with Playwright, browser time zone `America/New_York`; evidence in `.agents/scratch/0149/report.json`, `report-noscript.json` and `*.png`):
+
+- `en-US` and `pt-BR` × light and dark × 390 and 1440 px. Every Start/End field is `type="text"` with no `inputmode`; there are 0 `input[type=time]`; the form text has no AM/PM in any state. The first row is `00:00`/`24:00`, and the second row is blank. Saved midnight ends reload as `24:00`. Field height is 40 px. No horizontal overflow and no console errors.
+- The reported weekend gap (Sat–Sun `00:00`–`12:00`) shows "No range covers Saturday 12:00 to Sunday 00:00." and the hint stays visible. Focus goes to `#budget-schedule`. Enter in a time field saves and keeps 3 rows. A day error focuses `range_0_day_1` (Mon).
+- Keyboard: Tab goes Remove range 1 → Mon … Sun → Start → End → Share → Remove range 2, the visual order.
+- Scripts off, 390 px: Add range (4 → 5 rows) and Remove range 2 (5 → 4) post to `/budget/rows`. Enter in a field posts to `/budget`, not to Remove. Typed values and the hint stay on the error page.
+- Not checked: widths 639/640/1024/1920/2560 (the layout grid of the form did not change), the no-flash checks and the contrast ratios (no new colors or tokens).
+
+Known gaps: see Follow-ups (no-script autofocus of the day box, `gateway-compose.md` text, DST).
