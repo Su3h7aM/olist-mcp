@@ -77,6 +77,25 @@ func TestScheduleValidate(t *testing.T) {
 				rng(t, WeekdaySet(time.Sunday), "00:00", "22:00", 20),
 			}
 		}, "ranges 1 and 2 overlap at Monday 00:00"},
+		{"equal starts name the first rows in row order", func(t *testing.T) Schedule {
+			return Schedule{rng(t, AllWeekdays, "00:00", "00:00", 10), rng(t, AllWeekdays, "00:00", "12:00", 20), rng(t, AllWeekdays, "00:00", "06:00", 30)}
+		}, "ranges 1 and 2 overlap at Monday 00:00"},
+		{"equal starts in reverse row order", func(t *testing.T) Schedule {
+			return Schedule{rng(t, AllWeekdays, "00:00", "06:00", 30), rng(t, AllWeekdays, "00:00", "12:00", 20), rng(t, AllWeekdays, "00:00", "00:00", 10)}
+		}, "ranges 1 and 2 overlap at Monday 00:00"},
+		// The schedule of the report: the weekend ended at noon.
+		{"weekend that ends at noon leaves a gap", func(t *testing.T) Schedule {
+			return Schedule{rng(t, weekdays, "00:00", "19:00", 20), rng(t, weekdays, "19:00", "00:00", 80), rng(t, weekend, "00:00", "12:00", 100)}
+		}, "no range covers Saturday 12:00 to Sunday 00:00"},
+		{"corrected schedule with midnight ends", correctedSchedule, ""},
+		{"Friday night that ends at 08:00 on Saturday", fridayUntilEight, ""},
+		{"Friday night that ends at 08:00 needs a weekend from 08:00", func(t *testing.T) Schedule {
+			return Schedule{rng(t, weekdays, "08:00", "19:00", 20), rng(t, weekdays, "19:00", "08:00", 80),
+				rng(t, WeekdaySet(time.Saturday), "00:00", "00:00", 100), rng(t, WeekdaySet(time.Sunday), "08:00", "08:00", 100)}
+		}, "ranges 2 and 3 overlap at Saturday 00:00"},
+		{"equal non-midnight ends make 24 hours", func(t *testing.T) Schedule {
+			return Schedule{rng(t, AllWeekdays, "08:00", "08:00", 40)}
+		}, ""},
 		{"no weekday", func(t *testing.T) Schedule { return Schedule{rng(t, 0, "08:00", "18:00", 10)} }, "range 1 needs at least one weekday"},
 		{"share too high", func(*testing.T) Schedule { return Schedule{{Days: AllWeekdays, Percent: 101}} }, "range 1 needs a share from 1 to 100 percent"},
 		{"share zero", func(*testing.T) Schedule { return Schedule{{Days: AllWeekdays}} }, "range 1 needs a share from 1 to 100 percent"},
@@ -91,6 +110,50 @@ func TestScheduleValidate(t *testing.T) {
 				t.Fatalf("Validate() = %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// correctedSchedule is the schedule of the report after the fix: 20% on
+// weekdays until 19:00, 80% until midnight, and 100% on the weekend.
+func correctedSchedule(t *testing.T) Schedule {
+	return Schedule{rng(t, weekdays, "00:00", "19:00", 20), rng(t, weekdays, "19:00", "00:00", 80), rng(t, weekend, "00:00", "00:00", 100)}
+}
+
+// fridayUntilEight runs each weekday night, and Friday night, to 08:00 of the
+// next day; the weekend days then run from 08:00 to 08:00, so Sunday goes on
+// into Monday.
+func fridayUntilEight(t *testing.T) Schedule {
+	return Schedule{rng(t, weekdays, "08:00", "19:00", 20), rng(t, weekdays, "19:00", "08:00", 80), rng(t, weekend, "08:00", "08:00", 100)}
+}
+
+func TestScheduleAtMidnightBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		schedule func(t *testing.T) Schedule
+		when     time.Time
+		percent  int
+		next     time.Time
+	}{
+		{"Friday last minute before midnight", correctedSchedule, at(4, 23, 59), 80, at(5, 0, 0)},
+		{"Saturday midnight", correctedSchedule, at(5, 0, 0), 100, at(7, 0, 0)},
+		{"Sunday last minute before midnight", correctedSchedule, at(6, 23, 59), 100, at(7, 0, 0)},
+		{"Monday midnight", correctedSchedule, at(7, 0, 0), 20, at(7, 19, 0)},
+		{"weekday night until midnight", correctedSchedule, at(1, 19, 0), 80, at(2, 0, 0)},
+		{"Friday night goes on into Saturday", fridayUntilEight, at(5, 7, 59), 80, at(5, 8, 0)},
+		{"weekend from Saturday 08:00", fridayUntilEight, at(5, 8, 0), 100, at(7, 8, 0)},
+		{"Sunday goes on into Monday", fridayUntilEight, at(7, 7, 59), 100, at(7, 8, 0)},
+		{"Monday 08:00", fridayUntilEight, at(7, 8, 0), 20, at(7, 19, 0)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			percent, next := tc.schedule(t).At(tc.when)
+			if percent != tc.percent || !next.Equal(tc.next) {
+				t.Fatalf("At(%s) = %d, %s; want %d, %s", tc.when, percent, next, tc.percent, tc.next)
+			}
+		})
+	}
+	day := Range{Days: AllWeekdays, Start: clock(t, "08:00"), End: clock(t, "08:00"), Percent: 40}
+	if day.Minutes() != 24*60 {
+		t.Fatalf("08:00 to 08:00 lasts %d minutes", day.Minutes())
 	}
 }
 

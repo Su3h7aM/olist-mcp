@@ -1,6 +1,6 @@
 # 0149: Budget scheduler 24-hour inputs (`24:00` end alias) and form/validation fixes
 
-- status: open
+- status: in-progress
 - agent: agent-1
 - branch: issue/0149-budget-scheduler-24h-and-form-fixes
 - depends-on: -

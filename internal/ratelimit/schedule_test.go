@@ -26,6 +26,18 @@ func businessSchedule() accounts.Schedule {
 	}
 }
 
+// correctedSchedule gives 20% from Monday to Friday until 19:00, 80% until
+// midnight, and 100% on the weekend. Each midnight end is "24:00" in the form.
+func correctedSchedule() accounts.Schedule {
+	weekdays := accounts.WeekdaySet(time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday)
+	weekend := accounts.WeekdaySet(time.Saturday, time.Sunday)
+	return accounts.Schedule{
+		{Days: weekdays, Start: 0, End: 19 * 60, Percent: 20},
+		{Days: weekdays, Start: 19 * 60, End: 0, Percent: 80},
+		{Days: weekend, Start: 0, End: 0, Percent: 100},
+	}
+}
+
 // newScheduledBudget returns a budget on a fake clock that starts at the given
 // time, with Olist limits of 60 reads and 30 writes a minute.
 func newScheduledBudget(t *testing.T, at time.Time, schedule accounts.Schedule) (*Budget, *fakeClock) {
@@ -96,6 +108,23 @@ func TestScheduleBoundaryKeepsBlocksAndQueuedWork(t *testing.T) {
 		assertShare(t, budget, 90)
 		clock.advance(time.Nanosecond)
 		assertShare(t, budget, 10)
+	})
+}
+
+func TestScheduleMidnightBoundariesOfTheWeekend(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		budget, clock := newScheduledBudget(t, local(4, 23, 59, 59), correctedSchedule())
+		assertShare(t, budget, 80)
+		clock.advance(time.Second - time.Nanosecond)
+		assertShare(t, budget, 80)
+		clock.advance(time.Nanosecond) // Saturday 00:00
+		assertShare(t, budget, 100)
+		clock.advance(local(7, 0, 0, 0).Sub(clock.Now()) - time.Nanosecond)
+		assertShare(t, budget, 100)
+		clock.advance(time.Nanosecond) // Monday 00:00
+		assertShare(t, budget, 20)
+		clock.advance(local(7, 19, 0, 0).Sub(clock.Now()))
+		assertShare(t, budget, 80)
 	})
 }
 

@@ -1,9 +1,11 @@
 package accounts
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -143,7 +145,8 @@ func (s Schedule) intervals() ([]interval, error) {
 	if len(list) == 0 {
 		return nil, nil
 	}
-	sort.Slice(list, func(i, j int) bool { return list[i].start < list[j].start })
+	// Row order breaks a tie, so an overlap always names the same two rows.
+	slices.SortFunc(list, func(a, b interval) int { return cmp.Or(cmp.Compare(a.start, b.start), cmp.Compare(a.row, b.row)) })
 	covered, owner := 0, 0
 	for _, iv := range list {
 		switch {
