@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -74,7 +73,7 @@ func ConfirmOrderWrite(ctx context.Context, tx Tx, account string, id, revision 
  VALUES ($1,$2,'{}'::jsonb,$3,$3,true)
  ON CONFLICT (account_id,olist_id) DO UPDATE SET write_revision=excluded.write_revision,
  detail_pending=p.detail_pending OR p.revision < excluded.write_revision,
- markers=CASE WHEN p.markers_revision >= excluded.write_revision THEN p.markers END`+
+ markers_present=CASE WHEN p.markers_revision >= excluded.write_revision THEN p.markers_present ELSE false END`+
 		keepOrderItemObservation("p.items_revision >= excluded.write_revision")+`
  WHERE p.write_revision < excluded.write_revision`, account, id, revision)
 	if err != nil {
@@ -157,12 +156,9 @@ func StoreOrderDetail(ctx context.Context, tx Tx, account string, upstreamID, re
 	columns, values, assignments := []string{}, []string{}, []string{}
 	// A detail that carries no marker array is no marker observation, so it keeps
 	// the stored markers. An empty array is an observation that clears them.
-	var markers json.RawMessage
-	markersObserved := validMarkers(f["marcadores"])
-	if markersObserved {
-		markers = f["marcadores"]
-	}
-	args := []any{account, id, body, revision, markers}
+	markers := f["marcadores"]
+	markersObserved := validMarkers(markers)
+	args := []any{account, id, body, revision, markersObserved}
 	for _, ref := range references {
 		column := ref.column
 		columns = append(columns, column)
@@ -172,20 +168,17 @@ func StoreOrderDetail(ctx context.Context, tx Tx, account string, upstreamID, re
 			assignments = append(assignments, ","+column+"=excluded."+column)
 		}
 	}
-	args = append(args, markersObserved)
-	markersParam := len(args)
 	typed := Orders.typedProjection(true, "p", "detail")
 	var localID int64
 	// A newer marker observation keeps its markers, so the typed rows follow the
 	// column only when this detail wrote it.
 	var markersApplied bool
-	err = tx.QueryRow(ctx, `INSERT INTO replica.orders AS p (account_id, olist_id, detail, raw, revision, markers, markers_revision, `+strings.Join(columns, ",")+typed.columns+`,detail_checked_at)
-SELECT $1,$2,$3,$3,$4,$5,CASE WHEN $`+strconv.Itoa(markersParam)+` THEN $4::bigint END,`+strings.Join(values, ",")+typed.values+`,statement_timestamp() FROM (SELECT $3::jsonb r) s
+	err = tx.QueryRow(ctx, `INSERT INTO replica.orders AS p (account_id, olist_id, detail, raw, revision, markers_present, markers_revision, `+strings.Join(columns, ",")+typed.columns+`,detail_checked_at)
+SELECT $1,$2,$3,$3,$4,$5,CASE WHEN $5 THEN $4::bigint END,`+strings.Join(values, ",")+typed.values+`,statement_timestamp() FROM (SELECT $3::jsonb r) s
 ON CONFLICT (account_id,olist_id) DO UPDATE SET detail=excluded.detail, raw=excluded.raw, revision=excluded.revision,
  synced_at=excluded.synced_at, deleted_at=NULL, missed_scans=0, detail_pending=false, items_pending=false,
- markers=CASE WHEN p.markers_revision > excluded.revision THEN p.markers
-  WHEN $`+strconv.Itoa(markersParam)+` THEN excluded.markers ELSE p.markers END,
- markers_revision=CASE WHEN $`+strconv.Itoa(markersParam)+` THEN GREATEST(p.markers_revision,excluded.markers_revision) ELSE p.markers_revision END`+
+ markers_present=p.markers_present OR (excluded.markers_present AND COALESCE(p.markers_revision,0) <= excluded.revision),
+ markers_revision=GREATEST(p.markers_revision,excluded.markers_revision)`+
 		keepOrderItemObservation("p.deleted_at IS NULL AND (p.detail - 'itens') = (excluded.detail - 'itens')")+
 		strings.Join(assignments, "")+typed.assignments+`,detail_checked_at=excluded.detail_checked_at
 WHERE p.write_revision <= excluded.revision AND COALESCE(p.list_revision,0) <= excluded.revision

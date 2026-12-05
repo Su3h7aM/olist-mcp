@@ -46,9 +46,8 @@ func groupMResources() []ResourceSpec {
 	return []ResourceSpec{
 		financeResource(cashEntries, "ListarLancamentosCaixaAction", "ObterLancamentoCaixaAction",
 			append(slices.Clone(financeHistoryFields),
-				typedField{column: "accrual_date", cast: "date", detailPath: "dataCompetencia"},
-				typedField{column: "markers", cast: "jsonb", detailPath: "marcadores", detailOnly: true}),
-			[]payloadRelation{financeAccount, financeContact, financeCategory}, cashEntryType, storeCashAttachments),
+				typedField{column: "accrual_date", cast: "date", detailPath: "dataCompetencia"}),
+			[]payloadRelation{financeAccount, financeContact, financeCategory}, cashEntryType, storeCashEntryChildren),
 		financeResource(bankStatements, "ListarExtratosBancariosAction", "ObterExtratoBancarioAction", []typedField{
 			{column: "file", detailPath: "arquivo"},
 			{column: "date", cast: "date", detailPath: "data"},
@@ -208,6 +207,17 @@ func storeStatementMovements(ctx context.Context, tx Tx, account string, parentI
 		}
 	}
 	return tombstoneFinanceChildren(ctx, tx, statementMovements, "bank_statement_id", account, parentID, revision)
+}
+
+func storeCashEntryChildren(ctx context.Context, tx Tx, account string, parentID, revision int64, item fields) error {
+	if _, observed, err := ownedRows(item["marcadores"], false); err != nil {
+		return err
+	} else if observed {
+		if err := cashEntries.storeMarkerArray(ctx, tx, account, item.id("id"), revision, item["marcadores"], "", authoritativeObservation); err != nil {
+			return err
+		}
+	}
+	return storeCashAttachments(ctx, tx, account, parentID, revision, item)
 }
 
 func storeCashAttachments(ctx context.Context, tx Tx, account string, parentID, revision int64, item fields) error {

@@ -40,13 +40,7 @@ var (
 )
 
 var (
-	// The list names the product as idProduto and the detail names itself as id.
-	// The detail adds the product code and its unit; the list adds the SKU.
 	stockItemTypedFields = []typedField{
-		{column: "name", detailPath: "nome"},
-		{column: "sku", detailPath: "sku", listOnly: true, transform: skuKey, clearWhenObserved: true},
-		{column: "code", detailPath: "codigo", detailOnly: true, transform: skuKey},
-		{column: "unit", detailPath: "unidade", detailOnly: true},
 		{column: "balance", cast: "numeric", detailPath: "saldo"},
 		{column: "reserved", cast: "numeric", detailPath: "reservado"},
 		{column: "available", cast: "numeric", detailPath: "disponivel"},
@@ -98,7 +92,7 @@ func parityGroupH() []ResourceSpec {
 		},
 		{
 			Resource: StockMovementLogs, Parent: StockItems, typedFields: stockMovementTypedFields,
-			Relations: []ResourceRelation{{"stock_item_id", StockItems}, {"product_id", Products}, {"service_id", Services}, {"deposit_id", deposits}},
+			Relations: []ResourceRelation{{"stock_item_id", StockItems}, {"service_id", Services}, {"deposit_id", deposits}},
 			Detail:    DetailPolicy{Operation: ListStockMovementLogs, Window: &stockMovementWindow},
 		},
 	}
@@ -304,9 +298,7 @@ func storeStockMovementLinks(ctx context.Context, tx Tx, account string, id, rev
 		return err
 	}
 	if present {
-		for i, key := range link.keys() {
-			assign(catalogueColumns[i], key)
-		}
+		assign("service_id", link.service)
 	}
 	deposit, present, err := stockReference(ctx, tx, account, deposits.Name, revision, item["idDeposito"])
 	if err != nil {

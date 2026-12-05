@@ -85,7 +85,6 @@ func TestBusinessFieldMigration(t *testing.T) {
 		"12345678000004:12.345.678/0000-04", ":12.345.678/0000-05")
 	checkBusinessValues(t, pool, `SELECT COALESCE(cpf,'') FROM replica.sellers WHERE account_id=$1 AND olist_id=1`, "01234567890", "")
 	checkBusinessValues(t, pool, `SELECT COALESCE(sku,'') FROM replica.products WHERE account_id=$1 AND olist_id=1`, "", "keep")
-	checkBusinessValues(t, pool, `SELECT COALESCE(sku,'') FROM replica.stock_items WHERE account_id=$1 AND olist_id=1`, "", "keep")
 	assertBusinessSchema(t, pool)
 }
 
@@ -158,7 +157,7 @@ func TestBusinessFieldIngress(t *testing.T) {
 	observe("stock_items", secondReplicaAccount, `{"idProduto":1,"sku":"keep"}`, 1, false)
 	observe("stock_items", first, `{"id":1,"codigo":"  "}`, 1, true)
 	observe("stock_items", secondReplicaAccount, `{"id":1,"codigo":"detail-code"}`, 1, true)
-	checkBusinessValues(t, pool, `SELECT COALESCE(sku,'')||':'||COALESCE(code,'') FROM replica.stock_items WHERE account_id=$1 AND olist_id=1`, ":", "keep:detail-code")
+	checkBusinessValues(t, pool, `SELECT (list_item->>'sku')||':'||(detail->>'codigo') FROM replica.stock_items WHERE account_id=$1 AND olist_id=1`, " \t :  ", "keep:detail-code")
 }
 
 func jsonString(value string) string {
@@ -173,10 +172,10 @@ func assertBusinessSchema(t *testing.T, pool *pgxpool.Pool) {
 	dateFields := strings.Fields(`orders.created_at receivables.issue_date receivables.due_date payables.issue_date payables.due_date
  invoices.issue_date invoices.expected_date cash_entries.date cash_entries.accrual_date bank_statements.date
  quotes.date quotes.next_contact_at purchase_orders.date purchase_orders.expected_date service_orders.date
- service_orders.expected_date service_orders.completed_at contacts.created_at shipments.date picking_orders.issue_date picking_orders.order_date`)
+ service_orders.expected_date service_orders.completed_at contacts.created_at shipments.date picking_orders.issue_date`)
 	keyFields := strings.Fields(`receivables.status receivables.document_number payables.status payables.document_number invoices.status invoices.type
  cash_entries.type quotes.status quotes.quote_number purchase_orders.status purchase_orders.number service_orders.status service_orders.service_order_number
- contacts.status contacts.tax_id products.status products.sku stock_items.sku stock_items.code picking_orders.status sellers.cpf`)
+ contacts.status contacts.tax_id products.status products.sku picking_orders.status sellers.cpf`)
 	for _, field := range dateFields {
 		table, column, _ := strings.Cut(field, ".")
 		want := "date"

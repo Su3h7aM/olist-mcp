@@ -208,7 +208,8 @@ func TestPurchaseOrderSync(t *testing.T) {
 			t.Fatal(err)
 		}
 		var marker string
-		if err := pool.QueryRow(ctx, `SELECT markers->0->>'descricao' FROM replica.purchase_orders WHERE account_id=$1 AND olist_id=1`, firstReplicaAccount).Scan(&marker); err != nil || marker != "Review" {
+		if err := pool.QueryRow(ctx, `SELECT m.description FROM replica.purchase_order_markers m JOIN replica.purchase_orders p
+ ON (m.account_id,m.purchase_order_id)=(p.account_id,p.id) WHERE p.account_id=$1 AND p.olist_id=1 AND m.ordinal=0 AND m.deleted_at IS NULL`, firstReplicaAccount).Scan(&marker); err != nil || marker != "Review" {
 			t.Fatalf("marker = %q, %v", marker, err)
 		}
 	})

@@ -169,7 +169,8 @@ func TestQuoteSync(t *testing.T) {
  q.signature->>'saudacao',q.alternative_address->>'endereco',q.commercial_conditions->>'tipo',q.general_conditions->>'validade',
  q.extras_description,q.extras_total_amount::text,q.discount_amount::text,q.freight_amount::text,q.net_weight::text,q.gross_weight::text,
  c.olist_id::text,pl.olist_id::text,tt.olist_id::text,se.olist_id::text,ca.olist_id::text,sm.olist_id::text,fm.olist_id::text,
- q.markers->0->>'descricao'='Reviewed' AND q.markers->0->>'id'='9',q.detail IS NOT NULL,q.detail_pending,
+ EXISTS (SELECT FROM replica.quote_markers m WHERE (m.account_id,m.quote_id)=(q.account_id,q.id)
+   AND m.ordinal=0 AND m.deleted_at IS NULL AND m.description='Reviewed'),q.detail IS NOT NULL,q.detail_pending,
  i.quantity::text,i.unit_price::text,i.quote_additional_description,i.availability_term::text,p.olist_id::text
  FROM replica.quotes q
  JOIN replica.contacts c ON c.account_id=q.account_id AND c.id=q.contact_id
@@ -220,6 +221,12 @@ func TestQuoteSync(t *testing.T) {
 	}
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
+	}
+
+	var markerPayloads int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM replica.quote_markers
+ WHERE deleted_at IS NULL AND raw->>'id'='9'`).Scan(&markerPayloads); err != nil || markerPayloads != 2 {
+		t.Fatalf("quote marker payloads = %d, want 2: %v", markerPayloads, err)
 	}
 
 	var templates int

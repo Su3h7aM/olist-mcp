@@ -40,7 +40,7 @@ func TestCatalogueRelationsPairProductsAndServices(t *testing.T) {
 		_, product := relationTarget(spec, "product_id")
 		_, service := relationTarget(spec, "service_id")
 		owned := spec.Parent == Products && spec.Resource != productKitItems && spec.Resource != productManufacturing
-		if service != (product && !owned) {
+		if service != (product && !owned || spec.Resource == StockMovementLogs) {
 			t.Errorf("%s: product link %t, service link %t", spec.Name, product, service)
 		}
 	}

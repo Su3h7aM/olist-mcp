@@ -50,7 +50,7 @@ func groupFResources() []ResourceSpec {
 	}
 	specs := []ResourceSpec{
 		{Resource: invoices, Reference: true, Relations: relations, listReferencePaths: listPaths, typedFields: invoiceFields,
-			Collections:   []Collection{markerCollection(invoiceMarkers), integratedPaymentCollection(invoiceIntegratedPayments)},
+			Collections:   []Collection{integratedPaymentCollection(invoiceIntegratedPayments)},
 			ListOperation: "ListarNotasFiscaisAction", DecodePage: decodeReferencePage, StorePage: storeInvoicePage,
 			MarkerOperation: getInvoiceMarkers, StoreMarkers: storeInvoiceMarkers, onReferenceDetail: storeInvoiceDetailFields,
 			Detail: DetailPolicy{Operation: "ObterNotaFiscalAction", PendingPredicate: detailPending,

@@ -133,7 +133,7 @@ func TestPriceListSync(t *testing.T) {
 	for _, account := range []string{firstReplicaAccount, secondReplicaAccount} {
 		var row string
 		err := pool.QueryRow(ctx, `SELECT p.description||','||p.markup_discount_percentage::text||','||
- e.code||','||e.price::text||','||e.promotional_price::text||','||pr.olist_id::text
+ (e.raw->>'codigo')||','||e.price::text||','||e.promotional_price::text||','||pr.olist_id::text
  FROM replica.price_lists p
  JOIN replica.price_list_exceptions e ON e.price_list_id=p.id AND e.account_id=p.account_id
  JOIN replica.products pr ON pr.id=e.product_id AND pr.account_id=p.account_id

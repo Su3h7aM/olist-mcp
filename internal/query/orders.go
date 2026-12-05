@@ -30,12 +30,10 @@ func (q *Orders) Read(ctx context.Context, accountID, operation string, id int64
 			return nil, nil
 		}
 		return read(ctx, q.pool, accountID, replica.Orders, statement, args...)
-	case replica.GetOrder, replica.GetOrderMarkers:
-		column, freshness := "detail", "NOT detail_pending"
-		if operation == replica.GetOrderMarkers {
-			column, freshness = "markers", "(NOT detail_pending OR markers_revision > list_revision)"
-		}
-		return readDetail(ctx, q.pool, replica.Orders, accountID, id, params, column, freshness)
+	case replica.GetOrder:
+		return readDetail(ctx, q.pool, replica.Orders, accountID, id, params, "detail", "NOT detail_pending")
+	case replica.GetOrderMarkers:
+		return readMarkers(ctx, q.pool, replica.Orders, accountID, id, params, "(NOT detail_pending OR markers_revision > list_revision)")
 	default:
 		return nil, nil
 	}

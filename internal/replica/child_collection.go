@@ -190,6 +190,31 @@ func (r Resource) storeChildPage(ctx context.Context, tx Tx, account string, par
 // that position retires.
 func (r Resource) replaceChildLinks(ctx context.Context, tx Tx, account string, parentID, parentRevision, revision int64,
 	rows []json.RawMessage, source observationSource, write childLinkWriter) error {
+	identities := make(map[int64]bool, len(rows))
+	validateAndWrite := func(ctx context.Context, tx Tx, account string, parentID, ordinal, revision int64, body []byte) (bool, error) {
+		// A record that supplies an identity cannot appear twice in the same
+		// collection, and the identity is normalized first: 7 and "7" are the same.
+		var row fields
+		if json.Unmarshal(body, &row) != nil {
+			return false, telemetry.NewCause("invalid child row")
+		}
+		identity, err := decoded.ReferenceOf(row["id"])
+		if err != nil {
+			return false, err
+		}
+		if identity.ID() > 0 {
+			if identities[identity.ID()] {
+				return false, telemetry.NewCause("repeated child identity")
+			}
+			identities[identity.ID()] = true
+		}
+		return write(ctx, tx, account, parentID, ordinal, revision, body)
+	}
+	return r.replaceOrdinalRows(ctx, tx, account, parentID, parentRevision, revision, rows, source, validateAndWrite)
+}
+
+func (r Resource) replaceOrdinalRows(ctx context.Context, tx Tx, account string, parentID, parentRevision, revision int64,
+	rows []json.RawMessage, source observationSource, write childLinkWriter) error {
 	spec, ok := ResourceByName(r.Name)
 	if !ok || spec.Parent.Name == "" {
 		return telemetry.NewCause("child resource has no registered parent")
@@ -207,24 +232,7 @@ func (r Resource) replaceChildLinks(ctx context.Context, tx Tx, account string, 
 		return err
 	}
 	keys := make([]int64, 0, len(rows))
-	identities := make(map[int64]bool, len(rows))
 	for ordinal, body := range rows {
-		// A record that supplies an identity cannot appear twice in the same
-		// collection, and the identity is normalized first: 7 and "7" are the same.
-		var row fields
-		if json.Unmarshal(body, &row) != nil {
-			return telemetry.NewCause("invalid child row")
-		}
-		identity, err := decoded.ReferenceOf(row["id"])
-		if err != nil {
-			return err
-		}
-		if identity.ID() > 0 {
-			if identities[identity.ID()] {
-				return telemetry.NewCause("repeated child identity")
-			}
-			identities[identity.ID()] = true
-		}
 		written, err := write(ctx, tx, account, localID, int64(ordinal), revision, body)
 		if err != nil {
 			return err
@@ -418,14 +426,21 @@ func (r Resource) storeCollection(ctx context.Context, tx Tx, account string, pa
 // identity of the row, so every typed column takes the new value, also when the
 // record omits it: the stored value can belong to another record.
 func snapshotRow(child Resource) childLinkWriter {
+	write := snapshotValueRow(child)
+	return func(ctx context.Context, tx Tx, account string, parentID, ordinal, revision int64, body []byte) (bool, error) {
+		if _, err := decodeObject(body, telemetry.NewCause("invalid child collection entry")); err != nil {
+			return false, err
+		}
+		return write(ctx, tx, account, parentID, ordinal, revision, body)
+	}
+}
+
+func snapshotValueRow(child Resource) childLinkWriter {
 	return func(ctx context.Context, tx Tx, account string, parentID, ordinal, revision int64, body []byte) (bool, error) {
 		spec := child.spec()
 		column, ok := spec.ParentColumn()
 		if !ok {
 			return false, telemetry.NewCause("child resource has no registered parent relation")
-		}
-		if _, err := decodeObject(body, telemetry.NewCause("invalid child collection entry")); err != nil {
-			return false, err
 		}
 		typed := projectInsert(spec.typedFields)
 		_, err := tx.Exec(ctx, `INSERT INTO `+child.Table()+` AS c

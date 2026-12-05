@@ -1,7 +1,6 @@
 package replica
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -25,12 +24,14 @@ const (
 )
 
 var (
-	productCosts         = Resource{Name: "product_costs"}
-	productTags          = Resource{Name: "product_tags"}
-	productKitItems      = Resource{Name: "product_kit_items"}
-	productManufacturing = Resource{Name: "product_manufacturing"}
-	productAttachments   = Resource{Name: "product_attachments"}
-	productChangeLogs    = Resource{Name: "product_change_logs"}
+	productCosts               = Resource{Name: "product_costs"}
+	productTags                = Resource{Name: "product_tags"}
+	productKitItems            = Resource{Name: "product_kit_items"}
+	productManufacturing       = Resource{Name: "product_manufacturing"}
+	productSuppliers           = Resource{Name: "product_suppliers"}
+	productManufacturingStages = Resource{Name: "product_manufacturing_stages"}
+	productAttachments         = Resource{Name: "product_attachments"}
+	productChangeLogs          = Resource{Name: "product_change_logs"}
 
 	// productQuantity is the numeric quantity of a kit line and of a production
 	// line. The row writers below use the same field as the read model, so the
@@ -59,11 +60,8 @@ func parityGroupE() []ResourceSpec {
 			Detail:          DetailPolicy{Operation: ListProductCosts, StoreChild: productCosts.storeProductChild},
 		},
 		{
-			Resource: productTags, Parent: Products, typedFields: []typedField{
-				{column: "name", detailPath: "nome"},
-				{column: "tag_group_name", detailPath: "nomeGrupoTag"},
-			},
-			Relations:       []ResourceRelation{{"product_id", Products}, {"tag_id", Tags}, {"tag_group_id", TagGroups}},
+			Resource: productTags, Parent: Products,
+			Relations:       []ResourceRelation{{"product_id", Products}, {"tag_id", Tags}},
 			ChildOperations: []string{GetProductTags},
 		},
 		{
@@ -75,12 +73,17 @@ func parityGroupE() []ResourceSpec {
 		},
 		{
 			Resource: productManufacturing, Parent: Products,
-			// stages copies producao.etapas and is not a path of the line.
 			typedFields: []typedField{productQuantity},
 			// The parent relation comes first: ParentColumn names it (D0073).
 			Relations:       []ResourceRelation{{"parent_product_id", Products}, {"product_id", Products}, {"service_id", Services}},
 			ChildOperations: []string{GetProductManufacturing},
 		},
+		{Resource: productSuppliers, Parent: Products,
+			Relations:   []ResourceRelation{{"product_id", Products}, {"supplier_contact_id", Contacts}},
+			typedFields: []typedField{{column: "supplier_product_code", detailPath: "codigoProdutoNoFornecedor"}}},
+		{Resource: productManufacturingStages, Parent: Products,
+			Relations:   []ResourceRelation{{"product_id", Products}},
+			typedFields: []typedField{{column: "description"}}},
 		{
 			Resource: productAttachments, Parent: Products, typedFields: []typedField{
 				{column: "url", detailPath: "url"},
@@ -152,7 +155,7 @@ func storeProductDetail(ctx context.Context, tx Tx, account string, id, revision
 		path     string
 		write    childLinkWriter
 	}{
-		{productTags, "tags", productTagWriter()},
+		{productTags, "tags", storeProductTagRow},
 		{productKitItems, "kit", storeProductKitRow},
 	} {
 		rows, err := product.collection(linked.path)
@@ -171,56 +174,75 @@ func storeProductDetail(ctx context.Context, tx Tx, account string, id, revision
 			return err
 		}
 	}
+	if rows, observed, err := ownedRows(product["fornecedores"], false); err != nil {
+		return err
+	} else if observed {
+		if err := productSuppliers.replaceOrdinalRows(ctx, tx, account, id, revision, revision, rows, authoritativeObservation, storeProductSupplierRow); err != nil {
+			return err
+		}
+	}
 	production := product.nested("producao")
 	if production == nil {
 		return nil
 	}
-	rows, err := production.collection("produtos")
+	stages, observed, err := ownedRows(production["etapas"], false)
 	if err != nil {
 		return err
 	}
-	// The steps are their own observation: write them only when the process
-	// carries them, and keep the stored ones when it does not.
-	var stages json.RawMessage
-	stagesObserved := false
-	if raw := production["etapas"]; len(raw) != 0 && string(bytes.TrimSpace(raw)) != "null" {
-		stages, stagesObserved = raw, true
-	}
-	if !rows.Present() {
-		// A null or absent component collection is no observation of it: the
-		// stored lines stay.
-		if !stagesObserved {
-			return nil
-		}
-		tag, err := tx.Exec(ctx, `UPDATE `+productManufacturing.Table()+` m SET stages=$3
- FROM replica.products p
- WHERE m.account_id=$1 AND m.parent_product_id=p.id AND p.account_id=$1 AND p.olist_id=$2
- AND m.deleted_at IS NULL`, account, id, stages)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() == 0 {
-			// A process with steps and no component keeps one row for its steps,
-			// and no component collection is reconciled.
-			var localID int64
-			if err := tx.QueryRow(ctx, `SELECT id FROM replica.products
- WHERE account_id=$1 AND olist_id=$2 AND deleted_at IS NULL`, account, id).Scan(&localID); err != nil {
-				return err
+	if observed {
+		for _, body := range stages {
+			var description *string
+			if json.Unmarshal(body, &description) != nil || description == nil {
+				return telemetry.NewCause("invalid manufacturing stage")
 			}
-			_, err = storeProductManufacturingRow(ctx, tx, account, localID, 0, revision, []byte(`{}`), stages, true)
+		}
+		if err := productManufacturingStages.replaceOrdinalRows(ctx, tx, account, id, revision, revision, stages,
+			authoritativeObservation, snapshotValueRow(productManufacturingStages)); err != nil {
 			return err
 		}
-		return nil
 	}
-	manufacturing := func(ctx context.Context, tx Tx, account string, productID, ordinal, revision int64, body []byte) (bool, error) {
-		return storeProductManufacturingRow(ctx, tx, account, productID, ordinal, revision, body, stages, stagesObserved)
+	components, err := production.collection("produtos")
+	if err != nil || !components.Present() {
+		return err
 	}
-	_, ok := productSpec.Collection(productManufacturing)
-	if !ok {
-		return errors.New("undeclared product collection")
+	return productManufacturing.replaceChildLinks(ctx, tx, account, id, revision, revision, components.Rows(),
+		authoritativeObservation, storeProductManufacturingRow)
+}
+
+func storeProductSupplierRow(ctx context.Context, tx Tx, account string, productID, ordinal, revision int64, body []byte) (bool, error) {
+	item, err := decodeObject(body, telemetry.NewCause("invalid product supplier"))
+	if err != nil {
+		return false, err
 	}
-	return productManufacturing.replaceChildLinks(ctx, tx, account, id, revision, revision, rows.Rows(), authoritativeObservation,
-		manufacturing)
+	ref, err := olistReference(item["id"])
+	if err != nil {
+		return false, err
+	}
+	var contact *int64
+	if ref.ID() > 0 {
+		// The product-specific code belongs to this line, not to the contact.
+		identity, err := json.Marshal(fields{"id": item["id"], "nome": item["nome"]})
+		if err != nil {
+			return false, err
+		}
+		ref, err := olistReference(identity)
+		if err != nil {
+			return false, err
+		}
+		contact, err = storeReference(ctx, tx, account, Contacts.Name, revision, ref, false, true)
+		if err != nil {
+			return false, err
+		}
+	}
+	typed := projectInsert(productSuppliers.spec().typedFields)
+	_, err = tx.Exec(ctx, `INSERT INTO replica.product_suppliers AS s
+ (account_id,product_id,ordinal,raw,revision,supplier_contact_id`+typed.columns+`)
+ SELECT $1,$2,$3,r,$5,$6`+typed.values+` FROM (SELECT $4::jsonb r) item
+ ON CONFLICT (account_id,product_id,ordinal) DO UPDATE SET raw=excluded.raw,revision=excluded.revision,
+ synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0,supplier_contact_id=excluded.supplier_contact_id`+
+		snapshotAssignments(productSuppliers.spec().typedFields, "s")+`
+ WHERE replica.observation_is_current(s.revision,excluded.revision,NULL,NULL)`, account, productID, ordinal, body, revision, contact)
+	return true, err
 }
 
 // childLinkWriter upserts one row of a child collection without an Olist
@@ -282,81 +304,28 @@ func storeProductVariants(ctx context.Context, tx Tx, account string, upstreamID
 	return err
 }
 
-// productTagWriter returns the writer of one replacement of the tags of one
-// product. A row keeps its position as its key, but a tag is also unique among
-// the live rows of its product. A tag that changes position first leaves its old
-// row, so no write makes a second live row of it.
-func productTagWriter() childLinkWriter {
-	// groups holds the stored group of each tag as it was before the first
-	// write, because a reorder overwrites the rows that hold it.
-	var groups map[int64]*int64
-	return func(ctx context.Context, tx Tx, account string, productID, ordinal, revision int64, body []byte) (bool, error) {
-		if groups == nil {
-			stored, err := storedTagGroups(ctx, tx, account, productID)
-			if err != nil {
-				return false, err
-			}
-			groups = stored
-		}
-		tag, err := StoreRecord(ctx, tx, account, Tags.Name, revision, body, false)
-		if err != nil {
-			return false, err
-		}
-		if tag == nil {
-			return false, errors.New("invalid product tag")
-		}
-		item, err := decodeObject(body, telemetry.NewCause("invalid product tag"))
-		if err != nil {
-			return false, err
-		}
-		groupRef, err := olistReference(item["idGrupoTag"])
-		if err != nil {
-			return false, err
-		}
-		group, err := StoreReference(ctx, tx, account, TagGroups.Name, revision, groupRef, false)
-		if err != nil {
-			return false, err
-		}
-		// An absent tag group keeps the stored one; a present 0 or null clears it.
-		if !groupRef.Present() {
-			group = groups[*tag]
-		}
-		if _, err := tx.Exec(ctx, `UPDATE replica.product_tags SET deleted_at=statement_timestamp(),revision=$5
+// A reordered tag leaves its previous position before the new row claims it.
+func storeProductTagRow(ctx context.Context, tx Tx, account string, productID, ordinal, revision int64, body []byte) (bool, error) {
+	tag, err := StoreRecord(ctx, tx, account, Tags.Name, revision, body, false)
+	if err != nil {
+		return false, err
+	}
+	if tag == nil {
+		return false, errors.New("invalid product tag")
+	}
+	if _, err := tx.Exec(ctx, `UPDATE replica.product_tags SET deleted_at=statement_timestamp(),revision=$5
  WHERE account_id=$1 AND product_id=$2 AND tag_id=$3 AND ordinal<>$4 AND deleted_at IS NULL AND revision<$5`,
-			account, productID, *tag, ordinal, revision); err != nil {
-			return false, err
-		}
-		// A row that an earlier position of this replacement vacated has this
-		// revision, and its own position can still write it.
-		_, err = tx.Exec(ctx, `INSERT INTO replica.product_tags AS t
- (account_id,product_id,ordinal,raw,revision,synced_at,missed_scans,tag_id,tag_group_id,name,tag_group_name)
- SELECT $1,$2,$3,r,$5,statement_timestamp(),0,$6,$7,r#>>'{nome}',r#>>'{nomeGrupoTag}'
- FROM (SELECT $4::jsonb r) s
+		account, productID, *tag, ordinal, revision); err != nil {
+		return false, err
+	}
+	// A preceding position can vacate this row in the same observation.
+	_, err = tx.Exec(ctx, `INSERT INTO replica.product_tags AS t (account_id,product_id,ordinal,raw,revision,tag_id)
+ VALUES ($1,$2,$3,$4,$5,$6)
  ON CONFLICT (account_id,product_id,ordinal) DO UPDATE SET raw=excluded.raw,revision=excluded.revision,
- synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0,tag_id=excluded.tag_id,
- tag_group_id=excluded.tag_group_id,name=excluded.name,tag_group_name=excluded.tag_group_name
+ synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0,tag_id=excluded.tag_id
  WHERE replica.observation_is_current(t.revision,excluded.revision,NULL,NULL)
- OR t.revision=excluded.revision AND t.deleted_at IS NOT NULL`,
-			account, productID, ordinal, body, revision, *tag, group)
-		return true, err
-	}
-}
-
-// storedTagGroups reads the group of each tag that the rows of one product hold.
-// A live row wins over a deleted one.
-func storedTagGroups(ctx context.Context, tx Tx, account string, productID int64) (map[int64]*int64, error) {
-	var stored []byte
-	if err := tx.QueryRow(ctx, `SELECT COALESCE(jsonb_object_agg(tag_id,tag_group_id),'{}')
- FROM (SELECT DISTINCT ON (tag_id) tag_id,tag_group_id FROM replica.product_tags
-  WHERE account_id=$1 AND product_id=$2 ORDER BY tag_id,deleted_at IS NOT NULL,revision DESC) latest`,
-		account, productID).Scan(&stored); err != nil {
-		return nil, err
-	}
-	groups := map[int64]*int64{}
-	if err := json.Unmarshal(stored, &groups); err != nil {
-		return nil, err
-	}
-	return groups, nil
+ OR t.revision=excluded.revision AND t.deleted_at IS NOT NULL`, account, productID, ordinal, body, revision, *tag)
+	return true, err
 }
 
 func storeProductKitRow(ctx context.Context, tx Tx, account string, productID, ordinal, revision int64, body []byte) (bool, error) {
@@ -393,9 +362,7 @@ func storeProductKitRow(ctx context.Context, tx Tx, account string, productID, o
 	return true, err
 }
 
-// storeProductManufacturingRow keeps one line of a production process. The
-// steps belong to the parent, so every line copies them.
-func storeProductManufacturingRow(ctx context.Context, tx Tx, account string, productID, ordinal, revision int64, body []byte, stages json.RawMessage, stagesObserved bool) (bool, error) {
+func storeProductManufacturingRow(ctx context.Context, tx Tx, account string, productID, ordinal, revision int64, body []byte) (bool, error) {
 	component, present, err := childProduct(ctx, tx, account, revision, body)
 	if err != nil {
 		return false, err
@@ -403,16 +370,15 @@ func storeProductManufacturingRow(ctx context.Context, tx Tx, account string, pr
 	quantity := projectInsert([]typedField{productQuantity})
 	// An absent component keeps the stored product; a present 0 or null clears it.
 	_, err = tx.Exec(ctx, `INSERT INTO replica.product_manufacturing AS m
- (account_id,parent_product_id,ordinal,raw,revision,synced_at,missed_scans,product_id,service_id`+quantity.columns+`,stages)
- SELECT $1,$2,$3,r,$5,statement_timestamp(),0,CASE WHEN $7 THEN $6::bigint END,CASE WHEN $7 THEN $10::bigint END`+quantity.values+`,CASE WHEN $9 THEN $8::jsonb END
+ (account_id,parent_product_id,ordinal,raw,revision,synced_at,missed_scans,product_id,service_id`+quantity.columns+`)
+ SELECT $1,$2,$3,r,$5,statement_timestamp(),0,CASE WHEN $7 THEN $6::bigint END,CASE WHEN $7 THEN $8::bigint END`+quantity.values+`
  FROM (SELECT $4::jsonb r) s
  ON CONFLICT (account_id,parent_product_id,ordinal) DO UPDATE SET raw=excluded.raw,revision=excluded.revision,
  synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0,
  `+catalogueObserved("m", "$7")+`,
- quantity=excluded.quantity,
- stages=CASE WHEN $9 THEN excluded.stages ELSE m.stages END
+ quantity=excluded.quantity
  WHERE replica.observation_is_current(m.revision,excluded.revision,NULL,NULL)`,
-		account, productID, ordinal, body, revision, component.product, present, stages, stagesObserved, component.service)
+		account, productID, ordinal, body, revision, component.product, present, component.service)
 	return true, err
 }
 

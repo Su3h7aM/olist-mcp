@@ -3,6 +3,10 @@ package replica
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"strconv"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
@@ -23,10 +27,11 @@ const (
 )
 
 var (
-	contactTypes    = Resource{Name: "contact_types", Label: "Contact types", Cadence: cadenceReference}
-	PaymentForms    = Resource{Name: "payment_forms", Label: "Payment forms", Cadence: cadenceReference}
-	paymentChannels = Resource{Name: "payment_channels", Label: "Payment channels", Cadence: cadenceReference}
-	shippingMethods = Resource{Name: "shipping_methods", Label: "Shipping methods", Cadence: cadenceReference}
+	contactTypes            = Resource{Name: "contact_types", Label: "Contact types", Cadence: cadenceReference}
+	PaymentForms            = Resource{Name: "payment_forms", Label: "Payment forms", Cadence: cadenceReference}
+	paymentChannels         = Resource{Name: "payment_channels", Label: "Payment channels", Cadence: cadenceReference}
+	paymentChannelFormCodes = Resource{Name: "payment_channel_form_codes"}
+	shippingMethods         = Resource{Name: "shipping_methods", Label: "Shipping methods", Cadence: cadenceReference}
 
 	freightMethods   = Resource{Name: "freight_methods"}
 	transactionTypes = Resource{Name: "transaction_types"}
@@ -60,7 +65,8 @@ func catalogueLookups() []ResourceSpec {
 				paymentFormCodes.field(typedField{column: "payment_form_code", cast: "bigint", listPath: "forma", listOnly: true, clearWhenObserved: true}),
 			}},
 		{Resource: paymentChannels, Reference: true, ListOperation: ListPaymentChannels, Unpaginated: true,
-			DecodePage: decodeReferenceItems, StorePage: paymentChannels.storeStandaloneReferencePage,
+			DecodePage: decodeReferenceItems, StorePage: storePaymentChannelPage,
+			Collections: []Collection{{Child: paymentChannelFormCodes, Column: "form_codes"}},
 			typedFields: []typedField{
 				{column: "name", detailPath: "nome"},
 				paymentChannelTypeCodes.textField(typedField{column: "type", detailPath: "tipo", enum: schemaProperties + "MeioRecebimentoResponseModel/properties/tipo"}),
@@ -69,6 +75,9 @@ func catalogueLookups() []ResourceSpec {
 				paymentChannelGatewayCodes.field(typedField{column: "gateway_code", cast: "bigint", detailPath: "detalhes,gateway", enum: schemaProperties + "MeioRecebimentoGatewayDetalheResponseModel/properties/gateway"}),
 				{column: "details_description", detailPath: "detalhes,descricao"},
 			}},
+		{Resource: paymentChannelFormCodes, Parent: paymentChannels,
+			Relations:   []ResourceRelation{{"payment_channel_id", paymentChannels}},
+			typedFields: []typedField{paymentFormCodes.field(typedField{column: "form_code", cast: "bigint"})}},
 		{Resource: shippingMethods, Reference: true, ListOperation: ListShippingMethods,
 			DecodePage: decodeReferencePage, StorePage: shippingMethods.storeStandaloneReferencePage,
 			onReferenceDetail: storeFreightMethods,
@@ -113,6 +122,42 @@ func decodeReferenceItems(body []byte, _, offset int64) (ListPage, error) {
 	}
 	page.Items, page.Page.Total = items, total
 	return page, validateListIDs(items, referenceListID)
+}
+
+func storePaymentChannelPage(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64, _ bool) error {
+	return paymentChannels.storeReferenceSweep(ctx, tx, account, page, revision, scan, referenceListID, storePaymentChannelForms)
+}
+
+func storePaymentChannelForms(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
+	var parentRevision int64
+	err := tx.QueryRow(ctx, `SELECT revision FROM replica.payment_channels
+ WHERE account_id=$1 AND olist_id=$2 AND deleted_at IS NULL AND list_revision=$3 AND list_item=$4`, account, id, revision, body).Scan(&parentRevision)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	item, err := decodeObject(body, telemetry.NewCause("invalid payment channel"))
+	if err != nil {
+		return err
+	}
+	rows, observed, err := ownedRows(item["formas"], false)
+	if err != nil || !observed {
+		return err
+	}
+	for _, row := range rows {
+		var quoted string
+		text := string(row)
+		if json.Unmarshal(row, &quoted) == nil && quoted != "" {
+			text = quoted
+		}
+		if _, err := strconv.ParseInt(text, 10, 64); err != nil {
+			return telemetry.NewCause("invalid payment channel form code")
+		}
+	}
+	return paymentChannelFormCodes.replaceOrdinalRows(ctx, tx, account, id, parentRevision, revision, rows,
+		authoritativeObservation, snapshotValueRow(paymentChannelFormCodes))
 }
 
 // storeFreightMethods stores the freight methods that a shipping method detail

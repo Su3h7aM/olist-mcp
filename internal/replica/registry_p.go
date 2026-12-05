@@ -19,11 +19,9 @@ const (
 	ListPickingOrders = "ListarSeparacaoAction"
 	GetPickingOrder   = "ObterSeparacaoAction"
 
-	pickingListStatusScope    = schemaProperties + "ListagemSeparacaoResponseModel/properties/situacao"
-	pickingDetailStatusScope  = schemaProperties + "ObterSeparacaoResponseModel/properties/situacao"
-	pickingCheckoutScope      = schemaProperties + "ObterSeparacaoResponseModel/properties/situacaoCheckout"
-	pickingOrderStatusScope   = schemaProperties + "SeparacaoVendaResponseModel/properties/situacao"
-	pickingInvoiceStatusScope = schemaProperties + "SeparacaoNotaResponseModel/properties/situacao"
+	pickingListStatusScope   = schemaProperties + "ListagemSeparacaoResponseModel/properties/situacao"
+	pickingDetailStatusScope = schemaProperties + "ObterSeparacaoResponseModel/properties/situacao"
+	pickingCheckoutScope     = schemaProperties + "ObterSeparacaoResponseModel/properties/situacaoCheckout"
 )
 
 var (
@@ -50,10 +48,6 @@ var pickingReferences = []pickingReference{
 var pickingDetailReferences = append(slices.Clone(pickingReferences),
 	pickingReference{"user_id", "idUsuarioEmbalador", users, true})
 
-// The list response carries a summary of the sale, the invoice and the sales
-// channel. Those recorded values stay typed on the picking order as well as on
-// the referenced row, because the picking answer must not depend on the other
-// sync having run first.
 var pickingOrderTypedFields = []typedField{
 	pickingStatusCodes.integerField(typedField{column: "status", detailPath: "situacao", enum: pickingDetailStatusScope, listEnum: pickingListStatusScope}),
 	pickingCheckoutCodes.integerField(typedField{column: "checkout_status", detailPath: "situacaoCheckout", detailOnly: true, enum: pickingCheckoutScope}),
@@ -67,17 +61,7 @@ var pickingOrderTypedFields = []typedField{
 	{column: "issue_date", cast: "date", detailPath: "dataEmissao", listOnly: true},
 	{column: "linked_source_id", cast: "bigint", detailPath: "idOrigemVinc", listOnly: true},
 	{column: "linked_source_object", detailPath: "objOrigemVinc", listOnly: true},
-	{column: "order_number", cast: "bigint", detailPath: "venda,numero"},
-	{column: "order_date", cast: "date", detailPath: "venda,data"},
-	orderStatusCodes.integerField(typedField{column: "order_status", detailPath: "venda,situacao", enum: pickingOrderStatusScope}),
-	{column: "invoice_number", cast: "bigint", detailPath: "notaFiscal,numero"},
-	{column: "invoice_issue_date", cast: "date", detailPath: "notaFiscal,dataEmissao"},
-	invoiceStatusCodes.integerField(typedField{column: "invoice_status", detailPath: "notaFiscal,situacao", enum: pickingInvoiceStatusScope}),
-	{column: "ecommerce_name", detailPath: "ecommerce,nome"},
-	{column: "ecommerce_order_number", detailPath: "ecommerce,numeroPedidoEcommerce"},
 	{column: "sales_channel_order_number", detailPath: "ecommerce,numeroPedidoCanalVenda"},
-	{column: "sales_channel", detailPath: "ecommerce,canalVenda"},
-	{column: "shipping_method_name", detailPath: "formaEnvio,nome"},
 }
 
 var pickingItemTypedFields = []typedField{

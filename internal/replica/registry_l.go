@@ -3,8 +3,11 @@ package replica
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
@@ -40,7 +43,6 @@ var serviceOrderTypedFields = []typedField{
 	{column: "internal_notes", detailPath: "observacoesInternas", detailOnly: true},
 	{column: "commission_rate", cast: "numeric", detailPath: "alqComissao", detailOnly: true},
 	{column: "commission_amount", cast: "numeric", detailPath: "vlrComissao", detailOnly: true, money: true},
-	{column: "accounting_account_id", cast: "bigint", detailPath: "idContaContabil", detailOnly: true},
 	{column: "discount", cast: "numeric", detailPath: "desconto", detailOnly: true, money: true},
 	{column: "service_location_id", detailPath: "idLocalPrestacao", detailOnly: true},
 	{column: "completed_at", cast: "date", detailPath: "dataConclusao", detailOnly: true},
@@ -177,22 +179,23 @@ func storeServiceOrderPage(ctx context.Context, tx Tx, account string, page List
 	}
 	typed := ServiceOrders.typedProjection(false, "s", "list_item")
 	statement := `INSERT INTO ` + ServiceOrders.Table() + ` AS s
- (account_id,olist_id,list_item,raw,list_revision,revision,detail_pending,` + serviceOrderListContact.Column + `,markers,markers_revision` + typed.columns + `)
- SELECT $1,$2,$3,$3,$4::bigint,$4::bigint,true,$5,$6,CASE WHEN $6::jsonb IS NULL THEN NULL ELSE $4::bigint END` + typed.values + `
+ (account_id,olist_id,list_item,raw,list_revision,revision,detail_pending,` + serviceOrderListContact.Column + `,markers_present,markers_revision` + typed.columns + `)
+ SELECT $1,$2,$3,$3,$4::bigint,$4::bigint,true,$5,$6,CASE WHEN $6 THEN $4::bigint END` + typed.values + `
  FROM (SELECT $3::jsonb r) item
  ON CONFLICT (account_id,olist_id) DO UPDATE SET
   list_item=excluded.list_item,list_revision=excluded.list_revision,
   raw=CASE WHEN s.detail IS NULL OR s.deleted_at IS NOT NULL THEN excluded.raw ELSE s.raw END,
   revision=GREATEST(s.revision,excluded.revision),
   detail_pending=s.detail_pending OR (s.revision < excluded.revision AND (s.deleted_at IS NOT NULL OR s.list_item IS DISTINCT FROM excluded.list_item)),
-  markers=CASE WHEN s.markers_revision > excluded.list_revision THEN s.markers
-   WHEN excluded.markers IS NOT NULL THEN excluded.markers
-   WHEN s.list_item IS DISTINCT FROM excluded.list_item THEN NULL ELSE s.markers END,
-  markers_revision=GREATEST(s.markers_revision,CASE WHEN excluded.markers IS NOT NULL THEN excluded.list_revision END),
+  markers_present=CASE WHEN s.markers_revision > excluded.list_revision THEN s.markers_present
+   WHEN excluded.markers_present THEN true
+   WHEN s.list_item IS DISTINCT FROM excluded.list_item THEN false ELSE s.markers_present END,
+  markers_revision=GREATEST(s.markers_revision,excluded.markers_revision),
   ` + referenceAssignment("s", serviceOrderListContact.Column, "list_item", serviceOrderListContact.path) + `,
   synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0` + typed.assignments + `
  WHERE (s.deleted_at IS NULL OR s.revision < excluded.revision)
-  AND replica.observation_is_current(COALESCE(s.list_revision,0),excluded.list_revision,NULL,NULL)`
+  AND replica.observation_is_current(COALESCE(s.list_revision,0),excluded.list_revision,NULL,NULL)
+ RETURNING s.revision, s.markers_revision IS NOT DISTINCT FROM $4`
 	for i, body := range page.Items {
 		item, id, err := serviceOrderFields(body)
 		if err != nil {
@@ -206,15 +209,21 @@ func storeServiceOrderPage(ctx context.Context, tx Tx, account string, page List
 		if err != nil {
 			return err
 		}
-		var markers json.RawMessage
-		if raw := item["marcadores"]; len(raw) != 0 && string(raw) != "null" {
-			if !json.Valid(raw) {
-				return telemetry.NewCause("invalid service order markers")
-			}
-			markers = raw
-		}
-		if _, err := tx.Exec(ctx, statement, account, id, body, revision, contact, markers); err != nil {
+		markers := item["marcadores"]
+		_, observed, err := ownedRows(markers, false)
+		if err != nil {
 			return err
+		}
+		var parentRevision int64
+		var markersApplied bool
+		err = tx.QueryRow(ctx, statement, account, id, body, revision, contact, observed).Scan(&parentRevision, &markersApplied)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if observed && markersApplied {
+			if err := ServiceOrders.storeMarkerRows(ctx, tx, account, id, parentRevision, revision, markers, authoritativeObservation); err != nil {
+				return err
+			}
 		}
 		if scan != 0 {
 			if err := ServiceOrders.setPosition(ctx, tx, account, id, scan, page.Page.Offset+int64(i)); err != nil {

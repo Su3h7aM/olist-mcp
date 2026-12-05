@@ -3,49 +3,59 @@ package replica
 import (
 	"context"
 	"encoding/json"
+
+	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
-// The contract gives a marker no Olist identity. The position in the parent is
-// the key, and the label is not a lookup key.
 var (
 	orderMarkers   = Resource{Name: "order_markers"}
 	invoiceMarkers = Resource{Name: "invoice_markers"}
 )
 
-// markerRelation is the reviewed relation name of every marker collection. Its
-// revision column is the markers_revision that already fences the markers
-// payload of the parent.
 const markerRelation = "markers"
 
-var markerDescription = typedField{column: "description", detailPath: "descricao"}
-
-func markerCollection(child Resource) Collection {
-	return Collection{Child: child, Column: markerRelation}
-}
-
-func markerSpecs() []ResourceSpec {
-	return []ResourceSpec{
-		{Resource: orderMarkers, Parent: Orders, Relations: []ResourceRelation{{"order_id", Orders}},
-			typedFields: []typedField{markerDescription}},
-		// Only the invoice detail documents the color. The marker route of the
-		// same invoice omits it, so the color stays with its label.
-		{Resource: invoiceMarkers, Parent: invoices, Relations: []ResourceRelation{{"invoice_id", invoices}},
-			typedFields: []typedField{markerDescription, {column: "color", detailPath: "cor", anchor: markerDescription.column}}},
+// A marker's position is its key. Only some responses document a color.
+func registerMarkerCollections() {
+	description := typedField{column: "description", detailPath: "descricao"}
+	color := typedField{column: "color", detailPath: "cor"}
+	invoiceColor := color
+	// The invoice route omits the color that its detail provides for the same label.
+	invoiceColor.anchor = description.column
+	for _, marker := range []struct {
+		parent, child Resource
+		key           string
+		fields        []typedField
+	}{
+		{Orders, orderMarkers, "order_id", []typedField{description}},
+		{invoices, invoiceMarkers, "invoice_id", []typedField{description, invoiceColor}},
+		{quotes, Resource{Name: "quote_markers"}, "quote_id", []typedField{description, color}},
+		{PurchaseOrders, Resource{Name: "purchase_order_markers"}, "purchase_order_id", []typedField{description}},
+		{ServiceOrders, Resource{Name: "service_order_markers"}, "service_order_id", []typedField{description}},
+		{Receivables, Resource{Name: "receivable_markers"}, "receivable_id", []typedField{description}},
+		{Payables, Resource{Name: "payable_markers"}, "payable_id", []typedField{description}},
+		{crmSubjects, Resource{Name: "crm_subject_markers"}, "crm_subject_id", []typedField{description, color}},
+		{cashEntries, Resource{Name: "cash_entry_markers"}, "cash_entry_id", []typedField{description}},
+	} {
+		for i := range registry {
+			if registry[i].Resource == marker.parent {
+				registry[i].Collections = append(registry[i].Collections, Collection{Child: marker.child, Column: markerRelation})
+				break
+			}
+		}
+		registry = append(registry, ResourceSpec{Resource: marker.child, Parent: marker.parent,
+			Relations: []ResourceRelation{{marker.key, marker.parent}}, typedFields: marker.fields})
 	}
 }
 
-// storeMarkerRows copies a marker array that the markers column of a parent
-// accepted into the typed rows. A parent that declares no marker collection
-// keeps the payload only.
 func (r Resource) storeMarkerRows(ctx context.Context, tx Tx, account string, id, parentRevision, revision int64, body json.RawMessage,
 	source observationSource) error {
-	collection, ok := r.spec().collectionNamed(markerRelation)
-	if !ok {
-		return nil
-	}
 	rows, observed, err := ownedRows(body, false)
 	if err != nil || !observed {
 		return err
 	}
-	return collection.Child.replaceChildLinks(ctx, tx, account, id, parentRevision, revision, rows, source, snapshotRow(collection.Child))
+	collection, ok := r.spec().collectionNamed(markerRelation)
+	if !ok {
+		return telemetry.NewCause("undeclared marker collection")
+	}
+	return collection.Child.replaceOrdinalRows(ctx, tx, account, id, parentRevision, revision, rows, source, snapshotRow(collection.Child))
 }

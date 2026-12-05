@@ -18,12 +18,10 @@ var (
 )
 
 var (
-	financialStatus       = financialAccountStatusCodes.textField(typedField{column: "status", detailPath: "situacao", enum: schemaProperties + "ListagemContasFinanceirasResponseModel/properties/situacao", customEnum: true})
-	userType              = userTypeCodes.field(typedField{column: "type", detailPath: "tipo", enum: schemaProperties + "UsuarioModelResponse/properties/tipo", customEnum: true})
-	companyTaxRegime      = taxRegimeCodes.integerField(typedField{column: "tax_regime", detailPath: "regimeTributario", enum: schemaProperties + "ObterInfoContaModelResponse/properties/regimeTributario", customEnum: true})
-	crmNextActionType     = crmActionDateTypeCodes.field(typedField{column: "next_action_type", detailPath: "proximaAcao,tipo", enum: schemaProperties + "CrmProximaAcaoModel/properties/tipo", customEnum: true, listOnly: true})
-	crmCustomerPersonType = personTypeCodes.field(typedField{column: "customer_person_type", detailPath: "cliente,tipoPessoa", enum: schemaProperties + "CrmClienteResumoModel/properties/tipoPessoa", customEnum: true})
-	crmCustomerStatus     = crmStatusCodes.field(typedField{column: "customer_crm_status", detailPath: "cliente,statusCrm", enum: schemaProperties + "CrmClienteResumoModel/properties/statusCrm", customEnum: true})
+	financialStatus   = financialAccountStatusCodes.textField(typedField{column: "status", detailPath: "situacao", enum: schemaProperties + "ListagemContasFinanceirasResponseModel/properties/situacao", customEnum: true})
+	userType          = userTypeCodes.field(typedField{column: "type", detailPath: "tipo", enum: schemaProperties + "UsuarioModelResponse/properties/tipo", customEnum: true})
+	companyTaxRegime  = taxRegimeCodes.integerField(typedField{column: "tax_regime", detailPath: "regimeTributario", enum: schemaProperties + "ObterInfoContaModelResponse/properties/regimeTributario", customEnum: true})
+	crmNextActionType = crmActionDateTypeCodes.field(typedField{column: "next_action_type", detailPath: "proximaAcao,tipo", enum: schemaProperties + "CrmProximaAcaoModel/properties/tipo", customEnum: true, listOnly: true})
 )
 
 func groupCResource(table, label string, cadence Cadence) Resource {
@@ -63,7 +61,7 @@ func groupCResources() []ResourceSpec {
 		transform: func(value string) string { return "replica.service_status_code(" + value + ")" },
 	}), typedField{column: "price", detailPath: "preco", cast: "numeric", money: true, generated: true})
 	subjects := withDetail(crmSubjects, "ListarCrmAssuntosAction", "ObterCrmAssuntoAction", typedField{column: "subject", detailPath: "assunto", preferDetail: true})
-	subjects.typedFields = append(subjects.typedFields, crmNextActionType, crmCustomerPersonType, crmCustomerStatus)
+	subjects.typedFields = append(subjects.typedFields, crmNextActionType)
 	subjects.StorePage, subjects.Detail.Store = storeCRMSubjectPage, storeCRMSubjectDetail
 	subjects.Detail.PendingDate = "COALESCE(olist_updated_at, date::timestamp AT TIME ZONE 'America/Sao_Paulo')"
 	subjects.Relations = []ResourceRelation{crmSubjectContact.ResourceRelation, crmSubjectStage.ResourceRelation}

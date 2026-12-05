@@ -153,10 +153,11 @@ func storeTagFields(ctx context.Context, tx Tx, account string, id, revision int
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `UPDATE replica.tags SET "group"=$3::jsonb->>'grupo',
- tag_group_name=COALESCE($3::jsonb->>'nomeGrupoTag',$3::jsonb->>'grupo'),
- `+tagGroupColumn+`=CASE WHEN $6 THEN $4 ELSE `+tagGroupColumn+` END
- WHERE account_id=$1 AND olist_id=$2 AND `+guard+`=$5`, account, id, body, group, revision, groupRef.Present())
+	if !groupRef.Present() {
+		return nil
+	}
+	_, err = tx.Exec(ctx, `UPDATE replica.tags SET `+tagGroupColumn+`=$3
+ WHERE account_id=$1 AND olist_id=$2 AND `+guard+`=$4`, account, id, group, revision)
 	return err
 }
 

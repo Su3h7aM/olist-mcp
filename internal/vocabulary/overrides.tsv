@@ -846,12 +846,15 @@ relation	caixa	"anexos"	attachments	cash_entry_attachments
 relation	caixa	"categoria"	revenue_expense_category	revenue_expense_categories
 relation	caixa	"conta"	financial_account	financial_accounts
 relation	caixa	"contato"	contact	contacts
+relation	caixa	"marcadores"	markers	cash_entry_markers
 relation	contas-pagar	"categoria"	revenue_expense_category	revenue_expense_categories
 relation	contas-pagar	"contato"	contact	contacts
+relation	contas-pagar	"marcadores"	markers	payable_markers
 relation	contas-pagar	"recebimentos"	receipts	payable_receipts
 relation	contas-receber	"categoria"	revenue_expense_category	revenue_expense_categories
 relation	contas-receber	"cliente"	contact	contacts
 relation	contas-receber	"formaRecebimento"	payment_form	payment_forms
+relation	contas-receber	"marcadores"	markers	receivable_markers
 relation	contas-receber	"recebimentos"	receipts	receivable_receipts
 relation	contatos	"listaPreco"	price_list	price_lists
 relation	contatos	"pessoas"	people	contact_people
@@ -859,6 +862,7 @@ relation	contatos	"tipos"	contact_type	contact_types
 relation	contatos	"vendedor"	seller	sellers
 relation	crm/assuntos	"cliente"	contact	contacts
 relation	crm/assuntos	"estagio"	crm_stage	crm_stages
+relation	crm/assuntos	"marcadores"	markers	crm_subject_markers
 relation	crm/assuntos/acoes	"idAssunto"	crm_subject	crm_subjects
 relation	crm/assuntos/acoes	"idContato"	contact	contacts
 relation	crm/assuntos/acoes	"idUsuario"	user	users
@@ -869,7 +873,6 @@ relation	estoque	"idProduto"	product	products
 relation	estoque	"logs-movimentacao"	movements	stock_movement_logs
 relation	estoque/depositos	"id"	deposit	deposits
 relation	estoque/logs-movimentacao	"idDeposito"	deposit	deposits
-relation	estoque/logs-movimentacao	"idProduto"	product	products
 relation	expedicao	"expedicoes"	packages	shipment_packages
 relation	expedicao	"formaEnvio"	shipping_method	shipping_methods
 relation	expedicao/expedicoes	"destinatario"	contact	contacts
@@ -885,6 +888,7 @@ relation	extratos-bancarios/movimentacoes	"lancamentoCaixa"	cash_entry	cash_entr
 relation	formas-envio	"formasFrete"	freight_method	freight_methods
 relation	listas-precos	"excecoes"	exceptions	price_list_exceptions
 relation	listas-precos/excecoes	"idProduto"	product	products
+relation	meios-recebimento	"formas"	form_codes	payment_channel_form_codes
 relation	notas	"cliente"	contact	contacts
 relation	notas	"ecommerce"	ecommerce_channel	ecommerce_channels
 relation	notas	"idFormaEnvio"	shipping_method	shipping_methods
@@ -903,25 +907,28 @@ relation	notas/parcelas	"idFormaPagamento"	payment_form	payment_forms
 relation	notas/parcelas	"idMeioPagamento"	payment_channel	payment_channels
 relation	orcamentos	"contato"	contact	contacts
 relation	orcamentos	"itens"	items	quote_items
-relation	orcamentos/modelos	"itens"	items	quote_template_items
 relation	orcamentos	"listaPreco"	price_list	price_lists
+relation	orcamentos	"marcadores"	markers	quote_markers
 relation	orcamentos	"naturezaOperacao"	transaction_type	transaction_types
 relation	orcamentos	"transportador"	carrier_contact	contacts
 relation	orcamentos	"transportador.idFormaEnvio"	shipping_method	shipping_methods
 relation	orcamentos	"transportador.idFormaFrete"	freight_method	freight_methods
 relation	orcamentos	"vendedor"	seller	sellers
 relation	orcamentos/itens	"produto"	product	products
+relation	orcamentos/modelos	"itens"	items	quote_template_items
 relation	ordem-compra	"categoria"	revenue_expense_category	revenue_expense_categories
 relation	ordem-compra	"contato"	contact	contacts
 relation	ordem-compra	"itens"	items	purchase_order_items
-relation	ordem-compra	"parcelas"	installments	purchase_order_installments
+relation	ordem-compra	"marcadores"	markers	purchase_order_markers
 relation	ordem-compra	"notaFiscal"	invoice	invoices
+relation	ordem-compra	"parcelas"	installments	purchase_order_installments
 relation	ordem-compra/itens	"produto"	product	products
 relation	ordem-servico	"categoria"	revenue_expense_category	revenue_expense_categories
 relation	ordem-servico	"contato"	contact	contacts
 relation	ordem-servico	"formaRecebimento"	payment_form	payment_forms
 relation	ordem-servico	"idDeposito"	deposit	deposits
 relation	ordem-servico	"idListaPreco"	price_list	price_lists
+relation	ordem-servico	"marcadores"	markers	service_order_markers
 relation	ordem-servico	"vendedor"	seller_contact	contacts
 relation	pedidos	"cliente"	customer	contacts
 relation	pedidos	"deposito"	deposit	deposits
@@ -948,16 +955,18 @@ relation	produtos	"anexos"	attachments	product_attachments
 relation	produtos	"categoria"	product_category	product_categories
 relation	produtos	"custos"	costs	product_costs
 relation	produtos	"fabricado"	manufacturing	product_manufacturing
+relation	produtos	"fornecedores"	suppliers	product_suppliers
 relation	produtos	"kit"	kit_items	product_kit_items
 relation	produtos	"logs-alteracao"	change_logs	product_change_logs
 relation	produtos	"marca"	brand	brands
+relation	produtos	"producao.etapas"	manufacturing_stages	product_manufacturing_stages
 relation	produtos	"produtoPai"	parent_product	products
 relation	produtos	"tags"	tags	product_tags
 relation	produtos	"variacoes"	variant	products
 relation	produtos/fabricado	"producao.produtos"	product	products
+relation	produtos/fornecedores	"id"	supplier_contact	contacts
 relation	produtos/kit	"produto"	product	products
 relation	produtos/tags	"id"	tag	tags
-relation	produtos/tags	"idGrupoTag"	tag_group	tag_groups
 relation	produtos/variacoes	"custos"	costs	product_costs
 relation	separacao	"cliente"	contact	contacts
 relation	separacao	"ecommerce"	ecommerce_channel	ecommerce_channels
@@ -1125,23 +1134,31 @@ table	-	"tags"	tags
 table	-	"transportador"	contacts
 table	-	"usuarios"	users
 table	-	"vendedores"	sellers
+table	caixa	"marcadores"	cash_entry_markers
+table	contas-pagar	"marcadores"	payable_markers
 table	contas-pagar	"recebimentos"	payable_receipts
+table	contas-receber	"marcadores"	receivable_markers
 table	contas-receber	"recebimentos"	receivable_receipts
 table	caixa	"anexos"	cash_entry_attachments
 table	contatos	"pessoas"	contact_people
+table	crm/assuntos	"marcadores"	crm_subject_markers
 table	estoque	"depositos"	stock_item_deposits
 table	estoque	"logs-movimentacao"	stock_movement_logs
 table	expedicao	"expedicoes"	shipment_packages
 table	extratos-bancarios	"movimentacoes"	bank_statement_movements
 table	listas-precos	"excecoes"	price_list_exceptions
+table	meios-recebimento	"formas"	payment_channel_form_codes
 table	notas	"itens"	invoice_items
 table	notas	"marcadores"	invoice_markers
 table	notas	"pagamentosIntegrados"	invoice_integrated_payments
 table	notas	"parcelas"	invoice_installments
 table	orcamentos	"itens"	quote_items
+table	orcamentos	"marcadores"	quote_markers
 table	orcamentos/modelos	"itens"	quote_template_items
 table	ordem-compra	"itens"	purchase_order_items
+table	ordem-compra	"marcadores"	purchase_order_markers
 table	ordem-compra	"parcelas"	purchase_order_installments
+table	ordem-servico	"marcadores"	service_order_markers
 table	pedidos	"itens"	order_items
 table	pedidos	"marcadores"	order_markers
 table	pedidos	"pagamento.parcelas"	order_installments
@@ -1149,8 +1166,10 @@ table	pedidos	"pagamentosIntegrados"	order_integrated_payments
 table	produtos	"anexos"	product_attachments
 table	produtos	"custos"	product_costs
 table	produtos	"fabricado"	product_manufacturing
+table	produtos	"fornecedores"	product_suppliers
 table	produtos	"kit"	product_kit_items
 table	produtos	"logs-alteracao"	product_change_logs
+table	produtos	"producao.etapas"	product_manufacturing_stages
 table	produtos	"tags"	product_tags
 table	produtos	"variacoes"	products
 table	produtos/variacoes	"custos"	product_costs

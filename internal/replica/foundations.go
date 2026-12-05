@@ -181,14 +181,6 @@ func storeCRMSubjectFields(ctx context.Context, tx Tx, account string, id, revis
 	if err != nil {
 		return err
 	}
-	status, err := crmCustomerStatus.codeValue(item)
-	if err != nil {
-		return err
-	}
-	person, err := crmCustomerPersonType.codeValue(item)
-	if err != nil {
-		return err
-	}
 	contactRef, err := olistReference(item[crmSubjectContact.path])
 	if err != nil {
 		return err
@@ -207,10 +199,10 @@ func storeCRMSubjectFields(ctx context.Context, tx Tx, account string, id, revis
 	}
 	// An absent key keeps the stored contact or stage; a present 0 clears it.
 	_, err = tx.Exec(ctx, `UPDATE replica.crm_subjects SET
- `+crmSubjectContact.Column+`=CASE WHEN $9 THEN $3 ELSE `+crmSubjectContact.Column+` END,
- `+crmSubjectStage.Column+`=CASE WHEN $10 THEN $4 ELSE `+crmSubjectStage.Column+` END,
- date=$5, olist_updated_at=GREATEST(olist_updated_at,$6), customer_crm_status=$7, customer_person_type=$8
- WHERE account_id=$1 AND olist_id=$2`, account, id, contact, stage, date, updated, status, person,
+ `+crmSubjectContact.Column+`=CASE WHEN $7 THEN $3 ELSE `+crmSubjectContact.Column+` END,
+ `+crmSubjectStage.Column+`=CASE WHEN $8 THEN $4 ELSE `+crmSubjectStage.Column+` END,
+ date=$5, olist_updated_at=GREATEST(olist_updated_at,$6)
+ WHERE account_id=$1 AND olist_id=$2`, account, id, contact, stage, date, updated,
 		contactRef.Present(), stageRef.Present())
 	return err
 }

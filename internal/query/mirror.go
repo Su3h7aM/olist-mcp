@@ -115,7 +115,7 @@ func (q *Mirror) readFinancialAccount(ctx context.Context, accountID, operation 
 	case resource.DetailOperation:
 		return readDetail(ctx, pool, resource.Resource, accountID, id, params, "detail", "NOT detail_pending")
 	case resource.MarkerOperation:
-		return readDetail(ctx, pool, resource.Resource, accountID, id, params, "markers", "true")
+		return readMarkers(ctx, pool, resource.Resource, accountID, id, params, "true")
 	default:
 		statement, args, ok := financialAccountList(accountID, params, resource)
 		if !ok {

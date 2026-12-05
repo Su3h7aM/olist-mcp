@@ -98,11 +98,11 @@ func TestParityGroupHRegistry(t *testing.T) {
 		columns   []string
 	}{
 		{StockItems, Resource{}, []ResourceRelation{{"product_id", Products}, {"service_id", Services}},
-			[]string{"name", "sku", "code", "unit", "balance", "reserved", "available", "location"}},
+			[]string{"balance", "reserved", "available", "location"}},
 		{StockItemDeposits, StockItems, []ResourceRelation{{"stock_item_id", StockItems}, {"deposit_id", deposits}},
 			[]string{"balance", "reserved", "available"}},
 		{StockMovementLogs, StockItems, []ResourceRelation{
-			{"stock_item_id", StockItems}, {"product_id", Products}, {"service_id", Services}, {"deposit_id", deposits}},
+			{"stock_item_id", StockItems}, {"service_id", Services}, {"deposit_id", deposits}},
 			[]string{"type", "quantity", "price", "date_time", "note", "user_name", "origin", "origin_description", "origin_type", "origin_id"}},
 	}
 	for _, item := range want {

@@ -245,7 +245,7 @@ func TestStockSync(t *testing.T) {
 		name := accountName(account)
 		var sku, code, unit, location, balance, reserved, available string
 		var detailLoaded, detailPending bool
-		if err := pool.QueryRow(ctx, `SELECT s.sku,s.code,s.unit,s.location,s.balance::text,s.reserved::text,s.available::text,
+		if err := pool.QueryRow(ctx, `SELECT s.list_item->>'sku',s.detail->>'codigo',s.detail->>'unidade',s.location,s.balance::text,s.reserved::text,s.available::text,
  s.detail_loaded,s.detail_pending
  FROM replica.stock_items s JOIN replica.products p ON p.account_id=s.account_id AND p.id=s.product_id
  WHERE s.account_id=$1 AND s.olist_id=800 AND p.olist_id=800`, account).Scan(&sku, &code, &unit, &location,
@@ -488,7 +488,7 @@ func TestStockSync(t *testing.T) {
 	// The second account keeps its own rows with the same Olist IDs.
 	var other, otherSku string
 	var otherDeleted bool
-	if err := pool.QueryRow(ctx, `SELECT s.name,s.sku,s.deleted_at IS NOT NULL FROM replica.stock_items s
+	if err := pool.QueryRow(ctx, `SELECT s.list_item->>'nome',s.list_item->>'sku',s.deleted_at IS NOT NULL FROM replica.stock_items s
  WHERE s.account_id=$1 AND s.olist_id=800`, secondReplicaAccount).Scan(&other, &otherSku, &otherDeleted); err != nil {
 		t.Fatal(err)
 	}

@@ -72,7 +72,7 @@ func TestParityGroupLRegistry(t *testing.T) {
 	wantFields := []string{
 		"status", "date", "expected_date", "amount", "service_order_number", "service_total", "service_order_total",
 		"parts_total", "equipment", "equipment_serial_number", "problem_description", "notes", "quote", "quoted",
-		"service_notes", "internal_notes", "commission_rate", "commission_amount", "accounting_account_id",
+		"service_notes", "internal_notes", "commission_rate", "commission_amount",
 		"discount", "service_location_id", "completed_at", "technician",
 	}
 	if len(spec.typedFields) != len(wantFields) {

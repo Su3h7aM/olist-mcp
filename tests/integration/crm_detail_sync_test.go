@@ -168,7 +168,8 @@ func TestCRMDetailSync(t *testing.T) {
 		`SELECT date::text FROM replica.crm_annotations WHERE olist_id=200`:       "2026-11-22 03:00:00+00",
 		`SELECT s.olist_id::text FROM replica.crm_annotations a JOIN replica.crm_subjects s ON s.id=a.crm_subject_id
   WHERE a.olist_id=200`: "42",
-		`SELECT markers::text FROM replica.crm_subjects WHERE olist_id=42`: `[{"cor": "#CC0000", "descricao": "Hot lead"}]`,
+		`SELECT m.description||':'||m.color FROM replica.crm_subject_markers m JOIN replica.crm_subjects s
+ ON (m.account_id,m.crm_subject_id)=(s.account_id,s.id) WHERE s.olist_id=42 AND m.deleted_at IS NULL`: "Hot lead:#CC0000",
 	})
 	read(secondReplicaAccount, map[string]string{
 		`SELECT count(*)::text FROM replica.crm_actions`:                          "2",

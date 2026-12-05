@@ -58,6 +58,7 @@ var roleRelations = map[string]string{
 	"customer":         "the contact of an order is its customer (orders.customer_id)",
 	"parent_product":   "the parent of a product is another product (products.parent_product_id)",
 	"responsible_user": "a CRM action has an owner and a responsible user (crm_actions.responsible_user_id)",
+	"supplier_contact": "a product supplier names a contact (product_suppliers.supplier_contact_id)",
 	"seller_contact":   "the seller on a service order is a contact (service_orders.seller_contact_id)",
 }
 

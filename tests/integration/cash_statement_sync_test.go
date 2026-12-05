@@ -163,13 +163,14 @@ func TestCashAndBankStatementSync(t *testing.T) {
  WHERE b.olist_id=7 AND b.file='detailed.ofx' AND b.date='2026-11-29'
  AND b.entry_count=1 AND b.reconciled_entry_count=1 AND b.financial_account_id=c.financial_account_id
  AND c.olist_id=7 AND c.history='Detailed cash' AND c.date='2026-11-29' AND c.accrual_date='2026-11-01'
- AND c.value=12.5001 AND c.type='D' AND c.markers->0->>'descricao'='Review'
+ AND c.value=12.5001 AND c.type='D' AND EXISTS (SELECT FROM replica.cash_entry_markers mark
+  WHERE (mark.account_id,mark.cash_entry_id)=(c.account_id,c.id) AND mark.ordinal=0 AND mark.description='Review' AND mark.deleted_at IS NULL)
  AND m.olist_id=9 AND m.type='C' AND m.status='2' AND m.value=c.value
  AND m.contact_id=c.contact_id AND m.revenue_expense_category_id=c.revenue_expense_category_id
  AND a.external AND a.olist_id IS NULL AND a.url='https://example.test/file'`).Scan(&count)
 	if err != nil || count != 1 {
 		var values string
-		_ = tx.QueryRow(ctx, `SELECT jsonb_build_array(b.file,b.date,b.entry_count,b.financial_account_id,c.history,c.date,c.accrual_date,c.type,c.value,c.markers,c.contact_id,c.revenue_expense_category_id,m.type,m.status,m.contact_id,m.revenue_expense_category_id,a.url,a.external)::text
+		_ = tx.QueryRow(ctx, `SELECT jsonb_build_array(b.file,b.date,b.entry_count,b.financial_account_id,c.history,c.date,c.accrual_date,c.type,c.value,c.markers_present,c.contact_id,c.revenue_expense_category_id,m.type,m.status,m.contact_id,m.revenue_expense_category_id,a.url,a.external)::text
  FROM replica.bank_statements b JOIN replica.bank_statement_movements m ON m.bank_statement_id=b.id
  JOIN replica.cash_entries c ON c.id=m.cash_entry_id JOIN replica.cash_entry_attachments a ON a.cash_entry_id=c.id`).Scan(&values)
 		t.Fatalf("typed join returned %d rows, want 1: %v (%s)", count, err, values)

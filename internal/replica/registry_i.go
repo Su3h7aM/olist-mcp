@@ -12,11 +12,9 @@ import (
 )
 
 const (
-	ListShipments           = "ListarAgrupamentosAction"
-	GetShipment             = "ObterAgrupamentoAction"
-	shipmentSaleStatusScope = schemaProperties + "ExpedicaoVendaResponseModel/properties/situacao"
-	invoiceStatusScope      = schemaProperties + "ExpedicaoNotaResponseModel/properties/situacao"
-	packagingTypeScope      = schemaProperties + "EmbalagemResponseModel/properties/tipo"
+	ListShipments      = "ListarAgrupamentosAction"
+	GetShipment        = "ObterAgrupamentoAction"
+	packagingTypeScope = schemaProperties + "EmbalagemResponseModel/properties/tipo"
 )
 
 var (
@@ -34,15 +32,8 @@ var shipmentPackageFields = []typedField{
 	{column: "date", cast: "date", detailPath: "data"},
 	{column: "status", detailPath: "situacao"},
 	{column: "object_type", detailPath: "tipoObjeto"},
-	{column: "object_id", cast: "bigint", detailPath: "idObjeto"},
 	// The contract gives no zone for this local Olist date-time.
 	{column: "issue_date", detailPath: "dataEmissao", transform: invoiceTimestamp},
-	{column: "sale_number", cast: "bigint", detailPath: "venda,numero"},
-	{column: "sale_date", cast: "date", detailPath: "venda,data"},
-	orderStatusCodes.integerField(typedField{column: "sale_status", detailPath: "venda,situacao", enum: shipmentSaleStatusScope}),
-	{column: "invoice_number", cast: "bigint", detailPath: "notaFiscal,numero"},
-	{column: "invoice_date", cast: "date", detailPath: "notaFiscal,data"},
-	invoiceStatusCodes.integerField(typedField{column: "invoice_status", detailPath: "notaFiscal,situacao", enum: invoiceStatusScope}),
 	// Packaging has no readable Olist target, so its identity is data.
 	{column: "packaging_id", cast: "bigint", detailPath: "volume,embalagem,id"},
 	packagingTypeCodes.integerField(typedField{column: "packaging_type", detailPath: "volume,embalagem,tipo", enum: packagingTypeScope}),

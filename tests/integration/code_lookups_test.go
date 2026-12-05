@@ -176,16 +176,12 @@ func TestCodeLookupsAcceptUnreviewedCodes(t *testing.T) {
 	recorded("service_order_status_codes", "94", "unknown_94", "94")
 	value("SELECT status FROM replica.picking_orders WHERE olist_id=5", "95")
 	recorded("picking_status_codes", "95", "unknown_95", "95")
-	value("SELECT order_status FROM replica.picking_orders WHERE olist_id=5", "96")
-	recorded("order_status_codes", "96", "unknown_96", "96")
-	value("SELECT invoice_status FROM replica.picking_orders WHERE olist_id=5", "97")
-	recorded("invoice_status_codes", "97", "unknown_97", "97")
+	value("SELECT list_item#>>'{venda,situacao}' FROM replica.picking_orders WHERE olist_id=5", "96")
+	value("SELECT list_item#>>'{notaFiscal,situacao}' FROM replica.picking_orders WHERE olist_id=5", "97")
 	value("SELECT checkout_status FROM replica.picking_orders WHERE olist_id=5", "98")
 	recorded("picking_checkout_status_codes", "98", "unknown_98", "98")
-	value("SELECT sale_status FROM replica.shipment_packages WHERE olist_id=7", "99")
-	recorded("order_status_codes", "99", "unknown_99", "99")
-	value("SELECT invoice_status FROM replica.shipment_packages WHERE olist_id=7", "100")
-	recorded("invoice_status_codes", "100", "unknown_100", "100")
+	value("SELECT raw#>>'{venda,situacao}' FROM replica.shipment_packages WHERE olist_id=7", "99")
+	value("SELECT raw#>>'{notaFiscal,situacao}' FROM replica.shipment_packages WHERE olist_id=7", "100")
 
 	list("invoices", `{"id":13,"situacao":-9223372036854775808}`)
 	value("SELECT status FROM replica.invoices WHERE olist_id=13", "-9223372036854775808")
@@ -281,9 +277,7 @@ SELECT id,1,'model','{"situacao":"model"}'::jsonb,2,'{"situacao":"Modelo"}'::jso
 UNION ALL SELECT id,2,'model','{"situacao":"model"}',1,'{"situacao":"Modelo"}',2 FROM accounts;`); err != nil {
 		t.Fatal(err)
 	}
-	if err := storage.Migrate(ctx, pool); err != nil {
-		t.Fatal(err)
-	}
+	applyReplicaMigration(t, pool, "079_replica_code_domains.sql")
 	for _, test := range []struct{ query, want string }{
 		{`SELECT string_agg(COALESCE(status::text,'NULL'),',' ORDER BY olist_id) FROM replica.invoices`, "6,123456789012345678,NULL"},
 		{`SELECT concat_ws(',',i.type,i.purpose,i.tax_regime,i.customer_person_type,i.origin_type,i.raw->>'test',c.label_pt_br)

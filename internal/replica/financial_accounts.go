@@ -88,7 +88,7 @@ func (r FinancialAccount) StorePage(ctx context.Context, tx Tx, account string, 
  raw=CASE WHEN c.detail IS NULL THEN excluded.raw ELSE c.raw END,
  revision=GREATEST(c.revision,excluded.revision),olist_updated_at=COALESCE(excluded.olist_updated_at,c.olist_updated_at),
  detail_pending=c.detail_pending OR (c.revision < excluded.revision AND %s),
- markers=CASE WHEN %s AND c.markers_revision < excluded.list_revision THEN NULL ELSE c.markers END,
+ markers_present=CASE WHEN %s AND c.markers_revision < excluded.list_revision THEN false ELSE c.markers_present END,
  synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0,%s%s
  WHERE (c.deleted_at IS NULL OR c.revision < excluded.revision)
  AND replica.observation_is_current(COALESCE(c.list_revision,0),excluded.list_revision,c.olist_updated_at,excluded.olist_updated_at)`,

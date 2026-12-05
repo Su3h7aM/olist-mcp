@@ -14,6 +14,13 @@ func TestMarkerAndPaymentRegistry(t *testing.T) {
 	}{
 		{Orders, orderMarkers, "order_id", []string{"description"}},
 		{invoices, invoiceMarkers, "invoice_id", []string{"description", "color"}},
+		{quotes, Resource{Name: "quote_markers"}, "quote_id", []string{"description", "color"}},
+		{PurchaseOrders, Resource{Name: "purchase_order_markers"}, "purchase_order_id", []string{"description"}},
+		{ServiceOrders, Resource{Name: "service_order_markers"}, "service_order_id", []string{"description"}},
+		{Receivables, Resource{Name: "receivable_markers"}, "receivable_id", []string{"description"}},
+		{Payables, Resource{Name: "payable_markers"}, "payable_id", []string{"description"}},
+		{crmSubjects, Resource{Name: "crm_subject_markers"}, "crm_subject_id", []string{"description", "color"}},
+		{cashEntries, Resource{Name: "cash_entry_markers"}, "cash_entry_id", []string{"description"}},
 		{Orders, orderIntegratedPayments, "order_id", []string{"amount", "payment_instrument_code", "intermediary_cnpj", "authorization_code", "card_brand_code"}},
 		{invoices, invoiceIntegratedPayments, "invoice_id", []string{"amount", "payment_instrument_code", "intermediary_cnpj", "authorization_code", "card_brand_code"}},
 	} {
@@ -91,10 +98,6 @@ func TestMarkersAndPaymentsWithoutObservation(t *testing.T) {
 	}
 	if err := Orders.storeMarkerRows(ctx, nil, "account", 1, 2, 2, []byte(`null`), authoritativeObservation); err != nil {
 		t.Errorf("null markers: %v", err)
-	}
-	// Purchase orders declare no marker collection and keep the payload only.
-	if err := PurchaseOrders.storeMarkerRows(ctx, nil, "account", 1, 2, 2, []byte(`[{"descricao":"a"}]`), authoritativeObservation); err != nil {
-		t.Errorf("undeclared markers: %v", err)
 	}
 }
 

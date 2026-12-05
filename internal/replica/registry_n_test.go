@@ -60,6 +60,7 @@ func TestParityGroupNRegistry(t *testing.T) {
 	wantCollections := []Collection{
 		{Child: purchaseOrderItems, Column: "items"},
 		{Child: purchaseOrderInstallments, Column: "installments"},
+		{Child: Resource{Name: "purchase_order_markers"}, Column: "markers"},
 	}
 	if !reflect.DeepEqual(spec.Collections, wantCollections) {
 		t.Fatalf("collections = %+v, want %+v", spec.Collections, wantCollections)

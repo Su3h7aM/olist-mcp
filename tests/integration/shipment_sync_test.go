@@ -187,8 +187,8 @@ func TestShipmentSync(t *testing.T) {
 			FreightName, CarrierName                        string
 		}
 		err := pool.QueryRow(ctx, `SELECT s.identification,s.date::text,s.object_count::text,sm.name,
- p.status,p.object_type,to_char(p.issue_date AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS'),p.object_id,p.sale_number,p.sale_date::text,p.sale_status::text,
- p.invoice_number,p.invoice_date::text,p.invoice_status::text,p.packaging_id,p.packaging_type,p.packaging_description,
+ p.status,p.object_type,to_char(p.issue_date AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS'),(p.raw->>'idObjeto')::bigint,(p.raw#>>'{venda,numero}')::bigint,p.raw#>>'{venda,data}',p.raw#>>'{venda,situacao}',
+ (p.raw#>>'{notaFiscal,numero}')::bigint,p.raw#>>'{notaFiscal,data}',p.raw#>>'{notaFiscal,situacao}',p.packaging_id,p.packaging_type,p.packaging_description,
  p.width,p.height,p.length,p.diameter,p.gross_weight,p.volume_count,p.tracking_code,p.tracking_url,p.declared_value::text,
  p.has_declared_value,p.has_delivery_receipt,o.olist_id,i.olist_id,c.olist_id,f.olist_id,ca.olist_id,f.name,ca.name
  FROM replica.shipments s

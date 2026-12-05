@@ -165,7 +165,8 @@ func TestProductCatalogueSync(t *testing.T) {
 		if err := pool.QueryRow(ctx, `SELECT name FROM replica.tag_groups WHERE account_id=$1 AND olist_id=3`, account).Scan(&group); err != nil {
 			t.Fatal(err)
 		}
-		if err := pool.QueryRow(ctx, `SELECT name,"group" FROM replica.tags WHERE account_id=$1 AND olist_id=11`, account).Scan(&tag, &tagGroup); err != nil {
+		if err := pool.QueryRow(ctx, `SELECT t.name,g.name FROM replica.tags t JOIN replica.tag_groups g ON (g.account_id,g.id)=(t.account_id,t.tag_group_id)
+ WHERE t.account_id=$1 AND t.olist_id=11`, account).Scan(&tag, &tagGroup); err != nil {
 			t.Fatal(err)
 		}
 		if group != "Listed group "+name || tag != "Listed tag "+name || tagGroup != "Listed group "+name {

@@ -198,9 +198,10 @@ func TestServiceOrderSync(t *testing.T) {
 	rows, err := tx.Query(ctx, `SELECT s.account_id::text,c.name,se.name,cat.description,rm.name,pl.description,d.description,
  s.status,s.date::text,s.expected_date::text,s.amount::text,s.service_order_number,s.service_total::text,s.service_order_total::text,s.parts_total::text,
  s.equipment,s.equipment_serial_number,s.problem_description,s.notes,s.quote,s.quoted,s.service_notes,s.internal_notes,
- s.commission_rate::text,s.commission_amount::text,s.detail->>'idForma',s.accounting_account_id::text,s.discount::text,s.service_location_id,s.completed_at::text,s.technician,
- s.markers->0->>'descricao',s.detail IS NOT NULL,s.detail_pending
+ s.commission_rate::text,s.commission_amount::text,s.detail->>'idForma',s.detail->>'idContaContabil',s.discount::text,s.service_location_id,s.completed_at::text,s.technician,
+ m.description,s.detail IS NOT NULL,s.detail_pending
  FROM replica.service_orders s
+ JOIN replica.service_order_markers m ON (m.account_id,m.service_order_id)=(s.account_id,s.id) AND m.ordinal=0 AND m.deleted_at IS NULL
  JOIN replica.contacts c ON c.account_id=s.account_id AND c.id=s.contact_id
  JOIN replica.contacts se ON se.account_id=s.account_id AND se.id=s.seller_contact_id AND se.olist_id=8
  JOIN replica.revenue_expense_categories cat ON cat.account_id=s.account_id AND cat.id=s.revenue_expense_category_id
@@ -256,7 +257,8 @@ func TestServiceOrderSync(t *testing.T) {
 		t.Fatal(err)
 	}
 	var marker string
-	if err := pool.QueryRow(ctx, `SELECT markers->0->>'descricao' FROM replica.service_orders WHERE account_id=$1 AND olist_id=42`, firstReplicaAccount).Scan(&marker); err != nil || marker != "Reviewed" {
+	if err := pool.QueryRow(ctx, `SELECT m.description FROM replica.service_order_markers m JOIN replica.service_orders s
+ ON (m.account_id,m.service_order_id)=(s.account_id,s.id) WHERE s.account_id=$1 AND s.olist_id=42 AND m.ordinal=0 AND m.deleted_at IS NULL`, firstReplicaAccount).Scan(&marker); err != nil || marker != "Reviewed" {
 		t.Fatalf("marker child route = %q, %v", marker, err)
 	}
 

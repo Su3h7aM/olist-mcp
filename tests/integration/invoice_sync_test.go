@@ -145,10 +145,11 @@ func TestInvoiceSync(t *testing.T) {
 	for _, account := range []string{firstReplicaAccount, secondReplicaAccount} {
 		var invoice, item, marker, contact, shipping, product, anonymous, origin, issuedAt string
 		err := pool.QueryRow(ctx, `SELECT i.number||','||i.amount||','||i.icms_amount||','||i.issue_date,
- it.quantity||','||it.unit_price||','||it.icms_tax_amount, i.markers->0->>'descricao',
+ it.quantity||','||it.unit_price||','||it.icms_tax_amount, marker.description,
  c.olist_id::text, s.olist_id::text, p.olist_id::text, n.description, i.origin_id,
  to_char(i.included_at AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS')
  FROM replica.invoices i
+ JOIN replica.invoice_markers marker ON (marker.account_id,marker.invoice_id)=(i.account_id,i.id) AND marker.ordinal=0 AND marker.deleted_at IS NULL
  JOIN replica.contacts c ON c.id=i.contact_id AND c.account_id=i.account_id
  JOIN replica.shipping_methods s ON s.id=i.shipping_method_id AND s.account_id=i.account_id
  JOIN replica.invoice_items it ON it.invoice_id=i.id AND it.account_id=i.account_id AND it.olist_id=55

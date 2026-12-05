@@ -1034,7 +1034,7 @@ func TestSplitUpgradeDrainShareLockOrder(t *testing.T) {
 	for {
 		var stored bool
 		var current replicasync.Checkpoint
-		if err := pool.QueryRow(wait, `SELECT (SELECT markers IS NOT NULL FROM replica.invoices
+		if err := pool.QueryRow(wait, `SELECT (SELECT markers_present FROM replica.invoices
  WHERE account_id=$1 AND olist_id=7), checkpoint::text FROM jobs
  WHERE account_id=$1 AND kind=$2 AND idempotency_key=$2`, firstReplicaAccount, detailKind).Scan(&stored, &raw); err == nil {
 			if err := json.Unmarshal(raw, &current); err == nil && stored && current.Related == nil {
@@ -1308,7 +1308,7 @@ func TestSplitUpgradeTransfersBeforeClaim(t *testing.T) {
 	for {
 		var stored bool
 		var current replicasync.Checkpoint
-		if err := pool.QueryRow(wait, `SELECT (SELECT markers IS NOT NULL FROM replica.invoices
+		if err := pool.QueryRow(wait, `SELECT (SELECT markers_present FROM replica.invoices
  WHERE account_id=$1 AND olist_id=7), checkpoint::text FROM jobs
  WHERE account_id=$1 AND kind=$2 AND idempotency_key=$2`, firstReplicaAccount, detailKind).Scan(&stored, &raw); err == nil {
 			if err := json.Unmarshal(raw, &current); err == nil && stored && current.Related == nil {

@@ -98,7 +98,7 @@ func TestProductTagsReorder(t *testing.T) {
 		if err := pool.QueryRow(ctx, `SELECT COALESCE(string_agg(g.olist_id||':'||COALESCE(tg.olist_id::text,'-'),' ' ORDER BY t.ordinal),'')
  FROM replica.product_tags t
  JOIN replica.tags g ON g.account_id=t.account_id AND g.id=t.tag_id
- LEFT JOIN replica.tag_groups tg ON tg.account_id=t.account_id AND tg.id=t.tag_group_id
+ LEFT JOIN replica.tag_groups tg ON tg.account_id=t.account_id AND tg.id=g.tag_group_id
  WHERE t.account_id=$1 AND t.deleted_at IS NULL`, firstReplicaAccount).Scan(&got); err != nil {
 			t.Fatal(err)
 		}

@@ -232,7 +232,7 @@ func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoin
 		}
 		if rolling && policy.RefreshClearsMarkers {
 			// Marker representations are fetched on demand. Preserve a newer read.
-			_, err := tx.Exec(ctx, `UPDATE `+table+` SET markers=NULL
+			_, err := tx.Exec(ctx, `UPDATE `+table+` SET markers_present=false
  WHERE account_id=$1 AND olist_id=$2 AND revision=$3 AND markers_revision<$3`, work.AccountID, id, revision)
 			return err
 		}

@@ -257,20 +257,19 @@ func (r Resource) storeMarkers(ctx context.Context, tx Tx, account string, id, r
 	return r.storeMarkerArray(ctx, tx, account, id, revision, body, guard, authoritativeObservation)
 }
 
-// storeMarkerArray stores a validated marker array in the parent payload and in
-// the typed rows. source says where the array came from.
+// storeMarkerArray fences the marker observation before replacing its rows.
 func (r Resource) storeMarkerArray(ctx context.Context, tx Tx, account string, id, revision int64, body []byte, guard string,
 	source observationSource) error {
 	if err := lockResource(ctx, tx, account); err != nil {
 		return err
 	}
 	var parentRevision int64
-	err := tx.QueryRow(ctx, `INSERT INTO `+r.Table()+` AS p (account_id,olist_id,raw,revision,markers,markers_revision)
- VALUES ($1,$2,$3,$4,$3,$4)
- ON CONFLICT (account_id,olist_id) DO UPDATE SET markers=excluded.markers, markers_revision=excluded.markers_revision
+	err := tx.QueryRow(ctx, `INSERT INTO `+r.Table()+` AS p (account_id,olist_id,raw,revision,markers_present,markers_revision)
+ VALUES ($1,$2,'{}',$3,true,$3)
+ ON CONFLICT (account_id,olist_id) DO UPDATE SET markers_present=true, markers_revision=excluded.markers_revision
  WHERE p.deleted_at IS NULL`+guard+`
  AND replica.observation_is_current(COALESCE(p.markers_revision,0), excluded.markers_revision, NULL, NULL)
- RETURNING p.revision`, account, id, body, revision).Scan(&parentRevision)
+ RETURNING p.revision`, account, id, revision).Scan(&parentRevision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}

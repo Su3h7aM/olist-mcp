@@ -261,7 +261,7 @@ func init() {
 	// Bind the storage methods after the resource identities are initialized.
 	registry = []ResourceSpec{
 		{
-			Resource: Orders, Collections: []Collection{orderItemCollection, markerCollection(orderMarkers), integratedPaymentCollection(orderIntegratedPayments)}, typedFields: []typedField{
+			Resource: Orders, Collections: []Collection{orderItemCollection, integratedPaymentCollection(orderIntegratedPayments)}, typedFields: []typedField{
 				{column: "order_number", cast: "bigint", detailPath: "numeroPedido"},
 				{column: "status", cast: "bigint", detailPath: "situacao", enum: schemaProperties + "ObterPedidoModelResponse/properties/situacao", lookup: orderStatusCodes.Table},
 				orderOriginCodes.field(typedField{column: "origin", cast: "bigint", detailPath: orderOriginPath}),
@@ -274,7 +274,7 @@ func init() {
 			}, ListOperation: ListOrders, UpdateFilter: updateFilter, UpdateLayout: time.DateOnly,
 			DecodePage: DecodeOrderPage, StorePage: StoreOrderPage, listReferencePaths: payloadListReferencePaths(orderListReferences...), MarkerOperation: GetOrderMarkers, StoreMarkers: StoreMarkers,
 			Detail: DetailPolicy{Operation: GetOrder, PendingPredicate: "(detail_pending OR items_pending)",
-				PendingDate: createdAt, MissingFields: ",markers=CASE WHEN markers_revision>$4 THEN markers END,items_checked_at=NULL,items_revision=NULL,items_pending=false", MissingGuard: " AND write_revision <= $4",
+				PendingDate: createdAt, MissingFields: ",markers_present=CASE WHEN markers_revision>$4 THEN markers_present ELSE false END,items_checked_at=NULL,items_revision=NULL,items_pending=false", MissingGuard: " AND write_revision <= $4",
 				Dependencies: OrderDependencies, Store: StoreOrderDetail},
 			Relations: []ResourceRelation{
 				{"customer_id", Contacts}, {"carrier_contact_id", Contacts}, {"seller_id", sellers}, {"ecommerce_id", ecommerce},
@@ -289,7 +289,7 @@ func init() {
 			DecodePage: ReceivableAccount.DecodePage, StorePage: ReceivableAccount.StorePage,
 			MarkerOperation: ReceivableAccount.MarkerOperation, StoreMarkers: ReceivableAccount.StoreMarkers,
 			Detail: DetailPolicy{Operation: ReceivableAccount.DetailOperation, PendingPredicate: detailPending,
-				PendingDate: issueDate, MissingFields: ",markers=CASE WHEN markers_revision>$4 THEN markers END", Dependencies: ReceivableAccount.Dependencies,
+				PendingDate: issueDate, MissingFields: ",markers_present=CASE WHEN markers_revision>$4 THEN markers_present ELSE false END", Dependencies: ReceivableAccount.Dependencies,
 				Children: []string{ReceivableReceipts.Name}, Store: ReceivableAccount.StoreDetail},
 			Relations:          []ResourceRelation{financialListContact.ResourceRelation, {"revenue_expense_category_id", revenueExpenseCategories}, {ReceivableAccount.formColumn, PaymentForms}},
 			listReferencePaths: payloadListReferencePaths(financialListContact),
@@ -309,13 +309,14 @@ func init() {
 				productStatusCodes.letterStatus(),
 				productTypeCodes.textField(typedField{column: "type", detailPath: "tipo", enum: schemaProperties + "ObterProdutoModelResponse/properties/tipo"}),
 				{column: "price", cast: "numeric", detailPath: "precos,preco", money: true},
-				{column: "brand", detailPath: "marca,nome", detailOnly: true},
 				{column: "variant_grid", cast: "jsonb", detailPath: "grade", detailOnly: true},
 			}, Collections: []Collection{
 				{Child: productAttachments, Column: "attachments"},
 				{Child: productTags, Column: "tags"},
 				{Child: productKitItems, Column: "kit_items"},
 				{Child: productManufacturing, Column: "manufacturing"},
+				{Child: productSuppliers, Column: "suppliers"},
+				{Child: productManufacturingStages, Column: "manufacturing_stages"},
 			}, ListOperation: ListProducts, UpdateFilter: "dataAlteracao", UpdateLayout: time.DateTime,
 			DecodePage: DecodeContactProductPage, StorePage: Products.StoreReferencePage,
 			Detail: DetailPolicy{Operation: GetProduct, PendingPredicate: detailPending,
@@ -327,7 +328,7 @@ func init() {
 			Resource: Payables, typedFields: append(financialTypedFields(schemaProperties+"ObterContaPagarModelResponse/properties/situacao"), payableForm), ListOperation: PayableAccount.ListOperation, DecodePage: PayableAccount.DecodePage, StorePage: PayableAccount.StorePage,
 			MarkerOperation: PayableAccount.MarkerOperation, StoreMarkers: PayableAccount.StoreMarkers,
 			Detail: DetailPolicy{Operation: PayableAccount.DetailOperation, PendingPredicate: detailPending,
-				PendingDate: issueDate, MissingFields: ",markers=CASE WHEN markers_revision>$4 THEN markers END",
+				PendingDate: issueDate, MissingFields: ",markers_present=CASE WHEN markers_revision>$4 THEN markers_present ELSE false END",
 				Dependencies: PayableAccount.Dependencies, Children: []string{PayableReceipts.Name}, Store: PayableAccount.StoreDetail,
 				RefreshClearsMarkers: true},
 			Relations:          []ResourceRelation{financialListContact.ResourceRelation, financeCategory.ResourceRelation},
@@ -357,7 +358,7 @@ func init() {
 	registry = append(registry, parityGroupH()...)
 	registry = append(registry, parityGroupJ()...)
 	registry = append(registry, parityGroupP()...)
-	registry = append(registry, markerSpecs()...)
+	registerMarkerCollections()
 	registry = append(registry, integratedPaymentSpecs()...)
 }
 

@@ -87,8 +87,7 @@ func TestParityGroupPRegistry(t *testing.T) {
 	wantFields := []string{
 		"status", "checkout_status", "freight_method", "source_object", "source_status", "volumes",
 		"created_at", "separated_at", "checkout_at", "issue_date", "linked_source_id", "linked_source_object",
-		"order_number", "order_date", "order_status", "invoice_number", "invoice_issue_date", "invoice_status",
-		"ecommerce_name", "ecommerce_order_number", "sales_channel_order_number", "sales_channel", "shipping_method_name",
+		"sales_channel_order_number",
 	}
 	if len(spec.typedFields) != len(wantFields) {
 		t.Fatalf("typed fields = %+v", spec.typedFields)

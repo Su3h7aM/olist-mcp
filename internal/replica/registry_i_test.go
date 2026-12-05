@@ -31,8 +31,7 @@ func TestParityGroupIRegistry(t *testing.T) {
 	}
 	wantShipmentFields := []string{"identification", "date", "object_count"}
 	wantPackageFields := []string{
-		"date", "status", "object_type", "object_id", "issue_date", "sale_number", "sale_date", "sale_status",
-		"invoice_number", "invoice_date", "invoice_status", "packaging_id", "packaging_type", "packaging_description",
+		"date", "status", "object_type", "issue_date", "packaging_id", "packaging_type", "packaging_description",
 		"width", "height", "length", "diameter", "gross_weight", "volume_count", "tracking_code", "tracking_url",
 		"has_declared_value", "declared_value", "has_delivery_receipt",
 	}

@@ -19,7 +19,7 @@ func TestParityGroupERegistry(t *testing.T) {
 		childRoutes []string
 	}{
 		{productCosts, Products, []ResourceRelation{{"product_id", Products}}, ListProductCosts, []string{ListProductVariantCosts}},
-		{productTags, Products, []ResourceRelation{{"product_id", Products}, {"tag_id", Tags}, {"tag_group_id", TagGroups}}, "", []string{GetProductTags}},
+		{productTags, Products, []ResourceRelation{{"product_id", Products}, {"tag_id", Tags}}, "", []string{GetProductTags}},
 		{productKitItems, Products, []ResourceRelation{{"parent_product_id", Products}, {"product_id", Products}, {"service_id", Services}}, "", []string{GetProductKit}},
 		{productManufacturing, Products, []ResourceRelation{{"parent_product_id", Products}, {"product_id", Products}, {"service_id", Services}}, "", []string{GetProductManufacturing}},
 		{productAttachments, Products, []ResourceRelation{{"product_id", Products}}, "", []string{GetProductAttachments}},

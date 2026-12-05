@@ -124,3 +124,12 @@ func readDetail(ctx context.Context, pool *pgxpool.Pool, resource replica.Resour
 	return read(ctx, pool, account, replica.Resource{}, `SELECT `+column+` FROM `+resource.Table()+`
  WHERE account_id=$1 AND olist_id=$2 AND deleted_at IS NULL AND missed_scans=0 AND `+freshness, args...)
 }
+
+func readMarkers(ctx context.Context, pool *pgxpool.Pool, resource replica.Resource, account string, id int64, params url.Values, freshness string) ([]byte, error) {
+	if id <= 0 || len(params) != 0 {
+		return nil, nil
+	}
+	return read(ctx, pool, account, replica.Resource{}, `SELECT replica.read_markers($3,account_id,id,markers_revision)
+ FROM `+resource.Table()+` WHERE account_id=$1 AND olist_id=$2 AND deleted_at IS NULL AND missed_scans=0
+ AND markers_present AND `+freshness, account, id, resource.Name)
+}

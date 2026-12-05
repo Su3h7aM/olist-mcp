@@ -203,7 +203,8 @@ func TestProductReferencePresence(t *testing.T) {
 	state := func() (tagGroup, component bool) {
 		t.Helper()
 		if err := pool.QueryRow(ctx, `SELECT
- (SELECT tag_group_id IS NOT NULL FROM replica.product_tags t
+ (SELECT tag.tag_group_id IS NOT NULL FROM replica.product_tags t
+  JOIN replica.tags tag ON (tag.account_id,tag.id)=(t.account_id,t.tag_id)
   JOIN replica.products p ON p.account_id=t.account_id AND p.id=t.product_id
   WHERE t.account_id=$1 AND p.olist_id=800 AND t.deleted_at IS NULL ORDER BY t.ordinal LIMIT 1),
  (SELECT product_id IS NOT NULL FROM replica.product_manufacturing m
@@ -342,7 +343,9 @@ func TestMarkerObservation(t *testing.T) {
 	state := func() string {
 		t.Helper()
 		var stored *string
-		if err := pool.QueryRow(ctx, `SELECT markers::text FROM replica.orders
+		if err := pool.QueryRow(ctx, `SELECT CASE WHEN p.markers_present THEN COALESCE((SELECT jsonb_agg(m.raw ORDER BY m.ordinal)
+ FROM replica.order_markers m WHERE (m.account_id,m.order_id)=(p.account_id,p.id)
+ AND m.revision=p.markers_revision AND m.deleted_at IS NULL),'[]')::text END FROM replica.orders p
  WHERE account_id=$1 AND olist_id=42`, firstReplicaAccount).Scan(&stored); err != nil {
 			t.Fatal(err)
 		}
@@ -401,7 +404,9 @@ func TestOrderMarkersAcceptAnEarlierRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stored *string
-	if err := pool.QueryRow(ctx, `SELECT markers::text FROM replica.orders
+	if err := pool.QueryRow(ctx, `SELECT CASE WHEN p.markers_present THEN COALESCE((SELECT jsonb_agg(m.raw ORDER BY m.ordinal)
+ FROM replica.order_markers m WHERE (m.account_id,m.order_id)=(p.account_id,p.id)
+ AND m.revision=p.markers_revision AND m.deleted_at IS NULL),'[]')::text END FROM replica.orders p
  WHERE account_id=$1 AND olist_id=42`, firstReplicaAccount).Scan(&stored); err != nil {
 		t.Fatal(err)
 	}
@@ -728,11 +733,11 @@ func TestProductProductionNullKeepsComponents(t *testing.T) {
 	}
 	state := func() (live int, stages string) {
 		t.Helper()
-		if err := pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE m.deleted_at IS NULL),
- COALESCE(max(m.stages::text) FILTER (WHERE m.deleted_at IS NULL),'')
- FROM replica.product_manufacturing m
- JOIN replica.products p ON p.account_id=m.account_id AND p.id=m.parent_product_id
- WHERE m.account_id=$1 AND p.olist_id=800`, firstReplicaAccount).Scan(&live, &stages); err != nil {
+		if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM replica.product_manufacturing m
+  WHERE (m.account_id,m.parent_product_id)=(p.account_id,p.id) AND m.deleted_at IS NULL),
+ COALESCE((SELECT string_agg(s.description,',' ORDER BY s.ordinal) FROM replica.product_manufacturing_stages s
+  WHERE (s.account_id,s.product_id)=(p.account_id,p.id) AND s.deleted_at IS NULL),'')
+ FROM replica.products p WHERE p.account_id=$1 AND p.olist_id=800`, firstReplicaAccount).Scan(&live, &stages); err != nil {
 			t.Fatal(err)
 		}
 		return live, stages
@@ -1046,8 +1051,8 @@ func TestProductProductionSteps(t *testing.T) {
 	stages := func() string {
 		t.Helper()
 		var value string
-		if err := pool.QueryRow(ctx, `SELECT COALESCE(max(m.stages::text),'') FROM replica.product_manufacturing m
- JOIN replica.products p ON p.account_id=m.account_id AND p.id=m.parent_product_id
+		if err := pool.QueryRow(ctx, `SELECT COALESCE(string_agg(m.description,',' ORDER BY m.ordinal),'') FROM replica.product_manufacturing_stages m
+ JOIN replica.products p ON (p.account_id,p.id)=(m.account_id,m.product_id)
  WHERE m.account_id=$1 AND p.olist_id=800 AND m.deleted_at IS NULL`, firstReplicaAccount).Scan(&value); err != nil {
 			t.Fatal(err)
 		}

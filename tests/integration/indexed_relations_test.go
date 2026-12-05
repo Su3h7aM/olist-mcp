@@ -255,7 +255,7 @@ ORDER BY child.relname, a.attname`, codeLookupTables())
 		case "contacts":
 			maps.Copy(relation.TargetFields, map[string]string{"name": "text", "code": "text", "tax_id": "text", "status": "text", "person_type": "text", "email": "text", "phone": "text"})
 		case "products":
-			maps.Copy(relation.TargetFields, map[string]string{"description": "text", "sku": "text", "status": "text", "price": "numeric", "brand": "text"})
+			maps.Copy(relation.TargetFields, map[string]string{"description": "text", "sku": "text", "status": "text", "price": "numeric"})
 		case "orders":
 			relation.TargetFields["total_value"] = "numeric"
 		case "shipments":
@@ -266,6 +266,8 @@ ORDER BY child.relname, a.attname`, codeLookupTables())
 			maps.Copy(relation.TargetFields, map[string]string{"description": "text", "order": "bigint"})
 		case "picking_orders":
 			relation.TargetFields["status"] = "bigint"
+		case "stock_items":
+			relation.TargetFields["balance"] = "numeric"
 		case "service_orders":
 			relation.TargetFields["service_order_number"] = "text"
 		case "crm_subjects":

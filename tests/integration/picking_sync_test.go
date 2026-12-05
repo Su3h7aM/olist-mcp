@@ -134,8 +134,7 @@ func TestPickingSync(t *testing.T) {
 	rows, err := tx.Query(ctx, `SELECT p.account_id::text,c.name,o.order_number,i.number,sh.name,ec.name,u.olist_id,
  p.status::text,p.checkout_status::text,p.freight_method,p.source_object,p.source_status,p.created_at::text,p.separated_at::text,
  p.checkout_at::text,p.issue_date::text,p.linked_source_id,p.linked_source_object,p.volumes,
- p.order_number,p.order_date::text,p.order_status::text,p.invoice_number,p.invoice_issue_date::text,p.invoice_status::text,
- p.ecommerce_name,p.ecommerce_order_number,p.sales_channel_order_number,p.sales_channel,p.shipping_method_name,
+ p.sales_channel_order_number,ec.sales_channel,
  p.detail IS NOT NULL,p.detail_pending
  FROM replica.picking_orders p
  JOIN replica.contacts c ON c.account_id=p.account_id AND c.id=p.contact_id
@@ -153,9 +152,7 @@ func TestPickingSync(t *testing.T) {
 		Status, Checkout, Freight, SourceObject, SourceStatus, Created, Separated       string
 		CheckoutAt, IssueDate                                                           string
 		LinkedSourceID, LinkedSourceObject, Volumes                                     string
-		OrderNumber, OrderDate, OrderStatus                                             string
-		InvoiceNumber, InvoiceIssueDate, InvoiceStatus                                  string
-		EcommerceName, EcommerceOrderNumber, ChannelOrderNumber, Channel, ShippingName  string
+		ChannelOrderNumber, Channel                                                     string
 		Detail, Pending                                                                 bool
 	}
 	got, err := pgx.CollectRows(rows, pgx.RowToStructByPos[pickingRow])
@@ -177,10 +174,7 @@ func TestPickingSync(t *testing.T) {
 			row.IssueDate != "2026-11-20" || row.LinkedSourceID != "99" || row.LinkedSourceObject != "external" || row.Volumes != "2 boxes" {
 			t.Fatalf("picking detail for %s: %+v", name, row)
 		}
-		if row.OrderNumber != "123" || row.OrderDate != "2026-11-19" || row.OrderStatus != "3" ||
-			row.InvoiceNumber != "55" || row.InvoiceIssueDate != "2026-11-19" || row.InvoiceStatus != "2" ||
-			row.EcommerceName != "Marketplace" || row.EcommerceOrderNumber != "E-1" ||
-			row.ChannelOrderNumber != "C-1" || row.Channel != "Channel" || row.ShippingName != "Carrier" ||
+		if row.ChannelOrderNumber != "C-1" || row.Channel != "Channel" ||
 			!row.Detail || row.Pending {
 			t.Fatalf("picking summary for %s: %+v", name, row)
 		}
@@ -201,7 +195,7 @@ func TestPickingSync(t *testing.T) {
 		"ecommerce_channels": {"id": "bigint", "name": "text"},
 		"users":              {"id": "bigint", "name": "text"},
 		"picking_orders":     {"id": "bigint", "status": "bigint"},
-		"products":           {"id": "bigint", "description": "text", "sku": "text", "status": "text", "price": "numeric", "brand": "text"},
+		"products":           {"id": "bigint", "description": "text", "sku": "text", "status": "text", "price": "numeric"},
 		"services":           {"id": "bigint", "name": "text"},
 	}
 	for _, name := range []string{replica.PickingOrders.Name, "picking_order_items"} {

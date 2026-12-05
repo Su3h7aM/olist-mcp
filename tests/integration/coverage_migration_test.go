@@ -96,19 +96,25 @@ func replicaDatabaseBefore(t *testing.T, stop string) *pgxpool.Pool {
 		if name >= stop {
 			break
 		}
-		body, err := os.ReadFile(filepath.Join(dir, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-			if _, err := tx.Exec(ctx, string(body)); err != nil {
-				return err
-			}
-			_, err := tx.Exec(ctx, "INSERT INTO schema_migrations (name) VALUES ($1)", name)
-			return err
-		}); err != nil {
-			t.Fatalf("apply %s: %v", name, err)
-		}
+		applyReplicaMigration(t, pool, name)
 	}
 	return pool
+}
+
+func applyReplicaMigration(t *testing.T, pool *pgxpool.Pool, name string) {
+	t.Helper()
+	ctx := t.Context()
+	body, err := os.ReadFile(filepath.Join("..", "..", "internal", "storage", "migrations", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, string(body)); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, "INSERT INTO schema_migrations (name) VALUES ($1)", name)
+		return err
+	}); err != nil {
+		t.Fatalf("apply %s: %v", name, err)
+	}
 }

@@ -24,7 +24,6 @@ import (
 var serviceLinkTables = []string{
 	"invoice_items", "order_items", "picking_order_items", "price_list_exceptions", "product_kit_items",
 	"product_manufacturing", "purchase_order_items", "quote_items", "quote_template_items", "stock_items",
-	"stock_movement_logs",
 }
 
 // requireCatalogueRows checks the Olist IDs that one catalogue table holds for
@@ -187,7 +186,7 @@ func TestCatalogueLinkConstraints(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	owned := []string{"product_attachments", "product_change_logs", "product_costs", "product_tags"}
+	owned := []string{"product_attachments", "product_change_logs", "product_costs", "product_tags", "product_suppliers", "product_manufacturing_stages"}
 	if linked := slices.DeleteFunc(tables, func(table string) bool { return slices.Contains(owned, table) }); !slices.Equal(linked, serviceLinkTables) {
 		t.Fatalf("tables that link to products = %v, want %v", linked, serviceLinkTables)
 	}
