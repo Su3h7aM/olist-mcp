@@ -70,6 +70,8 @@ Monetary fields use `amount` or an `_amount` suffix. `total_amount` holds a docu
 
 Date fields use `date` or `_date`. Timestamps use `_at`. Orders use `order_date`, and service orders use `expected_at` for the timestamp in `dataPrevista`. Portuguese field names in HTTP responses follow Olist.
 
+Purchase order installments use `(account_id, purchase_order_id, ordinal)` as their key. `ordinal` is the zero-based position in `parcelas`. `olist_id` holds the Olist ID when it is positive. An omitted or null `parcelas` keeps the stored rows. An empty array retires them.
+
 ## Replica list publication
 
 The HTTP mirror serves the last fresh list while a full sweep runs. The sweep

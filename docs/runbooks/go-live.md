@@ -29,7 +29,7 @@ It checks `/healthz` and `/readyz`, the highest-numbered migration file, the Oli
 
 ### Upgrade the replica to this release
 
-This release adds the migrations `062` to `082`. The previous release stops at `061`. Upgrade from `061` only. The Gateway applies the migrations in file name order, each in its own transaction.
+This release adds the migrations `062` to `083`. The previous release stops at `061`. Start from `061` or a later migration in this sequence. The Gateway applies the migrations in file name order, each in its own transaction.
 
 1. Plan a period of low traffic. Test the migration time on a production-size copy before the upgrade.
 2. Build the new image. Then stop every old Gateway process that uses the database, on all hosts: `timeout 3m podman compose -f compose.yaml -f compose.backup.yaml stop gateway`. Never run old and new processes against one database at the same time. The job lock changed from a key for each job (the negative job ID) to the key pair `(827, hashtext(account_id))` (`internal/jobs/queue.go`), so the two versions do not exclude each other.
@@ -44,19 +44,20 @@ dbq 'SELECT name, applied_at FROM schema_migrations ORDER BY name DESC LIMIT 5'
 dbq "SELECT pid, state, wait_event_type, now() - xact_start AS age, left(query, 80) AS query FROM pg_stat_activity WHERE datname = current_database() AND state <> 'idle'"
 ```
 
-7. Wait for `/readyz`. The last row of `schema_migrations` must be `082_standardize_replica_naming.sql`.
+7. Wait for `/readyz`. The last row of `schema_migrations` must be `083_purchase_order_installment_position.sql`.
 
 #### Locks and duration
 
-Each migration holds its table locks until its commit. Migrations 064, 069, 070 and 072 to 082 limit each wait for a lock to 15 seconds (`lock_timeout`). This does not limit the total time. On a lock timeout (`SQLSTATE 55P03`), the migration rolls back. Stop long queries and other database clients, and let the Gateway retry. Migrations 062, 063, 065 to 068 and 071 have no lock limit.
+Each migration holds its table locks until its commit. Migrations 064, 069, 070 and 072 to 083 limit each wait for a lock to 15 seconds (`lock_timeout`). This does not limit the total time. On a lock timeout (`SQLSTATE 55P03`), the migration rolls back. Stop long queries and other database clients, and let the Gateway retry. Migrations 062, 063, 065 to 068 and 071 have no lock limit.
 
 - 064 replaces the 131 foreign keys between replica tables with composite keys that include the account.
 - 071 moves list publication to `replica.list_items` and copies the published positions.
 - 072 builds partial indexes for detail refresh on 21 tables. PostgreSQL reads each table, uses disk space for the new indexes and blocks writes to those tables until the commit. Reads can continue. The disk space on production data is UNCONFIRMED.
 - 073 adds `detail_pending_at` to the replica tables with details and writes it on each pending row.
 - 074 to 082 rewrite replica tables and refresh the change triggers. The trigger refresh also locks the other replica tables.
+- 083 fills the installment positions, builds the new unique index and refreshes the change triggers.
 
-Migrations 062 to 074 took 4.1 seconds in total on a copy of the pilot data (about 100,000 contacts), with no other workload. The slowest were 071 (1.17 s), 064 (0.84 s) and 074 (0.47 s). This measurement used the earlier file numbers of the same migrations. The time of 075 to 082 is UNCONFIRMED. A larger replica takes longer.
+Migrations 062 to 074 took 4.1 seconds in total on a copy of the pilot data (about 100,000 contacts), with no other workload. The slowest were 071 (1.17 s), 064 (0.84 s) and 074 (0.47 s). This measurement used the earlier file numbers of the same migrations. The time of 075 to 083 is UNCONFIRMED. A larger replica takes longer.
 
 #### Breaking changes for SQL readers
 
@@ -73,6 +74,7 @@ Migrations 062 to 074 took 4.1 seconds in total on a copy of the pilot data (abo
 - 080 removes typed copies of fields that belong to linked records (for example the customer columns of `crm_subjects` and the order, sale and invoice columns of `picking_orders` and `shipment_packages`). It adds rows for product suppliers, manufacturing stages, payment channel form codes and document markers, and removes the `markers` columns.
 - 081 removes `raw` from the 37 replica tables that also store `list_item` or `detail`. Read `list_item`, `detail` or `reference_item`.
 - 082 renames 69 replica columns to standard English names and `product_manufacturing` to `product_manufacturing_items`, with their constraints and indexes. Examples: `orders.customer_id` to `contact_id`, `orders.created_at` to `order_date`, money columns to `amount` or `*_amount`. See `internal/storage/migrations/082_standardize_replica_naming.sql` and [Replica names](../olist-api.md#replica-names).
+- 083 makes `purchase_order_installments.olist_id` optional. Use `(account_id, purchase_order_id, ordinal)` to identify a position in the purchase order. The migration orders existing rows by installment number, then by Olist ID. The Gateway assigns positions from the order of `parcelas` in each response.
 
 The commit messages of the release give the full lists.
 

@@ -77,6 +77,8 @@ type Collection struct {
 	// AbsentEmpty marks an absent field as a complete empty collection. Only the
 	// contract or a live capture can prove that; the default is no observation.
 	AbsentEmpty bool
+	// IDIsData marks an id in the payload as an optional value of a positional row.
+	IDIsData bool
 }
 
 // ObservationColumn names one bookkeeping column of the collection.

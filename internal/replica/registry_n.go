@@ -51,6 +51,7 @@ var purchaseOrderItemTypedFields = []typedField{
 }
 
 var purchaseOrderInstallmentTypedFields = []typedField{
+	{column: "olist_id", cast: "bigint", detailPath: "id", transform: purchaseOrderZeroUnset},
 	{column: "number", cast: "bigint", detailPath: "numero"},
 	{column: "days", cast: "bigint", detailPath: "dias"},
 	{column: "due_date", cast: "date", detailPath: "dataVencimento"},
@@ -68,7 +69,7 @@ func parityGroupN() []ResourceSpec {
 			listReferencePaths: payloadListReferencePaths(purchaseOrderReferenceFields...),
 			Collections: []Collection{
 				{Child: purchaseOrderItems, Column: "items"},
-				{Child: purchaseOrderInstallments, Column: "installments"},
+				{Child: purchaseOrderInstallments, Column: "installments", IDIsData: true},
 			},
 			MarkerOperation: GetPurchaseOrderMarkers, StoreMarkers: StorePurchaseOrderMarkers,
 			Detail: DetailPolicy{

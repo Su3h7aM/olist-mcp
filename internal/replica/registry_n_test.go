@@ -59,7 +59,7 @@ func TestParityGroupNRegistry(t *testing.T) {
 	}
 	wantCollections := []Collection{
 		{Child: purchaseOrderItems, Column: "items"},
-		{Child: purchaseOrderInstallments, Column: "installments"},
+		{Child: purchaseOrderInstallments, Column: "installments", IDIsData: true},
 		{Child: Resource{Name: "purchase_order_markers"}, Column: "markers"},
 	}
 	if !reflect.DeepEqual(spec.Collections, wantCollections) {
@@ -84,7 +84,7 @@ func TestParityGroupNRegistry(t *testing.T) {
 		fields   []string
 	}{
 		{purchaseOrderItems, PurchaseOrders, "purchase_order_id", []string{"gtin", "quantity", "unit_price_amount", "ipi"}},
-		{purchaseOrderInstallments, PurchaseOrders, "purchase_order_id", []string{"number", "days", "due_date", "amount", "accounting_account_id", "payment_instrument", "notes"}},
+		{purchaseOrderInstallments, PurchaseOrders, "purchase_order_id", []string{"olist_id", "number", "days", "due_date", "amount", "accounting_account_id", "payment_instrument", "notes"}},
 	} {
 		child, ok := ResourceByName(test.resource.Name)
 		if !ok || child.Parent != test.parent || child.ListOperation != "" || child.Detail.Operation != "" {

@@ -421,6 +421,9 @@ func (r Resource) storeCollection(ctx context.Context, tx Tx, account string, pa
 	if err != nil || !observed {
 		return err
 	}
+	if collection.IDIsData {
+		return child.replaceOrdinalRows(ctx, tx, account, parentID, parentRevision, revision, rows, source, write)
+	}
 	return child.replaceChildLinks(ctx, tx, account, parentID, parentRevision, revision, rows, source, write)
 }
 

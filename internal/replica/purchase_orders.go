@@ -124,45 +124,8 @@ func storePurchaseOrderChildren(ctx context.Context, tx Tx, account string, id, 
 		authoritativeObservation, storePurchaseOrderItemRow); err != nil {
 		return err
 	}
-	return storePurchaseOrderInstallments(ctx, tx, account, id, revision, item)
-}
-
-// storePurchaseOrderInstallments replaces the installments that a response
-// carries and records their observation. The installments have Olist IDs, so
-// the shared ID-keyed store replaces them and the parent fence keeps the
-// observation of the collection that observed them (D0079).
-func storePurchaseOrderInstallments(ctx context.Context, tx Tx, account string, id, revision int64, item fields) error {
-	installments, observed, err := ownedRows(item["parcelas"], false)
-	if err != nil {
-		return err
-	}
-	if !observed {
-		return nil
-	}
-	seen := make(map[int64]bool, len(installments))
-	for _, body := range installments {
-		installmentID, err := purchaseOrderInstallmentID(body)
-		if err != nil {
-			return err
-		}
-		if seen[installmentID] {
-			return telemetry.NewCause("duplicate purchase order installment identity")
-		}
-		seen[installmentID] = true
-		var owner int64
-		err = tx.QueryRow(ctx, `SELECT p.olist_id FROM replica.purchase_order_installments i
- JOIN replica.purchase_orders p ON p.id=i.purchase_order_id WHERE i.account_id=$1 AND i.olist_id=$2`, account, installmentID).Scan(&owner)
-		if err == nil && owner != id {
-			return telemetry.NewCause("duplicate purchase order installment identity")
-		}
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return err
-		}
-	}
-	return purchaseOrderInstallments.storeChildPage(ctx, tx, account, id, revision, revision,
-		ListPage{Items: installments}, true,
-		childCollection{detail: true, source: authoritativeObservation, identify: purchaseOrderInstallmentFields,
-			parentCheck: "installments"})
+	return PurchaseOrders.storeCollection(ctx, tx, account, id, revision, revision, item, "parcelas", purchaseOrderInstallments,
+		authoritativeObservation, snapshotRow(purchaseOrderInstallments))
 }
 
 func storePurchaseOrderItemRow(ctx context.Context, tx Tx, account string, parentID, ordinal, revision int64, body []byte) (bool, error) {
@@ -199,30 +162,6 @@ func storePurchaseOrderItemRow(ctx context.Context, tx Tx, account string, paren
  WHERE replica.observation_is_current(i.revision,excluded.revision,NULL,NULL)`,
 		account, parentID, ordinal, json.RawMessage(body), revision, link.product, product.Present(), link.service)
 	return tag.RowsAffected() == 1, err
-}
-
-func purchaseOrderInstallmentID(body []byte) (int64, error) {
-	item, err := decodeObject(body, telemetry.NewCause("invalid purchase order installment identity"))
-	if err != nil {
-		return 0, err
-	}
-	identity, err := olistReference(item["id"])
-	if err != nil || identity.ID() <= 0 {
-		return 0, telemetry.NewCause("invalid purchase order installment identity")
-	}
-	return identity.ID(), nil
-}
-
-func purchaseOrderInstallmentFields(body []byte) (fields, int64, error) {
-	var item fields
-	if json.Unmarshal(body, &item) != nil || item == nil {
-		return nil, 0, telemetry.NewCause("invalid purchase order installment")
-	}
-	id, err := purchaseOrderInstallmentID(body)
-	if err != nil {
-		return nil, 0, err
-	}
-	return item, id, nil
 }
 
 func StorePurchaseOrderMarkers(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
