@@ -4590,6 +4590,7 @@ var inventory = []Item{
 	{Key: Key{Kind: "relation", Scope: "caixa", Olist: "conta"}},
 	{Key: Key{Kind: "relation", Scope: "caixa", Olist: "contato"}},
 	{Key: Key{Kind: "relation", Scope: "caixa", Olist: "marcadores"}},
+	{Key: Key{Kind: "relation", Scope: "categorias", Olist: "categoriaPai"}},
 	{Key: Key{Kind: "relation", Scope: "contas-pagar", Olist: "categoria"}},
 	{Key: Key{Kind: "relation", Scope: "contas-pagar", Olist: "contato"}},
 	{Key: Key{Kind: "relation", Scope: "contas-pagar", Olist: "marcadores"}},

@@ -207,7 +207,7 @@ func TestProductReferencePresence(t *testing.T) {
   JOIN replica.tags tag ON (tag.account_id,tag.id)=(t.account_id,t.tag_id)
   JOIN replica.products p ON p.account_id=t.account_id AND p.id=t.product_id
   WHERE t.account_id=$1 AND p.olist_id=800 AND t.deleted_at IS NULL ORDER BY t.ordinal LIMIT 1),
- (SELECT product_id IS NOT NULL FROM replica.product_manufacturing m
+ (SELECT product_id IS NOT NULL FROM replica.product_manufacturing_items m
   JOIN replica.products p ON p.account_id=m.account_id AND p.id=m.parent_product_id
   WHERE m.account_id=$1 AND p.olist_id=800 AND m.deleted_at IS NULL ORDER BY m.ordinal LIMIT 1)`,
 			firstReplicaAccount).Scan(&tagGroup, &component); err != nil {
@@ -733,7 +733,7 @@ func TestProductProductionNullKeepsComponents(t *testing.T) {
 	}
 	state := func() (live int, stages string) {
 		t.Helper()
-		if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM replica.product_manufacturing m
+		if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM replica.product_manufacturing_items m
   WHERE (m.account_id,m.parent_product_id)=(p.account_id,p.id) AND m.deleted_at IS NULL),
  COALESCE((SELECT string_agg(s.description,',' ORDER BY s.ordinal) FROM replica.product_manufacturing_stages s
   WHERE (s.account_id,s.product_id)=(p.account_id,p.id) AND s.deleted_at IS NULL),'')
@@ -822,7 +822,7 @@ func TestReferencePresenceInListAndDetailWriters(t *testing.T) {
 	// The order list writes the contact of its list item.
 	orders, _ := replica.ResourceByName(replica.Orders.Name)
 	orderContact := func() *int64 {
-		return id(`SELECT customer_id FROM replica.orders WHERE account_id=$1 AND olist_id=42`)
+		return id(`SELECT contact_id FROM replica.orders WHERE account_id=$1 AND olist_id=42`)
 	}
 	storePage(orders, `{"id":42,"numeroPedido":11,"cliente":{"id":7,"nome":"Customer"}}`)
 	if orderContact() == nil {
@@ -875,7 +875,7 @@ func TestReferencePresenceInListAndDetailWriters(t *testing.T) {
 
 	// The category detail writes its parent.
 	categoryParent := func() *int64 {
-		return id(`SELECT product_category_id FROM replica.product_categories WHERE account_id=$1 AND olist_id=60`)
+		return id(`SELECT parent_category_id FROM replica.product_categories WHERE account_id=$1 AND olist_id=60`)
 	}
 	category := storeDetail(t, replica.ProductCategories.Name)
 	writeCategory := func(extra string) {

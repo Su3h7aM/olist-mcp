@@ -147,7 +147,7 @@ func storeCRMActionFields(ctx context.Context, tx Tx, account string, id, revisi
 	if err := storePayloadLinks(ctx, tx, crmActions, account, id, revision, item, relations); err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `UPDATE replica.crm_actions SET created_at=$2,date=$3,completed_at=$4 WHERE id=$1`,
+	_, err = tx.Exec(ctx, `UPDATE replica.crm_actions SET created_at=$2,occurred_at=$3,completed_at=$4 WHERE id=$1`,
 		id, created, date, completed)
 	return err
 }
@@ -162,7 +162,7 @@ func storeCRMAnnotationFields(ctx context.Context, tx Tx, account string, id, re
 	if err := storePayloadLinks(ctx, tx, crmAnnotations, account, id, revision, item, []payloadRelation{crmAnnotationUser}); err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `UPDATE replica.crm_annotations SET date=$2 WHERE id=$1`, id, date)
+	_, err = tx.Exec(ctx, `UPDATE replica.crm_annotations SET occurred_at=$2 WHERE id=$1`, id, date)
 	return err
 }
 

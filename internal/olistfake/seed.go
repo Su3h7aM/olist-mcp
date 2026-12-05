@@ -172,7 +172,7 @@ func resourceQuery(spec replica.ResourceSpec, specs map[string]replica.ResourceS
 	}
 	categoryParent := "0::bigint"
 	if spec.Resource == replica.ProductCategories {
-		join += " LEFT JOIN " + relationName(spec.Name) + " category_parent ON category_parent.id=r0.product_category_id AND category_parent.account_id=r0.account_id"
+		join += " LEFT JOIN " + relationName(spec.Name) + " category_parent ON category_parent.id=r0.parent_category_id AND category_parent.account_id=r0.account_id"
 		categoryParent = "COALESCE(category_parent.olist_id,0)"
 	}
 	slices.Reverse(ids)

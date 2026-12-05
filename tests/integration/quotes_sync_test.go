@@ -164,14 +164,14 @@ func TestQuoteSync(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx)
-	statement := `SELECT q.quote_number,q.status,q.date::text,q.next_contact_at::text,q.model_name,
- q.total_amount::text,q.subtotal_amount::text,q.note,q.introduction,
+	statement := `SELECT q.quote_number,q.status,q.date::text,q.next_contact_date::text,q.model_name,
+ q.total_amount::text,q.subtotal_amount::text,q.notes,q.introduction,
  q.signature->>'saudacao',q.alternative_address->>'endereco',q.commercial_conditions->>'tipo',q.general_conditions->>'validade',
  q.extras_description,q.extras_total_amount::text,q.discount_amount::text,q.freight_amount::text,q.net_weight::text,q.gross_weight::text,
  c.olist_id::text,pl.olist_id::text,tt.olist_id::text,se.olist_id::text,ca.olist_id::text,sm.olist_id::text,fm.olist_id::text,
  EXISTS (SELECT FROM replica.quote_markers m WHERE (m.account_id,m.quote_id)=(q.account_id,q.id)
    AND m.ordinal=0 AND m.deleted_at IS NULL AND m.description='Reviewed'),q.detail IS NOT NULL,q.detail_pending,
- i.quantity::text,i.unit_price::text,i.quote_additional_description,i.availability_term::text,p.olist_id::text
+ i.quantity::text,i.unit_price_amount::text,i.additional_description,i.availability_term::text,p.olist_id::text
  FROM replica.quotes q
  JOIN replica.contacts c ON c.account_id=q.account_id AND c.id=q.contact_id
  JOIN replica.price_lists pl ON pl.account_id=q.account_id AND pl.id=q.price_list_id
@@ -239,7 +239,7 @@ func TestQuoteSync(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM replica.quote_template_items i
  JOIN replica.quote_templates t ON t.account_id=i.account_id AND t.id=i.quote_template_id
  JOIN replica.products p ON p.account_id=i.account_id AND p.id=i.product_id
- WHERE i.deleted_at IS NULL AND t.model_name='Template A' AND i.quantity=1 AND i.unit_price=10
+ WHERE i.deleted_at IS NULL AND t.model_name='Template A' AND i.quantity=1 AND i.unit_price_amount=10
  AND p.olist_id=1 AND i.raw#>>'{produto,id}'='1'`).Scan(&templateItems); err != nil || templateItems != 2 {
 		t.Fatalf("quote template items = %d: %v", templateItems, err)
 	}

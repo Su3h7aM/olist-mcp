@@ -56,9 +56,9 @@ var (
 	stockMovementTypedFields = []typedField{
 		stockMovementTypeCodes.textField(typedField{column: "type", detailPath: "tipo", enum: stockMovementTypeScope}),
 		{column: "quantity", cast: "numeric", detailPath: "quantidade"},
-		{column: "price", cast: "numeric", detailPath: "preco", money: true},
-		{column: "date_time", detailPath: "data", transform: invoiceTimestamp},
-		{column: "note", detailPath: "observacao"},
+		{column: "price_amount", cast: "numeric", detailPath: "preco", money: true},
+		{column: "occurred_at", detailPath: "data", transform: invoiceTimestamp},
+		{column: "notes", detailPath: "observacao"},
 		{column: "user_name", detailPath: "usuario"},
 		{column: "origin", detailPath: "origem"},
 		{column: "origin_description", detailPath: "origemDescricao"},
@@ -280,7 +280,7 @@ func (r Resource) storeStockMovementWindow(ctx context.Context, tx Tx, account s
 	}
 	return r.storeChildPage(ctx, tx, account, stockItemID, parentRevision, revision, page, true, childCollection{
 		identify: identify, observe: storeStockMovementLinks,
-		retire: &retireWindow{column: "date_time", from: bounds.RetireFrom, to: bounds.RetireTo},
+		retire: &retireWindow{column: "occurred_at", from: bounds.RetireFrom, to: bounds.RetireTo},
 	})
 }
 

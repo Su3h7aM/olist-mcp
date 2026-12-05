@@ -21,8 +21,8 @@ func TestMarkerAndPaymentRegistry(t *testing.T) {
 		{Payables, Resource{Name: "payable_markers"}, "payable_id", []string{"description"}},
 		{crmSubjects, Resource{Name: "crm_subject_markers"}, "crm_subject_id", []string{"description", "color"}},
 		{cashEntries, Resource{Name: "cash_entry_markers"}, "cash_entry_id", []string{"description"}},
-		{Orders, orderIntegratedPayments, "order_id", []string{"amount", "payment_instrument_code", "intermediary_cnpj", "authorization_code", "card_brand_code"}},
-		{invoices, invoiceIntegratedPayments, "invoice_id", []string{"amount", "payment_instrument_code", "intermediary_cnpj", "authorization_code", "card_brand_code"}},
+		{Orders, orderIntegratedPayments, "order_id", []string{"amount", "payment_instrument_code", "intermediary_tax_id", "authorization_code", "card_brand_code"}},
+		{invoices, invoiceIntegratedPayments, "invoice_id", []string{"amount", "payment_instrument_code", "intermediary_tax_id", "authorization_code", "card_brand_code"}},
 	} {
 		spec, ok := ResourceByName(test.child.Name)
 		if !ok || spec.Parent != test.parent || spec.ListOperation != "" {
@@ -49,7 +49,7 @@ func TestMarkerAndPaymentRegistry(t *testing.T) {
 func TestSnapshotAssignmentsReplaceEveryColumn(t *testing.T) {
 	spec, _ := ResourceByName(orderIntegratedPayments.Name)
 	got := snapshotAssignments(spec.typedFields, "c")
-	want := ",amount=excluded.amount,payment_instrument_code=excluded.payment_instrument_code,intermediary_cnpj=excluded.intermediary_cnpj" +
+	want := ",amount=excluded.amount,payment_instrument_code=excluded.payment_instrument_code,intermediary_tax_id=excluded.intermediary_tax_id" +
 		",authorization_code=excluded.authorization_code,card_brand_code=excluded.card_brand_code"
 	if got != want {
 		t.Fatalf("payment assignments = %s", got)

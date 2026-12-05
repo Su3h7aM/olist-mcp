@@ -74,7 +74,7 @@ func TestBusinessFieldMigration(t *testing.T) {
 		{secondReplicaAccount, 1, "0000-00-00", ""},
 	} {
 		var typed, legacy string
-		err := pool.QueryRow(ctx, `SELECT COALESCE(created_at::text,''), COALESCE(detail->>'data','')
+		err := pool.QueryRow(ctx, `SELECT COALESCE(order_date::text,''), COALESCE(detail->>'data','')
  FROM replica.orders WHERE account_id=$1 AND olist_id=$2`, row.account, row.id).Scan(&typed, &legacy)
 		if err != nil || typed != row.date || legacy != row.legacy {
 			t.Fatalf("legacy order %s/%d has typed %q and detail %q: %v", row.account, row.id, typed, legacy, err)
@@ -83,7 +83,7 @@ func TestBusinessFieldMigration(t *testing.T) {
 	checkBusinessValues(t, pool, `SELECT invalid_count::text FROM order_date_migration_counts WHERE account_id=$1`, "2", "1")
 	checkBusinessValues(t, pool, `SELECT COALESCE(tax_id,'')||':'||tax_id_display FROM replica.contacts WHERE account_id=$1 AND olist_id=1`,
 		"12345678000004:12.345.678/0000-04", ":12.345.678/0000-05")
-	checkBusinessValues(t, pool, `SELECT COALESCE(cpf,'') FROM replica.sellers WHERE account_id=$1 AND olist_id=1`, "01234567890", "")
+	checkBusinessValues(t, pool, `SELECT COALESCE(tax_id,'') FROM replica.sellers WHERE account_id=$1 AND olist_id=1`, "01234567890", "")
 	checkBusinessValues(t, pool, `SELECT COALESCE(sku,'') FROM replica.products WHERE account_id=$1 AND olist_id=1`, "", "keep")
 	assertBusinessSchema(t, pool)
 }
@@ -128,7 +128,7 @@ func TestBusinessFieldIngress(t *testing.T) {
 	} {
 		observe("orders", first, `{"id":1,"numeroPedido":12,"dataCriacao":`+jsonString(form.input)+`}`, 1, false)
 		observe("orders", secondReplicaAccount, `{"id":1,"numeroPedido":12,"data":`+jsonString(form.input)+`}`, 1, true)
-		checkBusinessValues(t, pool, `SELECT COALESCE(created_at::text,'') FROM replica.orders WHERE account_id=$1 AND olist_id=1`, form.want, form.want)
+		checkBusinessValues(t, pool, `SELECT COALESCE(order_date::text,'') FROM replica.orders WHERE account_id=$1 AND olist_id=1`, form.want, form.want)
 		body, err := query.NewOrders(pool).Read(ctx, secondReplicaAccount, replica.GetOrder, 1, nil)
 		var detail struct{ Data string }
 		if err != nil || json.Unmarshal(body, &detail) != nil || detail.Data != form.input {
@@ -145,7 +145,7 @@ func TestBusinessFieldIngress(t *testing.T) {
 
 	observe("sellers", first, `{"id":1,"contato":{"id":2,"cpfCnpj":"012.345.678-90"}}`, 1, false)
 	observe("sellers", secondReplicaAccount, `{"id":1,"contato":{"id":2,"cpfCnpj":"12.345.678/0000-04"}}`, 1, false)
-	checkBusinessValues(t, pool, `SELECT COALESCE(cpf,'') FROM replica.sellers WHERE account_id=$1 AND olist_id=1`, "01234567890", "")
+	checkBusinessValues(t, pool, `SELECT COALESCE(tax_id,'') FROM replica.sellers WHERE account_id=$1 AND olist_id=1`, "01234567890", "")
 
 	observe("products", first, `{"id":1,"sku":"keep"}`, 1, true)
 	observe("products", first, `{"id":1,"sku":""}`, 1, true)
@@ -169,17 +169,17 @@ func jsonString(value string) string {
 // business fields of the replica usable in filters.
 func assertBusinessSchema(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
-	dateFields := strings.Fields(`orders.created_at receivables.issue_date receivables.due_date payables.issue_date payables.due_date
+	dateFields := strings.Fields(`orders.order_date receivables.issue_date receivables.due_date payables.issue_date payables.due_date
  invoices.issue_date invoices.expected_date cash_entries.date cash_entries.accrual_date bank_statements.date
- quotes.date quotes.next_contact_at purchase_orders.date purchase_orders.expected_date service_orders.date
- service_orders.expected_date service_orders.completed_at contacts.created_at shipments.date picking_orders.issue_date`)
+ quotes.date quotes.next_contact_date purchase_orders.date purchase_orders.expected_date service_orders.date
+ service_orders.expected_at service_orders.completion_date contacts.created_at shipments.date picking_orders.issue_date`)
 	keyFields := strings.Fields(`receivables.status receivables.document_number payables.status payables.document_number invoices.status invoices.type
  cash_entries.type quotes.status quotes.quote_number purchase_orders.status purchase_orders.number service_orders.status service_orders.service_order_number
- contacts.status contacts.tax_id products.status products.sku picking_orders.status sellers.cpf`)
+ contacts.status contacts.tax_id products.status products.sku picking_orders.status sellers.tax_id`)
 	for _, field := range dateFields {
 		table, column, _ := strings.Cut(field, ".")
 		want := "date"
-		if field == "contacts.created_at" || field == "service_orders.expected_date" {
+		if field == "contacts.created_at" || field == "service_orders.expected_at" {
 			want = "timestamp with time zone"
 		}
 		var kind string
@@ -203,7 +203,7 @@ func assertBusinessSchema(t *testing.T, pool *pgxpool.Pool) {
 	}
 	var generated string
 	if err := pool.QueryRow(t.Context(), `SELECT data_type||':'||is_generated FROM information_schema.columns
- WHERE table_schema='replica' AND table_name='order_items' AND column_name='line_total'`).Scan(&generated); err != nil || generated != "numeric:ALWAYS" {
-		t.Errorf("order_items.line_total = %q, want a generated numeric column: %v", generated, err)
+ WHERE table_schema='replica' AND table_name='order_items' AND column_name='total_amount'`).Scan(&generated); err != nil || generated != "numeric:ALWAYS" {
+		t.Errorf("order_items.total_amount = %q, want a generated numeric column: %v", generated, err)
 	}
 }

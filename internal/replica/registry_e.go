@@ -27,7 +27,7 @@ var (
 	productCosts               = Resource{Name: "product_costs"}
 	productTags                = Resource{Name: "product_tags"}
 	productKitItems            = Resource{Name: "product_kit_items"}
-	productManufacturing       = Resource{Name: "product_manufacturing"}
+	productManufacturing       = Resource{Name: "product_manufacturing_items"}
 	productSuppliers           = Resource{Name: "product_suppliers"}
 	productManufacturingStages = Resource{Name: "product_manufacturing_stages"}
 	productAttachments         = Resource{Name: "product_attachments"}
@@ -45,10 +45,10 @@ var productCostFields = []typedField{
 	{column: "date", cast: "date", detailPath: "data"},
 	{column: "current_balance", cast: "numeric", detailPath: "saldoAtual", money: true},
 	{column: "previous_balance", cast: "numeric", detailPath: "saldoAnterior", money: true},
-	{column: "cost_price", cast: "numeric", detailPath: "precoCusto", money: true},
-	{column: "average_cost", cast: "numeric", detailPath: "custoMedio", money: true},
-	{column: "sales_price", cast: "numeric", detailPath: "precoVenda", money: true},
-	{column: "recoverable_taxes", cast: "numeric", detailPath: "impostosRecuperaveis", money: true},
+	{column: "cost_price_amount", cast: "numeric", detailPath: "precoCusto", money: true},
+	{column: "average_cost_amount", cast: "numeric", detailPath: "custoMedio", money: true},
+	{column: "sales_price_amount", cast: "numeric", detailPath: "precoVenda", money: true},
+	{column: "recoverable_tax_amount", cast: "numeric", detailPath: "impostosRecuperaveis", money: true},
 }
 
 func parityGroupE() []ResourceSpec {
@@ -98,7 +98,7 @@ func parityGroupE() []ResourceSpec {
 				{column: "action", detailPath: "acao"},
 				{column: "origin", detailPath: "origem"},
 				{column: "origin_description", detailPath: "descricaoOrigem"},
-				{column: "date_time", cast: "timestamptz", detailPath: "dataHora"},
+				{column: "occurred_at", cast: "timestamptz", detailPath: "dataHora"},
 			},
 			Relations: []ResourceRelation{{"product_id", Products}},
 			Detail:    DetailPolicy{Operation: ListProductChangeLogs, StoreChild: productChangeLogs.storeProductChild},
@@ -369,7 +369,7 @@ func storeProductManufacturingRow(ctx context.Context, tx Tx, account string, pr
 	}
 	quantity := projectInsert([]typedField{productQuantity})
 	// An absent component keeps the stored product; a present 0 or null clears it.
-	_, err = tx.Exec(ctx, `INSERT INTO replica.product_manufacturing AS m
+	_, err = tx.Exec(ctx, `INSERT INTO replica.product_manufacturing_items AS m
  (account_id,parent_product_id,ordinal,raw,revision,synced_at,missed_scans,product_id,service_id`+quantity.columns+`)
  SELECT $1,$2,$3,r,$5,statement_timestamp(),0,CASE WHEN $7 THEN $6::bigint END,CASE WHEN $7 THEN $8::bigint END`+quantity.values+`
  FROM (SELECT $4::jsonb r) s

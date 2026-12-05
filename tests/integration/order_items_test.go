@@ -60,7 +60,7 @@ func TestOrderItemObservations(t *testing.T) {
 		var checked, gotPending bool
 		var gotTotals []string
 		err = tx.QueryRow(ctx, `SELECT COALESCE(o.items_revision,0), o.items_checked_at IS NOT NULL, o.detail_pending,
- ARRAY(SELECT COALESCE(i.line_total::text,'null') FROM replica.order_items i WHERE i.order_id=o.id ORDER BY i.ordinal)
+ ARRAY(SELECT COALESCE(i.total_amount::text,'null') FROM replica.order_items i WHERE i.order_id=o.id ORDER BY i.ordinal)
  FROM replica.orders o WHERE o.olist_id=$1`, id).Scan(&gotRevision, &checked, &gotPending, &gotTotals)
 		if err != nil || gotRevision != revision || checked != (revision != 0) || gotPending != pending || !slices.Equal(gotTotals, totals) {
 			t.Fatalf("account %s: items revision %d, checked %t, pending %t, totals %v: %v", account, gotRevision, checked, gotPending, gotTotals, err)
@@ -174,7 +174,7 @@ func TestOrderItemObservationMigration(t *testing.T) {
 		t.Fatalf("order stayed queued after a fresh detail: %v", err)
 	}
 	var total string
-	if err := pool.QueryRow(ctx, `SELECT line_total::text FROM replica.order_items`).Scan(&total); err != nil || total != "6.640625" {
+	if err := pool.QueryRow(ctx, `SELECT total_amount::text FROM replica.order_items`).Scan(&total); err != nil || total != "6.640625" {
 		t.Fatalf("legacy line total %q: %v", total, err)
 	}
 }

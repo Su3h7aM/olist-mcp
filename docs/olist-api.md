@@ -62,6 +62,14 @@ The pilot checked the upstream facts on 2026-12-05, on one account.
 - Payable `formaPagamento.id` and receiving-list `forma` use the `payment_form_codes` lookup. Each Swagger definition includes its own selection of codes. `meioPagamento.id` identifies a payment channel from `/meios-recebimento`.
 - An order can use payment form ID `1`, named `Múltiplas`. The replica can keep this ID as a stub with no form code. A sweep never deletes it. The installments hold the individual form IDs.
 
+## Replica names
+
+Migration 082 uses `contact_id` and `ecommerce_channel_id` for the links on orders. `product_categories.parent_category_id` links to the parent category, and `product_manufacturing_items` holds the components of a manufactured product. `contact_type_memberships` links contacts to the `contact_types` catalogue. The two tables represent the membership and the contact type from `/contatos/tipos`.
+
+Monetary fields use `amount` or an `_amount` suffix. `total_amount` holds a document total. Service orders use `listed_amount` for the value in the list and `total_amount` for the total in the detail. Purchase orders use `freight_amount` for `frete` and `sale_freight_amount` for `pvFrete`. The meaning of `pvFrete` is unconfirmed. The pinned Swagger gives its type only.
+
+Date fields use `date` or `_date`. Timestamps use `_at`. Orders use `order_date`, and service orders use `expected_at` for the timestamp in `dataPrevista`. Portuguese field names in HTTP responses follow Olist.
+
 ## Replica list publication
 
 The HTTP mirror serves the last fresh list while a full sweep runs. The sweep

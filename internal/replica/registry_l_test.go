@@ -70,10 +70,10 @@ func TestParityGroupLRegistry(t *testing.T) {
 		}
 	}
 	wantFields := []string{
-		"status", "date", "expected_date", "amount", "service_order_number", "service_total", "service_order_total",
-		"parts_total", "equipment", "equipment_serial_number", "problem_description", "notes", "quote", "quoted",
+		"status", "date", "expected_at", "listed_amount", "service_order_number", "service_amount", "total_amount",
+		"parts_amount", "equipment", "equipment_serial_number", "problem_description", "notes", "quote", "quoted",
 		"service_notes", "internal_notes", "commission_rate", "commission_amount",
-		"discount", "service_location_id", "completed_at", "technician",
+		"discount_amount", "service_location_id", "completion_date", "technician",
 	}
 	if len(spec.typedFields) != len(wantFields) {
 		t.Fatalf("typed fields = %+v", spec.typedFields)

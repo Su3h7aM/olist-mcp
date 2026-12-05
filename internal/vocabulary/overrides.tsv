@@ -20,8 +20,8 @@ field	-	"atualizarContaRecorrente"	update_recurring_account
 field	-	"atualizarVariacoes"	update_variants
 field	-	"bairro"	neighborhood
 field	-	"banco"	bank
-field	-	"baseIcms"	icms_base
-field	-	"baseIcmsSt"	icms_st_base
+field	-	"baseIcms"	icms_base_amount
+field	-	"baseIcmsSt"	icms_st_base_amount
 field	-	"bordero"	bank_batch
 field	-	"cClassTribIbsCbs"	c_class_trib_ibs_cbs
 field	-	"cStat"	c_stat
@@ -41,7 +41,7 @@ field	-	"classeIPI"	ipi_class
 field	-	"cliente"	customer
 field	-	"clienteConsumidorFinal"	final_consumer
 field	-	"cnpj"	cnpj
-field	-	"cnpjIntermediador"	intermediary_cnpj
+field	-	"cnpjIntermediador"	intermediary_tax_id
 field	-	"cnpjPagamentoInstituicao"	payment_institution_cnpj
 field	-	"codigo"	code
 field	-	"codigoAnvisa"	anvisa_code
@@ -72,10 +72,10 @@ field	-	"contatos"	contacts
 field	-	"controlar"	control
 field	-	"cor"	color
 field	-	"cpfCnpj"	tax_id
-field	-	"cpfMae"	mother_cpf
-field	-	"cpfPai"	father_cpf
+field	-	"cpfMae"	mother_tax_id
+field	-	"cpfPai"	father_tax_id
 field	-	"cstIbsCbs"	cst_ibs_cbs
-field	-	"custoMedio"	average_cost
+field	-	"custoMedio"	average_cost_amount
 field	-	"custos"	costs
 field	-	"data"	date
 field	-	"dataAlteracao"	updated_at
@@ -83,13 +83,13 @@ field	-	"dataAtualizacao"	updated_at
 field	-	"dataCheckout"	checkout_at
 field	-	"dataCompetencia"	accrual_date
 field	-	"dataConcluida"	completed_at
-field	-	"dataConclusao"	completed_at
+field	-	"dataConclusao"	completion_date
 field	-	"dataCriacao"	created_at
 field	-	"dataEmissao"	issue_date
 field	-	"dataEntrega"	delivery_date
 field	-	"dataEnvio"	shipping_date
 field	-	"dataFaturamento"	billing_date
-field	-	"dataHora"	date_time
+field	-	"dataHora"	occurred_at
 field	-	"dataInclusao"	included_at
 field	-	"dataInicio"	start_date
 field	-	"dataLimiteDespacho"	shipping_deadline_at
@@ -97,7 +97,7 @@ field	-	"dataLiquidacao"	settlement_date
 field	-	"dataNascimento"	birth_date
 field	-	"dataPrevista"	expected_date
 field	-	"dataPrevistaEntrega"	estimated_delivery_date
-field	-	"dataProximoContato"	next_contact_at
+field	-	"dataProximoContato"	next_contact_date
 field	-	"dataSeparacao"	separated_at
 field	-	"dataVencimento"	due_date
 field	-	"departamento"	department
@@ -105,8 +105,8 @@ field	-	"deposito"	deposit
 field	-	"depositos"	deposits
 field	-	"desconsideraSaldo"	ignore_balance
 field	-	"desconsiderar"	disregard
-field	-	"desconto"	discount
-field	-	"descrComplementarOrc"	quote_additional_description
+field	-	"desconto"	discount_amount
+field	-	"descrComplementarOrc"	additional_description
 field	-	"descricao"	description
 field	-	"descricaoComplementar"	additional_description
 field	-	"descricaoOrigem"	source_description
@@ -164,7 +164,6 @@ field	-	"formaRecebimento"	receiving_form
 field	-	"formas"	forms
 field	-	"formasFrete"	freight_methods
 field	-	"fornecedores"	suppliers
-field	-	"frete"	freight
 field	-	"fretePagoEmpresa"	company_paid_freight
 field	-	"fretePorConta"	freight_payer
 field	-	"garantia"	warranty
@@ -224,8 +223,8 @@ field	-	"idsExpedicoes"	shipment_ids
 field	-	"idsNotasFiscais"	invoice_ids
 field	-	"idsPedidos"	order_ids
 field	-	"ie"	state_registration
-field	-	"impostosRecuperaveis"	recoverable_taxes
-field	-	"infoAdicional"	additional_info
+field	-	"impostosRecuperaveis"	recoverable_tax_amount
+field	-	"infoAdicional"	additional_description
 field	-	"informacoesAdicionais"	additional_information
 field	-	"inicial"	initial
 field	-	"inscricaoEstadual"	state_registration
@@ -243,7 +242,7 @@ field	-	"lancarContas"	create_entries
 field	-	"lancarEstoque"	create_stock_entries
 field	-	"largura"	width
 field	-	"limit"	limit
-field	-	"limiteCredito"	credit_limit
+field	-	"limiteCredito"	credit_limit_amount
 field	-	"link"	link
 field	-	"linkAcesso"	access_link
 field	-	"linkBoleto"	bank_slip_link
@@ -305,7 +304,6 @@ field	-	"ocorrencia"	occurrence
 field	-	"offset"	offset
 field	-	"orcado"	quoted
 field	-	"orcar"	quote
-field	-	"ordem"	order
 field	-	"origem"	origin
 field	-	"origemDescricao"	origin_description
 field	-	"origemPedido"	order_source
@@ -329,12 +327,12 @@ field	-	"possuiAvisoRecebimento"	has_delivery_receipt
 field	-	"possuiReserva"	has_reservation
 field	-	"possuiValorDeclarado"	has_declared_value
 field	-	"prazoDisponibilidade"	availability_term
-field	-	"preco"	price
-field	-	"precoCusto"	cost_price
+field	-	"preco"	price_amount
+field	-	"precoCusto"	cost_price_amount
 field	-	"precoCustoMedio"	average_cost_price
-field	-	"precoPromocional"	promotional_price
-field	-	"precoUnitario"	unit_price
-field	-	"precoVenda"	sales_price
+field	-	"precoPromocional"	promotional_price_amount
+field	-	"precoUnitario"	unit_price_amount
+field	-	"precoVenda"	sales_price_amount
 field	-	"precos"	prices
 field	-	"producao"	production
 field	-	"produto"	product
@@ -342,7 +340,7 @@ field	-	"produtoPai"	parent_product
 field	-	"produtos"	products
 field	-	"profissao"	profession
 field	-	"proximaAcao"	next_action
-field	-	"pvFrete"	freight_amount
+field	-	"pvFrete"	sale_freight_amount
 field	-	"qtdVolumes"	volume_count
 field	-	"quantidade"	quantity
 field	-	"quantidadeGerada"	generated_quantity
@@ -400,11 +398,11 @@ field	-	"totalAcoes"	action_count
 field	-	"totalAnotacoes"	annotation_count
 field	-	"totalLancamentos"	entry_count
 field	-	"totalLancamentosConciliados"	reconciled_entry_count
-field	-	"totalOrdemServico"	service_order_total
-field	-	"totalPecas"	piece_count
-field	-	"totalPedidoCompra"	purchase_order_total
-field	-	"totalProdutos"	product_total
-field	-	"totalServicos"	service_total
+field	-	"totalOrdemServico"	total_amount
+field	-	"totalPecas"	parts_amount
+field	-	"totalPedidoCompra"	total_amount
+field	-	"totalProdutos"	product_amount
+field	-	"totalServicos"	service_amount
 field	-	"transacao"	transaction
 field	-	"transportador"	carrier
 field	-	"tributacao"	taxation
@@ -420,7 +418,7 @@ field	-	"validade"	expiration_date
 field	-	"valor"	amount
 field	-	"valorAcrescimo"	addition_amount
 field	-	"valorBaseDiferimento"	deferred_base_amount
-field	-	"valorDeclarado"	declared_value
+field	-	"valorDeclarado"	declared_amount
 field	-	"valorDesconto"	discount_amount
 field	-	"valorFaturado"	billed_amount
 field	-	"valorFrete"	freight_amount
@@ -437,7 +435,7 @@ field	-	"valorIpi"	ipi_amount
 field	-	"valorIssqn"	issqn_amount
 field	-	"valorJuro"	interest_amount
 field	-	"valorMaximo"	maximum_amount
-field	-	"valorNotaComImpostos"	invoice_amount_with_taxes
+field	-	"valorNotaComImpostos"	total_amount_with_taxes
 field	-	"valorOutras"	other_amount
 field	-	"valorOutrasDespesas"	other_expense_amount
 field	-	"valorPago"	paid_amount
@@ -452,9 +450,9 @@ field	-	"valorTotalCBS"	cbs_total_amount
 field	-	"valorTotalComImpostos"	total_amount_with_taxes
 field	-	"valorTotalIBSUF"	state_ibs_total_amount
 field	-	"valorTotalICMSFCPDestino"	destination_icms_fcp_total_amount
-field	-	"valorTotalPedido"	order_total_amount
+field	-	"valorTotalPedido"	total_amount
 field	-	"valorTotalProdutos"	product_total_amount
-field	-	"valorUnitario"	unit_price
+field	-	"valorUnitario"	unit_price_amount
 field	-	"variacoes"	variants
 field	-	"venda"	sale
 field	-	"vendedor"	seller
@@ -472,6 +470,47 @@ filter	-	"eq"	eq
 filter	-	"gte"	gte
 filter	-	"in"	in
 filter	-	"lte"	lte
+field	#/components/schemas/AtualizarCrmEstagioRequestModel	"ordem"	sort_order
+field	#/components/schemas/AtualizarOrdemServicoRequestModel	"dataPrevista"	expected_at
+field	#/components/schemas/BaseNotaFiscalModel	"valor"	total_amount
+field	#/components/schemas/CriarCrmEstagioRequestModel	"ordem"	sort_order
+field	#/components/schemas/CriarOrcamentoModelRequest	"observacao"	notes
+field	#/components/schemas/CriarOrdemCompraModelRequest	"frete"	freight_amount
+field	#/components/schemas/CriarOrdemServicoRequestModel	"dataPrevista"	expected_at
+field	#/components/schemas/CriarPedidoModelRequest	"data"	order_date
+field	#/components/schemas/CrmAnotacaoResponseModel	"data"	occurred_at
+field	#/components/schemas/CrmEstagioResponseModel	"ordem"	sort_order
+field	#/components/schemas/CrmProximaAcaoModel	"data"	occurred_at
+field	#/components/schemas/ExpedicaoResponseModel	"dataEmissao"	issued_at
+field	#/components/schemas/ExtrasOrcamentoRequestModel	"frete"	freight_amount
+field	#/components/schemas/IntermediadorModel	"cnpj"	tax_id
+field	#/components/schemas/IntermediadorResponseModel	"cnpj"	tax_id
+field	#/components/schemas/ListagemCategoriasReceitaDespesaResponseModel	"grupo"	group_name
+field	#/components/schemas/ListagemContasPagarResponseModel	"saldo"	balance_amount
+field	#/components/schemas/ListagemContasReceberResponseModel	"saldo"	balance_amount
+field	#/components/schemas/ListagemCrmAssuntoAcoesResponseModel	"data"	occurred_at
+field	#/components/schemas/ListagemIntermediadoresResponseModel	"cnpj"	tax_id
+field	#/components/schemas/ListagemNotaFiscalModelResponse	"valor"	total_amount
+field	#/components/schemas/ListagemOrdemServicoResponseModel	"dataPrevista"	expected_at
+field	#/components/schemas/ListagemOrdemServicoResponseModel	"valor"	listed_amount
+field	#/components/schemas/ListagemPedidoModelResponse	"dataCriacao"	order_date
+field	#/components/schemas/ListagemPedidoModelResponse	"valor"	total_amount
+field	#/components/schemas/ListarModelosOrcamentoModelResponse	"observacao"	notes
+field	#/components/schemas/ListarOrdemCompraModelResponse	"frete"	freight_amount
+field	#/components/schemas/LogMovimentacaoEstoqueResponseModel	"data"	occurred_at
+field	#/components/schemas/LogMovimentacaoEstoqueResponseModel	"observacao"	notes
+field	#/components/schemas/ObterContaPagarModelResponse	"saldo"	balance_amount
+field	#/components/schemas/ObterContaReceberResponseModel	"saldo"	balance_amount
+field	#/components/schemas/ObterIntermediadorResponseModel	"cnpj"	tax_id
+field	#/components/schemas/ObterItemNotaFiscalModelResponse	"obs"	notes
+field	#/components/schemas/ObterNotaFiscalModelResponse	"valor"	total_amount
+field	#/components/schemas/ObterOrcamentoModelResponse	"observacao"	notes
+field	#/components/schemas/ObterOrdemCompraModelResponse	"frete"	freight_amount
+field	#/components/schemas/ObterOrdemServicoModelResponse	"dataPrevista"	expected_at
+field	#/components/schemas/ObterPedidoModelResponse	"data"	order_date
+field	#/components/schemas/OrdemCompraItemModelResponse	"preco"	unit_price_amount
+field	#/components/schemas/OrdemServicoRequestModel	"dataPrevista"	expected_at
+field	#/components/schemas/PedidoModel	"data"	order_date
 module	-	"CRM"	crm
 module	-	"Caixa"	cash
 module	-	"Categorias de receita e despesa"	revenue_expense_categories
@@ -842,6 +881,7 @@ query	-	"statusCrm"	crm_status
 query	-	"tipo"	type
 query	-	"tipoData"	date_type
 query	gateway	"contas"	accounts
+relation	categorias	"categoriaPai"	parent_category	product_categories
 relation	caixa	"anexos"	attachments	cash_entry_attachments
 relation	caixa	"categoria"	revenue_expense_category	revenue_expense_categories
 relation	caixa	"conta"	financial_account	financial_accounts
@@ -930,7 +970,7 @@ relation	ordem-servico	"idDeposito"	deposit	deposits
 relation	ordem-servico	"idListaPreco"	price_list	price_lists
 relation	ordem-servico	"marcadores"	markers	service_order_markers
 relation	ordem-servico	"vendedor"	seller_contact	contacts
-relation	pedidos	"cliente"	customer	contacts
+relation	pedidos	"cliente"	contact	contacts
 relation	pedidos	"deposito"	deposit	deposits
 relation	pedidos	"ecommerce"	ecommerce_channel	ecommerce_channels
 relation	pedidos	"intermediador"	intermediary	intermediaries
@@ -954,7 +994,7 @@ relation	pedidos/pagamento.parcelas	"meioPagamento"	payment_channel	payment_chan
 relation	produtos	"anexos"	attachments	product_attachments
 relation	produtos	"categoria"	product_category	product_categories
 relation	produtos	"custos"	costs	product_costs
-relation	produtos	"fabricado"	manufacturing	product_manufacturing
+relation	produtos	"fabricado"	manufacturing_items	product_manufacturing_items
 relation	produtos	"fornecedores"	suppliers	product_suppliers
 relation	produtos	"kit"	kit_items	product_kit_items
 relation	produtos	"logs-alteracao"	change_logs	product_change_logs
@@ -1165,7 +1205,7 @@ table	pedidos	"pagamento.parcelas"	order_installments
 table	pedidos	"pagamentosIntegrados"	order_integrated_payments
 table	produtos	"anexos"	product_attachments
 table	produtos	"custos"	product_costs
-table	produtos	"fabricado"	product_manufacturing
+table	produtos	"fabricado"	product_manufacturing_items
 table	produtos	"fornecedores"	product_suppliers
 table	produtos	"kit"	product_kit_items
 table	produtos	"logs-alteracao"	product_change_logs

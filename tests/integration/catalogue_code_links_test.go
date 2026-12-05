@@ -214,7 +214,7 @@ func TestServiceStatusWordsAndOrderCodeLinks(t *testing.T) {
 	w.detail(w.revision(), "orders", 11, `{"id":11,"numeroPedido":1,"cliente":{"id":4},"itens":[],"pagamento":{"formaRecebimento":{"id":1,"nome":"Múltiplas"}}}`)
 	w.detail(w.revision(), "contacts", 4, `{"id":4,"situacao":"E"}`)
 	if n := w.count(`SELECT count(*) FROM replica.orders o
- JOIN replica.contacts c ON (c.account_id,c.id)=(o.account_id,o.customer_id)
+ JOIN replica.contacts c ON (c.account_id,c.id)=(o.account_id,o.contact_id)
  JOIN replica.payment_forms m ON (m.account_id,m.id)=(o.account_id,o.payment_form_id)
  WHERE o.account_id=$1 AND o.olist_id=11 AND c.status='E' AND c.deleted_at IS NULL
  AND m.olist_id=1 AND m.name='Múltiplas' AND m.payment_form_code IS NULL AND m.list_revision IS NULL`); n != 1 {

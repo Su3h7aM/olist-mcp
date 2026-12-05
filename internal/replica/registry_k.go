@@ -43,11 +43,11 @@ var quoteTypedFields = []typedField{
 	{column: "quote_number", detailPath: "numeroProposta"},
 	quoteStatusField,
 	{column: "date", cast: "date", detailPath: "data"},
-	{column: "next_contact_at", cast: "date", detailPath: "dataProximoContato"},
+	{column: "next_contact_date", cast: "date", detailPath: "dataProximoContato"},
 	{column: "model_name", detailPath: "nomeModelo"},
 	{column: "total_amount", cast: "numeric", detailPath: "valorTotal", money: true},
 	{column: "subtotal_amount", cast: "numeric", detailPath: "valorSubtotal", detailOnly: true, money: true},
-	{column: "note", detailPath: "observacao", detailOnly: true},
+	{column: "notes", detailPath: "observacao", detailOnly: true},
 	{column: "introduction", detailPath: "introducao", detailOnly: true},
 	{column: "signature", cast: "jsonb", detailPath: "assinatura", detailOnly: true},
 	{column: "alternative_address", cast: "jsonb", detailPath: "enderecoAlternativo", detailOnly: true},
@@ -64,8 +64,8 @@ var quoteTypedFields = []typedField{
 // An item has no Olist identity: the position in the proposal is its key.
 var quoteItemTypedFields = []typedField{
 	{column: "quantity", cast: "numeric", detailPath: "quantidade"},
-	{column: "unit_price", cast: "numeric", detailPath: "valorUnitario", money: true},
-	{column: "quote_additional_description", detailPath: "descrComplementarOrc"},
+	{column: "unit_price_amount", cast: "numeric", detailPath: "valorUnitario", money: true},
+	{column: "additional_description", detailPath: "descrComplementarOrc"},
 	{column: "availability_term", cast: "bigint", detailPath: "prazoDisponibilidade"},
 }
 

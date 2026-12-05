@@ -50,12 +50,12 @@ var childShapeExceptions = map[string]string{
 }
 
 // roleRelations lists the relations that carry a business role instead of the
-// target table. The foreign-key column follows the role (customer_id,
+// target table. The foreign-key column follows the role (parent_category_id,
 // parent_product_id, responsible_user_id), and that is the existing schema.
 var roleRelations = map[string]string{
 	"carrier_contact":  "a document names a carrier contact",
 	"variant":          "the product detail names other product IDs as its variants",
-	"customer":         "the contact of an order is its customer (orders.customer_id)",
+	"parent_category":  "the parent of a category is another category (product_categories.parent_category_id)",
 	"parent_product":   "the parent of a product is another product (products.parent_product_id)",
 	"responsible_user": "a CRM action has an owner and a responsible user (crm_actions.responsible_user_id)",
 	"supplier_contact": "a product supplier names a contact (product_suppliers.supplier_contact_id)",

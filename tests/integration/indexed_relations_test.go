@@ -133,18 +133,22 @@ func testCompositeRelationUpgrade(t *testing.T, pool *pgxpool.Pool) {
 	}
 }
 
+const setOrderContact = `UPDATE replica.orders SET contact_id = (
+ SELECT id FROM replica.contacts WHERE account_id = $2 AND olist_id = 1
+) WHERE account_id = $1 AND olist_id = 1`
+
 func testCompositeRelation(t *testing.T, pool *pgxpool.Pool) {
 	ctx := t.Context()
-	_, err := pool.Exec(ctx, setOrderCustomer, firstReplicaAccount, secondReplicaAccount)
-	if fkErr := requireReplicaSQLState(t, err, "23503"); fkErr.ConstraintName != "orders_customer_id_fkey" {
+	_, err := pool.Exec(ctx, setOrderContact, firstReplicaAccount, secondReplicaAccount)
+	if fkErr := requireReplicaSQLState(t, err, "23503"); fkErr.ConstraintName != "orders_contact_id_fkey" {
 		t.Fatalf("cross-account update = %v, want the customer foreign key violation", err)
 	}
-	result, err := pool.Exec(ctx, `UPDATE replica.orders SET customer_id = NULL WHERE account_id = $1 AND olist_id = 1`, firstReplicaAccount)
+	result, err := pool.Exec(ctx, `UPDATE replica.orders SET contact_id = NULL WHERE account_id = $1 AND olist_id = 1`, firstReplicaAccount)
 	if err != nil || result.RowsAffected() != 1 {
 		t.Fatalf("cleared the customer of %d orders, want 1: %v", result.RowsAffected(), err)
 	}
 	var customerID int64
-	if err := pool.QueryRow(ctx, setOrderCustomer+` RETURNING customer_id`, firstReplicaAccount, firstReplicaAccount).Scan(&customerID); err != nil {
+	if err := pool.QueryRow(ctx, setOrderContact+` RETURNING contact_id`, firstReplicaAccount, firstReplicaAccount).Scan(&customerID); err != nil {
 		t.Fatalf("set the customer from the same account: %v", err)
 	}
 }
@@ -231,6 +235,14 @@ func replicaSnapshot(t *testing.T, pool *pgxpool.Pool) (map[uint32]uint32, map[u
 // lookup: TestCodeLookupSeedAndReferences checks it.
 func replicaRelations(t *testing.T, pool *pgxpool.Pool) []replica.Relation {
 	t.Helper()
+	price, total, amount, sortOrder := "price", "total_value", "value", "order"
+	var latest bool
+	if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT FROM schema_migrations WHERE name = $1)`, replicaNamingMigration).Scan(&latest); err != nil {
+		t.Fatal(err)
+	}
+	if latest {
+		price, total, amount, sortOrder = "price_amount", "total_amount", "amount", "sort_order"
+	}
 	rows, err := pool.Query(t.Context(), `
 SELECT child.relname, a.attname, parent.relname
 FROM pg_constraint fk
@@ -255,15 +267,15 @@ ORDER BY child.relname, a.attname`, codeLookupTables())
 		case "contacts":
 			maps.Copy(relation.TargetFields, map[string]string{"name": "text", "code": "text", "tax_id": "text", "status": "text", "person_type": "text", "email": "text", "phone": "text"})
 		case "products":
-			maps.Copy(relation.TargetFields, map[string]string{"description": "text", "sku": "text", "status": "text", "price": "numeric"})
+			maps.Copy(relation.TargetFields, map[string]string{"description": "text", "sku": "text", "status": "text", price: "numeric"})
 		case "orders":
-			relation.TargetFields["total_value"] = "numeric"
+			relation.TargetFields[total] = "numeric"
 		case "shipments":
 			relation.TargetFields["identification"] = "text"
 		case "receivables", "payables":
-			maps.Copy(relation.TargetFields, map[string]string{"status": "text", "value": "numeric"})
+			maps.Copy(relation.TargetFields, map[string]string{"status": "text", amount: "numeric"})
 		case "crm_stages":
-			maps.Copy(relation.TargetFields, map[string]string{"description": "text", "order": "bigint"})
+			maps.Copy(relation.TargetFields, map[string]string{"description": "text", sortOrder: "bigint"})
 		case "picking_orders":
 			relation.TargetFields["status"] = "bigint"
 		case "stock_items":
@@ -352,22 +364,22 @@ func checkRegistryRelations(t *testing.T, relations []replica.Relation, schema m
 func testRelationCheckFailures(t *testing.T, pool *pgxpool.Pool) {
 	ctx := t.Context()
 	relation := replica.Relation{
-		SourceTable: "orders", SourceColumn: "customer_id", TargetTable: "contacts",
+		SourceTable: "orders", SourceColumn: "contact_id", TargetTable: "contacts",
 		TargetFields: map[string]string{"phone": "text"},
 	}
 	for _, test := range []struct{ name, sql, want string }{
-		{"missing foreign key", `ALTER TABLE replica.orders DROP CONSTRAINT orders_customer_id_fkey`, "missing enforced composite foreign key"},
-		{"single column foreign key", `ALTER TABLE replica.orders DROP CONSTRAINT orders_customer_id_fkey,
-		 ADD CONSTRAINT orders_customer_id_fkey FOREIGN KEY (customer_id) REFERENCES replica.contacts (id)`, "missing enforced composite foreign key"},
-		{"full match", `ALTER TABLE replica.orders DROP CONSTRAINT orders_customer_id_fkey,
-		 ADD CONSTRAINT orders_customer_id_fkey FOREIGN KEY (account_id, customer_id) REFERENCES replica.contacts (account_id, id) MATCH FULL`, "missing enforced composite foreign key"},
-		{"unvalidated foreign key", `ALTER TABLE replica.orders DROP CONSTRAINT orders_customer_id_fkey,
-		 ADD CONSTRAINT orders_customer_id_fkey FOREIGN KEY (account_id, customer_id) REFERENCES replica.contacts (account_id, id) NOT VALID`, "missing enforced composite foreign key"},
+		{"missing foreign key", `ALTER TABLE replica.orders DROP CONSTRAINT orders_contact_id_fkey`, "missing enforced composite foreign key"},
+		{"single column foreign key", `ALTER TABLE replica.orders DROP CONSTRAINT orders_contact_id_fkey,
+		 ADD CONSTRAINT orders_contact_id_fkey FOREIGN KEY (contact_id) REFERENCES replica.contacts (id)`, "missing enforced composite foreign key"},
+		{"full match", `ALTER TABLE replica.orders DROP CONSTRAINT orders_contact_id_fkey,
+		 ADD CONSTRAINT orders_contact_id_fkey FOREIGN KEY (account_id, contact_id) REFERENCES replica.contacts (account_id, id) MATCH FULL`, "missing enforced composite foreign key"},
+		{"unvalidated foreign key", `ALTER TABLE replica.orders DROP CONSTRAINT orders_contact_id_fkey,
+		 ADD CONSTRAINT orders_contact_id_fkey FOREIGN KEY (account_id, contact_id) REFERENCES replica.contacts (account_id, id) NOT VALID`, "missing enforced composite foreign key"},
 		{"disabled native triggers", `ALTER TABLE replica.orders DISABLE TRIGGER ALL`, "missing enforced composite foreign key"},
-		{"index key order", `DROP INDEX replica.orders_account_id_customer_id_idx;
-		 CREATE INDEX ON replica.orders (customer_id, account_id)`, "missing index"},
-		{"partial index", `DROP INDEX replica.orders_account_id_customer_id_idx;
-		 CREATE INDEX ON replica.orders (account_id, customer_id) WHERE deleted_at IS NULL`, "missing index"},
+		{"index key order", `DROP INDEX replica.orders_account_id_contact_id_idx;
+		 CREATE INDEX ON replica.orders (contact_id, account_id)`, "missing index"},
+		{"partial index", `DROP INDEX replica.orders_account_id_contact_id_idx;
+		 CREATE INDEX ON replica.orders (account_id, contact_id) WHERE deleted_at IS NULL`, "missing index"},
 		{"target type", `ALTER TABLE replica.contacts RENAME COLUMN phone TO fixture_phone;
 		 ALTER TABLE replica.contacts ADD COLUMN phone bigint`, "missing or incorrect typed target columns [phone]"},
 	} {

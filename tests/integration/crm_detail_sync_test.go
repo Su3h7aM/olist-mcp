@@ -153,7 +153,7 @@ func TestCRMDetailSync(t *testing.T) {
 		`SELECT action_completed::text FROM replica.crm_actions WHERE olist_id=100`: "true",
 		`SELECT date_type FROM replica.crm_actions WHERE olist_id=100`:              "D",
 		`SELECT date_type FROM replica.crm_actions WHERE olist_id=101`:              "N",
-		`SELECT date::text FROM replica.crm_actions WHERE olist_id=100`:             "2026-12-01 12:30:00+00",
+		`SELECT occurred_at::text FROM replica.crm_actions WHERE olist_id=100`:      "2026-12-01 12:30:00+00",
 		`SELECT created_at::text FROM replica.crm_actions WHERE olist_id=100`:       "2026-11-20 11:00:00+00",
 		`SELECT completed_at::text FROM replica.crm_actions WHERE olist_id=100`:     "2026-11-25 03:00:00+00",
 		`SELECT detail_pending::text FROM replica.crm_actions WHERE olist_id=100`:   "false",
@@ -163,9 +163,9 @@ func TestCRMDetailSync(t *testing.T) {
 		`SELECT u.olist_id::text FROM replica.crm_actions a JOIN replica.users u ON u.id=a.responsible_user_id WHERE a.olist_id=100`: "6",
 		`SELECT s.olist_id::text FROM replica.crm_actions a JOIN replica.crm_subjects s ON s.id=a.crm_subject_id
   WHERE a.olist_id=100`: "42",
-		`SELECT detail->>'idAssunto' FROM replica.crm_actions WHERE olist_id=100`: "42",
-		`SELECT annotation FROM replica.crm_annotations WHERE olist_id=200`:       "Customer asked for a discount",
-		`SELECT date::text FROM replica.crm_annotations WHERE olist_id=200`:       "2026-11-22 03:00:00+00",
+		`SELECT detail->>'idAssunto' FROM replica.crm_actions WHERE olist_id=100`:  "42",
+		`SELECT annotation FROM replica.crm_annotations WHERE olist_id=200`:        "Customer asked for a discount",
+		`SELECT occurred_at::text FROM replica.crm_annotations WHERE olist_id=200`: "2026-11-22 03:00:00+00",
 		`SELECT s.olist_id::text FROM replica.crm_annotations a JOIN replica.crm_subjects s ON s.id=a.crm_subject_id
   WHERE a.olist_id=200`: "42",
 		`SELECT m.description||':'||m.color FROM replica.crm_subject_markers m JOIN replica.crm_subjects s

@@ -33,7 +33,7 @@ var shipmentPackageFields = []typedField{
 	{column: "status", detailPath: "situacao"},
 	{column: "object_type", detailPath: "tipoObjeto"},
 	// The contract gives no zone for this local Olist date-time.
-	{column: "issue_date", detailPath: "dataEmissao", transform: invoiceTimestamp},
+	{column: "issued_at", detailPath: "dataEmissao", transform: invoiceTimestamp},
 	// Packaging has no readable Olist target, so its identity is data.
 	{column: "packaging_id", cast: "bigint", detailPath: "volume,embalagem,id"},
 	packagingTypeCodes.integerField(typedField{column: "packaging_type", detailPath: "volume,embalagem,tipo", enum: packagingTypeScope}),
@@ -47,7 +47,7 @@ var shipmentPackageFields = []typedField{
 	{column: "tracking_code", detailPath: "logistica,codigoRastreio"},
 	{column: "tracking_url", detailPath: "logistica,urlRastreio"},
 	{column: "has_declared_value", cast: "boolean", detailPath: "logistica,possuiValorDeclarado"},
-	{column: "declared_value", cast: "numeric", detailPath: "logistica,valorDeclarado", money: true},
+	{column: "declared_amount", cast: "numeric", detailPath: "logistica,valorDeclarado", money: true},
 	{column: "has_delivery_receipt", cast: "boolean", detailPath: "logistica,possuiAvisoRecebimento"},
 }
 

@@ -21,7 +21,7 @@ func TestInvoiceSync(t *testing.T) {
 	pool := newOrderReplicaPool(t)
 	ctx := t.Context()
 	targetFields := map[string]map[string]string{
-		"invoices": {"number": "text"}, "orders": {"order_number": "bigint"}, "purchase_orders": {"number": "text"}, "service_orders": {"service_order_number": "text"}, "products": {"price": "numeric"}, "services": {"name": "text"}, "contacts": {"tax_id": "text"},
+		"invoices": {"number": "text"}, "orders": {"order_number": "bigint"}, "purchase_orders": {"number": "text"}, "service_orders": {"service_order_number": "text"}, "products": {"price_amount": "numeric"}, "services": {"name": "text"}, "contacts": {"tax_id": "text"},
 		"sellers": {"name": "text"}, "shipping_methods": {"type": "text"}, "freight_methods": {"code": "text"},
 		"intermediaries": {"name": "text"}, "transaction_types": {"name": "text"}, "payment_forms": {"status": "text"},
 		"payment_channels": {"type": "text"}, "ecommerce_channels": {"sales_channel": "text"},
@@ -144,8 +144,8 @@ func TestInvoiceSync(t *testing.T) {
 	}
 	for _, account := range []string{firstReplicaAccount, secondReplicaAccount} {
 		var invoice, item, marker, contact, shipping, product, anonymous, origin, issuedAt string
-		err := pool.QueryRow(ctx, `SELECT i.number||','||i.amount||','||i.icms_amount||','||i.issue_date,
- it.quantity||','||it.unit_price||','||it.icms_tax_amount, marker.description,
+		err := pool.QueryRow(ctx, `SELECT i.number||','||i.total_amount||','||i.icms_amount||','||i.issue_date,
+ it.quantity||','||it.unit_price_amount||','||it.icms_tax_amount, marker.description,
  c.olist_id::text, s.olist_id::text, p.olist_id::text, n.description, i.origin_id,
  to_char(i.included_at AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS')
  FROM replica.invoices i

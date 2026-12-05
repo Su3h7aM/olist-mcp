@@ -105,7 +105,7 @@ func TestReceivablesSync(t *testing.T) {
 		var contact, gotBalance, paid string
 		var count int
 		var updated time.Time
-		err = tx.QueryRow(ctx, `SELECT c.name,r.balance::text,r.paid_amount::text,r.olist_updated_at,count(*) OVER ()
+		err = tx.QueryRow(ctx, `SELECT c.name,r.balance_amount::text,r.paid_amount::text,r.olist_updated_at,count(*) OVER ()
  FROM replica.receivables r JOIN replica.contacts c ON c.id=r.contact_id WHERE r.olist_id=42`).Scan(&contact, &gotBalance, &paid, &updated, &count)
 		if err != nil || contact != account || gotBalance != balance || paid != "1.12" || count != 1 || !updated.Equal(time.Date(2026, 1, day, 13, 0, 0, 0, time.UTC)) {
 			t.Fatalf("replica got contact %q, balance %q, paid %q, updated %v, rows %d: %v", contact, gotBalance, paid, updated, count, err)

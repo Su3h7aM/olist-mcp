@@ -68,7 +68,7 @@ func TestOrderReplicaObservations(t *testing.T) {
 	}
 	defer tx.Rollback(ctx)
 	rows, err := tx.Query(ctx, `SELECT c.name,pr.sku,i.quantity::text
- FROM replica.orders p JOIN replica.contacts c ON p.customer_id=c.id
+ FROM replica.orders p JOIN replica.contacts c ON p.contact_id=c.id
  JOIN replica.order_items i ON i.order_id=p.id JOIN replica.products pr ON i.product_id=pr.id
  WHERE p.olist_id=42`)
 	if err != nil {

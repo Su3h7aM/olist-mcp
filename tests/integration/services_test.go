@@ -23,7 +23,7 @@ import (
 // serviceLinkTables are the tables whose rows name a product or a service.
 var serviceLinkTables = []string{
 	"invoice_items", "order_items", "picking_order_items", "price_list_exceptions", "product_kit_items",
-	"product_manufacturing", "purchase_order_items", "quote_items", "quote_template_items", "stock_items",
+	"product_manufacturing_items", "purchase_order_items", "quote_items", "quote_template_items", "stock_items",
 }
 
 // requireCatalogueRows checks the Olist IDs that one catalogue table holds for
@@ -70,7 +70,7 @@ func TestServiceSyncMovesItsProductRow(t *testing.T) {
 
 	w.page(w.revision(), replica.Services.Name, `{"id":7,"nome":"Setup","situacao":"ATIVO"}`)
 	moved := []string{"invoice_items", "order_items", "picking_order_items", "price_list_exceptions",
-		"product_kit_items", "product_manufacturing", "purchase_order_items", "quote_items", "stock_items"}
+		"product_kit_items", "product_manufacturing_items", "purchase_order_items", "quote_items", "stock_items"}
 	check := func() {
 		t.Helper()
 		requireCatalogueRows(t, pool, "products", firstReplicaAccount, 8)
@@ -141,7 +141,7 @@ func TestServiceComponentsAndPriceListExceptions(t *testing.T) {
 	requireCatalogueRows(t, pool, "products", firstReplicaAccount, 1)
 	requireCatalogueRows(t, pool, "services", firstReplicaAccount, 7, 8)
 	requireServiceLinks(t, pool, firstReplicaAccount, 7, "product_kit_items", "price_list_exceptions")
-	requireServiceLinks(t, pool, firstReplicaAccount, 8, "product_manufacturing")
+	requireServiceLinks(t, pool, firstReplicaAccount, 8, "product_manufacturing_items")
 }
 
 // The service detail route answers an ordinary product, and a service delete

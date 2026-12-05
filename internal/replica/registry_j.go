@@ -30,8 +30,8 @@ var priceListTypedFields = []typedField{
 }
 
 var priceListExceptionTypedFields = []typedField{
-	{column: "price", detailPath: "preco", cast: "numeric", money: true},
-	{column: "promotional_price", detailPath: "precoPromocional", cast: "numeric", money: true},
+	{column: "price_amount", detailPath: "preco", cast: "numeric", money: true},
+	{column: "promotional_price_amount", detailPath: "precoPromocional", cast: "numeric", money: true},
 }
 
 var orderInstallmentTypedFields = []typedField{

@@ -66,8 +66,8 @@ func TestParityGroupNRegistry(t *testing.T) {
 		t.Fatalf("collections = %+v, want %+v", spec.Collections, wantCollections)
 	}
 	wantFields := []string{
-		"status", "number", "date", "discount", "freight", "product_total", "total", "expected_date",
-		"freight_payer", "notes", "internal_notes", "freight_amount",
+		"status", "number", "date", "discount_amount", "freight_amount", "product_amount", "total_amount", "expected_date",
+		"freight_payer", "notes", "internal_notes", "sale_freight_amount",
 	}
 	if len(spec.typedFields) != len(wantFields) {
 		t.Fatalf("typed fields = %+v", spec.typedFields)
@@ -83,7 +83,7 @@ func TestParityGroupNRegistry(t *testing.T) {
 		column   string
 		fields   []string
 	}{
-		{purchaseOrderItems, PurchaseOrders, "purchase_order_id", []string{"gtin", "quantity", "unit_price", "ipi"}},
+		{purchaseOrderItems, PurchaseOrders, "purchase_order_id", []string{"gtin", "quantity", "unit_price_amount", "ipi"}},
 		{purchaseOrderInstallments, PurchaseOrders, "purchase_order_id", []string{"number", "days", "due_date", "amount", "accounting_account_id", "payment_instrument", "notes"}},
 	} {
 		child, ok := ResourceByName(test.resource.Name)

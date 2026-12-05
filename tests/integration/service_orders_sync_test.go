@@ -196,9 +196,9 @@ func TestServiceOrderSync(t *testing.T) {
 	}
 	defer tx.Rollback(ctx)
 	rows, err := tx.Query(ctx, `SELECT s.account_id::text,c.name,se.name,cat.description,rm.name,pl.description,d.description,
- s.status,s.date::text,s.expected_date::text,s.amount::text,s.service_order_number,s.service_total::text,s.service_order_total::text,s.parts_total::text,
+ s.status,s.date::text,s.expected_at::text,s.listed_amount::text,s.service_order_number,s.service_amount::text,s.total_amount::text,s.parts_amount::text,
  s.equipment,s.equipment_serial_number,s.problem_description,s.notes,s.quote,s.quoted,s.service_notes,s.internal_notes,
- s.commission_rate::text,s.commission_amount::text,s.detail->>'idForma',s.detail->>'idContaContabil',s.discount::text,s.service_location_id,s.completed_at::text,s.technician,
+ s.commission_rate::text,s.commission_amount::text,s.detail->>'idForma',s.detail->>'idContaContabil',s.discount_amount::text,s.service_location_id,s.completion_date::text,s.technician,
  m.description,s.detail IS NOT NULL,s.detail_pending
  FROM replica.service_orders s
  JOIN replica.service_order_markers m ON (m.account_id,m.service_order_id)=(s.account_id,s.id) AND m.ordinal=0 AND m.deleted_at IS NULL

@@ -68,7 +68,7 @@ var pickingItemTypedFields = []typedField{
 	{column: "quantity", cast: "numeric", detailPath: "quantidade"},
 	{column: "unit", detailPath: "unidade"},
 	{column: "location", detailPath: "localizacao"},
-	{column: "additional_info", detailPath: "infoAdicional"},
+	{column: "additional_description", detailPath: "infoAdicional"},
 }
 
 func parityGroupP() []ResourceSpec {

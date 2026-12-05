@@ -306,7 +306,7 @@ func TestStockSync(t *testing.T) {
 		var quantity, price, originID string
 		var movedAt time.Time
 		var movedDeposit int64
-		if err := pool.QueryRow(ctx, `SELECT m.type,m.quantity::text,m.price::text,m.date_time,m.user_name,m.origin,
+		if err := pool.QueryRow(ctx, `SELECT m.type,m.quantity::text,m.price_amount::text,m.occurred_at,m.user_name,m.origin,
  m.origin_description,m.origin_type,m.origin_id::text,d.olist_id
  FROM replica.stock_movement_logs m
  JOIN replica.stock_items s ON s.account_id=m.account_id AND s.id=m.stock_item_id

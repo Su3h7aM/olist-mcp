@@ -93,7 +93,7 @@ func TestContactPeopleSync(t *testing.T) {
 		err := pool.QueryRow(ctx, `SELECT c.name,c.trade_name,c.code,c.status,c.person_type,c.crm_status,
  c.state_registration,c.city_registration,c.rg,c.mobile_phone,c.additional_phone,c.invoice_email,c.site,
  c.sex,c.profession,c.birthplace,c.notes,c.contact_notes,c.tax_regime::text,c.marital_status::text,
- c.credit_limit::text,c.birth_date::text,c.created_at::text,c.address->>'municipio',c.billing_address->>'municipio',
+ c.credit_limit_amount::text,c.birth_date::text,c.created_at::text,c.address->>'municipio',c.billing_address->>'municipio',
  c.seller_id IS NOT NULL,c.price_list_id IS NOT NULL,s.name,p.olist_id
  FROM replica.contacts c JOIN replica.sellers s ON s.id=c.seller_id JOIN replica.price_lists p ON p.id=c.price_list_id
  WHERE c.account_id=$1 AND c.olist_id=1`, first).Scan(&got.Name, &got.TradeName, &got.Code, &got.Status,

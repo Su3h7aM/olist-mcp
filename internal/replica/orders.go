@@ -106,21 +106,21 @@ func StoreOrderPage(ctx context.Context, tx Tx, account string, page ListPage, r
 		}
 		if _, err := tx.Exec(ctx, `
 INSERT INTO replica.orders AS p (account_id, olist_id, list_item, revision, list_revision, detail_pending,
- customer_id, carrier_contact_id, seller_id, ecommerce_id`+typed.columns+`)
+ contact_id, carrier_contact_id, seller_id, ecommerce_channel_id`+typed.columns+`)
 SELECT $1, $2, $3, $4, $4, true, $5, $6, $7, $8`+typed.values+` FROM (SELECT $3::jsonb r) s
 ON CONFLICT (account_id, olist_id) DO UPDATE SET
  list_item = excluded.list_item, list_revision = excluded.list_revision`+typed.assignments+`,
- `+referenceAssignment("p", "customer_id", "list_item", "cliente")+`,
+ `+referenceAssignment("p", "contact_id", "list_item", "cliente")+`,
  `+referenceAssignment("p", "carrier_contact_id", "list_item", "transportador")+`,
  `+referenceAssignment("p", "seller_id", "list_item", "vendedor")+`,
- `+referenceAssignment("p", "ecommerce_id", "list_item", "ecommerce")+`,
+ `+referenceAssignment("p", "ecommerce_channel_id", "list_item", "ecommerce")+`,
  detail_pending = p.detail_pending OR (`+changed+`)`+keepItems+`,
  reference_item = CASE WHEN p.detail IS NULL THEN NULL ELSE p.reference_item END,
  revision = CASE WHEN p.detail IS NULL THEN excluded.revision ELSE p.revision END,
  synced_at = excluded.synced_at, deleted_at = NULL, missed_scans=0
 WHERE p.write_revision <= excluded.revision AND (p.deleted_at IS NULL OR p.revision < excluded.revision)
  AND replica.observation_is_current(COALESCE(p.list_revision, 0), excluded.list_revision, NULL, NULL)`,
-			account, id, body, revision, refs["customer_id"], refs["carrier_contact_id"], refs["seller_id"], refs["ecommerce_id"]); err != nil {
+			account, id, body, revision, refs["contact_id"], refs["carrier_contact_id"], refs["seller_id"], refs["ecommerce_channel_id"]); err != nil {
 			return err
 		}
 		if scan != 0 {
@@ -217,7 +217,7 @@ RETURNING id, p.markers_revision IS NOT DISTINCT FROM $4`, args...).Scan(&localI
  SELECT $1,$2,CASE WHEN $7 THEN $3::bigint END,$4,$5,$6,CASE WHEN $7 THEN $8::bigint END`+orderItemProjection.values+` FROM (SELECT $5::jsonb r) item
  ON CONFLICT (order_id,ordinal) DO UPDATE SET raw=excluded.raw,revision=excluded.revision,
  `+catalogueObserved("oi", "$7")+`,
- quantity=excluded.quantity,unit_price=excluded.unit_price
+ quantity=excluded.quantity,unit_price_amount=excluded.unit_price_amount
  WHERE replica.observation_is_current(oi.revision,excluded.revision,NULL,NULL)`,
 				account, localID, link.product, ordinal, item, revision, productRef.Present(), link.service); err != nil {
 				return err
@@ -242,7 +242,7 @@ RETURNING id, p.markers_revision IS NOT DISTINCT FROM $4`, args...).Scan(&localI
 // shared numeric cast like every other number (0109 rule 3).
 var orderItemFields = []typedField{
 	{column: "quantity", cast: "numeric", detailPath: "quantidade"},
-	{column: "unit_price", cast: "numeric", detailPath: "valorUnitario", money: true},
+	{column: "unit_price_amount", cast: "numeric", detailPath: "valorUnitario", money: true},
 }
 
 var orderItemProjection = projectInsert(orderItemFields)

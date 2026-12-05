@@ -22,10 +22,10 @@ type reference struct {
 
 // orderListReferences are the references that the order list response carries.
 var orderListReferences = []payloadRelation{
-	{ResourceRelation{"customer_id", Contacts}, "cliente", true},
+	{ResourceRelation{"contact_id", Contacts}, "cliente", true},
 	{ResourceRelation{"carrier_contact_id", Contacts}, "transportador", true},
 	{ResourceRelation{"seller_id", sellers}, "vendedor", true},
-	{ResourceRelation{"ecommerce_id", ecommerce}, "ecommerce", true},
+	{ResourceRelation{"ecommerce_channel_id", ecommerce}, "ecommerce", true},
 }
 
 func orderReferences(f fields, detail bool) ([]reference, error) {

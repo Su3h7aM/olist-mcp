@@ -93,7 +93,7 @@ func TestOrderSync(t *testing.T) {
 	}
 	initial := wait(time.Unix(0, 0))
 	var name, sku string
-	if err := pool.QueryRow(ctx, `SELECT c.name,p.sku FROM replica.orders o JOIN replica.contacts c ON c.id=o.customer_id
+	if err := pool.QueryRow(ctx, `SELECT c.name,p.sku FROM replica.orders o JOIN replica.contacts c ON c.id=o.contact_id
  JOIN replica.order_items i ON i.order_id=o.id JOIN replica.products p ON p.id=i.product_id WHERE o.olist_id=42`).Scan(&name, &sku); err != nil || name != "Standalone" || sku != "full-sku" {
 		t.Fatalf("resolved dependencies %q %q: %v", name, sku, err)
 	}

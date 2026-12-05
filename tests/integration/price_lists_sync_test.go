@@ -29,11 +29,11 @@ func TestPriceListSync(t *testing.T) {
 			t.Fatalf("missing registry entry for %s", name)
 		}
 		for _, relation := range spec.Relations {
-			targets := map[string]string{"price_lists": "description", "products": "price", "services": "name", "orders": "order_number", "payment_forms": "name", "payment_channels": "type"}
+			targets := map[string]string{"price_lists": "description", "products": "price_amount", "services": "name", "orders": "order_number", "payment_forms": "name", "payment_channels": "type"}
 			fields := map[string]string{}
 			for target, column := range targets {
 				if relation.Target.Name == target {
-					fields[column] = map[string]string{"name": "text", "description": "text", "price": "numeric", "order_number": "bigint", "type": "text"}[column]
+					fields[column] = map[string]string{"name": "text", "description": "text", "price_amount": "numeric", "order_number": "bigint", "type": "text"}[column]
 				}
 			}
 			if len(fields) == 0 {
@@ -133,7 +133,7 @@ func TestPriceListSync(t *testing.T) {
 	for _, account := range []string{firstReplicaAccount, secondReplicaAccount} {
 		var row string
 		err := pool.QueryRow(ctx, `SELECT p.description||','||p.markup_discount_percentage::text||','||
- (e.raw->>'codigo')||','||e.price::text||','||e.promotional_price::text||','||pr.olist_id::text
+ (e.raw->>'codigo')||','||e.price_amount::text||','||e.promotional_price_amount::text||','||pr.olist_id::text
  FROM replica.price_lists p
  JOIN replica.price_list_exceptions e ON e.price_list_id=p.id AND e.account_id=p.account_id
  JOIN replica.products pr ON pr.id=e.product_id AND pr.account_id=p.account_id

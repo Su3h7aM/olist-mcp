@@ -93,7 +93,7 @@ func TestPurchaseOrderSync(t *testing.T) {
 
 	t.Run("percent discount", func(t *testing.T) {
 		var discount string
-		if err := pool.QueryRow(ctx, `SELECT discount::text FROM replica.purchase_orders
+		if err := pool.QueryRow(ctx, `SELECT discount_amount::text FROM replica.purchase_orders
  WHERE account_id=$1 AND olist_id=2`, firstReplicaAccount).Scan(&discount); err != nil || discount != "10.5" {
 			t.Fatalf("percent discount = %q, want 10.5: %v", discount, err)
 		}
@@ -108,11 +108,11 @@ func TestPurchaseOrderSync(t *testing.T) {
 		var notes, internalNotes, pvFreight, installmentID, ledgerID, quantity, unitPrice, ipi, sku string
 		var installmentNumber, days, dueDate, amount, paymentMethod, installmentNotes string
 		var contactID, categoryID, invoiceID int64
-		err := pool.QueryRow(ctx, `SELECT p.status,p.number,p.date::text,p.discount::text,p.freight::text,
- p.product_total::text,p.total::text,p.expected_date::text,p.freight_payer,p.notes,p.internal_notes,p.freight_amount::text,
+		err := pool.QueryRow(ctx, `SELECT p.status,p.number,p.date::text,p.discount_amount::text,p.freight_amount::text,
+ p.product_amount::text,p.total_amount::text,p.expected_date::text,p.freight_payer,p.notes,p.internal_notes,p.sale_freight_amount::text,
  inst.olist_id::text,COALESCE(inst.accounting_account_id::text,''),inst.number::text,inst.days::text,inst.due_date::text,
  inst.amount::text,inst.payment_instrument,inst.notes,
- c.olist_id,pc.olist_id,inv.olist_id,i.quantity::text,i.unit_price::text,i.ipi::text,pr.sku
+ c.olist_id,pc.olist_id,inv.olist_id,i.quantity::text,i.unit_price_amount::text,i.ipi::text,pr.sku
  FROM replica.purchase_orders p
  JOIN replica.contacts c ON c.id=p.contact_id
  JOIN replica.revenue_expense_categories pc ON (pc.account_id,pc.id)=(p.account_id,p.revenue_expense_category_id)

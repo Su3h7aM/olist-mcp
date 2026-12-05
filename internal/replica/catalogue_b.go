@@ -161,7 +161,7 @@ func storeTagFields(ctx context.Context, tx Tx, account string, id, revision int
 	return err
 }
 
-const categoryTreeParentColumn = "product_category_id"
+const categoryTreeParentColumn = "parent_category_id"
 
 func (r Resource) storeCategoryTreePage(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64, incremental bool) error {
 	if r != ProductCategories || page.Page.Offset != 0 || incremental {
@@ -200,7 +200,7 @@ func (r Resource) storeCategoryTreePage(ctx context.Context, tx Tx, account stri
 			path += "->" + name
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO replica.product_categories AS p
- (account_id,olist_id,list_item,revision,list_revision,description,detail_pending,product_category_id,full_path)
+ (account_id,olist_id,list_item,revision,list_revision,description,detail_pending,`+categoryTreeParentColumn+`,full_path)
  SELECT $1,$2,$3,$4,$4,COALESCE(r->>'descricao',r->>'nome'),true,NULL,NULLIF($5,'')
  FROM (SELECT $3::jsonb r) s
  ON CONFLICT (account_id,olist_id) DO UPDATE SET
@@ -354,7 +354,7 @@ func storeCategoryDetailReferences(ctx context.Context, tx Tx, account string, u
 	// A category that does not carry the key keeps the stored parent; a present 0
 	// makes it a root.
 	if parent.Present() {
-		if _, err := tx.Exec(ctx, `UPDATE replica.product_categories SET product_category_id=
+		if _, err := tx.Exec(ctx, `UPDATE replica.product_categories SET `+categoryTreeParentColumn+`=
  (SELECT id FROM replica.product_categories WHERE account_id=$1 AND olist_id=$2)
  WHERE account_id=$1 AND olist_id=$3 AND revision=$4`, account, parentID, upstreamID, revision); err != nil {
 			return err
@@ -384,7 +384,7 @@ func storeCategoryDetailReferences(ctx context.Context, tx Tx, account string, u
 			if _, err := StoreReference(ctx, tx, account, ProductCategories.Name, revision, key, false); err != nil {
 				return err
 			}
-			tag, err := tx.Exec(ctx, `UPDATE replica.product_categories SET product_category_id=
+			tag, err := tx.Exec(ctx, `UPDATE replica.product_categories SET `+categoryTreeParentColumn+`=
   (SELECT id FROM replica.product_categories WHERE account_id=$1 AND olist_id=$3)
   WHERE account_id=$1 AND olist_id=$2 AND revision=$4`, account, id, parent, revision)
 			if err != nil {

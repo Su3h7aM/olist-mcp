@@ -142,7 +142,7 @@ func TestCatalogueLookupSync(t *testing.T) {
 	err = pool.QueryRow(ctx, `SELECT c.name,o.freight_payer,o.tracking_code,o.tracking_url,t.name,e.name,e.sales_channel,
  (SELECT coalesce(shipping_method_id::text,'-') FROM replica.freight_methods WHERE account_id=$1 AND olist_id=31)
  FROM replica.orders o JOIN replica.contacts c ON (c.account_id,c.id)=(o.account_id,o.carrier_contact_id) JOIN replica.transaction_types t ON t.id=o.transaction_type_id
- JOIN replica.ecommerce_channels e ON e.id=o.ecommerce_id WHERE o.account_id=$1 AND o.olist_id=42 AND c.reference_item='{"id":41,"nome":"Carrier"}'`,
+ JOIN replica.ecommerce_channels e ON e.id=o.ecommerce_channel_id WHERE o.account_id=$1 AND o.olist_id=42 AND c.reference_item='{"id":41,"nome":"Carrier"}'`,
 		firstReplicaAccount).Scan(&carrierName, &freightPayer, &trackingCode, &trackingURL, &transactionType, &ecommerceName, &salesChannel, &freightLink)
 	if err != nil || carrierName != "Carrier" || freightPayer != "R" || trackingCode != "TRACK-42" || trackingURL != "https://example.test/42" || transactionType != "Venda" ||
 		ecommerceName != "Loja" || salesChannel != "Site" || freightLink != strconv.FormatInt(shippingID, 10) {

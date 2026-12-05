@@ -68,7 +68,7 @@ func TestParityGroupBRegistry(t *testing.T) {
 		relations   []ResourceRelation
 	}{
 		{Brands, ListBrands, "", false, nil},
-		{ProductCategories, ListCategoryTree, GetCategory, true, []ResourceRelation{{"product_category_id", ProductCategories}}},
+		{ProductCategories, ListCategoryTree, GetCategory, true, []ResourceRelation{{"parent_category_id", ProductCategories}}},
 		{TagGroups, ListTagGroups, "", false, nil},
 		{Tags, ListTags, "", false, []ResourceRelation{{"tag_group_id", TagGroups}}},
 	} {

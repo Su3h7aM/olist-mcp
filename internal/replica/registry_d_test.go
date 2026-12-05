@@ -79,7 +79,7 @@ func TestContactParitySpecs(t *testing.T) {
 	for _, field := range contacts.typedFields {
 		columns[field.column] = true
 	}
-	for _, column := range []string{"trade_name", "state_registration", "mobile_phone", "crm_status", "credit_limit", "created_at", "address", "birth_date"} {
+	for _, column := range []string{"trade_name", "state_registration", "mobile_phone", "crm_status", "credit_limit_amount", "created_at", "address", "birth_date"} {
 		if !columns[column] {
 			t.Errorf("contacts have no typed column %q", column)
 		}

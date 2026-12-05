@@ -4,7 +4,7 @@ import "testing"
 
 func TestPendingDetailOrder(t *testing.T) {
 	for _, tc := range []struct{ resource, date string }{
-		{Orders.Name, "created_at"},
+		{Orders.Name, "order_date"},
 		{Receivables.Name, "issue_date"},
 		{Payables.Name, "issue_date"},
 		{Contacts.Name, "olist_updated_at"},

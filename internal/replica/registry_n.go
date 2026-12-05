@@ -32,21 +32,21 @@ var purchaseOrderTypedFields = []typedField{
 	purchaseOrderStatusCodes.integerField(typedField{column: "status", detailPath: "situacao", enum: purchaseOrderDetailStatusScope, listEnum: purchaseOrderListStatusScope}),
 	{column: "number", detailPath: "numeroPedido", listPath: "numero"},
 	{column: "date", cast: "date", detailPath: "data"},
-	{column: "discount", cast: "numeric", detailPath: "desconto", money: true},
-	{column: "freight", cast: "numeric", detailPath: "frete", money: true},
-	{column: "product_total", cast: "numeric", detailPath: "totalProdutos", money: true},
-	{column: "total", cast: "numeric", detailPath: "totalPedidoCompra", money: true},
+	{column: "discount_amount", cast: "numeric", detailPath: "desconto", money: true},
+	{column: "freight_amount", cast: "numeric", detailPath: "frete", money: true},
+	{column: "product_amount", cast: "numeric", detailPath: "totalProdutos", money: true},
+	{column: "total_amount", cast: "numeric", detailPath: "totalPedidoCompra", money: true},
 	{column: "expected_date", cast: "date", detailPath: "dataPrevista"},
 	freightPayerCodes.textField(typedField{column: "freight_payer", detailPath: "fretePorConta", enum: purchaseOrderFreightScope}),
 	{column: "notes", detailPath: "observacoes"},
 	{column: "internal_notes", detailPath: "observacoesInternas"},
-	{column: "freight_amount", cast: "numeric", detailPath: "pvFrete", detailOnly: true, money: true},
+	{column: "sale_freight_amount", cast: "numeric", detailPath: "pvFrete", detailOnly: true, money: true},
 }
 
 var purchaseOrderItemTypedFields = []typedField{
 	{column: "gtin", detailPath: "gtin"},
 	{column: "quantity", cast: "numeric", detailPath: "quantidade"},
-	{column: "unit_price", cast: "numeric", detailPath: "preco", money: true},
+	{column: "unit_price_amount", cast: "numeric", detailPath: "preco", money: true},
 	{column: "ipi", cast: "numeric", detailPath: "ipi"},
 }
 

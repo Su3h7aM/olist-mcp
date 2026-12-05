@@ -103,7 +103,7 @@ func TestParityGroupHRegistry(t *testing.T) {
 			[]string{"balance", "reserved", "available"}},
 		{StockMovementLogs, StockItems, []ResourceRelation{
 			{"stock_item_id", StockItems}, {"service_id", Services}, {"deposit_id", deposits}},
-			[]string{"type", "quantity", "price", "date_time", "note", "user_name", "origin", "origin_description", "origin_type", "origin_id"}},
+			[]string{"type", "quantity", "price_amount", "occurred_at", "notes", "user_name", "origin", "origin_description", "origin_type", "origin_id"}},
 	}
 	for _, item := range want {
 		spec, ok := ResourceByName(item.resource.Name)

@@ -42,7 +42,7 @@ func TestReplicaNormalizationMigration(t *testing.T) {
  ) AS d JOIN replica.contacts carrier ON (d.account_id,d.carrier_contact_id)=(carrier.account_id,carrier.id)),
  ARRAY(SELECT concat_ws(':',v.olist_id,v.description,COALESCE(p.olist_id,0),v.variant_grid->>0) FROM replica.products v
   LEFT JOIN replica.products p ON (v.account_id,v.parent_product_id)=(p.account_id,p.id) WHERE v.olist_id>20 ORDER BY v.olist_id),
- ARRAY(SELECT concat_ws(':',c.olist_id,p.olist_id,c.cost_price) FROM replica.product_costs c
+ ARRAY(SELECT concat_ws(':',c.olist_id,p.olist_id,c.cost_price_amount) FROM replica.product_costs c
   JOIN replica.products p ON (c.account_id,c.product_id)=(p.account_id,p.id) ORDER BY c.olist_id,p.olist_id),
  (SELECT company FROM replica.deposits WHERE olist_id=30), (SELECT disregard::text FROM replica.deposits WHERE olist_id=30),
  (SELECT description||':'||company||':'||disregard FROM replica.deposits WHERE olist_id=31),

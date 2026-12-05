@@ -32,19 +32,19 @@ func TestListAndDetailTypedParity(t *testing.T) {
 	}{
 		{replica.Orders, `{"id":7,"numeroPedido":123,"situacao":3,"origemPedido":1,"valor":"25.75","dataCriacao":"2026-11-01","ecommerce":{"numeroPedidoEcommerce":"X123"}}`,
 			`{"id":7,"numeroPedido":123,"situacao":3,"origemPedido":1,"valorTotalPedido":25.75,"data":"2026-11-01","ecommerce":{"numeroPedidoEcommerce":"X123"}}`,
-			"order_number,status,origin,total_value,created_at,ecommerce_order_number", `[123, 3, 1, 25.75, "2026-11-01", "X123"]`},
+			"order_number,status,origin,total_amount,order_date,ecommerce_order_number", `[123, 3, 1, 25.75, "2026-11-01", "X123"]`},
 		{replica.Receivables, `{"id":7,"situacao":"aberto","data":"2026-11-01","saldo":25.75,"numeroBanco":"0123"}`,
 			`{"id":7,"situacao":"aberto","data":"2026-11-01","saldo":25.75,"numeroBanco":"0123"}`,
-			"status,issue_date,balance,bank_number", `["aberto", "2026-11-01", 25.75, "0123"]`},
+			"status,issue_date,balance_amount,bank_number", `["aberto", "2026-11-01", 25.75, "0123"]`},
 		{replica.Payables, `{"id":7,"situacao":"aberto","data":"2026-11-01","saldo":25.75}`,
 			`{"id":7,"situacao":"aberto","data":"2026-11-01","saldo":25.75}`,
-			"status,issue_date,balance", `["aberto", "2026-11-01", 25.75]`},
+			"status,issue_date,balance_amount", `["aberto", "2026-11-01", 25.75]`},
 		{replica.Contacts, `{"id":7,"nome":"Example","codigo":"X123","situacao":"A","tipoPessoa":"F","email":"person@example.test","telefone":"1234567"}`,
 			`{"id":7,"nome":"Example","codigo":"X123","situacao":"A","tipoPessoa":"F","email":"person@example.test","telefone":"1234567"}`,
 			"name,code,status,person_type,email,phone", `["Example", "X123", "A", "F", "person@example.test", "1234567"]`},
 		{replica.Products, `{"id":7,"descricao":"Example","sku":"X123","situacao":"A","tipo":"P","precos":{"preco":25.75}}`,
 			`{"id":7,"descricao":"Example","sku":"X123","situacao":"A","tipo":"P","precos":{"preco":25.75}}`,
-			"description,sku,status,type,price", `["Example", "X123", "A", "P", 25.75]`},
+			"description,sku,status,type,price_amount", `["Example", "X123", "A", "P", 25.75]`},
 	} {
 		t.Run(test.resource.Name, func(t *testing.T) {
 			spec, _ := replica.ResourceByName(test.resource.Name)

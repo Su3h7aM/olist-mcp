@@ -125,7 +125,7 @@ func TestPayablesSync(t *testing.T) {
 		var name, paid, balance string
 		var formCode, total int
 		var paymentTypeExists bool
-		err = tx.QueryRow(ctx, `SELECT c.name,p.payment_form_code,p.paid_amount::text,p.balance::text,count(*) OVER (),
+		err = tx.QueryRow(ctx, `SELECT c.name,p.payment_form_code,p.paid_amount::text,p.balance_amount::text,count(*) OVER (),
  EXISTS (SELECT FROM replica.payment_forms WHERE olist_id=p.payment_form_code)
  FROM replica.payables p JOIN replica.contacts c ON c.id=p.contact_id WHERE p.olist_id=2`).Scan(&name, &formCode, &paid, &balance, &total, &paymentTypeExists)
 		if err != nil || name != account || formCode != 5 || paymentTypeExists || paid != wantPaid || balance != "7.25" || total != 1 {

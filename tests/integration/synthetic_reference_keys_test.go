@@ -18,7 +18,7 @@ import (
 func orderReferences(t *testing.T, pool *pgxpool.Pool, account string, order int64) (customer *int64, products []int64) {
 	t.Helper()
 	if err := pool.QueryRow(t.Context(), `SELECT c.olist_id FROM replica.orders o
- LEFT JOIN replica.contacts c ON c.id=o.customer_id AND c.account_id=o.account_id
+ LEFT JOIN replica.contacts c ON c.id=o.contact_id AND c.account_id=o.account_id
  WHERE o.account_id=$1 AND o.olist_id=$2`, account, order).Scan(&customer); err != nil {
 		t.Fatal(err)
 	}

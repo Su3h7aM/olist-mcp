@@ -49,7 +49,7 @@ func TestReviewedRoundTrip(t *testing.T) {
 		{Key{Enum, "query/ListarContasReceberAction/situacao", "aberto"}, "open"},
 		{Key{Enum, "query/ListarContatosAction/situacao", "A"}, "active_with_access"},
 		{Key{Enum, "query/ListarContatosAction/situacao", "B"}, "active"},
-		{Key{Relation, "pedidos", "cliente"}, "customer"},
+		{Key{Relation, "pedidos", "cliente"}, "contact"},
 		{Key{Filter, "", "in"}, "in"},
 	}
 	for _, tc := range cases {

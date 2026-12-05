@@ -140,7 +140,7 @@ func testFinancialReceiptsSync(t *testing.T, parent, child replica.Resource, par
 	}
 	relation := replica.Relation{
 		SourceTable: child.Name, SourceColumn: spec.Relations[0].Column, TargetTable: parent.Name,
-		TargetFields: map[string]string{"id": "bigint", "account_id": "uuid", "status": "text", "value": "numeric"},
+		TargetFields: map[string]string{"id": "bigint", "account_id": "uuid", "status": "text", "amount": "numeric"},
 	}
 	if err := replica.CheckRelations(ctx, pool, []replica.Relation{relation}); err != nil {
 		t.Fatal(err)
