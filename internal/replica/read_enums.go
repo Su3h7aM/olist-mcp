@@ -12,7 +12,7 @@ func (r ResourceSpec) ReadEnums() map[string]ReadEnum {
 	enums := make(map[string]ReadEnum)
 	for _, field := range r.typedFields {
 		if field.enum != "" {
-			enums[field.column] = ReadEnum{Scope: field.enum, Slug: field.customEnum || field.enumSQL != nil}
+			enums[field.column] = ReadEnum{Scope: field.enum, Slug: field.enumSQL != nil}
 		}
 	}
 	return enums

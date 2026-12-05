@@ -55,8 +55,8 @@ var pickingDetailReferences = append(slices.Clone(pickingReferences),
 // the referenced row, because the picking answer must not depend on the other
 // sync having run first.
 var pickingOrderTypedFields = []typedField{
-	codeSlug(pickingStatusCodes, typedField{column: "status", detailPath: "situacao", enum: pickingDetailStatusScope, listEnum: pickingListStatusScope}),
-	codeSlug(pickingCheckoutCodes, typedField{column: "checkout_status", detailPath: "situacaoCheckout", detailOnly: true, enum: pickingCheckoutScope}),
+	pickingStatusCodes.integerField(typedField{column: "status", detailPath: "situacao", enum: pickingDetailStatusScope, listEnum: pickingListStatusScope}),
+	pickingCheckoutCodes.integerField(typedField{column: "checkout_status", detailPath: "situacaoCheckout", detailOnly: true, enum: pickingCheckoutScope}),
 	{column: "freight_method", detailPath: "formaFrete", detailOnly: true},
 	{column: "source_object", detailPath: "objOrigem", detailOnly: true},
 	{column: "source_status", cast: "bigint", detailPath: "situacaoOrigem", detailOnly: true},
@@ -69,10 +69,10 @@ var pickingOrderTypedFields = []typedField{
 	{column: "linked_source_object", detailPath: "objOrigemVinc", listOnly: true},
 	{column: "order_number", cast: "bigint", detailPath: "venda,numero"},
 	{column: "order_date", cast: "date", detailPath: "venda,data"},
-	codeSlug(orderStatusCodes, typedField{column: "order_status", detailPath: "venda,situacao", enum: pickingOrderStatusScope}),
+	orderStatusCodes.integerField(typedField{column: "order_status", detailPath: "venda,situacao", enum: pickingOrderStatusScope}),
 	{column: "invoice_number", cast: "bigint", detailPath: "notaFiscal,numero"},
 	{column: "invoice_issue_date", cast: "date", detailPath: "notaFiscal,dataEmissao"},
-	codeSlug(invoiceStatusCodes, typedField{column: "invoice_status", detailPath: "notaFiscal,situacao", enum: pickingInvoiceStatusScope}),
+	invoiceStatusCodes.integerField(typedField{column: "invoice_status", detailPath: "notaFiscal,situacao", enum: pickingInvoiceStatusScope}),
 	{column: "ecommerce_name", detailPath: "ecommerce,nome"},
 	{column: "ecommerce_order_number", detailPath: "ecommerce,numeroPedidoEcommerce"},
 	{column: "sales_channel_order_number", detailPath: "ecommerce,numeroPedidoCanalVenda"},

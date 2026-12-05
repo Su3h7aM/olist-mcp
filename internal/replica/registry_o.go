@@ -28,7 +28,7 @@ var (
 	crmActionTypedFields = []typedField{
 		{column: "description", detailPath: "descricao"},
 		{column: "action_completed", cast: "boolean", detailPath: "acaoConcluida"},
-		enumSlug(typedField{column: "date_type", detailPath: "tipoData", enum: crmActionDetailType, listEnum: crmActionListType}),
+		crmActionDateTypeCodes.textField(typedField{column: "date_type", detailPath: "tipoData", enum: crmActionDetailType, listEnum: crmActionListType}),
 	}
 	crmAnnotationTypedFields = []typedField{
 		{column: "annotation", detailPath: "anotacao"},

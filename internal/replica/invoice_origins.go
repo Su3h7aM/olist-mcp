@@ -9,7 +9,6 @@ import (
 
 	"github.com/Su3h7aM/olist-mcp/internal/replica/decoded"
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
-	"github.com/Su3h7aM/olist-mcp/internal/vocabulary"
 )
 
 type invoiceOrigin struct {
@@ -25,10 +24,10 @@ func storeInvoiceReference(ctx context.Context, tx Tx, account string, resource 
 }
 
 var invoiceOrigins = []invoiceOrigin{
-	{ResourceRelation{"origin_order_id", Orders}, "sale", storeDocumentReference},
-	{ResourceRelation{"origin_purchase_order_id", PurchaseOrders}, "purchase_order", storeDocumentReference},
-	{ResourceRelation{"origin_invoice_id", invoices}, "invoice", storeInvoiceReference},
-	{ResourceRelation{"origin_service_order_id", ServiceOrders}, "service_order", storeDocumentReference},
+	{ResourceRelation{"origin_order_id", Orders}, "venda", storeDocumentReference},
+	{ResourceRelation{"origin_purchase_order_id", PurchaseOrders}, "pedido_compra", storeDocumentReference},
+	{ResourceRelation{"origin_invoice_id", invoices}, "notafiscal", storeInvoiceReference},
+	{ResourceRelation{"origin_service_order_id", ServiceOrders}, "ordemservico", storeDocumentReference},
 }
 
 // invoiceOriginValues replaces the complete origin when it is observed.
@@ -77,18 +76,15 @@ func storeInvoiceOrigin(ctx context.Context, tx Tx, account string, parent, invo
 	if err != nil {
 		return err
 	}
-	var slug *string
-	if kind != nil {
-		if value, ok := vocabulary.English(vocabulary.Enum, invoiceOriginScope, *kind); ok {
-			slug = &value
-		}
-	}
 	var targets [4]*int64
-	if slug != nil && id != nil {
+	if kind != nil && *kind == "" {
+		kind = nil
+	}
+	if kind != nil && id != nil {
 		parsed, parseErr := strconv.ParseInt(strings.TrimSpace(*id), 10, 64)
 		if parseErr == nil && parsed > 0 {
 			for i, origin := range invoiceOrigins {
-				if *slug != origin.kind || origin.Target == invoices && parsed == invoiceID {
+				if *kind != origin.kind || origin.Target == invoices && parsed == invoiceID {
 					continue
 				}
 				value, err := decoded.ReferenceOf([]byte(strconv.FormatInt(parsed, 10)))
@@ -102,11 +98,10 @@ func storeInvoiceOrigin(ctx context.Context, tx Tx, account string, parent, invo
 			}
 		}
 	}
-	_, err = tx.Exec(ctx, `UPDATE replica.invoices SET origin_type_raw=$3,origin_id=$4,
- origin_type=$5,
- origin_order_id=$6,origin_purchase_order_id=$7,origin_invoice_id=$8,origin_service_order_id=$9
+	_, err = tx.Exec(ctx, `UPDATE replica.invoices SET origin_type=$3,origin_id=$4,
+ origin_order_id=$5,origin_purchase_order_id=$6,origin_invoice_id=$7,origin_service_order_id=$8
  WHERE account_id=$1 AND id=$2
- AND (origin_type_raw,origin_id,origin_type,origin_order_id,origin_purchase_order_id,origin_invoice_id,origin_service_order_id)
- IS DISTINCT FROM ($3::text,$4::text,$5::text,$6::bigint,$7::bigint,$8::bigint,$9::bigint)`, account, parent, kind, id, slug, targets[0], targets[1], targets[2], targets[3])
+ AND (origin_type,origin_id,origin_order_id,origin_purchase_order_id,origin_invoice_id,origin_service_order_id)
+ IS DISTINCT FROM ($3::text,$4::text,$5::bigint,$6::bigint,$7::bigint,$8::bigint)`, account, parent, kind, id, targets[0], targets[1], targets[2], targets[3])
 	return err
 }

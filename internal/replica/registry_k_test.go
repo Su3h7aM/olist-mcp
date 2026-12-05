@@ -128,20 +128,20 @@ func TestQuoteReferences(t *testing.T) {
 
 func TestQuoteStatus(t *testing.T) {
 	for _, test := range []struct{ body, want string }{
-		{`"Aprovado"`, "approved"},
-		{`"Modelo"`, "model"},
-		{`"Em aberto"`, "open"},
+		{`"Aprovado"`, "Aprovado"},
+		{`"Modelo"`, "Modelo"},
+		{`"Em aberto"`, "Em aberto"},
 		// A word that the enum does not map stays as Olist writes it.
 		{`"Aguardando retorno"`, "Aguardando retorno"},
 		{`7`, "7"},
 	} {
-		status, err := quoteStatus(json.RawMessage(test.body))
+		status, err := quoteStatusField.codeValue(fields{"situacao": json.RawMessage(test.body)})
 		if err != nil || status == nil || *status != test.want {
 			t.Errorf("status %s = %v, %v, want %q", test.body, status, err, test.want)
 		}
 	}
 	for _, body := range []string{`null`, `""`} {
-		if status, err := quoteStatus(json.RawMessage(body)); err != nil || status != nil {
+		if status, err := quoteStatusField.codeValue(fields{"situacao": json.RawMessage(body)}); err != nil || status != nil {
 			t.Errorf("status %s = %v, %v, want no status", body, status, err)
 		}
 	}

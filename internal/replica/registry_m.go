@@ -21,13 +21,13 @@ var (
 const movementScope = schemaProperties + "MovimentacaoExtratoBancarioResponseModel/properties/"
 
 var (
-	cashEntryType = typedField{
+	cashEntryType = cashEntryTypeCodes.field(typedField{
 		column: "type", detailPath: "tipo", customEnum: true,
 		enum:     schemaProperties + "ObterLancamentoCaixaResponseModel/properties/tipo",
 		listEnum: schemaProperties + "ListagemLancamentosCaixaResponseModel/properties/tipo",
-	}
-	movementType   = typedField{column: "type", detailPath: "tipo", enum: movementScope + "tipo", customEnum: true}
-	movementStatus = typedField{column: "status", detailPath: "situacao", enum: movementScope + "situacao", customEnum: true}
+	})
+	movementType   = cashEntryTypeCodes.field(typedField{column: "type", detailPath: "tipo", enum: movementScope + "tipo", customEnum: true})
+	movementStatus = bankMovementStatusCodes.field(typedField{column: "status", detailPath: "situacao", customEnum: true})
 )
 
 var (
@@ -126,11 +126,11 @@ func storeFinanceFields(ctx context.Context, tx Tx, r Resource, account string, 
 			return err
 		}
 		if entryType.enum != "" && item[entryType.detailPath] != nil {
-			slug, err := entryType.enumValue(item, children != nil)
+			code, err := entryType.codeValue(item)
 			if err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, `UPDATE `+r.Table()+` SET `+entryType.column+`=$2 WHERE id=$1`, parentID, slug); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE `+r.Table()+` SET `+entryType.column+`=$2 WHERE id=$1`, parentID, code); err != nil {
 				return err
 			}
 		}
@@ -187,11 +187,11 @@ func storeStatementMovements(ctx context.Context, tx Tx, account string, parentI
 		if err := json.Unmarshal(body, &movement); err != nil {
 			return err
 		}
-		kind, err := movementType.enumValue(movement, true)
+		kind, err := movementType.codeValue(movement)
 		if err != nil {
 			return err
 		}
-		status, err := movementStatus.enumValue(movement, true)
+		status, err := movementStatus.codeValue(movement)
 		if err != nil {
 			return err
 		}

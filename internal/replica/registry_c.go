@@ -18,12 +18,12 @@ var (
 )
 
 var (
-	financialStatus       = typedField{column: "status", detailPath: "situacao", enum: schemaProperties + "ListagemContasFinanceirasResponseModel/properties/situacao", customEnum: true}
-	userType              = typedField{column: "type", detailPath: "tipo", enum: schemaProperties + "UsuarioModelResponse/properties/tipo", customEnum: true}
-	companyTaxRegime      = typedField{column: "tax_regime", detailPath: "regimeTributario", enum: schemaProperties + "ObterInfoContaModelResponse/properties/regimeTributario", customEnum: true}
-	crmNextActionType     = typedField{column: "next_action_type", detailPath: "proximaAcao,tipo", enum: schemaProperties + "CrmProximaAcaoModel/properties/tipo", customEnum: true, listOnly: true}
-	crmCustomerPersonType = typedField{column: "customer_person_type", detailPath: "cliente,tipoPessoa", enum: schemaProperties + "CrmClienteResumoModel/properties/tipoPessoa", customEnum: true}
-	crmCustomerStatus     = typedField{column: "customer_crm_status", detailPath: "cliente,statusCrm", enum: schemaProperties + "CrmClienteResumoModel/properties/statusCrm", customEnum: true}
+	financialStatus       = financialAccountStatusCodes.textField(typedField{column: "status", detailPath: "situacao", enum: schemaProperties + "ListagemContasFinanceirasResponseModel/properties/situacao", customEnum: true})
+	userType              = userTypeCodes.field(typedField{column: "type", detailPath: "tipo", enum: schemaProperties + "UsuarioModelResponse/properties/tipo", customEnum: true})
+	companyTaxRegime      = taxRegimeCodes.integerField(typedField{column: "tax_regime", detailPath: "regimeTributario", enum: schemaProperties + "ObterInfoContaModelResponse/properties/regimeTributario", customEnum: true})
+	crmNextActionType     = crmActionDateTypeCodes.field(typedField{column: "next_action_type", detailPath: "proximaAcao,tipo", enum: schemaProperties + "CrmProximaAcaoModel/properties/tipo", customEnum: true, listOnly: true})
+	crmCustomerPersonType = personTypeCodes.field(typedField{column: "customer_person_type", detailPath: "cliente,tipoPessoa", enum: schemaProperties + "CrmClienteResumoModel/properties/tipoPessoa", customEnum: true})
+	crmCustomerStatus     = crmStatusCodes.field(typedField{column: "customer_crm_status", detailPath: "cliente,statusCrm", enum: schemaProperties + "CrmClienteResumoModel/properties/statusCrm", customEnum: true})
 )
 
 func groupCResource(table, label string, cadence Cadence) Resource {

@@ -163,8 +163,8 @@ func TestCashAndBankStatementSync(t *testing.T) {
  WHERE b.olist_id=7 AND b.file='detailed.ofx' AND b.date='2026-11-29'
  AND b.entry_count=1 AND b.reconciled_entry_count=1 AND b.financial_account_id=c.financial_account_id
  AND c.olist_id=7 AND c.history='Detailed cash' AND c.date='2026-11-29' AND c.accrual_date='2026-11-01'
- AND c.value=12.5001 AND c.type='outgoing' AND c.markers->0->>'descricao'='Review'
- AND m.olist_id=9 AND m.type='incoming' AND m.status='added_to_cash' AND m.value=c.value
+ AND c.value=12.5001 AND c.type='D' AND c.markers->0->>'descricao'='Review'
+ AND m.olist_id=9 AND m.type='C' AND m.status='2' AND m.value=c.value
  AND m.contact_id=c.contact_id AND m.revenue_expense_category_id=c.revenue_expense_category_id
  AND a.external AND a.olist_id IS NULL AND a.url='https://example.test/file'`).Scan(&count)
 	if err != nil || count != 1 {

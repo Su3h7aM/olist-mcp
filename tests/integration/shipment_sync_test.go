@@ -187,8 +187,8 @@ func TestShipmentSync(t *testing.T) {
 			FreightName, CarrierName                        string
 		}
 		err := pool.QueryRow(ctx, `SELECT s.identification,s.date::text,s.object_count::text,sm.name,
- p.status,p.object_type,to_char(p.issue_date AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS'),p.object_id,p.sale_number,p.sale_date::text,p.sale_status,
- p.invoice_number,p.invoice_date::text,p.invoice_status,p.packaging_id,p.packaging_type,p.packaging_description,
+ p.status,p.object_type,to_char(p.issue_date AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS'),p.object_id,p.sale_number,p.sale_date::text,p.sale_status::text,
+ p.invoice_number,p.invoice_date::text,p.invoice_status::text,p.packaging_id,p.packaging_type,p.packaging_description,
  p.width,p.height,p.length,p.diameter,p.gross_weight,p.volume_count,p.tracking_code,p.tracking_url,p.declared_value::text,
  p.has_declared_value,p.has_delivery_receipt,o.olist_id,i.olist_id,c.olist_id,f.olist_id,ca.olist_id,f.name,ca.name
  FROM replica.shipments s
@@ -211,8 +211,8 @@ func TestShipmentSync(t *testing.T) {
 		}
 		if row.Identification != "GROUP-42" || row.Date != "2026-11-29" || row.ObjectCount != "2" || row.ShippingName != "Shipping" ||
 			row.Status != "upstream_custom_status" || row.ObjectType != "package" || row.IssuedAt != "2026-11-29 13:00:00" || row.ObjectID != 900 ||
-			row.SaleNumber != 100 || row.SaleDate != "2026-11-28" || row.SaleStatus != "delivered" || row.InvoiceNumber != 200 ||
-			row.InvoiceDate != "2026-11-28" || row.InvoiceStatus != "authorized" || row.PackagingID != 3 || row.PackagingType != "box" ||
+			row.SaleNumber != 100 || row.SaleDate != "2026-11-28" || row.SaleStatus != "6" || row.InvoiceNumber != 200 ||
+			row.InvoiceDate != "2026-11-28" || row.InvoiceStatus != "6" || row.PackagingID != 3 || row.PackagingType != "2" ||
 			row.PackagingDescription != "Box" || row.Width != 10.5 || row.Height != 20 || row.Length != 30 || row.Diameter != 0 ||
 			row.GrossWeight != 1.25 || row.VolumeCount != 2 || row.TrackingCode != "TRACK-"+name || row.TrackingURL != "https://example.invalid/track" ||
 			row.DeclaredValue != "12.50" || !row.HasDeclaredValue || row.HasDeliveryReceipt || row.OrderID != 7 || row.InvoiceID != 9 ||

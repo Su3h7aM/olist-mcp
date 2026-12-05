@@ -10,7 +10,6 @@ import (
 
 	"github.com/Su3h7aM/olist-mcp/internal/replica/decoded"
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
-	"github.com/Su3h7aM/olist-mcp/internal/vocabulary"
 )
 
 // Parity group K holds the quotes of docs/replica-parity.md section 4: the
@@ -35,14 +34,14 @@ var (
 	quoteTemplateItems = Resource{Name: "quote_template_items"}
 )
 
+var quoteStatusField = quoteStatusCodes.field(typedField{column: "status", detailPath: "situacao", customEnum: true})
+
 // A list item carries the summary of the proposal. Only the detail names the
 // price list, the transaction type, the seller, the carrier and the money that
 // the items add up to, so those fields are detail only.
 var quoteTypedFields = []typedField{
 	{column: "quote_number", detailPath: "numeroProposta"},
-	// The response documents a free string, so the observation writes the slug of a
-	// known word and keeps a word that the enum does not map (storeQuoteStatus).
-	{column: "status", detailPath: "situacao", enum: quoteStatusScope, customEnum: true},
+	quoteStatusField,
 	{column: "date", cast: "date", detailPath: "data"},
 	{column: "next_contact_at", cast: "date", detailPath: "dataProximoContato"},
 	{column: "model_name", detailPath: "nomeModelo"},
@@ -278,39 +277,18 @@ func storeQuoteLinks(ctx context.Context, tx Tx, account string, r Resource, id,
 	return err
 }
 
-// storeQuoteStatus writes the reviewed slug of a known status word. The response
-// documents a free string, so a word that the enum does not map stays as Olist
-// writes it instead of failing the page.
+// The quote response can contain status words outside the list filter enum.
 func storeQuoteStatus(ctx context.Context, tx Tx, r Resource, id int64, quote fields) error {
-	raw, present := quote["situacao"]
+	_, present := quote[quoteStatusField.detailPath]
 	if !present {
 		return nil
 	}
-	status, err := quoteStatus(raw)
+	status, err := quoteStatusField.codeValue(quote)
 	if err != nil {
 		return err
 	}
 	_, err = tx.Exec(ctx, `UPDATE `+r.Table()+` SET status=$2 WHERE id=$1`, id, status)
 	return err
-}
-
-func quoteStatus(raw json.RawMessage) (*string, error) {
-	if len(raw) == 0 || string(raw) == "null" {
-		return nil, nil
-	}
-	var word string
-	if err := json.Unmarshal(raw, &word); err != nil {
-		// A status code that the contract writes as a number.
-		word = string(raw)
-	}
-	if word == "" {
-		return nil, nil
-	}
-	slug, ok := vocabulary.English(vocabulary.Enum, quoteStatusScope, word)
-	if !ok {
-		return &word, nil
-	}
-	return &slug, nil
 }
 
 // storeQuoteItemRow writes one item of a proposal or of a template. The parent

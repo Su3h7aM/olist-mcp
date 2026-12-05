@@ -250,7 +250,10 @@ var (
 
 var orderItemCollection = Collection{Child: orderItems, Column: "items"}
 
-const orderOriginPath = "origemPedido"
+const (
+	orderOriginPath   = "origemPedido"
+	sellerStatusScope = schemaProperties + "ListagemVendedoresModelResponse/properties/situacao"
+)
 
 var registry []ResourceSpec
 
@@ -261,11 +264,11 @@ func init() {
 			Resource: Orders, Collections: []Collection{orderItemCollection, markerCollection(orderMarkers), integratedPaymentCollection(orderIntegratedPayments)}, typedFields: []typedField{
 				{column: "order_number", cast: "bigint", detailPath: "numeroPedido"},
 				{column: "status", cast: "bigint", detailPath: "situacao", enum: schemaProperties + "ObterPedidoModelResponse/properties/situacao", lookup: orderStatusCodes.Table},
-				{column: "origin", cast: "bigint", detailPath: orderOriginPath, enum: schemaProperties + "ListagemPedidoModelResponse/properties/" + orderOriginPath},
+				orderOriginCodes.field(typedField{column: "origin", cast: "bigint", detailPath: orderOriginPath}),
 				{column: "total_value", cast: "numeric", detailPath: "valorTotalPedido", listPath: "valor", money: true},
 				{column: "created_at", detailPath: "data", listPath: "dataCriacao", transform: orderCalendarDate},
 				{column: "ecommerce_order_number", detailPath: "ecommerce,numeroPedidoEcommerce"},
-				{column: "freight_payer", detailPath: "transportador,fretePorConta", enum: schemaProperties + "TransportadorResponseModel/properties/fretePorConta"},
+				freightPayerCodes.textField(typedField{column: "freight_payer", detailPath: "transportador,fretePorConta", enum: schemaProperties + "TransportadorResponseModel/properties/fretePorConta"}),
 				{column: "tracking_code", detailPath: "transportador,codigoRastreamento"},
 				{column: "tracking_url", detailPath: "transportador,urlRastreamento"},
 			}, ListOperation: ListOrders, UpdateFilter: updateFilter, UpdateLayout: time.DateOnly,
@@ -304,7 +307,7 @@ func init() {
 				{column: "description", detailPath: "descricao"},
 				{column: "sku", detailPath: "sku", transform: skuKey},
 				productStatusCodes.letterStatus(),
-				{column: "type", detailPath: "tipo", enum: schemaProperties + "ObterProdutoModelResponse/properties/tipo"},
+				productTypeCodes.textField(typedField{column: "type", detailPath: "tipo", enum: schemaProperties + "ObterProdutoModelResponse/properties/tipo"}),
 				{column: "price", cast: "numeric", detailPath: "precos,preco", money: true},
 				{column: "brand", detailPath: "marca,nome", detailOnly: true},
 				{column: "variant_grid", cast: "jsonb", detailPath: "grade", detailOnly: true},
@@ -332,7 +335,8 @@ func init() {
 		},
 		{Resource: orderItems, Parent: Orders, typedFields: append(orderItemFields, typedField{column: "line_total", money: true}), Relations: []ResourceRelation{{"order_id", Orders}, {"product_id", Products}, {"service_id", Services}}},
 		{Resource: sellers, Reference: true, typedFields: []typedField{{column: "name", detailPath: "nome",
-			transform: func(value string) string { return "COALESCE(" + value + ",r#>>'{contato,nome}')" }}}, ListOperation: "ListarVendedoresAction",
+			transform: func(value string) string { return "COALESCE(" + value + ",r#>>'{contato,nome}')" }},
+			contactStatusCodes.textField(typedField{column: "status", detailPath: "situacao", enum: sellerStatusScope})}, ListOperation: "ListarVendedoresAction",
 			DecodePage: decodeReferencePage, StorePage: storeSellerPage, Relations: []ResourceRelation{sellerContact.ResourceRelation}},
 		{Resource: deposits, Reference: true, typedFields: []typedField{descriptionWithEmbeddedName}, ListOperation: "ListarDepositosAction", Unpaginated: true,
 			DecodePage: deposits.decodeReferenceArray, StorePage: deposits.storeStandaloneReferencePage, Detail: DetailPolicy{Operation: "ObterDepositoAction"}},
@@ -366,17 +370,17 @@ var contactsTypedFields = []typedField{
 	{column: "city_registration", detailPath: "inscricaoMunicipal", detailOnly: true},
 	{column: "rg", detailPath: "rg"},
 	contactStatusCodes.letterStatus(),
-	{column: "person_type", detailPath: "tipoPessoa", enum: schemaProperties + "ContatoModel/properties/tipoPessoa"},
-	{column: "crm_status", detailPath: "statusCrm", enum: schemaProperties + "ObterContatoModelResponse/properties/statusCrm"},
+	personTypeCodes.textField(typedField{column: "person_type", detailPath: "tipoPessoa", enum: schemaProperties + "ContatoModel/properties/tipoPessoa"}),
+	crmStatusCodes.textField(typedField{column: "crm_status", detailPath: "statusCrm", enum: schemaProperties + "ObterContatoModelResponse/properties/statusCrm"}),
 	{column: "email", detailPath: "email"},
 	{column: "phone", detailPath: "telefone"},
 	{column: "mobile_phone", detailPath: "celular"},
 	{column: "additional_phone", detailPath: "telefoneAdicional", detailOnly: true},
 	{column: "invoice_email", detailPath: "emailNfe", detailOnly: true},
 	{column: "site", detailPath: "site", detailOnly: true},
-	{column: "tax_regime", cast: "bigint", detailPath: "regimeTributario", detailOnly: true, enum: schemaProperties + "ContatoModel/properties/regimeTributario"},
-	{column: "marital_status", cast: "bigint", detailPath: "estadoCivil", detailOnly: true, enum: schemaProperties + "ContatoModel/properties/estadoCivil"},
-	{column: "sex", detailPath: "sexo", detailOnly: true, enum: schemaProperties + "ContatoModel/properties/sexo"},
+	taxRegimeCodes.field(typedField{column: "tax_regime", cast: "bigint", detailPath: "regimeTributario", detailOnly: true, enum: schemaProperties + "ContatoModel/properties/regimeTributario"}),
+	maritalStatusCodes.field(typedField{column: "marital_status", cast: "bigint", detailPath: "estadoCivil", detailOnly: true, enum: schemaProperties + "ContatoModel/properties/estadoCivil"}),
+	sexCodes.textField(typedField{column: "sex", detailPath: "sexo", detailOnly: true, enum: schemaProperties + "ContatoModel/properties/sexo"}),
 	{column: "birth_date", cast: "date", detailPath: "dataNascimento", detailOnly: true},
 	{column: "profession", detailPath: "profissao", detailOnly: true},
 	{column: "birthplace", detailPath: "naturalidade", detailOnly: true},
@@ -393,7 +397,7 @@ var contactsTypedFields = []typedField{
 
 func financialTypedFields(statusScope string) []typedField {
 	return []typedField{
-		{column: "status", detailPath: "situacao", enum: statusScope},
+		financialDocumentStatusCodes.textField(typedField{column: "status", detailPath: "situacao", enum: statusScope}),
 		{column: "issue_date", cast: "date", detailPath: "data"},
 		{column: "due_date", cast: "date", detailPath: "dataVencimento"},
 		{column: "document_number", detailPath: "numeroDocumento"},

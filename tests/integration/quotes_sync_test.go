@@ -194,7 +194,7 @@ func TestQuoteSync(t *testing.T) {
 		t.Fatalf("quote rows = %d, want 2", len(got))
 	}
 	for i, row := range got {
-		if row.QuoteNumber != "P-42" || row.Status != "approved" || row.Date != "2026-11-29" || row.NextContact != "2026-12-05" || row.ModelName != "Model A" {
+		if row.QuoteNumber != "P-42" || row.Status != "Aprovado" || row.Date != "2026-11-29" || row.NextContact != "2026-12-05" || row.ModelName != "Model A" {
 			t.Fatalf("quote %d fields: %+v", i, row)
 		}
 		if row.Total != "25.25" || row.Subtotal != "21" || row.Note != "Note" || row.Introduction != "Introduction" {
@@ -224,7 +224,7 @@ func TestQuoteSync(t *testing.T) {
 
 	var templates int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM replica.quote_templates
- WHERE deleted_at IS NULL AND model_name='Template A' AND status='model'`).Scan(&templates); err != nil || templates != 2 {
+ WHERE deleted_at IS NULL AND model_name='Template A' AND status='Modelo'`).Scan(&templates); err != nil || templates != 2 {
 		t.Fatalf("quote templates = %d: %v", templates, err)
 	}
 	// The items of a template are a typed owned collection with the product key.
@@ -296,7 +296,7 @@ func TestQuoteSync(t *testing.T) {
 	if err := record(`{"id":42,"situacao":"Aprovado"}`); err != nil {
 		t.Fatal(err)
 	}
-	if contact, carrier, shipping, freight, status := links(); contact != "7" || carrier != "4" || shipping != "3" || freight != "6" || status != "approved" {
+	if contact, carrier, shipping, freight, status := links(); contact != "7" || carrier != "4" || shipping != "3" || freight != "6" || status != "Aprovado" {
 		t.Fatalf("omitted carrier: contact %q, carrier %q, shipping %q, freight %q, status %q", contact, carrier, shipping, freight, status)
 	}
 

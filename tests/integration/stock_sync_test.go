@@ -315,7 +315,7 @@ func TestStockSync(t *testing.T) {
 			&user, &origin, &originDescription, &originType, &originID, &movedDeposit); err != nil {
 			t.Fatal(err)
 		}
-		if kind != "incoming" || quantity != "3.5" || price != "10" || user != "Ana" || origin != "ajuste_manual" ||
+		if kind != "E" || quantity != "3.5" || price != "10" || user != "Ana" || origin != "ajuste_manual" ||
 			originDescription != "Manual" || originType != "pedido" || originID != "42" || movedDeposit != 9 {
 			t.Fatalf("movement for %s: %q %q %q %q %q %q %q %q deposit %d", account, kind, quantity, price,
 				user, origin, originDescription, originType, originID, movedDeposit)

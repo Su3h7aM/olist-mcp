@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
-	"github.com/Su3h7aM/olist-mcp/internal/vocabulary"
 )
 
 const (
@@ -16,7 +15,7 @@ const (
 	causeCRMTimestamp = "invalid CRM timestamp"
 )
 
-func normalizeEnum(raw json.RawMessage, scope string) (*string, error) {
+func decodeCode(raw json.RawMessage) (*string, error) {
 	if len(raw) == 0 || string(raw) == "null" {
 		return nil, nil
 	}
@@ -28,22 +27,19 @@ func normalizeEnum(raw json.RawMessage, scope string) (*string, error) {
 		}
 		code = string(raw)
 	}
-	slug, ok := vocabulary.English(vocabulary.Enum, scope, code)
-	if !ok {
-		return nil, telemetry.NewCause("unmapped Olist enum code")
-	}
-	return &slug, nil
+	return &code, nil
 }
 
-func (field typedField) enumValue(item fields, detail bool) (*string, error) {
-	path, scope := field.detailPath, field.enum
-	if !detail && field.listEnum != "" {
-		scope = field.listEnum
-	}
+func (field typedField) codeValue(item fields) (*string, error) {
+	path := field.detailPath
 	for {
 		key, rest, nested := strings.Cut(path, ",")
 		if !nested {
-			return normalizeEnum(item[key], scope)
+			value, err := decodeCode(item[key])
+			if value != nil && *value == "" {
+				return nil, err
+			}
+			return value, err
 		}
 		item = item.nested(key)
 		path = rest
@@ -52,16 +48,9 @@ func (field typedField) enumValue(item fields, detail bool) (*string, error) {
 
 func (r Resource) enumObservation(field typedField) referenceObservation {
 	return func(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
-		var item fields
-		if err := json.Unmarshal(body, &item); err != nil {
-			return err
-		}
-		value, err := field.enumValue(item, true)
-		if err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, `UPDATE `+r.Table()+` SET `+field.column+`=$5
- WHERE account_id=$1 AND olist_id=$2 AND revision=$3 AND raw=$4`, account, id, revision, body, value)
+		_, err := tx.Exec(ctx, `UPDATE `+r.Table()+` SET `+field.column+`=`+payloadValue(field, field.detailPath)+`
+ FROM (SELECT $4::jsonb AS r) observed
+ WHERE account_id=$1 AND olist_id=$2 AND revision=$3 AND raw=r`, account, id, revision, body)
 		return err
 	}
 }
@@ -154,7 +143,7 @@ func storeCRMSubjectListFields(ctx context.Context, tx Tx, account string, id, r
 	if err != nil {
 		return err
 	}
-	kind, err := crmNextActionType.enumValue(item, false)
+	kind, err := crmNextActionType.codeValue(item)
 	if err != nil {
 		return err
 	}
@@ -192,11 +181,11 @@ func storeCRMSubjectFields(ctx context.Context, tx Tx, account string, id, revis
 	if err != nil {
 		return err
 	}
-	status, err := crmCustomerStatus.enumValue(item, true)
+	status, err := crmCustomerStatus.codeValue(item)
 	if err != nil {
 		return err
 	}
-	person, err := crmCustomerPersonType.enumValue(item, true)
+	person, err := crmCustomerPersonType.codeValue(item)
 	if err != nil {
 		return err
 	}

@@ -21,7 +21,7 @@ const (
 var ServiceOrders = Resource{Name: "service_orders", Label: "Service orders", Cadence: cadenceDocuments}
 
 var serviceOrderTypedFields = []typedField{
-	codeSlug(serviceOrderStatusCodes, typedField{column: "status", detailPath: "situacao", enum: serviceOrderDetailStatusScope, listEnum: serviceOrderListStatusScope}),
+	serviceOrderStatusCodes.integerField(typedField{column: "status", detailPath: "situacao", enum: serviceOrderDetailStatusScope, listEnum: serviceOrderListStatusScope}),
 	{column: "date", cast: "date", detailPath: "data"},
 	// Olist sends this local date-time without an offset.
 	{column: "expected_date", detailPath: "dataPrevista", transform: invoiceTimestamp},

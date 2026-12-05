@@ -29,7 +29,7 @@ var (
 )
 
 var purchaseOrderTypedFields = []typedField{
-	codeSlug(purchaseOrderStatusCodes, typedField{column: "status", detailPath: "situacao", enum: purchaseOrderDetailStatusScope, listEnum: purchaseOrderListStatusScope}),
+	purchaseOrderStatusCodes.integerField(typedField{column: "status", detailPath: "situacao", enum: purchaseOrderDetailStatusScope, listEnum: purchaseOrderListStatusScope}),
 	{column: "number", detailPath: "numeroPedido", listPath: "numero"},
 	{column: "date", cast: "date", detailPath: "data"},
 	{column: "discount", cast: "numeric", detailPath: "desconto", money: true},
@@ -37,7 +37,7 @@ var purchaseOrderTypedFields = []typedField{
 	{column: "product_total", cast: "numeric", detailPath: "totalProdutos", money: true},
 	{column: "total", cast: "numeric", detailPath: "totalPedidoCompra", money: true},
 	{column: "expected_date", cast: "date", detailPath: "dataPrevista"},
-	enumSlugNullable(typedField{column: "freight_payer", detailPath: "fretePorConta", enum: purchaseOrderFreightScope}),
+	freightPayerCodes.textField(typedField{column: "freight_payer", detailPath: "fretePorConta", enum: purchaseOrderFreightScope}),
 	{column: "notes", detailPath: "observacoes"},
 	{column: "internal_notes", detailPath: "observacoesInternas"},
 	{column: "freight_amount", cast: "numeric", detailPath: "pvFrete", detailOnly: true, money: true},

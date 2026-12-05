@@ -60,7 +60,7 @@ var (
 		{column: "available", cast: "numeric", detailPath: "disponivel"},
 	}
 	stockMovementTypedFields = []typedField{
-		enumSlug(typedField{column: "type", detailPath: "tipo", enum: stockMovementTypeScope}),
+		stockMovementTypeCodes.textField(typedField{column: "type", detailPath: "tipo", enum: stockMovementTypeScope}),
 		{column: "quantity", cast: "numeric", detailPath: "quantidade"},
 		{column: "price", cast: "numeric", detailPath: "preco", money: true},
 		{column: "date_time", detailPath: "data", transform: invoiceTimestamp},

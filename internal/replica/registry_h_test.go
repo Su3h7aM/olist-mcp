@@ -150,7 +150,7 @@ func TestParityGroupHRegistry(t *testing.T) {
 	}
 	// The movement type is an enum column, so the projection writes its slug.
 	enums := movements.ReadEnums()
-	if enums["type"].Scope != stockMovementTypeScope || !enums["type"].Slug {
+	if enums["type"].Scope != stockMovementTypeScope || enums["type"].Slug {
 		t.Fatalf("movement type enum = %+v", enums["type"])
 	}
 }

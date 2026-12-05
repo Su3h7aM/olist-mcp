@@ -265,7 +265,7 @@ ORDER BY child.relname, a.attname`, codeLookupTables())
 		case "crm_stages":
 			maps.Copy(relation.TargetFields, map[string]string{"description": "text", "order": "bigint"})
 		case "picking_orders":
-			relation.TargetFields["status"] = "text"
+			relation.TargetFields["status"] = "bigint"
 		case "service_orders":
 			relation.TargetFields["service_order_number"] = "text"
 		case "crm_subjects":

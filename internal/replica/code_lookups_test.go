@@ -45,7 +45,7 @@ func TestCodeColumnScopesMatchTheirLookup(t *testing.T) {
 				}
 				want := lookup.Codes()
 				got := codeLookup(field.lookup, scope).Codes()
-				if len(lookup.scopes) == 1 && !slices.Equal(got, want) {
+				if field.lookup != paymentFormCodes.Table && !slices.Equal(got, want) {
 					t.Errorf("%s.%s: scope %s gives %+v, lookup holds %+v", spec.Name, field.column, scope, got, want)
 				}
 				for _, code := range got {
@@ -63,10 +63,10 @@ func TestCodeColumnScopesMatchTheirLookup(t *testing.T) {
 	}
 }
 
-func TestCodeSlugKeepsAnUnreviewedIntegerCode(t *testing.T) {
-	field := codeSlug(invoiceStatusCodes, typedField{column: "status", detailPath: "situacao", enum: invoiceStatusCodes.scopes[0]})
+func TestIntegerFieldKeepsAnUnreviewedCode(t *testing.T) {
+	field := invoiceStatusCodes.integerField(typedField{column: "status", detailPath: "situacao", enum: invoiceStatusCodes.scopes[0]})
 	sql := payloadValue(field, field.detailPath)
-	for _, part := range []string{`"6":"authorized"`, olistCodeRule, "'" + unknownCodePrefix + "'||("} {
+	for _, part := range []string{"pg_input_is_valid", "::bigint"} {
 		if !strings.Contains(sql, part) {
 			t.Errorf("projection %s lacks %s", sql, part)
 		}

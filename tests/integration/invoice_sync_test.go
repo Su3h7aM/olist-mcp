@@ -171,10 +171,11 @@ func TestInvoiceSync(t *testing.T) {
 		if err != nil || payments != "7,2026-12-05,12.375,74,75,11.081,4" {
 			t.Fatalf("invoice payments for %s: %q err=%v", account, payments, err)
 		}
-		var status, itemType string
+		var status int64
+		var itemType string
 		if err := pool.QueryRow(ctx, `SELECT i.status,it.type FROM replica.invoices i JOIN replica.invoice_items it ON it.invoice_id=i.id
- WHERE i.account_id=$1 AND i.olist_id=7 AND it.olist_id=55`, account).Scan(&status, &itemType); err != nil || status != "authorized" || itemType != "product" {
-			t.Fatalf("invoice enum slugs status=%q item type=%q err=%v", status, itemType, err)
+ WHERE i.account_id=$1 AND i.olist_id=7 AND it.olist_id=55`, account).Scan(&status, &itemType); err != nil || status != 6 || itemType != "P" {
+			t.Fatalf("invoice status=%d item type=%q err=%v", status, itemType, err)
 		}
 	}
 	missing.Store(true)

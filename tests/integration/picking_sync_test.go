@@ -132,9 +132,9 @@ func TestPickingSync(t *testing.T) {
 	}
 	defer tx.Rollback(ctx)
 	rows, err := tx.Query(ctx, `SELECT p.account_id::text,c.name,o.order_number,i.number,sh.name,ec.name,u.olist_id,
- p.status,p.checkout_status,p.freight_method,p.source_object,p.source_status,p.created_at::text,p.separated_at::text,
+ p.status::text,p.checkout_status::text,p.freight_method,p.source_object,p.source_status,p.created_at::text,p.separated_at::text,
  p.checkout_at::text,p.issue_date::text,p.linked_source_id,p.linked_source_object,p.volumes,
- p.order_number,p.order_date::text,p.order_status,p.invoice_number,p.invoice_issue_date::text,p.invoice_status,
+ p.order_number,p.order_date::text,p.order_status::text,p.invoice_number,p.invoice_issue_date::text,p.invoice_status::text,
  p.ecommerce_name,p.ecommerce_order_number,p.sales_channel_order_number,p.sales_channel,p.shipping_method_name,
  p.detail IS NOT NULL,p.detail_pending
  FROM replica.picking_orders p
@@ -171,14 +171,14 @@ func TestPickingSync(t *testing.T) {
 			row.Shipping != "Carrier" || row.Ecommerce != "Marketplace" || row.Packer != "9" {
 			t.Fatalf("picking references for %s: %+v", name, row)
 		}
-		if row.Status != "picked" || row.Checkout != "checkout_blocked" || row.Freight != "CIF" ||
+		if row.Status != "2" || row.Checkout != "2" || row.Freight != "CIF" ||
 			row.SourceObject != "sale" || row.SourceStatus != "4" || row.Created != "2026-11-20 11:00:00+00" ||
 			row.Separated != "2026-11-21 12:00:00+00" || row.CheckoutAt != "2026-11-22 13:00:00+00" ||
 			row.IssueDate != "2026-11-20" || row.LinkedSourceID != "99" || row.LinkedSourceObject != "external" || row.Volumes != "2 boxes" {
 			t.Fatalf("picking detail for %s: %+v", name, row)
 		}
-		if row.OrderNumber != "123" || row.OrderDate != "2026-11-19" || row.OrderStatus != "approved" ||
-			row.InvoiceNumber != "55" || row.InvoiceIssueDate != "2026-11-19" || row.InvoiceStatus != "issued" ||
+		if row.OrderNumber != "123" || row.OrderDate != "2026-11-19" || row.OrderStatus != "3" ||
+			row.InvoiceNumber != "55" || row.InvoiceIssueDate != "2026-11-19" || row.InvoiceStatus != "2" ||
 			row.EcommerceName != "Marketplace" || row.EcommerceOrderNumber != "E-1" ||
 			row.ChannelOrderNumber != "C-1" || row.Channel != "Channel" || row.ShippingName != "Carrier" ||
 			!row.Detail || row.Pending {
@@ -200,7 +200,7 @@ func TestPickingSync(t *testing.T) {
 		"shipping_methods":   {"id": "bigint", "name": "text"},
 		"ecommerce_channels": {"id": "bigint", "name": "text"},
 		"users":              {"id": "bigint", "name": "text"},
-		"picking_orders":     {"id": "bigint", "status": "text"},
+		"picking_orders":     {"id": "bigint", "status": "bigint"},
 		"products":           {"id": "bigint", "description": "text", "sku": "text", "status": "text", "price": "numeric", "brand": "text"},
 		"services":           {"id": "bigint", "name": "text"},
 	}

@@ -232,7 +232,7 @@ func TestServiceOrderSync(t *testing.T) {
 		if row.Account == "" || row.Contact != "Customer "+name || row.Seller != "Seller "+name || row.Category != "Category" || row.Method != "Receiving method" || row.PriceList != "Price list" || row.Deposit != "Deposit" {
 			t.Fatalf("service order references for %s: %+v", name, row)
 		}
-		if row.Status != "completed" || row.Date != "2026-11-29" || row.ExpectedDate != "2026-12-01 12:30:00+00" || row.Amount != "123.45" || row.Number != "OS-42" || row.ServiceTotal != "100.25" || row.OrderTotal != "456.78" || row.PartsTotal != "2.5" {
+		if row.Status != "3" || row.Date != "2026-11-29" || row.ExpectedDate != "2026-12-01 12:30:00+00" || row.Amount != "123.45" || row.Number != "OS-42" || row.ServiceTotal != "100.25" || row.OrderTotal != "456.78" || row.PartsTotal != "2.5" {
 			t.Fatalf("service order totals for %s: %+v", name, row)
 		}
 		if row.Equipment != "Equipment" || row.Serial != "SN-42" || row.Problem != "Problem" || row.Notes != "Notes" || row.Quote || !row.Quoted || row.ServiceNotes != "Service notes" || row.InternalNotes != "Internal notes" || row.CommissionRate != "10.5" || row.CommissionAmount != "45" || row.Form != "99" || row.Accounting != "88" || row.Discount != "5.25" || row.Location != "LOC-1" || row.Completed != "2026-11-29" || row.Technician != "Technician" || row.Marker != "Listed" || !row.Detail || row.Pending {

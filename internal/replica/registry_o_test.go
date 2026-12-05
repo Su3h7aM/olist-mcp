@@ -86,7 +86,7 @@ func TestCRMReadEnums(t *testing.T) {
 		t.Fatal("CRM actions are not registered")
 	}
 	enums := spec.ReadEnums()
-	if enums["date_type"].Scope != crmActionDetailType || !enums["date_type"].Slug {
+	if enums["date_type"].Scope != crmActionDetailType || enums["date_type"].Slug {
 		t.Fatalf("CRM action date type is not a typed enum: %+v", enums)
 	}
 	for _, column := range []string{"description", "action_completed", "date", "created_at", "completed_at"} {

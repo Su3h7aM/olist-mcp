@@ -126,19 +126,6 @@ func projectInsert(fields []typedField) typedProjection {
 	return p
 }
 
-// enumSlug makes the dictionary supply the SQL projection of an enum column, so
-// the list and the detail write the same slugs. The column rejects the empty
-// slug of an unknown upstream code.
-func enumSlug(field typedField) typedField {
-	return enumSlugWithUnknown(field, func(string) string { return "''" })
-}
-
-// enumSlugNullable keeps an undocumented upstream code in raw without writing
-// an empty slug that would fail the column check.
-func enumSlugNullable(field typedField) typedField {
-	return enumSlugWithUnknown(field, func(string) string { return "NULL" })
-}
-
 func enumSlugWithUnknown(field typedField, unknown func(value string) string) typedField {
 	scope := field.enum
 	codes := make(map[string]string)

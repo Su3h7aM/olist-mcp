@@ -68,7 +68,7 @@ func TestInvoiceOrigins(t *testing.T) {
 		t.Fatal(err)
 	}
 	var originStillCurrent bool
-	if err := pool.QueryRow(ctx, `SELECT origin_type_raw='venda' AND origin_id='501' AND origin_order_id IS NOT NULL AND origin_purchase_order_id IS NULL FROM replica.invoices WHERE account_id=$1 AND olist_id=500`, firstReplicaAccount).Scan(&originStillCurrent); err != nil || !originStillCurrent {
+	if err := pool.QueryRow(ctx, `SELECT origin_type='venda' AND origin_id='501' AND origin_order_id IS NOT NULL AND origin_purchase_order_id IS NULL FROM replica.invoices WHERE account_id=$1 AND olist_id=500`, firstReplicaAccount).Scan(&originStillCurrent); err != nil || !originStillCurrent {
 		t.Fatalf("stale invoice changed origin: %t %v", originStillCurrent, err)
 	}
 	record(invoice, 100, `{"id":100}`)
@@ -76,7 +76,7 @@ func TestInvoiceOrigins(t *testing.T) {
 	var linked bool
 	check := func() {
 		t.Helper()
-		if err := pool.QueryRow(ctx, `SELECT origin_type_raw,origin_id,origin_order_id IS NOT NULL FROM replica.invoices WHERE account_id=$1 AND olist_id=100`, firstReplicaAccount).Scan(&rawType, &rawID, &linked); err != nil {
+		if err := pool.QueryRow(ctx, `SELECT origin_type,origin_id,origin_order_id IS NOT NULL FROM replica.invoices WHERE account_id=$1 AND olist_id=100`, firstReplicaAccount).Scan(&rawType, &rawID, &linked); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -91,7 +91,7 @@ func TestInvoiceOrigins(t *testing.T) {
 	}
 	record(invoice, 100, `{"id":100,"origem":null}`)
 	var cleared bool
-	if err := pool.QueryRow(ctx, `SELECT origin_type_raw IS NULL AND origin_id IS NULL AND origin_type IS NULL AND num_nonnulls(origin_order_id,origin_purchase_order_id,origin_invoice_id,origin_service_order_id)=0 FROM replica.invoices WHERE account_id=$1 AND olist_id=100`, firstReplicaAccount).Scan(&cleared); err != nil || !cleared {
+	if err := pool.QueryRow(ctx, `SELECT origin_type IS NULL AND origin_id IS NULL AND num_nonnulls(origin_order_id,origin_purchase_order_id,origin_invoice_id,origin_service_order_id)=0 FROM replica.invoices WHERE account_id=$1 AND olist_id=100`, firstReplicaAccount).Scan(&cleared); err != nil || !cleared {
 		t.Fatalf("clear %t: %v", cleared, err)
 	}
 	// The database enforces account isolation and one target independently of writers.
