@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
@@ -19,7 +18,7 @@ const (
 	serviceOrderDetailStatusScope = schemaProperties + "ObterOrdemServicoModelResponse/properties/situacao"
 )
 
-var ServiceOrders = Resource{Name: "service_orders", Label: "Service orders", Interval: 15 * time.Minute}
+var ServiceOrders = Resource{Name: "service_orders", Label: "Service orders", Cadence: cadenceDocuments}
 
 var serviceOrderTypedFields = []typedField{
 	codeSlug(serviceOrderStatusCodes, typedField{column: "status", detailPath: "situacao", enum: serviceOrderDetailStatusScope, listEnum: serviceOrderListStatusScope}),
@@ -59,8 +58,8 @@ func parityGroupL() []ResourceSpec {
 		Detail: DetailPolicy{
 			Operation: GetServiceOrder, PendingPredicate: detailPending,
 			PendingDate: recordDate, Dependencies: serviceOrderDependencies,
-			Store:   storeServiceOrderDetail,
-			Refresh: DetailRefresh{Batch: detailSweepBatch, Interval: detailSweepInterval, InvalidateMarkers: true},
+			Store:                storeServiceOrderDetail,
+			RefreshClearsMarkers: true,
 		},
 		Relations: []ResourceRelation{
 			serviceOrderListContact.ResourceRelation, {"seller_id", sellers},

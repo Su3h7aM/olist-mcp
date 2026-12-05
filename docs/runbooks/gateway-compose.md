@@ -112,7 +112,7 @@ A sync job treats 3 requests in sequence that end in a 5xx status, a transport e
 
 A full list reads the detail of each record that it missed two times, one time for each list, in ID order. If an outage stops these checks, the job records a coverage error and continues from its saved position after the wait. A record without an answer (a failure or a 403) is not marked as deleted. Like a record that the list missed one time, it is not in the published list, and its detail stays readable. The next full list checks it again, so one record that always fails does not stop the list. A second list miss can mark a record with a detail route as deleted only after a detail 404. A record whose detail read succeeds stays in the published list, also when the Gateway cannot store that detail. The record then gets a retry wait.
 
-Pending details load by the newest date the resource list supplies. When dates match or are missing, the larger Olist ID comes first. After a restart, the job selects from the records still marked pending.
+Pending details load by the newest date the resource list supplies. When dates match or are missing, the larger Olist ID comes first. After pending details, the job checks listed details due for refresh, oldest check first. It uses the age on the PostgreSQL clock and the resource's detail round. Both selections skip records that are waiting to retry. [Replica sync cadence](../olist-api.md#replica-sync-cadence)
 
 The `replica sync job completed` and `replica sync job failed` log lines report counters for one lease. The `replica sync cycle completed` line sums the saved counters for all leases in that cycle, including failed attempts that saved a checkpoint.
 

@@ -5,6 +5,7 @@ package integration
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -181,17 +182,24 @@ func TestRollingRefreshSkipsFailingRow(t *testing.T) {
 	}
 	runBackoffSteps(t, pool, handlers, list, 2)
 	runBackoffSteps(t, pool, handlers, detail, 4)
-	if _, err := pool.Exec(ctx, `UPDATE replica.orders SET detail_checked_at=statement_timestamp()-CASE WHEN olist_id=3 THEN interval '3 hours' ELSE interval '2 hours' END`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := pool.Exec(ctx, `UPDATE jobs SET checkpoint=jsonb_set(checkpoint,'{LastRefresh}',to_jsonb(statement_timestamp()-interval '24 hours')) WHERE kind=$1`, detail); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE replica.orders
+ SET detail_checked_at=statement_timestamp()-$1::interval-olist_id*interval '1 hour'`, replica.Orders.Cadence.DetailRound); err != nil {
 		t.Fatal(err)
 	}
 	fail = true
 	calls = nil
 	runBackoffSteps(t, pool, handlers, detail, 3)
-	if len(calls) < 2 || calls[0] != "/pedidos/3" || !containsCall(calls, "/pedidos/2") && !containsCall(calls, "/pedidos/1") {
-		t.Fatalf("rolling refresh did not continue: %v", calls)
+	if want := []string{"/pedidos/3", "/pedidos/2", "/pedidos/1"}; !slices.Equal(calls, want) {
+		t.Fatalf("rolling checks = %v, want %v", calls, want)
+	}
+	runBackoffSteps(t, pool, handlers, detail, 1)
+	if len(calls) != 3 {
+		t.Fatalf("refresh retried during row backoff: %v", calls)
+	}
+	var retryDelay time.Duration
+	if err := pool.QueryRow(ctx, `SELECT j.next_run_at-f.retry_at FROM jobs j JOIN replica_row_failures f USING (account_id)
+ WHERE j.kind=$1 AND f.resource=$2 AND f.olist_id=3`, detail, replica.Orders.Name).Scan(&retryDelay); err != nil || retryDelay < -time.Second || retryDelay > time.Second {
+		t.Fatalf("detail job wake differs from row retry by %v: %v", retryDelay, err)
 	}
 }
 

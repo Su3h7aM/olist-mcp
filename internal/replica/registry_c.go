@@ -3,19 +3,18 @@ package replica
 import (
 	"context"
 	"encoding/json"
-	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
 var (
-	financialAccounts = groupCResource("financial_accounts", "Financial accounts")
-	bankAccounts      = groupCResource("bank_accounts", "Bank accounts")
-	users             = groupCResource("users", "Users")
-	services          = groupCResource("services", "Services")
-	companyDetails    = groupCResource("company_details", "Company details")
-	crmStages         = groupCResource("crm_stages", "CRM stages")
-	crmSubjects       = groupCResource("crm_subjects", "CRM subjects")
+	financialAccounts = groupCResource("financial_accounts", "Financial accounts", cadenceReference)
+	bankAccounts      = groupCResource("bank_accounts", "Bank accounts", cadenceReference)
+	users             = groupCResource("users", "Users", cadenceReference)
+	services          = groupCResource("services", "Services", cadenceReference)
+	companyDetails    = groupCResource("company_details", "Company details", cadenceReference)
+	crmStages         = groupCResource("crm_stages", "CRM stages", cadenceReference)
+	crmSubjects       = groupCResource("crm_subjects", "CRM subjects", cadenceDocuments)
 )
 
 var (
@@ -28,8 +27,8 @@ var (
 	crmCustomerStatus     = typedField{column: "customer_crm_status", detailPath: "cliente,statusCrm", enum: schemaProperties + "CrmClienteResumoModel/properties/statusCrm", customEnum: true}
 )
 
-func groupCResource(table, label string) Resource {
-	return Resource{Name: table, Label: label, Interval: 15 * time.Minute}
+func groupCResource(table, label string, cadence Cadence) Resource {
+	return Resource{Name: table, Label: label, Cadence: cadence}
 }
 
 func groupCResources() []ResourceSpec {
@@ -41,10 +40,9 @@ func groupCResources() []ResourceSpec {
 		spec := list(r, listOperation)
 		spec.typedFields = []typedField{{column: "name", detailPath: nameField}}
 		spec.Detail = DetailPolicy{
-			Operation: detailOperation, PendingPredicate: detailPending, OrderBy: referenceOrder,
+			Operation: detailOperation, PendingPredicate: detailPending,
 			MissingFields: ",detail_loaded=false",
 			Store:         r.StoreReferenceDetail,
-			Refresh:       standardDetailRefresh,
 		}
 		return spec
 	}

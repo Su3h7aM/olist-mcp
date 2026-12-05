@@ -14,7 +14,7 @@ func TestParityGroupKRegistry(t *testing.T) {
 	}
 	if spec.Resource != quotes || !spec.Reference || spec.ListOperation != ListQuotes || spec.Detail.Operation != GetQuote ||
 		spec.MarkerOperation != ListQuoteMarkers || spec.Detail.Store == nil || spec.Detail.Related == nil ||
-		spec.Detail.StoreRelated == nil || spec.Detail.Refresh.InvalidateMarkers {
+		spec.Detail.StoreRelated == nil || spec.Detail.RefreshClearsMarkers {
 		t.Fatalf("unexpected quote spec: %+v", spec)
 	}
 	if spec.Unpaginated || spec.UpdateFilter != "" || spec.PartitionFilter != "" {

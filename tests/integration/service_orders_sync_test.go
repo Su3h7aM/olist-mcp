@@ -281,6 +281,14 @@ func TestServiceOrderSync(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	stopRunner()
+	var next time.Time
+	var restartCount int
+	if err := pool.QueryRow(ctx, `SELECT next_run_at, (checkpoint->>'Restarts')::int FROM jobs WHERE id=$1`, id).Scan(&next, &restartCount); err != nil {
+		t.Fatal(err)
+	}
+	if remaining := time.Until(next); restartCount != 1 || remaining < 45*time.Second || remaining > time.Minute {
+		t.Fatalf("restart count %d, next run in %v", restartCount, remaining)
+	}
 	var restarts int
 	for line := range bytes.SplitSeq(logs.Bytes(), []byte("\n")) {
 		if len(line) == 0 {

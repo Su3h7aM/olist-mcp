@@ -3,7 +3,6 @@ package replica
 import (
 	"context"
 	"encoding/json"
-	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
@@ -24,11 +23,11 @@ const (
 )
 
 var (
-	contactTypes     = Resource{Name: "contact_types", Label: "Contact types", Interval: 15 * time.Minute}
-	paymentTypes     = Resource{Name: "payment_types", Label: "Payment types", Interval: 15 * time.Minute}
-	receivingMethods = Resource{Name: "receiving_methods", Label: "Receiving methods", Interval: 15 * time.Minute}
-	paymentMethods   = Resource{Name: "payment_methods", Label: "Payment methods", Interval: 15 * time.Minute}
-	shippingMethods  = Resource{Name: "shipping_methods", Label: "Shipping methods", Interval: 15 * time.Minute}
+	contactTypes     = Resource{Name: "contact_types", Label: "Contact types", Cadence: cadenceReference}
+	paymentTypes     = Resource{Name: "payment_types", Label: "Payment types", Cadence: cadenceReference}
+	receivingMethods = Resource{Name: "receiving_methods", Label: "Receiving methods", Cadence: cadenceReference}
+	paymentMethods   = Resource{Name: "payment_methods", Label: "Payment methods", Cadence: cadenceReference}
+	shippingMethods  = Resource{Name: "shipping_methods", Label: "Shipping methods", Cadence: cadenceReference}
 
 	carriers         = Resource{Name: "carriers"}
 	freightMethods   = Resource{Name: "freight_methods"}
@@ -77,8 +76,8 @@ func catalogueLookups() []ResourceSpec {
 			DecodePage: decodeReferencePage, StorePage: shippingMethods.storeStandaloneReferencePage,
 			onReferenceDetail: storeFreightMethods,
 			Detail: DetailPolicy{Operation: GetShippingMethod, PendingPredicate: detailPending,
-				OrderBy: referenceOrder, MissingFields: ",detail_loaded=false",
-				Store: shippingMethods.StoreReferenceDetail, Refresh: standardDetailRefresh},
+				MissingFields: ",detail_loaded=false",
+				Store:         shippingMethods.StoreReferenceDetail},
 			typedFields: []typedField{
 				{column: "name", detailPath: "nome"},
 				{column: "type", detailPath: "tipo", enum: schemaProperties + "FormaEnvioModel/properties/tipo"},

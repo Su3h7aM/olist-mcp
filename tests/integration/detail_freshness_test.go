@@ -112,17 +112,26 @@ func TestListAndDetailTypedParity(t *testing.T) {
 		})
 	}
 	// The list and the details have their own cache age even on the same row.
-	if _, err := pool.Exec(ctx, `UPDATE replica.orders SET detail_pending=false,detail_checked_at=statement_timestamp()-interval '1 hour',synced_at=statement_timestamp() WHERE account_id=$1 AND olist_id=7`, secondReplicaAccount); err != nil {
-		t.Fatal(err)
-	}
-	body, err := query.NewOrders(pool).Read(ctx, secondReplicaAccount, replica.GetOrder, 7, nil)
-	if err != nil || body != nil {
-		t.Fatalf("order read returned an unchecked detail: %s, %v", body, err)
+	// The mirror serves a detail for one list period of the resource.
+	for _, test := range []struct {
+		age    time.Duration
+		served bool
+	}{
+		{age: replica.Orders.Cadence.List - time.Second, served: true},
+		{age: replica.Orders.Cadence.List + time.Second},
+	} {
+		if _, err := pool.Exec(ctx, `UPDATE replica.orders SET detail_pending=false,detail_checked_at=statement_timestamp()-$2::interval,synced_at=statement_timestamp() WHERE account_id=$1 AND olist_id=7`, secondReplicaAccount, test.age); err != nil {
+			t.Fatal(err)
+		}
+		body, err := query.NewOrders(pool).Read(ctx, secondReplicaAccount, replica.GetOrder, 7, nil)
+		if err != nil || (body != nil) != test.served {
+			t.Fatalf("order detail checked %s ago: body %s, want served %t: %v", test.age, body, test.served, err)
+		}
 	}
 }
 
 func TestPayablesListLagWith1551Records(t *testing.T) {
-	const total = 1551
+	const total, due = 1551, 25
 	pool := newOrderReplicaPool(t)
 	ctx := t.Context()
 	spec, _ := replica.ResourceByName(replica.Payables.Name)
@@ -131,14 +140,16 @@ func TestPayablesListLagWith1551Records(t *testing.T) {
 	now := time.Now()
 	old := now.Add(-24 * time.Hour)
 	if _, err := pool.Exec(ctx, `INSERT INTO replica.payables (account_id,olist_id,list_item,detail,raw,revision,detail_checked_at)
- SELECT $1,n,jsonb_build_object('id',n),jsonb_build_object('id',n),'{}',0,$2 FROM generate_series(1,$3::int) n`, firstReplicaAccount, old, total); err != nil {
+ SELECT $1,n,jsonb_build_object('id',n),jsonb_build_object('id',n),'{}',0,
+ statement_timestamp()-CASE WHEN n<=$3 THEN $4::interval ELSE interval '24 hours' END
+ FROM generate_series(1,$2::int) n`, firstReplicaAccount, total, due, spec.Cadence.DetailRound+time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	id, err := queue.Enqueue(ctx, jobs.Request{Kind: kind, AccountID: firstReplicaAccount, IdempotencyKey: kind})
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkpoint, err := json.Marshal(replicasync.Checkpoint{LastFull: old, LastRefresh: old})
+	checkpoint, err := json.Marshal(replicasync.Checkpoint{LastFull: old})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +208,7 @@ func TestPayablesListLagWith1551Records(t *testing.T) {
 		}
 		if len(coverage) == 1 && coverage[0].InitialLoadDone {
 			row := coverage[0]
-			if row.Resource != spec.Name || !row.ListReady || row.ListObservedAt == nil || row.Lag == nil || *row.Lag >= spec.Interval || time.Since(*row.ListObservedAt) >= spec.Interval {
+			if row.Resource != spec.Name || !row.ListReady || row.ListObservedAt == nil || row.Lag == nil || *row.Lag >= spec.Cadence.List || time.Since(*row.ListObservedAt) >= spec.Cadence.List {
 				t.Fatalf("payable list coverage = %+v", row)
 			}
 			break
@@ -214,12 +225,9 @@ func TestPayablesListLagWith1551Records(t *testing.T) {
 	if len(counts) != 1 || counts[0].Listed != total || counts[0].OldestDetailCheck == nil || time.Since(*counts[0].OldestDetailCheck) < 23*time.Hour {
 		t.Fatalf("payable detail coverage = %+v", counts)
 	}
-	// The initial load flag rises at list completion while the detail job
-	// still drains its refresh cohort. Drain first: the count check below
-	// must see the finished cohort, not a count that is still climbing or a
-	// last write that has not committed.
+	// The first list can finish while the detail job checks old rows.
 	waitDetailDrained(t, ctx, pool, firstReplicaAccount, replica.Payables)
-	if got := int(checks.Load()); got != spec.Detail.Refresh.Batch {
-		t.Fatalf("checked %d details, want %d", got, spec.Detail.Refresh.Batch)
+	if got := int(checks.Load()); got != due {
+		t.Fatalf("checked %d details, want %d", got, due)
 	}
 }

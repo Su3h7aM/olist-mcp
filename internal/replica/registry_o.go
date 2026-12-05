@@ -3,7 +3,6 @@ package replica
 import (
 	"context"
 	"errors"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -22,10 +21,8 @@ const (
 )
 
 var (
-	// One request per CRM subject per cycle, so a longer interval than the
-	// account-wide lists.
-	crmActions        = Resource{Name: "crm_actions", Label: "CRM actions", Interval: time.Hour}
-	crmAnnotations    = Resource{Name: "crm_annotations", Label: "CRM annotations", Interval: time.Hour}
+	crmActions        = Resource{Name: "crm_actions", Label: "CRM actions", Cadence: cadenceWalk}
+	crmAnnotations    = Resource{Name: "crm_annotations", Label: "CRM annotations", Cadence: cadenceWalk}
 	crmAnnotationUser = payloadRelation{ResourceRelation{"user_id", users}, "usuario", true}
 
 	crmActionTypedFields = []typedField{

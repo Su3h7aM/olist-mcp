@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -154,7 +153,7 @@ func TestOrderItemObservationMigration(t *testing.T) {
 	if !ok {
 		t.Fatal("orders are missing from the registry")
 	}
-	query, args := replicasync.PendingDetailQuery(spec, secondReplicaAccount, false, time.Time{})
+	query, args := replicasync.PendingDetailQuery(spec, secondReplicaAccount, false)
 	var id int64
 	var listRevision *int64
 	if err := pool.QueryRow(ctx, query, args...).Scan(&id, &listRevision); err != nil || id != 1 {

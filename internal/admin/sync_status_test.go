@@ -57,7 +57,7 @@ func TestSyncStatusStates(t *testing.T) {
 	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 	ago := func(d time.Duration) *time.Time { at := now.Add(-d); return &at }
 	took := func(d time.Duration) *time.Duration { return &d }
-	limit := replica.Orders.Interval
+	limit := replica.Orders.Cadence.Fresh
 
 	for name, test := range map[string]struct {
 		row     *storage.Coverage
@@ -92,6 +92,51 @@ func TestSyncStatusStates(t *testing.T) {
 		if got.Resource != replica.Orders.Name || got.State != test.state || got.Lag != test.lag || got.Failure != test.failure {
 			t.Errorf("%s: got %+v", name, got)
 		}
+	}
+}
+
+func TestDataAgeOnlyIncludesBehindResources(t *testing.T) {
+	now := time.Now()
+	account := AccountSync{Resources: []ResourceSync{
+		{State: SyncCurrent, LastSync: &now, Lag: 23 * time.Hour},
+		{State: SyncCurrent, LastSync: &now, Lag: 10 * time.Minute},
+	}}
+	if age, ok := account.DataAge(); ok {
+		t.Fatalf("current account age = %v", age)
+	}
+	account.Resources = append(account.Resources, ResourceSync{State: SyncBehind, LastSync: &now, Lag: 2 * time.Hour})
+	if age, ok := account.DataAge(); !ok || age != 2*time.Hour {
+		t.Fatalf("behind account age = %v, %v", age, ok)
+	}
+}
+
+// One list age is behind for a class with a short fresh period and current for
+// a class with a long one. The account age counts only the behind resource.
+func TestSyncStatusUsesFreshPeriodOfClass(t *testing.T) {
+	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	lag := 2 * time.Hour
+	observed := now.Add(-lag)
+	walk := replica.SyncedResource("crm_actions")
+	if !(replica.Orders.Cadence.Fresh < lag && lag < walk.Cadence.Fresh) {
+		t.Fatalf("fresh periods orders %v, walk %v do not bracket %v", replica.Orders.Cadence.Fresh, walk.Cadence.Fresh, lag)
+	}
+	store := syncStore{accounts: []storage.AccountSummary{{Account: accounts.Account{ID: "one"}}}}
+	for _, resource := range []replica.Resource{replica.Orders, walk} {
+		store.coverage = append(store.coverage, storage.Coverage{AccountID: "one", Resource: resource.Name, InitialLoadDone: true, ListReady: true, ListObservedAt: &observed})
+	}
+	list, err := NewSync(store).Status(t.Context(), now)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("status = %+v, %v", list, err)
+	}
+	states := map[string]SyncState{}
+	for _, resource := range list[0].Resources {
+		states[resource.Resource] = resource.State
+	}
+	if states[replica.Orders.Name] != SyncBehind || states[walk.Name] != SyncCurrent {
+		t.Fatalf("states = orders %s, walk %s", states[replica.Orders.Name], states[walk.Name])
+	}
+	if age, ok := list[0].DataAge(); !ok || age != lag {
+		t.Fatalf("account age = %v, %v", age, ok)
 	}
 }
 

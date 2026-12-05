@@ -30,12 +30,22 @@ func (s *cycle) children(ctx context.Context, work *jobs.Work, state Checkpoint,
 			return err
 		}
 		if parent == 0 {
+			if waiting, err := s.waitForParent(ctx, work, state, now); waiting || err != nil {
+				return err
+			}
 			// The sweep read every parent. The detail job takes the stored
 			// rows from the database. A sweep with no eligible parent makes
 			// no Olist request in this step, so it never clears an
 			// authorization error; successful child pages already cleared it.
 			return s.completeList(ctx, work, state, now, max(0, s.now().Sub(state.Started)), false,
 				func(ctx context.Context, tx jobs.Tx, _ *Checkpoint) error {
+					published, err := s.spec.Parent.ListPublished(ctx, tx, work.AccountID)
+					if err != nil {
+						return err
+					}
+					if !published {
+						return replica.ErrSweepChanged
+					}
 					return s.spec.Resource.PublishParentWalk(ctx, tx, work.AccountID, state.Sweep)
 				}, nil)
 		}
@@ -66,6 +76,11 @@ func (s *cycle) children(ctx context.Context, work *jobs.Work, state Checkpoint,
 	if res.Status != http.StatusOK {
 		return errUpstreamStatus
 	}
+	// A changed collection restarts the whole walk, not only this parent. A
+	// parent-only restart needs proof that a new collection revision inside the
+	// running sweep keeps the walk publication (list revision and pending list
+	// writes) correct, and no test proves that yet. The restart backoff limits
+	// the cost of a walk that changes often.
 	if state.ParentOffset != 0 && (page.TotalUnknown || page.Page.Total != state.ParentTotal) {
 		return replica.ErrSweepChanged
 	}
@@ -80,8 +95,30 @@ func (s *cycle) children(ctx context.Context, work *jobs.Work, state Checkpoint,
 		if err := s.spec.Resource.CheckSweep(ctx, tx, work.AccountID, state.Sweep); err != nil {
 			return err
 		}
-		return s.spec.StoreParentPage(ctx, tx, work.AccountID, parent, revision, page, complete)
+		if err := s.spec.StoreParentPage(ctx, tx, work.AccountID, parent, revision, page, complete); err != nil {
+			return err
+		}
+		if len(page.Items) == 0 {
+			return nil
+		}
+		// A walk can take a whole list period, so its pending children must
+		// not wait for the walk to complete.
+		return wakeDetailJob(ctx, tx, work.AccountID, DetailJobKind(s.spec.Resource), now)
 	})
+}
+
+// waitForParent keeps a parent walk at rest while the parent list has no
+// complete observation: a walk over a partial parent table would publish the
+// missing children as complete. The wait makes no Olist call. Its delay grows
+// like a sweep restart, so an account that cannot read the parent list does
+// not poll every minute.
+func (s *cycle) waitForParent(ctx context.Context, work *jobs.Work, state Checkpoint, now time.Time) (bool, error) {
+	published, err := s.spec.Parent.ListPublished(ctx, s.pool, work.AccountID)
+	if err != nil || published {
+		return false, err
+	}
+	state.Stage = ""
+	return true, s.save(work, state, now.Add(state.sweepRestartDelay()), false, nil)
 }
 
 // nextParent returns the next parent after the cursor that the replica holds,

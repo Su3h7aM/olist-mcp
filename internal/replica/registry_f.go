@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
@@ -15,7 +14,7 @@ const (
 )
 
 var (
-	invoices     = Resource{Name: "invoices", Label: "Invoices", Interval: 15 * time.Minute}
+	invoices     = Resource{Name: "invoices", Label: "Invoices", Cadence: cadenceDocuments}
 	invoiceItems = Resource{Name: "invoice_items"}
 )
 
@@ -55,8 +54,8 @@ func groupFResources() []ResourceSpec {
 			ListOperation: "ListarNotasFiscaisAction", DecodePage: decodeReferencePage, StorePage: storeInvoicePage,
 			MarkerOperation: getInvoiceMarkers, StoreMarkers: storeInvoiceMarkers, onReferenceDetail: storeInvoiceDetailFields,
 			Detail: DetailPolicy{Operation: "ObterNotaFiscalAction", PendingPredicate: detailPending,
-				PendingDate: issueDate, OrderBy: referenceOrder, MissingFields: ",detail_loaded=false", Store: invoices.StoreReferenceDetail,
-				Refresh: standardDetailRefresh, Related: invoiceRelatedReads, StoreRelated: storeInvoiceRelated}},
+				PendingDate: issueDate, MissingFields: ",detail_loaded=false", Store: invoices.StoreReferenceDetail,
+				Related: invoiceRelatedReads, StoreRelated: storeInvoiceRelated}},
 		{Resource: invoiceItems, Parent: invoices, typedFields: invoiceItemFields,
 			Relations: []ResourceRelation{{"invoice_id", invoices}, {"product_id", Products}},
 			Detail:    DetailPolicy{Operation: getInvoiceItem}},

@@ -116,7 +116,8 @@ func resourceProgressBar(current int) string {
 func TestSyncPageStates(t *testing.T) {
 	f, store := newSyncFixture(t)
 	store.add(summary("current", "Current Store", accounts.StatusActive), synced(4*time.Minute, ""))
-	store.add(summary("behind", "Behind Store", accounts.StatusActive), synced(3*time.Hour, ""))
+	// Older than the longest fresh period, so every resource class is behind.
+	store.add(summary("behind", "Behind Store", accounts.StatusActive), synced(72*time.Hour, ""))
 	store.add(summary("failed", "Failed Store", accounts.StatusActive), synced(2*time.Minute, replica.CoverageSyncFailed))
 	store.add(summary("loading", "Loading Store", accounts.StatusActive), &storage.Coverage{})
 	store.add(summary("fresh", "Fresh Store", accounts.StatusActive), nil)
@@ -139,8 +140,8 @@ func TestSyncPageStates(t *testing.T) {
 		row, detail []string
 		action      string
 	}{
-		"current":  {row: []string{">Current<", resourceProgressText(len(replica.SyncedResources())), resourceProgressBar(len(replica.SyncedResources())), "4 min old"}, detail: []string{resourceProgressText(len(replica.SyncedResources())), resourceProgressBar(len(replica.SyncedResources())), ">4 min ago<", "List age 4 min"}},
-		"behind":   {row: []string{"Needs attention", fmt.Sprintf("%d behind", len(replica.SyncedResources())), resourceProgressText(0), "3 h old"}, detail: []string{resourceProgressText(0), ">Behind<", ">3 h ago<"}},
+		"current":  {row: []string{">Current<", resourceProgressText(len(replica.SyncedResources())), resourceProgressBar(len(replica.SyncedResources()))}, detail: []string{resourceProgressText(len(replica.SyncedResources())), resourceProgressBar(len(replica.SyncedResources())), ">4 min ago<", "List age 4 min"}},
+		"behind":   {row: []string{"Needs attention", fmt.Sprintf("%d behind", len(replica.SyncedResources())), resourceProgressText(0), "3 d old"}, detail: []string{resourceProgressText(0), ">Behind<", ">3 d ago<"}},
 		"failed":   {row: []string{"Needs attention", resourceProgressText(len(replica.SyncedResources())), fmt.Sprintf("%d failed", len(replica.SyncedResources()))}, detail: []string{resourceProgressText(len(replica.SyncedResources())), ">Current<", ">Orders, Receivables", "The sync retries by itself. This message clears when the sync works again."}},
 		"loading":  {row: []string{">Loading<", resourceProgressText(0)}, detail: []string{resourceProgressText(0), ">Incomplete<", "List incomplete"}},
 		"fresh":    {row: []string{">Not started<", resourceProgressText(0)}, detail: []string{resourceProgressText(0), ">Not started<"}},
@@ -172,6 +173,7 @@ func TestSyncPageStates(t *testing.T) {
 	for _, slug := range []string{"current", "behind", "loading", "fresh", "pending"} {
 		mustNotContain(t, slug, f.detail(slug), "A sync attempt failed")
 	}
+	mustNotContain(t, "current", listRow(t, body, "current"), "old")
 	mustNotContain(t, "fresh", f.detail("fresh"), "Initial load", "Synced", "Sync waits")
 	mustNotContain(t, "current", f.detail("current"), "Sync jobs paused", "<form")
 	// The pause note already says why the authorization is missing.

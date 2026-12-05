@@ -171,11 +171,10 @@ func (a AccountSync) NeedsAttention() bool {
 // Failing reports a failed sync or old data.
 func (r ResourceSync) Failing() bool { return r.Failure == SyncFailed || r.State == SyncBehind }
 
-// DataAge is the age of the oldest data among the resources that have data; ok
-// is false when none has.
+// DataAge is the age of the oldest behind resource; ok is false when none is behind.
 func (a AccountSync) DataAge() (age time.Duration, ok bool) {
 	for _, resource := range a.Resources {
-		if resource.LastSync != nil {
+		if resource.State == SyncBehind && resource.LastSync != nil {
 			age, ok = max(age, resource.Lag), true
 		}
 	}

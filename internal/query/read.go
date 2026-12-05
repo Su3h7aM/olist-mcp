@@ -102,9 +102,11 @@ func readDetail(ctx context.Context, pool *pgxpool.Pool, resource replica.Resour
 		return nil, nil
 	}
 	args := []any{account, id}
+	// A detail-only change is visible only to a new detail check, so the
+	// detail window is one list period, shorter than the list freshness.
 	if column == "detail" {
 		freshness += " AND " + fmt.Sprintf(detailCurrent, 3)
-		args = append(args, resource.Interval)
+		args = append(args, resource.Cadence.List)
 	}
 	return read(ctx, pool, account, replica.Resource{}, `SELECT `+column+` FROM `+resource.Table()+`
  WHERE account_id=$1 AND olist_id=$2 AND deleted_at IS NULL AND missed_scans=0 AND `+freshness, args...)

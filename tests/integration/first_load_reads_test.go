@@ -110,8 +110,8 @@ func TestFirstLoadReadsListWithPendingDetails(t *testing.T) {
 	}
 	// 0114 pilot state: the list observation ages out while the first
 	// detail load still runs. The list is then not current either (P0114-1).
-	if _, err := pool.Exec(ctx, `UPDATE replica_coverage SET list_observed_at = statement_timestamp() - interval '8 hours'
- WHERE account_id=$1 AND resource='invoices'`, firstReplicaAccount); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE replica_coverage SET list_observed_at = statement_timestamp() - $2::interval
+ WHERE account_id=$1 AND resource='invoices'`, firstReplicaAccount, resource.Cadence.Fresh+time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	if listFreshAt(t, pool, firstReplicaAccount, resource, time.Now()) {

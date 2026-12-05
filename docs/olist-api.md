@@ -32,12 +32,48 @@ to Olist while an unpositioned item exists. A request with an explicit sort
 order reads through to Olist. Two
 complete full sweeps must miss an item before periodic sync marks it deleted.
 
+## Replica sync cadence
+
+Each synced resource has one cadence class (`internal/replica/cadence.go`). The
+next list run starts one list period after the previous run completes. A
+resource with an update filter runs a full sweep when its last full sweep is
+older than the full period, and otherwise an incremental run. A resource with
+no update filter runs a full sweep each time. The mirror serves a list, and
+the dashboard shows it as current, while the last complete list observation is
+not older than the fresh period. The mirror serves a detail while its last
+check is not older than the list period. The fresh period is at least two list
+periods, which leaves time for a run. A slow run can still make the mirror read through.
+
+| Class | Resources | List period | Full period | Fresh period | Detail round |
+|---|---|---|---|---|---|
+| changes | orders, receivables, contacts, products | 15 minutes, incremental | 24 hours | 1 hour | 7 days |
+| open | payables, stock items | 30 minutes, full | each run | 1 hour | 7 days |
+| documents | invoices, cash entries, quotes, purchase orders, service orders, bank statements, shipments, picking orders, CRM subjects | 6 hours, full | each run | 12 hours | 14 days |
+| reference | the other 21 lists, for example sellers, deposits, users, tags and price lists | 24 hours, full | each run | 48 hours | 30 days |
+| walk | CRM actions, CRM annotations (one call per CRM subject) | 24 hours | each run | 48 hours | pending only |
+
+For resources that store details, new or changed records with pending details
+come first. A listed record is due for a refresh when its last check is older
+than the detail round or when it has no check time. The Gateway uses the
+PostgreSQL clock and selects the oldest check first. The queue share, rate
+limits, retries and a backlog can increase the time between checks. A record
+whose check fails waits for a retry. A check also fails when the detail cannot
+replace the stored record, for example when its change time is older than the
+stored time. The wait starts at 1 minute and doubles to at most 24 hours. Other
+records continue. An Olist outage also delays the
+whole job. [Sync logs](runbooks/gateway-compose.md#read-sync-logs)
+
+Missing references with a detail route can load as dependencies. Other new
+reference records wait for the next list run.
+
+A walk starts only after its parent list has a complete observation. When a list changes during a full sweep, the sweep starts again after 1 minute. The wait doubles for each restart in sequence, to at most 16 minutes. A walk that waits for its parent list uses the same wait. A completed list resets the wait.
+
 ## Contas a pagar
 
 - The canonical `GET /contas-pagar` operation documents filters for issue date and due date. It defines no filter for the last update. `ListagemContasPagarResponseModel` and `ObterContaPagarModelResponse` have no update timestamp.
 - The list uses `cliente` for the contact and the detail uses `contato`. Both list and detail may include `marcadores`. The separate `GET /contas-pagar/{idContaPagar}/marcadores` operation returns an array of `ObterMarcadorResponseModel`.
 - The list documents `situacao=atrasadas` and `orderBy=asc|desc`. It gives no rule for the overdue boundary or the sort key.
-- The Gateway scans the full list every 15 minutes and fetches new or changed details first. It starts a rolling sweep of unchanged details at most once an hour, with up to 20 checks per list cycle and open, partial and overdue records first. A change that affects only detail can appear when its check runs or when a mirror miss reads it through. For a stable set of `N` records, allow up to `1 hour + 2 × (ceil(N / 20) + 1) × 15 minutes` of scheduled waits for a revisit, plus time for requests and queuing. Rate limits, retries or a backlog of new or changed details can extend that time. A record whose check fails waits for a retry. The wait starts at 1 minute and doubles to at most 24 hours. The other records continue. Failures that show an Olist outage also delay the whole job (see the [sync logs](runbooks/gateway-compose.md#read-sync-logs)). Coverage reports the age of the complete list observation and the age of the oldest detail check separately. A detail read older than the sync interval fetches that record again. Checks of the separate marker route occur on demand.
+- Payables use the `open` class. A detail-only change appears after a detail check or a read through to Olist. The mirror reads a payable detail through to Olist if its last check is older than 30 minutes. Coverage shows the age of the last complete list and the oldest detail check separately. The separate marker route is checked on demand.
 
 ## Route allowlist of the gateway
 

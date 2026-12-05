@@ -1,28 +1,6 @@
 package replica
 
-import (
-	"testing"
-	"time"
-)
-
-func TestFreshnessUsesResourceInterval(t *testing.T) {
-	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
-	observedAt := now.Add(-5 * time.Minute)
-	for _, test := range []struct {
-		interval time.Duration
-		current  bool
-	}{
-		{interval: 0},
-		{interval: 2 * time.Minute},
-		{interval: 5 * time.Minute, current: true},
-	} {
-		resource := Resource{Interval: test.interval}
-		age, current := resource.Freshness(now, &observedAt)
-		if age != 5*time.Minute || current != test.current {
-			t.Errorf("interval %s: age=%s, current=%t", test.interval, age, current)
-		}
-	}
-}
+import "testing"
 
 func TestEverySyncedResourceHasItsOwnLabel(t *testing.T) {
 	seen := map[string]bool{}

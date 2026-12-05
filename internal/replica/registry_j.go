@@ -54,8 +54,8 @@ func parityGroupJ() []ResourceSpec {
 			ListOperation: ListPriceLists, DecodePage: DecodePriceListPage, StorePage: priceLists.storeStandaloneReferencePage,
 			onReferenceDetail: storePriceListExceptions,
 			Detail: DetailPolicy{Operation: GetPriceList, PendingPredicate: detailPending,
-				OrderBy: referenceOrder, MissingFields: ",detail_loaded=false",
-				Dependencies: priceListDependencies, Store: priceLists.StoreReferenceDetail, Refresh: standardDetailRefresh},
+				MissingFields: ",detail_loaded=false",
+				Dependencies:  priceListDependencies, Store: priceLists.StoreReferenceDetail},
 		},
 		{
 			Resource: priceListExceptions, Parent: priceLists, typedFields: priceListExceptionTypedFields,

@@ -2,7 +2,6 @@ package replica
 
 import (
 	"encoding/json"
-	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
@@ -19,7 +18,7 @@ const (
 )
 
 var (
-	PurchaseOrders               = Resource{Name: "purchase_orders", Label: "Purchase orders", Interval: 15 * time.Minute}
+	PurchaseOrders               = Resource{Name: "purchase_orders", Label: "Purchase orders", Cadence: cadenceDocuments}
 	purchaseOrderItems           = Resource{Name: "purchase_order_items"}
 	purchaseOrderInstallments    = Resource{Name: "purchase_order_installments"}
 	purchaseOrderReferenceFields = []payloadRelation{
@@ -75,9 +74,9 @@ func parityGroupN() []ResourceSpec {
 			MarkerOperation: GetPurchaseOrderMarkers, StoreMarkers: StorePurchaseOrderMarkers,
 			Detail: DetailPolicy{
 				Operation: GetPurchaseOrder, PendingPredicate: detailPending, PendingDate: recordDate,
-				OrderBy: "date DESC NULLS LAST,olist_id DESC", Dependencies: purchaseOrderDependencies,
-				Store:   storePurchaseOrderDetail,
-				Refresh: DetailRefresh{Batch: detailSweepBatch, Interval: detailSweepInterval, InvalidateMarkers: true},
+				Dependencies:         purchaseOrderDependencies,
+				Store:                storePurchaseOrderDetail,
+				RefreshClearsMarkers: true,
 			},
 			Relations: []ResourceRelation{
 				{"contact_id", Contacts}, {"product_category_id", ProductCategories}, {"invoice_id", invoices},

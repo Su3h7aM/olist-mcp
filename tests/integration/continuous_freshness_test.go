@@ -27,10 +27,9 @@ func TestListStaysFreshAcrossSyncs(t *testing.T) {
 	defer cancel()
 	resource := replica.Orders
 	const listDuration = 20 * time.Second
-	const startLead = listDuration + 5*time.Second
 	// The durable queue uses the database clock. Keep the first four synthetic
 	// starts in its past and let a permit release each real job handler step.
-	first := time.Now().UTC().Truncate(time.Microsecond).Add(-3*resource.Interval - time.Minute)
+	first := time.Now().UTC().Truncate(time.Microsecond).Add(-3*(listDuration+resource.Cadence.List) - time.Minute)
 	var clock atomic.Int64
 	setTime := func(at time.Time) { clock.Store(at.UnixNano()) }
 	now := func() time.Time { return time.Unix(0, clock.Load()).UTC() }
@@ -195,20 +194,24 @@ func TestListStaysFreshAcrossSyncs(t *testing.T) {
 			step()
 		}
 		_, next, _ := job()
-		if want := started.Add(listDuration + resource.Interval - startLead); !next.Equal(want) {
+		// The next run starts one list period after the run completes.
+		if want := started.Add(listDuration + resource.Cadence.List); !next.Equal(want) {
 			t.Fatalf("next start = %s, want %s", next, want)
 		}
 		warm(1, 1, 2, 101)
 		setTime(next.Add(-time.Microsecond))
+		// The mirror reads the age on the database clock, so age the
+		// observation by one list period: the age just before the next start.
+		if _, err := pool.Exec(ctx, `UPDATE replica_coverage SET list_observed_at=statement_timestamp()-$3::interval
+ WHERE account_id=$1 AND resource=$2`, firstReplicaAccount, resource.Name, resource.Cadence.List); err != nil {
+			t.Fatal(err)
+		}
 		warm(100, 0, 2, 1, 101)
 		setTime(next)
 	}
 	if got := listCalls.Load(); got != 3 {
 		t.Fatalf("list calls across three cycles = %d", got)
 	}
-	cadence := now().Sub(first) / 3
-	t.Logf("One list call per cycle. Requests per hour at the old cadence: %.3f. New measured cadence: %.3f.",
-		float64(time.Hour)/float64(resource.Interval), float64(time.Hour)/float64(cadence))
 
 	// Force the next daily full sweep. The worker has already claimed its next
 	// step, so use a fresh job checkpoint when the permit is released.
@@ -227,7 +230,7 @@ func TestListStaysFreshAcrossSyncs(t *testing.T) {
 	}
 	warm(1, 1, 2, 101)
 	if _, err := pool.Exec(ctx, `UPDATE replica_coverage SET list_observed_at=statement_timestamp()-$3::interval-interval '1 second'
- WHERE account_id=$1 AND resource=$2`, firstReplicaAccount, resource.Name, resource.Interval); err != nil {
+ WHERE account_id=$1 AND resource=$2`, firstReplicaAccount, resource.Name, resource.Cadence.Fresh); err != nil {
 		t.Fatal(err)
 	}
 	cold()

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -21,7 +20,7 @@ const (
 )
 
 var (
-	shipments        = Resource{Name: "shipments", Label: "Shipments", Interval: 15 * time.Minute}
+	shipments        = Resource{Name: "shipments", Label: "Shipments", Cadence: cadenceDocuments}
 	shipmentPackages = Resource{Name: "shipment_packages"}
 )
 
@@ -68,9 +67,8 @@ func parityGroupI() []ResourceSpec {
 			ListOperation: ListShipments, DecodePage: decodeShipmentPage, StorePage: storeShipmentPage,
 			Detail: DetailPolicy{
 				Operation: GetShipment, PendingPredicate: detailPending,
-				OrderBy: "date DESC NULLS LAST,olist_id DESC", Dependencies: shipmentDependencies,
-				Store: storeShipmentDetail, Related: shipmentRelatedReads, StoreRelated: storeShipmentRelated,
-				Refresh: standardDetailRefresh,
+				Dependencies: shipmentDependencies,
+				Store:        storeShipmentDetail, Related: shipmentRelatedReads, StoreRelated: storeShipmentRelated,
 			},
 			Relations: []ResourceRelation{{"shipping_method_id", shippingMethods}},
 		},

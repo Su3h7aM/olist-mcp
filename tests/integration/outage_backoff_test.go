@@ -188,7 +188,7 @@ func TestOutageDoesNotBlockRollingRefresh(t *testing.T) {
 		runBackoffSteps(t, pool, handlers, detail, 1)
 	}
 	assertOutageWait(t, pool, detail, time.Minute)
-	if _, err := pool.Exec(t.Context(), `UPDATE jobs SET checkpoint=checkpoint-'LastRefresh' WHERE kind=$1`, detail); err != nil {
+	if _, err := pool.Exec(t.Context(), `UPDATE replica.orders SET detail_checked_at=statement_timestamp()-$1::interval`, replica.Orders.Cadence.DetailRound+time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	advanceOutageWait(t, pool, detail)
@@ -252,7 +252,8 @@ func TestOutageCountClearsOnRefusalOrNoRead(t *testing.T) {
 			assertOutageWait(t, pool, detail, time.Minute)
 			status = http.StatusForbidden
 			if tc.reads == 0 {
-				if _, err := pool.Exec(t.Context(), `UPDATE replica.orders SET detail_pending=false`); err != nil {
+				if _, err := pool.Exec(t.Context(), `UPDATE replica.orders
+ SET detail=list_item,detail_pending=false,detail_checked_at=statement_timestamp()`); err != nil {
 					t.Fatal(err)
 				}
 			}

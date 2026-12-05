@@ -3,11 +3,11 @@
 package integration
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -40,21 +40,8 @@ func TestPendingDetailIndexesMatchQueryOrder(t *testing.T) {
 			if _, err := db.pool.Exec(db.ctx, `ANALYZE `+spec.Resource.Table()); err != nil {
 				t.Fatal(err)
 			}
-			query, args := replicasync.PendingDetailQuery(spec, db.accounts[0], false, time.Time{})
-			var plan []byte
-			if err := db.pool.QueryRow(db.ctx, `EXPLAIN (FORMAT JSON) `+query, args...).Scan(&plan); err != nil {
-				t.Fatal(err)
-			}
-			var documents []struct {
-				Plan explainPlan `json:"Plan"`
-			}
-			if err := json.Unmarshal(plan, &documents); err != nil {
-				t.Fatal(err)
-			}
-			if len(documents) != 1 {
-				t.Fatalf("EXPLAIN returned %d plans", len(documents))
-			}
-			indexes, hasSort := documents[0].Plan.indexes()
+			query, args := replicasync.PendingDetailQuery(spec, db.accounts[0], false)
+			indexes, hasSort, plan := detailExplain(t, db.ctx, db.pool, query, args)
 			wantIndex := name + "_pending_detail_" + spec.Detail.PendingDate
 			if hasSort || !slices.Contains(indexes, wantIndex) {
 				t.Fatalf("pending query does not use %s without a sort: indexes %v, sort %t\n%s",
@@ -62,6 +49,82 @@ func TestPendingDetailIndexesMatchQueryOrder(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDueDetailIndexMatchesQueryOrder(t *testing.T) {
+	db := newJobsDB(t)
+	spec, _ := replica.ResourceByName(replica.Orders.Name)
+	db.exec(t, `INSERT INTO replica.orders
+ (account_id,olist_id,raw,list_item,detail,revision,detail_checked_at)
+ SELECT $1,n,'{}','{}','{}',1,statement_timestamp()-n*interval '1 second'
+ FROM generate_series(1,100000) n`, db.accounts[0])
+	db.exec(t, `ANALYZE replica.orders`)
+	query, args := replicasync.PendingDetailQuery(spec, db.accounts[0], true)
+	indexes, hasSort, plan := detailExplain(t, db.ctx, db.pool, query, args)
+	want := spec.Name + "_detail_refresh"
+	if hasSort || !slices.Contains(indexes, want) {
+		t.Fatalf("rolling query does not use %s without a sort: indexes %v, sort %t\n%s", want, indexes, hasSort, plan)
+	}
+}
+
+// Every resource that refreshes details has the index of the rolling selector,
+// and no other table pays for one. A new resource of that kind fails here until
+// a migration gives it the index.
+func TestDueDetailIndexesCoverRefreshResources(t *testing.T) {
+	db := newJobsDB(t)
+	var want, got []string
+	tx, err := db.pool.Begin(db.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(db.ctx) }()
+	// The tables are empty: a plan shows only whether the index can serve.
+	if _, err := tx.Exec(db.ctx, `SET LOCAL enable_seqscan=off; SET LOCAL enable_bitmapscan=off`); err != nil {
+		t.Fatal(err)
+	}
+	for _, resource := range replica.SyncedResources() {
+		spec, _ := replica.ResourceByName(resource.Name)
+		if !spec.RefreshesDetails() {
+			continue
+		}
+		index := spec.Name + "_detail_refresh"
+		want = append(want, index)
+		query, args := replicasync.PendingDetailQuery(spec, db.accounts[0], true)
+		indexes, hasSort, plan := detailExplain(t, db.ctx, tx, query, args)
+		if hasSort || !slices.Contains(indexes, index) {
+			t.Errorf("%s: rolling query does not use %s without a sort: indexes %v, sort %t\n%s", spec.Name, index, indexes, hasSort, plan)
+		}
+	}
+	if err := tx.QueryRow(db.ctx, `SELECT array_agg(indexname::text) FROM pg_indexes
+ WHERE schemaname='replica' AND right(indexname,15)='_detail_refresh'`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(want)
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Fatalf("refresh indexes = %v, want %v", got, want)
+	}
+}
+
+func detailExplain(t *testing.T, ctx context.Context, db interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, query string, args []any) ([]string, bool, []byte) {
+	t.Helper()
+	var plan []byte
+	if err := db.QueryRow(ctx, `EXPLAIN (FORMAT JSON) `+query, args...).Scan(&plan); err != nil {
+		t.Fatal(err)
+	}
+	var documents []struct {
+		Plan explainPlan `json:"Plan"`
+	}
+	if err := json.Unmarshal(plan, &documents); err != nil {
+		t.Fatal(err)
+	}
+	if len(documents) != 1 {
+		t.Fatalf("EXPLAIN returned %d plans", len(documents))
+	}
+	indexes, hasSort := documents[0].Plan.indexes()
+	return indexes, hasSort, plan
 }
 
 type explainPlan struct {

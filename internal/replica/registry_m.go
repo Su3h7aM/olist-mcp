@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -13,8 +12,8 @@ import (
 )
 
 var (
-	cashEntries        = Resource{Name: "cash_entries", Label: "Cash entries", Interval: 15 * time.Minute}
-	bankStatements     = Resource{Name: "bank_statements", Label: "Bank statements", Interval: 15 * time.Minute}
+	cashEntries        = Resource{Name: "cash_entries", Label: "Cash entries", Cadence: cadenceDocuments}
+	bankStatements     = Resource{Name: "bank_statements", Label: "Bank statements", Cadence: cadenceDocuments}
 	statementMovements = Resource{Name: "bank_statement_movements"}
 	cashAttachments    = Resource{Name: "cash_entry_attachments"}
 )
@@ -89,7 +88,7 @@ func financeResource(r Resource, list, detail string, typed []typedField, refs [
 				})
 		},
 		Detail: DetailPolicy{
-			Operation: detail, PendingPredicate: detailPending, PendingDate: recordDate, OrderBy: referenceOrder, MissingFields: ",detail_loaded=false", Refresh: standardDetailRefresh,
+			Operation: detail, PendingPredicate: detailPending, PendingDate: recordDate, MissingFields: ",detail_loaded=false",
 			Store: func(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
 				normalized, err := storeParentObservation(ctx, tx, account, r.Name, revision, body)
 				if err != nil {

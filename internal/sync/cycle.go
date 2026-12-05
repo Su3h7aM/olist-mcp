@@ -24,10 +24,12 @@ import (
 )
 
 const (
-	PageSize     = 100
-	fullInterval = 24 * time.Hour
+	PageSize = 100
 	// The overlap allows for clock and time zone differences around the watermark.
 	updateOverlap = 48 * time.Hour
+	// A short retry lets a changed sweep recover without a long freshness gap.
+	sweepRetry    = time.Minute
+	maxSweepRetry = 16 * sweepRetry
 
 	// The stage words of a failure, for the log line of the worker. They are fixed
 	// words, so a log line can hold them.
@@ -104,7 +106,8 @@ func (s cycle) runList(ctx context.Context, work *jobs.Work) (err error) {
 		state.Stage, state.LastFull = "", time.Time{}
 		state.Calls.add(s.calls)
 		state.Outage = s.requests.after(state.Outage)
-		if restartErr := work.SaveCheckpoint(now.Add(s.spec.Resource.Interval), func(context.Context, jobs.Tx) (json.RawMessage, error) {
+		delay := state.sweepRestartDelay()
+		if restartErr := work.SaveCheckpoint(now.Add(delay), func(context.Context, jobs.Tx) (json.RawMessage, error) {
 			return encodeCheckpoint(state)
 		}); restartErr != nil {
 			return stageFailure(stageCheckpoint, telemetry.WrapCause("restart changed list sweep", restartErr))
@@ -145,8 +148,7 @@ func ensureDetailJobTx(ctx context.Context, tx jobs.Tx, account, kind string) er
 }
 
 // wakeDetailJob brings a waiting detail job forward without resetting its
-// checkpoint. A list that stored new rows calls it in the same transaction
-// as the pages, so no stored detail waits a whole list interval.
+// checkpoint. Child pages and completed lists call it in their transaction.
 func wakeDetailJob(ctx context.Context, tx jobs.Tx, account, kind string, now time.Time) error {
 	_, err := tx.Exec(ctx, `UPDATE jobs SET next_run_at=$3
  WHERE account_id=$1 AND kind=$2 AND idempotency_key=$2 AND next_run_at>$3`, account, kind, now)
@@ -238,9 +240,14 @@ func encodeCheckpoint(state Checkpoint) (json.RawMessage, error) {
 }
 
 func (s *cycle) start(ctx context.Context, work *jobs.Work, previous Checkpoint, now time.Time) error {
+	if s.spec.StoreParentPage != nil {
+		if waiting, err := s.waitForParent(ctx, work, previous, now); waiting || err != nil {
+			return err
+		}
+	}
 	state := previous
 	state.Stage, state.Started = StageList, now
-	state.Offset, state.Total, state.Sweep, state.Refreshed, state.ListPages = 0, 0, 0, 0, 0
+	state.Offset, state.Total, state.Sweep, state.ListPages = 0, 0, 0, 0
 	state.Related, state.Confirm = nil, nil
 	state.Partition = listPartition{Active: s.spec.PartitionFilter != ""}
 	state.Parent, state.ParentCursor, state.ParentOffset, state.ParentTotal, state.ParentRevision = 0, 0, 0, 0, 0
@@ -248,7 +255,7 @@ func (s *cycle) start(ctx context.Context, work *jobs.Work, previous Checkpoint,
 		// A list that names its parent sweeps the parents instead of one list.
 		state.Stage = StageChildren
 	}
-	full := s.spec.UpdateFilter == "" || now.Sub(state.LastFull) >= fullInterval
+	full := s.spec.UpdateFilter == "" || s.spec.Cadence.FullDue(state.LastFull, now)
 	if !full {
 		// An older checkpoint can outlive the publication it describes.
 		published, err := s.spec.ListPublished(ctx, s.pool, work.AccountID)
@@ -312,7 +319,7 @@ func (s *cycle) list(ctx context.Context, work *jobs.Work, state Checkpoint, now
 	}
 	done := state.advanceList(&page, offset, partitions, s.spec.Unpaginated)
 	if !done && state.ListPages >= maxListPages {
-		return replica.ErrSweepChanged
+		return telemetry.NewCause("list exceeds page limit")
 	}
 	// A second miss needs a detail check before the sweep publishes. The later
 	// leases of the list do the checks, so this lease only stores its page.
@@ -388,7 +395,7 @@ func (s *cycle) completeList(ctx context.Context, work *jobs.Work, state Checkpo
 	}
 	state.Parent, state.ParentCursor, state.ParentOffset, state.ParentTotal, state.ParentRevision = 0, 0, 0, 0, 0
 	state.Partition, state.ListPages, state.Confirm = listPartition{}, 0, nil
-	state.Refreshed = 0
+	state.Restarts = 0
 	// Only a completed list page that came from Olist proves that
 	// authorization works again. A child sweep that found no parent and the
 	// legacy upgrade complete their bookkeeping with no Olist request, so
@@ -416,7 +423,7 @@ func (s *cycle) completeList(ctx context.Context, work *jobs.Work, state Checkpo
 		if err := wakeDetailJob(ctx, tx, work.AccountID, detailKind, now); err != nil {
 			return time.Time{}, err
 		}
-		return nextListStart(s.now().UTC(), s.spec.Resource.Interval, duration), nil
+		return s.spec.Cadence.NextList(s.now().UTC()), nil
 	})
 	if err == nil && s.logger != nil {
 		state.Calls.add(s.calls)
@@ -432,7 +439,7 @@ func (s *cycle) completeList(ctx context.Context, work *jobs.Work, state Checkpo
 // only the bookkeeping (load state, next start, detail
 // wake) is missing. Its detail progress moves to the new detail job in the
 // same transaction, before that job can run: in-flight related reads resume
-// there, and the rolling refresh clock continues.
+// there.
 func (s *cycle) finalizeUpgrade(ctx context.Context, work *jobs.Work, state Checkpoint, now time.Time) error {
 	duration := max(0, now.Sub(state.Started))
 	return s.completeList(ctx, work, state, now, duration, false, nil, func(ctx context.Context, tx jobs.Tx) error {
@@ -441,12 +448,10 @@ func (s *cycle) finalizeUpgrade(ctx context.Context, work *jobs.Work, state Chec
 }
 
 // carryDetailState moves the detail progress of a legacy single-job
-// checkpoint to the detail job: its in-flight related reads and its rolling
-// refresh clock. Rows already stored stay stored; the detail job takes the
-// rest from the database. Existing detail progress wins; the legacy values
-// only fill what the detail job does not have yet.
+// checkpoint to the detail job when it has no related reads of its own. The
+// detail job selects rows from the database.
 func carryDetailState(ctx context.Context, tx jobs.Tx, account, detailKind string, state Checkpoint) error {
-	if state.Related == nil && state.RefreshBefore.IsZero() && state.LastRefresh.IsZero() && state.Refreshed == 0 {
+	if state.Related == nil {
 		return nil
 	}
 	var stored []byte
@@ -463,15 +468,6 @@ func carryDetailState(ctx context.Context, tx jobs.Tx, account, detailKind strin
 	}
 	if detail.Related == nil {
 		detail.Related = state.Related
-	}
-	if detail.RefreshBefore.IsZero() {
-		detail.RefreshBefore = state.RefreshBefore
-	}
-	if detail.LastRefresh.IsZero() {
-		detail.LastRefresh = state.LastRefresh
-	}
-	if detail.Refreshed == 0 {
-		detail.Refreshed = state.Refreshed
 	}
 	body, err := json.Marshal(detail)
 	if err != nil {

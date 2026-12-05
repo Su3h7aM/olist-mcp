@@ -2,7 +2,6 @@ package replica
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -16,8 +15,8 @@ type Resource struct {
 	// Label names the resource to a person. Every page and message that names
 	// a resource in words uses it.
 	Label string
-	// Interval is the normal time between two sync cycles.
-	Interval time.Duration
+	// Cadence is the sync policy of the resource (cadence.go).
+	Cadence Cadence
 }
 
 // SyncedResources lists every resource that the sync keeps.
@@ -52,15 +51,6 @@ func SyncedResource(name string) Resource {
 		}
 	}
 	return Resource{}
-}
-
-// Freshness gives the age of the last complete list observation.
-func (r Resource) Freshness(now time.Time, observedAt *time.Time) (time.Duration, bool) {
-	if observedAt == nil {
-		return 0, false
-	}
-	age := max(now.Sub(*observedAt), 0)
-	return age, r.Interval > 0 && age <= r.Interval
 }
 
 // ListPublished reports whether a complete list observation is available.
@@ -118,20 +108,6 @@ func (r Resource) RefreshLoadState(ctx context.Context, tx Tx, account string) e
 }
 
 const PendingListDetail = "list_item IS NOT NULL AND (detail IS NULL OR detail_pending)"
-
-// LoadDone reports whether the initial load finished: a complete list was
-// observed and no listed detail is pending.
-func (r Resource) LoadDone(ctx context.Context, db interface {
-	QueryRow(context.Context, string, ...any) pgx.Row
-}, account string) (bool, error) {
-	var done bool
-	err := db.QueryRow(ctx, `SELECT COALESCE(initial_load_done,false) FROM replica_coverage
- WHERE account_id=$1 AND resource=$2`, account, r.Name).Scan(&done)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
-	return done, err
-}
 
 // The values of replica_coverage.last_error. The column holds only these fixed
 // texts, so that no upstream data reaches it.

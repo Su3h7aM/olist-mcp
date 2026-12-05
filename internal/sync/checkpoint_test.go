@@ -8,6 +8,15 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
 )
 
+func TestSweepRestartBackoff(t *testing.T) {
+	var state Checkpoint
+	for _, want := range []time.Duration{time.Minute, 2 * time.Minute, 4 * time.Minute, 8 * time.Minute, 16 * time.Minute, 16 * time.Minute} {
+		if got := state.sweepRestartDelay(); got != want {
+			t.Fatalf("restart delay = %v, want %v", got, want)
+		}
+	}
+}
+
 func TestEverySyncedResourceHasItsOwnJob(t *testing.T) {
 	seen := map[string]bool{}
 	for _, resource := range replica.SyncedResources() {

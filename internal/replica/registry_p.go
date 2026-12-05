@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -28,7 +27,7 @@ const (
 )
 
 var (
-	PickingOrders     = Resource{Name: "picking_orders", Label: "Picking orders", Interval: 15 * time.Minute}
+	PickingOrders     = Resource{Name: "picking_orders", Label: "Picking orders", Cadence: cadenceDocuments}
 	pickingOrderItems = Resource{Name: "picking_order_items"}
 )
 
@@ -97,7 +96,6 @@ func parityGroupP() []ResourceSpec {
 				Operation: GetPickingOrder, PendingPredicate: detailPending,
 				PendingDate: createdAt,
 				Store:       storePickingOrderDetail,
-				Refresh:     standardDetailRefresh,
 			},
 			Relations: []ResourceRelation{
 				{"contact_id", Contacts}, {"order_id", Orders}, {"invoice_id", invoices},

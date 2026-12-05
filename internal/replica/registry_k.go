@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/replica/decoded"
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
@@ -30,9 +29,9 @@ const (
 )
 
 var (
-	quotes             = Resource{Name: "quotes", Label: "Quotes", Interval: 15 * time.Minute}
+	quotes             = Resource{Name: "quotes", Label: "Quotes", Cadence: cadenceDocuments}
 	quoteItems         = Resource{Name: "quote_items"}
-	quoteTemplates     = Resource{Name: "quote_templates", Label: "Quote templates", Interval: 15 * time.Minute}
+	quoteTemplates     = Resource{Name: "quote_templates", Label: "Quote templates", Cadence: cadenceReference}
 	quoteTemplateItems = Resource{Name: "quote_template_items"}
 )
 
@@ -84,9 +83,9 @@ func parityGroupK() []ResourceSpec {
 			Collections:   []Collection{{Child: quoteItems, Column: "items"}},
 			ListOperation: ListQuotes, DecodePage: decodeQuotePage, StorePage: storeQuotePage,
 			MarkerOperation: ListQuoteMarkers, StoreMarkers: storeQuoteMarkers, onReferenceDetail: storeQuoteDetail,
-			Detail: DetailPolicy{Operation: GetQuote, PendingPredicate: detailPending, OrderBy: referenceOrder,
+			Detail: DetailPolicy{Operation: GetQuote, PendingPredicate: detailPending,
 				MissingFields: ",detail_loaded=false", Store: quotes.StoreReferenceDetail,
-				Refresh: standardDetailRefresh, Related: quoteRelatedReads, StoreRelated: storeQuoteRelated},
+				Related: quoteRelatedReads, StoreRelated: storeQuoteRelated},
 		},
 		{
 			Resource: quoteItems, Parent: quotes, typedFields: quoteItemTypedFields,

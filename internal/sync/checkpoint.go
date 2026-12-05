@@ -26,11 +26,12 @@ type Checkpoint struct {
 	Offset, Total int64
 	Partition     listPartition `json:",omitzero"`
 	ListPages     int           `json:",omitzero"`
+	// Restarts counts the sweep restarts and parent waits since the last
+	// completed list. It sets the retry backoff.
+	Restarts int `json:",omitzero"`
 	// Sweep is the revision of a full list; zero for a list of changes only.
 	Sweep                        int64
 	Started, Watermark, LastFull time.Time
-	RefreshBefore, LastRefresh   time.Time
-	Refreshed                    int
 	// Parent is the parent whose children the children stage is collecting, and
 	// zero between two collections. ParentCursor is the last parent whose
 	// collection completed, so a sweep resumes after it. ParentOffset and
@@ -41,6 +42,13 @@ type Checkpoint struct {
 	// Confirm is the detail check of the second misses after the last page of
 	// a full list. It is nil in all other steps.
 	Confirm *sweepConfirmation `json:",omitempty"`
+}
+
+// sweepRestartDelay counts one more restart and returns its retry delay. The
+// delay starts at sweepRetry and doubles up to maxSweepRetry.
+func (c *Checkpoint) sweepRestartDelay() time.Duration {
+	c.Restarts = min(max(c.Restarts, 0)+1, 5)
+	return min(sweepRetry*time.Duration(1<<uint(c.Restarts-1)), maxSweepRetry)
 }
 
 type relatedCheckpoint struct {

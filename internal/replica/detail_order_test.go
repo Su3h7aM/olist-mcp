@@ -29,8 +29,16 @@ func TestPendingDetailOrder(t *testing.T) {
 			t.Errorf("%s pending order = %q, want %q", tc.resource, got, want)
 		}
 	}
-	spec, _ := ResourceByName(Orders.Name)
-	if got, want := spec.Detail.DetailOrder(true), "(status IN (0,3,4,7)) DESC NULLS LAST,created_at DESC NULLS LAST,olist_id DESC"; got != want {
-		t.Errorf("rolling order = %q, want %q", got, want)
+}
+
+func TestRollingDetailOrderIsOldestCheckFirst(t *testing.T) {
+	const want = "detail_checked_at ASC NULLS FIRST,olist_id DESC"
+	for _, spec := range Registry() {
+		if !spec.RefreshesDetails() {
+			continue
+		}
+		if got := spec.Detail.DetailOrder(true); got != want {
+			t.Errorf("%s rolling order = %q, want %q", spec.Name, got, want)
+		}
 	}
 }

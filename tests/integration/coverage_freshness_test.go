@@ -24,7 +24,7 @@ func TestDashboardAndMirrorUseInternalCoverage(t *testing.T) {
 	g := e.start()
 	g.authorize(company)
 	_, session := e.operator()
-	limit := replica.Orders.Interval
+	limit := replica.Orders.Cadence.Fresh
 	for _, test := range []struct {
 		state, failure string
 		lag            time.Duration
@@ -104,7 +104,7 @@ func TestDashboardShowsProgressWithStaleCoverage(t *testing.T) {
 			switch {
 			case company == mixed && resource == replica.Contacts:
 			case company == mixed && resource == replica.Payables:
-				stale := now.Add(-3 * resource.Interval)
+				stale := now.Add(-3 * resource.Cadence.Fresh)
 				observed = &stale
 			default:
 				observed = &now

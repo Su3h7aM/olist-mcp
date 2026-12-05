@@ -147,6 +147,7 @@ func TestPayablesSync(t *testing.T) {
 		return wait(firstReplicaAccount, after)
 	}
 	if _, err := pool.Exec(ctx, `UPDATE replica.payables SET detail_checked_at=statement_timestamp()-interval '45 minutes'
+  -CASE WHEN olist_id=1 THEN interval '1 minute' ELSE interval '0' END
  WHERE account_id=$1`, firstReplicaAccount); err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +157,7 @@ func TestPayablesSync(t *testing.T) {
 		t.Fatal("an immediate list scan fetched unchanged details")
 	}
 	var lagSeconds float64
-	if err := pool.QueryRow(ctx, `SELECT extract(epoch from lag) FROM replica_coverage WHERE account_id=$1 AND resource=$2`, firstReplicaAccount, replica.Payables.Name).Scan(&lagSeconds); err != nil || lagSeconds >= replica.Payables.Interval.Seconds() {
+	if err := pool.QueryRow(ctx, `SELECT extract(epoch from lag) FROM replica_coverage WHERE account_id=$1 AND resource=$2`, firstReplicaAccount, replica.Payables.Name).Scan(&lagSeconds); err != nil || lagSeconds >= replica.Payables.Cadence.List.Seconds() {
 		t.Fatalf("coverage list lag exceeded the sync interval: %v, %v", lagSeconds, err)
 	}
 	counts, err := storage.New(pool, nil).ReplicaCounts(ctx)
@@ -170,14 +171,14 @@ func TestPayablesSync(t *testing.T) {
 			}
 		}
 	}
-	if _, err := pool.Exec(ctx, `UPDATE jobs SET checkpoint=jsonb_set(COALESCE(checkpoint,'{}'),'{LastRefresh}',to_jsonb(statement_timestamp()-interval '2 hours'))
- WHERE account_id=$1 AND kind=$2 AND idempotency_key=$2`, firstReplicaAccount, replicasync.DetailJobKind(replica.Payables)); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE replica.payables SET detail_checked_at=detail_checked_at-$2::interval
+ WHERE account_id=$1`, firstReplicaAccount, replica.Payables.Cadence.DetailRound); err != nil {
 		t.Fatal(err)
 	}
 	latest = advance(latest, 1)
 	assertRow(firstReplicaAccount, "1.34")
-	if len(details) != 2 || <-details != "2" || <-details != "1" {
-		t.Fatal("rolling refresh did not check open details before paid details")
+	if len(details) != 2 || <-details != "1" || <-details != "2" {
+		t.Fatal("rolling refresh did not check the oldest detail before an open one")
 	}
 	assertRow(secondReplicaAccount, "2.12")
 	for scan := 1; scan <= 2; scan++ {

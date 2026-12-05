@@ -31,7 +31,7 @@ const (
 )
 
 var (
-	StockItems = Resource{Name: "stock_items", Label: "Stock", Interval: 15 * time.Minute}
+	StockItems = Resource{Name: "stock_items", Label: "Stock", Cadence: cadenceOpen}
 	// StockItemDeposits and StockMovementLogs are the two owned collections of a
 	// stock position. The names are exported for the tests that cross the window
 	// days, as StockItems is.
@@ -83,9 +83,9 @@ func parityGroupH() []ResourceSpec {
 			Resource: StockItems, typedFields: stockItemTypedFields,
 			ListOperation: ListStockItems, DecodePage: DecodeStockItemPage, StorePage: storeStockItemPage,
 			Detail: DetailPolicy{
-				Operation: GetStockItem, PendingPredicate: detailPending, OrderBy: "olist_id DESC",
+				Operation: GetStockItem, PendingPredicate: detailPending,
 				MissingFields: ",detail_loaded=false", Store: storeStockItemDetail,
-				Children: []string{StockMovementLogs.Name}, Refresh: standardDetailRefresh,
+				Children: []string{StockMovementLogs.Name},
 			},
 			Relations: []ResourceRelation{{"product_id", Products}},
 			// The two owned collections carry their own observation (D0079).

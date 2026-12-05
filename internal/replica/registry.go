@@ -40,6 +40,11 @@ type ResourceSpec struct {
 	onReferenceDetail referenceObservation
 }
 
+// RefreshesDetails reports whether the sync checks the age of stored details.
+func (s ResourceSpec) RefreshesDetails() bool {
+	return s.Detail.Store != nil && s.Cadence.DetailRound > 0
+}
+
 // ResourceRelation describes a foreign key to the target resource's id.
 type ResourceRelation struct {
 	Column string
@@ -86,10 +91,9 @@ type ChildStore func(ctx context.Context, tx Tx, account string, parentID, paren
 type DetailPolicy struct {
 	Operation        string
 	UpdateField      string
-	ActivePredicate  string
 	PendingPredicate string
-	// PendingDate names a stored date expression. OrderBy can override the rolling refresh order.
-	PendingDate, OrderBy        string
+	// PendingDate names a stored date expression that orders pending details.
+	PendingDate                 string
 	MissingFields, MissingGuard string
 	Dependencies                func([]byte) ([]Dependency, error)
 	Children                    []string
@@ -99,7 +103,8 @@ type DetailPolicy struct {
 	EmptyOnNoContent bool
 	Related          func(int64, []byte) ([]RelatedRead, error)
 	StoreRelated     func(context.Context, Tx, string, int64, int64, RelatedRead, int64, []byte) error
-	Refresh          DetailRefresh
+	// RefreshClearsMarkers lets a rolling check invalidate on-demand markers.
+	RefreshClearsMarkers bool
 	// Window marks a child list that the contract reads in a date range. The
 	// route returns only the most recent records without one, so a row outside
 	// the range can never be reconciled.
@@ -174,21 +179,18 @@ func (w ChildWindow) Request(now time.Time, backfilled bool) (from, to string) {
 	return start.AddDate(0, 0, -w.Margin).Format(time.DateOnly), end.AddDate(0, 0, w.Margin).Format(time.DateOnly)
 }
 
-// DetailOrder puts dates before missing dates and uses the ID to break ties.
+// DetailOrder gives the order in which details are fetched. Pending details go
+// newest first: dates before missing dates, and the ID breaks ties. A rolling
+// refresh takes the oldest check first, with no other priority: a record that
+// could keep a fixed first place would starve the records behind it.
 func (p DetailPolicy) DetailOrder(rolling bool) string {
-	order := "olist_id DESC"
-	if p.PendingDate != "" {
-		order = p.PendingDate + " DESC NULLS LAST," + order
-	}
 	if rolling {
-		if p.OrderBy != "" {
-			order = p.OrderBy
-		}
-		if p.ActivePredicate != "" {
-			order = p.ActivePredicate + " DESC NULLS LAST," + order
-		}
+		return "detail_checked_at ASC NULLS FIRST,olist_id DESC"
 	}
-	return order
+	if p.PendingDate != "" {
+		return p.PendingDate + " DESC NULLS LAST,olist_id DESC"
+	}
+	return "olist_id DESC"
 }
 
 // RelatedRead loads a response whose identity depends on a parent detail.
@@ -200,24 +202,13 @@ type RelatedRead struct {
 	Resource string
 }
 
-// DetailRefresh describes a bounded sweep of records whose list did not change.
-type DetailRefresh struct {
-	Batch             int
-	Interval          time.Duration
-	InvalidateMarkers bool
-}
-
 const (
-	updateFilter        = "dataAtualizacao"
-	detailPending       = "detail_pending"
-	financialActive     = "(status IN ('aberto','parcial','atrasadas'))"
-	issueDate           = "issue_date"
-	updatedAt           = "olist_updated_at"
-	recordDate          = "date"
-	createdAt           = "created_at"
-	referenceOrder      = "list_revision DESC NULLS LAST,olist_id DESC"
-	detailSweepBatch    = 20
-	detailSweepInterval = time.Hour
+	updateFilter  = "dataAtualizacao"
+	detailPending = "detail_pending"
+	issueDate     = "issue_date"
+	updatedAt     = "olist_updated_at"
+	recordDate    = "date"
+	createdAt     = "created_at"
 )
 
 const (
@@ -227,26 +218,26 @@ const (
 )
 
 // Orders is the order list with the order details.
-var Orders = Resource{Name: OrdersName, Label: "Orders", Interval: 15 * time.Minute}
+var Orders = Resource{Name: OrdersName, Label: "Orders", Cadence: cadenceChanges}
 
 // Receivables covers the receivable list and details.
-var Receivables = Resource{Name: "receivables", Label: "Receivables", Interval: 15 * time.Minute}
+var Receivables = Resource{Name: "receivables", Label: "Receivables", Cadence: cadenceChanges}
 
 // Payables covers the payable list and details.
-var Payables = Resource{Name: "payables", Label: "Payables", Interval: 15 * time.Minute}
+var Payables = Resource{Name: "payables", Label: "Payables", Cadence: cadenceOpen}
 
 // Contacts and Products cover their standalone lists and details.
 var (
-	Contacts = Resource{Name: ContactsName, Label: "Contacts", Interval: 15 * time.Minute}
-	Products = Resource{Name: ProductsName, Label: "Products", Interval: 15 * time.Minute}
+	Contacts = Resource{Name: ContactsName, Label: "Contacts", Cadence: cadenceChanges}
+	Products = Resource{Name: ProductsName, Label: "Products", Cadence: cadenceChanges}
 )
 
 var (
-	sellers                  = Resource{Name: "sellers", Label: "Sellers", Interval: 15 * time.Minute}
-	deposits                 = Resource{Name: "deposits", Label: "Deposits", Interval: 15 * time.Minute}
-	priceLists               = Resource{Name: "price_lists", Label: "Price lists", Interval: 15 * time.Minute}
-	intermediaries           = Resource{Name: "intermediaries", Label: "Intermediaries", Interval: 15 * time.Minute}
-	revenueExpenseCategories = Resource{Name: "revenue_expense_categories", Label: "Revenue and expense categories", Interval: 15 * time.Minute}
+	sellers                  = Resource{Name: "sellers", Label: "Sellers", Cadence: cadenceReference}
+	deposits                 = Resource{Name: "deposits", Label: "Deposits", Cadence: cadenceReference}
+	priceLists               = Resource{Name: "price_lists", Label: "Price lists", Cadence: cadenceReference}
+	intermediaries           = Resource{Name: "intermediaries", Label: "Intermediaries", Cadence: cadenceReference}
+	revenueExpenseCategories = Resource{Name: "revenue_expense_categories", Label: "Revenue and expense categories", Cadence: cadenceReference}
 	orderItems               = Resource{Name: "order_items"}
 )
 
@@ -255,8 +246,6 @@ var orderItemCollection = Collection{Child: orderItems, Column: "items"}
 const orderOriginPath = "origemPedido"
 
 var registry []ResourceSpec
-
-var standardDetailRefresh = DetailRefresh{Batch: detailSweepBatch, Interval: detailSweepInterval}
 
 func init() {
 	// Bind the storage methods after the resource identities are initialized.
@@ -271,9 +260,9 @@ func init() {
 				{column: "ecommerce_order_number", detailPath: "ecommerce,numeroPedidoEcommerce"},
 			}, ListOperation: ListOrders, UpdateFilter: updateFilter, UpdateLayout: time.DateOnly,
 			DecodePage: DecodeOrderPage, StorePage: StoreOrderPage, listReferencePaths: payloadListReferencePaths(orderListReferences...), MarkerOperation: GetOrderMarkers, StoreMarkers: StoreMarkers,
-			Detail: DetailPolicy{Operation: GetOrder, ActivePredicate: "(status IN (0,3,4,7))", PendingPredicate: "(detail_pending OR items_pending)",
+			Detail: DetailPolicy{Operation: GetOrder, PendingPredicate: "(detail_pending OR items_pending)",
 				PendingDate: createdAt, MissingFields: ",markers=CASE WHEN markers_revision>$4 THEN markers END,items_checked_at=NULL,items_revision=NULL,items_pending=false", MissingGuard: " AND write_revision <= $4",
-				Dependencies: OrderDependencies, Store: StoreOrderDetail, Refresh: standardDetailRefresh},
+				Dependencies: OrderDependencies, Store: StoreOrderDetail},
 			Relations: []ResourceRelation{
 				{"customer_id", Contacts}, {"carrier_id", carriers}, {"seller_id", sellers}, {"ecommerce_id", ecommerce},
 				{"deposit_id", deposits}, {"shipping_method_id", shippingMethods}, {"freight_method_id", freightMethods},
@@ -286,9 +275,9 @@ func init() {
 			Resource: Receivables, typedFields: append(financialTypedFields(schemaProperties+"ObterContaReceberResponseModel/properties/situacao"), typedField{column: "bank_number", detailPath: "numeroBanco"}), ListOperation: ReceivableAccount.ListOperation, UpdateFilter: updateFilter, UpdateLayout: time.DateTime,
 			DecodePage: ReceivableAccount.DecodePage, StorePage: ReceivableAccount.StorePage,
 			MarkerOperation: ReceivableAccount.MarkerOperation, StoreMarkers: ReceivableAccount.StoreMarkers,
-			Detail: DetailPolicy{Operation: ReceivableAccount.DetailOperation, ActivePredicate: financialActive, PendingPredicate: detailPending,
+			Detail: DetailPolicy{Operation: ReceivableAccount.DetailOperation, PendingPredicate: detailPending,
 				PendingDate: issueDate, MissingFields: ",markers=CASE WHEN markers_revision>$4 THEN markers END", Dependencies: ReceivableAccount.Dependencies,
-				Children: []string{ReceivableReceipts.Name}, Store: ReceivableAccount.StoreDetail, Refresh: standardDetailRefresh},
+				Children: []string{ReceivableReceipts.Name}, Store: ReceivableAccount.StoreDetail},
 			Relations:          []ResourceRelation{financialListContact.ResourceRelation, {"revenue_expense_category_id", revenueExpenseCategories}, {ReceivableAccount.methodColumn, receivingMethods}},
 			listReferencePaths: payloadListReferencePaths(financialListContact),
 		},
@@ -296,8 +285,8 @@ func init() {
 			Resource: Contacts, Reference: true, typedFields: contactsTypedFields,
 			ListOperation: ListContacts, UpdateFilter: updateFilter, UpdateLayout: time.DateTime,
 			DecodePage: DecodeContactProductPage, StorePage: Contacts.StoreReferencePage,
-			Detail: DetailPolicy{Operation: GetContact, UpdateField: updateFilter, ActivePredicate: "(list_item->>'situacao' IN ('A','B'))", PendingPredicate: detailPending,
-				PendingDate: updatedAt, OrderBy: referenceOrder, MissingFields: ",detail_loaded=false", Store: StoreContactDetail, Refresh: standardDetailRefresh},
+			Detail: DetailPolicy{Operation: GetContact, UpdateField: updateFilter, PendingPredicate: detailPending,
+				PendingDate: updatedAt, MissingFields: ",detail_loaded=false", Store: StoreContactDetail},
 			Relations: []ResourceRelation{{"seller_id", sellers}, {"price_list_id", priceLists}},
 		},
 		{
@@ -316,8 +305,8 @@ func init() {
 				{Child: productManufacturing, Column: "manufacturing"},
 			}, ListOperation: ListProducts, UpdateFilter: "dataAlteracao", UpdateLayout: time.DateTime,
 			DecodePage: DecodeContactProductPage, StorePage: Products.StoreReferencePage,
-			Detail: DetailPolicy{Operation: GetProduct, ActivePredicate: "(list_item->>'situacao' = 'A')", PendingPredicate: detailPending,
-				PendingDate: updatedAt, OrderBy: referenceOrder, MissingFields: ",detail_loaded=false", Store: storeProductDetail, Refresh: standardDetailRefresh,
+			Detail: DetailPolicy{Operation: GetProduct, PendingPredicate: detailPending,
+				PendingDate: updatedAt, MissingFields: ",detail_loaded=false", Store: storeProductDetail,
 				Children: []string{productCosts.Name, productChangeLogs.Name},
 				Related:  productRelatedReads, StoreRelated: storeProductRelated},
 			Relations: []ResourceRelation{{"brand_id", Brands}, {"product_category_id", ProductCategories}, {"parent_product_id", Products}},
@@ -325,10 +314,10 @@ func init() {
 		{
 			Resource: Payables, typedFields: financialTypedFields(schemaProperties + "ObterContaPagarModelResponse/properties/situacao"), ListOperation: PayableAccount.ListOperation, DecodePage: PayableAccount.DecodePage, StorePage: PayableAccount.StorePage,
 			MarkerOperation: PayableAccount.MarkerOperation, StoreMarkers: PayableAccount.StoreMarkers,
-			Detail: DetailPolicy{Operation: PayableAccount.DetailOperation, ActivePredicate: financialActive, PendingPredicate: detailPending,
+			Detail: DetailPolicy{Operation: PayableAccount.DetailOperation, PendingPredicate: detailPending,
 				PendingDate: issueDate, MissingFields: ",markers=CASE WHEN markers_revision>$4 THEN markers END",
 				Dependencies: PayableAccount.Dependencies, Children: []string{PayableReceipts.Name}, Store: PayableAccount.StoreDetail,
-				Refresh: DetailRefresh{Batch: detailSweepBatch, Interval: detailSweepInterval, InvalidateMarkers: true}},
+				RefreshClearsMarkers: true},
 			Relations:          []ResourceRelation{financialListContact.ResourceRelation, {"revenue_expense_category_id", revenueExpenseCategories}, {PayableAccount.methodColumn, paymentTypes}},
 			listReferencePaths: payloadListReferencePaths(financialListContact),
 		},

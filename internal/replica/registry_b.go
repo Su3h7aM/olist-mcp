@@ -1,7 +1,5 @@
 package replica
 
-import "time"
-
 const (
 	ListBrands       = "ListarMarcasAction"
 	ListCategoryTree = "ListarArvoreCategoriasAction"
@@ -11,10 +9,10 @@ const (
 )
 
 var (
-	Brands            = Resource{Name: "brands", Label: "Brands", Interval: 15 * time.Minute}
-	ProductCategories = Resource{Name: "product_categories", Label: "Product Categories", Interval: 15 * time.Minute}
-	TagGroups         = Resource{Name: "tag_groups", Label: "Tag Groups", Interval: 15 * time.Minute}
-	Tags              = Resource{Name: "tags", Label: "Tags", Interval: 15 * time.Minute}
+	Brands            = Resource{Name: "brands", Label: "Brands", Cadence: cadenceReference}
+	ProductCategories = Resource{Name: "product_categories", Label: "Product Categories", Cadence: cadenceReference}
+	TagGroups         = Resource{Name: "tag_groups", Label: "Tag Groups", Cadence: cadenceReference}
+	Tags              = Resource{Name: "tags", Label: "Tags", Cadence: cadenceReference}
 )
 
 func parityGroupB() []ResourceSpec {
@@ -31,8 +29,8 @@ func parityGroupB() []ResourceSpec {
 			}, ListOperation: ListCategoryTree, Unpaginated: true,
 			DecodePage: DecodeCategoryTree, StorePage: ProductCategories.storeCategoryTreePage,
 			Detail: DetailPolicy{
-				Operation: GetCategory, PendingPredicate: detailPending, OrderBy: "olist_id",
-				MissingFields: ",detail_loaded=false,detail_pending=false", Store: ProductCategories.StoreReferenceDetail, Refresh: standardDetailRefresh,
+				Operation: GetCategory, PendingPredicate: detailPending,
+				MissingFields: ",detail_loaded=false,detail_pending=false", Store: ProductCategories.StoreReferenceDetail,
 			},
 			Relations:          []ResourceRelation{{categoryTreeParentColumn, ProductCategories}},
 			listReferencePaths: map[string]string{categoryTreeParentColumn: categoryChildrenKey},

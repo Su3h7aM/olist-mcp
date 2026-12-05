@@ -177,7 +177,7 @@ func splitNextRun(t *testing.T, ctx context.Context, pool *pgxpool.Pool, account
 // in one database snapshot: the job row is healthy and pending with its next
 // run more than a minute out, no lease of it runs, and the replica holds no
 // unfinished detail work for the resource. A bare future timestamp is not
-// enough: a dead job stays future-dated, and the last store of a cohort
+// enough: a dead job stays future-dated, and the last detail write
 // commits before the job reschedules. Callers wait for the list first and
 // then drain here, instead of reading detail state while the detail job still
 // runs. A timeout fails the test, never passes it.
@@ -248,6 +248,36 @@ func TestSplitListRefreshesDuringLongDetailLoad(t *testing.T) {
 // A restart in the middle of both jobs repeats no completed work: the second
 // runner takes over both jobs, the list does not refetch, and a loaded
 // detail is not loaded again.
+// The drain backstop of the detail job is one list period, with and without a
+// rolling refresh.
+func TestSplitDetailDrainBackstop(t *testing.T) {
+	pool := newOrderReplicaPool(t)
+	ctx := t.Context()
+	clock := &testClock{now: time.Now().UTC().Truncate(time.Microsecond)}
+	queue := jobs.NewQueue(pool)
+	handlers := replicasync.HandlersWithClock(pool, func(context.Context, string, olist.Request) (*olist.Response, error) {
+		return nil, fmt.Errorf("unexpected upstream request")
+	}, clock.Now)
+	for _, resource := range []replica.Resource{replica.Orders, replica.SyncedResource("crm_actions")} {
+		kind := replicasync.DetailJobKind(resource)
+		if _, err := pool.Exec(ctx, `INSERT INTO replica_coverage (account_id,resource) VALUES ($1,$2)`, firstReplicaAccount, resource.Name); err != nil {
+			t.Fatal(err)
+		}
+		id, err := queue.Enqueue(ctx, jobs.Request{Kind: kind, AccountID: firstReplicaAccount, IdempotencyKey: kind})
+		if err != nil {
+			t.Fatal(err)
+		}
+		driveMap(t, ctx, queue, map[string]jobs.Handler{kind: handlers[kind]}, 1, nil)
+		var next time.Time
+		if err := pool.QueryRow(ctx, `SELECT next_run_at FROM jobs WHERE id=$1`, id).Scan(&next); err != nil {
+			t.Fatal(err)
+		}
+		if want := clock.Now().Add(resource.Cadence.List); !next.Equal(want) {
+			t.Errorf("%s next = %v, want %v", resource.Name, next, want)
+		}
+	}
+}
+
 // A child-list sweep with no eligible parent makes no Olist request, so it
 // must not clear an authorization error: only a successful read from Olist
 // proves that authorization works again.
@@ -268,6 +298,9 @@ func TestSplitChildSweepKeepsAuthError(t *testing.T) {
 	}, clock.Now)
 	if _, err := pool.Exec(ctx, `INSERT INTO replica_coverage (account_id,resource,last_error) VALUES ($1,$2,$3)`,
 		firstReplicaAccount, resource.Name, replica.CoverageAuthorizationRequired); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO replica_coverage (account_id,resource,list_revision,list_observed_at) VALUES ($1,'crm_subjects',1,statement_timestamp())`, firstReplicaAccount); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := queue.Enqueue(ctx, jobs.Request{Kind: listKind, AccountID: firstReplicaAccount, IdempotencyKey: listKind}); err != nil {
@@ -333,9 +366,9 @@ func TestSplitJobsSurviveRestart(t *testing.T) {
 	}
 }
 
-// A full sweep schedules its next run in the future and keeps its generation
-// current, so the next run is incremental: the readiness check runs after
-// the sweep publishes, not before.
+// A full sweep schedules its next run one list period after it completes and
+// keeps its generation current, so the next run is incremental: the readiness
+// check runs after the sweep publishes, not before.
 func TestSplitFullSweepSchedulesIncrementalNextRun(t *testing.T) {
 	pool := newOrderReplicaPool(t)
 	ctx := t.Context()
@@ -350,8 +383,8 @@ func TestSplitFullSweepSchedulesIncrementalNextRun(t *testing.T) {
 	}
 	driveMap(t, ctx, queue, map[string]jobs.Handler{listKind: handlers[listKind]}, 2, nil)
 	next := splitNextRun(t, ctx, pool, firstReplicaAccount, listKind)
-	if !next.After(clock.Now().Add(time.Minute)) {
-		t.Fatalf("full sweep did not schedule its next run in the future: next %v", next)
+	if want := clock.Now().Add(replica.Orders.Cadence.List); !next.Equal(want) {
+		t.Fatalf("full sweep scheduled its next run at %v, want %v", next, want)
 	}
 	// Time passes so the test can run the stale list again.
 	wakeStaleList(t, ctx, pool, clock, replica.Orders, 16*time.Minute)
@@ -365,8 +398,8 @@ const splitInvoiceListBody = `{"itens":[{"id":7,"numero":"007","tipo":"S","situa
 
 const splitInvoiceDetailBody = `{"id":7,"numero":"007","observacoes":"Checked","valorIcms":2.345,"idFormaEnvio":14,"dataInclusao":"2026-11-28T12:00:00-03:00","itens":[{"idItem":55,"idProduto":22,"quantidade":1.125},{"idItem":null,"descricao":"Missing item ID","quantidade":0.5}],"marcadores":[{"descricao":"Summary","cor":"blue"}],"parcelas":[{"dias":7,"data":"2026-12-05","valor":12.375,"idFormaPagamento":"74","idMeioPagamento":"75"}],"pagamentosIntegrados":[{"valor":11.081,"tipoPagamento":3,"codigoBandeira":4}]}`
 
-// An invoice sweep schedules its next run in the future: a full sweep never
-// reports itself as stale.
+// An invoice sweep schedules its next run at the document period, 6 hours
+// after it completes.
 func TestSplitInvoiceSweepSchedulesItsNextRun(t *testing.T) {
 	pool := newOrderReplicaPool(t)
 	ctx := t.Context()
@@ -385,65 +418,135 @@ func TestSplitInvoiceSweepSchedulesItsNextRun(t *testing.T) {
 	}
 	driveMap(t, ctx, queue, map[string]jobs.Handler{listKind: handlers[listKind]}, 2, nil)
 	next := splitNextRun(t, ctx, pool, firstReplicaAccount, listKind)
-	if !next.After(clock.Now().Add(time.Minute)) {
-		t.Fatalf("invoice sweep did not schedule its next run in the future: next %v", next)
+	if want := clock.Now().Add(6 * time.Hour); resource.Cadence.List != 6*time.Hour || !next.Equal(want) {
+		t.Fatalf("invoice sweep scheduled its next run at %v, want %v", next, want)
 	}
 }
 
-// The rolling detail sweep closes a full batch instead of draining nothing
-// on a past deadline: with more eligible rows than one batch, a second
-// cohort refreshes the rest.
-func TestSplitRollingRefreshClosesBatches(t *testing.T) {
+func TestSplitRollingRefreshChecksDueRowsOldestFirst(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		skew time.Duration
+	}{
+		{name: "consistent clocks"},
+		{name: "application clock behind", skew: -3 * time.Hour},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pool := newOrderReplicaPool(t)
+			ctx := t.Context()
+			queue := jobs.NewQueue(pool)
+			const records, due = 50, 20
+			ids := make([]int, 0, records)
+			for id := 1; id <= records; id++ {
+				ids = append(ids, id)
+			}
+			var details []int
+			upstream := splitOrderFetch(nil, map[string]string{"limit=100&offset=0": splitOrderListBody(ids...)})
+			handlers := replicasync.HandlersWithClock(pool, func(ctx context.Context, account string, req olist.Request) (*olist.Response, error) {
+				if id, ok := strings.CutPrefix(req.Path, "/pedidos/"); ok {
+					details = append(details, mustAtoi(id))
+				}
+				return upstream(ctx, account, req)
+			}, func() time.Time { return time.Now().Add(tc.skew) })
+			listKind := replicasync.JobKind(replica.Orders)
+			detailKind := replicasync.DetailJobKind(replica.Orders)
+			if _, err := queue.Enqueue(ctx, jobs.Request{Kind: listKind, AccountID: firstReplicaAccount, IdempotencyKey: listKind}); err != nil {
+				t.Fatal(err)
+			}
+			driveMap(t, ctx, queue, map[string]jobs.Handler{listKind: handlers[listKind]}, 2, nil)
+			detailOnly := map[string]jobs.Handler{detailKind: handlers[detailKind]}
+			// The first load stores every detail, one lease each, then drains.
+			driveMap(t, ctx, queue, detailOnly, records+1, nil)
+			if left := splitDetailPending(t, ctx, pool, firstReplicaAccount); left != 0 {
+				t.Fatalf("first load left %d details pending", left)
+			}
+			// The pending row goes first, then the NULL check and the old checks.
+			// One recent row comes due before the list-period backstop.
+			if _, err := pool.Exec(ctx, `UPDATE replica.orders SET detail_checked_at=CASE
+ WHEN olist_id IN (1, $3) THEN NULL
+ WHEN olist_id < $3 THEN statement_timestamp()-$2::interval-olist_id*interval '1 minute'
+ WHEN olist_id=$3+1 THEN statement_timestamp()-$2::interval+interval '5 minutes'
+ ELSE detail_checked_at END,
+ detail_pending=(olist_id=1), detail=CASE WHEN olist_id=1 THEN NULL ELSE detail END
+ WHERE account_id=$1`, firstReplicaAccount, replica.Orders.Cadence.DetailRound, due+1); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := pool.Exec(ctx, `UPDATE replica_coverage SET initial_load_done=false
+ WHERE account_id=$1 AND resource=$2`, firstReplicaAccount, replica.Orders.Name); err != nil {
+				t.Fatal(err)
+			}
+			details = nil
+			wakeTestJob(t, ctx, pool, detailKind)
+			driveMap(t, ctx, queue, detailOnly, due+2, nil)
+			want := []int{1}
+			for id := due + 1; id >= 2; id-- {
+				want = append(want, id)
+			}
+			if !slices.Equal(details, want) {
+				t.Fatalf("detail checks = %v, want %v", details, want)
+			}
+			var nextDue time.Time
+			if err := pool.QueryRow(ctx, `SELECT detail_checked_at+$3::interval FROM replica.orders
+ WHERE account_id=$1 AND olist_id=$2`, firstReplicaAccount, due+2, replica.Orders.Cadence.DetailRound).Scan(&nextDue); err != nil {
+				t.Fatal(err)
+			}
+			next := splitNextRun(t, ctx, pool, firstReplicaAccount, detailKind)
+			if offset := next.Sub(nextDue.Add(tc.skew)); offset < -time.Second || offset > time.Second {
+				t.Fatalf("next detail job at %v, want %v with clock skew %v", next, nextDue.Add(tc.skew), tc.skew)
+			}
+		})
+	}
+}
+
+func TestSplitRollingRefreshSharesTurnsWithList(t *testing.T) {
 	pool := newOrderReplicaPool(t)
 	ctx := t.Context()
-	clock := &testClock{now: time.Now().UTC().Truncate(time.Microsecond).Add(-140 * time.Minute)}
 	queue := jobs.NewQueue(pool)
-	ids := make([]int, 0, 21)
-	for id := 1; id <= 21; id++ {
-		ids = append(ids, id)
+	invoice := replica.SyncedResource("invoices")
+	orderDetail := replicasync.DetailJobKind(replica.Orders)
+	contactDetail := replicasync.DetailJobKind(replica.Contacts)
+	invoiceList := replicasync.JobKind(invoice)
+	for _, resource := range []replica.Resource{replica.Orders, replica.Contacts} {
+		if _, err := pool.Exec(ctx, `INSERT INTO `+resource.Table()+`
+ (account_id,olist_id,raw,list_item,detail,revision,detail_checked_at)
+ SELECT $1,n,'{}',jsonb_build_object('id',n),jsonb_build_object('id',n),0,
+ statement_timestamp()-$2::interval-n*interval '1 minute' FROM generate_series(1,3) n`, firstReplicaAccount, resource.Cadence.DetailRound); err != nil {
+			t.Fatal(err)
+		}
 	}
-	handlers := replicasync.HandlersWithClock(pool, splitOrderFetch(nil, map[string]string{
-		"limit=100&offset=0": splitOrderListBody(ids...),
-	}), clock.Now)
-	listKind := replicasync.JobKind(replica.Orders)
-	detailKind := replicasync.DetailJobKind(replica.Orders)
-	if _, err := queue.Enqueue(ctx, jobs.Request{Kind: listKind, AccountID: firstReplicaAccount, IdempotencyKey: listKind}); err != nil {
-		t.Fatal(err)
+	for i, kind := range []string{orderDetail, contactDetail, invoiceList} {
+		if _, err := queue.Enqueue(ctx, jobs.Request{
+			Kind: kind, AccountID: firstReplicaAccount, IdempotencyKey: kind,
+			NextRun: time.Now().Add(time.Duration(i-3) * time.Minute),
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	driveMap(t, ctx, queue, map[string]jobs.Handler{listKind: handlers[listKind]}, 2, nil)
-	// The first load stores every detail one lease at a time.
-	driveMap(t, ctx, queue, map[string]jobs.Handler{detailKind: handlers[detailKind]}, 21, nil)
-	if left := splitDetailPending(t, ctx, pool, firstReplicaAccount); left != 0 {
-		t.Fatalf("first load left %d details pending", left)
+	var calls []string
+	handlers := replicasync.Handlers(pool, func(_ context.Context, _ string, req olist.Request) (*olist.Response, error) {
+		calls = append(calls, req.Path)
+		if req.Path == "/notas" {
+			return &olist.Response{Status: http.StatusOK, Body: []byte(splitInvoiceListBody)}, nil
+		}
+		for _, prefix := range []string{"/pedidos/", "/contatos/"} {
+			if id, ok := strings.CutPrefix(req.Path, prefix); ok {
+				return &olist.Response{Status: http.StatusOK, Body: fmt.Appendf(nil, `{"id":%s}`, id)}, nil
+			}
+		}
+		return nil, fmt.Errorf("unexpected path %q", req.Path)
+	})
+	var turns []string
+	driveMap(t, ctx, queue, map[string]jobs.Handler{
+		orderDetail: handlers[orderDetail], contactDetail: handlers[contactDetail], invoiceList: handlers[invoiceList],
+	}, 6, &turns)
+	if want := []string{orderDetail, contactDetail, invoiceList, orderDetail, contactDetail, invoiceList}; !slices.Equal(turns, want) {
+		t.Fatalf("job turns = %v, want %v", turns, want)
 	}
-	// One drain recomputes the load state; the rows age into rolling
-	// refresh candidates from here.
-	driveMap(t, ctx, queue, map[string]jobs.Handler{detailKind: handlers[detailKind]}, 1, nil)
-	if _, err := pool.Exec(ctx, `UPDATE replica.orders SET detail_checked_at = statement_timestamp() - interval '2 hours'
- WHERE account_id=$1`, firstReplicaAccount); err != nil {
-		t.Fatal(err)
+	if want := []string{"/pedidos/3", "/contatos/3", "/pedidos/2", "/contatos/2", "/notas"}; !slices.Equal(calls, want) {
+		t.Fatalf("Olist calls = %v, want %v", calls, want)
 	}
-	marker := time.Now().UTC()
-	// The first cohort freezes and fills its batch of twenty.
-	clock.Add(70 * time.Minute)
-	driveMap(t, ctx, queue, map[string]jobs.Handler{detailKind: handlers[detailKind]}, 21, nil)
-	driveMap(t, ctx, queue, map[string]jobs.Handler{detailKind: handlers[detailKind]}, 1, nil)
-	// The batch closes instead of draining on a past deadline: the cutoff
-	// and the count are gone, the clock advanced to the cohort start.
-	saved := splitCheckpoint(t, ctx, pool, firstReplicaAccount, detailKind)
-	if !saved.RefreshBefore.IsZero() || saved.Refreshed != 0 || saved.LastRefresh.IsZero() {
-		t.Fatalf("batch did not close: cutoff %v refreshed %d clock %v", saved.RefreshBefore, saved.Refreshed, saved.LastRefresh)
-	}
-	// The second cohort refreshes the leftover row once its interval elapses.
-	clock.Add(70 * time.Minute)
-	driveMap(t, ctx, queue, map[string]jobs.Handler{detailKind: handlers[detailKind]}, 2, nil)
-	var stale int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM replica.orders
- WHERE account_id=$1 AND detail_checked_at IS NOT NULL AND detail_checked_at <= $2`, firstReplicaAccount, marker).Scan(&stale); err != nil {
-		t.Fatal(err)
-	}
-	if stale != 0 {
-		t.Fatalf("second cohort left %d rows unrefreshed", stale)
+	if observed, _ := splitCoverage(t, ctx, pool, firstReplicaAccount, invoice.Name); observed.IsZero() || observed.Year() == 1 {
+		t.Fatal("list did not publish while details had work")
 	}
 }
 
@@ -495,7 +598,10 @@ func TestSplitLegacyDetailProgressMovesToDetailJob(t *testing.T) {
 	if err := json.Unmarshal(raw, &legacy); err != nil {
 		t.Fatal(err)
 	}
-	legacy["Stage"] = "detail"
+	legacy["Stage"] = replicasync.StageDetail
+	legacy["RefreshBefore"] = clock.Now().Add(time.Hour)
+	legacy["LastRefresh"] = clock.Now().Add(-time.Hour)
+	legacy["Refreshed"] = 19
 	legacyBody, err := json.Marshal(legacy)
 	if err != nil {
 		t.Fatal(err)
@@ -678,15 +784,15 @@ func TestSplitScheduleLeavesRoomForDetail(t *testing.T) {
 	if lists != 1 || details != 3 {
 		t.Fatalf("lists %d details %d, want 1 list and 3 details", lists, details)
 	}
-	// The list still waits its gap after the last completion.
-	if next := splitNextRun(t, ctx, pool, firstReplicaAccount, listKind); !next.After(clock.Now().Add(7 * time.Minute)) {
-		t.Fatalf("scheduler pulled the list into its gap: next %v", next)
+	// The list still waits one list period after the last completion.
+	if next, want := splitNextRun(t, ctx, pool, firstReplicaAccount, listKind), clock.Now().Add(replica.Orders.Cadence.List); !next.Equal(want) {
+		t.Fatalf("scheduler moved the list: next %v, want %v", next, want)
 	}
 }
 
 // A slow list still leaves the detail jobs room: after a completed run the
-// next list starts at least half the interval later, so pending details
-// drain between two lists instead of the list staying due for ever.
+// next list starts one full list period later, so pending details drain
+// between two lists instead of the list staying due for ever.
 func TestSplitSlowListLeavesRoomForDetails(t *testing.T) {
 	pool := newOrderReplicaPool(t)
 	ctx := t.Context()
@@ -705,7 +811,7 @@ func TestSplitSlowListLeavesRoomForDetails(t *testing.T) {
 		t.Fatal("list did not store pending details")
 	}
 	// The next list runs slow: its start and its page are 13 minutes apart
-	// on a 15 minute interval. Time passes so the test can run the stale
+	// on a 15 minute list period. Time passes so the test can run the stale
 	// list again.
 	wakeStaleList(t, ctx, pool, clock, replica.Orders, 16*time.Minute)
 	single := map[string]jobs.Handler{listKind: handlers[listKind]}
@@ -713,11 +819,11 @@ func TestSplitSlowListLeavesRoomForDetails(t *testing.T) {
 	clock.Add(13 * time.Minute)
 	driveMap(t, ctx, queue, single, 1, nil)
 	// The gap is measured in the clock the schedule runs on: a run that
-	// took 13 of 15 minutes leaves at least 7.5 minutes, not at once.
+	// took 13 of 15 minutes still waits the full period after it completes.
 	completed := clock.Now()
 	next := splitNextRun(t, ctx, pool, firstReplicaAccount, listKind)
-	if next.Before(completed.Add(7 * time.Minute)) {
-		t.Fatalf("next list too soon after a slow run: %v after %v", next, completed)
+	if want := completed.Add(replica.Orders.Cadence.List); !next.Equal(want) {
+		t.Fatalf("next list after a slow run at %v, want %v", next, want)
 	}
 	// The clock returns most of the way for the drain phase: jobs made due by the test
 	// stay due, like on a real clock. The woken detail
@@ -785,7 +891,7 @@ func TestSplitUpgradeDrainShareLockOrder(t *testing.T) {
 	if err := json.Unmarshal(raw, &legacy); err != nil {
 		t.Fatal(err)
 	}
-	legacy["Stage"] = "detail"
+	legacy["Stage"] = replicasync.StageDetail
 	legacyBody, err := json.Marshal(legacy)
 	if err != nil {
 		t.Fatal(err)
@@ -1057,7 +1163,7 @@ func TestSplitUpgradeTransfersBeforeClaim(t *testing.T) {
 	if err := json.Unmarshal(raw, &legacy); err != nil {
 		t.Fatal(err)
 	}
-	legacy["Stage"] = "detail"
+	legacy["Stage"] = replicasync.StageDetail
 	legacyBody, err := json.Marshal(legacy)
 	if err != nil {
 		t.Fatal(err)
@@ -1275,7 +1381,7 @@ func TestSplitSchedulerNeverCreatesDetailRow(t *testing.T) {
 	if err := json.Unmarshal(raw, &legacy); err != nil {
 		t.Fatal(err)
 	}
-	legacy["Stage"] = "detail"
+	legacy["Stage"] = replicasync.StageDetail
 	legacyBody, err := json.Marshal(legacy)
 	if err != nil {
 		t.Fatal(err)

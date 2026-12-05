@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -18,13 +17,9 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
-// runDetail loads one pending detail per lease so another account can make
-// progress. Rows come from the database, never from a shared cursor: a list
-// run that stores new rows does not disturb this job, and this job never
-// holds the next list start. One lease does one unit of work — one pending
-// row with its dependencies, children and related setup, or one related
-// read — and requeues at once while work may remain, so the jobs of the
-// account that became ready earlier run before its next unit.
+// runDetail takes one detail with its children or one related read per lease.
+// The job requeues at once while work may remain so earlier ready jobs can run
+// before its next turn.
 func (s cycle) runDetail(ctx context.Context, work *jobs.Work) (err error) {
 	var state Checkpoint
 	defer func() {
@@ -50,7 +45,7 @@ func (s cycle) runDetail(ctx context.Context, work *jobs.Work) (err error) {
 		// A list published a newer generation under this run. The rows it
 		// stored are still pending, so picking the next one retries cleanly.
 		state.Outage = s.requests.after(state.Outage)
-		if restartErr := work.SaveCheckpoint(now.Add(time.Minute), func(context.Context, jobs.Tx) (json.RawMessage, error) {
+		if restartErr := work.SaveCheckpoint(now.Add(sweepRetry), func(context.Context, jobs.Tx) (json.RawMessage, error) {
 			return encodeCheckpoint(state)
 		}); restartErr != nil {
 			return stageFailure(stageCheckpoint, telemetry.WrapCause("record sync detail retry", restartErr))
@@ -65,35 +60,26 @@ func (s *cycle) detail(ctx context.Context, work *jobs.Work, state Checkpoint, n
 		return s.loadRelated(ctx, work, state, now)
 	}
 	if s.spec.Detail.Store == nil {
-		return s.drainDetails(ctx, work, state, now)
+		return s.drainDetails(ctx, work, state)
 	}
 	return s.loadDetail(ctx, work, state, now, false)
 }
 
 // drainDetails closes a detail run with no more work: it recomputes the load
-// state and sleeps until the next refresh is due or a list wakes it. The
-// backstop keeps the job alive even when a wake is lost.
-func (s *cycle) drainDetails(ctx context.Context, work *jobs.Work, state Checkpoint, now time.Time) error {
-	state.Related = nil
-	next := now.Add(s.spec.Resource.Interval)
-	var retryDelay *time.Duration
-	if err := s.pool.QueryRow(ctx, `SELECT min(retry_at)-statement_timestamp() FROM replica_row_failures
- WHERE account_id=$1 AND resource=$2 AND retry_at>statement_timestamp()`, work.AccountID, s.spec.Name).Scan(&retryDelay); err != nil {
-		return err
-	}
-	if retryDelay != nil && now.Add(*retryDelay).Before(next) {
-		next = now.Add(*retryDelay)
-	}
-	if s.spec.Detail.Refresh.Batch > 0 && state.LastRefresh.IsZero() {
-		state.LastRefresh = now
-	}
-	if s.spec.Detail.Refresh.Batch > 0 {
-		if due := state.LastRefresh.Add(s.spec.Detail.Refresh.Interval); due.Before(next) {
-			next = due
+// state and sleeps until the next row is due or a list wakes it. A list cannot
+// wake a job that a lease runs, so the wake time also looks for pending rows
+// that arrived after the selection. The backstop keeps the job alive.
+func (s *cycle) drainDetails(ctx context.Context, work *jobs.Work, state Checkpoint) error {
+	err := s.saveDynamic(work, &state, false, func(ctx context.Context, tx jobs.Tx) (time.Time, error) {
+		if err := s.spec.Resource.RefreshLoadState(ctx, tx, work.AccountID); err != nil {
+			return time.Time{}, err
 		}
-	}
-	err := s.save(work, state, next, false, func(ctx context.Context, tx jobs.Tx) error {
-		return s.spec.Resource.RefreshLoadState(ctx, tx, work.AccountID)
+		var delay time.Duration
+		query, args := detailWakeQuery(s.spec, work.AccountID)
+		if err := tx.QueryRow(ctx, query, args...).Scan(&delay); err != nil {
+			return time.Time{}, err
+		}
+		return s.now().UTC().Add(max(time.Minute, delay)), nil
 	})
 	if err == nil && s.logger != nil {
 		state.Calls.add(s.calls)
@@ -106,17 +92,15 @@ func (s *cycle) drainDetails(ctx context.Context, work *jobs.Work, state Checkpo
 func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoint, now time.Time, rolling bool) (failure error) {
 	policy := s.spec.Detail
 	table := s.spec.Resource.Table()
-	query, args := PendingDetailQuery(s.spec, work.AccountID, rolling, state.RefreshBefore)
+	query, args := PendingDetailQuery(s.spec, work.AccountID, rolling)
 	var id int64
 	var listRevision *int64
 	err := s.pool.QueryRow(ctx, query, args...).Scan(&id, &listRevision)
 	if errors.Is(err, pgx.ErrNoRows) {
-		if rolling {
-			state.LastRefresh, state.RefreshBefore = state.RefreshBefore, time.Time{}
-		} else if policy.Refresh.Batch > 0 {
-			return s.refreshDetails(ctx, work, state, now)
+		if !rolling && s.spec.RefreshesDetails() {
+			return s.loadDetail(ctx, work, state, now, true)
 		}
-		return s.drainDetails(ctx, work, state, now)
+		return s.drainDetails(ctx, work, state)
 	}
 	if err != nil {
 		return err
@@ -145,17 +129,14 @@ func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoin
 	if err != nil {
 		return err
 	}
-	if rolling {
-		state.Refreshed++
-	}
 	if res.Status == http.StatusNotFound {
 		// Only complete sweeps count a missing record toward a tombstone. A
 		// negative detail observation keeps both revision guards but never
 		// advances the row revision: a newer detail miss must not suppress
 		// the older list miss that the sweep still has to count.
 		return s.save(work, state, now, false, func(ctx context.Context, tx jobs.Tx) error {
-			_, err := tx.Exec(ctx, `UPDATE `+table+` SET detail=NULL,detail_pending=false,detail_checked_at=statement_timestamp()`+policy.MissingFields+`
-    WHERE account_id=$1 AND olist_id=$2 AND list_revision IS NOT DISTINCT FROM $3 AND revision < $4`+policy.MissingGuard, work.AccountID, id, listRevision, revision)
+			_, err := tx.Exec(ctx, `UPDATE `+table+` SET detail=NULL,detail_pending=false,detail_checked_at=statement_timestamp()`+
+				policy.MissingFields+observedRow(policy), work.AccountID, id, listRevision, revision)
 			if err != nil {
 				return err
 			}
@@ -201,6 +182,18 @@ func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoin
 		if err := policy.Store(ctx, tx, work.AccountID, id, revision, res.Body); err != nil {
 			return err
 		}
+		// A store leaves a newer record as it is. When no later list read or
+		// write explains that, the row would stay first in line and take every
+		// turn of the job, so it fails like any other detail of one row.
+		var refused bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM `+table+observedRow(policy)+`
+ AND missed_scans=0 AND deleted_at IS NULL AND (detail_checked_at IS NULL OR detail_checked_at<transaction_timestamp()))`,
+			work.AccountID, id, listRevision, revision).Scan(&refused); err != nil {
+			return err
+		}
+		if refused {
+			return errDetailNotApplied
+		}
 		for _, child := range children {
 			// A refused collection keeps the rows that are stored.
 			if child.refused() {
@@ -235,7 +228,7 @@ func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoin
 				return err
 			}
 		}
-		if rolling && policy.Refresh.InvalidateMarkers {
+		if rolling && policy.RefreshClearsMarkers {
 			// Marker representations are fetched on demand. Preserve a newer read.
 			_, err := tx.Exec(ctx, `UPDATE `+table+` SET markers=NULL
  WHERE account_id=$1 AND olist_id=$2 AND revision=$3 AND markers_revision<$3`, work.AccountID, id, revision)
@@ -245,20 +238,51 @@ func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoin
 	})
 }
 
+var errDetailNotApplied = telemetry.NewCause("detail did not replace the stored record")
+
+// observedRow matches the row of one detail observation while no newer list
+// read, detail or write replaced what the selection saw. Its parameters are the
+// account, the record, the selected list revision and the observation revision.
+func observedRow(policy replica.DetailPolicy) string {
+	return ` WHERE account_id=$1 AND olist_id=$2 AND list_revision IS NOT DISTINCT FROM $3 AND revision<$4` + policy.MissingGuard
+}
+
 // PendingDetailQuery builds the selector shared by the worker and its schema tests.
-func PendingDetailQuery(spec replica.ResourceSpec, account string, rolling bool, refreshBefore time.Time) (string, []any) {
-	condition := spec.Detail.PendingPredicate
-	args := []any{account}
-	if rolling {
-		condition = "NOT detail_pending AND list_item IS NOT NULL AND (detail_checked_at IS NULL OR detail_checked_at < $2)"
-		args = append(args, refreshBefore)
+func PendingDetailQuery(spec replica.ResourceSpec, account string, rolling bool) (string, []any) {
+	args := []any{account, spec.Name}
+	if !rolling {
+		return "SELECT olist_id,list_revision" + firstDetailRow(spec, false), args
 	}
-	args = append(args, spec.Name)
-	query := `SELECT olist_id,list_revision FROM ` + spec.Resource.Table() + ` AS detail_row
+	// If the oldest eligible row is too recent, all later rows are too recent.
+	// Apply the age check after LIMIT so the index can stop at that first row.
+	return `SELECT olist_id,list_revision FROM (SELECT olist_id,list_revision,detail_checked_at` + firstDetailRow(spec, true) + `) AS oldest
+ WHERE detail_checked_at IS NULL OR detail_checked_at < statement_timestamp()-$3::interval`, append(args, spec.Cadence.DetailRound)
+}
+
+func detailWakeQuery(spec replica.ResourceSpec, account string) (string, []any) {
+	query := `SELECT LEAST($3::interval,(SELECT min(retry_at)-statement_timestamp() FROM replica_row_failures
+ WHERE account_id=$1 AND resource=$2 AND retry_at>statement_timestamp())`
+	args := []any{account, spec.Name, spec.Cadence.List}
+	if spec.Detail.Store != nil {
+		query += `,(SELECT interval '0'` + firstDetailRow(spec, false) + `)`
+	}
+	if spec.RefreshesDetails() {
+		query += `,(SELECT COALESCE(detail_checked_at-statement_timestamp()+$4::interval,interval '0')` + firstDetailRow(spec, true) + `)`
+		args = append(args, spec.Cadence.DetailRound)
+	}
+	return query + ")", args
+}
+
+func firstDetailRow(spec replica.ResourceSpec, rolling bool) string {
+	condition := spec.Detail.PendingPredicate
+	if rolling {
+		condition = "NOT detail_pending AND list_item IS NOT NULL"
+	}
+	return ` FROM ` + spec.Resource.Table() + ` AS detail_row
  WHERE account_id=$1 AND ` + condition + ` AND missed_scans=0 AND deleted_at IS NULL
  AND NOT EXISTS (SELECT FROM replica_row_failures f WHERE f.account_id=detail_row.account_id
- AND f.resource=$` + fmt.Sprint(len(args)) + ` AND f.olist_id=detail_row.olist_id AND f.retry_at>statement_timestamp())`
-	return query + " ORDER BY " + spec.Detail.DetailOrder(rolling) + " LIMIT 1", args
+ AND f.resource=$2 AND f.olist_id=detail_row.olist_id AND f.retry_at>statement_timestamp())
+ ORDER BY ` + spec.Detail.DetailOrder(rolling) + ` LIMIT 1`
 }
 
 // parentID reads the Olist ID of the parent of one child row.
