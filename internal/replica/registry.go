@@ -20,7 +20,7 @@ type ResourceSpec struct {
 	PartitionFilter string
 	Unpaginated     bool
 	UpdateFilter    string
-	FormatUpdate    func(time.Time) string
+	UpdateLayout    string
 	DecodePage      func([]byte, int64, int64) (ListPage, error)
 	StorePage       func(context.Context, Tx, string, ListPage, int64, int64, bool) error
 	// StoreParentPage stores one page of a list whose route names its parent.
@@ -269,7 +269,7 @@ func init() {
 				{column: "total_value", cast: "numeric", detailPath: "valorTotalPedido", listPath: "valor", money: true},
 				{column: "created_at", detailPath: "data", listPath: "dataCriacao", transform: orderCalendarDate},
 				{column: "ecommerce_order_number", detailPath: "ecommerce,numeroPedidoEcommerce"},
-			}, ListOperation: ListOrders, UpdateFilter: updateFilter, FormatUpdate: dateOnly,
+			}, ListOperation: ListOrders, UpdateFilter: updateFilter, UpdateLayout: time.DateOnly,
 			DecodePage: DecodeOrderPage, StorePage: StoreOrderPage, listReferencePaths: payloadListReferencePaths(orderListReferences...), MarkerOperation: GetOrderMarkers, StoreMarkers: StoreMarkers,
 			Detail: DetailPolicy{Operation: GetOrder, ActivePredicate: "(status IN (0,3,4,7))", PendingPredicate: "(detail_pending OR items_pending)",
 				PendingDate: createdAt, MissingFields: ",markers=CASE WHEN markers_revision>$4 THEN markers END,items_checked_at=NULL,items_revision=NULL,items_pending=false", MissingGuard: " AND write_revision <= $4",
@@ -283,7 +283,7 @@ func init() {
 			},
 		},
 		{
-			Resource: Receivables, typedFields: append(financialTypedFields(schemaProperties+"ObterContaReceberResponseModel/properties/situacao"), typedField{column: "bank_number", detailPath: "numeroBanco"}), ListOperation: ReceivableAccount.ListOperation, UpdateFilter: updateFilter, FormatUpdate: FormatReceivableUpdate,
+			Resource: Receivables, typedFields: append(financialTypedFields(schemaProperties+"ObterContaReceberResponseModel/properties/situacao"), typedField{column: "bank_number", detailPath: "numeroBanco"}), ListOperation: ReceivableAccount.ListOperation, UpdateFilter: updateFilter, UpdateLayout: time.DateTime,
 			DecodePage: ReceivableAccount.DecodePage, StorePage: ReceivableAccount.StorePage,
 			MarkerOperation: ReceivableAccount.MarkerOperation, StoreMarkers: ReceivableAccount.StoreMarkers,
 			Detail: DetailPolicy{Operation: ReceivableAccount.DetailOperation, ActivePredicate: financialActive, PendingPredicate: detailPending,
@@ -294,7 +294,7 @@ func init() {
 		},
 		{
 			Resource: Contacts, Reference: true, typedFields: contactsTypedFields,
-			ListOperation: ListContacts, UpdateFilter: updateFilter, FormatUpdate: dateTime,
+			ListOperation: ListContacts, UpdateFilter: updateFilter, UpdateLayout: time.DateTime,
 			DecodePage: DecodeContactProductPage, StorePage: Contacts.StoreReferencePage,
 			Detail: DetailPolicy{Operation: GetContact, UpdateField: updateFilter, ActivePredicate: "(list_item->>'situacao' IN ('A','B'))", PendingPredicate: detailPending,
 				PendingDate: updatedAt, OrderBy: referenceOrder, MissingFields: ",detail_loaded=false", Store: StoreContactDetail, Refresh: standardDetailRefresh},
@@ -314,7 +314,7 @@ func init() {
 				{Child: productTags, Column: "tags"},
 				{Child: productKitItems, Column: "kit_items"},
 				{Child: productManufacturing, Column: "manufacturing"},
-			}, ListOperation: ListProducts, UpdateFilter: "dataAlteracao", FormatUpdate: dateTime,
+			}, ListOperation: ListProducts, UpdateFilter: "dataAlteracao", UpdateLayout: time.DateTime,
 			DecodePage: DecodeContactProductPage, StorePage: Products.StoreReferencePage,
 			Detail: DetailPolicy{Operation: GetProduct, ActivePredicate: "(list_item->>'situacao' = 'A')", PendingPredicate: detailPending,
 				PendingDate: updatedAt, OrderBy: referenceOrder, MissingFields: ",detail_loaded=false", Store: storeProductDetail, Refresh: standardDetailRefresh,
@@ -404,9 +404,6 @@ func financialTypedFields(statusScope string) []typedField {
 		{column: "paid_amount", cast: "numeric", detailPath: "valorPago", detailOnly: true, money: true},
 	}
 }
-
-func dateOnly(t time.Time) string { return t.Format(time.DateOnly) }
-func dateTime(t time.Time) string { return t.Format(time.DateTime) }
 
 // Registry returns the resource descriptions in registration order.
 func Registry() []ResourceSpec {

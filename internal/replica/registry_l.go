@@ -191,11 +191,6 @@ func storeServiceOrderPage(ctx context.Context, tx Tx, account string, page List
 		if err != nil {
 			return err
 		}
-		if scan == 0 {
-			if err := ServiceOrders.invalidateOrdering(ctx, tx, account, id, body, revision); err != nil {
-				return err
-			}
-		}
 		contactRef, err := olistReference(item[serviceOrderListContact.path])
 		if err != nil {
 			return err
@@ -215,7 +210,7 @@ func storeServiceOrderPage(ctx context.Context, tx Tx, account string, page List
 			return err
 		}
 		if scan != 0 {
-			if err := ServiceOrders.setPosition(ctx, tx, account, id, scan, page.Page.Offset+int64(i), page.PartitionStart, body, ""); err != nil {
+			if err := ServiceOrders.setPosition(ctx, tx, account, id, scan, page.Page.Offset+int64(i)); err != nil {
 				return err
 			}
 		}

@@ -111,6 +111,9 @@ func TestStockSync(t *testing.T) {
 			body = fmt.Sprintf(`{"itens":[{"idProduto":800,"sku":"K-%s","nome":%q,"saldo":12.5,"reservado":2,"disponivel":10.5,"localizacao":"A1"},{"idProduto":801,"sku":"S-%s","nome":"Stock two","saldo":1,"reservado":0,"disponivel":1}],"paginacao":{"limit":100,"offset":0,"total":2}}`,
 				name, description, name)
 		case "/estoque/800":
+			if dropped.Load() {
+				return &olist.Response{Status: http.StatusNotFound}, nil
+			}
 			balances := fmt.Sprintf(`{"id":9,"nome":"Main %s","desconsiderar":false,"saldo":12.5,"reservado":2,"disponivel":10.5,"empresa":"Company %s"}`, name, name)
 			if !slim.Load() {
 				balances += `,{"id":10,"nome":"Second","desconsiderar":true,"saldo":0,"reservado":0,"disponivel":0}`
@@ -122,6 +125,9 @@ func TestStockSync(t *testing.T) {
 			}
 			body = fmt.Sprintf(`{"id":800,"nome":"Stock %s","codigo":"C800","unidade":"UN","saldo":12.5,"reservado":2,"disponivel":10.5,"localizacao":"A1","depositos":[%s]}`, name, balances)
 		case "/estoque/801":
+			if dropped.Load() {
+				return &olist.Response{Status: http.StatusNotFound}, nil
+			}
 			// The same deposit as product 800, with its own balance.
 			body = fmt.Sprintf(`{"id":801,"nome":"Stock two","codigo":"C801","unidade":"KG","saldo":1,"reservado":0,"disponivel":1,"depositos":[{"id":9,"nome":"Main %s","saldo":1,"reservado":0,"disponivel":1}]}`, name)
 		case "/estoque/800/logs-movimentacao", "/estoque/801/logs-movimentacao":
@@ -176,7 +182,7 @@ func TestStockSync(t *testing.T) {
 		// The wait is on this cycle's own completion, not on a schedule that the
 		// schedule: the job finishes when the coverage records it.
 		var since time.Time
-		if err := pool.QueryRow(ctx, `SELECT COALESCE(last_sync,'epoch') FROM replica_coverage
+		if err := pool.QueryRow(ctx, `SELECT COALESCE(list_observed_at,'epoch') FROM replica_coverage
  WHERE account_id=$1 AND resource=$2`, account, replica.StockItems.Name).Scan(&since); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			t.Fatal(err)
 		}
@@ -191,9 +197,9 @@ func TestStockSync(t *testing.T) {
 		defer stop()
 		for deadline.Err() == nil {
 			var latest time.Time
-			err := pool.QueryRow(deadline, `SELECT c.last_sync FROM replica_coverage c JOIN jobs j ON j.id=$4
+			err := pool.QueryRow(deadline, `SELECT c.list_observed_at FROM replica_coverage c JOIN jobs j ON j.id=$4
  WHERE c.account_id=$1 AND c.resource=$2 AND c.initial_load_done AND c.last_error IS NULL
-  AND c.last_sync>$3 AND j.state='pending' AND COALESCE(j.checkpoint->>'Stage','')=''`, account, replica.StockItems.Name, since, id).Scan(&latest)
+  AND c.list_observed_at>$3 AND j.state='pending' AND COALESCE(j.checkpoint->>'Stage','')=''`, account, replica.StockItems.Name, since, id).Scan(&latest)
 			if err == nil {
 				waitDetailDrained(t, ctx, pool, account, replica.StockItems)
 				return

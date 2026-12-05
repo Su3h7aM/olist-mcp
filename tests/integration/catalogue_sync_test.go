@@ -40,6 +40,11 @@ func TestCatalogueLookupSync(t *testing.T) {
 			default:
 				body = `{"itens":[{"id":5,"nome":"Pix","situacao":1},{"id":6,"nome":"Boleto","situacao":2}],"paginacao":{"limit":100,"offset":0,"total":2}}`
 			}
+		case "/formas-pagamento/6":
+			if first && omit.Load() {
+				return &olist.Response{Status: http.StatusNotFound}, nil
+			}
+			return nil, fmt.Errorf("unexpected payment type detail %q", req.Path)
 		case "/formas-recebimento":
 			body = `{"itens":[{"id":7,"nome":"Dinheiro","situacao":1}],"paginacao":{"limit":100,"offset":0,"total":1}}`
 		case "/meios-recebimento":

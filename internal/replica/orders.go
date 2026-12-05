@@ -70,18 +70,17 @@ func ConfirmOrderWrite(ctx context.Context, tx Tx, account string, id, revision 
 	if err := lockResource(ctx, tx, account); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO replica.orders AS p (account_id, olist_id, raw, revision, write_revision, detail_pending)
+	_, err := tx.Exec(ctx, `INSERT INTO replica.orders AS p (account_id, olist_id, raw, revision, write_revision, detail_pending)
  VALUES ($1,$2,'{}'::jsonb,$3,$3,true)
  ON CONFLICT (account_id,olist_id) DO UPDATE SET write_revision=excluded.write_revision,
  detail_pending=p.detail_pending OR p.revision < excluded.write_revision,
  markers=CASE WHEN p.markers_revision >= excluded.write_revision THEN p.markers END`+
 		keepOrderItemObservation("p.items_revision >= excluded.write_revision")+`
- WHERE p.write_revision < excluded.write_revision`, account, id, revision); err != nil {
+ WHERE p.write_revision < excluded.write_revision`, account, id, revision)
+	if err != nil {
 		return err
 	}
-	// A sweep started before confirmation cannot publish the current order list.
-	_, err := tx.Exec(ctx, "DELETE FROM replica.orders_scan WHERE account_id=$1 AND revision < $2", account, revision)
-	return err
+	return Orders.ConfirmListWrite(ctx, tx, account, id, revision)
 }
 
 // StoreOrderPage saves list observations. scan is nonzero for an unfiltered
@@ -97,11 +96,6 @@ func StoreOrderPage(ctx context.Context, tx Tx, account string, page ListPage, r
 		f, id, err := orderFields(body)
 		if err != nil {
 			return err
-		}
-		if scan == 0 {
-			if err := Orders.invalidateOrdering(ctx, tx, account, id, body, revision); err != nil {
-				return err
-			}
 		}
 		references, err := orderReferences(f, false)
 		if err != nil {
@@ -131,12 +125,12 @@ WHERE p.write_revision <= excluded.revision AND (p.deleted_at IS NULL OR p.revis
 			return err
 		}
 		if scan != 0 {
-			if err := Orders.setPosition(ctx, tx, account, id, scan, page.Page.Offset+int64(i), page.PartitionStart, body, " AND write_revision <= $3"); err != nil {
+			if err := Orders.setPosition(ctx, tx, account, id, scan, page.Page.Offset+int64(i)); err != nil {
 				return err
 			}
 		}
 	}
-	return nil
+	return Orders.mergeListPage(ctx, tx, account, page, revision, scan)
 }
 
 // StoreOrderDetail saves the detail and replaces its items in the same transaction.

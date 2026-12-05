@@ -38,8 +38,14 @@ func TestCashAndBankStatementSync(t *testing.T) {
 				body = `{"itens":[{"id":7,"arquivo":"listed.ofx","data":"2026-11-29","conta":{"id":3},"totalLancamentos":1,"totalLancamentosConciliados":1}],"paginacao":{"limit":100,"offset":0,"total":1}}`
 			}
 		case "/caixa/7":
+			if omit.Load() && account == firstReplicaAccount {
+				return &olist.Response{Status: http.StatusNotFound}, nil
+			}
 			body = `{"id":7,"historico":"Detailed cash","dataCompetencia":"2026-11","valor":12.5001,"tipo":"D","conta":{"id":3,"descricao":"Main"},"categoria":{"id":5},"marcadores":[{"descricao":"Review"}],"anexos":[{"id":null,"url":"https://example.test/file","externo":true}]}`
 		case "/extratos-bancarios/7":
+			if omit.Load() && account == firstReplicaAccount {
+				return &olist.Response{Status: http.StatusNotFound}, nil
+			}
 			body = `{"id":7,"arquivo":"detailed.ofx","conta":{"id":3},"movimentacoes":[{"id":9,"data":"2026-11-29","historico":"Transfer","valor":12.5001,"tipo":"C","situacao":2,"contato":{"id":4},"categoria":{"id":5},"lancamentoCaixa":{"id":7}}]}`
 		default:
 			return nil, fmt.Errorf("unexpected path %q", req.Path)
@@ -77,8 +83,8 @@ func TestCashAndBankStatementSync(t *testing.T) {
 		defer cancel()
 		for deadline.Err() == nil {
 			var latest time.Time
-			if err := pool.QueryRow(deadline, `SELECT last_sync FROM replica_coverage WHERE account_id=$1 AND resource=$2
- AND initial_load_done AND last_sync > $3`, account, name, after).Scan(&latest); err == nil {
+			if err := pool.QueryRow(deadline, `SELECT list_observed_at FROM replica_coverage WHERE account_id=$1 AND resource=$2
+ AND initial_load_done AND list_observed_at > $3`, account, name, after).Scan(&latest); err == nil {
 				waitDetailDrained(t, ctx, pool, account, replica.SyncedResource(name))
 				return latest
 			}

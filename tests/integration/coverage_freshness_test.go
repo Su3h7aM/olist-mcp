@@ -45,8 +45,8 @@ func TestDashboardAndMirrorUseInternalCoverage(t *testing.T) {
 			if !test.fresh {
 				observed = time.Now().Add(-test.lag)
 			}
-			_, err := e.pool.Exec(ctx, `UPDATE replica_coverage SET last_sync=$3, lag=$4, last_error=NULLIF($5,''), list_observed_at=$6
- WHERE account_id=$1 AND resource=$2`, e.ids[company], replica.Orders.Name, time.Now().Add(time.Hour), test.lag, test.failure, observed)
+			_, err := e.pool.Exec(ctx, `UPDATE replica_coverage SET list_observed_at=$3, lag=$4, last_error=NULLIF($5,'')
+ WHERE account_id=$1 AND resource=$2`, e.ids[company], replica.Orders.Name, observed, test.lag, test.failure)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -109,14 +109,9 @@ func TestDashboardShowsProgressWithStaleCoverage(t *testing.T) {
 			default:
 				observed = &now
 			}
-			if _, err := e.pool.Exec(ctx, `INSERT INTO replica_coverage (account_id,resource,initial_load_done,last_sync,list_observed_at)
- VALUES ($1,$2,$3,$4,$4)`, e.ids[company], resource.Name, observed != nil, observed); err != nil {
+			if _, err := e.pool.Exec(ctx, `INSERT INTO replica_coverage (account_id,resource,initial_load_done,list_observed_at,list_revision)
+ VALUES ($1,$2,$3,$4,CASE WHEN $3 THEN 1 END)`, e.ids[company], resource.Name, observed != nil, observed); err != nil {
 				t.Fatal(err)
-			}
-			if observed != nil {
-				if _, err := e.pool.Exec(ctx, `INSERT INTO `+resource.ScanTable()+` (account_id,revision,ready) VALUES ($1,1,true)`, e.ids[company]); err != nil {
-					t.Fatal(err)
-				}
 			}
 		}
 	}

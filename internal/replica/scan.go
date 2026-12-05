@@ -8,7 +8,7 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
-// ErrSweepChanged means that the upstream list changed during pagination.
+// ErrSweepChanged means a sweep lost its cursor or could not prove completeness.
 var ErrSweepChanged = telemetry.NewCause("list changed during sweep")
 
 // currentRow returns the local key of the row that one observation wrote, or
@@ -20,97 +20,115 @@ func currentRow(ctx context.Context, tx Tx, r Resource, account string, id, revi
 	return localID, err
 }
 
-// StartSweep records a generation before fetching its pages. A complete
-// read-through page can seed an account that has no sweep yet.
+// StartSweep records an active cursor. A complete read-through page can
+// publish when there is no active cursor and its observation is newer.
 func (r Resource) StartSweep(ctx context.Context, tx Tx, account string, revision int64, replace bool) (bool, error) {
 	if err := lockResource(ctx, tx, account); err != nil {
 		return false, err
 	}
-	tag, err := tx.Exec(ctx, `INSERT INTO `+r.ScanTable()+` AS s (account_id,revision) VALUES ($1,$2)
- ON CONFLICT (account_id) DO UPDATE SET revision=excluded.revision,ready=false WHERE $3 AND s.revision < excluded.revision`, account, revision, replace)
+	tag, err := tx.Exec(ctx, `INSERT INTO `+r.ScanTable()+` AS s (account_id,revision)
+ SELECT $1,$2 WHERE NOT EXISTS (SELECT FROM replica_coverage WHERE account_id=$1 AND resource=$4 AND list_revision >= $2)
+ ON CONFLICT (account_id) DO UPDATE SET revision=excluded.revision WHERE $3 AND s.revision < excluded.revision`, account, revision, replace, r.Name)
 	return tag.RowsAffected() == 1, err
 }
 
-func (r Resource) CompleteSweep(ctx context.Context, tx Tx, account string, revision, total int64, reconcile bool) error {
-	_, err := r.completeSweep(ctx, tx, account, revision, &total, reconcile)
+// CheckSweep prevents a superseded lease from writing a page into the active
+// sweep. The account lock protects the cursor until the store commits.
+func (r Resource) CheckSweep(ctx context.Context, tx Tx, account string, revision int64) error {
+	if err := lockResource(ctx, tx, account); err != nil {
+		return err
+	}
+	var active bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM `+r.ScanTable()+` WHERE account_id=$1 AND revision=$2)`,
+		account, revision).Scan(&active); err != nil {
+		return err
+	}
+	if !active {
+		return ErrSweepChanged
+	}
+	return nil
+}
+
+// CompleteSweep publishes a single read-through page after checking its count.
+func (r Resource) CompleteSweep(ctx context.Context, tx Tx, account string, revision, total int64) error {
+	_, err := r.completeSweep(ctx, tx, account, revision, &total, false, nil, nil)
 	return err
 }
 
-// CompletePartitionedSweep publishes the union of all partitions. The same
-// row can contribute to several upstream totals.
-func (r Resource) CompletePartitionedSweep(ctx context.Context, tx Tx, account string, revision int64) (int64, error) {
-	return r.completeSweep(ctx, tx, account, revision, nil, true)
+// SweepMisses finds second misses that require a detail check. The caller has
+// yet to store the last page, so its IDs are excluded here.
+func (r Resource) SweepMisses(ctx context.Context, db interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}, account string, revision int64, lastPage []int64) ([]int64, error) {
+	rows, err := db.Query(ctx, `SELECT olist_id FROM `+r.Table()+` p WHERE `+sweepMiss+`
+ AND missed_scans>=1 AND NOT (olist_id=ANY($4)) ORDER BY olist_id`, account, revision, r.Name, lastPage)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[int64])
 }
 
-func (r Resource) completeSweep(ctx context.Context, tx Tx, account string, revision int64, total *int64, reconcile bool) (int64, error) {
-	if err := lockResource(ctx, tx, account); err != nil {
+// A positive observation or gateway write after the sweep began can still
+// cover a row that moved out of the sweep's offset range.
+const sweepMiss = `p.account_id=$1 AND p.scan_revision IS DISTINCT FROM $2 AND p.deleted_at IS NULL
+ AND p.revision < $2 AND COALESCE(p.list_revision,0) < $2
+ AND NOT EXISTS (SELECT FROM replica_coverage c WHERE c.account_id=$1 AND c.resource=$3
+  AND (c.pending_list_writes->>p.olist_id::text)::bigint >= $2)`
+
+// PublishSweep publishes distinct records and reconciles misses. A second
+// miss needs a negative detail observation when the resource has a detail route.
+func (r Resource) PublishSweep(ctx context.Context, tx Tx, account string, revision int64, missing, retained []int64) (int64, error) {
+	return r.completeSweep(ctx, tx, account, revision, nil, true, missing, retained)
+}
+
+func (r Resource) completeSweep(ctx context.Context, tx Tx, account string, revision int64, total *int64, reconcile bool, missing, retained []int64) (int64, error) {
+	if err := r.finishSweep(ctx, tx, account, revision); err != nil {
 		return 0, err
 	}
-	var observed, count int64
-	if err := tx.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE deleted_at IS NULL)
- FROM `+r.Table()+` WHERE account_id=$1 AND scan_revision=$2`, account, revision).Scan(&observed, &count); err != nil {
+	var count int64
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM `+r.Table()+`
+ WHERE account_id=$1 AND scan_revision=$2 AND deleted_at IS NULL`, account, revision).Scan(&count); err != nil {
 		return 0, err
 	}
-	if total != nil {
-		observed = *total
-	}
-	if count != observed {
+	if total != nil && count != *total {
 		return 0, ErrSweepChanged
 	}
 	if reconcile {
-		var misplaced bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM `+r.Table()+`
- WHERE account_id=$1 AND scan_revision IS DISTINCT FROM $2 AND deleted_at IS NULL AND list_revision>$2)`, account, revision).Scan(&misplaced); err != nil {
-			return 0, err
-		}
-		if misplaced {
-			return 0, ErrSweepChanged
-		}
 		clearPending := ""
 		if r.HasDetailStage() {
 			clearPending = ",detail_pending=false"
 		}
-		// A row that this sweep tombstones also ends the observation of its owned
-		// collections, so a restored row reads them again (D0079).
+		// A tombstone also ends observations of owned collections. A restored
+		// row reads them again (D0079).
 		clearPending += r.spec().ClearCollectionsSQL()
-		if _, err := tx.Exec(ctx, `UPDATE `+r.Table()+` SET missed_scans=LEAST(missed_scans+1,2),
+		if _, err := tx.Exec(ctx, `UPDATE `+r.Table()+` p SET missed_scans=LEAST(missed_scans+1,2),
    deleted_at=CASE WHEN missed_scans>=1 THEN statement_timestamp() ELSE NULL END,
    revision=CASE WHEN missed_scans>=1 THEN $2 ELSE revision END`+clearPending+`
-   WHERE account_id=$1 AND scan_revision IS DISTINCT FROM $2 AND deleted_at IS NULL
-   AND revision < $2 AND COALESCE(list_revision,0) < $2`, account, revision); err != nil {
+   WHERE `+sweepMiss+` AND (missed_scans=0 OR $4 OR olist_id=ANY($5))`,
+			account, revision, r.Name, r.spec().Detail.Operation == "", missing); err != nil {
 			return 0, err
 		}
 	}
-	tag, err := tx.Exec(ctx, `UPDATE `+r.ScanTable()+` SET ready=true WHERE account_id=$1 AND revision=$2`, account, revision)
-	if err != nil {
+	if err := r.publishListItems(ctx, tx, account, revision, retained); err != nil {
 		return 0, err
 	}
-	if tag.RowsAffected() != 1 {
-		return 0, ErrSweepChanged
-	}
-	// Publication can exclude a row without changing the row itself. Count that
-	// change before replacing the revision used to admit it.
-	_, err = tx.Exec(ctx, `SELECT replica.count_table_change($1,$2)
- WHERE EXISTS (SELECT FROM replica_coverage c
- WHERE c.account_id=$1 AND c.resource=$2 AND c.list_revision IS NOT NULL AND c.list_revision<>$3
- AND EXISTS (SELECT FROM `+r.Table()+` p
-  WHERE p.account_id=$1 AND p.deleted_at IS NULL AND p.missed_scans=0
-  AND COALESCE(replica.list_membership(p.scan_revision,p.list_revision,c.list_revision),false)
-      IS DISTINCT FROM COALESCE(replica.list_membership(p.scan_revision,p.list_revision,$3),false))
- )`, account, r.Name, revision)
-	if err != nil {
-		return 0, err
-	}
-	_, err = tx.Exec(ctx, `INSERT INTO replica_coverage (account_id,resource,list_revision) VALUES ($1,$2,$3)
- ON CONFLICT (account_id,resource) DO UPDATE SET list_revision=excluded.list_revision`, account, r.Name, revision)
-	return count, err
+	return count, r.publishRevision(ctx, tx, account, revision)
 }
 
-// ReadySweep marks a sweep that walked every parent as complete. A list that
-// names its parent has no account-wide rows to count, so it cannot reconcile a
-// total.
-func (r Resource) ReadySweep(ctx context.Context, tx Tx, account string, revision int64) error {
-	tag, err := tx.Exec(ctx, `UPDATE `+r.ScanTable()+` SET ready=true WHERE account_id=$1 AND revision=$2`, account, revision)
+// PublishParentWalk publishes coverage for a list that names a parent. Each
+// parent has its own collection reconciliation.
+func (r Resource) PublishParentWalk(ctx context.Context, tx Tx, account string, revision int64) error {
+	if err := r.finishSweep(ctx, tx, account, revision); err != nil {
+		return err
+	}
+	return r.publishRevision(ctx, tx, account, revision)
+}
+
+func (r Resource) finishSweep(ctx context.Context, tx Tx, account string, revision int64) error {
+	if err := lockResource(ctx, tx, account); err != nil {
+		return err
+	}
+	tag, err := tx.Exec(ctx, `DELETE FROM `+r.ScanTable()+` WHERE account_id=$1 AND revision=$2`, account, revision)
 	if err != nil {
 		return err
 	}
@@ -118,6 +136,19 @@ func (r Resource) ReadySweep(ctx context.Context, tx Tx, account string, revisio
 		return ErrSweepChanged
 	}
 	return nil
+}
+
+func (r Resource) publishRevision(ctx context.Context, tx Tx, account string, revision int64) error {
+	_, err := tx.Exec(ctx, `INSERT INTO replica_coverage AS c (account_id,resource,list_revision,list_order)
+ VALUES ($1,$2,$3,replica.list_observation_order($1,$2))
+ ON CONFLICT (account_id,resource) DO UPDATE SET list_revision=excluded.list_revision,list_order=excluded.list_order,
+ pending_list_writes=c.pending_list_writes - ARRAY(
+  SELECT pending.key FROM jsonb_each_text(c.pending_list_writes) pending
+  WHERE EXISTS (SELECT FROM `+PublishedListTable+` l WHERE l.account_id=$1 AND l.table_name=$2
+   AND l.olist_id=pending.key::bigint AND l.list_revision>=pending.value::bigint)
+   OR EXISTS (SELECT FROM `+r.Table()+` p WHERE p.account_id=$1 AND p.olist_id=pending.key::bigint
+    AND p.deleted_at IS NOT NULL AND p.revision>=pending.value::bigint))`, account, r.Name, revision)
+	return err
 }
 
 func (r Resource) Table() string { return pgx.Identifier{"replica", r.Name}.Sanitize() }
@@ -126,35 +157,13 @@ func (r Resource) ScanTable() string {
 	return pgx.Identifier{"replica", r.Name + "_scan"}.Sanitize()
 }
 
-func (r Resource) SweepReady(ctx context.Context, db interface {
-	QueryRow(context.Context, string, ...any) pgx.Row
-}, account string) (bool, error) {
-	var ready bool
-	err := db.QueryRow(ctx, `SELECT COALESCE((SELECT ready FROM `+r.ScanTable()+` WHERE account_id=$1),false)`, account).Scan(&ready)
-	return ready, err
-}
-
-func (r Resource) invalidateOrdering(ctx context.Context, tx Tx, account string, id int64, body []byte, revision int64) error {
-	// Without a known sort key a changed summary can move to another position.
-	_, err := tx.Exec(ctx, `UPDATE `+r.ScanTable()+` s SET ready=false
- WHERE s.account_id=$1 AND s.ready AND NOT EXISTS (
-  SELECT FROM `+r.Table()+` p WHERE p.account_id=s.account_id AND p.olist_id=$2
-   AND p.scan_revision=s.revision AND (p.list_item=$3 OR p.list_revision >= $4)
- )`, account, id, body, revision)
+// Keep the first position seen in this sweep. Offset drift and partition
+// changes can return the same ID on more than one page.
+func (r Resource) setPosition(ctx context.Context, tx Tx, account string, id, scan, position int64) error {
+	_, err := tx.Exec(ctx, `UPDATE `+r.Table()+` p SET scan_revision=$3, list_position=$4, missed_scans=0
+ WHERE account_id=$1 AND olist_id=$2 AND COALESCE(scan_revision,0) < $3
+ AND list_item IS NOT NULL AND deleted_at IS NULL
+ AND NOT EXISTS (SELECT FROM replica_coverage c WHERE c.account_id=$1 AND c.resource=$5
+  AND (c.pending_list_writes->>p.olist_id::text)::bigint > COALESCE(p.list_revision,0))`, account, id, scan, position, r.Name)
 	return err
-}
-
-// A repeat can take a new position only after the sweep enters a new partition.
-func (r Resource) setPosition(ctx context.Context, tx Tx, account string, id, scan, position, partitionStart int64, body []byte, fence string) error {
-	tag, err := tx.Exec(ctx, `UPDATE `+r.Table()+` SET scan_revision=$3, list_position=$4, missed_scans=0
- WHERE account_id=$1 AND olist_id=$2
- AND (scan_revision IS DISTINCT FROM $3 OR list_position < $6)
- AND list_item=$5 AND deleted_at IS NULL`+fence, account, id, scan, position, body, partitionStart)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() != 1 {
-		return ErrSweepChanged
-	}
-	return nil
 }

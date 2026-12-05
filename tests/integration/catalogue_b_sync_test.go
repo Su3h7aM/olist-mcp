@@ -107,9 +107,9 @@ func TestProductCatalogueSync(t *testing.T) {
 		defer stop()
 		for deadline.Err() == nil {
 			var latest time.Time
-			err := pool.QueryRow(deadline, `SELECT c.last_sync FROM replica_coverage c JOIN jobs j ON j.id=$4
+			err := pool.QueryRow(deadline, `SELECT c.list_observed_at FROM replica_coverage c JOIN jobs j ON j.id=$4
  WHERE c.account_id=$1 AND c.resource=$2 AND c.initial_load_done AND c.last_error IS NULL
-  AND c.last_sync>$3 AND j.next_run_at>statement_timestamp()+interval '1 minute'`, account, resource.Name, time.Unix(0, 0), id).Scan(&latest)
+  AND c.list_observed_at>$3 AND j.next_run_at>statement_timestamp()+interval '1 minute'`, account, resource.Name, time.Unix(0, 0), id).Scan(&latest)
 			if err == nil {
 				waitDetailDrained(t, ctx, pool, account, resource)
 				return latest

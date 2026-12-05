@@ -120,11 +120,6 @@ func storeShipmentPage(ctx context.Context, tx Tx, account string, page ListPage
 		if err != nil {
 			return err
 		}
-		if scan == 0 {
-			if err := shipments.invalidateOrdering(ctx, tx, account, id, body, revision); err != nil {
-				return err
-			}
-		}
 		// A list summary can carry a partial record without an identity, which
 		// names no row and keeps the stored key (decoded.Optional).
 		shippingMethod, err := olistReferenceOptional(item["formaEnvio"])
@@ -150,7 +145,7 @@ func storeShipmentPage(ctx context.Context, tx Tx, account string, page ListPage
 			return err
 		}
 		if scan != 0 {
-			if err := shipments.setPosition(ctx, tx, account, id, scan, page.Page.Offset+int64(i), page.PartitionStart, body, ""); err != nil {
+			if err := shipments.setPosition(ctx, tx, account, id, scan, page.Page.Offset+int64(i)); err != nil {
 				return err
 			}
 		}

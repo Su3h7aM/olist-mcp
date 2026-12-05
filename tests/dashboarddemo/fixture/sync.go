@@ -160,14 +160,10 @@ func seedResource(ctx context.Context, pool *pgxpool.Pool, account string, resou
 		at := time.Now().Add(-time.Hour)
 		listObserved = &at
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO replica_coverage (account_id,resource,initial_load_done,last_sync,lag,last_error,list_observed_at)
- VALUES ($1,$2,$3,$4,$5,NULLIF($6,''),$7)`, account, resource.Name, lastSync != nil, lastSync, lag, lastError, listObserved); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO replica_coverage (account_id,resource,initial_load_done,lag,last_error,list_observed_at,list_revision)
+ VALUES ($1,$2,$3,$4,NULLIF($5,''),$6,CASE WHEN $6::timestamptz IS NOT NULL THEN 1 END)`,
+		account, resource.Name, lastSync != nil, lag, lastError, listObserved); err != nil {
 		return err
-	}
-	if listObserved != nil {
-		if _, err := pool.Exec(ctx, `INSERT INTO `+resource.ScanTable()+` (account_id,revision,ready) VALUES ($1,1,true)`, account); err != nil {
-			return err
-		}
 	}
 	spec, ok := replica.ResourceByName(resource.Name)
 	if !ok {
@@ -225,8 +221,8 @@ func KeepCurrent(ctx context.Context, pool *pgxpool.Pool) {
 			return
 		case <-ticker.C:
 			// A failure only lets the demo states age.
-			_, _ = pool.Exec(ctx, `UPDATE replica_coverage c SET last_sync=statement_timestamp(),list_observed_at=statement_timestamp() FROM accounts a
- WHERE a.id=c.account_id AND a.slug=$1 AND c.last_sync<statement_timestamp()-interval '10 minutes'`, currentAccount)
+			_, _ = pool.Exec(ctx, `UPDATE replica_coverage c SET list_observed_at=statement_timestamp() FROM accounts a
+ WHERE a.id=c.account_id AND a.slug=$1 AND c.list_observed_at<statement_timestamp()-interval '10 minutes'`, currentAccount)
 			for _, resource := range replica.SyncedResources() {
 				_, _ = pool.Exec(ctx, `UPDATE `+resource.Table()+` r SET synced_at=synced_at+interval '1 minute' FROM accounts a
  WHERE a.id=r.account_id AND a.slug IN ($1,$2) AND synced_at>statement_timestamp()-interval '12 minutes'`, loadingAccount, mixedAccount)

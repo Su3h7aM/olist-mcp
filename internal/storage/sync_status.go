@@ -16,10 +16,8 @@ type Coverage struct {
 	AccountID, Resource string
 	InitialLoadDone     bool
 	ListReady           bool
-	ListObservedAt      *time.Time
-	// LastSync is when the last complete sync cycle ended; nil before the
-	// first one.
-	LastSync *time.Time
+	// ListObservedAt is when the last complete list observation ended.
+	ListObservedAt *time.Time
 	// Lag is how long the last complete list observation took.
 	Lag *time.Duration
 	// LastError is the failure recorded since that cycle; empty when none.
@@ -29,23 +27,16 @@ type Coverage struct {
 // ReplicaCoverage lists the coverage of every account and resource that the
 // sync started.
 func (s *Store) ReplicaCoverage(ctx context.Context) ([]Coverage, error) {
-	var scans []string
-	var args []any
-	for _, resource := range replica.SyncedResources() {
-		args = append(args, resource.Name)
-		scans = append(scans, fmt.Sprintf(`SELECT account_id,$%d::text AS resource,ready FROM %s`, len(args), resource.ScanTable()))
-	}
-	rows, err := s.pool.Query(ctx, `SELECT coverage.account_id::text,coverage.resource,initial_load_done,last_sync,lag,
- coalesce(last_error,''),list_observed_at,(coverage.list_revision IS NOT NULL OR COALESCE(scan.ready,false))
- FROM replica_coverage coverage LEFT JOIN (`+strings.Join(scans, " UNION ALL ")+`) scan USING (account_id,resource)
- ORDER BY coverage.account_id,coverage.resource`, args...)
+	rows, err := s.pool.Query(ctx, `SELECT account_id::text,resource,initial_load_done,list_observed_at,lag,
+ coalesce(last_error,''),list_revision IS NOT NULL
+ FROM replica_coverage ORDER BY account_id,resource`)
 	if err != nil {
 		return nil, fmt.Errorf("list replica coverage: %w", err)
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Coverage, error) {
 		var coverage Coverage
 		err := row.Scan(&coverage.AccountID, &coverage.Resource, &coverage.InitialLoadDone,
-			&coverage.LastSync, &coverage.Lag, &coverage.LastError, &coverage.ListObservedAt, &coverage.ListReady)
+			&coverage.ListObservedAt, &coverage.Lag, &coverage.LastError, &coverage.ListReady)
 		return coverage, err
 	})
 }

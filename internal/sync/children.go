@@ -36,7 +36,7 @@ func (s *cycle) children(ctx context.Context, work *jobs.Work, state Checkpoint,
 			// authorization error; successful child pages already cleared it.
 			return s.completeList(ctx, work, state, now, max(0, s.now().Sub(state.Started)), false,
 				func(ctx context.Context, tx jobs.Tx, _ *Checkpoint) error {
-					return s.spec.Resource.ReadySweep(ctx, tx, work.AccountID, state.Sweep)
+					return s.spec.Resource.PublishParentWalk(ctx, tx, work.AccountID, state.Sweep)
 				}, nil)
 		}
 		revision, err := replica.ReserveRevision(ctx, s.pool)
@@ -77,16 +77,10 @@ func (s *cycle) children(ctx context.Context, work *jobs.Work, state Checkpoint,
 		state.ParentCursor, state.Parent, state.ParentRevision, state.ParentOffset, state.ParentTotal = parent, 0, 0, 0, 0
 	}
 	return s.save(work, state, now, true, func(ctx context.Context, tx jobs.Tx) error {
-		if err := s.spec.StoreParentPage(ctx, tx, work.AccountID, parent, revision, page, complete); err != nil {
+		if err := s.spec.Resource.CheckSweep(ctx, tx, work.AccountID, state.Sweep); err != nil {
 			return err
 		}
-		if !complete {
-			return nil
-		}
-		// No observation here: the first list completes only when the walk
-		// publishes it, so a finished parent never marks the initial load
-		// done early.
-		return s.spec.Resource.ReadySweep(ctx, tx, work.AccountID, state.Sweep)
+		return s.spec.StoreParentPage(ctx, tx, work.AccountID, parent, revision, page, complete)
 	})
 }
 

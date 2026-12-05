@@ -48,10 +48,15 @@ func TestPurchaseOrderSync(t *testing.T) {
 			}
 			body := fmt.Sprintf(`{"extra":true,"itens":[%s],"paginacao":{"limit":100,"offset":0,"total":%d}}`, strings.Join(items, ","), len(items))
 			return &olist.Response{Status: http.StatusOK, Body: []byte(body)}, nil
+		case req.Path == "/ordem-compra/7":
+			return &olist.Response{Status: http.StatusNotFound}, nil
 		case strings.HasPrefix(req.Path, "/ordem-compra/"):
 			id, err := strconv.ParseInt(strings.TrimPrefix(req.Path, "/ordem-compra/"), 10, 64)
 			if err != nil || id < 1 || id > 2 {
 				return nil, errors.New("unexpected purchase order detail")
+			}
+			if id == 2 && sweeps[account] > 1 {
+				return &olist.Response{Status: http.StatusNotFound}, nil
 			}
 			return &olist.Response{Status: http.StatusOK, Body: []byte(purchaseOrderBody(account, id, true))}, nil
 		case strings.HasPrefix(req.Path, "/contatos/"), strings.HasPrefix(req.Path, "/produtos/"),
@@ -409,9 +414,9 @@ func waitPurchaseSync(t *testing.T, pool *pgxpool.Pool, kind, account string, af
 	defer cancel()
 	for deadline.Err() == nil {
 		var latest time.Time
-		err := pool.QueryRow(deadline, `SELECT c.last_sync FROM replica_coverage c JOIN jobs j ON j.account_id=c.account_id
+		err := pool.QueryRow(deadline, `SELECT c.list_observed_at FROM replica_coverage c JOIN jobs j ON j.account_id=c.account_id
  WHERE c.account_id=$1 AND c.resource='purchase_orders' AND c.initial_load_done AND c.last_error IS NULL
- AND c.last_sync > $2 AND j.kind=$3 AND j.next_run_at > statement_timestamp() + interval '1 minute'`,
+ AND c.list_observed_at > $2 AND j.kind=$3 AND j.next_run_at > statement_timestamp() + interval '1 minute'`,
 			account, after, kind).Scan(&latest)
 		if err == nil {
 			return latest

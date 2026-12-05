@@ -219,11 +219,6 @@ func storePickingOrderPage(ctx context.Context, tx Tx, account string, page List
 		if err != nil {
 			return err
 		}
-		if scan == 0 {
-			if err := PickingOrders.invalidateOrdering(ctx, tx, account, id, body, revision); err != nil {
-				return err
-			}
-		}
 		keys, err := storePickingReferences(ctx, tx, account, pickingReferences, revision, item)
 		if err != nil {
 			return err
@@ -236,7 +231,7 @@ func storePickingOrderPage(ctx context.Context, tx Tx, account string, page List
 			return err
 		}
 		if scan != 0 {
-			if err := PickingOrders.setPosition(ctx, tx, account, id, scan, page.Page.Offset+int64(i), page.PartitionStart, body, ""); err != nil {
+			if err := PickingOrders.setPosition(ctx, tx, account, id, scan, page.Page.Offset+int64(i)); err != nil {
 				return err
 			}
 		}

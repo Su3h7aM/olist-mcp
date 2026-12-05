@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -22,7 +23,11 @@ import (
 func TestFirstLoadReadsListWithPendingDetails(t *testing.T) {
 	pool := newOrderReplicaPool(t)
 	ctx := t.Context()
-	handlers := replicasync.Handlers(pool, func(_ context.Context, _ string, req olist.Request) (*olist.Response, error) {
+	detailStarted := make(chan struct{})
+	// A retry of the detail can call the fetch again, so close the channel once.
+	var startOnce sync.Once
+	releaseDetail := make(chan struct{})
+	handlers := replicasync.Handlers(pool, func(ctx context.Context, _ string, req olist.Request) (*olist.Response, error) {
 		switch req.Path {
 		case "/notas":
 			if req.RawQuery != "limit=100&offset=0" {
@@ -31,8 +36,13 @@ func TestFirstLoadReadsListWithPendingDetails(t *testing.T) {
 			body := `{"itens":[{"id":7,"numero":"007","tipo":"S","situacao":6,"dataEmissao":"2026-11-28","dataPrevista":"0000-00-00","valor":23.456,"cliente":{"id":33,"nome":"Customer"},"origem":{"tipo":"venda","id":"800"},"itens":[{"idItem":55,"idProduto":22,"quantidade":1.125}]}],"paginacao":{"limit":100,"offset":0,"total":1}}`
 			return &olist.Response{Status: http.StatusOK, Body: []byte(body)}, nil
 		case "/notas/7":
-			// The detail never loads: the first detail load keeps running.
-			return &olist.Response{Status: http.StatusServiceUnavailable}, nil
+			startOnce.Do(func() { close(detailStarted) })
+			select {
+			case <-releaseDetail:
+				return &olist.Response{Status: http.StatusServiceUnavailable}, nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
 		default:
 			return nil, fmt.Errorf("unexpected path %q", req.Path)
 		}
@@ -48,6 +58,7 @@ func TestFirstLoadReadsListWithPendingDetails(t *testing.T) {
 	go func() { stopped <- runner.Run(runCtx) }()
 	t.Cleanup(func() {
 		cancel()
+		close(releaseDetail)
 		if err := <-stopped; err != nil {
 			t.Error(err)
 		}
@@ -58,6 +69,11 @@ func TestFirstLoadReadsListWithPendingDetails(t *testing.T) {
 	}
 	deadline, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
+	select {
+	case <-detailStarted:
+	case <-deadline.Done():
+		t.Fatal("invoice detail load did not start")
+	}
 	for {
 		var observed time.Time
 		var done bool

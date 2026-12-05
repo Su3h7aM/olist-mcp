@@ -24,6 +24,7 @@ type Checkpoint struct {
 	// after the list stage completes.
 	Offset, Total int64
 	Partition     listPartition `json:",omitzero"`
+	ListPages     int           `json:",omitzero"`
 	// Sweep is the revision of a full list; zero for a list of changes only.
 	Sweep                        int64
 	Started, Watermark, LastFull time.Time

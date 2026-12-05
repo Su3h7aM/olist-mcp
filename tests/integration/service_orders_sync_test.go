@@ -66,6 +66,9 @@ func TestServiceOrderSync(t *testing.T) {
 				body = fmt.Sprintf(`{"itens":[{"id":42,"situacao":6,"data":"2026-11-29","dataPrevista":"2026-12-01 09:30:00","valor":%s,"numeroOrdemServico":"OS-42","cliente":{"id":7,"nome":"Customer %s"},"marcadores":[{"descricao":"Listed"}]}],"paginacao":{"limit":100,"offset":0,"total":1}}`, amount, name)
 			}
 		case "/ordem-servico/42":
+			if omit.Load() && account == firstReplicaAccount {
+				return &olist.Response{Status: http.StatusNotFound}, nil
+			}
 			details.Add(1)
 			body = fmt.Sprintf(`{"id":42,"situacao":3,"data":"2026-11-29","dataPrevista":"2026-12-01 09:30:00","totalServicos":"100.25","totalOrdemServico":"456.78","totalPecas":"2.5","numeroOrdemServico":"OS-42","equipamento":"Equipment","equipamentoSerie":"SN-42","descricaoProblema":"Problem","observacoes":"Notes","orcar":false,"orcado":true,"observacoesServico":"Service notes","observacoesInternas":"Internal notes","alqComissao":10.5,"vlrComissao":45,"idForma":99,"idContaContabil":88,"desconto":"5,25","idListaPreco":9,"idLocalPrestacao":"LOC-1","idDeposito":10,"dataConclusao":"2026-11-29","vendedor":{"id":8,"nome":"Seller %s"},"contato":{"id":7,"nome":"Customer %s"},"tecnico":"Technician","categoria":{"id":5,"descricao":"Category"},"formaRecebimento":{"id":6,"nome":"Receiving method"},"formaPagamento":null,"unlisted":{"live":true}}`, name, name)
 		case "/ordem-servico/42/marcadores":
@@ -119,9 +122,9 @@ func TestServiceOrderSync(t *testing.T) {
 		for deadline.Err() == nil {
 			var latest time.Time
 			var total int64
-			err := pool.QueryRow(deadline, `SELECT c.last_sync,(j.checkpoint->>'Total')::bigint FROM replica_coverage c
+			err := pool.QueryRow(deadline, `SELECT c.list_observed_at,(j.checkpoint->>'Total')::bigint FROM replica_coverage c
  JOIN jobs j ON j.account_id=c.account_id AND j.id=$4
- WHERE c.account_id=$1 AND c.resource=$2 AND c.initial_load_done AND c.last_error IS NULL AND c.last_sync>$3`, account, replica.ServiceOrders.Name, after, id).Scan(&latest, &total)
+ WHERE c.account_id=$1 AND c.resource=$2 AND c.initial_load_done AND c.last_error IS NULL AND c.list_observed_at>$3`, account, replica.ServiceOrders.Name, after, id).Scan(&latest, &total)
 			if err == nil {
 				want := int64(1)
 				if omit.Load() && account == firstReplicaAccount {
@@ -260,7 +263,7 @@ func TestServiceOrderSync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Resume at the second page of a partition whose total has dropped to 100.
+	// Resume a saved partition whose sweep cursor no longer exists.
 	if _, err := pool.Exec(ctx, `UPDATE jobs SET next_run_at=clock_timestamp(), checkpoint=$2::jsonb WHERE id=$1`, id,
 		`{"Stage":"list","Sweep":1,"Offset":102,"Total":-1,"Partition":{"Active":true,"Index":2,"Base":2,"Total":101},"Calls":{"Attempts":5,"RateLimited":2,"BudgetWait":1500000000}}`); err != nil {
 		t.Fatal(err)

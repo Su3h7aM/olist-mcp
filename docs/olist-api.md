@@ -16,6 +16,22 @@ Do not add a fact here without a source. Facts that need a live test are marked 
 - In the canonical OpenAPI, `GET /pedidos`, `GET /contatos` and `GET /produtos` do not document an ID cursor or guarantee ID order. The order list exposes a customer ID in `cliente.id`. It has no customer ID or product ID query parameter. `GET /pedidos/{idPedido}` exposes product IDs in `itens[].produto.id`. The contact and product lists accept partial `nome`. The product list accepts `codigo` for product code, and returns the SKU as `sku`.
 - The changelog is listed in `llms.txt` (latest entry: 3.1.20).
 
+## Replica list publication
+
+The HTTP mirror serves the last fresh list while a full sweep runs. The sweep
+publishes its summaries and positions together. Freshness starts when a full
+or incremental list observation completes. A partial read-through can add or
+update items, but it does not renew freshness. A merged item keeps its position
+if it has one. Each published sweep sets the learned ID order of the resource
+and account from its positions: `id_asc` if each positioned item has a larger
+Olist ID than the item before it, `id_desc` if each has a smaller ID, and
+`unknown` in all other cases. With `id_asc`, unpositioned items follow the
+positioned items in ascending ID order. With `id_desc`, they come before the
+positioned items in descending ID order. With `unknown`, the list reads through
+to Olist while an unpositioned item exists. A request with an explicit sort
+order reads through to Olist. Two
+complete full sweeps must miss an item before periodic sync marks it deleted.
+
 ## Contas a pagar
 
 - The canonical `GET /contas-pagar` operation documents filters for issue date and due date. It defines no filter for the last update. `ListagemContasPagarResponseModel` and `ObterContaPagarModelResponse` have no update timestamp.

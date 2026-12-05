@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
-	_ "time/tzdata"
 
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
@@ -27,19 +26,6 @@ type FinancialAccount struct {
 var ReceivableAccount = FinancialAccount{
 	Resource: Receivables, ListOperation: ListReceivables, DetailOperation: GetReceivable, MarkerOperation: GetReceivableMarkers,
 	detailContact: "cliente", methodField: "formaRecebimento", methodResource: receivingMethods.Name, methodColumn: "receiving_method_id",
-}
-
-// The contract uses local Brasília time with no numeric offset.
-var brasilia = func() *time.Location {
-	location, err := time.LoadLocation("America/Sao_Paulo")
-	if err != nil {
-		panic(err)
-	}
-	return location
-}()
-
-func FormatReceivableUpdate(t time.Time) string {
-	return t.In(brasilia).Format(receivableUpdateLayout)
 }
 
 func receivableUpdatedAt(f fields) (*time.Time, error) {
@@ -114,11 +100,6 @@ func (r FinancialAccount) StorePage(ctx context.Context, tx Tx, account string, 
 		if err != nil {
 			return err
 		}
-		if scan == 0 {
-			if err := r.invalidateOrdering(ctx, tx, account, id, body, revision); err != nil {
-				return err
-			}
-		}
 		ref, err := olistReference(f[financialListContact.path])
 		if err != nil {
 			return err
@@ -132,12 +113,12 @@ func (r FinancialAccount) StorePage(ctx context.Context, tx Tx, account string, 
 			return err
 		}
 		if scan != 0 {
-			if err := r.setPosition(ctx, tx, account, id, scan, page.Page.Offset+int64(i), page.PartitionStart, body, ""); err != nil {
+			if err := r.setPosition(ctx, tx, account, id, scan, page.Page.Offset+int64(i)); err != nil {
 				return err
 			}
 		}
 	}
-	return nil
+	return r.mergeListPage(ctx, tx, account, page, revision, scan)
 }
 
 func (r FinancialAccount) StoreDetail(ctx context.Context, tx Tx, account string, upstreamID, revision int64, body []byte) error {

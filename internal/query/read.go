@@ -23,10 +23,11 @@ func read(ctx context.Context, pool *pgxpool.Pool, account string, listResource 
 	}
 	defer rollbackRead(ctx, tx)
 	if listResource.Name != "" {
-		fresh, err := listFresh(ctx, tx, account, listResource)
+		order, fresh, err := listFresh(ctx, tx, account, listResource)
 		if err != nil || !fresh {
 			return nil, err
 		}
+		args = append(args, order)
 	}
 	var body []byte
 	err = tx.QueryRow(ctx, statement, args...).Scan(&body)
@@ -39,14 +40,17 @@ func read(ctx context.Context, pool *pgxpool.Pool, account string, listResource 
 	return body, tx.Commit(ctx)
 }
 
-func listFresh(ctx context.Context, tx pgx.Tx, account string, resource replica.Resource) (bool, error) {
+func listFresh(ctx context.Context, tx pgx.Tx, account string, resource replica.Resource) (string, bool, error) {
 	var observedAt *time.Time
-	err := tx.QueryRow(ctx, `SELECT list_observed_at FROM replica.read_coverage($1,$2)`, account, resource.Name).Scan(&observedAt)
+	var now time.Time
+	var order string
+	err := tx.QueryRow(ctx, `SELECT list_observed_at,statement_timestamp(),list_order FROM replica.read_list_coverage($1,$2)`,
+		account, resource.Name).Scan(&observedAt, &now, &order)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+		return "", false, nil
 	}
-	_, fresh := resource.Freshness(time.Now(), true, observedAt, nil)
-	return fresh, err
+	_, fresh := resource.Freshness(now, observedAt)
+	return order, fresh, err
 }
 
 func rollbackRead(ctx context.Context, tx pgx.Tx) {
@@ -55,17 +59,18 @@ func rollbackRead(ctx context.Context, tx pgx.Tx) {
 	_ = tx.Rollback(cleanup)
 }
 
-func listStatement(resource replica.Resource, filters string) string {
-	return `WITH matching AS NOT MATERIALIZED (
-  SELECT p.list_item,p.list_position FROM ` + resource.Table() + ` p
-  JOIN ` + resource.ScanTable() + ` s ON s.account_id=p.account_id AND s.revision=p.scan_revision
-  WHERE p.account_id=$1 AND s.ready AND p.deleted_at IS NULL` + filters + `
- )
+func listStatement(resource replica.Resource, filters string, orderParameter int) string {
+	direction := "$" + strconv.Itoa(orderParameter)
+	order := `CASE WHEN list_position IS NULL AND ` + direction + `='id_desc' THEN -1 ELSE list_position END,
+  CASE WHEN list_position IS NULL AND ` + direction + `='id_desc' THEN olist_id END DESC, olist_id`
+	return `WITH members AS NOT MATERIALIZED (
+  SELECT list_item,list_position,olist_id FROM ` + replica.PublishedListTable + `
+  WHERE account_id=$1 AND table_name='` + resource.Name + `'
+ ), matching AS NOT MATERIALIZED (SELECT p.list_item,p.list_position,p.olist_id FROM members p WHERE true` + filters + `)
  SELECT jsonb_build_object('itens',COALESCE((
-  SELECT jsonb_agg(p.list_item ORDER BY p.list_position)
-  FROM (SELECT list_item,list_position FROM matching ORDER BY list_position LIMIT $2::bigint OFFSET $3::bigint) p
- ),'[]'::jsonb),'paginacao',jsonb_build_object('limit',$2,'offset',$3,'total',(SELECT count(*) FROM matching)))
- FROM ` + resource.ScanTable() + ` s WHERE s.account_id=$1 AND s.ready`
+  SELECT jsonb_agg(p.list_item ORDER BY ` + order + `)
+  FROM (SELECT list_item,list_position,olist_id FROM matching ORDER BY ` + order + ` LIMIT $2::bigint OFFSET $3::bigint) p
+ ),'[]'::jsonb),'paginacao',jsonb_build_object('limit',$2,'offset',$3,'total',(SELECT count(*) FROM matching)))`
 }
 
 func pageArgs(account string, op catalog.Operation, params url.Values) ([]any, int, bool) {

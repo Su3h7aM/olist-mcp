@@ -24,8 +24,9 @@ import (
 )
 
 const (
-	PageSize      = 100
-	fullInterval  = 24 * time.Hour
+	PageSize     = 100
+	fullInterval = 24 * time.Hour
+	// The overlap allows for clock and time zone differences around the watermark.
 	updateOverlap = 48 * time.Hour
 
 	// The stage words of a failure, for the log line of the worker. They are fixed
@@ -98,7 +99,7 @@ func (s cycle) runList(ctx context.Context, work *jobs.Work) (err error) {
 	if errors.Is(err, replica.ErrSweepChanged) {
 		state.Stage, state.LastFull = "", time.Time{}
 		state.Calls.add(s.calls)
-		if restartErr := work.SaveCheckpoint(now.Add(time.Minute), func(context.Context, jobs.Tx) (json.RawMessage, error) {
+		if restartErr := work.SaveCheckpoint(now.Add(s.spec.Resource.Interval), func(context.Context, jobs.Tx) (json.RawMessage, error) {
 			return encodeCheckpoint(state)
 		}); restartErr != nil {
 			return stageFailure(stageCheckpoint, telemetry.WrapCause("restart changed list sweep", restartErr))
@@ -245,7 +246,7 @@ func encodeCheckpoint(state Checkpoint) (json.RawMessage, error) {
 func (s *cycle) start(ctx context.Context, work *jobs.Work, previous Checkpoint, now time.Time) error {
 	state := previous
 	state.Stage, state.Started = StageList, now
-	state.Offset, state.Total, state.Sweep, state.Refreshed = 0, 0, 0, 0
+	state.Offset, state.Total, state.Sweep, state.Refreshed, state.ListPages = 0, 0, 0, 0, 0
 	state.Related = nil
 	state.Partition = listPartition{Active: s.spec.PartitionFilter != ""}
 	state.Parent, state.ParentCursor, state.ParentOffset, state.ParentTotal, state.ParentRevision = 0, 0, 0, 0, 0
@@ -253,7 +254,16 @@ func (s *cycle) start(ctx context.Context, work *jobs.Work, previous Checkpoint,
 		// A list that names its parent sweeps the parents instead of one list.
 		state.Stage = StageChildren
 	}
-	if s.spec.UpdateFilter == "" || now.Sub(state.LastFull) >= fullInterval {
+	full := s.spec.UpdateFilter == "" || now.Sub(state.LastFull) >= fullInterval
+	if !full {
+		// An older checkpoint can outlive the publication it describes.
+		published, err := s.spec.ListPublished(ctx, s.pool, work.AccountID)
+		if err != nil {
+			return err
+		}
+		full = !published
+	}
+	if full {
 		revision, err := replica.ReserveRevision(ctx, s.pool)
 		if err != nil {
 			return err
@@ -306,53 +316,57 @@ func (s *cycle) list(ctx context.Context, work *jobs.Work, state Checkpoint, now
 	if err != nil {
 		return err
 	}
-	done, err := state.advanceList(&page, offset, partitions, s.spec.Unpaginated)
-	if err != nil {
-		return err
+	done := state.advanceList(&page, offset, partitions, s.spec.Unpaginated)
+	if !done && state.ListPages >= maxListPages {
+		return replica.ErrSweepChanged
+	}
+	var missing []int64
+	var positive []sweepDetail
+	if done && !incremental && s.spec.Detail.Operation != "" {
+		missing, positive, err = s.confirmSweepMisses(ctx, work.AccountID, state.Sweep, page)
+		if err != nil {
+			return err
+		}
 	}
 	duration := max(0, s.now().Sub(state.Started))
+	store := func(ctx context.Context, tx jobs.Tx) error {
+		if !incremental {
+			if err := s.spec.Resource.CheckSweep(ctx, tx, work.AccountID, state.Sweep); err != nil {
+				return err
+			}
+		}
+		return s.spec.StorePage(ctx, tx, work.AccountID, page, revision, state.Sweep, incremental)
+	}
 	if !done {
 		return s.saveCheckpoint(work, now, true, func(ctx context.Context, tx jobs.Tx) (json.RawMessage, error) {
-			if err := s.spec.StorePage(ctx, tx, work.AccountID, page, revision, state.Sweep, incremental); err != nil {
+			if err := store(ctx, tx); err != nil {
 				return nil, err
 			}
 			return s.encodeProgress(state)
 		})
 	}
 	publish := func(ctx context.Context, tx jobs.Tx, completed *Checkpoint) error {
-		if err := s.spec.StorePage(ctx, tx, work.AccountID, page, revision, state.Sweep, incremental); err != nil {
+		if err := store(ctx, tx); err != nil {
 			return err
 		}
-		if partitions != 0 {
-			count, err := s.spec.Resource.CompletePartitionedSweep(ctx, tx, work.AccountID, state.Sweep)
+		if !incremental {
+			retained, err := s.storeSweepDetails(ctx, tx, work.AccountID, positive)
 			if err != nil {
 				return err
 			}
-			// The sweep counted the distinct rows: keep the count on the
-			// completing copy, not on the caller, whose copy never commits.
+			count, err := s.spec.Resource.PublishSweep(ctx, tx, work.AccountID, state.Sweep, missing, retained)
 			completed.Total = count
-		} else if !incremental {
-			if err := s.spec.Resource.CompleteSweep(ctx, tx, work.AccountID, state.Sweep, state.Total, true); err != nil {
-				return err
-			}
+			return err
 		}
 		return nil
 	}
 	return s.completeList(ctx, work, state, now, duration, true, publish, nil)
 }
 
-// completeListTx records one completed list: the observation and the load
-// state. The sweep calls stay with the caller: page lists publish their
-// sweep before this runs, and the parent walk publishes its own. The caller
-// wakes the detail job after the observation, under the same account lock.
-func (s *cycle) completeListTx(ctx context.Context, tx jobs.Tx, account string, started time.Time, duration time.Duration) error {
-	return s.spec.Resource.ObserveList(ctx, tx, account, started, &duration)
-}
-
 // completeList closes the list side of a finished list run. The cursor of the
 // last list stays in the checkpoint for progress display; the next start
 // clears it. A running full sweep keeps the last complete generation readable
-// until it publishes the new one (D0072).
+// until it publishes the new one.
 //
 // Lock order for every path: the account replica lock first, then the
 // coverage row (sweep publish and list observation take the account lock
@@ -366,9 +380,8 @@ func (s *cycle) completeList(ctx context.Context, work *jobs.Work, state Checkpo
 	if state.Sweep != 0 {
 		state.LastFull = state.Started
 	}
-	base := nextListStart(now, state.Started, s.spec.Resource.Interval, duration)
 	state.Parent, state.ParentCursor, state.ParentOffset, state.ParentTotal, state.ParentRevision = 0, 0, 0, 0, 0
-	state.Partition = listPartition{}
+	state.Partition, state.ListPages = listPartition{}, 0
 	state.Refreshed = 0
 	// Only a completed list page that came from Olist proves that
 	// authorization works again. A child sweep that found no parent and the
@@ -379,24 +392,10 @@ func (s *cycle) completeList(ctx context.Context, work *jobs.Work, state Checkpo
 			if err := publish(ctx, tx, &state); err != nil {
 				return time.Time{}, err
 			}
-		}
-		// Check readiness after publication in the same transaction: the
-		// sweep just published sets its own generation ready, so a read
-		// before publication always reports a full sweep as stale.
-		ready, err := s.spec.Resource.SweepReady(ctx, tx, work.AccountID)
-		if err != nil {
-			return time.Time{}, err
-		}
-		next := base
-		if !ready {
-			// The sweep published but is not current: the next run is a
-			// full sweep at once. The cleared LastFull and the immediate
-			// schedule commit together, so the next start cannot repeat
-			// this incremental run for ever.
-			state.LastFull = time.Time{}
-			next = now
-		}
-		if err := s.completeListTx(ctx, tx, work.AccountID, state.Started, duration); err != nil {
+			if err := s.spec.Resource.ObserveList(ctx, tx, work.AccountID, &duration); err != nil {
+				return time.Time{}, err
+			}
+		} else if err := s.spec.Resource.RefreshLoadState(ctx, tx, work.AccountID); err != nil {
 			return time.Time{}, err
 		}
 		detailKind := DetailJobKind(s.spec.Resource)
@@ -411,7 +410,7 @@ func (s *cycle) completeList(ctx context.Context, work *jobs.Work, state Checkpo
 		if err := wakeDetailJob(ctx, tx, work.AccountID, detailKind, now); err != nil {
 			return time.Time{}, err
 		}
-		return next, nil
+		return nextListStart(s.now().UTC(), s.spec.Resource.Interval, duration), nil
 	})
 	if err == nil && s.logger != nil {
 		state.Calls.add(s.calls)
@@ -424,7 +423,7 @@ func (s *cycle) completeList(ctx context.Context, work *jobs.Work, state Checkpo
 
 // finalizeUpgrade closes the list side of a checkpoint from the single-job
 // sync after the upgrade. Its list already completed and published its sweep;
-// only the bookkeeping (observation time, load state, next start, detail
+// only the bookkeeping (load state, next start, detail
 // wake) is missing. Its detail progress moves to the new detail job in the
 // same transaction, before that job can run: in-flight related reads resume
 // there, and the rolling refresh clock continues.

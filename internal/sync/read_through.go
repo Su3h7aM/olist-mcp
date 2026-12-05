@@ -54,14 +54,10 @@ func (r *ReadThrough) Record(ctx context.Context, account, operation string, id,
 				return recordPage(ctx, tx, account, revision, params, body, spec)
 			case operation == spec.Detail.Operation && spec.Detail.Store != nil && len(params) == 0:
 				stage = StageDetail
-				return spec.Detail.Store(ctx, tx, account, id, revision, body)
+				return storeObservedDetail(ctx, tx, account, spec, id, revision, body)
 			case operation == spec.Detail.Operation && operation != "" && spec.Reference && len(params) == 0:
 				stage = stageReference
-				if replica.ReferenceID(body) != id {
-					return telemetry.NewCause("replica reference ID does not match request")
-				}
-				_, err := replica.StoreRecord(ctx, tx, account, spec.Name, revision, body, true)
-				return err
+				return storeObservedDetail(ctx, tx, account, spec, id, revision, body)
 			case operation == spec.MarkerOperation && spec.StoreMarkers != nil && len(params) == 0:
 				stage = "markers"
 				return spec.StoreMarkers(ctx, tx, account, id, revision, body)
@@ -74,4 +70,15 @@ func (r *ReadThrough) Record(ctx context.Context, account, operation string, id,
 	}
 	// The request log uses the route template to keep caller-supplied path IDs private.
 	return stageFailure(stage, observationFailure(err, operation, &olist.Response{Status: http.StatusOK}, 0, offset))
+}
+
+func storeObservedDetail(ctx context.Context, tx replica.Tx, account string, spec replica.ResourceSpec, id, revision int64, body []byte) error {
+	if spec.Detail.Store != nil {
+		return spec.Detail.Store(ctx, tx, account, id, revision, body)
+	}
+	if replica.ReferenceID(body) != id {
+		return telemetry.NewCause("replica reference ID does not match request")
+	}
+	_, err := replica.StoreRecord(ctx, tx, account, spec.Name, revision, body, true)
+	return err
 }

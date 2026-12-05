@@ -56,6 +56,9 @@ func TestPickingSync(t *testing.T) {
 				body = listBody(name)
 			}
 		case "/separacao/42":
+			if omit.Load() && account == firstReplicaAccount {
+				return &olist.Response{Status: http.StatusNotFound}, nil
+			}
 			details.Add(1)
 			body = detailBody(name)
 		default:
@@ -100,8 +103,8 @@ func TestPickingSync(t *testing.T) {
 		defer stop()
 		for deadline.Err() == nil {
 			var latest time.Time
-			err := pool.QueryRow(deadline, `SELECT last_sync FROM replica_coverage
- WHERE account_id=$1 AND resource=$2 AND initial_load_done AND last_error IS NULL AND last_sync>$3`,
+			err := pool.QueryRow(deadline, `SELECT list_observed_at FROM replica_coverage
+ WHERE account_id=$1 AND resource=$2 AND initial_load_done AND last_error IS NULL AND list_observed_at>$3`,
 				account, replica.PickingOrders.Name, after).Scan(&latest)
 			if err == nil {
 				waitDetailDrained(t, ctx, pool, account, replica.PickingOrders)

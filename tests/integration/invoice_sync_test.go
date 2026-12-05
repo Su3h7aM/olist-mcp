@@ -57,6 +57,9 @@ func TestInvoiceSync(t *testing.T) {
 				body = `{"itens":[{"id":7,"numero":"007","tipo":"S","situacao":6,"dataEmissao":"2026-11-28","dataPrevista":"0000-00-00","valor":23.456,"cliente":{"id":33,"nome":"Customer"},"origem":{"tipo":"venda","id":"800"},"itens":[{"idItem":55,"idProduto":22,"quantidade":1.125}]}],"paginacao":{"limit":100,"offset":0,"total":1}}`
 			}
 		case "/notas/7":
+			if account == firstReplicaAccount && missing.Load() {
+				return &olist.Response{Status: http.StatusNotFound}, nil
+			}
 			detailCalls.Add(1)
 			body = `{"id":7,"numero":"007","observacoes":"Checked","valorIcms":2.345,"idFormaEnvio":14,"dataInclusao":"2026-11-28T12:00:00-03:00","itens":[{"idItem":55,"idProduto":22,"quantidade":1.125},{"idItem":null,"descricao":"Missing item ID","quantidade":0.5}],"marcadores":[{"descricao":"Summary","cor":"blue"}],"parcelas":[{"dias":7,"data":"2026-12-05","valor":12.375,"idFormaPagamento":"74","idMeioPagamento":"75"}],"pagamentosIntegrados":[{"valor":11.081,"tipoPagamento":3,"codigoBandeira":4}]}`
 		case "/notas/7/itens/55":
@@ -103,8 +106,8 @@ func TestInvoiceSync(t *testing.T) {
 		defer cancel()
 		for deadline.Err() == nil {
 			var finished time.Time
-			if err := pool.QueryRow(deadline, `SELECT last_sync FROM replica_coverage
- WHERE account_id=$1 AND resource='invoices' AND initial_load_done AND last_sync>$2`, account, after).Scan(&finished); err == nil {
+			if err := pool.QueryRow(deadline, `SELECT list_observed_at FROM replica_coverage
+ WHERE account_id=$1 AND resource='invoices' AND initial_load_done AND list_observed_at>$2`, account, after).Scan(&finished); err == nil {
 				return finished
 			}
 			time.Sleep(10 * time.Millisecond)

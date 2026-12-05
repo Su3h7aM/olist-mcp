@@ -102,7 +102,7 @@ func (f credentialsFixture) detail(slug string) string {
 
 func synced(ago time.Duration, lastError string) *storage.Coverage {
 	last, lag := time.Now().Add(-ago), 5*time.Second
-	return &storage.Coverage{InitialLoadDone: true, LastSync: &last, Lag: &lag, LastError: lastError, ListReady: true, ListObservedAt: &last}
+	return &storage.Coverage{InitialLoadDone: true, Lag: &lag, LastError: lastError, ListReady: true, ListObservedAt: &last}
 }
 
 func resourceProgressText(current int) string {

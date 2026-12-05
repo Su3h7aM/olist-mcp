@@ -22,11 +22,28 @@ const (
 // ListPage is an upstream list page. The metadata must agree with the records.
 type ListPage struct {
 	// TotalUnknown indicates a full array page that needs another fetch.
-	TotalUnknown bool `json:"-"`
-	// PartitionStart is the first position of this partition in the sweep.
-	PartitionStart int64                                `json:"-"`
-	Items          []json.RawMessage                    `json:"itens"`
-	Page           struct{ Limit, Offset, Total int64 } `json:"paginacao"`
+	TotalUnknown bool                                 `json:"-"`
+	Items        []json.RawMessage                    `json:"itens"`
+	Page         struct{ Limit, Offset, Total int64 } `json:"paginacao"`
+	ids          []int64
+}
+
+// IDs returns the identities validated by the resource decoder.
+func (p ListPage) IDs() []int64 {
+	if p.ids != nil {
+		return p.ids
+	}
+	ids := make([]int64, 0, len(p.Items))
+	for _, item := range p.Items {
+		ids = append(ids, ReferenceID(item))
+	}
+	return ids
+}
+
+func (p *ListPage) identify(identify func([]byte) (int64, error)) error {
+	var err error
+	p.ids, err = listIDs(p.Items, identify)
+	return err
 }
 
 // DecodeListPage validates pagination and detects short upstream pages. It reads
@@ -59,7 +76,8 @@ func decodeResourcePage(body []byte, limit, offset int64, identify func([]byte) 
 	if err != nil {
 		return p, err
 	}
-	return p, responseShapeFailure(validateListIDs(p.Items, identify), body)
+	err = p.identify(identify)
+	return p, responseShapeFailure(err, body)
 }
 
 func decodeResourceArray(body []byte, offset int64, identify func([]byte) (int64, error)) (page ListPage, failure error) {
@@ -68,7 +86,8 @@ func decodeResourceArray(body []byte, offset int64, identify func([]byte) (int64
 		return page, telemetry.NewCause("invalid unpaginated list")
 	}
 	page.Page.Total = int64(len(page.Items))
-	return page, validateListIDs(page.Items, identify)
+	err := page.identify(identify)
+	return page, err
 }
 
 // decodeResourceList reads an unpaginated list. The contract does not say whether
@@ -88,7 +107,8 @@ func decodeResourceList(name string, body []byte, offset int64, identify func([]
 		return page, err
 	}
 	page.Items, page.Page.Total = items, total
-	return page, validateListIDs(items, identify)
+	err = page.identify(identify)
+	return page, err
 }
 
 // objectItems reads the records of a response that holds them in itens, the
@@ -182,18 +202,25 @@ func objectKeys(shape map[string]json.RawMessage) (string, int) {
 }
 
 func validateListIDs(items []json.RawMessage, identify func([]byte) (int64, error)) error {
-	ids := make(map[int64]bool, len(items))
+	_, err := listIDs(items, identify)
+	return err
+}
+
+func listIDs(items []json.RawMessage, identify func([]byte) (int64, error)) ([]int64, error) {
+	seen := make(map[int64]bool, len(items))
+	ids := make([]int64, 0, len(items))
 	for _, item := range items {
 		id, err := identify(item)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		if ids[id] {
-			return telemetry.NewCause("duplicate list item identity")
+		if seen[id] {
+			return nil, telemetry.NewCause("duplicate list item identity")
 		}
-		ids[id] = true
+		seen[id] = true
+		ids = append(ids, id)
 	}
-	return nil
+	return ids, nil
 }
 
 // Tx is the database work needed to store one observation.

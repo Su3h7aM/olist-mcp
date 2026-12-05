@@ -2,7 +2,6 @@ package sync
 
 import (
 	"encoding/json"
-	"errors"
 	"testing"
 	"time"
 
@@ -57,18 +56,18 @@ func TestReportedTotal(t *testing.T) {
 func TestPartitionedListProgress(t *testing.T) {
 	var state Checkpoint
 	var finished bool
-	for index, test := range []struct{ offset, total, rows, position, start int64 }{
-		{0, 3, 2, 0, 0}, {2, 3, 1, 2, 0}, {0, 0, 0, 3, 3}, {0, 1, 1, 3, 3},
+	for index, test := range []struct{ offset, total, rows, position int64 }{
+		{0, 3, 2, 0}, {2, 3, 1, 2}, {0, 0, 0, 3}, {0, 1, 1, 3},
 	} {
 		if offset := state.Offset - state.Partition.Base; offset != test.offset {
 			t.Fatalf("page %d offset = %d, want %d", index, offset, test.offset)
 		}
 		var page replica.ListPage
 		page.Items = make([]json.RawMessage, test.rows)
-		page.Page.Total = test.total
-		complete, err := state.advanceList(&page, test.offset, 3, false)
-		if err != nil || page.Page.Offset != test.position || page.PartitionStart != test.start || complete != (index == 3) {
-			t.Fatalf("page %d position = %d, start = %d, complete = %t: %v", index, page.Page.Offset, page.PartitionStart, complete, err)
+		page.Page.Limit, page.Page.Total = 2, test.total
+		complete := state.advanceList(&page, test.offset, 3, false)
+		if page.Page.Offset != test.position || complete != (index == 3) {
+			t.Fatalf("page %d position = %d, complete = %t", index, page.Page.Offset, complete)
 		}
 		finished = complete
 	}
@@ -77,11 +76,17 @@ func TestPartitionedListProgress(t *testing.T) {
 	}
 }
 
-func TestPartitionedListRejectsTotalChange(t *testing.T) {
-	state := Checkpoint{Offset: 300, Total: -1, Partition: listPartition{Active: true, Index: 2, Base: 200, Total: 101}}
+func TestPartitionedListWithDrift(t *testing.T) {
+	state := Checkpoint{Offset: 300, Total: -1, Partition: listPartition{Active: true, Index: 2, Base: 200, Total: 301}}
 	var page replica.ListPage
-	page.Page.Total = 100
-	if _, err := state.advanceList(&page, 100, 8, false); !errors.Is(err, replica.ErrSweepChanged) {
-		t.Fatalf("changed partition total: got %v, want %v", err, replica.ErrSweepChanged)
+	page.Items = make([]json.RawMessage, 100)
+	page.Page.Limit, page.Page.Total = 100, 305
+	if state.advanceList(&page, 100, 8, false) || state.Offset != 398 || state.Partition.Total != 305 {
+		t.Fatalf("growing partition cursor: %+v", state)
+	}
+	page.Items = nil
+	page.Page.Total = 197
+	if state.advanceList(&page, 198, 8, false) || state.Partition.Index != 3 || state.Partition.Base != 398 {
+		t.Fatalf("shrinking partition cursor: %+v", state)
 	}
 }

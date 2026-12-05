@@ -66,8 +66,8 @@ type ResourceSync struct {
 	Resource                      string
 	State                         SyncState
 	ListComplete, DetailsComplete bool
-	// LastSync is when the last complete sync cycle ended; nil before the
-	// first one.
+	// LastSync is when the last complete list observation ended. It is nil
+	// before the first observation.
 	LastSync *time.Time
 	// Lag is the age of the last complete list observation.
 	Lag time.Duration
@@ -304,17 +304,14 @@ func (s *Sync) estimate(ctx context.Context, load *Load, accountID string, resou
 }
 
 func resourceSync(resource replica.Resource, row storage.Coverage, count storage.ReplicaCount, now time.Time) ResourceSync {
-	status := ResourceSync{Resource: resource.Name, State: SyncIncomplete, LastSync: row.LastSync, Failure: syncFailure(row.LastError)}
+	status := ResourceSync{Resource: resource.Name, State: SyncIncomplete, LastSync: row.ListObservedAt, Failure: syncFailure(row.LastError)}
 	status.ListComplete = row.ListReady && row.ListObservedAt != nil
 	status.DetailsComplete = status.ListComplete && count.Pending == 0
-	if status.LastSync == nil && status.ListComplete {
-		status.LastSync = row.ListObservedAt
-	}
 	if count.OldestDetailCheck != nil {
 		age := max(now.Sub(*count.OldestDetailCheck), 0)
 		status.DetailAge = &age
 	}
-	age, current := resource.Freshness(now, status.ListComplete, row.ListObservedAt, nil)
+	age, current := resource.Freshness(now, row.ListObservedAt)
 	status.Lag = age
 	switch {
 	case !status.DetailsComplete:

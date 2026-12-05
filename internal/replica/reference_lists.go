@@ -93,11 +93,6 @@ func (r Resource) storeLinkedReferenceSweep(ctx context.Context, tx Tx, account 
 		if err != nil {
 			return err
 		}
-		if scan == 0 {
-			if err := r.invalidateOrdering(ctx, tx, account, id, body, revision); err != nil {
-				return err
-			}
-		}
 		args := []any{account, id, body, revision}
 		if link != nil {
 			target, err := link.resolve(ctx, tx, account, revision, body)
@@ -115,7 +110,7 @@ func (r Resource) storeLinkedReferenceSweep(ctx context.Context, tx Tx, account 
 			}
 		}
 		if scan != 0 {
-			if err := r.setPosition(ctx, tx, account, id, scan, page.Page.Offset+int64(i), page.PartitionStart, body, ""); err != nil {
+			if err := r.setPosition(ctx, tx, account, id, scan, page.Page.Offset+int64(i)); err != nil {
 				return err
 			}
 		}

@@ -79,11 +79,11 @@ func page(limit, offset int64, filters ...any) []any {
 
 func TestOrderList(t *testing.T) {
 	checkListCases(t, func(params url.Values) (string, []any, bool) { return orderList(testAccount, params) }, []listCase{
-		{"", page(100, 0), []string{"FROM " + replica.Orders.Table() + " p", "ORDER BY list_position"}},
+		{"", page(100, 0), []string{"FROM " + replica.PublishedListTable, "ORDER BY CASE WHEN list_position IS NULL"}},
 		{"limit=10&offset=20", page(10, 20), nil},
-		{"numero=7", page(100, 0, int64(7)), []string{"p.order_number=$4::bigint"}},
-		{"situacao=0", page(100, 0, int64(0)), []string{"p.status=$4::bigint"}},
-		{"origemPedido=1", page(100, 0, int64(1)), []string{"p.origin=$4::bigint"}},
+		{"numero=7", page(100, 0, int64(7)), []string{"p.list_item->>'numeroPedido','')::bigint=$4::bigint"}},
+		{"situacao=0", page(100, 0, int64(0)), []string{"p.list_item->>'situacao','')::bigint=$4::bigint"}},
+		{"origemPedido=1", page(100, 0, int64(1)), []string{"p.list_item->>'origemPedido','')::bigint=$4::bigint"}},
 		{"idVendedor=9", page(100, 0, int64(9)), []string{"to_jsonb($4::bigint)"}},
 		{"numero=7&situacao=3&idVendedor=9", page(100, 0, int64(7), int64(3), int64(9)), []string{"$4::bigint", "$5::bigint", "$6::bigint"}},
 		{"numero=0", nil, nil},
@@ -105,9 +105,9 @@ func TestContactProductList(t *testing.T) {
 		}
 	}
 	// A status filter holds only when the list gave a status for every row.
-	const everyStatusKnown = "p.list_item->>'situacao' IS NULL"
+	const everyStatusKnown = "list_item->>'situacao' IS NULL"
 	checkListCases(t, list(replica.ListContacts, replica.Contacts), []listCase{
-		{"", page(100, 0), []string{"FROM " + replica.Contacts.Table() + " p"}},
+		{"", page(100, 0), []string{"FROM " + replica.PublishedListTable}},
 		{"limit=5&offset=10", page(5, 10), nil},
 		{"situacao=B", page(100, 0, "B"), []string{"p.list_item->>'situacao'=$4", everyStatusKnown}},
 		{"idVendedor=9", page(100, 0, int64(9)), []string{"to_jsonb($4::bigint)"}},
@@ -120,7 +120,7 @@ func TestContactProductList(t *testing.T) {
 		{"orderBy=asc", nil, nil},
 	})
 	checkListCases(t, list(replica.ListProducts, replica.Products), []listCase{
-		{"", page(100, 0), []string{"FROM " + replica.Products.Table() + " p"}},
+		{"", page(100, 0), []string{"FROM " + replica.PublishedListTable}},
 		{"situacao=A", page(100, 0, "A"), []string{everyStatusKnown}},
 		{"situacao=B", nil, nil},
 		{"idVendedor=9", nil, nil},
@@ -135,9 +135,9 @@ func TestFinancialAccountList(t *testing.T) {
 		}
 	}
 	checkListCases(t, list(replica.ReceivableAccount), []listCase{
-		{"", page(100, 0), []string{"FROM " + replica.ReceivableAccount.Table() + " p"}},
+		{"", page(100, 0), []string{"FROM " + replica.PublishedListTable}},
 		{"limit=1&offset=2", page(1, 2), nil},
-		{"situacao=aberto", page(100, 0, "aberto"), []string{"p.status=$4"}},
+		{"situacao=aberto", page(100, 0, "aberto"), []string{"p.list_item->>'situacao'=$4"}},
 		// The contract gives no rule to select overdue records.
 		{"situacao=atrasadas", nil, nil},
 		{"situacao=unknown", nil, nil},
@@ -147,9 +147,9 @@ func TestFinancialAccountList(t *testing.T) {
 		{"nomeCliente=Fictional", nil, nil},
 	})
 	checkListCases(t, list(replica.PayableAccount), []listCase{
-		{"", page(100, 0), []string{"FROM " + replica.PayableAccount.Table() + " p"}},
+		{"", page(100, 0), []string{"FROM " + replica.PublishedListTable}},
 		{"idContato=7", page(100, 0, int64(7)), []string{"to_jsonb($4::bigint)"}},
-		{"situacao=pago&idContato=7", page(100, 0, "pago", int64(7)), []string{"p.status=$4", "to_jsonb($5::bigint)"}},
+		{"situacao=pago&idContato=7", page(100, 0, "pago", int64(7)), []string{"p.list_item->>'situacao'=$4", "to_jsonb($5::bigint)"}},
 		{"situacao=atrasadas", nil, nil},
 		{"idContato=0", nil, nil},
 		{"idContato=seven", nil, nil},

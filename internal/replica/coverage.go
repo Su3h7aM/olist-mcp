@@ -54,34 +54,33 @@ func SyncedResource(name string) Resource {
 	return Resource{}
 }
 
-// Freshness gives the age of the last complete observation and whether it is current.
-func (r Resource) Freshness(now time.Time, loaded bool, lastSync *time.Time, lag *time.Duration) (time.Duration, bool) {
-	if lastSync == nil {
+// Freshness gives the age of the last complete list observation.
+func (r Resource) Freshness(now time.Time, observedAt *time.Time) (time.Duration, bool) {
+	if observedAt == nil {
 		return 0, false
 	}
-	age := max(now.Sub(*lastSync), 0)
-	if lag != nil {
-		age += *lag
-	}
-	return age, loaded && r.Interval > 0 && age <= r.Interval
+	age := max(now.Sub(*observedAt), 0)
+	return age, r.Interval > 0 && age <= r.Interval
 }
 
-// ObserveList advances coverage. Only a scheduled list measures job duration.
-// Every completed list also records when it completed and recomputes whether
-// the initial load finished, so the flag never waits for detail work.
-// The account replica lock comes before the coverage write on every path,
-// so a list completion and a detail drain take locks in the same order:
-// the account lock, then the coverage row, then the job row.
-func (r Resource) ObserveList(ctx context.Context, tx Tx, account string, started time.Time, duration *time.Duration) error {
+// ListPublished reports whether a complete list observation is available.
+func (r Resource) ListPublished(ctx context.Context, db interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, account string) (bool, error) {
+	var published bool
+	err := db.QueryRow(ctx, `SELECT EXISTS (SELECT FROM replica_coverage
+ WHERE account_id=$1 AND resource=$2 AND list_revision IS NOT NULL AND list_observed_at IS NOT NULL)`, account, r.Name).Scan(&published)
+	return published, err
+}
+
+// ObserveList records completion on the database clock under the account lock.
+// Only a scheduled list measures its duration.
+func (r Resource) ObserveList(ctx context.Context, tx Tx, account string, duration *time.Duration) error {
 	if err := lockResource(ctx, tx, account); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO replica_coverage (account_id,resource,list_observed_at,lag,last_sync)
- VALUES ($1,$2,$3,$4,statement_timestamp())
- ON CONFLICT (account_id,resource) DO UPDATE SET list_observed_at=excluded.list_observed_at,
- lag=COALESCE(excluded.lag,replica_coverage.lag),
- last_sync=statement_timestamp()
- WHERE replica_coverage.list_observed_at IS NULL OR replica_coverage.list_observed_at < excluded.list_observed_at`, account, r.Name, started, duration)
+	_, err := tx.Exec(ctx, `UPDATE replica_coverage SET list_observed_at=statement_timestamp(),lag=COALESCE($3,lag)
+ WHERE account_id=$1 AND resource=$2 AND list_revision IS NOT NULL`, account, r.Name, duration)
 	if err != nil {
 		return err
 	}

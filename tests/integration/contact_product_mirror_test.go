@@ -188,7 +188,7 @@ func TestMirrorLogsReplicaReadFailureBeforeFallback(t *testing.T) {
 	company := companies[0]
 	g.authorize(company)
 	g.get(company, "/contatos")
-	if _, err := e.pool.Exec(t.Context(), `ALTER TABLE replica.contacts_scan RENAME TO fake_private_database_error`); err != nil {
+	if _, err := e.pool.Exec(t.Context(), `ALTER TABLE replica.list_items RENAME TO fake_private_database_error`); err != nil {
 		t.Fatal(err)
 	}
 	// Hold up Olist so that the warning must be observable before the answer.
@@ -211,7 +211,7 @@ func TestMirrorLogsReplicaReadFailureBeforeFallback(t *testing.T) {
 		t.Fatalf("fallback returned HTTP %d and warning lines %v", got.status, lines)
 	}
 	log := e.logs.String()
-	for _, secret := range []string{"situacao=B", "contato_scan", "fake_private_database_error", "Contact 1 of " + company, e.serviceToken} {
+	for _, secret := range []string{"situacao=B", "list_items", "fake_private_database_error", "Contact 1 of " + company, e.serviceToken} {
 		if strings.Contains(log, secret) {
 			t.Error("replica failure log holds request or database data")
 		}

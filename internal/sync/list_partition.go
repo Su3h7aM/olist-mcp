@@ -8,10 +8,13 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
-// listPartition tracks progress inside one filter value. The main offset counts
-// observations across all values, including repeat rows.
+const (
+	listDriftOverlap = 2
+	maxListPages     = 10_000
+)
+
 type listPartition struct {
-	// Active distinguishes a partitioned sweep from old checkpoints.
+	// Active distinguishes the first partition from pre-partition checkpoints.
 	Active      bool
 	Index       int
 	Base, Total int64
@@ -31,33 +34,33 @@ func (s *cycle) listParameters(state Checkpoint, params url.Values) (int64, int,
 	return state.Offset - state.Partition.Base, len(param.Enum), nil
 }
 
-func (c *Checkpoint) advanceList(page *replica.ListPage, offset int64, partitions int, unpaginated bool) (bool, error) {
-	previousTotal := c.Total
+func (c *Checkpoint) advanceList(page *replica.ListPage, offset int64, partitions int, unpaginated bool) bool {
+	total := &c.Total
 	if partitions != 0 {
-		previousTotal = c.Partition.Total
+		total = &c.Partition.Total
+		c.Total = -1
 	}
-	if offset != 0 && previousTotal >= 0 && (page.TotalUnknown || page.Page.Total != previousTotal) {
-		return false, replica.ErrSweepChanged
-	}
-	localTotal := page.Page.Total
+	pageTotal := page.Page.Total
 	if page.TotalUnknown {
-		localTotal = -1
+		pageTotal = -1
 	}
-	end := localTotal >= 0 && (unpaginated || offset+int64(len(page.Items)) >= localTotal)
+	priorTotal := *total
+	*total = pageTotal
+	rows := int64(len(page.Items))
+	end := unpaginated || rows < page.Page.Limit || pageTotal >= 0 && offset+rows >= pageTotal
+	c.ListPages++
 	page.Page.Offset = c.Offset
-	c.Offset += int64(len(page.Items))
-	c.Total = localTotal
-	if partitions == 0 {
-		return end, nil
+	if !end && offset > 0 && pageTotal != priorTotal {
+		rows = max(1, rows-listDriftOverlap)
 	}
-	page.PartitionStart = c.Partition.Base
-	c.Partition.Total = localTotal
-	c.Total = -1
-	if end {
-		if c.Partition.Index == partitions-1 {
-			return true, nil
-		}
-		c.Partition = listPartition{Active: true, Index: c.Partition.Index + 1, Base: c.Offset}
+	c.Offset += rows
+	if partitions == 0 || !end {
+		return end
 	}
-	return false, nil
+	if c.Partition.Index == partitions-1 {
+		return true
+	}
+	c.ListPages = 0
+	c.Partition = listPartition{Active: true, Index: c.Partition.Index + 1, Base: c.Offset}
+	return false
 }

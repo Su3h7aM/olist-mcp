@@ -49,7 +49,11 @@ func TestBusinessFieldMigration(t *testing.T) {
 		}
 		return body
 	}
-	beforeList := readMirror(replica.ListOrders, 0)
+	var beforeList []byte
+	if err := pool.QueryRow(ctx, `SELECT jsonb_build_object('itens',jsonb_agg(list_item ORDER BY list_position),
+ 'paginacao',jsonb_build_object('limit',100,'offset',0,'total',count(*))) FROM replica.orders WHERE account_id=$1`, firstReplicaAccount).Scan(&beforeList); err != nil {
+		t.Fatal(err)
+	}
 	beforeDetail := readMirror(replica.GetOrder, 2)
 	if err := storage.Migrate(ctx, pool); err != nil {
 		t.Fatal(err)

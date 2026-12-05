@@ -40,7 +40,7 @@ func seedOrderReplica(t *testing.T, e *env, slug string, number int, name string
 		if err := replica.StoreOrderPage(ctx, tx, account, page, revision, revision, false); err != nil {
 			return err
 		}
-		if err := replica.Orders.CompleteSweep(ctx, tx, account, revision, 2, false); err != nil {
+		if err := replica.Orders.CompleteSweep(ctx, tx, account, revision, 2); err != nil {
 			return err
 		}
 		for _, row := range []struct {
@@ -61,10 +61,10 @@ func seedOrderReplica(t *testing.T, e *env, slug string, number int, name string
 			if err := row.resource.StoreReferencePage(ctx, tx, account, page, revision, revision, false); err != nil {
 				return err
 			}
-			if err := row.resource.CompleteSweep(ctx, tx, account, revision, 1, false); err != nil {
+			if err := row.resource.CompleteSweep(ctx, tx, account, revision, 1); err != nil {
 				return err
 			}
-			if err := row.resource.ObserveList(ctx, tx, account, time.Now().UTC(), nil); err != nil {
+			if err := row.resource.ObserveList(ctx, tx, account, nil); err != nil {
 				return err
 			}
 			if _, err := replica.StoreRecord(ctx, tx, account, row.resource.Name, detailRevision, []byte(row.data), true); err != nil {
@@ -78,7 +78,7 @@ func seedOrderReplica(t *testing.T, e *env, slug string, number int, name string
 		if err := replica.StoreOrderDetail(ctx, tx, account, 43, detailRevision, fmt.Appendf(nil, `{"id":43,"numeroPedido":%d,"situacao":1}`, number+1)); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `UPDATE replica_coverage SET initial_load_done=true,last_sync=statement_timestamp(),lag=interval '0',list_observed_at=statement_timestamp()
+		_, err := tx.Exec(ctx, `UPDATE replica_coverage SET initial_load_done=true,lag=interval '0',list_observed_at=statement_timestamp()
  WHERE account_id=$1 AND resource=$2`, account, replica.Orders.Name)
 		return err
 	}); err != nil {
@@ -96,7 +96,7 @@ func listFreshAt(t *testing.T, pool *pgxpool.Pool, account string, resource repl
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, fresh := resource.Freshness(at, true, observed, nil)
+	_, fresh := resource.Freshness(at, observed)
 	return fresh
 }
 

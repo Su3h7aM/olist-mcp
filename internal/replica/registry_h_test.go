@@ -2,6 +2,7 @@ package replica
 
 import (
 	"bytes"
+	"slices"
 	"testing"
 	"time"
 )
@@ -14,7 +15,7 @@ func TestDecodeStockItemPage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(page.Items) != 1 || page.Page.Total != 1 || !bytes.Equal(page.Items[0], record) {
+	if len(page.Items) != 1 || page.Page.Total != 1 || !bytes.Equal(page.Items[0], record) || !slices.Equal(page.IDs(), []int64{800}) {
 		t.Fatalf("unexpected page: %+v", page)
 	}
 	if _, err := DecodeStockItemPage([]byte(`{"itens":[],"paginacao":{"limit":100,"offset":0,"total":0}}`), 100, 0); err != nil {

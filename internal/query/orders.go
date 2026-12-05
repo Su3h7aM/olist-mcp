@@ -41,8 +41,7 @@ func (q *Orders) Read(ctx context.Context, accountID, operation string, id int64
 	}
 }
 
-// orderList uses the order observed in a complete upstream sweep. The
-// specification does not identify a sort key for orderBy.
+// Requests with an explicit order read through.
 func orderList(account string, params url.Values) (string, []any, bool) {
 	op, _ := catalog.ByID(replica.ListOrders)
 	args, recognized, valid := pageArgs(account, op, params)
@@ -72,7 +71,7 @@ func orderList(account string, params url.Values) (string, []any, bool) {
 	if len(params) != recognized {
 		return "", nil, false
 	}
-	return listStatement(replica.Orders, filters.String()), args, true
+	return listStatement(replica.Orders, filters.String(), len(args)+1), args, true
 }
 
 func orderPredicate(name, value string) (string, int64, bool) {
@@ -82,11 +81,11 @@ func orderPredicate(name, value string) (string, int64, bool) {
 	}
 	switch name {
 	case "numero":
-		return " AND p.order_number=$%d::bigint", number, number > 0
+		return " AND NULLIF(p.list_item->>'numeroPedido','')::bigint=$%d::bigint", number, number > 0
 	case "situacao":
-		return " AND p.status=$%d::bigint", number, true
+		return " AND NULLIF(p.list_item->>'situacao','')::bigint=$%d::bigint", number, true
 	case "origemPedido":
-		return " AND p.origin=$%d::bigint", number, true
+		return " AND NULLIF(p.list_item->>'origemPedido','')::bigint=$%d::bigint", number, true
 	case "idVendedor":
 		return " AND p.list_item->'vendedor'->'id'=to_jsonb($%d::bigint)", number, number > 0
 	default:

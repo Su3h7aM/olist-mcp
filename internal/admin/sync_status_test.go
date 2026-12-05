@@ -68,20 +68,20 @@ func TestSyncStatusStates(t *testing.T) {
 		"no row":         {state: SyncNotStarted},
 		"first load":     {row: &storage.Coverage{}, state: SyncIncomplete},
 		"failed load":    {row: &storage.Coverage{LastError: replica.CoverageSyncFailed}, state: SyncIncomplete, failure: SyncFailed},
-		"current":        {row: &storage.Coverage{InitialLoadDone: true, LastSync: ago(time.Minute), Lag: took(time.Second)}, state: SyncCurrent, lag: time.Minute},
-		"at the limit":   {row: &storage.Coverage{InitialLoadDone: true, LastSync: ago(limit), Lag: took(time.Second)}, state: SyncCurrent, lag: limit},
-		"old sync":       {row: &storage.Coverage{InitialLoadDone: true, LastSync: ago(limit + time.Second)}, state: SyncBehind, lag: limit + time.Second},
-		"slow cycle":     {row: &storage.Coverage{InitialLoadDone: true, LastSync: ago(time.Minute), Lag: took(limit)}, state: SyncCurrent, lag: time.Minute},
+		"current":        {row: &storage.Coverage{InitialLoadDone: true, ListObservedAt: ago(time.Minute), Lag: took(time.Second)}, state: SyncCurrent, lag: time.Minute},
+		"at the limit":   {row: &storage.Coverage{InitialLoadDone: true, ListObservedAt: ago(limit), Lag: took(time.Second)}, state: SyncCurrent, lag: limit},
+		"old sync":       {row: &storage.Coverage{InitialLoadDone: true, ListObservedAt: ago(limit + time.Second)}, state: SyncBehind, lag: limit + time.Second},
+		"slow cycle":     {row: &storage.Coverage{InitialLoadDone: true, ListObservedAt: ago(time.Minute), Lag: took(limit)}, state: SyncCurrent, lag: time.Minute},
 		"no sync time":   {row: &storage.Coverage{InitialLoadDone: true}, state: SyncIncomplete},
-		"clock skew":     {row: &storage.Coverage{InitialLoadDone: true, LastSync: ago(-time.Minute)}, state: SyncCurrent},
-		"authorization":  {row: &storage.Coverage{InitialLoadDone: true, LastSync: ago(0), LastError: replica.CoverageAuthorizationRequired}, state: SyncCurrent, failure: SyncAuthorizationRequired},
+		"clock skew":     {row: &storage.Coverage{InitialLoadDone: true, ListObservedAt: ago(-time.Minute)}, state: SyncCurrent},
+		"authorization":  {row: &storage.Coverage{InitialLoadDone: true, ListObservedAt: ago(0), LastError: replica.CoverageAuthorizationRequired}, state: SyncCurrent, failure: SyncAuthorizationRequired},
 		"unknown stored": {row: &storage.Coverage{LastError: `{"access_token":"fake"}`}, state: SyncIncomplete, failure: SyncFailed},
 	} {
 		store := syncStore{accounts: []storage.AccountSummary{{Account: accounts.Account{ID: "one"}}}}
 		if test.row != nil {
 			row := *test.row
 			row.AccountID, row.Resource = "one", replica.Orders.Name
-			row.ListReady, row.ListObservedAt = row.InitialLoadDone, row.LastSync
+			row.ListReady = row.InitialLoadDone
 			store.coverage = []storage.Coverage{row}
 		}
 		list, err := NewSync(store).Status(t.Context(), now)
@@ -99,7 +99,7 @@ func TestSyncStatusKeepsAccountsApart(t *testing.T) {
 	now := time.Now()
 	store := syncStore{
 		accounts: []storage.AccountSummary{{Account: accounts.Account{ID: "one"}}, {Account: accounts.Account{ID: "two"}}},
-		coverage: []storage.Coverage{{AccountID: "two", Resource: replica.Orders.Name, InitialLoadDone: true, LastSync: &now, ListReady: true, ListObservedAt: &now}},
+		coverage: []storage.Coverage{{AccountID: "two", Resource: replica.Orders.Name, InitialLoadDone: true, ListReady: true, ListObservedAt: &now}},
 		paused:   []string{"one"},
 	}
 	list, err := NewSync(store).Status(t.Context(), now)

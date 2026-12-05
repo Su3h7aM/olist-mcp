@@ -22,11 +22,6 @@ func storePurchaseOrderPage(ctx context.Context, tx Tx, account string, page Lis
 		if err != nil {
 			return err
 		}
-		if scan == 0 {
-			if err := PurchaseOrders.invalidateOrdering(ctx, tx, account, id, body, revision); err != nil {
-				return err
-			}
-		}
 		refs, err := purchaseOrderReferences(item)
 		if err != nil {
 			return err
@@ -60,7 +55,7 @@ func storePurchaseOrderPage(ctx context.Context, tx Tx, account string, page Lis
 			return err
 		}
 		if scan != 0 {
-			if err := PurchaseOrders.setPosition(ctx, tx, account, id, scan, page.Page.Offset+int64(i), page.PartitionStart, body, ""); err != nil {
+			if err := PurchaseOrders.setPosition(ctx, tx, account, id, scan, page.Page.Offset+int64(i)); err != nil {
 				return err
 			}
 		}

@@ -188,11 +188,6 @@ func (r Resource) storeCategoryTreePage(ctx context.Context, tx Tx, account stri
 		}
 		id := key.ID()
 		seen[id] = true
-		if scan == 0 {
-			if err := r.invalidateOrdering(ctx, tx, account, id, body, revision); err != nil {
-				return err
-			}
-		}
 		var name string
 		_ = json.Unmarshal(node["nome"], &name)
 		if name == "" {
@@ -223,7 +218,7 @@ func (r Resource) storeCategoryTreePage(ctx context.Context, tx Tx, account stri
 			return err
 		}
 		if scan != 0 {
-			if err := r.setPosition(ctx, tx, account, id, scan, position, 0, body, ""); err != nil {
+			if err := r.setPosition(ctx, tx, account, id, scan, position); err != nil {
 				return err
 			}
 		}

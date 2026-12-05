@@ -57,6 +57,9 @@ func TestContactPeopleSync(t *testing.T) {
 			if err != nil || id < 1 || id > 2 {
 				return nil, errors.New("unexpected contact detail")
 			}
+			if id == 2 && sweeps[account] > 1 {
+				return &olist.Response{Status: http.StatusNotFound}, nil
+			}
 			return &olist.Response{Status: http.StatusOK, Body: []byte(contactDetailBody(account, id))}, nil
 		}
 		return nil, errors.New("unexpected sync path")
@@ -243,9 +246,9 @@ func waitSync(t *testing.T, pool *pgxpool.Pool, kind, account string, after time
 	defer cancel()
 	for deadline.Err() == nil {
 		var latest time.Time
-		err := pool.QueryRow(deadline, `SELECT c.last_sync FROM replica_coverage c JOIN jobs j ON j.account_id=c.account_id
+		err := pool.QueryRow(deadline, `SELECT c.list_observed_at FROM replica_coverage c JOIN jobs j ON j.account_id=c.account_id
  WHERE c.account_id=$1 AND c.resource='contacts' AND c.initial_load_done AND c.last_error IS NULL
- AND c.last_sync > $2 AND j.kind=$3 AND j.next_run_at > statement_timestamp() + interval '1 minute'`,
+ AND c.list_observed_at > $2 AND j.kind=$3 AND j.next_run_at > statement_timestamp() + interval '1 minute'`,
 			account, after, kind).Scan(&latest)
 		if err == nil {
 			waitDetailDrained(t, t.Context(), pool, account, replica.Contacts)

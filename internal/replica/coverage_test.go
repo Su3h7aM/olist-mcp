@@ -7,8 +7,7 @@ import (
 
 func TestFreshnessUsesResourceInterval(t *testing.T) {
 	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
-	lastSync := now.Add(-4 * time.Minute)
-	lag := time.Minute
+	observedAt := now.Add(-5 * time.Minute)
 	for _, test := range []struct {
 		interval time.Duration
 		current  bool
@@ -18,7 +17,7 @@ func TestFreshnessUsesResourceInterval(t *testing.T) {
 		{interval: 5 * time.Minute, current: true},
 	} {
 		resource := Resource{Interval: test.interval}
-		age, current := resource.Freshness(now, true, &lastSync, &lag)
+		age, current := resource.Freshness(now, &observedAt)
 		if age != 5*time.Minute || current != test.current {
 			t.Errorf("interval %s: age=%s, current=%t", test.interval, age, current)
 		}

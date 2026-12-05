@@ -42,6 +42,9 @@ func TestPayablesSync(t *testing.T) {
 			body = fmt.Sprintf(`{"itens":[%s],"paginacao":{"limit":100,"offset":0,"total":%d}}`, items, total)
 		case "/contas-pagar/1", "/contas-pagar/2":
 			id := req.Path[len(req.Path)-1:]
+			if account == firstReplicaAccount && phase.Load() >= 2 && id == "1" {
+				return &olist.Response{Status: http.StatusNotFound}, nil
+			}
 			if account == firstReplicaAccount {
 				details <- id
 			}
@@ -92,8 +95,8 @@ func TestPayablesSync(t *testing.T) {
 		defer cancel()
 		for deadline.Err() == nil {
 			var latest time.Time
-			if err := pool.QueryRow(deadline, `SELECT c.last_sync FROM replica_coverage c JOIN jobs j ON j.id=$4
- WHERE c.account_id=$1 AND c.resource=$2 AND c.initial_load_done AND c.last_error IS NULL AND c.last_sync>$3
+			if err := pool.QueryRow(deadline, `SELECT c.list_observed_at FROM replica_coverage c JOIN jobs j ON j.id=$4
+ WHERE c.account_id=$1 AND c.resource=$2 AND c.initial_load_done AND c.last_error IS NULL AND c.list_observed_at>$3
  AND j.next_run_at > statement_timestamp()+interval '1 minute'`, account, replica.Payables.Name, after, ids[account]).Scan(&latest); err == nil {
 				waitDetailDrained(t, ctx, pool, account, replica.Payables)
 				return latest

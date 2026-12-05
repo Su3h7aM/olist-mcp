@@ -78,7 +78,7 @@ func TestReplicaFoundation(t *testing.T) {
 	 SELECT id, 42, '{}', nextval('replica.observation_revision') FROM accounts;
 	 INSERT INTO replica.fixture_child (account_id, parent_id, ordinal, quantity, raw)
 	 SELECT account_id, id, 1, 1, '{}' FROM replica.fixture_parent;
-	 INSERT INTO replica_coverage (account_id, resource, initial_load_done, last_sync, lag, last_error)
+	 INSERT INTO replica_coverage (account_id, resource, initial_load_done, list_observed_at, lag, last_error)
 	 SELECT id, 'fixture', true, now(), interval '1 second', NULL FROM accounts;
 	`); err != nil {
 		t.Fatal(err)

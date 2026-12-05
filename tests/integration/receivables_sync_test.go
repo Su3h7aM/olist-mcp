@@ -81,8 +81,8 @@ func TestReceivablesSync(t *testing.T) {
 		defer cancel()
 		for deadline.Err() == nil {
 			var latest time.Time
-			if err := pool.QueryRow(deadline, `SELECT last_sync FROM replica_coverage
- WHERE account_id=$1 AND resource=$2 AND initial_load_done AND last_error IS NULL AND last_sync>$3`, account, replica.Receivables.Name, after).Scan(&latest); err == nil {
+			if err := pool.QueryRow(deadline, `SELECT list_observed_at FROM replica_coverage
+ WHERE account_id=$1 AND resource=$2 AND initial_load_done AND last_error IS NULL AND list_observed_at>$3`, account, replica.Receivables.Name, after).Scan(&latest); err == nil {
 				waitDetailDrained(t, ctx, pool, account, replica.Receivables)
 				return latest
 			}

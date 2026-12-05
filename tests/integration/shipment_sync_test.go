@@ -75,6 +75,9 @@ func TestShipmentSync(t *testing.T) {
 			identification := fmt.Sprintf("GROUP-42-%d", edit.Load())
 			body = fmt.Sprintf(`{"itens":[{"id":42,"identificacao":%q,"data":"2026-11-29","quantidadeObjetos":2,"formaEnvio":{"id":14,"nome":"Shipping %s"},"undocumented":true}],"paginacao":{"limit":100,"offset":0,"total":1},"undocumentedEnvelope":true}`, identification, name)
 		case "/expedicao/42":
+			if omit.Load() && account == firstReplicaAccount {
+				return &olist.Response{Status: http.StatusNotFound}, nil
+			}
 			details.Add(1)
 			packages := fmt.Sprintf(`{"id":55,"data":"2026-11-29","situacao":"upstream_custom_status","tipoObjeto":"package","idObjeto":900,"dataEmissao":"2026-11-29 10:00:00",
  "venda":{"id":7,"numero":100,"data":"2026-11-28","situacao":6},
@@ -136,8 +139,8 @@ func TestShipmentSync(t *testing.T) {
 		defer stop()
 		for deadline.Err() == nil {
 			var latest time.Time
-			err := pool.QueryRow(deadline, `SELECT c.last_sync FROM replica_coverage c JOIN jobs j ON j.id=$4
- WHERE c.account_id=$1 AND c.resource=$2 AND c.initial_load_done AND c.last_error IS NULL AND c.last_sync>$3`, account, replica.SyncedResource("shipments").Name, after, id).Scan(&latest)
+			err := pool.QueryRow(deadline, `SELECT c.list_observed_at FROM replica_coverage c JOIN jobs j ON j.id=$4
+ WHERE c.account_id=$1 AND c.resource=$2 AND c.initial_load_done AND c.last_error IS NULL AND c.list_observed_at>$3`, account, replica.SyncedResource("shipments").Name, after, id).Scan(&latest)
 			if err == nil {
 				// The list finished; its detail job still drains. Misses
 				// count only when the detail stores its collection.

@@ -34,11 +34,6 @@ func (r Resource) StoreReferencePage(ctx context.Context, tx Tx, account string,
 			return telemetry.NewCause("invalid contact or product list item")
 		}
 		id := item.id("id")
-		if scan == 0 {
-			if err := r.invalidateOrdering(ctx, tx, account, id, body, revision); err != nil {
-				return err
-			}
-		}
 		if _, err := StoreRecord(ctx, tx, account, r.Name, revision, body, false); err != nil {
 			return err
 		}
@@ -68,12 +63,12 @@ func (r Resource) StoreReferencePage(ctx context.Context, tx Tx, account string,
 			}
 		}
 		if scan != 0 {
-			if err := r.setPosition(ctx, tx, account, id, scan, page.Page.Offset+int64(i), page.PartitionStart, body, ""); err != nil {
+			if err := r.setPosition(ctx, tx, account, id, scan, page.Page.Offset+int64(i)); err != nil {
 				return err
 			}
 		}
 	}
-	return nil
+	return r.mergeListPage(ctx, tx, account, page, revision, scan)
 }
 
 func (r Resource) StoreReferenceDetail(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {

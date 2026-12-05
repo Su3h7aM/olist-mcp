@@ -83,9 +83,10 @@ func TestContactProductSync(t *testing.T) {
 					case 2:
 						window = params.Get(test.filter)
 						items, total = fmt.Sprintf(`{"id":1,%q:"2026-01-01 10:00:00"}`, test.filter), 1
-					case 3:
-						items = fmt.Sprintf(`{"id":1,%q:"2026-01-01 10:00:00"},{"id":2,"situacao":"A"},{"id":3,"situacao":"I"}`, test.filter)
-					case 4, 5:
+					case 3, 4:
+						if params.Has(test.filter) {
+							return nil, errors.New("expected a full sweep")
+						}
 						items, total = fmt.Sprintf(`{"id":1,%q:"2026-01-01 10:00:00"},{"id":2,"situacao":"A"}`, test.filter), 2
 					}
 					body = fmt.Appendf(nil, `{"itens":[%s],"paginacao":{"limit":100,"offset":0,"total":%d}}`, items, total)
@@ -96,6 +97,9 @@ func TestContactProductSync(t *testing.T) {
 					details = append(details, "2")
 					body = detail(2, "active detail")
 				case test.path + "/3":
+					if cycle >= 3 {
+						return &olist.Response{Status: http.StatusNotFound}, nil
+					}
 					details = append(details, "3")
 					body = detail(3, "inactive detail")
 				default:
@@ -129,8 +133,8 @@ func TestContactProductSync(t *testing.T) {
 				defer cancel()
 				for deadline.Err() == nil {
 					var latest time.Time
-					if err := pool.QueryRow(deadline, `SELECT c.last_sync FROM replica_coverage c JOIN jobs j ON j.id=$4
- WHERE c.account_id=$1 AND c.resource=$2 AND c.initial_load_done AND c.last_error IS NULL AND c.last_sync>$3
+					if err := pool.QueryRow(deadline, `SELECT c.list_observed_at FROM replica_coverage c JOIN jobs j ON j.id=$4
+ WHERE c.account_id=$1 AND c.resource=$2 AND c.initial_load_done AND c.last_error IS NULL AND c.list_observed_at>$3
  AND j.next_run_at > statement_timestamp()+interval '1 minute'`, account, test.resource.Name, after, id).Scan(&latest); err == nil {
 						waitDetailDrained(t, ctx, pool, account, test.resource)
 						return latest
@@ -158,7 +162,11 @@ func TestContactProductSync(t *testing.T) {
 			if !reflect.DeepEqual(calls, []string{"3", "2", "1"}) {
 				t.Fatalf("detail order and reuse = %v, want [3 2 1]", calls)
 			}
-			parsed, err := time.Parse(time.DateTime, from)
+			location, err := time.LoadLocation("America/Sao_Paulo")
+			if err != nil {
+				t.Fatal(err)
+			}
+			parsed, err := time.ParseInLocation(time.DateTime, from, location)
 			lower := initial.Add(-48 * time.Hour)
 			if err != nil || parsed.After(lower) || parsed.Before(lower.Add(-time.Minute)) {
 				t.Fatalf("incremental window = %q: %v", from, err)

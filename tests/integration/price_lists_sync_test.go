@@ -5,6 +5,7 @@ package integration
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strings"
 	"sync/atomic"
@@ -68,6 +69,9 @@ func TestPriceListSync(t *testing.T) {
 				body = fmt.Sprintf(`{"itens":[{"id":9,"descricao":"Standard %s","acrescimoDesconto":"10,50"}],"paginacao":{"limit":100,"offset":0,"total":1}}`, name)
 			}
 		case "/listas-precos/9":
+			if account == firstReplicaAccount && missing.Load() {
+				return &olist.Response{Status: http.StatusNotFound}, nil
+			}
 			details.Add(1)
 			body = `{"id":9,"descricao":"Standard","acrescimoDesconto":10.5,"excecoes":[{"idProduto":22,"codigo":"C-1","preco":"99,90","precoPromocional":89.9}]}`
 		case "/produtos/22":
@@ -108,8 +112,8 @@ func TestPriceListSync(t *testing.T) {
 		defer cancel()
 		for deadline.Err() == nil {
 			var finished time.Time
-			if err := pool.QueryRow(deadline, `SELECT last_sync FROM replica_coverage
- WHERE account_id=$1 AND resource='price_lists' AND initial_load_done AND last_sync>$2`, account, after).Scan(&finished); err == nil {
+			if err := pool.QueryRow(deadline, `SELECT list_observed_at FROM replica_coverage
+ WHERE account_id=$1 AND resource='price_lists' AND initial_load_done AND list_observed_at>$2`, account, after).Scan(&finished); err == nil {
 				waitDetailDrained(t, ctx, pool, account, replica.SyncedResource("price_lists"))
 				return finished
 			}

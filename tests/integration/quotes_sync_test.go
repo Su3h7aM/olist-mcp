@@ -45,6 +45,9 @@ func TestQuoteSync(t *testing.T) {
 				body = `{"itens":[{"id":42,"numeroProposta":"P-42","situacao":"Aprovado","data":"2026-11-29","dataProximoContato":"2026-12-05","contato":{"id":7},"nomeModelo":"Model A","valorTotal":"1.234,56","novoCampo":true}],"paginacao":{"limit":100,"offset":0,"total":1},"totalGeral":1}`
 			}
 		case "/orcamentos/42":
+			if omit.Load() && account == firstReplicaAccount {
+				return &olist.Response{Status: http.StatusNotFound}, nil
+			}
 			details.Add(1)
 			body = `{"id":42,"numeroProposta":"P-42","situacao":"Aprovado","data":"2026-11-29","dataProximoContato":"2026-12-05",
  "contato":{"id":7},"nomeModelo":"Model A","observacao":"Note","introducao":"Introduction",
@@ -106,9 +109,9 @@ func TestQuoteSync(t *testing.T) {
 		defer stop()
 		for deadline.Err() == nil {
 			var latest time.Time
-			err := pool.QueryRow(deadline, `SELECT c.last_sync FROM replica_coverage c
+			err := pool.QueryRow(deadline, `SELECT c.list_observed_at FROM replica_coverage c
  JOIN jobs j ON j.account_id=c.account_id AND j.id=$4
- WHERE c.account_id=$1 AND c.resource=$2 AND c.initial_load_done AND c.last_error IS NULL AND c.last_sync>$3`,
+ WHERE c.account_id=$1 AND c.resource=$2 AND c.initial_load_done AND c.last_error IS NULL AND c.list_observed_at>$3`,
 				account, resource.Name, after, id).Scan(&latest)
 			if err == nil {
 				waitDetailDrained(t, ctx, pool, account, resource)
@@ -503,8 +506,8 @@ func TestQuoteTemplateNullItemsAreNoObservation(t *testing.T) {
 		defer stop()
 		for deadline.Err() == nil {
 			var latest time.Time
-			if err := pool.QueryRow(deadline, `SELECT last_sync FROM replica_coverage
- WHERE account_id=$1 AND resource='quote_templates' AND initial_load_done AND last_sync>$2`, firstReplicaAccount, option).Scan(&latest); err == nil {
+			if err := pool.QueryRow(deadline, `SELECT list_observed_at FROM replica_coverage
+ WHERE account_id=$1 AND resource='quote_templates' AND initial_load_done AND list_observed_at>$2`, firstReplicaAccount, option).Scan(&latest); err == nil {
 				option = latest
 				waitDetailDrained(t, ctx, pool, firstReplicaAccount, replica.SyncedResource("quote_templates"))
 				return

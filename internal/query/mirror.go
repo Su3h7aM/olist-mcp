@@ -76,10 +76,9 @@ func contactProductList(account, operation string, resource replica.Resource, pa
 	if recognized != len(params) {
 		return "", nil, false
 	}
-	statement := listStatement(resource, filter)
+	statement := listStatement(resource, filter, len(args)+1)
 	if params.Has("situacao") {
-		statement += ` AND NOT EXISTS (SELECT FROM ` + resource.Table() + ` p
- WHERE p.account_id=$1 AND p.scan_revision=s.revision AND p.deleted_at IS NULL AND p.list_item->>'situacao' IS NULL)`
+		statement += ` WHERE NOT EXISTS (SELECT FROM members WHERE list_item->>'situacao' IS NULL)`
 	}
 	return statement, args, true
 }
@@ -113,7 +112,7 @@ func financialAccountList(account string, params url.Values, resource replica.Fi
 		if !ok || len(values) != 1 || values[0] == "atrasadas" || !parameter.Valid(values[0]) {
 			return "", nil, false
 		}
-		filter = " AND p.status=$4"
+		filter = " AND p.list_item->>'situacao'=$4"
 		args = append(args, values[0])
 		recognized++
 	}
@@ -132,5 +131,5 @@ func financialAccountList(account string, params url.Values, resource replica.Fi
 	if recognized != len(params) {
 		return "", nil, false
 	}
-	return listStatement(resource.Resource, filter), args, true
+	return listStatement(resource.Resource, filter, len(args)+1), args, true
 }

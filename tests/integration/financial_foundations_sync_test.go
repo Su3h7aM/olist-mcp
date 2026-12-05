@@ -106,8 +106,8 @@ func TestFinancialFoundationsSync(t *testing.T) {
 		defer cancel()
 		for deadline.Err() == nil {
 			var latest time.Time
-			err := pool.QueryRow(deadline, `SELECT last_sync FROM replica_coverage WHERE account_id=$1 AND resource=$2
- AND initial_load_done AND last_sync > $3`, account, name, after).Scan(&latest)
+			err := pool.QueryRow(deadline, `SELECT list_observed_at FROM replica_coverage WHERE account_id=$1 AND resource=$2
+ AND initial_load_done AND list_observed_at > $3`, account, name, after).Scan(&latest)
 			if err == nil {
 				waitDetailDrained(t, ctx, pool, account, resource)
 				return latest

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/Su3h7aM/olist-mcp/internal/jobs"
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
+	"github.com/Su3h7aM/olist-mcp/internal/query"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
 	replicasync "github.com/Su3h7aM/olist-mcp/internal/sync"
 )
@@ -30,7 +30,7 @@ func TestListStaysFreshAcrossSyncs(t *testing.T) {
 	const startLead = listDuration + 5*time.Second
 	// The durable queue uses the database clock. Keep the first four synthetic
 	// starts in its past and let a permit release each real job handler step.
-	first := time.Now().UTC().Truncate(time.Microsecond).Add(-3*(resource.Interval-startLead) - time.Minute)
+	first := time.Now().UTC().Truncate(time.Microsecond).Add(-3*resource.Interval - time.Minute)
 	var clock atomic.Int64
 	setTime := func(at time.Time) { clock.Store(at.UnixNano()) }
 	now := func() time.Time { return time.Unix(0, clock.Load()).UTC() }
@@ -170,15 +170,16 @@ func TestListStaysFreshAcrossSyncs(t *testing.T) {
 		return saved, next, attempts
 	}
 
-	// warm requires a current list observation at the synthetic time, and then
-	// compares one page of the replica list.
-	warm := func(limit, offset int, ids ...int64) {
+	read := query.NewOrders(pool)
+	warm := func(limit, offset int, total int64, ids ...int) {
 		t.Helper()
-		if !listFreshAt(t, pool, firstReplicaAccount, resource, now()) {
-			t.Fatalf("at %s, the list is not current", now())
-		}
-		if got := replicaListIDs(t, pool, firstReplicaAccount, resource, limit, offset); !slices.Equal(got, ids) {
-			t.Fatalf("at %s, replica list = %v, want %v", now(), got, ids)
+		params := url.Values{"limit": {strconv.Itoa(limit)}, "offset": {strconv.Itoa(offset)}}
+		assertPublishedOrders(t, read, total, params, ids)
+	}
+	cold := func() {
+		t.Helper()
+		if body, err := read.Read(ctx, firstReplicaAccount, replica.ListOrders, 0, nil); body != nil || err != nil {
+			t.Fatalf("expired list read = %s: %v", body, err)
 		}
 	}
 
@@ -186,20 +187,20 @@ func TestListStaysFreshAcrossSyncs(t *testing.T) {
 		started := now()
 		step()
 		if cycle > 0 {
-			warm(100, 0, 1, 101)
+			warm(100, 0, 2, 1, 101)
 		}
 		step()
-		warm(100, 0, 1, 101)
+		warm(100, 0, 2, 1, 101)
 		for state, _, _ := job(); state.Stage != ""; state, _, _ = job() {
 			step()
 		}
 		_, next, _ := job()
-		if want := started.Add(resource.Interval - startLead); !next.Equal(want) {
+		if want := started.Add(listDuration + resource.Interval - startLead); !next.Equal(want) {
 			t.Fatalf("next start = %s, want %s", next, want)
 		}
-		warm(1, 1, 101)
+		warm(1, 1, 2, 101)
 		setTime(next.Add(-time.Microsecond))
-		warm(100, 0, 1, 101)
+		warm(100, 0, 2, 1, 101)
 		setTime(next)
 	}
 	if got := listCalls.Load(); got != 3 {
@@ -212,24 +213,24 @@ func TestListStaysFreshAcrossSyncs(t *testing.T) {
 	// Force the next daily full sweep. The worker has already claimed its next
 	// step, so use a fresh job checkpoint when the permit is released.
 	multiPage.Store(true)
-	warm(1, 0, 1)
-	started := now()
+	warm(1, 0, 2, 1)
 	forceFull.Store(true)
 	step()
-	warm(1, 1, 101)
+	warm(1, 1, 2, 101)
 	step()
-	warm(100, 100, 101)
-	warm(1, 1, 2)
+	warm(1, 1, 2, 101)
 	advance()
 	select {
 	case <-pageInFlight:
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
-	setTime(started.Add(startLead + time.Second))
-	if listFreshAt(t, pool, firstReplicaAccount, resource, now()) {
-		t.Fatal("running list is still current")
+	warm(1, 1, 2, 101)
+	if _, err := pool.Exec(ctx, `UPDATE replica_coverage SET list_observed_at=statement_timestamp()-$3::interval-interval '1 second'
+ WHERE account_id=$1 AND resource=$2`, firstReplicaAccount, resource.Name, resource.Interval); err != nil {
+		t.Fatal(err)
 	}
+	cold()
 	close(failPage)
 	if err := waitStep(); err == nil {
 		t.Fatal("fake list failure succeeded")
@@ -245,10 +246,8 @@ func TestListStaysFreshAcrossSyncs(t *testing.T) {
 			t.Fatal(ctx.Err())
 		}
 	}
-	if listFreshAt(t, pool, firstReplicaAccount, resource, now()) {
-		t.Fatal("failed list is still current")
-	}
+	cold()
 	step()
-	warm(100, 100, 101)
-	warm(1, 1, 2)
+	warm(100, 100, 101, 101)
+	warm(1, 1, 101, 2)
 }

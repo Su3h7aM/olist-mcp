@@ -506,11 +506,15 @@ func TestSplitLegacyDetailProgressMovesToDetailJob(t *testing.T) {
 	if _, err := pool.Exec(ctx, `DELETE FROM jobs WHERE account_id=$1 AND kind=$2 AND idempotency_key=$2`, firstReplicaAccount, detailKind); err != nil {
 		t.Fatal(err)
 	}
+	observed, _ := splitCoverage(t, ctx, pool, firstReplicaAccount, resource.Name)
 	// The upgrade closes the list side and carries the detail progress over
 	// in the same transaction. Time passes so the test can run the stale
 	// list again.
 	wakeStaleList(t, ctx, pool, clock, resource, 16*time.Minute)
 	driveMap(t, ctx, queue, map[string]jobs.Handler{listKind: handlers[listKind]}, 1, nil)
+	if after, _ := splitCoverage(t, ctx, pool, firstReplicaAccount, resource.Name); observed.IsZero() || !after.Equal(observed) {
+		t.Fatalf("upgrade changed list observation time from %v to %v", observed, after)
+	}
 	if saved := splitCheckpoint(t, ctx, pool, firstReplicaAccount, detailKind); saved.Related == nil {
 		t.Fatal("legacy related reads did not move to the detail job")
 	}
@@ -675,90 +679,6 @@ func TestSplitScheduleLeavesRoomForDetail(t *testing.T) {
 	// The list still waits its gap after the last completion.
 	if next := splitNextRun(t, ctx, pool, firstReplicaAccount, listKind); !next.After(clock.Now().Add(7 * time.Minute)) {
 		t.Fatalf("scheduler pulled the list into its gap: next %v", next)
-	}
-}
-
-// An incremental run that finds its sweep stale clears the last full time
-// with the immediate schedule in one transaction: the next run is a full
-// sweep, not another incremental run at once.
-func TestSplitInvalidatedSweepRunsFullNext(t *testing.T) {
-	pool := newOrderReplicaPool(t)
-	ctx := t.Context()
-	clock := &testClock{now: time.Now().UTC().Truncate(time.Microsecond)}
-	queue := jobs.NewQueue(pool)
-	handlers := replicasync.HandlersWithClock(pool, splitOrderFetch(nil, map[string]string{
-		"limit=100&offset=0": splitOrderListBody(11, 22, 33),
-	}), clock.Now)
-	listKind := replicasync.JobKind(replica.Orders)
-	if _, err := queue.Enqueue(ctx, jobs.Request{Kind: listKind, AccountID: firstReplicaAccount, IdempotencyKey: listKind}); err != nil {
-		t.Fatal(err)
-	}
-	driveMap(t, ctx, queue, map[string]jobs.Handler{listKind: handlers[listKind]}, 2, nil)
-	// The sweep goes stale after the full load completed. Time passes so the
-	// test can run the stale list again.
-	if _, err := pool.Exec(ctx, `UPDATE replica.orders_scan SET ready=false WHERE account_id=$1`, firstReplicaAccount); err != nil {
-		t.Fatal(err)
-	}
-	wakeStaleList(t, ctx, pool, clock, replica.Orders, 16*time.Minute)
-	// Start of the incremental run, then its completing page.
-	driveMap(t, ctx, queue, map[string]jobs.Handler{listKind: handlers[listKind]}, 2, nil)
-	if saved := splitCheckpoint(t, ctx, pool, firstReplicaAccount, listKind); !saved.LastFull.IsZero() {
-		t.Fatalf("stale sweep kept its last full time: %v", saved.LastFull)
-	}
-	// The next start is a full sweep.
-	driveMap(t, ctx, queue, map[string]jobs.Handler{listKind: handlers[listKind]}, 1, nil)
-	if sweep := splitCheckpoint(t, ctx, pool, firstReplicaAccount, listKind).Sweep; sweep == 0 {
-		t.Fatal("run after a stale sweep is not a full sweep")
-	}
-}
-
-// A list that finds its sweep stale runs one extra full list, then leaves
-// the detail jobs room: without another forced run, the detail queue drains to zero
-// instead of requeueing another list at once for ever.
-func TestSplitListLeavesRoomForDetail(t *testing.T) {
-	pool := newOrderReplicaPool(t)
-	ctx := t.Context()
-	clock := &testClock{now: time.Now().UTC().Truncate(time.Microsecond)}
-	queue := jobs.NewQueue(pool)
-	var details int
-	base := splitOrderFetch(nil, map[string]string{
-		"limit=100&offset=0": splitOrderListBody(11, 22, 33),
-	})
-	handlers := replicasync.HandlersWithClock(pool, func(ctx context.Context, account string, req olist.Request) (*olist.Response, error) {
-		if req.Path != "/pedidos" {
-			details++
-		}
-		return base(ctx, account, req)
-	}, clock.Now)
-	listKind := replicasync.JobKind(replica.Orders)
-	detailKind := replicasync.DetailJobKind(replica.Orders)
-	if _, err := queue.Enqueue(ctx, jobs.Request{Kind: listKind, AccountID: firstReplicaAccount, IdempotencyKey: listKind}); err != nil {
-		t.Fatal(err)
-	}
-	driveMap(t, ctx, queue, map[string]jobs.Handler{listKind: handlers[listKind]}, 2, nil)
-	if _, err := pool.Exec(ctx, `UPDATE replica.orders_scan SET ready=false WHERE account_id=$1`, firstReplicaAccount); err != nil {
-		t.Fatal(err)
-	}
-	// Time passes so the test can run the stale list again.
-	wakeStaleList(t, ctx, pool, clock, replica.Orders, 16*time.Minute)
-	// Incremental completion, full-list start, full-list completion, three
-	// detail loads, one drain: then every later lease would idle.
-	var kinds []string
-	driveMap(t, ctx, queue, handlers, 8, &kinds)
-	if left := splitDetailPending(t, ctx, pool, firstReplicaAccount); left != 0 {
-		t.Fatalf("detail did not drain after one extra full list: %d left", left)
-	}
-	for i, kind := range kinds {
-		want := listKind
-		if i >= 4 {
-			want = detailKind
-		}
-		if kind != want {
-			t.Fatalf("lease %d = %s, want %s (kinds %v)", i, kind, want, kinds)
-		}
-	}
-	if details != 3 {
-		t.Fatalf("details loaded %d, want 3", details)
 	}
 }
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/url"
 	"strconv"
-	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
 	"github.com/jackc/pgx/v5"
@@ -28,7 +27,7 @@ func recordPage(ctx context.Context, tx pgx.Tx, account string, revision int64, 
 	if err != nil {
 		return err
 	}
-	// Only an unfiltered, complete response can establish the default ordering.
+	// Only an unfiltered, complete response can publish a list.
 	var scan int64
 	if spec.PartitionFilter == "" && offset == 0 && (spec.Unpaginated || !page.TotalUnknown && page.Page.Total <= limit) && len(params) == pagingParameters(params) {
 		started, err := spec.StartSweep(ctx, tx, account, revision, false)
@@ -43,10 +42,10 @@ func recordPage(ctx context.Context, tx pgx.Tx, account string, revision int64, 
 		return err
 	}
 	if scan != 0 {
-		if err := spec.CompleteSweep(ctx, tx, account, scan, page.Page.Total, false); err != nil {
+		if err := spec.CompleteSweep(ctx, tx, account, scan, page.Page.Total); err != nil {
 			return err
 		}
-		return spec.ObserveList(ctx, tx, account, time.Now().UTC(), nil)
+		return spec.ObserveList(ctx, tx, account, nil)
 	}
 	return nil
 }
