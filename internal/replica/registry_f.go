@@ -46,8 +46,12 @@ func groupFResources() []ResourceSpec {
 			listPaths[ref.Column] = ref.key
 		}
 	}
+	for _, origin := range invoiceOrigins {
+		relations = append(relations, origin.ResourceRelation)
+	}
 	specs := []ResourceSpec{
 		{Resource: invoices, Reference: true, Relations: relations, listReferencePaths: listPaths, typedFields: invoiceFields,
+			Collections:   []Collection{markerCollection(invoiceMarkers), integratedPaymentCollection(invoiceIntegratedPayments)},
 			ListOperation: "ListarNotasFiscaisAction", DecodePage: decodeReferencePage, StorePage: storeInvoicePage,
 			MarkerOperation: getInvoiceMarkers, StoreMarkers: storeInvoiceMarkers, onReferenceDetail: storeInvoiceDetailFields,
 			Detail: DetailPolicy{Operation: "ObterNotaFiscalAction", PendingPredicate: detailPending,
@@ -78,7 +82,12 @@ func storeInvoiceDetailFields(ctx context.Context, tx Tx, account string, id, re
 	return storeInvoiceObservation(ctx, tx, account, id, revision, body, true)
 }
 
+// storeInvoiceMarkers stores the answer of the marker route.
 func storeInvoiceMarkers(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
+	return storeInvoiceMarkerArray(ctx, tx, account, id, revision, body, authoritativeObservation)
+}
+
+func storeInvoiceMarkerArray(ctx context.Context, tx Tx, account string, id, revision int64, body []byte, source observationSource) error {
 	// A null or empty body is no observation, so the stored markers stay.
 	if trimmed := bytes.TrimSpace(body); len(trimmed) == 0 || string(trimmed) == "null" {
 		return nil
@@ -94,7 +103,7 @@ func storeInvoiceMarkers(ctx context.Context, tx Tx, account string, id, revisio
 			return telemetry.NewCause("invalid invoice marker")
 		}
 	}
-	return invoices.storeMarkerArray(ctx, tx, account, id, revision, body, "")
+	return invoices.storeMarkerArray(ctx, tx, account, id, revision, body, "", source)
 }
 
 func invoiceRelatedReads(id int64, body []byte) ([]RelatedRead, error) {

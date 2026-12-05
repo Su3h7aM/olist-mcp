@@ -176,26 +176,25 @@ func testFinancialReceiptsSync(t *testing.T, parent, child replica.Resource, par
 			t.Fatalf("missing receipt: missed=%d deleted=%t, want missed=%d deleted=%t: %v", gotMissed, gotDeleted, missed, deleted, err)
 		}
 	}
+	// The receipt route answers the whole set: one answer without the receipt
+	// deletes it.
 	phase.Store(1)
-	latest = forceDetailRefresh(latest)
-	assertMissing(1, false)
-	phase.Store(2)
-	latest = forceDetailRefresh(latest)
-	assertMissing(2, true)
+	forceDetailRefresh(latest)
+	assertMissing(1, true)
 
 	callsMu.Lock()
 	defer callsMu.Unlock()
-	if got := calls[firstReplicaAccount+" "+listPath]; got != 3 {
-		t.Fatalf("first account list calls = %d, want 3", got)
+	if got := calls[firstReplicaAccount+" "+listPath]; got != 2 {
+		t.Fatalf("first account list calls = %d, want 2", got)
 	}
 	if got := calls[secondReplicaAccount+" "+listPath]; got != 1 {
 		t.Fatalf("second account list calls = %d, want 1", got)
 	}
-	if got := calls[firstReplicaAccount+" "+detailPath]; got != 3 {
-		t.Fatalf("first account detail calls = %d, want 3", got)
+	if got := calls[firstReplicaAccount+" "+detailPath]; got != 2 {
+		t.Fatalf("first account detail calls = %d, want 2", got)
 	}
-	if got := calls[firstReplicaAccount+" "+receiptsPath]; got != 3 {
-		t.Fatalf("first account receipt calls = %d, want 3", got)
+	if got := calls[firstReplicaAccount+" "+receiptsPath]; got != 2 {
+		t.Fatalf("first account receipt calls = %d, want 2", got)
 	}
 	if got := calls[secondReplicaAccount+" "+receiptsPath]; got != 1 {
 		t.Fatalf("second account receipt calls = %d, want 1", got)

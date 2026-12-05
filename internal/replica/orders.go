@@ -182,6 +182,9 @@ func StoreOrderDetail(ctx context.Context, tx Tx, account string, upstreamID, re
 	markersParam := len(args)
 	typed := Orders.typedProjection(true, "p", "detail")
 	var localID int64
+	// A newer marker observation keeps its markers, so the typed rows follow the
+	// column only when this detail wrote it.
+	var markersApplied bool
 	err = tx.QueryRow(ctx, `INSERT INTO replica.orders AS p (account_id, olist_id, detail, raw, revision, markers, markers_revision, `+strings.Join(columns, ",")+typed.columns+`,detail_checked_at)
 SELECT $1,$2,$3,$3,$4,$5,CASE WHEN $`+strconv.Itoa(markersParam)+` THEN $4::bigint END,`+strings.Join(values, ",")+typed.values+`,statement_timestamp() FROM (SELECT $3::jsonb r) s
 ON CONFLICT (account_id,olist_id) DO UPDATE SET detail=excluded.detail, raw=excluded.raw, revision=excluded.revision,
@@ -194,12 +197,17 @@ ON CONFLICT (account_id,olist_id) DO UPDATE SET detail=excluded.detail, raw=excl
 WHERE p.write_revision <= excluded.revision AND COALESCE(p.list_revision,0) <= excluded.revision
  AND (replica.observation_is_current(p.revision, excluded.revision, p.olist_updated_at, excluded.olist_updated_at)
  OR (p.detail IS NULL AND p.deleted_at IS NULL AND excluded.revision = p.revision))
-RETURNING id`, args...).Scan(&localID)
+RETURNING id, p.markers_revision IS NOT DISTINCT FROM $4`, args...).Scan(&localID, &markersApplied)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
+	}
+	if markersObserved && markersApplied {
+		if err := Orders.storeMarkerRows(ctx, tx, account, id, revision, revision, markers, authoritativeObservation); err != nil {
+			return err
+		}
 	}
 	// Only an array replaces the rows and records a new items observation.
 	if items.Present() {
@@ -237,7 +245,10 @@ RETURNING id`, args...).Scan(&localID)
 			return err
 		}
 	}
-	return storeOrderInstallments(ctx, tx, account, id, revision, f)
+	if err := storeOrderInstallments(ctx, tx, account, id, revision, f); err != nil {
+		return err
+	}
+	return Orders.storeIntegratedPayments(ctx, tx, account, id, revision, f)
 }
 
 // orderItemFields are the numeric columns of an order item. They pass the

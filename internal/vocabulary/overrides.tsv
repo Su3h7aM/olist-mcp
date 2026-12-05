@@ -895,6 +895,7 @@ relation	notas	"idIntermediador"	intermediary	intermediaries
 relation	notas	"idMeioPagamento"	payment_method	payment_methods
 relation	notas	"idNaturezaOperacao"	transaction_type	transaction_types
 relation	notas	"itens"	items	invoice_items
+relation	notas	"marcadores"	markers	invoice_markers
 relation	notas	"pagamentosIntegrados"	integrated_payments	invoice_integrated_payments
 relation	notas	"parcelas"	installments	invoice_installments
 relation	notas	"vendedor"	seller	sellers
@@ -928,12 +929,14 @@ relation	pedidos	"ecommerce"	ecommerce_channel	ecommerce_channels
 relation	pedidos	"intermediador"	intermediary	intermediaries
 relation	pedidos	"itens"	items	order_items
 relation	pedidos	"listaPreco"	price_list	price_lists
+relation	pedidos	"marcadores"	markers	order_markers
 relation	pedidos	"naturezaOperacao"	transaction_type	transaction_types
 relation	pedidos	"notaFiscal"	invoice	invoices
 relation	pedidos	"pagamento.categoria"	revenue_expense_category	revenue_expense_categories
 relation	pedidos	"pagamento.formaRecebimento"	receiving_method	receiving_methods
 relation	pedidos	"pagamento.meioPagamento"	payment_method	payment_methods
 relation	pedidos	"pagamento.parcelas"	installments	order_installments
+relation	pedidos	"pagamentosIntegrados"	integrated_payments	order_integrated_payments
 relation	pedidos	"transportador"	carrier	carriers
 relation	pedidos	"transportador.formaEnvio"	shipping_method	shipping_methods
 relation	pedidos	"transportador.formaFrete"	freight_method	freight_methods
@@ -1132,6 +1135,7 @@ table	expedicao	"expedicoes"	shipment_packages
 table	extratos-bancarios	"movimentacoes"	bank_statement_movements
 table	listas-precos	"excecoes"	price_list_exceptions
 table	notas	"itens"	invoice_items
+table	notas	"marcadores"	invoice_markers
 table	notas	"pagamentosIntegrados"	invoice_integrated_payments
 table	notas	"parcelas"	invoice_installments
 table	orcamentos	"itens"	quote_items
@@ -1139,7 +1143,9 @@ table	orcamentos/modelos	"itens"	quote_template_items
 table	ordem-compra	"itens"	purchase_order_items
 table	ordem-compra	"parcelas"	purchase_order_installments
 table	pedidos	"itens"	order_items
+table	pedidos	"marcadores"	order_markers
 table	pedidos	"pagamento.parcelas"	order_installments
+table	pedidos	"pagamentosIntegrados"	order_integrated_payments
 table	produtos	"anexos"	product_attachments
 table	produtos	"custos"	product_costs
 table	produtos	"fabricado"	product_manufacturing

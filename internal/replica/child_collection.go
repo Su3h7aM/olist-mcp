@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -19,6 +21,8 @@ import (
 type childCollection struct {
 	// identify validates one record and returns its fields and Olist ID.
 	identify func([]byte) (fields, int64, error)
+	// identityReference names a required reference whose Olist ID is the child ID.
+	identityReference *ResourceRelation
 	// observe stores what the typed projection cannot: relations, enum slugs and
 	// timestamps that the payload writes in another format. It runs after the row
 	// upsert, so a record that a newer observation won is not overwritten.
@@ -40,6 +44,8 @@ type childCollection struct {
 	// parentKey keys a child by its parent and its Olist ID, for a record whose
 	// Olist ID is shared by several parents (the deposit balances of a product).
 	parentKey bool
+	// source says whether one collection is the whole set (see observationSource).
+	source observationSource
 	// retire bounds the rows that one collection can retire. A collection that
 	// reads one window of a history must never retire a row outside it.
 	retire *retireWindow
@@ -61,8 +67,8 @@ func (r Resource) spec() ResourceSpec {
 
 // storeChildPage replaces one page of the children of one parent. The parent's
 // revision fences a collection that started before a newer parent observation.
-// A complete collection tombstones the children that it did not return, and a
-// child is deleted after two complete collections without it.
+// A complete collection counts the children that it did not return, and its
+// source says when they are deleted.
 func (r Resource) storeChildPage(ctx context.Context, tx Tx, account string, parentID, parentRevision, revision int64,
 	page ListPage, complete bool, collection childCollection) error {
 	spec, ok := ResourceByName(r.Name)
@@ -102,16 +108,22 @@ func (r Resource) storeChildPage(ctx context.Context, tx Tx, account string, par
 	if collection.parentKey {
 		conflict = "(account_id," + column + ",olist_id)"
 	}
+	referenceColumn, referenceValue, referenceUpdate := "", "", ""
+	if collection.identityReference != nil {
+		referenceColumn = "," + collection.identityReference.Column
+		referenceValue = ",$6"
+		referenceUpdate = "," + collection.identityReference.Column + "=excluded." + collection.identityReference.Column
+	}
 	statement := fmt.Sprintf(`INSERT INTO %s AS c
-  (account_id,olist_id,%s,raw,revision,synced_at,missed_scans%s%s%s)
-  SELECT $1,$2,$3,$4,$5,statement_timestamp(),0%s%s%s FROM (SELECT $4::jsonb r) s
+  (account_id,olist_id,%s,raw,revision,synced_at,missed_scans%s%s%s%s)
+  SELECT $1,$2,$3,$4,$5,statement_timestamp(),0%s%s%s%s FROM (SELECT $4::jsonb r) s
   ON CONFLICT `+conflict+` DO UPDATE SET
    %s=excluded.%s,raw=excluded.raw,revision=excluded.revision,synced_at=excluded.synced_at,
-   deleted_at=NULL,missed_scans=0%s%s%s
+   deleted_at=NULL,missed_scans=0%s%s%s%s
   WHERE replica.observation_is_current(c.revision,excluded.revision,NULL,NULL)
   RETURNING id`,
-		r.Table(), column, listedColumns, pendingColumns, typed.columns, listedValues, pendingValues, typed.values,
-		column, column, listedUpdate, pendingUpdate, typed.assignments)
+		r.Table(), column, listedColumns, pendingColumns, typed.columns, referenceColumn, listedValues, pendingValues, typed.values, referenceValue,
+		column, column, listedUpdate, pendingUpdate, typed.assignments, referenceUpdate)
 	// Validate the whole page before storing a row: a repeated identity is a
 	// malformed answer, and half of it must not replace the collection.
 	items := make([]fields, 0, len(page.Items))
@@ -131,7 +143,19 @@ func (r Resource) storeChildPage(ctx context.Context, tx Tx, account string, par
 	}
 	for i, body := range page.Items {
 		var rowID int64
-		err = tx.QueryRow(ctx, statement, account, ids[i], localID, body, revision).Scan(&rowID)
+		args := []any{account, ids[i], localID, body, revision}
+		if collection.identityReference != nil {
+			reference, err := decoded.ReferenceOf(items[i]["id"])
+			if err != nil || reference.ID() <= 0 {
+				return telemetry.NewCause("invalid child reference identity")
+			}
+			target, err := StoreReference(ctx, tx, account, collection.identityReference.Target.Name, revision, reference, false)
+			if err != nil {
+				return err
+			}
+			args = append(args, target)
+		}
+		err = tx.QueryRow(ctx, statement, args...).Scan(&rowID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			continue
 		}
@@ -147,7 +171,7 @@ func (r Resource) storeChildPage(ctx context.Context, tx Tx, account string, par
 	if !complete {
 		return nil
 	}
-	if err := retireChildren(ctx, tx, r, column, "olist_id", account, localID, revision, ids, collection.retire); err != nil {
+	if err := retireChildren(ctx, tx, r, column, "olist_id", account, localID, revision, ids, collection.source, collection.retire); err != nil {
 		return err
 	}
 	if collection.parentCheck == "" {
@@ -160,12 +184,12 @@ func (r Resource) storeChildPage(ctx context.Context, tx Tx, account string, par
 
 // replaceChildLinks replaces the rows of one child collection whose records have
 // no Olist identity: the position in the parent is the key. It applies the same
-// parent fence and the same two-collection tombstone as storeChildPage. write
-// upserts one row, keyed by (account_id, parent, ordinal), and reports whether it
-// wrote one: a record that names no row of its own keeps no position, so the row
-// that held that position can retire.
+// parent fence and the same deletion rule as storeChildPage. write upserts one
+// row, keyed by (account_id, parent, ordinal), and reports whether it wrote one:
+// a record that names no row of its own keeps no position, so the row that held
+// that position retires.
 func (r Resource) replaceChildLinks(ctx context.Context, tx Tx, account string, parentID, parentRevision, revision int64,
-	rows []json.RawMessage, write childLinkWriter) error {
+	rows []json.RawMessage, source observationSource, write childLinkWriter) error {
 	spec, ok := ResourceByName(r.Name)
 	if !ok || spec.Parent.Name == "" {
 		return telemetry.NewCause("child resource has no registered parent")
@@ -209,13 +233,59 @@ func (r Resource) replaceChildLinks(ctx context.Context, tx Tx, account string, 
 			keys = append(keys, int64(ordinal))
 		}
 	}
-	return retireChildren(ctx, tx, r, column, "ordinal", account, localID, revision, keys, nil)
+	return retireChildren(ctx, tx, r, column, "ordinal", account, localID, revision, keys, source, nil)
 }
 
-// retireChildren counts one complete collection. A child that two complete
-// collections in a row do not carry is deleted.
+// observationSource says how an owned child collection was observed. It selects
+// the one deletion rule of a row that the collection omits. The rule follows the
+// source, not the table:
+//   - authoritativeObservation: the array of a parent detail, or of a child
+//     route that answers without pages. It is the whole set, so an omitted row
+//     is deleted at once. An absent or null field is no observation and never
+//     reaches this rule.
+//   - listObservation: an array that a list item embeds, or a list route that is
+//     read page by page. The contract does not document an embedded array as the
+//     whole set, and a record can move between two pages, so an omitted row needs
+//     two complete observations without it.
+//
+// The zero value is listObservation, the rule that deletes later.
+//
+// Order items, contact people, contact type memberships and the cash statement
+// children keep no miss count. Their own writers delete at once (contact types
+// also from a list item).
+type observationSource int
+
+const (
+	listObservation observationSource = iota
+	authoritativeObservation
+)
+
+// detailSource is the source of an array that a parent response carries.
+func detailSource(detail bool) observationSource {
+	if detail {
+		return authoritativeObservation
+	}
+	return listObservation
+}
+
+// misses is the number of earlier observations that must already miss a row
+// before this one deletes it.
+func (s observationSource) misses() int {
+	if s == authoritativeObservation {
+		return 0
+	}
+	return tombstoneAfterMisses
+}
+
+// tombstoneAfterMisses makes the second complete list observation without a
+// child delete it.
+const tombstoneAfterMisses = 1
+
+// retireChildren counts one complete collection. A child below this revision
+// that keys does not name is deleted when the rule of the source allows it. keys
+// must not be nil: SQL compares nothing with a NULL array.
 func retireChildren(ctx context.Context, tx Tx, child Resource, parentColumn, keyColumn, account string,
-	parentID, revision int64, keys []int64, window *retireWindow) error {
+	parentID, revision int64, keys []int64, source observationSource, window *retireWindow) error {
 	args := []any{account, parentID, revision, keys}
 	// A date-time column is stored in UTC, so the window compares the local date
 	// that the upstream filter uses.
@@ -225,9 +295,10 @@ func retireChildren(ctx context.Context, tx Tx, child Resource, parentColumn, ke
 		guard = " AND " + local + " >= $5::date AND " + local + " <= $6::date"
 		args = append(args, window.from, window.to)
 	}
+	deletes := "missed_scans>=" + strconv.Itoa(source.misses())
 	_, err := tx.Exec(ctx, `UPDATE `+child.Table()+` SET missed_scans=missed_scans+1,
- deleted_at=CASE WHEN missed_scans>=1 THEN statement_timestamp() ELSE NULL END,
- revision=CASE WHEN missed_scans>=1 THEN $3 ELSE revision END
+ deleted_at=CASE WHEN `+deletes+` THEN statement_timestamp() ELSE NULL END,
+ revision=CASE WHEN `+deletes+` THEN $3 ELSE revision END
  WHERE account_id=$1 AND `+parentColumn+`=$2 AND deleted_at IS NULL AND revision<$3
  AND NOT (`+keyColumn+`=ANY($4::bigint[]))`+guard, args...)
 	return err
@@ -321,7 +392,7 @@ func markCollectionObserved(ctx context.Context, tx Tx, parent Resource, account
 // its response. Only an array sets the collection observation and replaces the
 // rows; a null value does neither (D0079).
 func (r Resource) storeCollection(ctx context.Context, tx Tx, account string, parentID, parentRevision, revision int64,
-	item fields, field string, child Resource, write childLinkWriter) error {
+	item fields, field string, child Resource, source observationSource, write childLinkWriter) error {
 	spec, ok := ResourceByName(r.Name)
 	if !ok {
 		return telemetry.NewCause("unknown parent resource")
@@ -334,5 +405,50 @@ func (r Resource) storeCollection(ctx context.Context, tx Tx, account string, pa
 	if err != nil || !observed {
 		return err
 	}
-	return child.replaceChildLinks(ctx, tx, account, parentID, parentRevision, revision, rows, write)
+	return child.replaceChildLinks(ctx, tx, account, parentID, parentRevision, revision, rows, source, write)
+}
+
+// snapshotRow upserts one row of a snapshot collection. The position is the only
+// identity of the row, so every typed column takes the new value, also when the
+// record omits it: the stored value can belong to another record.
+func snapshotRow(child Resource) childLinkWriter {
+	return func(ctx context.Context, tx Tx, account string, parentID, ordinal, revision int64, body []byte) (bool, error) {
+		spec := child.spec()
+		column, ok := spec.ParentColumn()
+		if !ok {
+			return false, telemetry.NewCause("child resource has no registered parent relation")
+		}
+		if _, err := decodeObject(body, telemetry.NewCause("invalid child collection entry")); err != nil {
+			return false, err
+		}
+		typed := projectInsert(spec.typedFields)
+		_, err := tx.Exec(ctx, `INSERT INTO `+child.Table()+` AS c
+ (account_id,`+column+`,ordinal,raw,revision,synced_at,missed_scans`+typed.columns+`)
+ SELECT $1,$2,$3,r,$5,statement_timestamp(),0`+typed.values+` FROM (SELECT $4::jsonb r) item
+ ON CONFLICT (account_id,`+column+`,ordinal) DO UPDATE SET raw=excluded.raw,revision=excluded.revision,
+ synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0`+snapshotAssignments(spec.typedFields, "c")+`
+ WHERE replica.observation_is_current(c.revision,excluded.revision,NULL,NULL)`,
+			account, parentID, ordinal, json.RawMessage(body), revision)
+		return true, err
+	}
+}
+
+// snapshotAssignments sets every typed column of a snapshot row on conflict. A
+// field with an anchor keeps the value of a live row when the new record omits
+// it and the anchor column does not change.
+func snapshotAssignments(typed []typedField, alias string) string {
+	var assignments strings.Builder
+	for _, field := range typed {
+		if field.generated || field.customEnum {
+			continue
+		}
+		value := "excluded." + field.column
+		if field.anchor != "" {
+			value = "CASE WHEN excluded.raw#>'{" + field.detailPath + "}' IS NOT NULL THEN " + value +
+				" WHEN " + alias + ".deleted_at IS NULL AND " + alias + "." + field.anchor + " IS NOT DISTINCT FROM excluded." +
+				field.anchor + " THEN " + alias + "." + field.column + " END"
+		}
+		assignments.WriteString("," + field.column + "=" + value)
+	}
+	return assignments.String()
 }

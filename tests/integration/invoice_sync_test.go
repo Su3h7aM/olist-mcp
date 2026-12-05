@@ -21,7 +21,7 @@ func TestInvoiceSync(t *testing.T) {
 	pool := newOrderReplicaPool(t)
 	ctx := t.Context()
 	targetFields := map[string]map[string]string{
-		"invoices": {"number": "text"}, "products": {"price": "numeric"}, "contacts": {"tax_id": "text"},
+		"invoices": {"number": "text"}, "orders": {"order_number": "bigint"}, "purchase_orders": {"number": "text"}, "service_orders": {"service_order_number": "text"}, "products": {"price": "numeric"}, "contacts": {"tax_id": "text"},
 		"sellers": {"name": "text"}, "shipping_methods": {"type": "text"}, "freight_methods": {"code": "text"},
 		"intermediaries": {"name": "text"}, "transaction_types": {"name": "text"}, "payment_types": {"status": "text"},
 		"payment_methods": {"type": "text"}, "ecommerce_channels": {"sales_channel": "text"},

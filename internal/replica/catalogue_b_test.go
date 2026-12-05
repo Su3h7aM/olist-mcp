@@ -91,7 +91,7 @@ func TestParityGroupBRegistry(t *testing.T) {
 		})
 	}
 	products, ok := ResourceByName(Products.Name)
-	if !ok || len(products.Relations) != 2 || products.Relations[0] != (ResourceRelation{"brand_id", Brands}) || products.Relations[1] != (ResourceRelation{"product_category_id", ProductCategories}) {
+	if !ok || len(products.Relations) != 3 || products.Relations[0] != (ResourceRelation{"brand_id", Brands}) || products.Relations[1] != (ResourceRelation{"product_category_id", ProductCategories}) || products.Relations[2] != (ResourceRelation{"parent_product_id", Products}) {
 		t.Fatalf("unexpected product relations: %+v", products.Relations)
 	}
 }

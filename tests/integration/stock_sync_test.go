@@ -369,7 +369,7 @@ func TestStockSync(t *testing.T) {
  WHERE d.account_id=$1 AND s.olist_id=800 AND d.olist_id=10`, firstReplicaAccount).Scan(&missedDeposit, &deletedDeposit); err != nil {
 		t.Fatal(err)
 	}
-	if missedDeposit != 1 || deletedDeposit {
+	if missedDeposit != 1 || !deletedDeposit {
 		t.Fatalf("after one detail without the deposit: missed %d, deleted %t", missedDeposit, deletedDeposit)
 	}
 	// The movement that the recent window did not return counts once, and the
@@ -521,10 +521,7 @@ func TestStockMovementWindowRetirement(t *testing.T) {
 	pool := newOrderReplicaPool(t)
 	ctx := t.Context()
 	account := firstReplicaAccount
-	if _, err := pool.Exec(ctx, `INSERT INTO replica.stock_items (account_id,olist_id,raw,revision)
- VALUES ($1,800,'{}',1)`, account); err != nil {
-		t.Fatal(err)
-	}
+	insertStockItem(t, pool, account, 800)
 	spec, ok := replica.ResourceByName(replica.StockMovementLogs.Name)
 	if !ok || spec.Detail.Window == nil || spec.Detail.Window.Store == nil {
 		t.Fatal("the movement window is not registered")

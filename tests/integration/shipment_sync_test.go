@@ -265,15 +265,11 @@ func TestShipmentSync(t *testing.T) {
 	}
 
 	slim.Store(true)
-	for sweep := 1; sweep <= 2; sweep++ {
-		edit.Add(1)
-		firstSync = run(firstReplicaAccount, firstSync)
-		var deleted bool
-		var missed int
-		err := pool.QueryRow(ctx, `SELECT deleted_at IS NOT NULL,missed_scans FROM replica.shipment_packages WHERE account_id=$1 AND olist_id=56`, firstReplicaAccount).Scan(&deleted, &missed)
-		if err != nil || missed != sweep || deleted != (sweep == 2) {
-			t.Fatalf("package collection %d: missed=%d deleted=%t err=%v", sweep, missed, deleted, err)
-		}
+	// The detail is the whole set of packages: the omitted one is deleted at once.
+	edit.Add(1)
+	firstSync = run(firstReplicaAccount, firstSync)
+	if err := pool.QueryRow(ctx, `SELECT deleted_at IS NOT NULL,missed_scans FROM replica.shipment_packages WHERE account_id=$1 AND olist_id=56`, firstReplicaAccount).Scan(&deleted, &missed); err != nil || missed != 1 || !deleted {
+		t.Fatalf("omitted package: missed=%d deleted=%t err=%v", missed, deleted, err)
 	}
 	var references string
 	if err := pool.QueryRow(ctx, `SELECT string_agg(olist_id::text||':'||(order_id IS NULL)::text||':'||
@@ -309,17 +305,11 @@ func TestShipmentSync(t *testing.T) {
 		}
 		return readThrough.Record(ctx, secondReplicaAccount, replica.GetShipment, 42, revision, nil, []byte(body))
 	}
-	for sweep := 1; sweep <= 2; sweep++ {
-		if err := recordSecond(`{"id":42,"expedicoes":[]}`); err != nil {
-			t.Fatal(err)
-		}
-		var live int
-		want := 5
-		if sweep == 2 {
-			want = 0
-		}
-		if err := pool.QueryRow(ctx, `SELECT count(*) FROM replica.shipment_packages WHERE account_id=$1 AND deleted_at IS NULL`, secondReplicaAccount).Scan(&live); err != nil || live != want {
-			t.Fatalf("empty collection sweep %d: live=%d err=%v", sweep, live, err)
-		}
+	if err := recordSecond(`{"id":42,"expedicoes":[]}`); err != nil {
+		t.Fatal(err)
+	}
+	var live int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM replica.shipment_packages WHERE account_id=$1 AND deleted_at IS NULL`, secondReplicaAccount).Scan(&live); err != nil || live != 0 {
+		t.Fatalf("empty collection: live=%d err=%v", live, err)
 	}
 }

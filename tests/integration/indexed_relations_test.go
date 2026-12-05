@@ -266,6 +266,8 @@ ORDER BY child.relname, a.attname`, codeLookupTables())
 			maps.Copy(relation.TargetFields, map[string]string{"description": "text", "order": "bigint"})
 		case "picking_orders":
 			relation.TargetFields["status"] = "text"
+		case "service_orders":
+			relation.TargetFields["service_order_number"] = "text"
 		default:
 			relation.TargetFields["name"] = "text"
 		}

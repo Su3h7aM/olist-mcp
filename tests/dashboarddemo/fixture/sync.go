@@ -87,13 +87,56 @@ func seedSync(ctx context.Context, pool *pgxpool.Pool, ids map[string]string) er
 		"riverside": everyResource(demoSync{age: 26 * time.Hour, reauthorize: true}),
 		"south":     everyResource(demoSync{age: 9 * 24 * time.Hour}),
 	} {
-		for resource, state := range states {
-			if err := seedResource(ctx, pool, ids[slug], resource, state); err != nil {
-				return fmt.Errorf("seed %s of %s: %w", resource.Name, slug, err)
+		// A resource with a required link comes last: it adds the target rows
+		// that the seed of the target did not write.
+		for _, linked := range []bool{false, true} {
+			for resource, state := range states {
+				if _, ok := requiredLinks[resource.Name]; ok != linked {
+					continue
+				}
+				if err := seedResource(ctx, pool, ids[slug], resource, state); err != nil {
+					return fmt.Errorf("seed %s of %s: %w", resource.Name, slug, err)
+				}
 			}
 		}
 	}
 	return queue.SetPaused(ctx, ids["riverside"], true)
+}
+
+// requiredLink is a NOT NULL link of the records of a demo resource.
+type requiredLink struct {
+	column, target string
+	// shared makes every record name the first target row; without it, record n
+	// names target row n.
+	shared bool
+}
+
+var requiredLinks = map[string]requiredLink{
+	replica.StockItems.Name: {column: "product_id", target: replica.Products.Name},
+	"crm_actions":           {column: "crm_subject_id", target: "crm_subjects", shared: true},
+	"crm_annotations":       {column: "crm_subject_id", target: "crm_subjects", shared: true},
+}
+
+// seedLink writes the target rows that the records of a linked resource name and
+// returns the column and the value that the insert of those records adds.
+func seedLink(ctx context.Context, pool *pgxpool.Pool, account, resource string, records int) (column, value string, err error) {
+	link, ok := requiredLinks[resource]
+	if !ok {
+		return "", "", nil
+	}
+	target, ok := replica.ResourceByName(link.target)
+	if !ok {
+		return "", "", fmt.Errorf("resource %q is missing from the replica registry", link.target)
+	}
+	key := "n"
+	if link.shared {
+		key, records = "1", min(records, 1)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO `+target.Table()+` (account_id,olist_id,raw,revision)
+ SELECT $1,n,'{}',1 FROM generate_series(1,$2::int) n ON CONFLICT (account_id,olist_id) DO NOTHING`, account, records); err != nil {
+		return "", "", err
+	}
+	return "," + link.column, ",(SELECT id FROM " + target.Table() + " t WHERE t.account_id=$1 AND t.olist_id=" + key + ")", nil
 }
 
 // seedResource writes the coverage, the records and the checkpoint of one
@@ -147,8 +190,12 @@ func seedResource(ctx context.Context, pool *pgxpool.Pool, account string, resou
 		detailColumns += ",detail,detail_pending,detail_checked_at"
 		detailValues += ",CASE WHEN n<=loaded THEN '{}'::jsonb END,n>loaded,CASE WHEN n<=loaded THEN statement_timestamp()-interval '2 hours' END"
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO `+resource.Table()+` (account_id,olist_id,raw,revision,list_item`+detailColumns+`,synced_at)
- SELECT $1,n,'{}',1,'{}'`+detailValues+`,
+	linkColumn, linkValue, err := seedLink(ctx, pool, account, resource.Name, state.records)
+	if err != nil {
+		return err
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO `+resource.Table()+` (account_id,olist_id,raw,revision,list_item`+detailColumns+linkColumn+`,synced_at)
+ SELECT $1,n,'{}',1,'{}'`+detailValues+linkValue+`,
  statement_timestamp()-CASE WHEN n<=$3 THEN (n%9)*interval '1 minute' ELSE interval '1 day' END
  FROM generate_series(1,$4::int) n CROSS JOIN (SELECT $2::int AS loaded) detail_state`, account, loaded, state.recent, state.records); err != nil {
 		return err

@@ -139,8 +139,7 @@ func identifyChild(body []byte) (fields, int64, error) {
 }
 
 // storeProductDetail writes the product detail and the children it carries. The
-// product detail is one complete collection of each, so the shared child store
-// applies the two-collection tombstone of the parity work.
+// detail is the whole set of each, so a child that it omits is deleted at once.
 func storeProductDetail(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
 	normalized, err := storeParentObservation(ctx, tx, account, Products.Name, revision, body)
 	if err != nil {
@@ -179,7 +178,7 @@ func storeProductDetail(ctx context.Context, tx Tx, account string, id, revision
 			return errors.New("undeclared product collection")
 		}
 		if err := embedded.resource.storeChildPage(ctx, tx, account, id, revision, revision, ListPage{Items: rows.Rows()}, true,
-			childCollection{detail: true, identify: identifyChild}); err != nil {
+			childCollection{detail: true, source: authoritativeObservation, identify: identifyChild}); err != nil {
 			return err
 		}
 	}
@@ -188,7 +187,7 @@ func storeProductDetail(ctx context.Context, tx Tx, account string, id, revision
 		path     string
 		write    childLinkWriter
 	}{
-		{productTags, "tags", storeProductTagRow},
+		{productTags, "tags", productTagWriter()},
 		{productKitItems, "kit", storeProductKitRow},
 	} {
 		rows, err := product.collection(linked.path)
@@ -202,7 +201,8 @@ func storeProductDetail(ctx context.Context, tx Tx, account string, id, revision
 		if !ok {
 			return errors.New("undeclared product collection")
 		}
-		if err := linked.resource.replaceChildLinks(ctx, tx, account, id, revision, revision, rows.Rows(), linked.write); err != nil {
+		if err := linked.resource.replaceChildLinks(ctx, tx, account, id, revision, revision, rows.Rows(), authoritativeObservation,
+			linked.write); err != nil {
 			return err
 		}
 	}
@@ -254,7 +254,8 @@ func storeProductDetail(ctx context.Context, tx Tx, account string, id, revision
 	if !ok {
 		return errors.New("undeclared product collection")
 	}
-	return productManufacturing.replaceChildLinks(ctx, tx, account, id, revision, revision, rows.Rows(), manufacturing)
+	return productManufacturing.replaceChildLinks(ctx, tx, account, id, revision, revision, rows.Rows(), authoritativeObservation,
+		manufacturing)
 }
 
 // childLinkWriter upserts one row of a child collection without an Olist
@@ -312,38 +313,81 @@ func storeProductRelated(ctx context.Context, tx Tx, account string, id, parentR
 		page, true, childCollection{identify: identifyChild})
 }
 
-func storeProductTagRow(ctx context.Context, tx Tx, account string, productID, ordinal, revision int64, body []byte) (bool, error) {
-	tag, err := StoreRecord(ctx, tx, account, Tags.Name, revision, body, false)
-	if err != nil {
-		return false, err
-	}
-	if tag == nil {
-		return false, errors.New("invalid product tag")
-	}
-	item, err := decodeObject(body, telemetry.NewCause("invalid product tag"))
-	if err != nil {
-		return false, err
-	}
-	groupRef, err := olistReference(item["idGrupoTag"])
-	if err != nil {
-		return false, err
-	}
-	group, err := StoreReference(ctx, tx, account, TagGroups.Name, revision, groupRef, false)
-	if err != nil {
-		return false, err
-	}
-	// An absent tag group keeps the stored one; a present 0 or null clears it.
-	_, err = tx.Exec(ctx, `INSERT INTO replica.product_tags AS t
+// productTagWriter returns the writer of one replacement of the tags of one
+// product. A row keeps its position as its key, but a tag is also unique among
+// the live rows of its product. A tag that changes position first leaves its old
+// row, so no write makes a second live row of it.
+func productTagWriter() childLinkWriter {
+	// groups holds the stored group of each tag as it was before the first
+	// write, because a reorder overwrites the rows that hold it.
+	var groups map[int64]*int64
+	return func(ctx context.Context, tx Tx, account string, productID, ordinal, revision int64, body []byte) (bool, error) {
+		if groups == nil {
+			stored, err := storedTagGroups(ctx, tx, account, productID)
+			if err != nil {
+				return false, err
+			}
+			groups = stored
+		}
+		tag, err := StoreRecord(ctx, tx, account, Tags.Name, revision, body, false)
+		if err != nil {
+			return false, err
+		}
+		if tag == nil {
+			return false, errors.New("invalid product tag")
+		}
+		item, err := decodeObject(body, telemetry.NewCause("invalid product tag"))
+		if err != nil {
+			return false, err
+		}
+		groupRef, err := olistReference(item["idGrupoTag"])
+		if err != nil {
+			return false, err
+		}
+		group, err := StoreReference(ctx, tx, account, TagGroups.Name, revision, groupRef, false)
+		if err != nil {
+			return false, err
+		}
+		// An absent tag group keeps the stored one; a present 0 or null clears it.
+		if !groupRef.Present() {
+			group = groups[*tag]
+		}
+		if _, err := tx.Exec(ctx, `UPDATE replica.product_tags SET deleted_at=statement_timestamp(),revision=$5
+ WHERE account_id=$1 AND product_id=$2 AND tag_id=$3 AND ordinal<>$4 AND deleted_at IS NULL AND revision<$5`,
+			account, productID, *tag, ordinal, revision); err != nil {
+			return false, err
+		}
+		// A row that an earlier position of this replacement vacated has this
+		// revision, and its own position can still write it.
+		_, err = tx.Exec(ctx, `INSERT INTO replica.product_tags AS t
  (account_id,product_id,ordinal,raw,revision,synced_at,missed_scans,tag_id,tag_group_id,name,tag_group_name)
  SELECT $1,$2,$3,r,$5,statement_timestamp(),0,$6,$7,r#>>'{nome}',r#>>'{nomeGrupoTag}'
  FROM (SELECT $4::jsonb r) s
  ON CONFLICT (account_id,product_id,ordinal) DO UPDATE SET raw=excluded.raw,revision=excluded.revision,
  synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0,tag_id=excluded.tag_id,
- tag_group_id=CASE WHEN $8 THEN excluded.tag_group_id ELSE t.tag_group_id END,
- name=excluded.name,tag_group_name=excluded.tag_group_name
- WHERE replica.observation_is_current(t.revision,excluded.revision,NULL,NULL)`,
-		account, productID, ordinal, body, revision, *tag, group, groupRef.Present())
-	return true, err
+ tag_group_id=excluded.tag_group_id,name=excluded.name,tag_group_name=excluded.tag_group_name
+ WHERE replica.observation_is_current(t.revision,excluded.revision,NULL,NULL)
+ OR t.revision=excluded.revision AND t.deleted_at IS NOT NULL`,
+			account, productID, ordinal, body, revision, *tag, group)
+		return true, err
+	}
+}
+
+// storedTagGroups reads the group of each tag that the rows of one product hold.
+// A live row wins over a deleted one.
+func storedTagGroups(ctx context.Context, tx Tx, account string, productID int64) (map[int64]*int64, error) {
+	var stored []byte
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(jsonb_object_agg(tag_id,tag_group_id),'{}')
+ FROM (SELECT DISTINCT ON (tag_id) tag_id,tag_group_id FROM replica.product_tags
+  WHERE account_id=$1 AND product_id=$2 ORDER BY tag_id,deleted_at IS NOT NULL,revision DESC) latest`,
+		account, productID).Scan(&stored); err != nil {
+		return nil, err
+	}
+	groups := map[int64]*int64{}
+	if err := json.Unmarshal(stored, &groups); err != nil {
+		return nil, err
+	}
+	return groups, nil
 }
 
 func storeProductKitRow(ctx context.Context, tx Tx, account string, productID, ordinal, revision int64, body []byte) (bool, error) {
@@ -353,7 +397,7 @@ func storeProductKitRow(ctx context.Context, tx Tx, account string, productID, o
 	}
 	if present && component == nil {
 		// A present 0 or null names no component, and the column rejects NULL:
-		// the position writes no row and retires after two collections without it.
+		// the position writes no row, so the row that held it retires.
 		return false, nil
 	}
 	quantity := projectInsert([]typedField{productQuantity})

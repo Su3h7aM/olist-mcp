@@ -178,7 +178,8 @@ func storeQuoteObservation(ctx context.Context, tx Tx, account string, r, items 
 	if detail != r.HasDetailStage() {
 		return nil
 	}
-	return r.storeCollection(ctx, tx, account, id, revision, revision, quote, "itens", items, items.storeQuoteItemRow)
+	return r.storeCollection(ctx, tx, account, id, revision, revision, quote, "itens", items, detailSource(detail),
+		items.storeQuoteItemRow)
 }
 
 // A quote reference is an object with an ID, or, inside the carrier, a bare ID.
@@ -365,7 +366,7 @@ func storeQuoteMarkers(ctx context.Context, tx Tx, account string, id, revision 
 		return telemetry.NewCause("invalid quote markers")
 	}
 	return quotes.storeMarkerArray(ctx, tx, account, id, revision, body,
-		" AND (p.list_revision IS NULL OR p.list_revision < excluded.markers_revision)")
+		" AND (p.list_revision IS NULL OR p.list_revision < excluded.markers_revision)", authoritativeObservation)
 }
 
 // quoteRelatedReads reads the marker route, because no proposal response

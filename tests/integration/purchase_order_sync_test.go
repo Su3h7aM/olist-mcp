@@ -155,7 +155,7 @@ func TestPurchaseOrderSync(t *testing.T) {
 		var missed101 int
 		var deleted101 bool
 		if err := pool.QueryRow(ctx, `SELECT i.missed_scans,i.deleted_at IS NOT NULL FROM replica.purchase_order_installments i
- JOIN replica.purchase_orders p ON p.id=i.purchase_order_id WHERE p.account_id=$1 AND p.olist_id=1 AND i.olist_id=101`, firstReplicaAccount).Scan(&missed101, &deleted101); err != nil || missed101 != 1 || deleted101 {
+ JOIN replica.purchase_orders p ON p.id=i.purchase_order_id WHERE p.account_id=$1 AND p.olist_id=1 AND i.olist_id=101`, firstReplicaAccount).Scan(&missed101, &deleted101); err != nil || missed101 != 1 || !deleted101 {
 			t.Fatalf("replaced installment 101: missed=%d deleted=%t: %v", missed101, deleted101, err)
 		}
 
@@ -168,7 +168,7 @@ func TestPurchaseOrderSync(t *testing.T) {
  (SELECT i.missed_scans FROM replica.purchase_order_installments i JOIN replica.purchase_orders p ON p.id=i.purchase_order_id WHERE p.account_id=$1 AND p.olist_id=1 AND i.olist_id=103),
  (SELECT i.deleted_at IS NOT NULL FROM replica.purchase_order_installments i JOIN replica.purchase_orders p ON p.id=i.purchase_order_id WHERE p.account_id=$1 AND p.olist_id=1 AND i.olist_id=103),
  (SELECT i.missed_scans FROM replica.purchase_order_installments i JOIN replica.purchase_orders p ON p.id=i.purchase_order_id WHERE p.account_id=$1 AND p.olist_id=1 AND i.olist_id=101),
- (SELECT i.deleted_at IS NOT NULL FROM replica.purchase_order_installments i JOIN replica.purchase_orders p ON p.id=i.purchase_order_id WHERE p.account_id=$1 AND p.olist_id=1 AND i.olist_id=101)`, firstReplicaAccount).Scan(&missed102, &deleted102, &missed103, &deleted103, &finalMissed101, &finalDeleted101); err != nil || missed102 != 0 || deleted102 || missed103 != 1 || deleted103 || finalMissed101 != 2 || !finalDeleted101 {
+ (SELECT i.deleted_at IS NOT NULL FROM replica.purchase_order_installments i JOIN replica.purchase_orders p ON p.id=i.purchase_order_id WHERE p.account_id=$1 AND p.olist_id=1 AND i.olist_id=101)`, firstReplicaAccount).Scan(&missed102, &deleted102, &missed103, &deleted103, &finalMissed101, &finalDeleted101); err != nil || missed102 != 0 || deleted102 || missed103 != 1 || !deleted103 || finalMissed101 != 1 || !finalDeleted101 {
 			t.Fatalf("removed first installment: 102=%d/%t 103=%d/%t 101=%d/%t: %v", missed102, deleted102, missed103, deleted103, finalMissed101, finalDeleted101, err)
 		}
 	})
@@ -326,18 +326,13 @@ func TestPurchaseOrderSync(t *testing.T) {
 		}
 	})
 
-	t.Run("empty arrays reconcile children", func(t *testing.T) {
-		for scan := 1; scan <= 2; scan++ {
-			recordPurchaseOrderDetail(t, pool, firstReplicaAccount, 2, `{"id":2,"itens":[],"parcelas":[]}`)
-			var itemMissed, installmentMissed int
-			var itemDeleted, installmentDeleted bool
-			if err := pool.QueryRow(ctx, `SELECT
- (SELECT i.missed_scans FROM replica.purchase_order_items i JOIN replica.purchase_orders p ON p.id=i.purchase_order_id WHERE p.account_id=$1 AND p.olist_id=2 AND i.ordinal=0),
+	t.Run("empty arrays delete children at once", func(t *testing.T) {
+		recordPurchaseOrderDetail(t, pool, firstReplicaAccount, 2, `{"id":2,"itens":[],"parcelas":[]}`)
+		var itemDeleted, installmentDeleted bool
+		if err := pool.QueryRow(ctx, `SELECT
  (SELECT i.deleted_at IS NOT NULL FROM replica.purchase_order_items i JOIN replica.purchase_orders p ON p.id=i.purchase_order_id WHERE p.account_id=$1 AND p.olist_id=2 AND i.ordinal=0),
- (SELECT i.missed_scans FROM replica.purchase_order_installments i JOIN replica.purchase_orders p ON p.id=i.purchase_order_id WHERE p.account_id=$1 AND p.olist_id=2 AND i.olist_id=201),
- (SELECT i.deleted_at IS NOT NULL FROM replica.purchase_order_installments i JOIN replica.purchase_orders p ON p.id=i.purchase_order_id WHERE p.account_id=$1 AND p.olist_id=2 AND i.olist_id=201)`, firstReplicaAccount).Scan(&itemMissed, &itemDeleted, &installmentMissed, &installmentDeleted); err != nil || itemMissed != scan || installmentMissed != scan || itemDeleted != (scan == 2) || installmentDeleted != (scan == 2) {
-				t.Fatalf("empty collection %d: item=%d/%t installment=%d/%t: %v", scan, itemMissed, itemDeleted, installmentMissed, installmentDeleted, err)
-			}
+ (SELECT i.deleted_at IS NOT NULL FROM replica.purchase_order_installments i JOIN replica.purchase_orders p ON p.id=i.purchase_order_id WHERE p.account_id=$1 AND p.olist_id=2 AND i.olist_id=201)`, firstReplicaAccount).Scan(&itemDeleted, &installmentDeleted); err != nil || !itemDeleted || !installmentDeleted {
+			t.Fatalf("empty collections: item=%t installment=%t: %v", itemDeleted, installmentDeleted, err)
 		}
 	})
 

@@ -105,6 +105,9 @@ func StoreContactDetail(ctx context.Context, tx Tx, account string, upstreamID, 
 	if err != nil {
 		return err
 	}
+	if err := storeContactTypes(ctx, tx, account, upstreamID, revision, body, false); err != nil {
+		return err
+	}
 	if !observed {
 		return nil
 	}

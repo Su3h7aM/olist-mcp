@@ -56,6 +56,9 @@ func storeInvoiceObservation(ctx context.Context, tx Tx, account string, id, rev
 	if err != nil {
 		return err
 	}
+	if err := storeInvoiceOrigin(ctx, tx, account, parent, id, revision, invoice["origem"]); err != nil {
+		return err
+	}
 	var columns []string
 	args := []any{account, parent}
 	for _, ref := range invoiceReferences {
@@ -79,7 +82,8 @@ func storeInvoiceObservation(ctx context.Context, tx Tx, account string, id, rev
 		}
 	}
 	if raw := invoice["marcadores"]; raw != nil && string(raw) != "null" {
-		if err := storeInvoiceMarkers(ctx, tx, account, id, revision, raw); err != nil {
+		// The contract documents markers in the detail only.
+		if err := storeInvoiceMarkerArray(ctx, tx, account, id, revision, raw, detailSource(detail)); err != nil {
 			return err
 		}
 	}
@@ -93,6 +97,9 @@ func storeInvoiceObservation(ctx context.Context, tx Tx, account string, id, rev
 			if err := child.store(ctx, tx, account, parent, revision, invoice[child.key]); err != nil {
 				return err
 			}
+		}
+		if err := invoices.storeIntegratedPayments(ctx, tx, account, id, revision, invoice); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -133,14 +140,14 @@ func storeInvoiceItems(ctx context.Context, tx Tx, account string, parent, revis
 	if !detail {
 		return nil
 	}
-	return reconcileInvoiceChildren(ctx, tx, account, parent, revision, invoiceItems)
+	return retireInvoiceChildren(ctx, tx, account, parent, revision, invoiceItems)
 }
 
-func reconcileInvoiceChildren(ctx context.Context, tx Tx, account string, parent, revision int64, child Resource) error {
-	_, err := tx.Exec(ctx, `UPDATE `+child.Table()+` SET missed_scans=missed_scans+1,
- deleted_at=CASE WHEN missed_scans>=1 THEN statement_timestamp() END,revision=$3
- WHERE account_id=$1 AND invoice_id=$2 AND deleted_at IS NULL AND revision<$3`, account, parent, revision)
-	return err
+// retireInvoiceChildren deletes the rows that an invoice detail omits. The
+// upserts give every row that the detail carries its revision, so no key list is
+// needed.
+func retireInvoiceChildren(ctx context.Context, tx Tx, account string, parent, revision int64, child Resource) error {
+	return retireChildren(ctx, tx, child, "invoice_id", "id", account, parent, revision, []int64{}, authoritativeObservation, nil)
 }
 
 func storeInvoiceItemDetail(ctx context.Context, tx Tx, account string, parent, id, revision int64, body []byte) error {

@@ -122,29 +122,31 @@ func DecodeStockItemPage(body []byte, limit, offset int64) (ListPage, error) {
 }
 
 func storeStockItemPage(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64, _ bool) error {
-	return StockItems.storeReferenceSweep(ctx, tx, account, page, revision, scan, stockItemIdentity, storeStockItemProduct)
+	return StockItems.storeLinkedReferenceSweep(ctx, tx, account, page, revision, scan, stockItemIdentity,
+		&requiredLink{"product_id", stockItemProduct}, nil)
 }
 
-// storeStockItemProduct keeps the product of the stock row, which the contract
+// stockItemProduct resolves the product of the stock row, which the contract
 // writes as a bare ID. The reference row is created when the product is not
 // replicated yet, and the products sync fills it.
-func storeStockItemProduct(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
+func stockItemProduct(ctx context.Context, tx Tx, account string, revision int64, body []byte) (int64, error) {
 	var item fields
 	if json.Unmarshal(body, &item) != nil || item == nil {
-		return telemetry.NewCause("invalid stock item")
+		return 0, telemetry.NewCause("invalid stock item")
 	}
 	product, present, err := stockReference(ctx, tx, account, Products.Name, revision, item["idProduto"])
-	if err != nil || !present || product == nil {
-		return err
+	if err != nil {
+		return 0, err
 	}
-	_, err = tx.Exec(ctx, `UPDATE `+StockItems.Table()+` SET product_id=$3
- WHERE account_id=$1 AND olist_id=$2 AND revision<=$4`, account, id, *product, revision)
-	return err
+	if !present || product == nil {
+		return 0, telemetry.NewCause("stock item names no product")
+	}
+	return *product, nil
 }
 
 // storeStockItemDetail writes the stock detail and the per-deposit balances it
-// carries. The detail is one complete collection of the balances, so the shared
-// child store retires a deposit that two details do not carry.
+// carries. The detail is the whole set of the balances, so a deposit that it
+// omits is deleted at once.
 func storeStockItemDetail(ctx context.Context, tx Tx, account string, upstreamID, revision int64, body []byte) error {
 	var item fields
 	if json.Unmarshal(body, &item) != nil || item.id("id") <= 0 || item.id("id") != upstreamID {
@@ -182,7 +184,8 @@ func storeStockItemDetail(ctx context.Context, tx Tx, account string, upstreamID
 	// of the collection belong to the parent's detail response (D0079).
 	return StockItemDeposits.storeChildPage(ctx, tx, account, upstreamID, revision, revision,
 		ListPage{Items: rows.Rows()}, true, childCollection{
-			parentKey: true, detail: true, identify: identifyChild, observe: storeStockDeposit,
+			parentKey: true, detail: true, source: authoritativeObservation, identify: identifyChild,
+			identityReference: &ResourceRelation{"deposit_id", deposits},
 		})
 }
 
@@ -205,17 +208,6 @@ func stockReference(ctx context.Context, tx Tx, account, resource string, revisi
 	}
 	value, err := StoreReference(ctx, tx, account, resource, revision, reference, false)
 	return value, true, err
-}
-
-// storeStockDeposit keeps the deposit of one balance row. The deposit is also
-// the identity of the row, so it is always present.
-func storeStockDeposit(ctx context.Context, tx Tx, account string, id, revision int64, item fields) error {
-	deposit, present, err := stockReference(ctx, tx, account, deposits.Name, revision, item["id"])
-	if err != nil || !present {
-		return err
-	}
-	_, err = tx.Exec(ctx, `UPDATE replica.stock_item_deposits SET deposit_id=$2 WHERE id=$1`, id, deposit)
-	return err
 }
 
 // storeStockMovementWindow replaces one window of the movement log of one stock

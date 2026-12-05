@@ -29,6 +29,9 @@ type typedField struct {
 	transform  func(string) string
 	// A present list value can clear a key even if normalization returns NULL.
 	clearWhenObserved bool
+	// anchor applies to a replaced collection: a record that omits the field
+	// keeps the stored value while the anchor column of its position is unchanged.
+	anchor string
 }
 
 type typedProjection struct {

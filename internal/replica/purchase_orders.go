@@ -125,7 +125,8 @@ func purchaseOrderReferenceSQL(keys map[string]*int64, args []any, alias, payloa
 func storePurchaseOrderChildren(ctx context.Context, tx Tx, account string, id, revision int64, item fields) error {
 	// Each owned collection carries its own observation (D0079): only an array
 	// sets it and replaces the rows, and a null or absent field keeps both.
-	if err := PurchaseOrders.storeCollection(ctx, tx, account, id, revision, revision, item, "itens", purchaseOrderItems, storePurchaseOrderItemRow); err != nil {
+	if err := PurchaseOrders.storeCollection(ctx, tx, account, id, revision, revision, item, "itens", purchaseOrderItems,
+		authoritativeObservation, storePurchaseOrderItemRow); err != nil {
 		return err
 	}
 	return storePurchaseOrderInstallments(ctx, tx, account, id, revision, item)
@@ -165,7 +166,8 @@ func storePurchaseOrderInstallments(ctx context.Context, tx Tx, account string, 
 	}
 	return purchaseOrderInstallments.storeChildPage(ctx, tx, account, id, revision, revision,
 		ListPage{Items: installments}, true,
-		childCollection{detail: true, identify: purchaseOrderInstallmentFields, parentCheck: "installments"})
+		childCollection{detail: true, source: authoritativeObservation, identify: purchaseOrderInstallmentFields,
+			parentCheck: "installments"})
 }
 
 func storePurchaseOrderItemRow(ctx context.Context, tx Tx, account string, parentID, ordinal, revision int64, body []byte) (bool, error) {
@@ -247,5 +249,5 @@ func StorePurchaseOrderMarkers(ctx context.Context, tx Tx, account string, id, r
 			}
 		}
 	}
-	return PurchaseOrders.storeMarkerArray(ctx, tx, account, id, revision, body, " AND (p.list_revision IS NULL OR p.list_revision < excluded.markers_revision)")
+	return PurchaseOrders.storeMarkerArray(ctx, tx, account, id, revision, body, " AND (p.list_revision IS NULL OR p.list_revision < excluded.markers_revision)", authoritativeObservation)
 }

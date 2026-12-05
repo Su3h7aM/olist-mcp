@@ -21,7 +21,7 @@ import (
 )
 
 // TestPickingSync covers parity group N, picking part: the account-wide list,
-// the detail, the items it carries, the two-collection tombstone and two
+// the detail, the items it carries, the deletion of an omitted item and two
 // accounts with the same Olist ID.
 func TestPickingSync(t *testing.T) {
 	pool := newOrderReplicaPool(t)
@@ -344,7 +344,7 @@ func TestPickingSync(t *testing.T) {
 		}
 	}
 
-	// A detail that omits an item tombstones it after two complete collections.
+	// A detail that omits an item deletes it at once: the detail is the whole set.
 	oneItem := fmt.Sprintf(`{"id":42,"situacao":2,"cliente":{"id":7,"nome":"Customer first"},"venda":{"id":11},"notaFiscal":{"id":21},"ecommerce":{"id":3},"formaEnvio":{"id":5},"itens":[%s]}`,
 		`{"produto":{"id":9,"sku":"P-9","descricao":"Product"},"quantidade":2.5,"unidade":"UN","localizacao":"A1","infoAdicional":"Fragile"}`)
 	assertItemMissing := func(missed int, deleted bool) {
@@ -357,12 +357,10 @@ func TestPickingSync(t *testing.T) {
 			t.Fatalf("missing picking item: missed=%d deleted=%t, want missed=%d deleted=%t: %v", gotMissed, gotDeleted, missed, deleted, err)
 		}
 	}
-	for iteration := range 2 {
-		if err := recordBody(oneItem); err != nil {
-			t.Fatal(err)
-		}
-		assertItemMissing(iteration+1, iteration == 1)
+	if err := recordBody(oneItem); err != nil {
+		t.Fatal(err)
 	}
+	assertItemMissing(1, true)
 
 	// The list tombstone needs two complete sweeps without the record.
 	latest := firstSync

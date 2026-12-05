@@ -62,6 +62,11 @@ func (r Resource) StoreReferencePage(ctx context.Context, tx Tx, account string,
  AND replica.observation_is_current(COALESCE(p.list_revision,0),$4,p.olist_updated_at,$5)`, account, id, body, revision, updated, updateField); err != nil {
 			return err
 		}
+		if r.Name == Contacts.Name {
+			if err := storeContactTypes(ctx, tx, account, id, revision, body, true); err != nil {
+				return err
+			}
+		}
 		if scan != 0 {
 			if err := r.setPosition(ctx, tx, account, id, scan, page.Page.Offset+int64(i), page.PartitionStart, body, ""); err != nil {
 				return err

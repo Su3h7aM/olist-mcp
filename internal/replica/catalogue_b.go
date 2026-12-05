@@ -275,6 +275,10 @@ func storeProductCatalogueReferences(ctx context.Context, tx Tx, account string,
 	if err != nil {
 		return err
 	}
+	parentRef, err := olistReference(product["produtoPai"])
+	if err != nil {
+		return err
+	}
 	categoryRef, err := olistReference(product["categoria"])
 	if err != nil {
 		return err
@@ -287,21 +291,25 @@ func storeProductCatalogueReferences(ctx context.Context, tx Tx, account string,
 	if err != nil {
 		return err
 	}
+	if parentRef.ID() == product.id("id") {
+		parentRef, err = olistReference(json.RawMessage("null"))
+		if err != nil {
+			return err
+		}
+	}
+	parent, err := StoreReference(ctx, tx, account, Products.Name, revision, parentRef, false)
+	if err != nil {
+		return err
+	}
 	tags, err := product.collection("tags")
 	if err != nil {
 		return err
 	}
-	seen := make(map[int64]bool)
-	for _, body := range tags.Rows() {
-		value, err := olistReference(body)
-		if err != nil {
-			return err
-		}
-		id := value.ID()
-		if id <= 0 || seen[id] {
-			return telemetry.NewCause("invalid or duplicate product tag")
-		}
-		seen[id] = true
+	refs, err := uniqueReferences(tags.Rows())
+	if err != nil {
+		return err
+	}
+	for _, value := range refs {
 		if _, err := StoreReference(ctx, tx, account, Tags.Name, revision, value, false); err != nil {
 			return err
 		}
@@ -316,6 +324,10 @@ func storeProductCatalogueReferences(ctx context.Context, tx Tx, account string,
 	if categoryRef.Present() {
 		args = append(args, category)
 		assignments = append(assignments, "product_category_id=$"+strconv.Itoa(len(args)))
+	}
+	if parentRef.Present() {
+		args = append(args, parent)
+		assignments = append(assignments, "parent_product_id=$"+strconv.Itoa(len(args)))
 	}
 	if len(assignments) == 0 {
 		return nil

@@ -287,7 +287,8 @@ func storePickingOrderDetail(ctx context.Context, tx Tx, account string, upstrea
 		// The detail does not carry the items: the stored rows stay.
 		return nil
 	}
-	return pickingOrderItems.replaceChildLinks(ctx, tx, account, id, revision, revision, rows.Rows(), storePickingOrderItem)
+	return pickingOrderItems.replaceChildLinks(ctx, tx, account, id, revision, revision, rows.Rows(), authoritativeObservation,
+		storePickingOrderItem)
 }
 
 func storePickingOrderItem(ctx context.Context, tx Tx, account string, pickingOrderID, ordinal, revision int64, body []byte) (bool, error) {

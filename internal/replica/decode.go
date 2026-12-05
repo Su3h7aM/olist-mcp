@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 
 	"github.com/Su3h7aM/olist-mcp/internal/replica/decoded"
+	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
 // A decoder reads what Olist sends, not only what the contract documents. Four
@@ -82,4 +83,21 @@ func (f fields) collection(path string) (decoded.Collection, error) {
 // it in the same response.
 func collectionOf(raw, pagination json.RawMessage) (decoded.Collection, error) {
 	return decoded.CollectionOf(raw, pagination)
+}
+
+func uniqueReferences(rows []json.RawMessage) ([]decoded.Reference, error) {
+	refs := make([]decoded.Reference, 0, len(rows))
+	seen := make(map[int64]bool, len(rows))
+	for _, row := range rows {
+		ref, err := olistReference(row)
+		if err != nil {
+			return nil, err
+		}
+		if ref.ID() <= 0 || seen[ref.ID()] {
+			return nil, telemetry.NewCause("invalid or duplicate reference identity")
+		}
+		seen[ref.ID()] = true
+		refs = append(refs, ref)
+	}
+	return refs, nil
 }

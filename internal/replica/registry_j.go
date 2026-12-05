@@ -147,7 +147,8 @@ func storePriceListExceptions(ctx context.Context, tx Tx, account string, upstre
 		return nil
 	}
 	// A newer observation owns the parent; the shared store checks the fence.
-	return priceListExceptions.replaceChildLinks(ctx, tx, account, id, revision, revision, rows, storePriceListExceptionRow)
+	return priceListExceptions.replaceChildLinks(ctx, tx, account, id, revision, revision, rows, authoritativeObservation,
+		storePriceListExceptionRow)
 }
 
 // linkKey names one reference of an ordinal-keyed child row: the payload
@@ -267,5 +268,6 @@ func storeOrderInstallments(ctx context.Context, tx Tx, account string, orderID,
 	if rows == nil {
 		return nil
 	}
-	return orderInstallments.replaceChildLinks(ctx, tx, account, orderID, revision, revision, rows, storeOrderInstallmentRow)
+	return orderInstallments.replaceChildLinks(ctx, tx, account, orderID, revision, revision, rows, authoritativeObservation,
+		storeOrderInstallmentRow)
 }

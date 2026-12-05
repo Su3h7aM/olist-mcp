@@ -32,7 +32,8 @@ func TestBusinessFieldMigration(t *testing.T) {
 		`INSERT INTO replica.sellers (account_id,olist_id,list_item,raw,revision)
  VALUES ($1,1,'{"contato":{"cpfCnpj":"012.345.678-90"}}','{}',1),($2,1,'{"contato":{"cpfCnpj":"12.345.678/0000-04"}}','{}',1)`,
 		`INSERT INTO replica.products (account_id,olist_id,sku,raw,revision) VALUES ($1,1,'','{}',1),($2,1,'keep','{}',1)`,
-		`INSERT INTO replica.stock_items (account_id,olist_id,sku,raw,revision) VALUES ($1,1,E' \t','{}',1),($2,1,'keep','{}',1)`,
+		`INSERT INTO replica.stock_items (account_id,olist_id,product_id,sku,raw,revision)
+ SELECT account_id,1,id,CASE account_id WHEN $1 THEN E' \t' ELSE 'keep' END,'{}',1 FROM replica.products WHERE account_id IN ($1,$2)`,
 	}
 	for _, sql := range statements {
 		if _, err := pool.Exec(ctx, sql, firstReplicaAccount, secondReplicaAccount); err != nil {

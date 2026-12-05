@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 
@@ -225,19 +226,30 @@ func (r Resource) storeMarkers(ctx context.Context, tx Tx, account string, id, r
 	if id <= 0 || !validMarkers(body) {
 		return telemetry.NewCause("invalid resource markers")
 	}
-	return r.storeMarkerArray(ctx, tx, account, id, revision, body, guard)
+	return r.storeMarkerArray(ctx, tx, account, id, revision, body, guard, authoritativeObservation)
 }
 
-func (r Resource) storeMarkerArray(ctx context.Context, tx Tx, account string, id, revision int64, body []byte, guard string) error {
+// storeMarkerArray stores a validated marker array in the parent payload and in
+// the typed rows. source says where the array came from.
+func (r Resource) storeMarkerArray(ctx context.Context, tx Tx, account string, id, revision int64, body []byte, guard string,
+	source observationSource) error {
 	if err := lockResource(ctx, tx, account); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO `+r.Table()+` AS p (account_id,olist_id,raw,revision,markers,markers_revision)
+	var parentRevision int64
+	err := tx.QueryRow(ctx, `INSERT INTO `+r.Table()+` AS p (account_id,olist_id,raw,revision,markers,markers_revision)
  VALUES ($1,$2,$3,$4,$3,$4)
  ON CONFLICT (account_id,olist_id) DO UPDATE SET markers=excluded.markers, markers_revision=excluded.markers_revision
  WHERE p.deleted_at IS NULL`+guard+`
- AND replica.observation_is_current(COALESCE(p.markers_revision,0), excluded.markers_revision, NULL, NULL)`, account, id, body, revision)
-	return err
+ AND replica.observation_is_current(COALESCE(p.markers_revision,0), excluded.markers_revision, NULL, NULL)
+ RETURNING p.revision`, account, id, body, revision).Scan(&parentRevision)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return r.storeMarkerRows(ctx, tx, account, id, parentRevision, revision, body, source)
 }
 
 // DecodeChildPage decodes the answer of a child route. A route that the contract

@@ -324,18 +324,16 @@ func TestQuoteSync(t *testing.T) {
 			t.Fatalf("accepted duplicate item identities: %s", body)
 		}
 	}
-	// An empty array is a complete collection, and two of them retire the rows.
-	for sweep := 1; sweep <= 2; sweep++ {
-		if err := record(`{"id":42,"itens":[]}`); err != nil {
-			t.Fatal(err)
-		}
-		var missed, deleted int
-		if err := pool.QueryRow(ctx, `SELECT i.missed_scans,CASE WHEN i.deleted_at IS NULL THEN 0 ELSE 1 END
- FROM replica.quote_items i JOIN replica.quotes q ON q.account_id=i.account_id AND q.id=i.quote_id
- WHERE i.account_id=$1 AND q.olist_id=42`, firstReplicaAccount).Scan(&missed, &deleted); err != nil ||
-			missed != sweep || deleted != map[int]int{1: 0, 2: 1}[sweep] {
-			t.Fatalf("empty items sweep %d: missed %d, deleted %d (%v)", sweep, missed, deleted, err)
-		}
+	// An empty array of a proposal detail is the whole set: the rows are deleted
+	// at once.
+	if err := record(`{"id":42,"itens":[]}`); err != nil {
+		t.Fatal(err)
+	}
+	var live int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM replica.quote_items i
+ JOIN replica.quotes q ON q.account_id=i.account_id AND q.id=i.quote_id
+ WHERE i.account_id=$1 AND q.olist_id=42 AND i.deleted_at IS NULL`, firstReplicaAccount).Scan(&live); err != nil || live != 0 {
+		t.Fatalf("empty items: %d live rows (%v)", live, err)
 	}
 
 	// Restore one item, so the tombstone of the proposal proves the child trigger.

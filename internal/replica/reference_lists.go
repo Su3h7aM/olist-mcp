@@ -32,8 +32,22 @@ func (r Resource) storeStandaloneReferencePage(ctx context.Context, tx Tx, accou
 
 type referenceObservation func(context.Context, Tx, string, int64, int64, []byte) error
 
+// requiredLink is a NOT NULL link column of a listed row. The first insert of
+// the row must carry it, so it cannot wait for a referenceObservation.
+type requiredLink struct {
+	column string
+	// resolve returns the local key of the target and creates its reference row
+	// when the target is not replicated yet.
+	resolve func(ctx context.Context, tx Tx, account string, revision int64, body []byte) (int64, error)
+}
+
 func (r Resource) storeReferenceSweep(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64,
 	identify func([]byte) (int64, error), observe referenceObservation) error {
+	return r.storeLinkedReferenceSweep(ctx, tx, account, page, revision, scan, identify, nil, observe)
+}
+
+func (r Resource) storeLinkedReferenceSweep(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64,
+	identify func([]byte) (int64, error), link *requiredLink, observe referenceObservation) error {
 	if err := lockResource(ctx, tx, account); err != nil {
 		return err
 	}
@@ -57,14 +71,21 @@ func (r Resource) storeReferenceSweep(ctx context.Context, tx Tx, account string
 	// out of the projection; every other typed field follows this observation.
 	fields := slices.DeleteFunc(slices.Clone(spec.typedFields), func(field typedField) bool { return field.column == "name" })
 	typed := projectFields(fields, false, "r0", "list_item")
-	statement := `INSERT INTO ` + r.Table() + ` AS r0 (account_id,olist_id,raw,list_item,revision,list_revision,name` + columns + typed.columns + `)
- SELECT $1,$2,r,r,$4,$4,COALESCE(r->>'nome',r->>'descricao',r#>>'{contato,nome}')` + values + typed.values + ` FROM (SELECT $3::jsonb r) item
+	linkColumn, linkValue, linkUpdate := "", "", ""
+	if link != nil {
+		linkColumn, linkValue = ","+link.column, ",$5"
+		// A newer observation of the row keeps its link.
+		linkUpdate = "," + link.column + "=CASE WHEN r0.revision > excluded.revision THEN r0." + link.column +
+			" ELSE excluded." + link.column + " END"
+	}
+	statement := `INSERT INTO ` + r.Table() + ` AS r0 (account_id,olist_id,raw,list_item,revision,list_revision,name` + columns + typed.columns + linkColumn + `)
+ SELECT $1,$2,r,r,$4,$4,COALESCE(r->>'nome',r->>'descricao',r#>>'{contato,nome}')` + values + typed.values + linkValue + ` FROM (SELECT $3::jsonb r) item
  ON CONFLICT (account_id,olist_id) DO UPDATE SET
  list_item=excluded.list_item,list_revision=excluded.list_revision,
  raw=CASE WHEN NOT r0.detail_loaded OR r0.deleted_at IS NOT NULL THEN excluded.raw ELSE r0.raw END,
  name=CASE WHEN NOT r0.detail_loaded OR r0.deleted_at IS NOT NULL THEN excluded.name ELSE COALESCE(r0.name,excluded.name) END,
  detail_loaded=r0.detail_loaded AND r0.deleted_at IS NULL,
- revision=GREATEST(r0.revision,excluded.revision),synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0` + detail + selectedAssignments(fields, "r0") + `
+ revision=GREATEST(r0.revision,excluded.revision),synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0` + detail + selectedAssignments(fields, "r0") + linkUpdate + `
  WHERE (r0.deleted_at IS NULL OR r0.revision < excluded.revision)
  AND replica.observation_is_current(COALESCE(r0.list_revision,0),excluded.list_revision,NULL,NULL)`
 	for i, body := range page.Items {
@@ -77,7 +98,15 @@ func (r Resource) storeReferenceSweep(ctx context.Context, tx Tx, account string
 				return err
 			}
 		}
-		if _, err := tx.Exec(ctx, statement, account, id, body, revision); err != nil {
+		args := []any{account, id, body, revision}
+		if link != nil {
+			target, err := link.resolve(ctx, tx, account, revision, body)
+			if err != nil {
+				return err
+			}
+			args = append(args, target)
+		}
+		if _, err := tx.Exec(ctx, statement, args...); err != nil {
 			return err
 		}
 		if observe != nil {

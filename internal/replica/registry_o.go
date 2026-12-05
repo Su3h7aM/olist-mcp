@@ -24,8 +24,9 @@ const (
 var (
 	// One request per CRM subject per cycle, so a longer interval than the
 	// account-wide lists.
-	crmActions     = Resource{Name: "crm_actions", Label: "CRM actions", Interval: time.Hour}
-	crmAnnotations = Resource{Name: "crm_annotations", Label: "CRM annotations", Interval: time.Hour}
+	crmActions        = Resource{Name: "crm_actions", Label: "CRM actions", Interval: time.Hour}
+	crmAnnotations    = Resource{Name: "crm_annotations", Label: "CRM annotations", Interval: time.Hour}
+	crmAnnotationUser = payloadRelation{ResourceRelation{"user_id", users}, "usuario", true}
 
 	crmActionTypedFields = []typedField{
 		{column: "description", detailPath: "descricao"},
@@ -66,7 +67,7 @@ func parityGroupO() []ResourceSpec {
 		{
 			Resource: crmAnnotations, Parent: crmSubjects, typedFields: crmAnnotationTypedFields,
 			ListOperation: ListCRMAnnotations, DecodePage: decodeCRMAnnotationPage, StoreParentPage: storeCRMAnnotationPage,
-			Relations: []ResourceRelation{{"crm_subject_id", crmSubjects}},
+			Relations: []ResourceRelation{{"crm_subject_id", crmSubjects}, crmAnnotationUser.ResourceRelation},
 		},
 	}
 }
@@ -159,6 +160,9 @@ func storeCRMActionFields(ctx context.Context, tx Tx, account string, id, revisi
 func storeCRMAnnotationFields(ctx context.Context, tx Tx, account string, id, revision int64, item fields) error {
 	date, err := crmTime(item["data"])
 	if err != nil {
+		return err
+	}
+	if err := storePayloadLinks(ctx, tx, crmAnnotations, account, id, revision, item, []payloadRelation{crmAnnotationUser}); err != nil {
 		return err
 	}
 	_, err = tx.Exec(ctx, `UPDATE replica.crm_annotations SET date=$2 WHERE id=$1`, id, date)

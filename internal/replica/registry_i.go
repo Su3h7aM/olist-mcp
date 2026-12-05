@@ -200,7 +200,7 @@ func storeShipmentDetail(ctx context.Context, tx Tx, account string, upstreamID,
 		return nil
 	}
 	return shipmentPackages.storeChildPage(ctx, tx, account, id, revision, revision, ListPage{Items: packages.Rows()}, true,
-		childCollection{detail: true, identify: shipmentPackageRecord, observe: storeShipmentPackageLinks})
+		childCollection{detail: true, source: authoritativeObservation, identify: shipmentPackageRecord, observe: storeShipmentPackageLinks})
 }
 
 func shipmentPackageRecord(body []byte) (fields, int64, error) {
@@ -266,17 +266,21 @@ func storeShipmentPackageLinks(ctx context.Context, tx Tx, account string, id, r
 // its embedded identity so the foreign key is valid; the related stage loads
 // the full order when Olist permits it.
 func storeShipmentOrderSummary(ctx context.Context, tx Tx, account string, revision int64, value decoded.Reference) (*int64, error) {
+	return storeDocumentReference(ctx, tx, account, Orders, revision, value)
+}
+
+func storeDocumentReference(ctx context.Context, tx Tx, account string, resource Resource, revision int64, value decoded.Reference) (*int64, error) {
 	id := value.ID()
 	if id <= 0 {
 		return nil, nil
 	}
 	var localID int64
-	err := tx.QueryRow(ctx, `INSERT INTO `+Orders.Table()+` AS o (account_id,olist_id,raw,revision,detail_pending)
+	err := tx.QueryRow(ctx, `INSERT INTO `+resource.Table()+` AS o (account_id,olist_id,raw,revision,detail_pending)
  VALUES ($1,$2,$3,$4,true)
  ON CONFLICT (account_id,olist_id) DO NOTHING
  RETURNING id`, account, id, value.Body(), revision).Scan(&localID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		err = tx.QueryRow(ctx, `SELECT id FROM `+Orders.Table()+` WHERE account_id=$1 AND olist_id=$2`, account, id).Scan(&localID)
+		err = tx.QueryRow(ctx, `SELECT id FROM `+resource.Table()+` WHERE account_id=$1 AND olist_id=$2`, account, id).Scan(&localID)
 	}
 	return &localID, err
 }

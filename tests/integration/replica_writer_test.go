@@ -265,8 +265,7 @@ func TestNullReceiptCollectionDoesNotReconcile(t *testing.T) {
 }
 
 // An omitted component keeps the kit row and its position; a present 0 clears the
-// link by writing no row, so the position retires after two collections (0109
-// review).
+// link by writing no row, so the position retires at once (0109 review).
 func TestKitLineWithoutComponentRetires(t *testing.T) {
 	pool := newOrderReplicaPool(t)
 	ctx := t.Context()
@@ -317,11 +316,7 @@ func TestKitLineWithoutComponentRetires(t *testing.T) {
 		t.Fatalf("a repeated omit retired the row: %d live", live)
 	}
 	// 0 names no component: the position writes no row, and the old one retires
-	// only after two complete collections without it.
-	write(`[{"produto":0}]`)
-	if live, _ := stored(); live != 1 {
-		t.Fatalf("the first empty collection retired the row: %d live", live)
-	}
+	// with this detail.
 	write(`[{"produto":0}]`)
 	if live, deleted := stored(); live != 0 || deleted != 1 {
 		t.Fatalf("the old component did not retire: %d live, %d deleted", live, deleted)
@@ -718,9 +713,8 @@ func TestTextIdentityStore(t *testing.T) {
 }
 
 // A null or absent component collection of a production process is no
-// observation: the stored lines stay and only their steps change. Two such
-// details cannot tombstone them; an empty array retires them by the two-collection
-// rule (0109 review).
+// observation: the stored lines stay and only their steps change. Such details
+// cannot tombstone them; an empty array retires them at once (0109 review).
 func TestProductProductionNullKeepsComponents(t *testing.T) {
 	pool := newOrderReplicaPool(t)
 	ctx := t.Context()
@@ -753,7 +747,6 @@ func TestProductProductionNullKeepsComponents(t *testing.T) {
 	if live, stages := state(); live != 2 || !strings.Contains(stages, "paint") {
 		t.Fatalf("a null component collection retired the lines: %d live, stages %q", live, stages)
 	}
-	write(`{"produtos":[],"etapas":["paint"]}`)
 	write(`{"produtos":[],"etapas":["paint"]}`)
 	if live, _ := state(); live != 0 {
 		t.Fatalf("an empty component array did not retire the lines: %d live", live)

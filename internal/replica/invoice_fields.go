@@ -53,8 +53,6 @@ var invoiceFields = []typedField{
 	{column: "ecommerce_order_number", detailPath: "ecommerce,numeroPedidoEcommerce"},
 	{column: "sales_channel_order_number", detailPath: "ecommerce,numeroPedidoCanalVenda"},
 	{column: "sales_channel", detailPath: "ecommerce,canalVenda"},
-	{column: "origin_id", detailPath: "origem,id"},
-	enumSlug(typedField{column: "origin_type", detailPath: "origem,tipo", enum: schemaProperties + "NotaFiscalOrigemModelResponse/properties/tipo"}),
 	enumSlug(typedField{column: "purpose", detailPath: "finalidade", detailOnly: true, enum: schemaProperties + "ObterNotaFiscalModelResponse/properties/finalidade"}),
 	enumSlug(typedField{column: "tax_regime", detailPath: "regimeTributario", detailOnly: true, enum: schemaProperties + "ObterNotaFiscalModelResponse/properties/regimeTributario"}),
 	{column: "included_at", detailPath: "dataInclusao", detailOnly: true, transform: invoiceTimestamp},

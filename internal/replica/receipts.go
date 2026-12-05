@@ -80,6 +80,7 @@ func (r Resource) storeReceiptCollection(ctx context.Context, tx Tx, account str
 	}
 	return r.storeChildPage(ctx, tx, account, upstreamID, parentRevision, revision, page, whole, childCollection{
 		detail:      true,
+		source:      authoritativeObservation,
 		parentCheck: "receipts",
 		identify: func(item []byte) (fields, int64, error) {
 			f, id, err := receiptFields(item)

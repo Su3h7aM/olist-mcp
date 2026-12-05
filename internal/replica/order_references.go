@@ -210,7 +210,10 @@ func ReferenceLoaded(ctx context.Context, db Tx, account string, dep Dependency)
 // record. An embedded observation cannot replace a standalone record.
 func StoreReference(ctx context.Context, tx Tx, account, resource string, revision int64, value decoded.Reference, detail bool) (*int64, error) {
 	spec, ok := ResourceByName(resource)
-	if !ok || !spec.Reference {
+	if !ok {
+		return nil, telemetry.NewCause("unknown order reference resource")
+	}
+	if !spec.Reference {
 		return nil, telemetry.NewCause("unknown order reference resource")
 	}
 	// An absent key, or a present reference that names no row, is no identity.

@@ -256,8 +256,8 @@ func TestOrderInstallmentSync(t *testing.T) {
 	}
 }
 
-// A second detail with fewer installments replaces the collection: the
-// dropped row counts one miss, and the next detail without it tombstones it.
+// A second detail with fewer installments replaces the collection: the dropped
+// row is deleted at once, because the detail is the whole set.
 func TestOrderInstallmentReplacement(t *testing.T) {
 	pool := newOrderReplicaPool(t)
 	ctx := t.Context()
@@ -284,22 +284,13 @@ func TestOrderInstallmentReplacement(t *testing.T) {
 	if err := store(rev(), one); err != nil {
 		t.Fatal(err)
 	}
-	var live, missed int
+	var live int
 	var deleted bool
-	err := pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE i.deleted_at IS NULL), COALESCE(sum(i.missed_scans),0),
- bool_or(i.deleted_at IS NOT NULL) FROM replica.order_installments i JOIN replica.orders o ON o.id=i.order_id
- WHERE o.account_id=$1 AND o.olist_id=42`, account).Scan(&live, &missed, &deleted)
-	if err != nil || live != 2 || missed != 1 || deleted {
-		t.Fatalf("after replacement: live=%d missed=%d deleted=%t err=%v", live, missed, deleted, err)
-	}
-	if err := store(rev(), one); err != nil {
-		t.Fatal(err)
-	}
-	err = pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE i.deleted_at IS NULL),
+	err := pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE i.deleted_at IS NULL),
  bool_or(i.deleted_at IS NOT NULL) FROM replica.order_installments i JOIN replica.orders o ON o.id=i.order_id
  WHERE o.account_id=$1 AND o.olist_id=42`, account).Scan(&live, &deleted)
 	if err != nil || live != 1 || !deleted {
-		t.Fatalf("after two scans without it: live=%d deleted=%t err=%v", live, deleted, err)
+		t.Fatalf("after replacement: live=%d deleted=%t err=%v", live, deleted, err)
 	}
 	// A negative reference is rejected and rolls the observation back.
 	if err := store(rev(), `[{"dias":7,"formaRecebimento":{"id":-1}}]`); err == nil {
@@ -312,8 +303,8 @@ func TestOrderInstallmentReplacement(t *testing.T) {
 	}
 }
 
-// A second price-list detail with fewer exceptions replaces the collection
-// with the same two-scan tombstone. The embedded nome form fills the name.
+// A second price-list detail with fewer exceptions replaces the collection: the
+// removed exception is deleted at once. The embedded nome form fills the name.
 func TestPriceListExceptionReplacement(t *testing.T) {
 	pool := newOrderReplicaPool(t)
 	ctx := t.Context()
@@ -354,21 +345,12 @@ func TestPriceListExceptionReplacement(t *testing.T) {
 	if err := store(rev(), one); err != nil {
 		t.Fatal(err)
 	}
-	var live, missed int
+	var live int
 	var deleted bool
-	err := pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE e.deleted_at IS NULL), COALESCE(sum(e.missed_scans),0),
- bool_or(e.deleted_at IS NOT NULL) FROM replica.price_list_exceptions e JOIN replica.price_lists p ON p.id=e.price_list_id
- WHERE p.account_id=$1 AND p.olist_id=9`, account).Scan(&live, &missed, &deleted)
-	if err != nil || live != 2 || missed != 1 || deleted {
-		t.Fatalf("after replacement: live=%d missed=%d deleted=%t err=%v", live, missed, deleted, err)
-	}
-	if err := store(rev(), one); err != nil {
-		t.Fatal(err)
-	}
-	err = pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE e.deleted_at IS NULL),
+	err := pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE e.deleted_at IS NULL),
  bool_or(e.deleted_at IS NOT NULL) FROM replica.price_list_exceptions e JOIN replica.price_lists p ON p.id=e.price_list_id
  WHERE p.account_id=$1 AND p.olist_id=9`, account).Scan(&live, &deleted)
 	if err != nil || live != 1 || !deleted {
-		t.Fatalf("after two scans without it: live=%d deleted=%t err=%v", live, deleted, err)
+		t.Fatalf("after replacement: live=%d deleted=%t err=%v", live, deleted, err)
 	}
 }

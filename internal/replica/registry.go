@@ -262,7 +262,7 @@ func init() {
 	// Bind the storage methods after the resource identities are initialized.
 	registry = []ResourceSpec{
 		{
-			Resource: Orders, Collections: []Collection{orderItemCollection}, typedFields: []typedField{
+			Resource: Orders, Collections: []Collection{orderItemCollection, markerCollection(orderMarkers), integratedPaymentCollection(orderIntegratedPayments)}, typedFields: []typedField{
 				{column: "order_number", cast: "bigint", detailPath: "numeroPedido"},
 				{column: "status", cast: "bigint", detailPath: "situacao", enum: schemaProperties + "ObterPedidoModelResponse/properties/situacao", lookup: orderStatusCodes.Table},
 				{column: "origin", cast: "bigint", detailPath: orderOriginPath, enum: schemaProperties + "ListagemPedidoModelResponse/properties/" + orderOriginPath},
@@ -320,7 +320,7 @@ func init() {
 				PendingDate: updatedAt, OrderBy: referenceOrder, MissingFields: ",detail_loaded=false", Store: storeProductDetail, Refresh: standardDetailRefresh,
 				Children: []string{productCosts.Name, productChangeLogs.Name},
 				Related:  productRelatedReads, StoreRelated: storeProductRelated},
-			Relations: []ResourceRelation{{"brand_id", Brands}, {"product_category_id", ProductCategories}},
+			Relations: []ResourceRelation{{"brand_id", Brands}, {"product_category_id", ProductCategories}, {"parent_product_id", Products}},
 		},
 		{
 			Resource: Payables, typedFields: financialTypedFields(schemaProperties + "ObterContaPagarModelResponse/properties/situacao"), ListOperation: PayableAccount.ListOperation, DecodePage: PayableAccount.DecodePage, StorePage: PayableAccount.StorePage,
@@ -334,7 +334,7 @@ func init() {
 		},
 		{Resource: orderItems, Parent: Orders, typedFields: append(orderItemFields, typedField{column: "line_total", money: true}), Relations: []ResourceRelation{{"order_id", Orders}, {"product_id", Products}}},
 		{Resource: sellers, Reference: true, ListOperation: "ListarVendedoresAction",
-			DecodePage: decodeReferencePage, StorePage: sellers.storeStandaloneReferencePage},
+			DecodePage: decodeReferencePage, StorePage: storeSellerPage, Relations: []ResourceRelation{sellerContact.ResourceRelation}},
 		{Resource: deposits, Reference: true, ListOperation: "ListarDepositosAction", Unpaginated: true,
 			DecodePage: deposits.decodeReferenceArray, StorePage: deposits.storeStandaloneReferencePage, Detail: DetailPolicy{Operation: "ObterDepositoAction"}},
 	}
@@ -354,6 +354,8 @@ func init() {
 	registry = append(registry, parityGroupH()...)
 	registry = append(registry, parityGroupJ()...)
 	registry = append(registry, parityGroupP()...)
+	registry = append(registry, markerSpecs()...)
+	registry = append(registry, integratedPaymentSpecs()...)
 }
 
 var contactsTypedFields = []typedField{
@@ -449,6 +451,16 @@ func (spec ResourceSpec) clearCollectionsSQL(condition string) string {
 func (spec ResourceSpec) Collection(child Resource) (Collection, bool) {
 	for _, collection := range spec.Collections {
 		if collection.Child == child {
+			return collection, true
+		}
+	}
+	return Collection{}, false
+}
+
+// collectionNamed returns the declared owned collection of a relation name.
+func (spec ResourceSpec) collectionNamed(column string) (Collection, bool) {
+	for _, collection := range spec.Collections {
+		if collection.Column == column {
 			return collection, true
 		}
 	}

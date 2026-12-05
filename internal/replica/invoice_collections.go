@@ -30,17 +30,6 @@ var invoiceCollections = []invoiceCollection{
 			{ResourceRelation{"payment_method_id", paymentMethods}, "idMeioPagamento", false},
 		},
 	},
-	{
-		key: "pagamentosIntegrados",
-		ResourceSpec: ResourceSpec{Resource: Resource{Name: "invoice_integrated_payments"}, Parent: invoices,
-			Relations: []ResourceRelation{{"invoice_id", invoices}}, typedFields: []typedField{
-				{column: "amount", detailPath: "valor", cast: "numeric", money: true},
-				{column: "payment_type", detailPath: "tipoPagamento", cast: "bigint"},
-				{column: "intermediary_cnpj", detailPath: "cnpjIntermediador"},
-				{column: "authorization_code", detailPath: "codigoAutorizacao"},
-				{column: "card_brand_code", detailPath: "codigoBandeira", cast: "bigint"},
-			}},
-	},
 }
 
 func (c invoiceCollection) store(ctx context.Context, tx Tx, account string, parent, revision int64, raw json.RawMessage) error {
@@ -88,5 +77,5 @@ func (c invoiceCollection) store(ctx context.Context, tx Tx, account string, par
 			return err
 		}
 	}
-	return reconcileInvoiceChildren(ctx, tx, account, parent, revision, c.Resource)
+	return retireInvoiceChildren(ctx, tx, account, parent, revision, c.Resource)
 }

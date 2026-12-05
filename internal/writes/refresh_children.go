@@ -104,7 +104,7 @@ func (s *Service) refreshChild(ctx context.Context, intent Intent, child refresh
 }
 
 // A complete related collection page can confirm a deletion immediately. Periodic
-// refreshes use the usual two-observation rule.
+// refreshes follow the rule of the observation source in internal/replica.
 func (s *Service) observeRelatedDeletion(ctx context.Context, tx executor, intent Intent, op catalog.Operation, mutation, path string, ids map[string]int64, revision int64, body []byte) error {
 	mutationOp, ok := catalog.ByID(intent.OperationID)
 	if !ok || mutationOp.Method != http.MethodDelete || len(op.PathParams) == 0 {
