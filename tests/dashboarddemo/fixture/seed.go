@@ -105,5 +105,8 @@ func Seed(ctx context.Context, pool *pgxpool.Pool, store *storage.Store) (map[st
 	if err != nil {
 		return nil, err
 	}
-	return tokens, seedAccessLog(ctx, store)
+	if err := seedAccessLog(ctx, store); err != nil {
+		return nil, err
+	}
+	return tokens, seedAudit(ctx, pool, store, ids, user.ID)
 }

@@ -221,6 +221,7 @@ func TestDashboardFilterAccessibility(t *testing.T) {
 		"/":            f.get("/", http.StatusOK),
 		"/credentials": f.get("/credentials", http.StatusOK),
 		"/log":         a.get("/log", http.StatusOK),
+		"/audit":       a.get("/audit", http.StatusOK),
 	}
 	for path, body := range pages {
 		for _, tag := range searchInput.FindAllString(body, -1) {

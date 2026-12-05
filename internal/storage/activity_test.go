@@ -24,8 +24,11 @@ func TestActivityQueriesPostgres(t *testing.T) {
 	if _, err := pool.Exec(ctx, "INSERT INTO accounts(slug,name) VALUES($1,'Second')", second); err != nil {
 		t.Fatal(err)
 	}
-	var userID string
+	var userID, otherUserID string
 	if err := pool.QueryRow(ctx, "INSERT INTO dashboard_users(username,password_hash) VALUES($1,'x') RETURNING id::text", "auditor_"+suffix).Scan(&userID); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, "INSERT INTO dashboard_users(username,password_hash) VALUES($1,'x') RETURNING id::text", "auditorx"+suffix).Scan(&otherUserID); err != nil {
 		t.Fatal(err)
 	}
 	credential, err := s.CreateCredential(ctx, "activity-"+suffix, "olgw_activity", sha256.Sum256([]byte(suffix)),
@@ -37,7 +40,7 @@ func TestActivityQueriesPostgres(t *testing.T) {
 		ctx := context.Background()
 		for _, query := range []string{
 			"DELETE FROM access_log WHERE request_id LIKE '%'||$1",
-			"DELETE FROM admin_audit WHERE target IN (SELECT id::text FROM credentials WHERE name LIKE '%'||$1) OR action='test.'||$1",
+			"DELETE FROM admin_audit WHERE target IN (SELECT id::text FROM credentials WHERE name LIKE '%'||$1) OR action='test.'||$1 OR actor_id IN (SELECT id FROM dashboard_users WHERE username LIKE '%'||$1)",
 			"DELETE FROM credentials WHERE name LIKE '%'||$1",
 			"DELETE FROM accounts WHERE slug LIKE '%'||$1",
 			"DELETE FROM dashboard_users WHERE username LIKE '%'||$1",
@@ -165,7 +168,7 @@ func TestActivityQueriesPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	audit, err := s.ListAudit(ctx, 0, 5)
+	audit, err := s.ListAudit(ctx, AuditFilter{Limit: 5})
 	if err != nil || len(audit) != 5 {
 		t.Fatalf("audit = %+v %v", audit, err)
 	}
@@ -179,9 +182,89 @@ func TestActivityQueriesPostgres(t *testing.T) {
 	if account := audit[3]; account.TargetName != "First" || account.TargetRef != first || account.Actor != "" {
 		t.Errorf("account entry = %+v", account)
 	}
-	older, err := s.ListAudit(ctx, audit[3].ID, 1)
+	older, err := s.ListAudit(ctx, AuditFilter{OlderThanID: audit[3].ID, Limit: 1})
 	if err != nil || len(older) != 1 || older[0].ID != audit[4].ID {
 		t.Errorf("older = %+v %v", older, err)
+	}
+
+	// Category, literal case-insensitive actor, combined filter + OlderThanID pagination.
+	for _, ev := range []AuditEvent{
+		{ActorID: userID, Action: "account.delete", Target: accountID},
+		{ActorID: userID, Action: "accounts.other", Target: accountID},
+		{ActorID: userID, Action: "account", Target: accountID},
+		{ActorID: userID, Action: "user.login", Target: userID},
+		{ActorID: otherUserID, Action: "account.enable", Target: accountID},
+		{ActorID: userID, Action: "account.disable", Target: accountID},
+	} {
+		if err := s.Audit(ctx, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	filter := AuditFilter{Kind: "account", Actor: "ITOR_" + strings.ToUpper(suffix), Limit: 1}
+	for _, want := range []string{"account.disable", "account.delete"} {
+		rows, err := s.ListAudit(ctx, filter)
+		if err != nil || len(rows) != 1 || rows[0].Action != want || rows[0].Actor != "auditor_"+suffix {
+			t.Fatalf("audit page = %+v %v, want %s", rows, err, want)
+		}
+		filter.OlderThanID = rows[0].ID
+	}
+	if rows, err := s.ListAudit(ctx, filter); err != nil || len(rows) != 0 {
+		t.Errorf("end of audit = %+v %v", rows, err)
+	}
+	// Literal '_' must match auditor_ (and NOT auditorx); literal '%' must match nothing.
+	if rows, err := s.ListAudit(ctx, AuditFilter{Kind: "account", Actor: "AUDITOR_" + suffix, Limit: 5}); err != nil || len(rows) != 2 {
+		t.Errorf("literal underscore = %+v %v", rows, err)
+	}
+	for _, bad := range []AuditFilter{
+		{Actor: "%" + suffix, Limit: 5},
+		{Actor: "itor%" + suffix, Limit: 5},
+		{Actor: "itor\x00" + suffix, Limit: 5},
+		{Actor: "itor\xff" + suffix, Limit: 5},
+		{Kind: "account\x00", Limit: 5},
+		{Kind: "\xff", Limit: 5},
+	} {
+		if rows, err := s.ListAudit(ctx, bad); err != nil || len(rows) != 0 {
+			t.Errorf("audit filter %+v = %+v %v", bad, rows, err)
+		}
+	}
+	for _, bad := range []AccessLogFilter{
+		{AccountSlug: "a\x00b", Limit: 5},
+		{AccountSlug: "\xff", Limit: 5},
+		{OperationID: "op\x00", Limit: 5},
+		{OperationID: "\xff", Limit: 5},
+		{CredentialID: "\xff", Limit: 5},
+	} {
+		if rows, err := s.ListAccessLogs(ctx, bad); err != nil || len(rows) != 0 {
+			t.Errorf("access log filter %+v = %+v %v", bad, rows, err)
+		}
+	}
+}
+
+func TestTextFiltersRejectInvalidUTF8AndNUL(t *testing.T) {
+	s := &Store{}
+	ctx := t.Context()
+	for _, filter := range []AuditFilter{
+		{Kind: "account\x00"},
+		{Kind: "\xff"},
+		{Actor: "admin\x00"},
+		{Actor: "\xfe\xff"},
+	} {
+		rows, err := s.ListAudit(ctx, filter)
+		if err != nil || len(rows) != 0 {
+			t.Errorf("ListAudit(%+v) = %+v, %v; want nil, nil", filter, rows, err)
+		}
+	}
+	for _, filter := range []AccessLogFilter{
+		{AccountSlug: "north\x00"},
+		{AccountSlug: "\xff"},
+		{OperationID: "op\x00"},
+		{OperationID: "\xfe"},
+		{CredentialID: "\xff"},
+	} {
+		rows, err := s.ListAccessLogs(ctx, filter)
+		if err != nil || len(rows) != 0 {
+			t.Errorf("ListAccessLogs(%+v) = %+v, %v; want nil, nil", filter, rows, err)
+		}
 	}
 }
 

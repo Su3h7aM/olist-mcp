@@ -130,7 +130,7 @@ templ detailSwap(view rowDetail) {
 templ filterActions(class, href, focus string, filtered bool) {
 	<div class={ "flex flex-col-reverse gap-3 self-end lg:flex-row", class }>
 		if filtered {
-			@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(href), Variant: "outline", Class: components.FilterAction + " border-input", Attributes: templ.Attributes{"data-on:click": onPlainClick("document.getElementById(" + jsString(focus) + ").focus(), @get(" + jsString(href) + ")")}}) {
+			@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(href), Variant: "outline", Class: components.FilterAction + " border-input", Attributes: clearFilters(href, focus)}) {
 				@solar.Restart()
 				Clear filters
 			}

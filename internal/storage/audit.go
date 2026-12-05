@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -51,9 +53,38 @@ type AuditEntry struct {
 	ClientIP                                  string
 }
 
-// ListAudit returns administrative actions, newest first. With beforeID it
-// returns the actions older than that one.
-func (s *Store) ListAudit(ctx context.Context, beforeID int64, limit int) ([]AuditEntry, error) {
+// AuditFilter selects a page of administrative actions.
+type AuditFilter struct {
+	// Kind selects actions whose name starts with Kind followed by '.'.
+	Kind string
+	// Actor joins dashboard_users and therefore matches the actor's current
+	// username as a literal, case-insensitive substring.
+	Actor       string
+	OlderThanID int64
+	Limit       int
+}
+
+// validPGText reports whether every value can be passed as PostgreSQL text
+// without error (valid UTF-8 and no NUL bytes).
+func validPGText(values ...string) bool {
+	for _, v := range values {
+		if !utf8.ValidString(v) || strings.ContainsRune(v, 0) {
+			return false
+		}
+	}
+	return true
+}
+
+// ListAudit returns matching administrative actions, newest first.
+func (s *Store) ListAudit(ctx context.Context, filter AuditFilter) ([]AuditEntry, error) {
+	// PostgreSQL text cannot contain invalid UTF-8 or NUL, so these searches cannot match.
+	if !validPGText(filter.Kind, filter.Actor) {
+		return nil, nil
+	}
+	limit := filter.Limit
+	if limit <= 0 {
+		limit = 100
+	}
 	rows, err := s.pool.Query(ctx, `SELECT l.id, l.occurred_at, COALESCE(actor.username, ''), l.action, l.target,
 		CASE WHEN a.id IS NOT NULL THEN 'account' WHEN c.id IS NOT NULL THEN 'credential' WHEN u.id IS NOT NULL THEN 'user' ELSE '' END,
 		COALESCE(a.name, c.name, u.username, ''), COALESCE(a.slug, c.id::text, ''), COALESCE(host(l.client_ip), '')
@@ -62,8 +93,10 @@ func (s *Store) ListAudit(ctx context.Context, beforeID int64, limit int) ([]Aud
 		LEFT JOIN accounts a ON a.id::text = l.target
 		LEFT JOIN credentials c ON c.id::text = l.target
 		LEFT JOIN dashboard_users u ON u.id::text = l.target
-		WHERE $1 = 0 OR l.id < $1
-		ORDER BY l.id DESC LIMIT $2`, beforeID, limit)
+		WHERE ($1 <= 0 OR l.id < $1)
+		AND ($2 = '' OR starts_with(l.action, $2 || '.'))
+		AND ($3 = '' OR strpos(lower(actor.username), lower($3)) > 0)
+		ORDER BY l.id DESC LIMIT $4`, filter.OlderThanID, filter.Kind, filter.Actor, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list audit: %w", err)
 	}

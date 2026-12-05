@@ -72,3 +72,34 @@ func TestFollowKeepsTheNewestPage(t *testing.T) {
 		t.Fatalf("poll filter = %+v", last)
 	}
 }
+
+type auditStore struct {
+	ActivityStore
+	filter storage.AuditFilter
+	rows   int
+}
+
+func (s *auditStore) ListAudit(_ context.Context, filter storage.AuditFilter) ([]storage.AuditEntry, error) {
+	s.filter = filter
+	return make([]storage.AuditEntry, min(s.rows, filter.Limit)), nil
+}
+
+func TestAuditForwardsFilterAndPages(t *testing.T) {
+	store := &auditStore{rows: AuditPageSize + 1}
+	filter := storage.AuditFilter{Kind: "account", Actor: "operator", OlderThanID: 80}
+	entries, older, err := NewActivity(store, nil).Audit(t.Context(), filter)
+	if err != nil || len(entries) != AuditPageSize || !older {
+		t.Fatalf("audit returned %d entries, older=%t, err=%v", len(entries), older, err)
+	}
+	want := filter
+	want.Limit = AuditPageSize + 1
+	if store.filter != want {
+		t.Fatalf("filter = %+v, want %+v", store.filter, want)
+	}
+
+	store.rows = AuditPageSize
+	entries, older, err = NewActivity(store, nil).Audit(t.Context(), filter)
+	if err != nil || len(entries) != AuditPageSize || older {
+		t.Fatalf("exact page audit returned %d entries, older=%t, err=%v", len(entries), older, err)
+	}
+}

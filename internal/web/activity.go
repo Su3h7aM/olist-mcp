@@ -2,6 +2,7 @@ package web
 
 import (
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
+	"github.com/starfederation/datastar-go/datastar"
 )
 
 // defaultUsagePeriod is the period that the usage page opens with.
@@ -31,22 +33,72 @@ func (d dashboard) usagePage(w http.ResponseWriter, r *http.Request, current ses
 	render(w, r, http.StatusOK, usageView(d.base, current.csrf, chosen, usage))
 }
 
-func (d dashboard) auditPage(w http.ResponseWriter, r *http.Request, current session) {
-	before, err := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
-	if err != nil || before < 0 {
-		before = 0
+type auditKind struct{ key, label string }
+
+var auditKinds = []auditKind{
+	{"", "All"},
+	{"account", "Accounts"},
+	{"credential", "Credentials"},
+	{"user", "Users"},
+}
+
+func parseAuditFilter(values url.Values) storage.AuditFilter {
+	filter := storage.AuditFilter{
+		Actor:       values.Get("actor"),
+		OlderThanID: pageCursor(values),
 	}
-	entries, older, err := d.activity.Audit(r.Context(), before)
+	if kind := values.Get("kind"); slices.ContainsFunc(auditKinds, func(choice auditKind) bool { return choice.key == kind }) {
+		filter.Kind = kind
+	}
+	return filter
+}
+
+func auditAddress(path string, filter storage.AuditFilter, before int64) string {
+	values := url.Values{}
+	if filter.Kind != "" {
+		values.Set("kind", filter.Kind)
+	}
+	if filter.Actor != "" {
+		values.Set("actor", filter.Actor)
+	}
+	if before > 0 {
+		values.Set("before", strconv.FormatInt(before, 10))
+	}
+	return queryAddress(path, values)
+}
+
+type auditView struct {
+	filter  storage.AuditFilter
+	entries []storage.AuditEntry
+	older   bool
+	patched bool
+	now     time.Time
+}
+
+func (d dashboard) auditPage(w http.ResponseWriter, r *http.Request, current session) {
+	filter := parseAuditFilter(r.URL.Query())
+	queryFilter := filter
+	queryFilter.Actor = strings.TrimSpace(filter.Actor)
+	entries, older, err := d.activity.Audit(r.Context(), queryFilter)
 	if err != nil {
 		serverError(w)
 		return
 	}
-	now := time.Now()
-	if datastarRequest(r) && navigation(r) == "" && before > 0 {
-		appendRows(w, r, "#audit-rows", auditRows(d.base, entries, now), auditMore(d.base, entries, older))
-		return
+	view := auditView{
+		filter:  filter,
+		entries: entries,
+		older:   older,
+		patched: datastarRequest(r) && navigation(r) == "",
+		now:     time.Now(),
 	}
-	render(w, r, http.StatusOK, auditView(d.base, current.csrf, entries, before > 0, older, now))
+	switch {
+	case !view.patched:
+		render(w, r, http.StatusOK, auditPageView(d.base, current.csrf, view))
+	case filter.OlderThanID > 0:
+		appendRows(w, r, "#audit-rows", auditRows(d.base, entries, view.now), auditMore(d.base+"/audit", view))
+	default:
+		_ = datastar.NewSSE(w, r).PatchElementTempl(auditSection(d.base, view))
+	}
 }
 
 var auditActions = map[string]string{

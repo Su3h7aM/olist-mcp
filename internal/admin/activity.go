@@ -23,7 +23,7 @@ type ActivityStore interface {
 	UsageByCredential(context.Context, time.Time) ([]storage.Usage, error)
 	UsageByAccount(context.Context, time.Time) ([]storage.Usage, error)
 	AccountSummaries(context.Context) ([]storage.AccountSummary, error)
-	ListAudit(context.Context, int64, int) ([]storage.AuditEntry, error)
+	ListAudit(context.Context, storage.AuditFilter) ([]storage.AuditEntry, error)
 }
 
 // Activity implements the monitoring use cases: the access log (D0046), usage
@@ -93,10 +93,11 @@ func (a *Activity) AccountBudget(account storage.AccountSummary) AccountBudgetUs
 	return AccountBudgetUsage{AccountSummary: account, BudgetUsage: a.budgets.Usage(account.ID)}
 }
 
-// Audit returns one page of administrative actions, newest first, older than
-// beforeID when it is set, and whether older actions exist.
-func (a *Activity) Audit(ctx context.Context, beforeID int64) ([]storage.AuditEntry, bool, error) {
-	entries, err := a.store.ListAudit(ctx, beforeID, AuditPageSize+1)
+// Audit returns one page of matching administrative actions, newest first,
+// and whether older actions match too.
+func (a *Activity) Audit(ctx context.Context, filter storage.AuditFilter) ([]storage.AuditEntry, bool, error) {
+	filter.Limit = AuditPageSize + 1
+	entries, err := a.store.ListAudit(ctx, filter)
 	return page(entries, AuditPageSize, err)
 }
 

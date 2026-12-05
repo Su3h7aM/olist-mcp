@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
@@ -22,14 +23,14 @@ import (
 // activityStore is a fake of the monitoring queries. It records the log
 // filters and returns the entries that were logged.
 type activityStore struct {
-	accounts []storage.AccountSummary
-	mu       sync.Mutex
-	entries  []storage.AccessLogEntry // oldest first
-	filters  []storage.AccessLogFilter
-	usage    admin.Usage
-	since    time.Time
-	audit    []storage.AuditEntry
-	before   int64
+	accounts    []storage.AccountSummary
+	mu          sync.Mutex
+	entries     []storage.AccessLogEntry // oldest first
+	filters     []storage.AccessLogFilter
+	usage       admin.Usage
+	since       time.Time
+	audit       []storage.AuditEntry // newest first
+	auditFilter storage.AuditFilter
 }
 
 func (s *activityStore) add(entries ...storage.AccessLogEntry) {
@@ -86,9 +87,24 @@ func (s *activityStore) AccountSummaries(context.Context) ([]storage.AccountSumm
 	return s.accounts, nil
 }
 
-func (s *activityStore) ListAudit(_ context.Context, before int64, limit int) ([]storage.AuditEntry, error) {
-	s.before = before
-	return s.audit[:min(limit, len(s.audit))], nil
+func (s *activityStore) ListAudit(_ context.Context, filter storage.AuditFilter) ([]storage.AuditEntry, error) {
+	s.auditFilter = filter
+	if !utf8.ValidString(filter.Kind) || strings.ContainsRune(filter.Kind, 0) ||
+		!utf8.ValidString(filter.Actor) || strings.ContainsRune(filter.Actor, 0) {
+		return nil, nil
+	}
+	var result []storage.AuditEntry
+	for _, entry := range s.audit {
+		if len(result) == filter.Limit {
+			break
+		}
+		if (filter.OlderThanID <= 0 || entry.ID < filter.OlderThanID) &&
+			(filter.Kind == "" || strings.HasPrefix(entry.Action, filter.Kind+".")) &&
+			strings.Contains(strings.ToLower(entry.Actor), strings.ToLower(filter.Actor)) {
+			result = append(result, entry)
+		}
+	}
+	return result, nil
 }
 
 func logEntry(id int64, path string, status int) storage.AccessLogEntry {
@@ -373,7 +389,16 @@ func TestUsagePage(t *testing.T) {
 
 func TestAuditPage(t *testing.T) {
 	f := newActivityFixture(t)
-	mustContain(t, "empty audit", f.get("/audit", http.StatusOK), "No actions to show.")
+	empty := f.get("/audit", http.StatusOK)
+	mustContain(t, "empty audit", empty, `role="status"`,
+		"No actions yet. They show here when an operator changes an account, a credential or a user.",
+		`data-indicator:filtering`, `data-attr:aria-busy="$filtering"`, "Apply filters")
+	mustNotContain(t, "empty audit", empty, "Newest actions", "audit-address", "No actions match these filters.")
+	disabled := regexp.MustCompile(`<button type="button" class="[^"]*" disabled><svg aria-hidden="true"[^>]*>[^<]*(?:<path[^>]*></path>\s*)*</svg>\s*Clear filters`)
+	if !disabled.MatchString(empty) {
+		t.Error("Clear filters is not disabled at the default audit filters")
+	}
+
 	at := time.Now().Add(-3 * time.Hour)
 	f.activity.audit = []storage.AuditEntry{
 		{ID: 9, OccurredAt: at, Actor: "operator", Action: "credential.revoke", Target: "partner", TargetKind: "credential", TargetName: "Collection partner", TargetRef: "partner", ClientIP: "192.0.2.4"},
@@ -386,11 +411,112 @@ func TestAuditPage(t *testing.T) {
 	mustContain(t, "audit", body, "Revoked credential", "By operator", "3 h ago", "192.0.2.4", `href="/operator/credentials/partner"`,
 		`href="/operator/accounts/north"`, "North &lt;Store&gt;", "removed, ID", "deleted-id", "Created user", "By no signed-in user", "something.new", "Newest actions")
 	mustNotContain(t, "audit", body, "Older actions")
-	if f.activity.before != 10 {
-		t.Fatalf("before = %d", f.activity.before)
+	if f.activity.auditFilter.OlderThanID != 10 {
+		t.Fatalf("filter = %+v", f.activity.auditFilter)
 	}
 	for id := range int64(admin.AuditPageSize + 1) {
 		f.activity.audit = append(f.activity.audit, storage.AuditEntry{ID: 100 + id, OccurredAt: at, Action: "user.login"})
 	}
 	mustContain(t, "long audit", f.get("/audit", http.StatusOK), "Older actions")
+}
+
+func TestAuditActionsMapToAuditKinds(t *testing.T) {
+	for action := range auditActions {
+		prefix, _, ok := strings.Cut(action, ".")
+		if !ok || !slices.ContainsFunc(auditKinds, func(k auditKind) bool { return k.key != "" && k.key == prefix }) {
+			t.Errorf("auditActions[%q] prefix %q is not listed in auditKinds", action, prefix)
+		}
+	}
+}
+
+func TestAuditFiltersAndPagination(t *testing.T) {
+	f := newActivityFixture(t)
+	at := time.Now().Add(-time.Hour)
+	for id := int64(admin.AuditPageSize + 1); id > 0; id-- {
+		f.activity.audit = append(f.activity.audit,
+			storage.AuditEntry{ID: 3*id + 2, OccurredAt: at, Actor: "auditor", Action: "user.login"},
+			storage.AuditEntry{ID: 3*id + 1, OccurredAt: at, Actor: "guest", Action: "account.rename"},
+			storage.AuditEntry{ID: 3 * id, OccurredAt: at, Actor: "auditor", Action: "account.delete", Target: "deleted-id"},
+		)
+	}
+	const path = "/audit?actor=DIT&amp;kind=account"
+	const older = "/audit?actor=DIT&amp;before=6&amp;kind=account"
+	body := f.get("/audit?kind=account&actor=DIT", http.StatusOK)
+	mustContain(t, "filtered audit", body, `method="get" action="/operator/audit"`, `<noscript><button type="submit"`, `name="kind"`, `name="actor"`,
+		`data-indicator:filtering`, `data-attr:aria-busy="$filtering"`,
+		`data-on:change=`, `data-on:input__debounce.500ms=`, `evt.key === &#39;Enter&#39;`, `value="account" selected`, `value="DIT"`,
+		"Older actions", `href="/operator`+older+`"`)
+	mustNotContain(t, "filtered audit", body, "Newest actions", "By guest", "Signed in")
+	if count := strings.Count(body, "Deleted account"); count != admin.AuditPageSize {
+		t.Fatalf("audit rows = %d", count)
+	}
+	wantFilter := storage.AuditFilter{Kind: "account", Actor: "DIT", Limit: admin.AuditPageSize + 1}
+	if filter := f.activity.auditFilter; filter != wantFilter {
+		t.Fatalf("filter = %+v, want %+v", filter, wantFilter)
+	}
+
+	// Plain GET on page 2 keeps filters in Newest actions inside #audit-results after </form>.
+	body = f.get("/audit?kind=account&actor=DIT&before=6", http.StatusOK)
+	mustContain(t, "older audit", body, "Newest actions", "Deleted account", `href="/operator`+path+`"`)
+	mustNotContain(t, "older audit", body, "Older actions", "By guest", "Signed in")
+	if count := strings.Count(body, "Deleted account"); count != 1 {
+		t.Fatalf("older audit rows = %d", count)
+	}
+	formEnd := strings.Index(body, "</form>")
+	resultsStart := strings.Index(body, `id="audit-results"`)
+	newestPos := strings.Index(body, "Newest actions")
+	rowsPos := strings.Index(body, `id="audit-rows"`)
+	if !(formEnd > 0 && resultsStart > formEnd && newestPos > resultsStart && rowsPos > newestPos) {
+		t.Errorf("reading order wrong: formEnd=%d resultsStart=%d newestPos=%d rowsPos=%d", formEnd, resultsStart, newestPos, rowsPos)
+	}
+
+	// Append-only SSE patch must not include Newest actions or audit-address.
+	body = openRow(t, f.handler, "/audit?kind=account&actor=DIT&before=6", f.session)
+	mustContain(t, "append audit", body, "selector #audit-rows", "mode append", "Deleted account", `id="audit-more"`)
+	mustNotContain(t, "append audit", body, "Older actions", "Newest actions", "audit-address", `<section id="audit"`)
+
+	// Live SSE filter patch replaces #audit, syncs URL, and drops Newest actions.
+	body = openRow(t, f.handler, "/audit?kind=user&actor=DIT", f.session)
+	mustContain(t, "live filters", body, `<section id="audit"`, `value="user" selected`, "Signed in",
+		`history.replaceState(null, &#39;&#39;, &#34;/operator/audit?actor=DIT\u0026kind=user&#34;)`)
+	mustNotContain(t, "live filters", body, "<html", "Deleted account", "Newest actions")
+
+	// Raw actor input preserves surrounding spaces while trimming for storage query.
+	body = openRow(t, f.handler, "/audit?kind=account&actor=+DIT+", f.session)
+	mustContain(t, "raw actor", body, `value=" DIT "`, "Deleted account")
+	if f.activity.auditFilter.Actor != "DIT" {
+		t.Fatalf("trimmed query actor = %q, want %q", f.activity.auditFilter.Actor, "DIT")
+	}
+
+	// Unknown category falls back to All.
+	body = f.get("/audit?kind=unknown&actor=guest&before=-1", http.StatusOK)
+	mustContain(t, "unknown kind", body, `value="" selected`, "Renamed account")
+	mustNotContain(t, "unknown kind", body, "Newest actions")
+	if filter := f.activity.auditFilter; filter.Kind != "" || filter.Actor != "guest" || filter.OlderThanID != 0 {
+		t.Fatalf("unknown kind filter = %+v", filter)
+	}
+}
+
+func TestAuditEmptyStatesAndUnsafeInput(t *testing.T) {
+	f := newActivityFixture(t)
+	const actor = `"><script>alert(1)</script>%_&`
+	path := "/audit?" + url.Values{"actor": {actor}, "kind": {"credential"}}.Encode()
+	for _, body := range []string{f.get(path, http.StatusOK), openRow(t, f.handler, path, f.session)} {
+		mustContain(t, "empty filtered audit", body, `role="status"`, "No actions match these filters.",
+			`href="/operator/audit"`, "Clear filters", `&lt;script&gt;alert(1)&lt;/script&gt;`, `value="credential" selected`)
+		mustNotContain(t, "empty filtered audit", body, "No actions yet.", "<script>alert(1)</script>")
+	}
+	if filter := f.activity.auditFilter; filter.Actor != actor || filter.Kind != "credential" {
+		t.Fatalf("filter = %+v", filter)
+	}
+
+	// Paged empty state includes Clear filters and Newest actions.
+	pagedEmpty := f.get("/audit?before=999", http.StatusOK)
+	mustContain(t, "empty paged audit", pagedEmpty, `role="status"`, "No actions match these filters.", "Clear filters", "Newest actions")
+	mustNotContain(t, "empty paged audit", pagedEmpty, "No actions yet.")
+
+	// Invalid UTF-8 and NUL do not 500 and are preserved raw in the input without rewriting.
+	bad := f.get("/audit?actor=%00%FF", http.StatusOK)
+	mustContain(t, "invalid utf8 actor", bad, `role="status"`, "No actions match these filters.", "Clear filters", "value=\"\x00\xff\"")
+	mustNotContain(t, "invalid utf8 actor", bad, "\uFFFD")
 }

@@ -136,6 +136,10 @@ const selectAccessLogs = `SELECT id, occurred_at, request_id, credential_id::tex
 // ListAccessLogs returns access log rows matching filter, newest first. With
 // AfterID the newest are the last logged ones; otherwise the latest requests.
 func (s *Store) ListAccessLogs(ctx context.Context, filter AccessLogFilter) ([]AccessLogEntry, error) {
+	// PostgreSQL text cannot contain invalid UTF-8 or NUL, so these searches cannot match.
+	if !validPGText(filter.CredentialID, filter.AccountSlug, filter.OperationID) {
+		return nil, nil
+	}
 	var where []string
 	var args []any
 	add := func(clause string, val any) {

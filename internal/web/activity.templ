@@ -89,38 +89,77 @@ templ usageCount(base string, query logQuery, count int64, what string) {
 	</td>
 }
 
-templ auditView(base, csrf string, entries []storage.AuditEntry, paged, older bool, now time.Time) {
+templ auditPageView(base, csrf string, view auditView) {
 	@layout(page{base: base, title: "Audit", csrf: csrf, section: sectionAudit, interactive: true}) {
-		<section aria-labelledby="audit-title" class="rounded-xl border bg-card shadow-sm">
-			<div class={ components.Section }>
-				<h1 id="audit-title" tabindex="-1" class="text-xl font-semibold tracking-tight outline-none">Audit</h1>
-				<p class="mt-2 text-sm text-muted-foreground">Administrative actions, newest first.</p>
-			</div>
-			if paged {
-				<div class={ components.Section, components.Separated }>
-					@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(base + "/audit"), Variant: "outline", Class: components.Action}) {
-						Newest actions 
-					}
-				</div>
-			}
-			if len(entries) == 0 {
-				<p class={ components.Section, components.Separated, "flex items-center gap-2 text-sm text-muted-foreground" }>
-					@solar.ClipboardList("size-4 shrink-0")
-					No actions to show.
-				</p>
-			} else {
-				<ol id="audit-rows" class="divide-y border-t">
-					@auditRows(base, entries, now)
-				</ol>
-			}
-			@auditMore(base, entries, older)
-		</section>
+		@auditSection(base, view)
 	}
 }
 
-templ auditMore(base string, entries []storage.AuditEntry, older bool) {
-	if older && len(entries) > 0 {
-		@moreRows("audit-more", "Older actions", base+"/audit?before="+strconv.FormatInt(entries[len(entries)-1].ID, 10))
+templ auditSection(base string, view auditView) {
+	{{
+		path := base + "/audit"
+		filtered := view.filter.Kind != "" || view.filter.Actor != ""
+	}}
+	<section id="audit" aria-labelledby="audit-title" class="rounded-xl border bg-card shadow-sm">
+		@listHeader("audit-title", "Audit", "Administrative actions, newest first.")
+		if view.patched {
+			<div id="audit-address" data-init={ listAddress(auditAddress(path, view.filter, 0)) }></div>
+		}
+		@auditFilters(path, view.filter, filtered)
+		@auditResults(base, view)
+	</section>
+}
+
+templ auditFilters(path string, filter storage.AuditFilter, filtered bool) {
+	<form method="get" action={ templ.SafeURL(path) } novalidate aria-label="Filters" data-indicator:filtering class={ components.Section, components.Separated, "grid grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-3 sm:gap-x-6 lg:grid-cols-[minmax(0,12rem)_minmax(0,18rem)_auto]" }>
+		<div class={ components.Field, "min-w-0" }>
+			@components.Label("kind", "") { Action category }
+			@components.Select(components.InputArgs{ID: "kind", Name: "kind", Attributes: applyOnChange(path)}) {
+				for _, choice := range auditKinds {
+					@components.Option(choice.key, filter.Kind, choice.label)
+				}
+			}
+		</div>
+		<div class={ components.Field, "min-w-0" }>
+			@components.Label("actor", "") { Actor }
+			@components.Input(components.InputArgs{ID: "actor", Name: "actor", Type: "search", Value: filter.Actor, Autocomplete: "off", Icon: solar.Magnifier(""), Attributes: applyOnType(path)})
+		</div>
+		@filterActions("col-span-2 sm:col-span-1", path, "kind", filtered)
+	</form>
+}
+
+templ auditResults(base string, view auditView) {
+	{{ path := base + "/audit" }}
+	<div id="audit-results" data-attr:aria-busy="$filtering" class={ components.Separated }>
+		if view.filter.OlderThanID > 0 {
+			<div class={ components.Section, "border-b" }>
+				@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(auditAddress(path, view.filter, 0)), Variant: "outline", Class: components.Action}) {
+					Newest actions
+				}
+			</div>
+		}
+		if len(view.entries) == 0 {
+			<div role="status" class={ components.Section, "flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground" }>
+				@solar.ClipboardList("size-4 shrink-0")
+				if view.filter.Kind != "" || view.filter.Actor != "" || view.filter.OlderThanID > 0 {
+					<span>No actions match these filters.</span>
+					<a href={ templ.SafeURL(path) } { clearFilters(path, "kind")... } class="rounded-sm font-medium text-primary underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring">Clear filters</a>
+				} else {
+					<span>No actions yet. They show here when an operator changes an account, a credential or a user.</span>
+				}
+			</div>
+		} else {
+			<ol id="audit-rows" class="divide-y">
+				@auditRows(base, view.entries, view.now)
+			</ol>
+		}
+		@auditMore(path, view)
+	</div>
+}
+
+templ auditMore(path string, view auditView) {
+	if view.older && len(view.entries) > 0 {
+		@moreRows("audit-more", "Older actions", auditAddress(path, view.filter, view.entries[len(view.entries)-1].ID))
 	} else {
 		@moreRows("audit-more", "", "")
 	}

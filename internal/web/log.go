@@ -104,9 +104,7 @@ func parseLogQuery(values url.Values) logQuery {
 	} else if _, ok := findPeriod(key); ok {
 		q.period = key
 	}
-	if older, err := strconv.ParseInt(values.Get("before"), 10, 64); err == nil && older > 0 {
-		q.older = older
-	}
+	q.older = pageCursor(values)
 	// A view of past requests only cannot show new ones.
 	q.live = q.live && q.canFollow()
 	if q.live {
@@ -143,10 +141,7 @@ func (q logQuery) address(path string, extra ...string) string {
 	for i := 0; i+1 < len(extra); i += 2 {
 		values.Set(extra[i], extra[i+1])
 	}
-	if len(values) == 0 {
-		return path
-	}
-	return path + "?" + values.Encode()
+	return queryAddress(path, values)
 }
 
 // here is the address of path that shows the list as it is now: with the
