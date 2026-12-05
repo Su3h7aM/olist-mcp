@@ -151,7 +151,8 @@ func generate(data []byte) ([]byte, error) {
 				}
 				_, limit := params["query\x00limit"]
 				_, offset := params["query\x00offset"]
-				if (limit && offset) || isListSchema(body.Schema) {
+				// The category tree can contain multiple roots, although the spec describes one object.
+				if (limit && offset) || isListSchema(body.Schema) || op.ID == "ListarArvoreCategoriasAction" {
 					fmt.Fprint(&b, "List:true,")
 				}
 			}

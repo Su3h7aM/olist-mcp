@@ -11,7 +11,6 @@ import (
 // An empty list path uses the detail path. The flags limit a field to one response.
 type typedField struct {
 	column, cast, detailPath, listPath string
-	readDescription                    string
 	detailOnly, listOnly               bool
 	// money marks a numeric field that carries money in the contract. Every
 	// other numeric field is a quantity, a rate or a dimension, and the read

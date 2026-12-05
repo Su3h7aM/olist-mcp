@@ -210,3 +210,14 @@ func TestWriteMedia(t *testing.T) {
 		}
 	}
 }
+
+func TestGenerateCategoryTreeIsList(t *testing.T) {
+	spec := []byte(`{"paths":{"/categorias/todas":{"get":{"operationId":"ListarArvoreCategoriasAction","responses":{"200":{"content":{"application/json":{"schema":{"type":"object"}}}}}}}}}`)
+	output, err := generate(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(output), "List: true") {
+		t.Fatalf("category tree is not a list: %s", output)
+	}
+}

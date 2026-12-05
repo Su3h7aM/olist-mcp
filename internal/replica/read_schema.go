@@ -11,8 +11,7 @@ import (
 type FieldObservation struct {
 	List, Detail bool
 	// Money marks a numeric field that carries money in the contract.
-	Money       bool
-	Description string
+	Money bool
 }
 
 // FieldObservations returns a copy of the observation metadata for typed fields.
@@ -20,16 +19,10 @@ func (r ResourceSpec) FieldObservations() map[string]FieldObservation {
 	fields := make(map[string]FieldObservation, len(r.typedFields))
 	for _, field := range r.typedFields {
 		fields[field.column] = FieldObservation{
-			List: !field.detailOnly, Detail: !field.listOnly, Money: field.money, Description: field.readDescription,
+			List: !field.detailOnly, Detail: !field.listOnly, Money: field.money,
 		}
 	}
 	return fields
-}
-
-// ListWritesReference reports whether a resource's list store writes the key.
-// The registry supplies the upstream property that establishes each key.
-func (r ResourceSpec) ListWritesReference(column string) bool {
-	return r.ListOperation != "" && r.listReferencePaths[column] != ""
 }
 
 // ReadColumn is a column that the replica reader can select. Index names an
@@ -74,18 +67,6 @@ ORDER BY c.relname,a.attnum`, tables)
 		columns[table] = append(columns[table], column)
 	}
 	return columns, rows.Err()
-}
-
-// ReadCollectionCheck describes an extent filled by a separate child request.
-// The check column belongs to the parent, so an empty list still has a proof. A
-// collection with its own observation (D0079) proves it with that observation.
-func (r ResourceSpec) ReadCollectionCheck() (column, operation string) {
-	switch r.Name {
-	case ReceivableReceipts.Name, PayableReceipts.Name:
-		return "receipts_checked_at", r.Detail.Operation
-	default:
-		return "", ""
-	}
 }
 
 // IsReadDataColumn excludes replica bookkeeping and surrogate keys. Declared
