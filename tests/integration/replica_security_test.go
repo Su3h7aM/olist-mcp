@@ -15,8 +15,10 @@ import (
 // TestReplicaSecurityCatalog verifies across every migrated replica.* table that:
 // - gateway_replica_reader cannot login, bypass RLS, or access non-replica schemas,
 // - gateway_replica_reader holds no write privileges and no SELECT on raw columns,
-// - every replica.* table has RLS enabled, an account_isolation policy, and keep_account trigger,
-// - every business foreign key enforces the account ID.
+// - every replica.* table has RLS enabled,
+// - every account table has an account_isolation policy and keep_account trigger,
+// - every global code lookup holds no account data and only readers' global_read policy,
+// - every foreign key between replica tables enforces the account ID, unless its target is a code lookup.
 func TestReplicaSecurityCatalog(t *testing.T) {
 	dsn := os.Getenv("GATEWAY_TEST_DSN")
 	if dsn == "" {
@@ -79,15 +81,33 @@ SELECT count(*)
 		t.Errorf("gateway_replica_reader holds %d privileges on replica.*.raw columns", rawPrivs)
 	}
 
-	// Every base table in replica must have RLS enabled, account_isolation policy, and keep_account trigger.
+	// The global code lookups are the only tables without account data. The list
+	// comes from the registry, so no other table can skip the account checks.
+	lookups := codeLookupTables()
+	var safeLookups int
+	if err := pool.QueryRow(ctx, `
+SELECT count(*)
+  FROM pg_class c
+ WHERE c.relnamespace = 'replica'::regnamespace AND c.relname = ANY($1) AND c.relrowsecurity
+   AND NOT EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'account_id' AND NOT a.attisdropped)
+   AND ARRAY(SELECT p.policyname || ':' || p.cmd || ':' || array_to_string(p.roles, ',') FROM pg_policies p
+              WHERE p.schemaname = 'replica' AND p.tablename = c.relname) = ARRAY['global_read:SELECT:gateway_replica_reader']`, lookups).Scan(&safeLookups); err != nil {
+		t.Fatal(err)
+	}
+	if safeLookups != len(lookups) {
+		t.Errorf("safe code lookups = %d, want %d", safeLookups, len(lookups))
+	}
+
+	// Every base table in replica must have RLS enabled. Account tables also need
+	// the account_isolation policy and keep_account trigger.
 	rows, err := pool.Query(ctx, `
 SELECT c.relname,
        c.relrowsecurity,
        EXISTS (SELECT 1 FROM pg_policies p WHERE p.schemaname = 'replica' AND p.tablename = c.relname AND p.policyname = 'account_isolation'),
        EXISTS (SELECT 1 FROM pg_trigger tg WHERE tg.tgrelid = c.oid AND NOT tg.tgisinternal AND tg.tgname = 'keep_account')
   FROM pg_class c
- WHERE c.relnamespace = 'replica'::regnamespace AND c.relkind = 'r'
- ORDER BY c.relname`)
+ WHERE c.relnamespace = 'replica'::regnamespace AND c.relkind = 'r' AND NOT c.relname = ANY($1)
+ ORDER BY c.relname`, lookups)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -264,7 +264,7 @@ func init() {
 		{
 			Resource: Orders, Collections: []Collection{orderItemCollection}, typedFields: []typedField{
 				{column: "order_number", cast: "bigint", detailPath: "numeroPedido"},
-				{column: "status", cast: "bigint", detailPath: "situacao", enum: schemaProperties + "ObterPedidoModelResponse/properties/situacao"},
+				{column: "status", cast: "bigint", detailPath: "situacao", enum: schemaProperties + "ObterPedidoModelResponse/properties/situacao", lookup: orderStatusCodes.Table},
 				{column: "origin", cast: "bigint", detailPath: orderOriginPath, enum: schemaProperties + "ListagemPedidoModelResponse/properties/" + orderOriginPath},
 				{column: "total_value", cast: "numeric", detailPath: "valorTotalPedido", listPath: "valor", money: true},
 				{column: "created_at", detailPath: "data", listPath: "dataCriacao", transform: orderCalendarDate},

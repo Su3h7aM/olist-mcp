@@ -44,12 +44,12 @@ func TestDecodeCRMStageArray(t *testing.T) {
 	}
 }
 
-func TestObservationEnumUsesReviewedCode(t *testing.T) {
+func TestNormalizeEnumUsesReviewedCode(t *testing.T) {
 	const userType = schemaProperties + "UsuarioModelResponse/properties/tipo"
-	if got, err := observationEnum(json.RawMessage(`""`), userType); err != nil || got == nil || *got != "standard_user" {
+	if got, err := normalizeEnum(json.RawMessage(`""`), userType, nil); err != nil || got == nil || *got != "standard_user" {
 		t.Fatalf("empty upstream user type: %v, %v", got, err)
 	}
-	if _, err := observationEnum(json.RawMessage(`"unknown"`), userType); err == nil {
+	if _, err := normalizeEnum(json.RawMessage(`"unknown"`), userType, nil); err == nil {
 		t.Fatal("accepted unknown upstream user type")
 	}
 }

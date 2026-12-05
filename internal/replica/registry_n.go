@@ -30,7 +30,7 @@ var (
 )
 
 var purchaseOrderTypedFields = []typedField{
-	enumSlugNullable(typedField{column: "status", detailPath: "situacao", enum: purchaseOrderDetailStatusScope, listEnum: purchaseOrderListStatusScope}),
+	codeSlug(purchaseOrderStatusCodes, typedField{column: "status", detailPath: "situacao", enum: purchaseOrderDetailStatusScope, listEnum: purchaseOrderListStatusScope}),
 	{column: "name", detailPath: "contato,nome"},
 	{column: "number", detailPath: "numeroPedido", listPath: "numero"},
 	{column: "date", cast: "date", detailPath: "data"},

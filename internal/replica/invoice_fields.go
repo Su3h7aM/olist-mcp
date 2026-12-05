@@ -1,7 +1,7 @@
 package replica
 
 var invoiceFields = []typedField{
-	enumSlug(typedField{column: "status", detailPath: "situacao", enum: schemaProperties + "BaseNotaFiscalModel/properties/situacao"}),
+	codeSlug(invoiceStatusCodes, typedField{column: "status", detailPath: "situacao", enum: schemaProperties + "BaseNotaFiscalModel/properties/situacao"}),
 	enumSlug(typedField{column: "type", detailPath: "tipo", enum: schemaProperties + "BaseNotaFiscalModel/properties/tipo"}),
 	{column: "number", detailPath: "numero"},
 	{column: "series", detailPath: "serie"},

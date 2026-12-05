@@ -226,6 +226,9 @@ func replicaSnapshot(t *testing.T, pool *pgxpool.Pool) (map[uint32]uint32, map[u
 	return files, data
 }
 
+// replicaRelations returns the foreign keys between replica tables, which must all
+// enforce the account ID. The only exception is a foreign key to a global code
+// lookup: TestCodeLookupSeedAndReferences checks it.
 func replicaRelations(t *testing.T, pool *pgxpool.Pool) []replica.Relation {
 	t.Helper()
 	rows, err := pool.Query(t.Context(), `
@@ -233,10 +236,10 @@ SELECT child.relname, a.attname, parent.relname
 FROM pg_constraint fk
 JOIN pg_class child ON child.oid = fk.conrelid
 JOIN pg_class parent ON parent.oid = fk.confrelid
-JOIN pg_attribute account ON account.attrelid = parent.oid AND account.attname = 'account_id'
 JOIN pg_attribute a ON a.attrelid = child.oid AND a.attnum = fk.conkey[LEAST(2, cardinality(fk.conkey))]
 WHERE fk.contype = 'f' AND child.relnamespace = 'replica'::regnamespace AND parent.relnamespace = child.relnamespace
-ORDER BY child.relname, a.attname`)
+ AND NOT parent.relname = ANY($1)
+ORDER BY child.relname, a.attname`, codeLookupTables())
 	if err != nil {
 		t.Fatal(err)
 	}

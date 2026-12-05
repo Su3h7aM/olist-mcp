@@ -22,7 +22,7 @@ const (
 var ServiceOrders = Resource{Name: "service_orders", Label: "Service orders", Interval: 15 * time.Minute}
 
 var serviceOrderTypedFields = []typedField{
-	{column: "status", detailPath: "situacao"},
+	codeSlug(serviceOrderStatusCodes, typedField{column: "status", detailPath: "situacao", enum: serviceOrderDetailStatusScope, listEnum: serviceOrderListStatusScope}),
 	{column: "date", cast: "date", detailPath: "data"},
 	// Olist sends this local date-time without an offset.
 	{column: "expected_date", detailPath: "dataPrevista", transform: invoiceTimestamp},
@@ -164,24 +164,6 @@ func serviceOrderDependencies(body []byte) ([]Dependency, error) {
 	return deps, nil
 }
 
-func storeServiceOrderStatus(ctx context.Context, tx Tx, account string, id, revision int64, body []byte, scope, guard string) error {
-	var item fields
-	if json.Unmarshal(body, &item) != nil {
-		return telemetry.NewCause("invalid service order")
-	}
-	raw, present := item["situacao"]
-	if !present {
-		return nil
-	}
-	status, err := observationEnum(raw, scope)
-	if err != nil {
-		return err
-	}
-	_, err = tx.Exec(ctx, `UPDATE `+ServiceOrders.Table()+` SET status=$3
- WHERE account_id=$1 AND olist_id=$2 AND `+guard, account, id, status, revision)
-	return err
-}
-
 func storeServiceOrderPage(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64, _ bool) error {
 	if err := lockResource(ctx, tx, account); err != nil {
 		return err
@@ -232,9 +214,6 @@ func storeServiceOrderPage(ctx context.Context, tx Tx, account string, page List
 		if _, err := tx.Exec(ctx, statement, account, id, body, revision, contact, markers); err != nil {
 			return err
 		}
-		if err := storeServiceOrderStatus(ctx, tx, account, id, revision, body, serviceOrderListStatusScope, "list_revision=$4::bigint AND revision<=$4::bigint"); err != nil {
-			return err
-		}
 		if scan != 0 {
 			if err := ServiceOrders.setPosition(ctx, tx, account, id, scan, page.Page.Offset+int64(i), page.PartitionStart, body, ""); err != nil {
 				return err
@@ -282,10 +261,7 @@ func storeServiceOrderDetail(ctx context.Context, tx Tx, account string, upstrea
   deleted_at=NULL,missed_scans=0,detail_pending=false,detail_checked_at=excluded.detail_checked_at,
   olist_updated_at=COALESCE(excluded.olist_updated_at,s.olist_updated_at)`+strings.Join(assignments, "")+typed.assignments+`
  WHERE replica.observation_is_current(s.revision,excluded.revision,s.olist_updated_at,excluded.olist_updated_at)`, args...)
-	if err != nil {
-		return err
-	}
-	return storeServiceOrderStatus(ctx, tx, account, id, revision, body, serviceOrderDetailStatusScope, "revision=$4::bigint")
+	return err
 }
 
 func StoreServiceOrderMarkers(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {

@@ -16,10 +16,6 @@ const (
 	causeCRMTimestamp = "invalid CRM timestamp"
 )
 
-func observationEnum(raw json.RawMessage, scope string) (*string, error) {
-	return normalizeEnum(raw, scope, nil)
-}
-
 func normalizeEnum(raw json.RawMessage, scope string, aliases map[string]string) (*string, error) {
 	if len(raw) == 0 || string(raw) == "null" {
 		return nil, nil

@@ -40,10 +40,10 @@ var shipmentPackageFields = []typedField{
 	{column: "issue_date", detailPath: "dataEmissao", transform: invoiceTimestamp},
 	{column: "sale_number", cast: "bigint", detailPath: "venda,numero"},
 	{column: "sale_date", cast: "date", detailPath: "venda,data"},
-	enumSlug(typedField{column: "sale_status", detailPath: "venda,situacao", enum: shipmentSaleStatusScope}),
+	codeSlug(orderStatusCodes, typedField{column: "sale_status", detailPath: "venda,situacao", enum: shipmentSaleStatusScope}),
 	{column: "invoice_number", cast: "bigint", detailPath: "notaFiscal,numero"},
 	{column: "invoice_date", cast: "date", detailPath: "notaFiscal,data"},
-	enumSlug(typedField{column: "invoice_status", detailPath: "notaFiscal,situacao", enum: invoiceStatusScope}),
+	codeSlug(invoiceStatusCodes, typedField{column: "invoice_status", detailPath: "notaFiscal,situacao", enum: invoiceStatusScope}),
 	// Packaging has no readable Olist target, so its identity is data.
 	{column: "packaging_id", cast: "bigint", detailPath: "volume,embalagem,id"},
 	enumSlug(typedField{column: "packaging_type", detailPath: "volume,embalagem,tipo", enum: packagingTypeScope}),

@@ -19,6 +19,8 @@ type typedField struct {
 	// generated fields are calculated by PostgreSQL from the stored payload.
 	generated      bool
 	enum, listEnum string
+	// lookup names the global code table that the column refers to.
+	lookup string
 	// enumAliases normalize observed spellings to contract codes before lookup.
 	enumAliases map[string]string
 	// Custom enum writers apply their own observation guards.
@@ -114,36 +116,50 @@ func projectInsert(fields []typedField) typedProjection {
 // the list and the detail write the same slugs. The column rejects the empty
 // slug of an unknown upstream code.
 func enumSlug(field typedField) typedField {
-	return enumSlugWithUnknown(field, "''")
+	return enumSlugWithUnknown(field, func(string) string { return "''" })
 }
 
 // enumSlugNullable keeps an undocumented upstream code in raw without writing
 // an empty slug that would fail the column check.
 func enumSlugNullable(field typedField) typedField {
-	return enumSlugWithUnknown(field, "NULL")
+	return enumSlugWithUnknown(field, func(string) string { return "NULL" })
 }
 
-func enumSlugWithUnknown(field typedField, unknown string) typedField {
+func enumSlugWithUnknown(field typedField, unknown func(value string) string) typedField {
 	scope := field.enum
 	codes := make(map[string]string)
-	for _, item := range vocabulary.Inventory() {
-		if item.Kind == vocabulary.Enum && item.Scope == scope {
-			slug, ok := vocabulary.English(item.Kind, scope, item.Olist)
-			if !ok {
-				panic("unmapped enum: " + item.Key.String())
-			}
-			codes[item.Olist] = slug
-		}
-	}
-	if len(codes) == 0 {
-		panic("unknown enum scope: " + scope)
+	for _, item := range scopeEnums(scope) {
+		codes[item.olist] = item.slug
 	}
 	body, _ := json.Marshal(codes)
 	lookup := "'" + strings.ReplaceAll(string(body), "'", "''") + "'::jsonb"
 	field.enumSQL = func(value string) string {
-		return "CASE WHEN " + value + " IS NOT NULL THEN COALESCE(" + lookup + "->>(" + value + ")," + unknown + ") END"
+		return "CASE WHEN " + value + " IS NOT NULL THEN COALESCE(" + lookup + "->>(" + value + ")," + unknown(value) + ") END"
 	}
 	return field
+}
+
+// scopeEnum is one reviewed member of a contract enum.
+type scopeEnum struct{ olist, slug, label string }
+
+// scopeEnums returns the members of a contract scope. It panics on a scope or a
+// member that the vocabulary does not name, because the registry is static.
+func scopeEnums(scope string) []scopeEnum {
+	var members []scopeEnum
+	for _, item := range vocabulary.Inventory() {
+		if item.Kind != vocabulary.Enum || item.Scope != scope {
+			continue
+		}
+		slug, ok := vocabulary.English(item.Kind, scope, item.Olist)
+		if !ok {
+			panic("unmapped enum: " + item.Key.String())
+		}
+		members = append(members, scopeEnum{item.Olist, slug, item.Label})
+	}
+	if len(members) == 0 {
+		panic("unknown enum scope: " + scope)
+	}
+	return members
 }
 
 // payloadValue reads one scalar of the payload r and casts it to its column type.
