@@ -47,11 +47,21 @@ func (s *cycle) children(ctx context.Context, work *jobs.Work, state Checkpoint,
 		return s.save(work, state, now, false, nil)
 	}
 	parent, revision, offset := state.Parent, state.ParentRevision, state.ParentOffset
+	var parentLive bool
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM `+s.spec.Parent.Table()+` WHERE account_id=$1 AND olist_id=$2 AND deleted_at IS NULL)`, work.AccountID, parent).Scan(&parentLive); err != nil {
+		return err
+	}
+	if !parentLive {
+		return s.skipParent(work, state, now)
+	}
 	var res *olist.Response
 	defer func() { failure = observationFailure(failure, s.spec.ListOperation, res, parent, &offset) }()
 	res, page, err := s.readChildPage(ctx, work.AccountID, s.spec.ListOperation, []int64{parent}, offset, nil, s.spec.DecodePage)
 	if err != nil {
 		return err
+	}
+	if res.Status == http.StatusNotFound {
+		return s.skipParent(work, state, now)
 	}
 	if res.Status != http.StatusOK {
 		return errUpstreamStatus
@@ -136,4 +146,9 @@ func paged(op catalog.Operation) bool {
 		}
 	}
 	return limit && offset
+}
+
+func (s *cycle) skipParent(work *jobs.Work, state Checkpoint, now time.Time) error {
+	state.ParentCursor, state.Parent, state.ParentRevision, state.ParentOffset, state.ParentTotal = state.Parent, 0, 0, 0, 0
+	return s.save(work, state, now, false, nil)
 }

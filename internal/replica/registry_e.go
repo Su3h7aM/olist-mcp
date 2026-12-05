@@ -294,7 +294,7 @@ func productRelatedReads(id int64, body []byte) ([]RelatedRead, error) {
 		if json.Unmarshal(variant, &row) != nil || row.id("id") <= 0 {
 			return nil, errors.New("invalid product variant")
 		}
-		reads = append(reads, RelatedRead{Operation: ListProductVariantCosts,
+		reads = append(reads, RelatedRead{Resource: productVariantCosts.Name, Operation: ListProductVariantCosts,
 			PathIDs: map[string]int64{"idProduto": id, "idVariacao": row.id("id")}})
 	}
 	return reads, nil

@@ -346,7 +346,7 @@ func shipmentRelatedReads(_ int64, body []byte) ([]RelatedRead, error) {
 		id := sale.ID()
 		if id > 0 && !seen[id] {
 			seen[id] = true
-			reads = append(reads, RelatedRead{Operation: GetOrder, PathIDs: map[string]int64{"idPedido": id}})
+			reads = append(reads, RelatedRead{Resource: Orders.Name, Operation: GetOrder, PathIDs: map[string]int64{"idPedido": id}})
 		}
 	}
 	return reads, nil

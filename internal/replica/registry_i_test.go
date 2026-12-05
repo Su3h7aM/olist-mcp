@@ -109,7 +109,7 @@ func TestShipmentDependencies(t *testing.T) {
 		}
 	}
 	reads, err := shipmentRelatedReads(42, body)
-	if err != nil || !reflect.DeepEqual(reads, []RelatedRead{{Operation: GetOrder, PathIDs: map[string]int64{"idPedido": 7}}}) {
+	if err != nil || !reflect.DeepEqual(reads, []RelatedRead{{Resource: Orders.Name, Operation: GetOrder, PathIDs: map[string]int64{"idPedido": 7}}}) {
 		t.Fatalf("related reads = %+v, error %v", reads, err)
 	}
 	if deps, err := shipmentDependencies([]byte(`{"id":42,"expedicoes":[]}`)); err != nil || len(deps) != 0 {

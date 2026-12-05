@@ -259,6 +259,9 @@ func recordsText(resource admin.ResourceSync) string {
 	if total := resource.OlistTotal; total != nil && !listing && (loading || *total != resource.Records) {
 		text += " · Olist reports " + grouped(*total)
 	}
+	if resource.Backoff > 0 {
+		text += " · " + grouped(resource.Backoff) + " waiting to retry"
+	}
 	return text
 }
 

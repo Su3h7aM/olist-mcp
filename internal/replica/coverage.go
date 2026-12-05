@@ -107,8 +107,10 @@ func (r Resource) RefreshLoadState(ctx context.Context, tx Tx, account string) e
 	}
 	pending := "false"
 	if r.HasDetailStage() {
-		pending = `EXISTS (SELECT FROM ` + r.Table() + `
- WHERE account_id=$1 AND deleted_at IS NULL AND missed_scans=0 AND ` + PendingListDetail + `)`
+		pending = `EXISTS (SELECT FROM ` + r.Table() + ` AS detail_row
+ WHERE account_id=$1 AND deleted_at IS NULL AND missed_scans=0 AND ` + PendingListDetail + `
+ AND NOT EXISTS (SELECT FROM replica_row_failures f WHERE f.account_id=detail_row.account_id
+ AND f.resource=$2 AND f.olist_id=detail_row.olist_id AND f.retry_at>statement_timestamp()))`
 	}
 	_, err := tx.Exec(ctx, `UPDATE replica_coverage SET initial_load_done=
  (COALESCE(initial_load_done,false) OR (list_observed_at IS NOT NULL AND NOT (`+pending+`)))

@@ -2,7 +2,6 @@ package sync
 
 import (
 	"context"
-	"net/http"
 
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
@@ -22,6 +21,9 @@ type observation struct {
 	// inside the window.
 	bounds replica.WindowRange
 }
+
+// refused reports whether Olist refused the read. It has nothing to store.
+func (o observation) refused() bool { return classifyDependency(o.status) == dependencyRefused }
 
 func (o observation) failure(err error) error {
 	return observationFailure(err, o.operation, &olist.Response{Status: o.status}, o.id, nil)
@@ -63,16 +65,19 @@ func (s *cycle) reference(ctx context.Context, account string, dep replica.Depen
 	if err != nil {
 		return nil, err
 	}
-	switch res.Status {
-	case http.StatusForbidden, http.StatusNotFound:
+	record := &observation{resource: dep.Resource, operation: operation, id: dep.ID, revision: revision, body: res.Body, status: res.Status}
+	switch classifyDependency(res.Status) {
+	case dependencyMissing:
+		return nil, nil
+	case dependencyRefused:
 		// An order grant from Olist can expose an embedded ref without letting the
 		// Gateway open the referenced resource on its own.
-		return nil, nil
-	case http.StatusOK:
+		return record, nil
+	case dependencyLoaded:
 		if replica.ReferenceID(res.Body) != dep.ID {
 			return nil, telemetry.NewCause("reference detail identity does not match the request")
 		}
-		return &observation{resource: dep.Resource, operation: operation, id: dep.ID, revision: revision, body: res.Body, status: res.Status}, nil
+		return record, nil
 	default:
 		return nil, errUpstreamStatus
 	}

@@ -76,6 +76,7 @@ type ResourceSync struct {
 	Failure   SyncFailure
 	// Records is the number of records in the replica.
 	Records int64
+	Backoff int64
 	// OlistTotal is the number of records that Olist reported for the last full
 	// list; nil when unknown.
 	OlistTotal *int64
@@ -224,6 +225,7 @@ func (s *Sync) Status(ctx context.Context, now time.Time) ([]AccountSync, error)
 				status = resourceSync(resource, row, count, now)
 			}
 			status.Records = count.Records
+			status.Backoff = count.Backoff
 			if checkpoint, ok := checkpoints[at]; ok {
 				if total, known := checkpoint.ReportedTotal(); known {
 					status.OlistTotal = &total

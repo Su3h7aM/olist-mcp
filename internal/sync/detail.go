@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -54,18 +56,12 @@ func (s cycle) runDetail(ctx context.Context, work *jobs.Work) (err error) {
 		}
 		return nil
 	}
-	if err != nil && ctx.Err() == nil {
-		message := telemetry.CauseText(err)
-		if message == "" {
-			message = s.spec.Resource.SyncFailure()
-		}
-		if errors.Is(err, jobs.ErrPauseAccount) {
-			message = replica.CoverageAuthorizationRequired
-		}
+	// A deferred row already committed its coverage and released the lease. The
+	// error goes on to the runner only to be reported.
+	if _, deferred := errors.AsType[*deferredRow](err); !deferred && err != nil && ctx.Err() == nil {
+		message := s.coverageMessage(err)
 		if saveErr := work.SaveCheckpoint(time.Time{}, func(ctx context.Context, tx jobs.Tx) (json.RawMessage, error) {
-			_, e := tx.Exec(ctx, `INSERT INTO replica_coverage (account_id,resource,last_error) VALUES ($1,$2,$3)
-   ON CONFLICT (account_id,resource) DO UPDATE SET last_error=excluded.last_error`, work.AccountID, s.spec.Resource.Name, message)
-			return nil, e
+			return nil, recordCoverageError(ctx, tx, work.AccountID, s.spec.Resource.Name, message)
 		}); saveErr != nil {
 			err = errors.Join(stageFailure(stageCheckpoint, telemetry.WrapCause("record sync coverage failure", saveErr)), err)
 		}
@@ -89,6 +85,14 @@ func (s *cycle) detail(ctx context.Context, work *jobs.Work, state Checkpoint, n
 func (s *cycle) drainDetails(ctx context.Context, work *jobs.Work, state Checkpoint, now time.Time) error {
 	state.Related = nil
 	next := now.Add(s.spec.Resource.Interval)
+	var retryDelay *time.Duration
+	if err := s.pool.QueryRow(ctx, `SELECT min(retry_at)-statement_timestamp() FROM replica_row_failures
+ WHERE account_id=$1 AND resource=$2 AND retry_at>statement_timestamp()`, work.AccountID, s.spec.Name).Scan(&retryDelay); err != nil {
+		return err
+	}
+	if retryDelay != nil && now.Add(*retryDelay).Before(next) {
+		next = now.Add(*retryDelay)
+	}
 	if s.spec.Detail.Refresh.Batch > 0 && state.LastRefresh.IsZero() {
 		state.LastRefresh = now
 	}
@@ -127,7 +131,12 @@ func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoin
 		return err
 	}
 	var res *olist.Response
-	defer func() { failure = observationFailure(failure, policy.Operation, res, id, nil) }()
+	defer func() {
+		failure = observationFailure(failure, policy.Operation, res, id, nil)
+		if failure != nil && ctx.Err() == nil && !errors.Is(failure, replica.ErrSweepChanged) {
+			failure = s.deferRow(work, state, now, id, failure, false)
+		}
+	}()
 	revision, err := replica.ReserveRevision(ctx, s.pool)
 	if err != nil {
 		return err
@@ -156,7 +165,10 @@ func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoin
 		return s.save(work, state, now, false, func(ctx context.Context, tx jobs.Tx) error {
 			_, err := tx.Exec(ctx, `UPDATE `+table+` SET detail=NULL,detail_pending=false,detail_checked_at=statement_timestamp()`+policy.MissingFields+`
     WHERE account_id=$1 AND olist_id=$2 AND list_revision IS NOT DISTINCT FROM $3 AND revision < $4`+policy.MissingGuard, work.AccountID, id, listRevision, revision)
-			return err
+			if err != nil {
+				return err
+			}
+			return clearRowFailure(ctx, tx, work.AccountID, s.spec.Name, id)
 		})
 	}
 	if res.Status != http.StatusOK {
@@ -188,6 +200,9 @@ func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoin
 	}
 	return s.save(work, state, now, true, func(ctx context.Context, tx jobs.Tx) error {
 		for _, dep := range deps {
+			if dep.refused() {
+				continue
+			}
 			if _, err := replica.StoreRecord(ctx, tx, work.AccountID, dep.resource, dep.revision, dep.body, true); err != nil {
 				return dep.failure(err)
 			}
@@ -196,6 +211,10 @@ func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoin
 			return err
 		}
 		for _, child := range children {
+			// A refused collection keeps the rows that are stored.
+			if child.refused() {
+				continue
+			}
 			spec, ok := replica.ResourceByName(child.resource)
 			if !ok {
 				return telemetry.NewCause("unknown child observation")
@@ -212,6 +231,17 @@ func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoin
 			}
 			if err != nil {
 				return child.failure(err)
+			}
+		}
+		// After the stores, which take the account lock before any coverage row.
+		for _, read := range slices.Concat(deps, children) {
+			if err := recordDependencyAccess(ctx, tx, work.AccountID, read.resource, read.refused()); err != nil {
+				return err
+			}
+		}
+		if state.Related == nil {
+			if err := clearRowFailure(ctx, tx, work.AccountID, s.spec.Name, id); err != nil {
+				return err
 			}
 		}
 		if rolling && policy.Refresh.InvalidateMarkers {
@@ -232,8 +262,11 @@ func PendingDetailQuery(spec replica.ResourceSpec, account string, rolling bool,
 		condition = "NOT detail_pending AND list_item IS NOT NULL AND (detail_checked_at IS NULL OR detail_checked_at < $2)"
 		args = append(args, refreshBefore)
 	}
-	query := `SELECT olist_id,list_revision FROM ` + spec.Resource.Table() + `
+	args = append(args, spec.Name)
+	query := `SELECT olist_id,list_revision FROM ` + spec.Resource.Table() + ` AS detail_row
  WHERE account_id=$1 AND ` + condition + ` AND missed_scans=0 AND deleted_at IS NULL
+ AND NOT EXISTS (SELECT FROM replica_row_failures f WHERE f.account_id=detail_row.account_id
+ AND f.resource=$` + fmt.Sprint(len(args)) + ` AND f.olist_id=detail_row.olist_id AND f.retry_at>statement_timestamp())
  ORDER BY ` + spec.Detail.DetailOrder(rolling) + ` LIMIT 1`
 	return query, args
 }

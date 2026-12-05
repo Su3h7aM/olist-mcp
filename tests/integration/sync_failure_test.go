@@ -4,6 +4,7 @@ package integration
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -124,9 +125,12 @@ func TestFailedSyncJobIsLogged(t *testing.T) {
 
 func TestSyncFailureClearsBeforeCycleEnds(t *testing.T) {
 	e, company := newEnv(t, nil), companies[0]
-	e.olist.reply("/contatos", `{"itens":[{"id":1},{"id":2}],"paginacao":{"limit":100,"offset":0,"total":2}}`)
-	e.olist.reply("/contatos/1", `{"id":1,"nome":"First contact"}`)
-	e.olist.reply("/contatos/2", `{"id":2,"nome":"Second contact"}`)
+	// Two details fail and two stay pending behind them, so the cycle is still
+	// incomplete at every check.
+	e.olist.reply("/contatos", `{"itens":[{"id":1},{"id":2},{"id":3},{"id":4}],"paginacao":{"limit":100,"offset":0,"total":4}}`)
+	for id := 1; id <= 4; id++ {
+		e.olist.reply(fmt.Sprintf("/contatos/%d", id), fmt.Sprintf(`{"id":%d,"nome":"Contact"}`, id))
+	}
 	list, releaseList := context.WithCancel(t.Context())
 	defer releaseList()
 	failed, releaseFailed := context.WithCancel(t.Context())
@@ -182,8 +186,10 @@ func TestSyncFailureClearsBeforeCycleEnds(t *testing.T) {
 	}
 	checkCoverage("")
 	releaseFailed()
-	if retried := waitForCall(); retried != first {
-		t.Fatalf("retried %q, want %q", retried, first)
+	// The failed row waits in backoff, so the job goes on with another row.
+	second := waitForCall()
+	if second == first {
+		t.Fatalf("the job did not advance past %q", first)
 	}
 	line := waitSyncLog(t, e, "replica sync job failed")
 	const reason = "unexpected Olist response status"
@@ -195,11 +201,11 @@ func TestSyncFailureClearsBeforeCycleEnds(t *testing.T) {
 	}
 	checkCoverage(reason)
 	releaseRetry()
-	if other := waitForCall(); other == first {
-		t.Fatalf("the job did not advance past %q", first)
+	if third := waitForCall(); third == first || third == second {
+		t.Fatalf("third detail request = %q, want a row that was not read", third)
 	}
 	checkCoverage("")
-	// A later failure must restore the error before its retry starts.
+	// A later failure must restore the error before the next request starts.
 	hold, releaseHold := context.WithCancel(t.Context())
 	defer releaseHold()
 	e.olist.script(company, fault{hang: true, release: hold.Done()})

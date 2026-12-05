@@ -87,7 +87,8 @@ func TestInvoiceSync(t *testing.T) {
 		}
 	})
 	kind := replicasync.JobKind(replica.SyncedResource("invoices"))
-	run := func(account string, after time.Time) time.Time {
+	// listed runs one list cycle and waits until the load state records it.
+	listed := func(account string, after time.Time) time.Time {
 		t.Helper()
 		id, err := queue.Enqueue(ctx, jobs.Request{Kind: kind, AccountID: account, IdempotencyKey: kind})
 		if err != nil {
@@ -104,7 +105,6 @@ func TestInvoiceSync(t *testing.T) {
 			var finished time.Time
 			if err := pool.QueryRow(deadline, `SELECT last_sync FROM replica_coverage
  WHERE account_id=$1 AND resource='invoices' AND initial_load_done AND last_sync>$2`, account, after).Scan(&finished); err == nil {
-				waitDetailDrained(t, ctx, pool, account, replica.SyncedResource("invoices"))
 				return finished
 			}
 			time.Sleep(10 * time.Millisecond)
@@ -115,9 +115,28 @@ func TestInvoiceSync(t *testing.T) {
 		t.Fatalf("invoice sync did not finish: state %s, checkpoint %s", state, checkpoint)
 		return time.Time{}
 	}
-	first := run(firstReplicaAccount, time.Time{})
+	run := func(account string, after time.Time) time.Time {
+		t.Helper()
+		finished := listed(account, after)
+		waitDetailDrained(t, ctx, pool, account, replica.SyncedResource("invoices"))
+		return finished
+	}
+	// The failed item read puts the invoice in backoff. The coverage keeps the
+	// failure while the invoice waits.
+	first := listed(firstReplicaAccount, time.Time{})
+	var failure string
+	var waiting bool
+	if err := pool.QueryRow(ctx, `SELECT COALESCE(c.last_error,''), i.detail_pending FROM replica_row_failures f
+ JOIN replica_coverage c ON c.account_id=f.account_id AND c.resource=f.resource
+ JOIN replica.invoices i ON i.account_id=f.account_id AND i.olist_id=f.olist_id
+ WHERE f.account_id=$1 AND f.resource='invoices'`, firstReplicaAccount).Scan(&failure, &waiting); err != nil || failure != "unexpected Olist response status" || !waiting {
+		t.Fatalf("deferred invoice: coverage %q, pending %t: %v", failure, waiting, err)
+	}
+	expireRowBackoff(t, pool, replicasync.DetailJobKind(replica.SyncedResource("invoices")))
+	waitDetailDrained(t, ctx, pool, firstReplicaAccount, replica.SyncedResource("invoices"))
 	run(secondReplicaAccount, time.Time{})
-	if detailCalls.Load() != 2 || retryChild.Load() != 3 {
+	// The retry of a row reads its parent detail again.
+	if detailCalls.Load() != 3 || retryChild.Load() != 3 {
 		t.Fatalf("detail calls %d, item calls %d", detailCalls.Load(), retryChild.Load())
 	}
 	for _, account := range []string{firstReplicaAccount, secondReplicaAccount} {

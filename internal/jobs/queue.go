@@ -18,11 +18,16 @@ import (
 
 const cleanupTimeout = 5 * time.Second
 
+const unavailableBackoff = 6 * time.Hour
+
 // ErrLeaseLost means the worker can no longer commit work for this job.
 var ErrLeaseLost = telemetry.NewCause("job lease lost")
 
 // ErrPauseAccount tells the runner to pause the account and release the job.
 var ErrPauseAccount = telemetry.NewCause("pause job account")
+
+// ErrResourceUnavailable means the account cannot access a sync resource.
+var ErrResourceUnavailable = telemetry.NewCause("Olist resource not available for account")
 
 // DetailKindSuffix marks a job kind that drains details after a list. The
 // sync package builds its detail kinds with this suffix; the queue claims a
@@ -310,6 +315,11 @@ func (l *lease) finish(ctx context.Context, result error, config Config) error {
 	}
 	defer rollback(tx)
 	pause := errors.Is(result, ErrPauseAccount)
+	unavailable := errors.Is(result, ErrResourceUnavailable)
+	delay := config.backoff(l.job.Attempts)
+	if unavailable {
+		delay = unavailableBackoff
+	}
 	if pause {
 		if err := setPaused(ctx, tx, l.job.AccountID, true); err != nil {
 			return err
@@ -322,13 +332,13 @@ func (l *lease) finish(ctx context.Context, result error, config Config) error {
 		    FROM jobs WHERE id=$1
 		)
 		UPDATE jobs SET
-		    state=CASE WHEN failed AND attempts+1 >= $5 THEN 'dead' ELSE 'pending' END,
-		    attempts=CASE WHEN failed THEN attempts+1 ELSE attempts END,
+		    state=CASE WHEN failed AND NOT $8 AND attempts+1 >= $5 THEN 'dead' ELSE 'pending' END,
+		    attempts=CASE WHEN failed AND $8 THEN 1 WHEN failed THEN attempts+1 ELSE attempts END,
 		    next_run_at=CASE WHEN failed THEN clock_timestamp() + ($6::bigint * interval '1 microsecond') ELSE next_run_at END,
 		    last_error=CASE WHEN failed THEN $7 ELSE last_error END,
 		    lease_owner=NULL, lease_expires_at=NULL
 	FROM outcome WHERE id=$1 AND lease_owner=$2`, l.job.ID, l.owner, !pause, l.job.AccountID,
-		config.MaxAttempts, config.backoff(l.job.Attempts).Microseconds(), failureReason(result))
+		config.MaxAttempts, delay.Microseconds(), failureReason(result), unavailable)
 	if err := checkLease(tag, err); err != nil {
 		return err
 	}

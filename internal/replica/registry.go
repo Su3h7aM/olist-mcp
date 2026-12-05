@@ -195,6 +195,9 @@ func (p DetailPolicy) DetailOrder(rolling bool) string {
 type RelatedRead struct {
 	Operation string
 	PathIDs   map[string]int64
+	// Resource names the resource that the route reads. A refusal of the route
+	// is recorded on its coverage.
+	Resource string
 }
 
 // DetailRefresh describes a bounded sweep of records whose list did not change.

@@ -117,16 +117,9 @@ func (s cycle) runList(ctx context.Context, work *jobs.Work) (err error) {
 		return nil
 	}
 	if err != nil && ctx.Err() == nil {
-		message := telemetry.CauseText(err)
-		if message == "" {
-			message = s.spec.Resource.SyncFailure()
-		}
-		if errors.Is(err, jobs.ErrPauseAccount) {
-			message = replica.CoverageAuthorizationRequired
-		}
+		message := s.coverageMessage(err)
 		if saveErr := work.SaveCheckpoint(time.Time{}, func(ctx context.Context, tx jobs.Tx) (json.RawMessage, error) {
-			_, e := tx.Exec(ctx, `INSERT INTO replica_coverage (account_id,resource,last_error) VALUES ($1,$2,$3)
-   ON CONFLICT (account_id,resource) DO UPDATE SET last_error=excluded.last_error`, work.AccountID, s.spec.Resource.Name, message)
+			e := recordCoverageError(ctx, tx, work.AccountID, s.spec.Resource.Name, message)
 			if e != nil || s.calls == (callTotals{}) {
 				return nil, e
 			}
@@ -223,10 +216,12 @@ func (s *cycle) saveDynamic(work *jobs.Work, state *Checkpoint, readSucceeded bo
 }
 
 func (s *cycle) clearCoverageError(ctx context.Context, tx jobs.Tx, work *jobs.Work, readSucceeded bool) error {
-	// Only an Olist read can prove that authorization works again.
+	// Only an Olist read can prove that authorization works again, or that a
+	// failure is over while rows still wait for their retry.
 	_, err := tx.Exec(ctx, `UPDATE replica_coverage SET last_error=NULL
- WHERE account_id=$1 AND resource=$2 AND last_error IS NOT NULL AND ($3 OR last_error<>$4)`,
-		work.AccountID, s.spec.Resource.Name, readSucceeded, replica.CoverageAuthorizationRequired)
+ WHERE account_id=$1 AND resource=$2 AND last_error IS NOT NULL AND ($3 OR (last_error NOT IN ($4,$5)
+ AND NOT EXISTS (SELECT FROM replica_row_failures f WHERE f.account_id=$1 AND f.resource=$2)))`,
+		work.AccountID, s.spec.Resource.Name, readSucceeded, replica.CoverageAuthorizationRequired, telemetry.CauseText(jobs.ErrResourceUnavailable))
 	return err
 }
 
@@ -487,6 +482,9 @@ var errUpstreamStatus = telemetry.NewCause("unexpected Olist response status")
 func observationFailure(err error, operation string, res *olist.Response, id int64, offset *int64) error {
 	if err == nil {
 		return nil
+	}
+	if res != nil && res.Status == http.StatusForbidden {
+		err = jobs.ErrResourceUnavailable
 	}
 	failure := &telemetry.Failure{Cause: err, RecordID: id, Offset: offset}
 	if _, valid := catalog.ByID(operation); valid {

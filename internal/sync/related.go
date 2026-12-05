@@ -21,7 +21,12 @@ func (s *cycle) loadRelated(ctx context.Context, work *jobs.Work, state Checkpoi
 	}
 	request := pending.Reads[0]
 	var res *olist.Response
-	defer func() { failure = observationFailure(failure, request.Operation, res, pending.ID, nil) }()
+	defer func() {
+		failure = observationFailure(failure, request.Operation, res, pending.ID, nil)
+		if failure != nil && ctx.Err() == nil {
+			failure = s.deferRow(work, state, now, pending.ID, failure, true)
+		}
+	}()
 	var current bool
 	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM `+s.spec.Table()+`
  WHERE account_id=$1 AND olist_id=$2 AND revision=$3 AND deleted_at IS NULL)`, work.AccountID, pending.ID, pending.Revision).Scan(&current); err != nil {
@@ -49,17 +54,33 @@ func (s *cycle) loadRelated(ctx context.Context, work *jobs.Work, state Checkpoi
 	if len(pending.Reads) == 0 {
 		state.Related = nil
 	}
-	switch status {
-	case http.StatusOK:
-		return s.save(work, state, now, true, func(ctx context.Context, tx jobs.Tx) error {
-			return s.spec.Detail.StoreRelated(ctx, tx, work.AccountID, pending.ID, pending.Revision, request, revision, body)
-		})
-	case http.StatusNotFound, http.StatusForbidden:
-		// The parent can still supply the embedded record.
-		return s.save(work, state, now, false, nil)
-	default:
+	answer := classifyDependency(status)
+	if answer == dependencyFailed {
 		return errUpstreamStatus
 	}
+	// A missing or refused record keeps what the parent embeds.
+	loaded := answer == dependencyLoaded
+	resource := request.Resource
+	if resource == "" {
+		// A checkpoint that was saved before reads named their resource.
+		resource = s.spec.Name
+	}
+	return s.save(work, state, now, loaded, func(ctx context.Context, tx jobs.Tx) error {
+		if loaded {
+			if err := s.spec.Detail.StoreRelated(ctx, tx, work.AccountID, pending.ID, pending.Revision, request, revision, body); err != nil {
+				return err
+			}
+		}
+		if answer != dependencyMissing {
+			if err := recordDependencyAccess(ctx, tx, work.AccountID, resource, answer == dependencyRefused); err != nil {
+				return err
+			}
+		}
+		if state.Related == nil {
+			return clearRowFailure(ctx, tx, work.AccountID, s.spec.Name, pending.ID)
+		}
+		return nil
+	})
 }
 
 // relatedPathIDs returns the path values of a related read in path order. The

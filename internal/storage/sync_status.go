@@ -85,6 +85,7 @@ type ReplicaCount struct {
 	// gave, and Pending those of them whose detail is not loaded.
 	Records, Listed, Pending int64
 	OldestDetailCheck        *time.Time
+	Backoff                  int64
 }
 
 // ReplicaCounts counts the records of every account and synced resource.
@@ -98,7 +99,9 @@ func (s *Store) ReplicaCounts(ctx context.Context) ([]ReplicaCount, error) {
 			oldest = "min(detail_checked_at) FILTER (WHERE list_item IS NOT NULL)"
 		}
 		queries = append(queries, fmt.Sprintf(`SELECT account_id::text,$%d::text,count(*),count(list_item),
- %s,%s FROM %s WHERE deleted_at IS NULL AND missed_scans=0 GROUP BY account_id`, i+1, pending, oldest, resource.Table()))
+ %s,%s,count(*) FILTER (WHERE EXISTS (SELECT FROM replica_row_failures f WHERE f.account_id=detail_row.account_id
+ AND f.olist_id=detail_row.olist_id AND f.resource=$%d AND f.retry_at>statement_timestamp())) FROM %s AS detail_row
+ WHERE deleted_at IS NULL AND missed_scans=0 GROUP BY account_id`, i+1, pending, oldest, i+1, resource.Table()))
 		names = append(names, resource.Name)
 	}
 	rows, err := s.pool.Query(ctx, strings.Join(queries, " UNION ALL "), names...)

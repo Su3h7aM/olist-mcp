@@ -102,8 +102,8 @@ func TestProductRelatedReads(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []RelatedRead{
-		{Operation: ListProductVariantCosts, PathIDs: map[string]int64{"idProduto": 800, "idVariacao": 9001}},
-		{Operation: ListProductVariantCosts, PathIDs: map[string]int64{"idProduto": 800, "idVariacao": 9002}},
+		{Resource: productVariantCosts.Name, Operation: ListProductVariantCosts, PathIDs: map[string]int64{"idProduto": 800, "idVariacao": 9001}},
+		{Resource: productVariantCosts.Name, Operation: ListProductVariantCosts, PathIDs: map[string]int64{"idProduto": 800, "idVariacao": 9002}},
 	}
 	if !reflect.DeepEqual(reads, want) {
 		t.Fatalf("reads = %+v, want %+v", reads, want)

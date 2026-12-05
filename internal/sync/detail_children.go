@@ -33,7 +33,7 @@ func (s *cycle) loadChildren(ctx context.Context, account string, parentID, pare
 		if err != nil {
 			return nil, observationFailure(err, spec.Detail.Operation, nil, parentID, nil)
 		}
-		if status != http.StatusOK {
+		if answer := classifyDependency(status); answer != dependencyLoaded && answer != dependencyRefused {
 			return nil, observationFailure(errUpstreamStatus, spec.Detail.Operation, &olist.Response{Status: status}, parentID, nil)
 		}
 		children = append(children, observation{

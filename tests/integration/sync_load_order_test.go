@@ -86,13 +86,15 @@ func TestSyncPendingDetailsResumeNewestFirst(t *testing.T) {
 	if checkpoint.Stage != "" || checkpoint.Total != 4 || checkpoint.Sweep == 0 {
 		t.Fatalf("unexpected list checkpoint after two leases: %+v\n%s", checkpoint, logs.String())
 	}
-	runLeases(detailKind, 2) // Failed detail, successful retry.
+	runLeases(detailKind, 2) // Failed detail, then the next newest one.
 	var pending int
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM replica.orders WHERE account_id=$1 AND detail_pending", firstReplicaAccount).Scan(&pending); err != nil || pending != 3 {
-		t.Fatalf("pending after retry = %d, err = %v", pending, err)
+		t.Fatalf("pending after the failure = %d, err = %v", pending, err)
 	}
-	runLeases(detailKind, 4) // Three remaining details and the drain.
-	want := []string{"/pedidos", "/pedidos/20", "/pedidos/20", "/pedidos/10", "/pedidos/99", "/pedidos/1000"}
+	runLeases(detailKind, 3) // Two other details and the drain.
+	expireRowBackoff(t, pool, detailKind)
+	runLeases(detailKind, 2) // The failed detail again, and the drain.
+	want := []string{"/pedidos", "/pedidos/20", "/pedidos/10", "/pedidos/99", "/pedidos/1000", "/pedidos/20"}
 	if !slices.Equal(paths, want) {
 		t.Errorf("sync paths = %v, want %v", paths, want)
 	}
@@ -121,7 +123,8 @@ func TestSyncPendingDetailsResumeNewestFirst(t *testing.T) {
 		case "replica sync job completed":
 			jobLogs++
 			calls := float64(1)
-			if jobLogs == 1 || jobLogs == 7 {
+			// The list start and the two drains make no call.
+			if jobLogs == 1 || jobLogs == 6 || jobLogs == 8 {
 				calls = 0
 			}
 			assertSyncCallFields(t, line, calls, 0, 0)
@@ -129,8 +132,8 @@ func TestSyncPendingDetailsResumeNewestFirst(t *testing.T) {
 			drainedLogs++
 		}
 	}
-	if cycleLogs != 1 || failedLogs != 1 || jobLogs != 7 || drainedLogs != 1 {
-		t.Errorf("logs = %d cycle, %d failure, %d completed job, %d drained; want 1, 1, 7, 1", cycleLogs, failedLogs, jobLogs, drainedLogs)
+	if cycleLogs != 1 || failedLogs != 1 || jobLogs != 8 || drainedLogs != 2 {
+		t.Errorf("logs = %d cycle, %d failure, %d completed job, %d drained; want 1, 1, 8, 2", cycleLogs, failedLogs, jobLogs, drainedLogs)
 	}
 }
 

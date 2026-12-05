@@ -371,7 +371,7 @@ func storeQuoteMarkers(ctx context.Context, tx Tx, account string, id, revision 
 // quoteRelatedReads reads the marker route, because no proposal response
 // carries the markers.
 func quoteRelatedReads(id int64, _ []byte) ([]RelatedRead, error) {
-	return []RelatedRead{{Operation: ListQuoteMarkers, PathIDs: map[string]int64{"idOrcamento": id}}}, nil
+	return []RelatedRead{{Resource: quotes.Name, Operation: ListQuoteMarkers, PathIDs: map[string]int64{"idOrcamento": id}}}, nil
 }
 
 func storeQuoteRelated(ctx context.Context, tx Tx, account string, id, _ int64, read RelatedRead, revision int64, body []byte) error {

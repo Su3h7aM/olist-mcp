@@ -102,10 +102,10 @@ func invoiceRelatedReads(id int64, body []byte) ([]RelatedRead, error) {
 	if err != nil {
 		return nil, err
 	}
-	reads := []RelatedRead{{Operation: getInvoiceMarkers, PathIDs: map[string]int64{"idNota": id}}}
+	reads := []RelatedRead{{Resource: invoices.Name, Operation: getInvoiceMarkers, PathIDs: map[string]int64{"idNota": id}}}
 	for _, item := range items {
 		if item.id > 0 {
-			reads = append(reads, RelatedRead{Operation: getInvoiceItem, PathIDs: map[string]int64{"idNota": id, "idItem": item.id}})
+			reads = append(reads, RelatedRead{Resource: invoiceItems.Name, Operation: getInvoiceItem, PathIDs: map[string]int64{"idNota": id, "idItem": item.id}})
 		}
 	}
 	return reads, nil
