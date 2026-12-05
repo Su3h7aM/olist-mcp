@@ -17,12 +17,14 @@ type seedReader interface {
 }
 
 type seedRow struct {
-	ids                 []int64
-	fallbackID          int64
-	categoryParentID    int64
-	raw, detail, listed json.RawMessage
-	alternate           json.RawMessage
-	markers             json.RawMessage
+	ids              []int64
+	fallbackID       int64
+	categoryParentID int64
+	// record is the whole JSON of the row: raw, else its detail, list item
+	// or embedded reference.
+	record, detail, listed json.RawMessage
+	alternate              json.RawMessage
+	markers                json.RawMessage
 }
 
 // SeedReplica reads only the active rows of the selected account from the copy.
@@ -54,7 +56,7 @@ func (c *Contract) SeedReplica(ctx context.Context, db seedReader, account, acce
 		}
 		// A row carries its ancestors' upstream IDs in path order.
 		var row seedRow
-		_, err = pgx.ForEachRow(rows, []any{&row.ids, &row.fallbackID, &row.raw, &row.detail, &row.listed, &row.alternate, &row.markers, &row.categoryParentID}, func() error {
+		_, err = pgx.ForEachRow(rows, []any{&row.ids, &row.fallbackID, &row.record, &row.detail, &row.listed, &row.alternate, &row.markers, &row.categoryParentID}, func() error {
 			for _, id := range operations {
 				if op, ok := c.operations[id]; ok {
 					if path := s.seedRoute(spec, row, op); path != "" {
@@ -64,7 +66,7 @@ func (c *Contract) SeedReplica(ctx context.Context, db seedReader, account, acce
 			}
 			if name == "bank_statement_movements" {
 				if path, ok := bindPath("/extratos-bancarios/{idExtratoBancario}/movimentacoes/{idMovimentacao}", row.ids); ok {
-					s.seed.Records[path] = decodeObject(row.raw)
+					s.seed.Records[path] = decodeObject(row.record)
 				}
 			}
 			return nil
@@ -143,7 +145,8 @@ func replicaColumns(ctx context.Context, db seedReader) (map[string]map[string]b
 }
 
 func resourceQuery(spec replica.ResourceSpec, specs map[string]replica.ResourceSpec, cols map[string]map[string]bool) string {
-	if !cols[spec.Name]["raw"] {
+	columns := cols[spec.Name]
+	if !columns["raw"] && !columns["list_item"] {
 		return ""
 	}
 	join := " FROM " + relationName(spec.Name) + " r0"
@@ -173,7 +176,11 @@ func resourceQuery(spec replica.ResourceSpec, specs map[string]replica.ResourceS
 		categoryParent = "COALESCE(category_parent.olist_id,0)"
 	}
 	slices.Reverse(ids)
-	return "SELECT ARRAY[" + strings.Join(ids, ",") + "], r0.id, r0.raw, " +
+	record := "COALESCE(" + optionalColumn(columns, "r0.", "raw", "NULL::jsonb") + "," +
+		optionalColumn(columns, "r0.", "detail", "NULL::jsonb") + "," +
+		optionalColumn(columns, "r0.", "list_item", "NULL::jsonb") + "," +
+		optionalColumn(columns, "r0.", "reference_item", "NULL::jsonb") + ")"
+	return "SELECT ARRAY[" + strings.Join(ids, ",") + "], r0.id, " + record + ", " +
 		optionalColumn(cols[spec.Name], "r0.", "detail", "NULL::jsonb") + ", " +
 		optionalColumn(cols[spec.Name], "r0.", "list_item", "NULL::jsonb") + ", " +
 		optionalColumn(cols[spec.Name], "r0.", "alternate_list_item", "NULL::jsonb") + ", " +
@@ -197,7 +204,7 @@ func (s *Server) seedRoute(spec replica.ResourceSpec, row seedRow, op operation)
 	}
 	detail := decodeObject(row.detail)
 	if detail == nil {
-		detail = decodeObject(row.raw)
+		detail = decodeObject(row.record)
 	}
 	if spec.MarkerOperation == op.ID {
 		path, ok := bindPath(op.Path, row.ids)

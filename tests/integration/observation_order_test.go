@@ -128,8 +128,8 @@ func TestCRMActionDetailObservationOrder(t *testing.T) {
 	pool := newOrderReplicaPool(t)
 	ctx := t.Context()
 	observe(t, pool, func(ctx context.Context, tx pgx.Tx, revision int64) error {
-		_, err := tx.Exec(ctx, `INSERT INTO replica.crm_subjects (account_id,olist_id,raw,revision)
- VALUES ($1,1,'{}',$2)`, firstReplicaAccount, revision)
+		_, err := tx.Exec(ctx, `INSERT INTO replica.crm_subjects (account_id,olist_id,revision)
+ VALUES ($1,1,$2)`, firstReplicaAccount, revision)
 		return err
 	})
 	spec, ok := replica.ResourceByName("crm_actions")

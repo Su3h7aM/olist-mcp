@@ -23,7 +23,7 @@ func TestStockSeedServesListAndDetail(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			row := seedRow{ids: []int64{7}, listed: []byte(test.list), detail: []byte(test.detail), raw: []byte(test.list + test.detail)}
+			row := seedRow{ids: []int64{7}, listed: []byte(test.list), detail: []byte(test.detail), record: []byte(test.list + test.detail)}
 			for _, id := range []string{spec.ListOperation, spec.Detail.Operation} {
 				s.seedRoute(spec, row, contract.operations[id])
 			}

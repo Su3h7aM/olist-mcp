@@ -65,7 +65,7 @@ func parityGroupJ() []ResourceSpec {
 }
 
 // priceListFields accepts keys that the contract does not document: Olist adds
-// fields, and raw keeps them.
+// fields, and the stored JSON keeps them.
 func priceListFields(body []byte) (fields, int64, error) {
 	var item fields
 	if json.Unmarshal(body, &item) != nil || item.id("id") <= 0 {

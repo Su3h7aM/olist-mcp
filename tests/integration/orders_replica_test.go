@@ -90,7 +90,7 @@ func TestOrderReplicaObservations(t *testing.T) {
 	}
 	defer tx.Rollback(ctx)
 	var body []byte
-	if err := tx.QueryRow(ctx, "SELECT raw FROM replica.orders WHERE olist_id=42").Scan(&body); errors.Is(err, pgx.ErrNoRows) {
+	if err := tx.QueryRow(ctx, "SELECT i.raw FROM replica.order_items i JOIN replica.orders o ON o.id=i.order_id WHERE o.olist_id=42").Scan(&body); errors.Is(err, pgx.ErrNoRows) {
 		t.Fatal("expected the order row")
 	} else {
 		requireReplicaSQLState(t, err, "42501")

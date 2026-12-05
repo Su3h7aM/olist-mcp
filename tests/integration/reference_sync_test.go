@@ -96,7 +96,7 @@ func TestPaymentFormMultipleStubSurvivesSweeps(t *testing.T) {
 	pool := newOrderReplicaPool(t)
 	ctx := t.Context()
 	queue := jobs.NewQueue(pool)
-	_, err := pool.Exec(ctx, `INSERT INTO replica.payment_forms (account_id,olist_id,raw,revision) VALUES ($1,1,'{}',1)`, firstReplicaAccount)
+	_, err := pool.Exec(ctx, `INSERT INTO replica.payment_forms (account_id,olist_id,revision) VALUES ($1,1,1)`, firstReplicaAccount)
 	if err != nil {
 		t.Fatal(err)
 	}

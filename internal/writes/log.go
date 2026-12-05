@@ -192,8 +192,13 @@ func DeleteObservation(ctx context.Context, db executor, account string, spec re
 	if spec.Resource == replica.Products {
 		unless = " WHERE NOT EXISTS (SELECT FROM " + replica.Services.Table() + " WHERE account_id=$1 AND olist_id=$2)"
 	}
-	_, err := db.Exec(ctx, `INSERT INTO `+spec.Table()+` AS r0 (account_id,olist_id,raw,revision,deleted_at)
- SELECT $1::uuid,$2::bigint,'{}'::jsonb,$3::bigint,statement_timestamp()`+unless+`
+	// A table that keeps its record in raw needs a value; the tombstone has no record.
+	rawColumn, rawValue := "", ""
+	if spec.StoresRaw() {
+		rawColumn, rawValue = "raw,", "'{}'::jsonb,"
+	}
+	_, err := db.Exec(ctx, `INSERT INTO `+spec.Table()+` AS r0 (account_id,olist_id,`+rawColumn+`revision,deleted_at)
+ SELECT $1::uuid,$2::bigint,`+rawValue+`$3::bigint,statement_timestamp()`+unless+`
  ON CONFLICT (account_id,olist_id) DO UPDATE
  SET deleted_at=statement_timestamp(),revision=excluded.revision
  WHERE r0.revision IS NULL OR r0.revision <= excluded.revision`, account, id, revision)

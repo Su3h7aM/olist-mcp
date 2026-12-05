@@ -200,15 +200,15 @@ func (r Resource) storeCategoryTreePage(ctx context.Context, tx Tx, account stri
 			path += "->" + name
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO replica.product_categories AS p
- (account_id,olist_id,list_item,raw,revision,list_revision,description,detail_pending,product_category_id,full_path)
- SELECT $1,$2,$3,$3,$4,$4,COALESCE(r->>'descricao',r->>'nome'),true,NULL,NULLIF($5,'')
+ (account_id,olist_id,list_item,revision,list_revision,description,detail_pending,product_category_id,full_path)
+ SELECT $1,$2,$3,$4,$4,COALESCE(r->>'descricao',r->>'nome'),true,NULL,NULLIF($5,'')
  FROM (SELECT $3::jsonb r) s
  ON CONFLICT (account_id,olist_id) DO UPDATE SET
   list_item=excluded.list_item,list_revision=excluded.list_revision,description=COALESCE(excluded.description,p.description),full_path=COALESCE(excluded.full_path,p.full_path),
   `+categoryTreeParentColumn+`=NULL,
   detail_pending=p.detail_pending OR (p.revision<excluded.revision AND
    (p.detail IS NULL OR p.deleted_at IS NOT NULL OR p.list_item IS DISTINCT FROM excluded.list_item)),
-  raw=CASE WHEN p.detail IS NULL OR p.deleted_at IS NOT NULL THEN excluded.raw ELSE p.raw END,
+  reference_item=CASE WHEN p.detail IS NULL OR p.deleted_at IS NOT NULL THEN NULL ELSE p.reference_item END,
   revision=CASE WHEN p.detail IS NULL OR p.deleted_at IS NOT NULL THEN excluded.revision ELSE p.revision END,
   synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0
  WHERE (p.deleted_at IS NULL OR p.revision<excluded.revision)

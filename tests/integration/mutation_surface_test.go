@@ -185,12 +185,12 @@ func TestMirrorCRMChildReadBack(t *testing.T) {
 	g := e.start()
 	g.authorize(account)
 	ctx := t.Context()
-	_, err := e.pool.Exec(ctx, `INSERT INTO replica.crm_subjects (account_id,olist_id,raw,revision) VALUES ($1,1,'{}',0),($1,2,'{}',0)`, e.ids[account])
+	_, err := e.pool.Exec(ctx, `INSERT INTO replica.crm_subjects (account_id,olist_id,revision) VALUES ($1,1,0),($1,2,0)`, e.ids[account])
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = e.pool.Exec(ctx, `INSERT INTO replica.crm_actions (account_id,olist_id,crm_subject_id,raw,revision)
- SELECT account_id,2,id,'{}',0 FROM replica.crm_subjects WHERE account_id=$1 AND olist_id=2`, e.ids[account])
+	_, err = e.pool.Exec(ctx, `INSERT INTO replica.crm_actions (account_id,olist_id,crm_subject_id,revision)
+ SELECT account_id,2,id,0 FROM replica.crm_subjects WHERE account_id=$1 AND olist_id=2`, e.ids[account])
 	if err != nil {
 		t.Fatal(err)
 	}

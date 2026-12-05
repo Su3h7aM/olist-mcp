@@ -143,8 +143,8 @@ func TestReceiptPartialPageDoesNotReconcile(t *testing.T) {
 	ctx := t.Context()
 	store := storeDetail(t, replica.ReceivableReceipts.Name)
 	parent := observe(t, pool, func(ctx context.Context, tx pgx.Tx, revision int64) error {
-		_, err := tx.Exec(ctx, `INSERT INTO replica.receivables (account_id,olist_id,raw,revision)
- VALUES ($1,500,'{}'::jsonb,$2)`, firstReplicaAccount, revision)
+		_, err := tx.Exec(ctx, `INSERT INTO replica.receivables (account_id,olist_id,revision)
+ VALUES ($1,500,$2)`, firstReplicaAccount, revision)
 		return err
 	})
 	write := func(body string) {
@@ -240,8 +240,8 @@ func TestNullReceiptCollectionDoesNotReconcile(t *testing.T) {
 	ctx := t.Context()
 	store := storeDetail(t, replica.ReceivableReceipts.Name)
 	observe(t, pool, func(ctx context.Context, tx pgx.Tx, revision int64) error {
-		_, err := tx.Exec(ctx, `INSERT INTO replica.receivables (account_id,olist_id,raw,revision)
- VALUES ($1,500,'{}'::jsonb,$2)`, firstReplicaAccount, revision)
+		_, err := tx.Exec(ctx, `INSERT INTO replica.receivables (account_id,olist_id,revision)
+ VALUES ($1,500,$2)`, firstReplicaAccount, revision)
 		return err
 	})
 	write := func(body string) {
@@ -454,8 +454,8 @@ func TestChildPageMovesTheRowToItsParent(t *testing.T) {
 	pool := newOrderReplicaPool(t)
 	ctx := t.Context()
 	observe(t, pool, func(ctx context.Context, tx pgx.Tx, revision int64) error {
-		_, err := tx.Exec(ctx, `INSERT INTO replica.crm_subjects (account_id,olist_id,raw,revision)
- VALUES ($1,1,'{}',$2),($1,2,'{}',$2)`, firstReplicaAccount, revision)
+		_, err := tx.Exec(ctx, `INSERT INTO replica.crm_subjects (account_id,olist_id,revision)
+ VALUES ($1,1,$2),($1,2,$2)`, firstReplicaAccount, revision)
 		return err
 	})
 	spec, ok := replica.ResourceByName("crm_actions")
@@ -899,12 +899,12 @@ func TestReferencePresenceInListAndDetailWriters(t *testing.T) {
 	}
 
 	// The CRM action detail writes its contact.
-	if _, err := pool.Exec(ctx, `INSERT INTO replica.crm_subjects (account_id,olist_id,raw,revision)
- VALUES ($1,1,'{}',0)`, firstReplicaAccount); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO replica.crm_subjects (account_id,olist_id,revision)
+ VALUES ($1,1,0)`, firstReplicaAccount); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO replica.crm_actions (account_id,olist_id,crm_subject_id,raw,revision)
- SELECT account_id,2,id,'{}',0 FROM replica.crm_subjects WHERE account_id=$1 AND olist_id=1`, firstReplicaAccount); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO replica.crm_actions (account_id,olist_id,crm_subject_id,revision)
+ SELECT account_id,2,id,0 FROM replica.crm_subjects WHERE account_id=$1 AND olist_id=1`, firstReplicaAccount); err != nil {
 		t.Fatal(err)
 	}
 	action, _ := replica.ResourceByName("crm_actions")
@@ -939,8 +939,8 @@ func TestReceiptNullRouteBody(t *testing.T) {
 	ctx := t.Context()
 	store := storeDetail(t, replica.ReceivableReceipts.Name)
 	observe(t, pool, func(ctx context.Context, tx pgx.Tx, revision int64) error {
-		_, err := tx.Exec(ctx, `INSERT INTO replica.receivables (account_id,olist_id,raw,revision)
- VALUES ($1,500,'{}'::jsonb,$2)`, firstReplicaAccount, revision)
+		_, err := tx.Exec(ctx, `INSERT INTO replica.receivables (account_id,olist_id,revision)
+ VALUES ($1,500,$2)`, firstReplicaAccount, revision)
 		return err
 	})
 	write := func(body string) {

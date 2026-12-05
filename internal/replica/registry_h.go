@@ -153,11 +153,11 @@ func storeStockItemDetail(ctx context.Context, tx Tx, account string, upstreamID
 	}
 	typed := StockItems.typedProjection(true, "s", "detail")
 	_, err = tx.Exec(ctx, `INSERT INTO `+StockItems.Table()+` AS s
- (account_id,olist_id,detail,raw,revision,detail_loaded,detail_pending,detail_checked_at,product_id,service_id`+typed.columns+`)
- SELECT $1,$2,$3,$3,$4,true,false,statement_timestamp(),$5,$6`+typed.values+`
+ (account_id,olist_id,detail,revision,detail_loaded,detail_pending,detail_checked_at,product_id,service_id`+typed.columns+`)
+ SELECT $1,$2,$3,$4,true,false,statement_timestamp(),$5,$6`+typed.values+`
  FROM (SELECT $3::jsonb r) item
  ON CONFLICT (account_id,olist_id) DO UPDATE SET
-  detail=excluded.detail,raw=excluded.raw,revision=excluded.revision,synced_at=excluded.synced_at,
+  detail=excluded.detail,reference_item=NULL,revision=excluded.revision,synced_at=excluded.synced_at,
   deleted_at=NULL,missed_scans=0,detail_loaded=true,detail_pending=false,
   detail_checked_at=excluded.detail_checked_at,product_id=excluded.product_id,service_id=excluded.service_id,
   olist_updated_at=COALESCE(excluded.olist_updated_at,s.olist_updated_at)`+typed.assignments+`

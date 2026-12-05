@@ -264,8 +264,8 @@ func (r Resource) storeMarkerArray(ctx context.Context, tx Tx, account string, i
 		return err
 	}
 	var parentRevision int64
-	err := tx.QueryRow(ctx, `INSERT INTO `+r.Table()+` AS p (account_id,olist_id,raw,revision,markers_present,markers_revision)
- VALUES ($1,$2,'{}',$3,true,$3)
+	err := tx.QueryRow(ctx, `INSERT INTO `+r.Table()+` AS p (account_id,olist_id,revision,markers_present,markers_revision)
+ VALUES ($1,$2,$3,true,$3)
  ON CONFLICT (account_id,olist_id) DO UPDATE SET markers_present=true, markers_revision=excluded.markers_revision
  WHERE p.deleted_at IS NULL`+guard+`
  AND replica.observation_is_current(COALESCE(p.markers_revision,0), excluded.markers_revision, NULL, NULL)

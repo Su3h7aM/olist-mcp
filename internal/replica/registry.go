@@ -52,6 +52,15 @@ func (s ResourceSpec) RefreshesDetails() bool {
 	return s.Detail.Store != nil && s.Cadence.DetailRound > 0
 }
 
+// StoresRaw reports whether the table keeps its record in raw. A resource with
+// a list route keeps each observation once: the list in list_item, the detail in
+// detail, and in reference_item what the row holds beyond them, such as the
+// embedded reference that created it. A new list or detail replaces
+// reference_item as it replaced the whole record. A resource without a list
+// route is a child or a lookup that only another response carries, and raw is
+// its only JSON copy.
+func (s ResourceSpec) StoresRaw() bool { return s.ListOperation == "" }
+
 // ResourceRelation describes a foreign key to the target resource's id.
 type ResourceRelation struct {
 	Column string

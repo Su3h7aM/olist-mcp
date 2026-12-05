@@ -13,7 +13,7 @@ func TestRequiredLinks(t *testing.T) {
 	pool := newOrderReplicaPool(t)
 	ctx := t.Context()
 	w := childWriters{t: t, pool: pool}
-	if _, err := pool.Exec(ctx, `INSERT INTO replica.deposits (account_id,olist_id,raw,revision) VALUES ($1,10,'{}',1)`, firstReplicaAccount); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO replica.deposits (account_id,olist_id,revision) VALUES ($1,10,1)`, firstReplicaAccount); err != nil {
 		t.Fatal(err)
 	}
 	w.detail(w.revision(), "stock_items", 800, `{"id":800,"depositos":[{"id":10},{"id":11}]}`)
@@ -23,7 +23,7 @@ func TestRequiredLinks(t *testing.T) {
 	}
 	_, err := pool.Exec(ctx, `UPDATE replica.stock_item_deposits SET deposit_id=NULL WHERE account_id=$1`, firstReplicaAccount)
 	requireReplicaSQLState(t, err, "23502")
-	_, err = pool.Exec(ctx, `INSERT INTO replica.stock_items (account_id,olist_id,product_id,raw,revision) SELECT account_id,999,product_id,'{}',1 FROM replica.stock_items WHERE account_id=$1 AND olist_id=800`, firstReplicaAccount)
+	_, err = pool.Exec(ctx, `INSERT INTO replica.stock_items (account_id,olist_id,product_id,revision) SELECT account_id,999,product_id,1 FROM replica.stock_items WHERE account_id=$1 AND olist_id=800`, firstReplicaAccount)
 	requireReplicaSQLState(t, err, "23505")
 	_, err = pool.Exec(ctx, `INSERT INTO replica.stock_item_deposits (account_id,olist_id,stock_item_id,deposit_id,raw,revision) SELECT account_id,999,stock_item_id,deposit_id,'{}',1 FROM replica.stock_item_deposits WHERE account_id=$1 AND olist_id=10`, firstReplicaAccount)
 	requireReplicaSQLState(t, err, "23505")

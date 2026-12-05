@@ -134,7 +134,7 @@ func TestReplicaDirectLinks(t *testing.T) {
 		t.Fatalf("zero product parent kept link: %d", n)
 	}
 	observe(t, pool, func(ctx context.Context, tx pgx.Tx, rev int64) error {
-		_, err := tx.Exec(ctx, `INSERT INTO replica.crm_subjects (account_id,olist_id,raw,revision) VALUES ($1,1,'{}',$2)`, account, rev)
+		_, err := tx.Exec(ctx, `INSERT INTO replica.crm_subjects (account_id,olist_id,revision) VALUES ($1,1,$2)`, account, rev)
 		return err
 	})
 	spec, _ := replica.ResourceByName("crm_annotations")

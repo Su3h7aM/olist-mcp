@@ -93,12 +93,14 @@ func (r Resource) storeChildPage(ctx context.Context, tx Tx, account string, par
 		return err
 	}
 
-	typed := r.typedProjection(collection.detail, "c", "raw")
-	listedColumns, listedValues, listedUpdate := "", "", ""
+	// A listed child keeps its record in list_item. Any other child has no list
+	// or detail of its own, so raw is its only copy.
+	payload, payloadColumns, payloadValues, payloadUpdate := "raw", "raw", "$4", "raw=excluded.raw"
 	if collection.listed {
-		listedColumns, listedValues = ",list_item,list_revision", ",$4,$5"
-		listedUpdate = ",list_item=excluded.list_item,list_revision=excluded.list_revision"
+		payload, payloadColumns, payloadValues = "list_item", "list_item,list_revision", "$4,$5"
+		payloadUpdate = "list_item=excluded.list_item,list_revision=excluded.list_revision,reference_item=NULL"
 	}
+	typed := r.typedProjection(collection.detail, "c", payload)
 	pendingColumns, pendingValues, pendingUpdate := "", "", ""
 	if collection.pending {
 		pendingColumns, pendingValues = ",detail_pending", ",true"
@@ -115,15 +117,15 @@ func (r Resource) storeChildPage(ctx context.Context, tx Tx, account string, par
 		referenceUpdate = "," + collection.identityReference.Column + "=excluded." + collection.identityReference.Column
 	}
 	statement := fmt.Sprintf(`INSERT INTO %s AS c
-  (account_id,olist_id,%s,raw,revision,synced_at,missed_scans%s%s%s%s)
-  SELECT $1,$2,$3,$4,$5,statement_timestamp(),0%s%s%s%s FROM (SELECT $4::jsonb r) s
+  (account_id,olist_id,%s,%s,revision,synced_at,missed_scans%s%s%s)
+  SELECT $1,$2,$3,%s,$5,statement_timestamp(),0%s%s%s FROM (SELECT $4::jsonb r) s
   ON CONFLICT `+conflict+` DO UPDATE SET
-   %s=excluded.%s,raw=excluded.raw,revision=excluded.revision,synced_at=excluded.synced_at,
-   deleted_at=NULL,missed_scans=0%s%s%s%s
+   %s=excluded.%s,%s,revision=excluded.revision,synced_at=excluded.synced_at,
+   deleted_at=NULL,missed_scans=0%s%s%s
   WHERE replica.observation_is_current(c.revision,excluded.revision,NULL,NULL)
   RETURNING id`,
-		r.Table(), column, listedColumns, pendingColumns, typed.columns, referenceColumn, listedValues, pendingValues, typed.values, referenceValue,
-		column, column, listedUpdate, pendingUpdate, typed.assignments, referenceUpdate)
+		r.Table(), column, payloadColumns, pendingColumns, typed.columns, referenceColumn, payloadValues, pendingValues, typed.values, referenceValue,
+		column, column, payloadUpdate, pendingUpdate, typed.assignments, referenceUpdate)
 	// Validate the whole page before storing a row: a repeated identity is a
 	// malformed answer, and half of it must not replace the collection.
 	items := make([]fields, 0, len(page.Items))

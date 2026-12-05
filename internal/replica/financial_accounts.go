@@ -46,7 +46,7 @@ func receivableUpdatedAt(f fields) (*time.Time, error) {
 }
 
 // financialFields reads one bill record. It checks the identity, not the key
-// set: raw keeps a key that the contract does not list (0109 rule 1).
+// set: the stored JSON keeps a key that the contract does not list (0109 rule 1).
 func financialFields(body []byte) (fields, int64, error) {
 	return decodeIdentified(body, telemetry.NewCause("invalid financial account identity"))
 }
@@ -81,11 +81,11 @@ func (r FinancialAccount) StorePage(ctx context.Context, tx Tx, account string, 
 	typed := r.typedProjection(false, "c", "list_item")
 	changed := "(c.deleted_at IS NOT NULL OR c.list_item IS DISTINCT FROM excluded.list_item)"
 	statement := fmt.Sprintf(`INSERT INTO %s AS c
- (account_id,olist_id,list_item,raw,list_revision,revision,olist_updated_at,detail_pending,%s%s)
- SELECT $1,$2,$3,$3,$4,$4,$5,true,$6%s FROM (SELECT $3::jsonb r) s
+ (account_id,olist_id,list_item,list_revision,revision,olist_updated_at,detail_pending,%s%s)
+ SELECT $1,$2,$3,$4,$4,$5,true,$6%s FROM (SELECT $3::jsonb r) s
  ON CONFLICT (account_id,olist_id) DO UPDATE SET
  list_item=excluded.list_item,list_revision=excluded.list_revision,
- raw=CASE WHEN c.detail IS NULL THEN excluded.raw ELSE c.raw END,
+ reference_item=CASE WHEN c.detail IS NULL THEN NULL ELSE c.reference_item END,
  revision=GREATEST(c.revision,excluded.revision),olist_updated_at=COALESCE(excluded.olist_updated_at,c.olist_updated_at),
  detail_pending=c.detail_pending OR (c.revision < excluded.revision AND %s),
  markers_present=CASE WHEN %s AND c.markers_revision < excluded.list_revision THEN false ELSE c.markers_present END,
@@ -164,10 +164,10 @@ func (r FinancialAccount) StoreDetail(ctx context.Context, tx Tx, account string
 		args = append(args, form)
 	}
 	statement := fmt.Sprintf(`INSERT INTO %s AS c
- (account_id,olist_id,detail,raw,revision,contact_id,revenue_expense_category_id,detail_checked_at%s)
- SELECT $1,$2,$3,$3,$4,$5,$6,statement_timestamp()%s FROM (SELECT $3::jsonb r) s
+ (account_id,olist_id,detail,revision,contact_id,revenue_expense_category_id,detail_checked_at%s)
+ SELECT $1,$2,$3,$4,$5,$6,statement_timestamp()%s FROM (SELECT $3::jsonb r) s
  ON CONFLICT (account_id,olist_id) DO UPDATE SET
- detail=excluded.detail,raw=excluded.raw,revision=excluded.revision,synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0,
+ detail=excluded.detail,reference_item=NULL,revision=excluded.revision,synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0,
  detail_checked_at=excluded.detail_checked_at,detail_pending=false,%s,%s%s
  WHERE replica.observation_is_current(c.revision,excluded.revision,c.olist_updated_at,excluded.olist_updated_at)`,
 		r.Table(), typed.columns, typed.values, referenceAssignment("c", "contact_id", "detail", r.detailContact),

@@ -73,7 +73,7 @@ func parityGroupL() []ResourceSpec {
 
 // serviceOrderFields reads one service-order record. It checks the identity, not
 // the key set: Olist adds fields that the contract does not document (live:
-// formaPagamento), and raw keeps them (0109 rule 1).
+// formaPagamento), and the stored JSON keeps them (0109 rule 1).
 func serviceOrderFields(body []byte) (fields, int64, error) {
 	return decodeIdentified(body, telemetry.NewCause("invalid service order identity"))
 }
@@ -179,12 +179,12 @@ func storeServiceOrderPage(ctx context.Context, tx Tx, account string, page List
 	}
 	typed := ServiceOrders.typedProjection(false, "s", "list_item")
 	statement := `INSERT INTO ` + ServiceOrders.Table() + ` AS s
- (account_id,olist_id,list_item,raw,list_revision,revision,detail_pending,` + serviceOrderListContact.Column + `,markers_present,markers_revision` + typed.columns + `)
- SELECT $1,$2,$3,$3,$4::bigint,$4::bigint,true,$5,$6,CASE WHEN $6 THEN $4::bigint END` + typed.values + `
+ (account_id,olist_id,list_item,list_revision,revision,detail_pending,` + serviceOrderListContact.Column + `,markers_present,markers_revision` + typed.columns + `)
+ SELECT $1,$2,$3,$4::bigint,$4::bigint,true,$5,$6,CASE WHEN $6 THEN $4::bigint END` + typed.values + `
  FROM (SELECT $3::jsonb r) item
  ON CONFLICT (account_id,olist_id) DO UPDATE SET
   list_item=excluded.list_item,list_revision=excluded.list_revision,
-  raw=CASE WHEN s.detail IS NULL OR s.deleted_at IS NOT NULL THEN excluded.raw ELSE s.raw END,
+  reference_item=CASE WHEN s.detail IS NULL OR s.deleted_at IS NOT NULL THEN NULL ELSE s.reference_item END,
   revision=GREATEST(s.revision,excluded.revision),
   detail_pending=s.detail_pending OR (s.revision < excluded.revision AND (s.deleted_at IS NOT NULL OR s.list_item IS DISTINCT FROM excluded.list_item)),
   markers_present=CASE WHEN s.markers_revision > excluded.list_revision THEN s.markers_present
@@ -264,11 +264,11 @@ func storeServiceOrderDetail(ctx context.Context, tx Tx, account string, upstrea
 		}
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO `+ServiceOrders.Table()+` AS s
- (account_id,olist_id,detail,raw,revision,`+strings.Join(columns, ",")+`,detail_checked_at`+typed.columns+`)
- SELECT $1,$2,$3,$3,$4,`+strings.Join(values, ",")+`,statement_timestamp()`+typed.values+`
+ (account_id,olist_id,detail,revision,`+strings.Join(columns, ",")+`,detail_checked_at`+typed.columns+`)
+ SELECT $1,$2,$3,$4,`+strings.Join(values, ",")+`,statement_timestamp()`+typed.values+`
  FROM (SELECT $3::jsonb r) item
  ON CONFLICT (account_id,olist_id) DO UPDATE SET
-  detail=excluded.detail,raw=excluded.raw,revision=excluded.revision,synced_at=excluded.synced_at,
+  detail=excluded.detail,reference_item=NULL,revision=excluded.revision,synced_at=excluded.synced_at,
   deleted_at=NULL,missed_scans=0,detail_pending=false,detail_checked_at=excluded.detail_checked_at,
   olist_updated_at=COALESCE(excluded.olist_updated_at,s.olist_updated_at)`+strings.Join(assignments, "")+typed.assignments+`
  WHERE replica.observation_is_current(s.revision,excluded.revision,s.olist_updated_at,excluded.olist_updated_at)`, args...)

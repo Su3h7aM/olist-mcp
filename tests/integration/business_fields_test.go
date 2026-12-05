@@ -73,11 +73,11 @@ func TestBusinessFieldMigration(t *testing.T) {
 		{firstReplicaAccount, 4, "", ""},
 		{secondReplicaAccount, 1, "0000-00-00", ""},
 	} {
-		var typed, raw string
-		err := pool.QueryRow(ctx, `SELECT COALESCE(created_at::text,''), COALESCE(raw->>'data','')
- FROM replica.orders WHERE account_id=$1 AND olist_id=$2`, row.account, row.id).Scan(&typed, &raw)
-		if err != nil || typed != row.date || raw != row.legacy {
-			t.Fatalf("legacy order %s/%d has typed %q and raw %q: %v", row.account, row.id, typed, raw, err)
+		var typed, legacy string
+		err := pool.QueryRow(ctx, `SELECT COALESCE(created_at::text,''), COALESCE(detail->>'data','')
+ FROM replica.orders WHERE account_id=$1 AND olist_id=$2`, row.account, row.id).Scan(&typed, &legacy)
+		if err != nil || typed != row.date || legacy != row.legacy {
+			t.Fatalf("legacy order %s/%d has typed %q and detail %q: %v", row.account, row.id, typed, legacy, err)
 		}
 	}
 	checkBusinessValues(t, pool, `SELECT invalid_count::text FROM order_date_migration_counts WHERE account_id=$1`, "2", "1")

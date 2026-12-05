@@ -152,8 +152,8 @@ func seedLink(ctx context.Context, pool *pgxpool.Pool, account, resource string,
 	if link.shared {
 		key, records = "1", min(records, 1)
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO `+target.Table()+` (account_id,olist_id,raw,revision)
- SELECT $1,n,'{}',1 FROM generate_series(1,$2::int) n ON CONFLICT (account_id,olist_id) DO NOTHING`, account, records); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO `+target.Table()+` (account_id,olist_id,revision)
+ SELECT $1,n,1 FROM generate_series(1,$2::int) n ON CONFLICT (account_id,olist_id) DO NOTHING`, account, records); err != nil {
 		return "", "", err
 	}
 	return "," + link.column, ",(SELECT id FROM " + target.Table() + " t WHERE t.account_id=$1 AND t.olist_id=" + key + ")", nil
@@ -210,8 +210,8 @@ func seedResource(ctx context.Context, pool *pgxpool.Pool, account string, resou
 	if err != nil {
 		return err
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO `+resource.Table()+` (account_id,olist_id,raw,revision,list_item`+detailColumns+linkColumn+`,synced_at)
- SELECT $1,n,'{}',1,'{}'`+detailValues+linkValue+`,
+	if _, err := pool.Exec(ctx, `INSERT INTO `+resource.Table()+` (account_id,olist_id,revision,list_item`+detailColumns+linkColumn+`,synced_at)
+ SELECT $1,n,1,'{}'`+detailValues+linkValue+`,
  statement_timestamp()-CASE WHEN n<=$3 THEN (n%9)*interval '1 minute' ELSE interval '1 day' END
  FROM generate_series(1,$4::int) n CROSS JOIN (SELECT $2::int AS loaded) detail_state`, account, loaded, state.recent, state.records); err != nil {
 		return err

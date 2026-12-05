@@ -73,7 +73,7 @@ func parityGroupI() []ResourceSpec {
 	}
 }
 
-// shipmentRecord keeps undocumented keys in raw. Only the identity is required:
+// shipmentRecord keeps undocumented keys in the stored JSON. Only the identity is required:
 // references decode where the store reads them, so a list summary without an
 // identity stays readable (decoded.Optional, 0109).
 func shipmentRecord(body []byte) (fields, int64, error) {
@@ -120,13 +120,13 @@ func storeShipmentPage(ctx context.Context, tx Tx, account string, page ListPage
 			return err
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO `+shipments.Table()+` AS s
- (account_id,olist_id,list_item,raw,list_revision,revision,detail_pending,shipping_method_id`+typed.columns+`)
- SELECT $1,$2,$3,$3,$4,$4,true,$5`+typed.values+` FROM (SELECT $3::jsonb r) item
+ (account_id,olist_id,list_item,list_revision,revision,detail_pending,shipping_method_id`+typed.columns+`)
+ SELECT $1,$2,$3,$4,$4,true,$5`+typed.values+` FROM (SELECT $3::jsonb r) item
  ON CONFLICT (account_id,olist_id) DO UPDATE SET
   list_item=excluded.list_item,list_revision=excluded.list_revision,
+  reference_item=CASE WHEN s.detail IS NULL OR s.deleted_at IS NOT NULL THEN NULL ELSE s.reference_item END,
   `+referenceAssignment("s", "shipping_method_id", "list_item", "formaEnvio")+`,
   detail_pending=s.detail_pending OR (s.revision<excluded.revision AND (s.deleted_at IS NOT NULL OR s.list_item IS DISTINCT FROM excluded.list_item)),
-  raw=CASE WHEN s.detail IS NULL OR s.deleted_at IS NOT NULL THEN excluded.raw ELSE s.raw END,
   revision=GREATEST(s.revision,excluded.revision),synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0`+typed.assignments+`
  WHERE (s.deleted_at IS NULL OR s.revision<excluded.revision)
   AND replica.observation_is_current(COALESCE(s.list_revision,0),excluded.list_revision,NULL,NULL)`, account, id, body, revision, methodKey)
@@ -165,10 +165,10 @@ func storeShipmentDetail(ctx context.Context, tx Tx, account string, upstreamID,
 	typed := shipments.typedProjection(true, "s", "detail")
 	var localID int64
 	err = tx.QueryRow(ctx, `INSERT INTO `+shipments.Table()+` AS s
- (account_id,olist_id,detail,raw,revision,shipping_method_id,detail_checked_at`+typed.columns+`)
- SELECT $1,$2,$3,$3,$4,$5,statement_timestamp()`+typed.values+` FROM (SELECT $3::jsonb r) item
+ (account_id,olist_id,detail,revision,shipping_method_id,detail_checked_at`+typed.columns+`)
+ SELECT $1,$2,$3,$4,$5,statement_timestamp()`+typed.values+` FROM (SELECT $3::jsonb r) item
  ON CONFLICT (account_id,olist_id) DO UPDATE SET
-  detail=excluded.detail,raw=excluded.raw,revision=excluded.revision,synced_at=excluded.synced_at,
+  detail=excluded.detail,reference_item=NULL,revision=excluded.revision,synced_at=excluded.synced_at,
   deleted_at=NULL,missed_scans=0,detail_pending=false,detail_checked_at=excluded.detail_checked_at,
   `+referenceAssignment("s", "shipping_method_id", "detail", "formaEnvio")+typed.assignments+`
  WHERE replica.observation_is_current(s.revision,excluded.revision,NULL,NULL)
@@ -259,7 +259,7 @@ func storeDocumentReference(ctx context.Context, tx Tx, account string, resource
 		return nil, nil
 	}
 	var localID int64
-	err := tx.QueryRow(ctx, `INSERT INTO `+resource.Table()+` AS o (account_id,olist_id,raw,revision,detail_pending)
+	err := tx.QueryRow(ctx, `INSERT INTO `+resource.Table()+` AS o (account_id,olist_id,reference_item,revision,detail_pending)
  VALUES ($1,$2,$3,$4,true)
  ON CONFLICT (account_id,olist_id) DO NOTHING
  RETURNING id`, account, id, value.Body(), revision).Scan(&localID)

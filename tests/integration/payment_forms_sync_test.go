@@ -49,7 +49,7 @@ func TestPaymentFormsSweepReadsBothLists(t *testing.T) {
 	pool := newOrderReplicaPool(t)
 	ctx := t.Context()
 	// An order names the constant form 1, which no list returns.
-	if _, err := pool.Exec(ctx, `INSERT INTO replica.payment_forms (account_id,olist_id,name,raw,revision)
+	if _, err := pool.Exec(ctx, `INSERT INTO replica.payment_forms (account_id,olist_id,name,reference_item,revision)
  VALUES ($1,1,'Múltiplas','{"id":1}',1)`, firstReplicaAccount); err != nil {
 		t.Fatal(err)
 	}

@@ -281,10 +281,29 @@ func storeReference(ctx context.Context, tx Tx, account, resource string, revisi
 			return nil, err
 		}
 	}
+	payload, err := spec.referencePayload(detail)
+	if err != nil {
+		return nil, err
+	}
 	var updated *time.Time
-	typed := projectFields(spec.typedFields, detail, "r0", "raw")
+	typed := projectFields(spec.typedFields, detail, "r0", payload)
 	columns, values, assignments := typed.columns, typed.values, typed.assignments
 	guard := ""
+	switch payload {
+	case "raw":
+		columns, values = columns+",raw", values+",r"
+		assignments += ",raw=" + spec.referenceUpdate("raw", contactIdentity)
+	default:
+		if spec.Detail.Operation != "" {
+			// An embedded observation clears a detail that is no longer loaded.
+			columns, values = columns+",detail", values+",CASE WHEN $5 THEN r END"
+			assignments += ",detail=excluded.detail"
+		}
+		// An embedded observation replaces what the row holds beyond its list item
+		// and detail; a detail replaces it with nothing.
+		columns, values = columns+",reference_item", values+",CASE WHEN NOT $5 THEN r END"
+		assignments += ",reference_item=" + spec.referenceUpdate("reference_item", contactIdentity)
+	}
 	if spec.Detail.Store != nil {
 		if detail && spec.Detail.UpdateField != "" {
 			updated = referenceUpdatedAt(f, spec.Detail.UpdateField)
@@ -296,9 +315,9 @@ func storeReference(ctx context.Context, tx Tx, account, resource string, revisi
 				return nil, err
 			}
 		}
-		columns += ",detail,detail_checked_at"
-		values += ",CASE WHEN $5 THEN r END,CASE WHEN $5 THEN statement_timestamp() END"
-		assignments += ",detail=excluded.detail,detail_checked_at=CASE WHEN $5 THEN excluded.detail_checked_at ELSE r0.detail_checked_at END,detail_pending=CASE WHEN $5 THEN false ELSE r0.detail_pending END"
+		columns += ",detail_checked_at"
+		values += ",CASE WHEN $5 THEN statement_timestamp() END"
+		assignments += ",detail_checked_at=CASE WHEN $5 THEN excluded.detail_checked_at ELSE r0.detail_checked_at END,detail_pending=CASE WHEN $5 THEN false ELSE r0.detail_pending END"
 	}
 	if spec.ListOperation != "" {
 		// A standalone list is stronger evidence than an order's embedded summary.
@@ -306,22 +325,20 @@ func storeReference(ctx context.Context, tx Tx, account, resource string, revisi
 		assignments += ",missed_scans=CASE WHEN $5 THEN 0 ELSE r0.missed_scans END"
 	}
 	table := spec.Table()
-	rawUpdate := spec.referenceRawUpdate()
 	if contactIdentity {
 		// The carrier can fill a missing name without replacing other contact fields.
-		rawUpdate = "excluded.raw || r0.raw"
 		guard += " AND r0.name IS NULL AND excluded.name IS NOT NULL"
 	}
 	var id int64
 	var applied bool
-	err := tx.QueryRow(ctx, fmt.Sprintf(`INSERT INTO %s AS r0 (account_id,olist_id,raw,revision,detail_loaded,olist_updated_at%s)
- SELECT $1,$2,$3,$4,$5,$6%s FROM (SELECT $3::jsonb r) s
- ON CONFLICT (account_id,olist_id) DO UPDATE SET raw=%s,revision=excluded.revision,
+	err = tx.QueryRow(ctx, fmt.Sprintf(`INSERT INTO %s AS r0 (account_id,olist_id,revision,detail_loaded,olist_updated_at%s)
+ SELECT $1,$2,$4,$5,$6%s FROM (SELECT $3::jsonb r) s
+ ON CONFLICT (account_id,olist_id) DO UPDATE SET revision=excluded.revision,
  detail_loaded=excluded.detail_loaded,synced_at=excluded.synced_at,deleted_at=NULL,
  olist_updated_at=COALESCE(excluded.olist_updated_at,r0.olist_updated_at)%s
  WHERE (NOT r0.detail_loaded OR excluded.detail_loaded)
  AND replica.observation_is_current(r0.revision, excluded.revision, r0.olist_updated_at, excluded.olist_updated_at)%s
- RETURNING id,revision=$4`, table, columns, values, rawUpdate, assignments, guard), account, f.id("id"), body, revision, detail, updated).Scan(&id, &applied)
+ RETURNING id,revision=$4`, table, columns, values, assignments, guard), account, f.id("id"), body, revision, detail, updated).Scan(&id, &applied)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = tx.QueryRow(ctx, "SELECT id FROM "+table+" WHERE account_id=$1 AND olist_id=$2", account, f.id("id")).Scan(&id)
 	}

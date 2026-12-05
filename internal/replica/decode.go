@@ -11,7 +11,7 @@ import (
 // rules keep one live form from stopping the sync of a resource (0109):
 //
 //  1. It does not check the key set of a record. Olist adds fields that the
-//     contract does not list, and raw keeps them. The identity stays: a record
+//     contract does not list, and the stored JSON keeps them. The identity stays: a record
 //     without a positive Olist ID names no replica row.
 //  2. A reference to another resource that Olist sends as 0 is unset: SQL NULL
 //     and no foreign key. A negative ID, or a value that is not a number, is an

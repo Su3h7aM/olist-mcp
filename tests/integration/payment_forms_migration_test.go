@@ -79,9 +79,9 @@ func TestPaymentFormsMigration(t *testing.T) {
 	var keptPayloads, cleanedCarriers, legacyFormIDs, channelJobs int
 	var oldState bool
 	if err := pool.QueryRow(ctx, `SELECT
- (SELECT count(*) FROM replica.payment_forms WHERE olist_id=5 AND raw @> '{"forma":15,"paymentField":true,"receivingField":true}'),
- (SELECT count(*) FROM replica.contacts WHERE raw = '{"id":3,"nome":"Carrier"}'),
- (SELECT count(*) FROM replica.service_orders WHERE olist_id=2 AND raw->>'idForma'='12'),
+ (SELECT count(*) FROM replica.payment_forms WHERE olist_id=5 AND list_item || detail || reference_item @> '{"forma":15,"paymentField":true,"receivingField":true}'),
+ (SELECT count(*) FROM replica.contacts WHERE reference_item = '{"id":3,"nome":"Carrier"}'),
+ (SELECT count(*) FROM replica.service_orders WHERE olist_id=2 AND reference_item->>'idForma'='12'),
  (SELECT count(*) FROM jobs WHERE kind='sync-payment_channels' AND idempotency_key=kind AND checkpoint='{"Sweep":8}'),
  EXISTS (SELECT FROM jobs WHERE kind='sync-receiving_methods') OR
  EXISTS (SELECT FROM replica_coverage WHERE resource IN ('payment_types','receiving_methods','payment_methods')) OR

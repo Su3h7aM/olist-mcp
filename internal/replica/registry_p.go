@@ -95,8 +95,8 @@ func parityGroupP() []ResourceSpec {
 	}
 }
 
-// pickingOrderFields accepts keys that the contract does not document: raw
-// keeps them and the sync must not refuse the record.
+// pickingOrderFields accepts keys that the contract does not document: the
+// stored JSON keeps them and the sync must not refuse the record.
 func pickingOrderFields(body []byte) (fields, int64, error) {
 	var item fields
 	if json.Unmarshal(body, &item) != nil || item.id("id") <= 0 {
@@ -185,12 +185,12 @@ func storePickingOrderPage(ctx context.Context, tx Tx, account string, page List
 		assignments += "," + referenceAssignment("p", ref.column, "list_item", ref.path)
 	}
 	statement := `INSERT INTO ` + PickingOrders.Table() + ` AS p
- (account_id,olist_id,list_item,raw,list_revision,revision,detail_pending` + columns + typed.columns + `)
- SELECT $1,$2,$3,$3,$4::bigint,$4::bigint,true` + values + typed.values + `
+ (account_id,olist_id,list_item,list_revision,revision,detail_pending` + columns + typed.columns + `)
+ SELECT $1,$2,$3,$4::bigint,$4::bigint,true` + values + typed.values + `
  FROM (SELECT $3::jsonb r) item
  ON CONFLICT (account_id,olist_id) DO UPDATE SET
   list_item=excluded.list_item,list_revision=excluded.list_revision,
-  raw=CASE WHEN p.detail IS NULL OR p.deleted_at IS NOT NULL THEN excluded.raw ELSE p.raw END,
+  reference_item=CASE WHEN p.detail IS NULL OR p.deleted_at IS NOT NULL THEN NULL ELSE p.reference_item END,
   revision=GREATEST(p.revision,excluded.revision),
   detail_pending=p.detail_pending OR (p.revision < excluded.revision AND (p.deleted_at IS NOT NULL OR p.list_item IS DISTINCT FROM excluded.list_item)),
   synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0` + assignments + typed.assignments + `
@@ -245,11 +245,11 @@ func storePickingOrderDetail(ctx context.Context, tx Tx, account string, upstrea
 		assignments = append(assignments, ","+referenceAssignment("p", ref.column, "detail", ref.path))
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO `+PickingOrders.Table()+` AS p
- (account_id,olist_id,detail,raw,revision,`+strings.Join(columns, ",")+`,detail_checked_at`+typed.columns+`)
- SELECT $1,$2,$3,$3,$4,`+strings.Join(values, ",")+`,statement_timestamp()`+typed.values+`
+ (account_id,olist_id,detail,revision,`+strings.Join(columns, ",")+`,detail_checked_at`+typed.columns+`)
+ SELECT $1,$2,$3,$4,`+strings.Join(values, ",")+`,statement_timestamp()`+typed.values+`
  FROM (SELECT $3::jsonb r) item
  ON CONFLICT (account_id,olist_id) DO UPDATE SET
-  detail=excluded.detail,raw=excluded.raw,revision=excluded.revision,synced_at=excluded.synced_at,
+  detail=excluded.detail,reference_item=NULL,revision=excluded.revision,synced_at=excluded.synced_at,
   deleted_at=NULL,missed_scans=0,detail_pending=false,detail_checked_at=excluded.detail_checked_at,
   olist_updated_at=COALESCE(excluded.olist_updated_at,p.olist_updated_at)`+strings.Join(assignments, "")+typed.assignments+`
  WHERE replica.observation_is_current(p.revision,excluded.revision,p.olist_updated_at,excluded.olist_updated_at)`, args...)

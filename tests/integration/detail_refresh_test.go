@@ -34,8 +34,8 @@ func TestDetailThatDoesNotApplyWaitsForRetry(t *testing.T) {
 			// Contact 1 goes first in both selections. Only its stored change
 			// time is newer than the time that its detail route returns.
 			if _, err := pool.Exec(ctx, `INSERT INTO replica.contacts
- (account_id,olist_id,raw,list_item,detail,detail_loaded,revision,detail_pending,detail_checked_at,olist_updated_at)
- SELECT $1,n,jsonb_build_object('id',n),jsonb_build_object('id',n),jsonb_build_object('id',n),true,0,$3,
+ (account_id,olist_id,list_item,detail,detail_loaded,revision,detail_pending,detail_checked_at,olist_updated_at)
+ SELECT $1,n,jsonb_build_object('id',n),jsonb_build_object('id',n),true,0,$3,
  statement_timestamp()-$2::interval-(3-n)*interval '1 hour',
  CASE n WHEN 1 THEN TIMESTAMPTZ '2026-11-02' ELSE TIMESTAMPTZ '2025-01-01'+(2-n)*interval '1 day' END
  FROM generate_series(1,2) n`, firstReplicaAccount, replica.Contacts.Cadence.DetailRound, tc.pending); err != nil {
@@ -81,8 +81,8 @@ func TestDetailRefreshSkipsUnlistedRowsWithOldCheckpoint(t *testing.T) {
 	queue := jobs.NewQueue(pool)
 	kind := replicasync.DetailJobKind(replica.Contacts)
 	if _, err := pool.Exec(ctx, `INSERT INTO replica.contacts
- (account_id,olist_id,raw,list_item,detail,detail_loaded,revision,detail_checked_at,deleted_at,missed_scans)
- SELECT $1,n,'{}',CASE WHEN n<>3 THEN jsonb_build_object('id',n) END,'{}',true,0,
+ (account_id,olist_id,list_item,detail,detail_loaded,revision,detail_checked_at,deleted_at,missed_scans)
+ SELECT $1,n,CASE WHEN n<>3 THEN jsonb_build_object('id',n) END,'{}',true,0,
  statement_timestamp()-$2::interval-interval '1 hour',
  CASE WHEN n=1 THEN statement_timestamp() END,CASE WHEN n=2 THEN 1 ELSE 0 END
  FROM generate_series(1,4) n`, firstReplicaAccount, replica.Contacts.Cadence.DetailRound); err != nil {
@@ -138,7 +138,7 @@ func TestDetailDrainSeesPendingRowsThatArrivedDuringTheRun(t *testing.T) {
 	}()
 	waitForReplicaLockWaiter(t, ctx, pool)
 	if _, err := holder.Exec(ctx, `INSERT INTO `+resource.Table()+`
- (account_id,olist_id,raw,list_item,revision,detail_pending) VALUES ($1,1,'{}','{"id":1}',0,true)`, firstReplicaAccount); err != nil {
+ (account_id,olist_id,list_item,revision,detail_pending) VALUES ($1,1,'{"id":1}',0,true)`, firstReplicaAccount); err != nil {
 		t.Fatal(err)
 	}
 	if err := holder.Commit(ctx); err != nil {

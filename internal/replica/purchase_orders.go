@@ -34,12 +34,12 @@ func storePurchaseOrderPage(ctx context.Context, tx Tx, account string, page Lis
 		columns, values, assignments, args := purchaseOrderReferenceSQL(keys, args, "p", "list_item")
 		var parentID int64
 		err = tx.QueryRow(ctx, `INSERT INTO `+PurchaseOrders.Table()+` AS p
- (account_id,olist_id,list_item,raw,list_revision,revision,detail_pending`+columns+typed.columns+`)
- SELECT $1,$2,$3,$3,$4,$4,true`+values+typed.values+`
+ (account_id,olist_id,list_item,list_revision,revision,detail_pending`+columns+typed.columns+`)
+ SELECT $1,$2,$3,$4,$4,true`+values+typed.values+`
  FROM (SELECT $3::jsonb r) item
  ON CONFLICT (account_id,olist_id) DO UPDATE SET
   list_item=excluded.list_item,list_revision=excluded.list_revision,
-  raw=CASE WHEN p.detail IS NULL OR p.deleted_at IS NOT NULL THEN excluded.raw ELSE p.raw END,
+  reference_item=CASE WHEN p.detail IS NULL OR p.deleted_at IS NOT NULL THEN NULL ELSE p.reference_item END,
   revision=GREATEST(p.revision,excluded.revision),
   detail_pending=p.detail_pending OR (p.revision < excluded.revision AND (p.deleted_at IS NOT NULL OR p.list_item IS DISTINCT FROM excluded.list_item))`+assignments+typed.assignments+`,
   synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0
@@ -84,11 +84,11 @@ func storePurchaseOrderDetail(ctx context.Context, tx Tx, account string, upstre
 	columns, values, assignments, args := purchaseOrderReferenceSQL(keys, args, "p", "detail")
 	var parentID int64
 	err = tx.QueryRow(ctx, `INSERT INTO `+PurchaseOrders.Table()+` AS p
- (account_id,olist_id,detail,raw,revision`+columns+`,detail_checked_at`+typed.columns+`)
- SELECT $1,$2,$3,$3,$4`+values+`,statement_timestamp()`+typed.values+`
+ (account_id,olist_id,detail,revision`+columns+`,detail_checked_at`+typed.columns+`)
+ SELECT $1,$2,$3,$4`+values+`,statement_timestamp()`+typed.values+`
  FROM (SELECT $3::jsonb r) item
  ON CONFLICT (account_id,olist_id) DO UPDATE SET
-  detail=excluded.detail,raw=excluded.raw,revision=excluded.revision,synced_at=excluded.synced_at,
+  detail=excluded.detail,reference_item=NULL,revision=excluded.revision,synced_at=excluded.synced_at,
   deleted_at=NULL,missed_scans=0,detail_pending=false,detail_checked_at=excluded.detail_checked_at,
   olist_updated_at=COALESCE(excluded.olist_updated_at,p.olist_updated_at)`+assignments+typed.assignments+`
  WHERE replica.observation_is_current(p.revision,excluded.revision,p.olist_updated_at,excluded.olist_updated_at) RETURNING id`, args...).Scan(&parentID)

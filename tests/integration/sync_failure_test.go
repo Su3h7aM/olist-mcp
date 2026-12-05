@@ -219,8 +219,8 @@ func TestSyncDatabaseFailureIsLogged(t *testing.T) {
 	e, company, kind := startDeposit(t, `[{"id":8,"descricao":"`+privateData+`"}]`, func(e *env) {
 		if _, err := e.pool.Exec(t.Context(), `CREATE FUNCTION reject_deposit() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN
-  RAISE EXCEPTION 'fictional private database value %', NEW.raw
-   USING ERRCODE='23514', CONSTRAINT='deposit_check', COLUMN='raw';
+  RAISE EXCEPTION 'fictional private database value %', NEW.list_item
+   USING ERRCODE='23514', CONSTRAINT='deposit_check', COLUMN='list_item';
  END
  $$;
  CREATE TRIGGER reject_deposit BEFORE INSERT ON replica.deposits FOR EACH ROW EXECUTE FUNCTION reject_deposit()`); err != nil {
@@ -231,7 +231,7 @@ func TestSyncDatabaseFailureIsLogged(t *testing.T) {
 	for key, want := range map[string]any{
 		"kind": kind, "resource": "deposits", "account_id": e.ids[company], "stage": "list", "attempt": float64(1),
 		"operation_id": "ListarDepositosAction", "http_status": float64(200), "offset": float64(0), "sqlstate": "23514",
-		"constraint": "deposit_check", "column": "raw",
+		"constraint": "deposit_check", "column": "list_item",
 	} {
 		if line[key] != want {
 			t.Errorf("%s = %v, want %v", key, line[key], want)

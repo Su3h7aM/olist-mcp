@@ -210,7 +210,7 @@ func TestCatalogueLinkConstraints(t *testing.T) {
 	_, err = pool.Exec(t.Context(), `UPDATE replica.order_items SET service_id=(SELECT id FROM replica.services)`)
 	requireReplicaSQLState(t, err, "23514")
 	observe(t, pool, func(ctx context.Context, tx pgx.Tx, revision int64) error {
-		_, err := tx.Exec(ctx, `INSERT INTO replica.services (account_id,olist_id,raw,revision) VALUES ($1,5,'{}',$2)`,
+		_, err := tx.Exec(ctx, `INSERT INTO replica.services (account_id,olist_id,revision) VALUES ($1,5,$2)`,
 			secondReplicaAccount, revision)
 		return err
 	})

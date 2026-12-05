@@ -43,7 +43,7 @@ func (f fields) nested(name string) fields {
 }
 
 // orderFields reads one order record. It checks the identity and the order
-// number, not the key set: raw keeps a key that the contract does not list
+// number, not the key set: the stored JSON keeps a key that the contract does not list
 // (0109 rule 1).
 func orderFields(body []byte) (fields, int64, error) {
 	f, id, err := decodeIdentified(body, telemetry.NewCause("invalid order record"))
@@ -69,8 +69,8 @@ func ConfirmOrderWrite(ctx context.Context, tx Tx, account string, id, revision 
 	if err := lockResource(ctx, tx, account); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO replica.orders AS p (account_id, olist_id, raw, revision, write_revision, detail_pending)
- VALUES ($1,$2,'{}'::jsonb,$3,$3,true)
+	_, err := tx.Exec(ctx, `INSERT INTO replica.orders AS p (account_id, olist_id, revision, write_revision, detail_pending)
+ VALUES ($1,$2,$3,$3,true)
  ON CONFLICT (account_id,olist_id) DO UPDATE SET write_revision=excluded.write_revision,
  detail_pending=p.detail_pending OR p.revision < excluded.write_revision,
  markers_present=CASE WHEN p.markers_revision >= excluded.write_revision THEN p.markers_present ELSE false END`+
@@ -105,9 +105,9 @@ func StoreOrderPage(ctx context.Context, tx Tx, account string, page ListPage, r
 			return err
 		}
 		if _, err := tx.Exec(ctx, `
-INSERT INTO replica.orders AS p (account_id, olist_id, list_item, raw, revision, list_revision, detail_pending,
+INSERT INTO replica.orders AS p (account_id, olist_id, list_item, revision, list_revision, detail_pending,
  customer_id, carrier_contact_id, seller_id, ecommerce_id`+typed.columns+`)
-SELECT $1, $2, $3, $3, $4, $4, true, $5, $6, $7, $8`+typed.values+` FROM (SELECT $3::jsonb r) s
+SELECT $1, $2, $3, $4, $4, true, $5, $6, $7, $8`+typed.values+` FROM (SELECT $3::jsonb r) s
 ON CONFLICT (account_id, olist_id) DO UPDATE SET
  list_item = excluded.list_item, list_revision = excluded.list_revision`+typed.assignments+`,
  `+referenceAssignment("p", "customer_id", "list_item", "cliente")+`,
@@ -115,7 +115,7 @@ ON CONFLICT (account_id, olist_id) DO UPDATE SET
  `+referenceAssignment("p", "seller_id", "list_item", "vendedor")+`,
  `+referenceAssignment("p", "ecommerce_id", "list_item", "ecommerce")+`,
  detail_pending = p.detail_pending OR (`+changed+`)`+keepItems+`,
- raw = CASE WHEN p.detail IS NULL THEN excluded.raw ELSE p.raw END,
+ reference_item = CASE WHEN p.detail IS NULL THEN NULL ELSE p.reference_item END,
  revision = CASE WHEN p.detail IS NULL THEN excluded.revision ELSE p.revision END,
  synced_at = excluded.synced_at, deleted_at = NULL, missed_scans=0
 WHERE p.write_revision <= excluded.revision AND (p.deleted_at IS NULL OR p.revision < excluded.revision)
@@ -173,9 +173,9 @@ func StoreOrderDetail(ctx context.Context, tx Tx, account string, upstreamID, re
 	// A newer marker observation keeps its markers, so the typed rows follow the
 	// column only when this detail wrote it.
 	var markersApplied bool
-	err = tx.QueryRow(ctx, `INSERT INTO replica.orders AS p (account_id, olist_id, detail, raw, revision, markers_present, markers_revision, `+strings.Join(columns, ",")+typed.columns+`,detail_checked_at)
-SELECT $1,$2,$3,$3,$4,$5,CASE WHEN $5 THEN $4::bigint END,`+strings.Join(values, ",")+typed.values+`,statement_timestamp() FROM (SELECT $3::jsonb r) s
-ON CONFLICT (account_id,olist_id) DO UPDATE SET detail=excluded.detail, raw=excluded.raw, revision=excluded.revision,
+	err = tx.QueryRow(ctx, `INSERT INTO replica.orders AS p (account_id, olist_id, detail, revision, markers_present, markers_revision, `+strings.Join(columns, ",")+typed.columns+`,detail_checked_at)
+SELECT $1,$2,$3,$4,$5,CASE WHEN $5 THEN $4::bigint END,`+strings.Join(values, ",")+typed.values+`,statement_timestamp() FROM (SELECT $3::jsonb r) s
+ON CONFLICT (account_id,olist_id) DO UPDATE SET detail=excluded.detail, reference_item=NULL, revision=excluded.revision,
  synced_at=excluded.synced_at, deleted_at=NULL, missed_scans=0, detail_pending=false, items_pending=false,
  markers_present=p.markers_present OR (excluded.markers_present AND COALESCE(p.markers_revision,0) <= excluded.revision),
  markers_revision=GREATEST(p.markers_revision,excluded.markers_revision)`+
@@ -248,7 +248,7 @@ var orderItemFields = []typedField{
 var orderItemProjection = projectInsert(orderItemFields)
 
 // validMarkers reports whether body is a marker array whose items carry the
-// documented description. A key that the contract does not list stays in raw
+// documented description. A key that the contract does not list stays in the JSON
 // (0109 rule 1). A null body is no observation: it must not replace the markers
 // that the replica holds.
 func validMarkers(body []byte) bool {

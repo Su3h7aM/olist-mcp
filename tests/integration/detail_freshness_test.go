@@ -139,8 +139,8 @@ func TestPayablesListLagWith1551Records(t *testing.T) {
 	queue := jobs.NewQueue(pool)
 	now := time.Now()
 	old := now.Add(-24 * time.Hour)
-	if _, err := pool.Exec(ctx, `INSERT INTO replica.payables (account_id,olist_id,list_item,detail,raw,revision,detail_checked_at)
- SELECT $1,n,jsonb_build_object('id',n),jsonb_build_object('id',n),'{}',0,
+	if _, err := pool.Exec(ctx, `INSERT INTO replica.payables (account_id,olist_id,list_item,detail,revision,detail_checked_at)
+ SELECT $1,n,jsonb_build_object('id',n),jsonb_build_object('id',n),0,
  statement_timestamp()-CASE WHEN n<=$3 THEN $4::interval ELSE interval '24 hours' END
  FROM generate_series(1,$2::int) n`, firstReplicaAccount, total, due, spec.Cadence.DetailRound+time.Hour); err != nil {
 		t.Fatal(err)

@@ -46,11 +46,13 @@ func (field typedField) codeValue(item fields) (*string, error) {
 	}
 }
 
+// enumObservation sets an enum of a list-only resource when the row holds this
+// list observation.
 func (r Resource) enumObservation(field typedField) referenceObservation {
 	return func(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
 		_, err := tx.Exec(ctx, `UPDATE `+r.Table()+` SET `+field.column+`=`+payloadValue(field, field.detailPath)+`
  FROM (SELECT $4::jsonb AS r) observed
- WHERE account_id=$1 AND olist_id=$2 AND revision=$3 AND raw=r`, account, id, revision, body)
+ WHERE account_id=$1 AND olist_id=$2 AND revision=$3 AND list_item=r`, account, id, revision, body)
 		return err
 	}
 }
@@ -162,10 +164,12 @@ func storeCRMSubjectDetail(ctx context.Context, tx Tx, account string, id, revis
 	return storeCRMSubjectFields(ctx, tx, account, id, revision, normalized)
 }
 
+// storeCRMSubjectFields applies a list or a detail observation that the row
+// holds: a loaded detail keeps precedence over a later list.
 func storeCRMSubjectFields(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
 	var current bool
 	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM replica.crm_subjects
- WHERE account_id=$1 AND olist_id=$2 AND revision=$3 AND raw=$4)`, account, id, revision, body).Scan(&current)
+ WHERE account_id=$1 AND olist_id=$2 AND revision=$3 AND COALESCE(detail,list_item)=$4)`, account, id, revision, body).Scan(&current)
 	if err != nil || !current {
 		return err
 	}

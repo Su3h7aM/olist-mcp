@@ -19,8 +19,8 @@ import (
 func insertStockItem(t *testing.T, pool *pgxpool.Pool, account string, id int64) {
 	t.Helper()
 	if _, err := pool.Exec(t.Context(), `WITH product AS (
- INSERT INTO replica.products (account_id,olist_id,raw,revision) VALUES ($1,$2,'{}',1) RETURNING id)
- INSERT INTO replica.stock_items (account_id,olist_id,product_id,raw,revision) SELECT $1,$2,id,'{}',1 FROM product`,
+ INSERT INTO replica.products (account_id,olist_id,revision) VALUES ($1,$2,1) RETURNING id)
+ INSERT INTO replica.stock_items (account_id,olist_id,product_id,revision) SELECT $1,$2,id,1 FROM product`,
 		account, id); err != nil {
 		t.Fatal(err)
 	}
@@ -38,8 +38,8 @@ func TestStockListRequiresProduct(t *testing.T) {
 				replica.ListPage{Items: []json.RawMessage{json.RawMessage(body)}}, revision, 0, false)
 		})
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO replica.products (account_id,olist_id,description,raw,revision)
- VALUES ($1,800,'Known','{}',1)`, firstReplicaAccount); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO replica.products (account_id,olist_id,description,revision)
+ VALUES ($1,800,'Known',1)`, firstReplicaAccount); err != nil {
 		t.Fatal(err)
 	}
 	older := w.revision()
@@ -58,7 +58,7 @@ func TestStockListRequiresProduct(t *testing.T) {
 	}
 	_, err := pool.Exec(ctx, `UPDATE replica.stock_items SET product_id=NULL WHERE account_id=$1`, firstReplicaAccount)
 	requireReplicaSQLState(t, err, "23514")
-	_, err = pool.Exec(ctx, `INSERT INTO replica.stock_items (account_id,olist_id,raw,revision) VALUES ($1,802,'{}',1)`, firstReplicaAccount)
+	_, err = pool.Exec(ctx, `INSERT INTO replica.stock_items (account_id,olist_id,revision) VALUES ($1,802,1)`, firstReplicaAccount)
 	requireReplicaSQLState(t, err, "23514")
 }
 
@@ -66,7 +66,7 @@ func TestCRMChildrenRequireSubject(t *testing.T) {
 	pool := newOrderReplicaPool(t)
 	ctx := t.Context()
 	w := childWriters{t: t, pool: pool}
-	if _, err := pool.Exec(ctx, `INSERT INTO replica.crm_subjects (account_id,olist_id,raw,revision) VALUES ($1,1,'{}',0)`, firstReplicaAccount); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO replica.crm_subjects (account_id,olist_id,revision) VALUES ($1,1,0)`, firstReplicaAccount); err != nil {
 		t.Fatal(err)
 	}
 	for _, resource := range []string{"crm_actions", "crm_annotations"} {
@@ -80,7 +80,7 @@ func TestCRMChildrenRequireSubject(t *testing.T) {
 		}
 		_, err := pool.Exec(ctx, `UPDATE `+spec.Table()+` SET crm_subject_id=NULL WHERE account_id=$1`, firstReplicaAccount)
 		requireReplicaSQLState(t, err, "23502")
-		_, err = pool.Exec(ctx, `INSERT INTO `+spec.Table()+` (account_id,olist_id,raw,revision) VALUES ($1,3,'{}',1)`, firstReplicaAccount)
+		_, err = pool.Exec(ctx, `INSERT INTO `+spec.Table()+` (account_id,olist_id,revision) VALUES ($1,3,1)`, firstReplicaAccount)
 		requireReplicaSQLState(t, err, "23502")
 	}
 }

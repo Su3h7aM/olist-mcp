@@ -553,8 +553,8 @@ func TestDeleteObservationKeepsANewerRecord(t *testing.T) {
 	if !ok {
 		t.Fatal("quotes are not registered")
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO replica.quotes (account_id,olist_id,raw,revision,synced_at)
- VALUES ($1,42,'{}',11,now())`, firstReplicaAccount); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO replica.quotes (account_id,olist_id,revision,synced_at)
+ VALUES ($1,42,11,now())`, firstReplicaAccount); err != nil {
 		t.Fatal(err)
 	}
 	// The delete read-back reserved its revision before the record was created.

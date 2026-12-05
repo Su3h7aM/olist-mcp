@@ -193,7 +193,7 @@ const (
 
 // codeSlug projects a column that stores the slug of a lookup row. An unreviewed
 // integer code gets a slug that replica.record_code adds to the lookup before the
-// row refers to it. Any other unreviewed value becomes NULL, and raw keeps it.
+// row refers to it. Any other unreviewed value becomes NULL, and the stored JSON keeps it.
 func codeSlug(lookup CodeLookup, field typedField) typedField {
 	return enumSlugWithUnknown(lookup.field(field), func(value string) string {
 		// The value is a bare operator chain, which || would otherwise split.

@@ -74,7 +74,7 @@ func TestPaymentFormsMirror(t *testing.T) {
 
 	var id, code int64
 	var rawForm string
-	err := pool.QueryRow(ctx, `SELECT id,payment_form_code,raw->>'forma' FROM replica.payment_forms
+	err := pool.QueryRow(ctx, `SELECT id,payment_form_code,COALESCE(detail->>'forma',list_item->>'forma',alternate_list_item->>'forma',reference_item->>'forma') FROM replica.payment_forms
  WHERE account_id=$1 AND olist_id=5`, firstReplicaAccount).Scan(&id, &code, &rawForm)
 	if err != nil || code != 15 || rawForm != "15" {
 		t.Fatalf("form after observations: ID %d, code %d, raw code %q: %v", id, code, rawForm, err)

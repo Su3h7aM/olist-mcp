@@ -31,8 +31,8 @@ func TestPendingDetailIndexesMatchQueryOrder(t *testing.T) {
 			}
 			date := pgx.Identifier{spec.Detail.PendingDate}.Sanitize()
 			_, err := db.pool.Exec(db.ctx, fmt.Sprintf(`INSERT INTO %s
- (account_id, olist_id, %s, raw, revision, detail_pending)
- SELECT $1, n, CASE WHEN n %% 11 = 0 THEN NULL ELSE DATE '2026-01-01' + n END, '{}', 1, true
+ (account_id, olist_id, %s, revision, detail_pending)
+ SELECT $1, n, CASE WHEN n %% 11 = 0 THEN NULL ELSE DATE '2026-01-01' + n END, 1, true
  FROM generate_series(1, 4096) n`, spec.Resource.Table(), date), db.accounts[0])
 			if err != nil {
 				t.Fatal(err)
@@ -55,8 +55,8 @@ func TestDueDetailIndexMatchesQueryOrder(t *testing.T) {
 	db := newJobsDB(t)
 	spec, _ := replica.ResourceByName(replica.Orders.Name)
 	db.exec(t, `INSERT INTO replica.orders
- (account_id,olist_id,raw,list_item,detail,revision,detail_checked_at)
- SELECT $1,n,'{}','{}','{}',1,statement_timestamp()-n*interval '1 second'
+ (account_id,olist_id,list_item,detail,revision,detail_checked_at)
+ SELECT $1,n,'{}','{}',1,statement_timestamp()-n*interval '1 second'
  FROM generate_series(1,100000) n`, db.accounts[0])
 	db.exec(t, `ANALYZE replica.orders`)
 	query, args := replicasync.PendingDetailQuery(spec, db.accounts[0], true)

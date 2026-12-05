@@ -38,7 +38,7 @@ var (
 // The two responses document the same action with a different property set: the
 // detail adds the contact and the subject, which the route already names. The
 // decoder checks the identity only, so a property that the contract does not
-// list stays in raw (0109 rule 1).
+// list stays in the stored JSON (0109 rule 1).
 
 const (
 	crmActionListType   = schemaProperties + "ListagemCrmAssuntoAcoesResponseModel/properties/tipoData"
@@ -167,7 +167,7 @@ func storeCRMAnnotationFields(ctx context.Context, tx Tx, account string, id, re
 }
 
 // storeCRMActionDetail stores the action detail, which is the only response that
-// names the contact of the action. The listed row keeps the list item in raw, so
+// names the contact of the action. The listed row keeps its list item, so
 // a later collection can still see that the summary did not change.
 func storeCRMActionDetail(ctx context.Context, tx Tx, account string, upstreamID, revision int64, body []byte) error {
 	item, id, err := crmActionFields(body)

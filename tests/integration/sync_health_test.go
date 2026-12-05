@@ -51,8 +51,8 @@ func TestPendingDetailTimeFollowsTheWait(t *testing.T) {
 		}
 	}
 	// A list store marks the row pending with an upsert, as the sync does.
-	const list = `INSERT INTO replica.orders AS p (account_id,olist_id,raw,revision,list_item,detail_pending)
- VALUES ($1,1,'{}',1,'{}',true) ON CONFLICT (account_id,olist_id) DO UPDATE SET list_item=excluded.list_item,
+	const list = `INSERT INTO replica.orders AS p (account_id,olist_id,revision,list_item,detail_pending)
+ VALUES ($1,1,1,'{}',true) ON CONFLICT (account_id,olist_id) DO UPDATE SET list_item=excluded.list_item,
  detail_pending=p.detail_pending OR excluded.detail_pending`
 	exec(list)
 	first := pendingAt(t, pool, 1)
@@ -64,7 +64,7 @@ func TestPendingDetailTimeFollowsTheWait(t *testing.T) {
 		t.Fatalf("a second list changed the time: %v, %v", first, again)
 	}
 	// Only listed rows wait, as in the pending count.
-	exec(`INSERT INTO replica.orders (account_id,olist_id,raw,revision,detail_pending) VALUES ($1,2,'{}',1,true)`)
+	exec(`INSERT INTO replica.orders (account_id,olist_id,revision,detail_pending) VALUES ($1,2,1,true)`)
 	if since := pendingAt(t, pool, 2); since != nil {
 		t.Fatalf("a row outside the list waits since %v", since)
 	}

@@ -98,7 +98,7 @@ func (w childWriters) crmSubject() {
 	w.t.Helper()
 	revision := w.revision()
 	w.apply(func(ctx context.Context, tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `INSERT INTO replica.crm_subjects (account_id,olist_id,raw,revision) VALUES ($1,1,'{}',$2)`, firstReplicaAccount, revision)
+		_, err := tx.Exec(ctx, `INSERT INTO replica.crm_subjects (account_id,olist_id,revision) VALUES ($1,1,$2)`, firstReplicaAccount, revision)
 		return err
 	})
 }
@@ -183,7 +183,7 @@ func TestStaleChildObservations(t *testing.T) {
 		// The stale walk neither counts the row that it omits nor overwrites the
 		// row that it carries.
 		w.expect("stale walk", "crm_annotations", 2, 0)
-		if n := w.count(`SELECT count(*) FROM replica.crm_annotations WHERE account_id=$1 AND raw->>'anotacao'='new'`); n != 1 {
+		if n := w.count(`SELECT count(*) FROM replica.crm_annotations WHERE account_id=$1 AND list_item->>'anotacao'='new'`); n != 1 {
 			t.Fatalf("stale walk overwrote the newer row: %d", n)
 		}
 	})

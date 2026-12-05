@@ -508,8 +508,8 @@ func TestSplitRollingRefreshSharesTurnsWithList(t *testing.T) {
 	invoiceList := replicasync.JobKind(invoice)
 	for _, resource := range []replica.Resource{replica.Orders, replica.Contacts} {
 		if _, err := pool.Exec(ctx, `INSERT INTO `+resource.Table()+`
- (account_id,olist_id,raw,list_item,detail,revision,detail_checked_at)
- SELECT $1,n,'{}',jsonb_build_object('id',n),jsonb_build_object('id',n),0,
+ (account_id,olist_id,list_item,detail,revision,detail_checked_at)
+ SELECT $1,n,jsonb_build_object('id',n),jsonb_build_object('id',n),0,
  statement_timestamp()-$2::interval-n*interval '1 minute' FROM generate_series(1,3) n`, firstReplicaAccount, resource.Cadence.DetailRound); err != nil {
 			t.Fatal(err)
 		}

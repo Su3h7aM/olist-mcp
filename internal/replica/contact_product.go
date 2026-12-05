@@ -42,6 +42,7 @@ func (r Resource) StoreReferencePage(ctx context.Context, tx Tx, account string,
 		// list, a known detail can be reused unless the list has evidence of
 		// a change. The rolling refresh checks changes absent from the list.
 		if _, err := tx.Exec(ctx, `UPDATE `+r.Table()+` p SET list_item=$3,list_revision=$4,
+ reference_item=CASE WHEN p.detail_loaded THEN p.reference_item END,
  deleted_at=NULL,missed_scans=0,
  olist_updated_at=COALESCE($5,p.olist_updated_at),
  (detail_pending,revision)=(SELECT p.detail_pending OR refresh, CASE WHEN refresh THEN $4 ELSE p.revision END

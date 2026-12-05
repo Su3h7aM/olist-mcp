@@ -96,7 +96,7 @@ func parityGroupK() []ResourceSpec {
 		},
 		{
 			// The template list is the complete record, so every field keeps its
-			// value and the items stay in raw: no route reads them on their own.
+			// value and the items stay in the list item: no route reads them on their own.
 			Resource: quoteTemplates, Reference: true, typedFields: quoteTemplateFields(), Relations: quoteRelations,
 			Collections:   []Collection{{Child: quoteTemplateItems, Column: "items"}},
 			ListOperation: ListQuoteModels, Unpaginated: true,

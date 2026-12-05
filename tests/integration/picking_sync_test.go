@@ -86,8 +86,8 @@ func TestPickingSync(t *testing.T) {
 	// The order is a full resource, so the picking key resolves only to a row
 	// that the replica already holds.
 	for _, account := range []string{firstReplicaAccount, secondReplicaAccount} {
-		if _, err := pool.Exec(ctx, `INSERT INTO replica.orders (account_id,olist_id,order_number,raw,revision)
- VALUES ($1,11,123,'{}',1)`, account); err != nil {
+		if _, err := pool.Exec(ctx, `INSERT INTO replica.orders (account_id,olist_id,order_number,revision)
+ VALUES ($1,11,123,1)`, account); err != nil {
 			t.Fatal(err)
 		}
 	}

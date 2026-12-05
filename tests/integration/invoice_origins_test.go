@@ -95,7 +95,7 @@ func TestInvoiceOrigins(t *testing.T) {
 		t.Fatalf("clear %t: %v", cleared, err)
 	}
 	// The database enforces account isolation and one target independently of writers.
-	if _, err := pool.Exec(ctx, `INSERT INTO replica.orders (account_id,olist_id,raw,revision) VALUES ($1,999,'{}',1)`, secondReplicaAccount); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO replica.orders (account_id,olist_id,revision) VALUES ($1,999,1)`, secondReplicaAccount); err != nil {
 		t.Fatal(err)
 	}
 	_, err = pool.Exec(ctx, `UPDATE replica.invoices SET origin_order_id=(SELECT id FROM replica.orders WHERE account_id=$2 AND olist_id=999) WHERE account_id=$1 AND olist_id=100`, firstReplicaAccount, secondReplicaAccount)

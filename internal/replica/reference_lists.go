@@ -34,12 +34,34 @@ func (r Resource) storeAlternateReferencePage(ctx context.Context, tx Tx, accoun
 	return r.storeLinkedReferenceSweep(ctx, tx, account, page, revision, scan, referenceListID, nil, nil, AlternateRoute)
 }
 
-// Forms can carry fields that another observation of the same ID omits.
-func (spec ResourceSpec) referenceRawUpdate() string {
-	if spec.mergeReferencePayloads {
-		return "r0.raw || excluded.raw"
+// referencePayload names the column that holds a record that a reference
+// store saves: the detail, an embedded reference, or raw for a resource without
+// a list route.
+func (spec ResourceSpec) referencePayload(detail bool) (string, error) {
+	switch {
+	case spec.StoresRaw():
+		return "raw", nil
+	case !detail:
+		return "reference_item", nil
+	case spec.Detail.Operation == "":
+		return "", telemetry.NewCause("reference resource has no detail route")
 	}
-	return "excluded.raw"
+	return "detail", nil
+}
+
+// referenceUpdate merges an observation into the stored value of the same
+// column. Forms can carry fields that another observation of the same ID omits,
+// so a detail keeps them. A carrier fills a missing contact name without
+// replacing the other contact fields.
+func (spec ResourceSpec) referenceUpdate(column string, contactIdentity bool) string {
+	stored, observed := "r0."+column, "excluded."+column
+	switch {
+	case contactIdentity:
+		return observed + " || COALESCE(" + stored + ",'{}'::jsonb)"
+	case spec.mergeReferencePayloads:
+		return "CASE WHEN " + observed + " IS NULL THEN " + stored + " ELSE COALESCE(" + stored + ",'{}'::jsonb) || " + observed + " END"
+	}
+	return observed
 }
 
 type referenceObservation func(context.Context, Tx, string, int64, int64, []byte) error
@@ -69,10 +91,17 @@ func (r Resource) storeLinkedReferenceSweep(ctx context.Context, tx Tx, account 
 	columns, values, detail := "", "", ""
 	spec, _ := ResourceByName(r.Name)
 	if route == AlternateRoute && spec.Detail.Store != nil {
+		// The first summary of the alternate route is a change when it adds to or
+		// differs from the record that the row holds.
+		first := "COALESCE(r0.detail,r0.list_item,r0.reference_item) IS DISTINCT FROM excluded.alternate_list_item"
+		if spec.mergeReferencePayloads {
+			stored := "COALESCE(r0.list_item,'{}'::jsonb) || COALESCE(r0.detail,'{}'::jsonb) || COALESCE(r0.reference_item,'{}'::jsonb)"
+			first = "(" + stored + ") IS DISTINCT FROM (" + stored + " || excluded.alternate_list_item)"
+		}
 		columns, values = ",detail_pending", ",true"
 		detail = `,detail_pending=CASE WHEN r0.revision > excluded.revision THEN r0.detail_pending
  ELSE r0.detail_pending OR NOT r0.detail_loaded OR r0.deleted_at IS NOT NULL
-  OR CASE WHEN r0.alternate_list_item IS NULL THEN r0.raw IS DISTINCT FROM (` + spec.referenceRawUpdate() + `)
+  OR CASE WHEN r0.alternate_list_item IS NULL THEN ` + first + `
    ELSE r0.alternate_list_item IS DISTINCT FROM excluded.alternate_list_item END END,
  detail=CASE WHEN r0.deleted_at IS NULL THEN r0.detail END`
 	} else if spec.Detail.Store != nil {
@@ -86,6 +115,9 @@ func (r Resource) storeLinkedReferenceSweep(ctx context.Context, tx Tx, account 
  ELSE r0.detail_pending OR NOT r0.detail_loaded OR r0.deleted_at IS NOT NULL` + firstList + ` OR
   (r0.list_item IS NOT NULL AND r0.list_item IS DISTINCT FROM excluded.list_item) END,
  detail=CASE WHEN r0.deleted_at IS NULL THEN r0.detail END`
+	} else if spec.Detail.Operation != "" {
+		// A dependency loads this detail. A revived tombstone no longer has it.
+		detail = ",detail=CASE WHEN r0.deleted_at IS NULL THEN r0.detail END"
 	}
 	fields := spec.typedFields
 	typed := projectFields(fields, false, "r0", "list_item")
@@ -99,9 +131,11 @@ func (r Resource) storeLinkedReferenceSweep(ctx context.Context, tx Tx, account 
 				" ELSE excluded." + column + " END"
 		}
 	}
-	rawUpdate := "CASE WHEN NOT r0.detail_loaded OR r0.deleted_at IS NOT NULL THEN excluded.raw ELSE r0.raw END"
+	// The list replaces what the row holds beyond its observations, unless the
+	// row keeps a loaded detail. Forms keep every observed key.
+	referenceUpdate := "reference_item=CASE WHEN r0.detail_loaded AND r0.deleted_at IS NULL THEN r0.reference_item END,"
 	if spec.mergeReferencePayloads {
-		rawUpdate = `CASE WHEN r0.revision > excluded.revision THEN excluded.raw || r0.raw ELSE ` + spec.referenceRawUpdate() + ` END`
+		referenceUpdate = ""
 	}
 	listColumns, listValues := ",list_item,list_revision", ",r,$4"
 	listUpdate := "list_item=excluded.list_item,list_revision=excluded.list_revision,"
@@ -113,11 +147,10 @@ func (r Resource) storeLinkedReferenceSweep(ctx context.Context, tx Tx, account 
 		listUpdate = `list_item=CASE WHEN r0.list_revision IS NULL THEN excluded.list_item ELSE r0.list_item END,
  alternate_list_item=excluded.alternate_list_item,alternate_list_revision=excluded.alternate_list_revision,`
 	}
-	statement := `INSERT INTO ` + r.Table() + ` AS r0 (account_id,olist_id,raw,revision` + listColumns + columns + typed.columns + linkColumn + `)
- SELECT $1,$2,r,$4` + listValues + values + typed.values + linkValue + ` FROM (SELECT $3::jsonb r) item
+	statement := `INSERT INTO ` + r.Table() + ` AS r0 (account_id,olist_id,revision` + listColumns + columns + typed.columns + linkColumn + `)
+ SELECT $1,$2,$4` + listValues + values + typed.values + linkValue + ` FROM (SELECT $3::jsonb r) item
  ON CONFLICT (account_id,olist_id) DO UPDATE SET
- ` + listUpdate + `
- raw=` + rawUpdate + `,
+ ` + listUpdate + referenceUpdate + `
  detail_loaded=r0.detail_loaded AND r0.deleted_at IS NULL,
  revision=GREATEST(r0.revision,excluded.revision),synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0` + detail + selectedAssignments(fields, "r0") + linkUpdate + `
  WHERE (r0.deleted_at IS NULL OR r0.revision < excluded.revision)
