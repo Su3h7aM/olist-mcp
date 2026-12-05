@@ -17,8 +17,9 @@ const (
 // Checkpoint is what a sync job saves after each step. The sync status reads it
 // to tell how far a load is.
 type Checkpoint struct {
-	Stage string
-	Calls callTotals `json:",omitzero"`
+	Stage  string
+	Calls  callTotals  `json:",omitzero"`
+	Outage outageState `json:",omitzero"`
 	// Offset counts observations read in the list stage. Total is the list size,
 	// or -1 if unknown. For a partitioned list, Total counts distinct records
 	// after the list stage completes.
@@ -37,6 +38,9 @@ type Checkpoint struct {
 	// revision that every page of a collection shares.
 	Parent, ParentCursor, ParentOffset, ParentTotal, ParentRevision int64
 	Related                                                         *relatedCheckpoint `json:",omitempty"`
+	// Confirm is the detail check of the second misses after the last page of
+	// a full list. It is nil in all other steps.
+	Confirm *sweepConfirmation `json:",omitempty"`
 }
 
 type relatedCheckpoint struct {

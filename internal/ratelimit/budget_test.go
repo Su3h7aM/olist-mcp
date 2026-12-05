@@ -3,6 +3,7 @@ package ratelimit
 import (
 	"context"
 	"errors"
+	"net/http"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -248,6 +249,43 @@ func TestWaitsWhenDeadlineAllows(t *testing.T) {
 		clock.advance(30 * time.Second)
 		mustGrant(t, done)
 	})
+}
+
+// A block that starts during the wait for a slot fails a waiter that cannot
+// wait for it at once, also when no slot is free for its lane.
+func TestNewBlockFailsAQueuedWaiterWithoutASlot(t *testing.T) {
+	for name, tc := range map[string]struct {
+		// release frees one of the two held slots after the block starts: the
+		// other slot is the client reserve, which the sync lane cannot use.
+		release bool
+		lane    Lane
+	}{
+		"sync lane, all slots held":             {lane: LaneSync},
+		"sync lane, only the reserve slot free": {lane: LaneSync, release: true},
+		"live lane, all slots held":             {lane: LaneLive},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				cfg := testConfig()
+				cfg.Burst, cfg.MaxConcurrent = 4, 2
+				b, clock := newBudget(t, cfg)
+				first := mustGrant(t, start(t.Context(), b))
+				mustGrant(t, start(t.Context(), b))
+
+				ctx, cancel := context.WithDeadline(t.Context(), clock.Now().Add(30*time.Second))
+				defer cancel()
+				done := startInLane(ctx, b, tc.lane)
+				mustPending(t, done)
+
+				b.Observe(LaneLive, http.StatusTooManyRequests, headers(headerRetryAfter, "60"))
+				if tc.release {
+					first()
+				}
+				synctest.Wait()
+				assertWaitError(t, mustReturn(t, done), context.DeadlineExceeded, time.Minute)
+			})
+		})
+	}
 }
 
 func TestDeadlineEndsWaitForSlot(t *testing.T) {

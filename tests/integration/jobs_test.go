@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/Su3h7aM/olist-mcp/internal/advisory"
 	"github.com/Su3h7aM/olist-mcp/internal/jobs"
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
@@ -195,6 +196,15 @@ func TestJobsEnqueueIsIdempotent(t *testing.T) {
 func TestJobsLeaseHeartbeatAndExclusiveExecution(t *testing.T) {
 	db := newJobsDB(t)
 	config := testJobsConfig()
+	// A heartbeat that a loaded host delays for one period cancels the handler.
+	config.LeaseDuration = 3 * time.Second
+	failures := make(chan error, 8)
+	config.OnFailure = func(_ jobs.Job, err error) {
+		select {
+		case failures <- err:
+		default:
+		}
+	}
 	id := db.enqueue(t, 0, "held")
 	started := make(chan struct{}, 1)
 	finish := make(chan struct{}, 1)
@@ -211,7 +221,9 @@ func TestJobsLeaseHeartbeatAndExclusiveExecution(t *testing.T) {
 	awaitJobValue(t, db.ctx, started)
 	initial := db.waitState(t, id, "running")
 	db.waitRow(t, id, func(row jobRow) bool { return row.expiry != nil && row.expiry.After(*initial.expiry) })
-	other := db.enqueue(t, 0, "other")
+	// The older job of the held account waits. The job of the other account runs.
+	sibling := db.enqueue(t, 0, "sibling")
+	other := db.enqueue(t, 1, "other")
 	seen := make(chan int64, 2)
 	second := db.start(t, config, func(_ context.Context, work *jobs.Work) error {
 		seen <- work.ID
@@ -221,6 +233,14 @@ func TestJobsLeaseHeartbeatAndExclusiveExecution(t *testing.T) {
 		t.Fatalf("other worker ran job %d, want %d", got, other)
 	}
 	db.waitState(t, other, "done")
+	select {
+	case got := <-seen:
+		t.Fatalf("second worker ran job %d while its account had a lease", got)
+	case <-time.After(20 * config.PollInterval):
+	}
+	if row := db.row(t, sibling); row.state != "pending" {
+		t.Fatalf("job of the held account changed: %+v", row)
+	}
 	second.stop()
 	if err := second.wait(t, db.ctx); err != nil {
 		t.Fatal(err)
@@ -228,7 +248,13 @@ func TestJobsLeaseHeartbeatAndExclusiveExecution(t *testing.T) {
 	first.stop()
 	select {
 	case <-first.done:
-		t.Fatal("shutdown did not wait for the handler")
+		reported := "none"
+		select {
+		case err := <-failures:
+			reported = telemetry.Describe(err)
+		default:
+		}
+		t.Fatalf("shutdown did not wait for the handler: worker error %v, first report %s", first.result, reported)
 	case <-time.After(config.PollInterval):
 	}
 	finish <- struct{}{}
@@ -259,10 +285,11 @@ func TestJobsRecoverAfterLostSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	var terminated bool
+	// The session of a lease holds the two-key advisory lock of its account.
 	err := db.pool.QueryRow(db.ctx, `SELECT pg_terminate_backend(pid, 1000) FROM pg_locks
-		WHERE locktype='advisory' AND granted AND objsubid=1 AND classid=4294967295::oid
-		  AND objid=(-$1::bigint & 4294967295)::oid
-		  AND database=(SELECT oid FROM pg_database WHERE datname=current_database())`, id).Scan(&terminated)
+		WHERE locktype='advisory' AND granted AND objsubid=2 AND classid=$2::oid
+		  AND objid=(hashtext($1)::bigint & 4294967295)::oid
+		  AND database=(SELECT oid FROM pg_database WHERE datname=current_database())`, db.accounts[0], advisory.JobAccount).Scan(&terminated)
 	if err != nil || !terminated {
 		t.Fatalf("terminate worker session: %v, %v", terminated, err)
 	}
@@ -437,14 +464,19 @@ func TestJobsShutdownReleasesLease(t *testing.T) {
 	if row := db.row(t, id); row.state != "pending" || row.attempts != 0 || row.expiry != nil {
 		t.Fatalf("shutdown did not release the lease: %+v", row)
 	}
-	other := db.enqueue(t, 0, "other")
+	sibling := db.enqueue(t, 0, "sibling")
+	other := db.enqueue(t, 1, "other")
 	next := db.start(t, config, func(context.Context, *jobs.Work) error { return nil })
 	db.waitState(t, other, "done")
+	if row := db.row(t, sibling); row.state != "pending" {
+		t.Fatalf("another worker leased the account before the old handler returned: %+v", row)
+	}
 	if row := db.row(t, id); row.state != "pending" {
 		t.Fatalf("another worker leased the job before the old handler returned: %+v", row)
 	}
 	finish <- struct{}{}
 	db.waitState(t, id, "done")
+	db.waitState(t, sibling, "done")
 	next.stop()
 	if err := next.wait(t, db.ctx); err != nil {
 		t.Fatal(err)
@@ -502,5 +534,99 @@ func TestJobsShutdownRollsBackActiveCheckpoint(t *testing.T) {
 	var count int
 	if err := db.pool.QueryRow(db.ctx, `SELECT count(*) FROM job_test_data`).Scan(&count); err != nil || count != 0 {
 		t.Fatalf("shutdown left data: count %d, error %v", count, err)
+	}
+}
+
+func TestJobsDeferredRunKeepsAttempts(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		err    error
+		wait   time.Duration
+		reason string
+	}{
+		{"unknown end", jobs.ErrDeferred, 15 * time.Second, "account budget wait"},
+		{"known block", &jobs.Deferral{Block: time.Hour}, time.Hour, "Olist limit block"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := newJobsDB(t)
+			id := db.enqueue(t, 0, "deferred")
+			db.exec(t, `UPDATE jobs SET attempts=4,last_error='earlier failure' WHERE id=$1`, id)
+			config := testJobsConfig()
+			reports := make(chan error, 1)
+			config.OnFailure = func(_ jobs.Job, err error) { reports <- err }
+			reasons := make(chan string, 1)
+			config.OnDeferred = func(_ jobs.Job, deferral *jobs.Deferral) { reasons <- deferral.Reason() }
+			earliest := time.Now().Add(tc.wait - 10*time.Second)
+			worker := db.start(t, config, func(context.Context, *jobs.Work) error {
+				return fmt.Errorf("fictional budget wait: %w", tc.err)
+			})
+			row := db.waitRow(t, id, func(row jobRow) bool { return row.state == "pending" && row.nextRun.After(earliest) })
+			if got := awaitJobValue(t, db.ctx, reasons); got != tc.reason {
+				t.Errorf("deferral reason %q, want %q", got, tc.reason)
+			}
+			worker.stop()
+			if err := worker.wait(t, db.ctx); err != nil {
+				t.Fatal(err)
+			}
+			if row.attempts != 4 || row.lastError != "earlier failure" || row.expiry != nil || row.nextRun.After(time.Now().Add(tc.wait+30*time.Second)) {
+				t.Fatalf("deferred job counted a failure or does not run again in time: %+v", row)
+			}
+			select {
+			case err := <-reports:
+				t.Fatalf("deferral reported as a failure: %s", telemetry.Describe(err))
+			default:
+			}
+		})
+	}
+}
+
+func TestJobsDetailKindProgressesWhileListsStayDue(t *testing.T) {
+	db := newJobsDB(t)
+	const detail = "test-a-details"
+	const leases = 12
+	ran := make(chan string, leases)
+	handlers := make(map[string]jobs.Handler)
+	// Each job runs again at once, as a list with more pages does.
+	for _, kind := range []string{"test-a", "test-b", "test-c", detail} {
+		handlers[kind] = func(ctx context.Context, work *jobs.Work) error {
+			select {
+			case ran <- work.Kind:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			return work.Save(jobs.Progress{NextRun: time.Now()}, nil)
+		}
+		if _, err := db.queue.Enqueue(db.ctx, jobs.Request{Kind: kind, AccountID: db.accounts[0], IdempotencyKey: kind}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runner, err := jobs.NewRunner(db.queue, testJobsConfig(), handlers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(db.ctx)
+	done := make(chan error, 1)
+	go func() { done <- runner.Run(ctx) }()
+	counts := make(map[string]int)
+	for range leases {
+		counts[awaitJobValue(t, db.ctx, ran)]++
+	}
+	stop()
+	// Free a handler that waits to report a lease after the last one counted.
+	for {
+		select {
+		case <-ran:
+			continue
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-db.ctx.Done():
+			t.Fatal("worker did not stop")
+		}
+		break
+	}
+	if counts[detail] < 2 {
+		t.Fatalf("detail job did not progress: %v", counts)
 	}
 }

@@ -61,6 +61,30 @@ func TestObserveBlocks(t *testing.T) {
 	}
 }
 
+func TestLimitBlockReportsKnownBlocks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b, clock := newBudget(t, testConfig())
+		b.Observe(LaneSync, 200, headers(headerRemaining, "0", headerReset, "30"))
+		if got := b.LimitBlock(LaneSync); got != 30*time.Second {
+			t.Errorf("spent read quota: limit block = %s, want 30s", got)
+		}
+		if got := b.LimitBlock(LaneWrite); got != 0 {
+			t.Errorf("spent read quota: write limit block = %s, want none", got)
+		}
+		b.Observe(LaneLive, 429, headers(headerRetryAfter, "90"))
+		clock.advance(30 * time.Second)
+		for _, lane := range []Lane{LaneSync, LaneWrite} {
+			if got := b.LimitBlock(lane); got != time.Minute {
+				t.Errorf("lane %d: limit block = %s, want %s", lane, got, time.Minute)
+			}
+		}
+		clock.advance(2 * time.Minute)
+		if got := b.LimitBlock(LaneSync); got != 0 {
+			t.Errorf("ended block: limit block = %s, want none", got)
+		}
+	})
+}
+
 func TestDefaultBlockRespectsMaximum(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cfg := testConfig()

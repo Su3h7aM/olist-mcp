@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/Su3h7aM/olist-mcp/internal/jobs"
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -23,12 +24,33 @@ func TestClassifyRowFailure(t *testing.T) {
 		{"constraint", &pgconn.PgError{Code: "23514"}, retryRow},
 		{"database down", &pgconn.PgError{Code: "08006"}, retryJob},
 		{"canceled", context.Canceled, retryJob},
+		{"budget wait", &telemetry.Failure{Cause: jobs.ErrDeferred}, retryJob},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got, _ := classifyRowFailure(tc.err); got != tc.want {
 				t.Fatalf("got %v want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestRecordsFailureSkipsDeferralsAndStops(t *testing.T) {
+	stopped, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+		err  error
+		want bool
+	}{
+		{"success", t.Context(), nil, false},
+		{"failure", t.Context(), errUpstreamStatus, true},
+		{"deferral", t.Context(), &telemetry.Failure{Cause: jobs.ErrDeferred}, false},
+		{"stop", stopped, errUpstreamStatus, false},
+	} {
+		if got := recordsFailure(tc.ctx, tc.err); got != tc.want {
+			t.Errorf("%s: records = %t, want %t", tc.name, got, tc.want)
+		}
 	}
 }
 

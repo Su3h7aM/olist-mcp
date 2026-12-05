@@ -6,13 +6,13 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/Su3h7aM/olist-mcp/internal/advisory"
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
@@ -28,11 +28,6 @@ var ErrPauseAccount = telemetry.NewCause("pause job account")
 
 // ErrResourceUnavailable means the account cannot access a sync resource.
 var ErrResourceUnavailable = telemetry.NewCause("Olist resource not available for account")
-
-// DetailKindSuffix marks a job kind that drains details after a list. The
-// sync package builds its detail kinds with this suffix; the queue claims a
-// due list job before any due detail job, whatever their ready times.
-const DetailKindSuffix = "-details"
 
 // Request describes a job. A zero NextRun makes the job ready now.
 type Request struct {
@@ -138,6 +133,8 @@ type lease struct {
 	duration time.Duration
 	access   chan struct{}
 	done     bool
+	// locked means the session holds the advisory lock of the job account.
+	locked bool
 }
 
 func (q *Queue) claim(ctx context.Context, kinds []string, duration time.Duration) (*lease, error) {
@@ -158,41 +155,37 @@ func (q *Queue) claim(ctx context.Context, kinds []string, duration time.Duratio
 	}
 	defer rollback(tx)
 
-	var dueAt *time.Time
-	var afterKind string
-	var afterID int64
-	var afterDetail *bool
-	for {
-		var due time.Time
+	// The oldest ready job goes first, so a job that runs again at once cannot
+	// starve the jobs that wait. busy holds the accounts that another lease runs.
+	busy := []string{}
+	for !claim.locked {
 		err := tx.QueryRow(ctx, `
-			SELECT id, kind, account_id::text, payload, checkpoint, attempts, ready_at
+			SELECT id, kind, account_id::text, payload, checkpoint, attempts
 			FROM jobs
-			WHERE kind=ANY($1) AND NOT EXISTS (SELECT FROM job_pauses WHERE account_id=jobs.account_id)
-			  AND ready_at <= statement_timestamp()
-			  AND ($2::boolean IS NULL OR ((kind LIKE '%'||$6), ready_at, kind, id) > ($2, $3::timestamptz, $5, $4))
-			ORDER BY (kind LIKE '%'||$6), ready_at, kind, id LIMIT 1 FOR UPDATE SKIP LOCKED`,
-			kinds, afterDetail, dueAt, afterID, afterKind, DetailKindSuffix).
-			Scan(&claim.job.ID, &claim.job.Kind, &claim.job.AccountID, &claim.job.Payload, &claim.job.Checkpoint, &claim.job.Attempts, &due)
+			WHERE kind=ANY($1) AND ready_at <= statement_timestamp() AND account_id <> ALL($2::uuid[])
+			  AND NOT EXISTS (SELECT FROM job_pauses WHERE account_id=jobs.account_id)
+			ORDER BY ready_at, id LIMIT 1 FOR UPDATE SKIP LOCKED`, kinds, busy).
+			Scan(&claim.job.ID, &claim.job.Kind, &claim.job.AccountID, &claim.job.Payload, &claim.job.Checkpoint, &claim.job.Attempts)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil
 		}
 		if err != nil {
 			return nil, err
 		}
-		// The negative advisory key stays locked while the handler runs, even
-		// when the lease expires. A successor can only run after this session ends.
-		lockedID := claim.job.ID
-		var locked bool
-		if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_lock(-$1::bigint)`, lockedID).Scan(&locked); err != nil {
+		// One lease for each account: an account that waits for its request
+		// budget holds one worker at most. The lock stays while the handler
+		// runs, even when the lease expires. A successor can only run after
+		// this session ends.
+		if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_lock($1, hashtext($2))`, advisory.JobAccount, claim.job.AccountID).
+			Scan(&claim.locked); err != nil {
+			// The server can hold the lock although its reply failed. close
+			// then tries the unlock, and closes the session if that fails too.
+			claim.locked = true
 			return nil, err
 		}
-		if !locked {
-			detail := strings.HasSuffix(claim.job.Kind, DetailKindSuffix)
-			dueAt, afterKind, afterID, afterDetail = &due, claim.job.Kind, lockedID, &detail
-			claim.job.ID = 0
-			continue
+		if !claim.locked {
+			busy = append(busy, claim.job.AccountID)
 		}
-		break
 	}
 	if _, err := tx.Exec(ctx, `UPDATE jobs SET state='running', lease_owner=$2,
 		lease_expires_at=clock_timestamp() + ($3::bigint * interval '1 microsecond') WHERE id=$1`,
@@ -228,8 +221,8 @@ func (l *lease) close() error {
 	l.unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
 	defer cancel()
-	if l.job.ID != 0 {
-		if _, err := conn.Exec(ctx, `SELECT pg_advisory_unlock(-$1::bigint)`, l.job.ID); err != nil {
+	if l.locked {
+		if _, err := conn.Exec(ctx, `SELECT pg_advisory_unlock($1, hashtext($2))`, advisory.JobAccount, l.job.AccountID); err != nil {
 			_ = conn.Hijack().Close(ctx)
 			return telemetry.WrapCause("unlock job lease", err)
 		}
@@ -304,6 +297,16 @@ func (l *lease) finish(ctx context.Context, result error, config Config) error {
 	}
 	if result == nil {
 		if err := l.record(ctx, l.conn, Progress{Done: true}); err != nil {
+			return err
+		}
+		l.done = true
+		return nil
+	}
+	if errors.Is(result, ErrDeferred) {
+		tag, err := l.conn.Exec(ctx, `UPDATE jobs SET state='pending', lease_owner=NULL, lease_expires_at=NULL,
+			next_run_at=clock_timestamp() + ($3::bigint * interval '1 microsecond')
+			WHERE id=$1 AND lease_owner=$2`, l.job.ID, l.owner, deferralOf(result).delay().Microseconds())
+		if err := checkLease(tag, err); err != nil {
 			return err
 		}
 		l.done = true

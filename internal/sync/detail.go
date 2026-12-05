@@ -23,8 +23,8 @@ import (
 // run that stores new rows does not disturb this job, and this job never
 // holds the next list start. One lease does one unit of work — one pending
 // row with its dependencies, children and related setup, or one related
-// read — and requeues at once while work may remain, so a due list waits at
-// most one unit even with one worker.
+// read — and requeues at once while work may remain, so the jobs of the
+// account that became ready earlier run before its next unit.
 func (s cycle) runDetail(ctx context.Context, work *jobs.Work) (err error) {
 	var state Checkpoint
 	defer func() {
@@ -49,6 +49,7 @@ func (s cycle) runDetail(ctx context.Context, work *jobs.Work) (err error) {
 	if errors.Is(err, replica.ErrSweepChanged) {
 		// A list published a newer generation under this run. The rows it
 		// stored are still pending, so picking the next one retries cleanly.
+		state.Outage = s.requests.after(state.Outage)
 		if restartErr := work.SaveCheckpoint(now.Add(time.Minute), func(context.Context, jobs.Tx) (json.RawMessage, error) {
 			return encodeCheckpoint(state)
 		}); restartErr != nil {
@@ -56,17 +57,7 @@ func (s cycle) runDetail(ctx context.Context, work *jobs.Work) (err error) {
 		}
 		return nil
 	}
-	// A deferred row already committed its coverage and released the lease. The
-	// error goes on to the runner only to be reported.
-	if _, deferred := errors.AsType[*deferredRow](err); !deferred && err != nil && ctx.Err() == nil {
-		message := s.coverageMessage(err)
-		if saveErr := work.SaveCheckpoint(time.Time{}, func(ctx context.Context, tx jobs.Tx) (json.RawMessage, error) {
-			return nil, recordCoverageError(ctx, tx, work.AccountID, s.spec.Resource.Name, message)
-		}); saveErr != nil {
-			err = errors.Join(stageFailure(stageCheckpoint, telemetry.WrapCause("record sync coverage failure", saveErr)), err)
-		}
-	}
-	return err
+	return s.saveFailure(ctx, work, state, err)
 }
 
 func (s *cycle) detail(ctx context.Context, work *jobs.Work, state Checkpoint, now time.Time) error {
@@ -114,10 +105,10 @@ func (s *cycle) drainDetails(ctx context.Context, work *jobs.Work, state Checkpo
 
 func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoint, now time.Time, rolling bool) (failure error) {
 	policy := s.spec.Detail
-	var id int64
-	var listRevision *int64
 	table := s.spec.Resource.Table()
 	query, args := PendingDetailQuery(s.spec, work.AccountID, rolling, state.RefreshBefore)
+	var id int64
+	var listRevision *int64
 	err := s.pool.QueryRow(ctx, query, args...).Scan(&id, &listRevision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if rolling {
@@ -266,9 +257,8 @@ func PendingDetailQuery(spec replica.ResourceSpec, account string, rolling bool,
 	query := `SELECT olist_id,list_revision FROM ` + spec.Resource.Table() + ` AS detail_row
  WHERE account_id=$1 AND ` + condition + ` AND missed_scans=0 AND deleted_at IS NULL
  AND NOT EXISTS (SELECT FROM replica_row_failures f WHERE f.account_id=detail_row.account_id
- AND f.resource=$` + fmt.Sprint(len(args)) + ` AND f.olist_id=detail_row.olist_id AND f.retry_at>statement_timestamp())
- ORDER BY ` + spec.Detail.DetailOrder(rolling) + ` LIMIT 1`
-	return query, args
+ AND f.resource=$` + fmt.Sprint(len(args)) + ` AND f.olist_id=detail_row.olist_id AND f.retry_at>statement_timestamp())`
+	return query + " ORDER BY " + spec.Detail.DetailOrder(rolling) + " LIMIT 1", args
 }
 
 // parentID reads the Olist ID of the parent of one child row.

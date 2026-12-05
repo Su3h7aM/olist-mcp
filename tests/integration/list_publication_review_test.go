@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -27,7 +28,7 @@ import (
 func TestNewestFirstSweepReadsPastFirstTotal(t *testing.T) {
 	var offsets []int
 	pool := newOrderReplicaPool(t)
-	run := newOrderSweep(t, pool, func(_ context.Context, _ string, req olist.Request) (*olist.Response, error) {
+	sweep := newOrderSweep(t, pool, func(_ context.Context, _ string, req olist.Request) (*olist.Response, error) {
 		params, err := url.ParseQuery(req.RawQuery)
 		if err != nil {
 			return nil, err
@@ -47,7 +48,7 @@ func TestNewestFirstSweepReadsPastFirstTotal(t *testing.T) {
 		body, err := json.Marshal(page)
 		return &olist.Response{Status: http.StatusOK, Body: body}, err
 	})
-	run()
+	sweep.run()
 	read := query.NewOrders(pool)
 	if !slices.Equal(offsets, []int{0, 100, 198, 296}) {
 		t.Fatalf("list offsets = %v, want [0 100 198 296]", offsets)
@@ -59,7 +60,7 @@ func TestSweepConfirmsSecondMissWithDetail(t *testing.T) {
 	var checks []string
 	missing := false
 	pool := newOrderReplicaPool(t)
-	run := newOrderSweep(t, pool, func(_ context.Context, _ string, req olist.Request) (*olist.Response, error) {
+	sweep := newOrderSweep(t, pool, func(_ context.Context, _ string, req olist.Request) (*olist.Response, error) {
 		switch req.Path {
 		case "/pedidos":
 			body := splitOrderListBody(44, 43, 42, 41, 40)
@@ -80,13 +81,13 @@ func TestSweepConfirmsSecondMissWithDetail(t *testing.T) {
 			return nil, fmt.Errorf("unexpected detail request %s", req.Path)
 		}
 	})
-	run()
+	sweep.run()
 	missing = true
-	run()
+	sweep.run()
 	if len(checks) != 0 {
 		t.Fatalf("detail requests after one miss = %v", checks)
 	}
-	run()
+	sweep.run()
 	read := query.NewOrders(pool)
 	assertPublishedOrders(t, read, 3, nil, []int{43, 44, 40})
 	slices.Sort(checks)
@@ -107,6 +108,192 @@ func TestSweepConfirmsSecondMissWithDetail(t *testing.T) {
 		if misses != want || deleted != (want == 2) {
 			t.Errorf("order %d missed %d times, deleted %t", id, misses, deleted)
 		}
+	}
+}
+
+// A deferral in the middle of the detail check of second misses publishes
+// nothing and keeps the checked candidates. The later leases go on from the
+// saved candidate and publish the tombstones.
+func TestSweepConfirmationKeepsItsProgressOverADeferral(t *testing.T) {
+	checks := map[string]int{}
+	missing, deferring := false, false
+	pool := newOrderReplicaPool(t)
+	sweep := newOrderSweep(t, pool, func(_ context.Context, _ string, req olist.Request) (*olist.Response, error) {
+		switch req.Path {
+		case "/pedidos":
+			body := splitOrderListBody(44, 43, 42, 41, 40)
+			if missing {
+				body = splitOrderListBody(44, 40)
+			}
+			return &olist.Response{Status: http.StatusOK, Body: []byte(body)}, nil
+		case "/pedidos/41", "/pedidos/42", "/pedidos/43":
+			checks[req.Path]++
+			if deferring && req.Path == "/pedidos/43" {
+				return nil, &jobs.Deferral{}
+			}
+			return &olist.Response{Status: http.StatusNotFound}, nil
+		default:
+			return nil, fmt.Errorf("unexpected request %s", req.Path)
+		}
+	})
+	sweep.run()
+	missing = true
+	sweep.run()
+	deferring = true
+	sweep.clock.Add(25 * time.Hour)
+	for range 6 {
+		if sweep.lease() {
+			t.Fatal("sweep completed while its last check waits")
+		}
+	}
+	read := query.NewOrders(pool)
+	assertPublishedOrders(t, read, 2, nil, []int{44, 40})
+	if confirm := sweep.checkpoint().Confirm; confirm == nil || confirm.After != 42 || !slices.Equal(confirm.Missing, []int64{41, 42}) {
+		t.Fatalf("saved check = %+v, want 41 and 42 missing", confirm)
+	}
+	var deleted int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM replica.orders WHERE account_id=$1 AND deleted_at IS NOT NULL`, firstReplicaAccount).Scan(&deleted); err != nil || deleted != 0 {
+		t.Fatalf("tombstones while the check waits = %d, %v", deleted, err)
+	}
+	deferring = false
+	for leases := 1; !sweep.lease(); leases++ {
+		if leases == 12 {
+			t.Fatal("sweep did not complete")
+		}
+	}
+	// The six leases: start, last page, then 41, 42 and a deferred check of 43
+	// in one lease, and three more deferred checks of 43.
+	if want := map[string]int{"/pedidos/41": 1, "/pedidos/42": 1, "/pedidos/43": 5}; !maps.Equal(checks, want) {
+		t.Errorf("detail requests = %v, want %v", checks, want)
+	}
+	assertPublishedOrders(t, read, 2, nil, []int{44, 40})
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM replica.orders WHERE account_id=$1 AND deleted_at IS NOT NULL AND missed_scans=2`, firstReplicaAccount).Scan(&deleted); err != nil || deleted != 3 {
+		t.Fatalf("tombstones after the check = %d, %v; want 3", deleted, err)
+	}
+}
+
+// A confirm transaction that fails keeps the saved cursor before its candidate:
+// the next lease checks the candidate again, and the sweep keeps the record.
+// The test fetch reports its calls as production does, so the failure path
+// saves the progress of the lease.
+func TestSweepConfirmationFailureKeepsItsCandidate(t *testing.T) {
+	checks := map[string]int{}
+	missing := false
+	pool := newOrderReplicaPool(t)
+	sweep := newOrderSweep(t, pool, func(_ context.Context, _ string, req olist.Request) (*olist.Response, error) {
+		switch req.Path {
+		case "/pedidos":
+			body := splitOrderListBody(44, 43, 42, 41, 40)
+			if missing {
+				body = splitOrderListBody(44, 40)
+			}
+			return &olist.Response{Status: http.StatusOK, Body: []byte(body)}, nil
+		case "/pedidos/41", "/pedidos/43":
+			checks[req.Path]++
+			return &olist.Response{Status: http.StatusNotFound}, nil
+		case "/pedidos/42":
+			checks[req.Path]++
+			return &olist.Response{Status: http.StatusOK, Body: []byte(`{"id":42,"numeroPedido":420}`)}, nil
+		default:
+			return nil, fmt.Errorf("unexpected request %s", req.Path)
+		}
+	})
+	sweep.run()
+	missing = true
+	sweep.run()
+	sweep.runToConfirmation()
+	// The store of order 42 fails one time with a deadlock.
+	if _, err := pool.Exec(t.Context(), `CREATE SEQUENCE fail_once;
+CREATE FUNCTION fail_once() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF nextval('fail_once') = 1 THEN
+    RAISE EXCEPTION 'fictional deadlock' USING ERRCODE = '40P01';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER fail_once BEFORE INSERT OR UPDATE ON replica.orders FOR EACH ROW
+  WHEN (NEW.olist_id = 42) EXECUTE FUNCTION fail_once()`); err != nil {
+		t.Fatal(err)
+	}
+	if sweep.lease() {
+		t.Fatal("sweep completed after a failed check")
+	}
+	if confirm := sweep.checkpoint().Confirm; confirm == nil || confirm.After != 41 || !slices.Equal(confirm.Missing, []int64{41}) || len(confirm.Retained) != 0 {
+		t.Fatalf("saved check after the failure = %+v, want 41 missing and nothing after it", confirm)
+	}
+	ctx := t.Context()
+	for leases := 0; sweep.checkpoint().Stage != ""; leases++ {
+		if leases == 4 {
+			t.Fatal("sweep did not complete")
+		}
+		sweep.retryLease()
+	}
+	if want := map[string]int{"/pedidos/41": 1, "/pedidos/42": 2, "/pedidos/43": 1}; !maps.Equal(checks, want) {
+		t.Errorf("detail requests = %v, want %v", checks, want)
+	}
+	assertPublishedOrders(t, query.NewOrders(pool), 3, nil, []int{42, 44, 40})
+	var deleted bool
+	if err := pool.QueryRow(ctx, `SELECT deleted_at IS NOT NULL FROM replica.orders WHERE account_id=$1 AND olist_id=42`, firstReplicaAccount).Scan(&deleted); err != nil || deleted {
+		t.Fatalf("order 42 deleted %t, %v", deleted, err)
+	}
+}
+
+// The detail check of many second misses goes in batches: 500 candidates need
+// a bounded number of leases, not one lease for each candidate.
+func TestSweepConfirmsManyCandidatesInBatches(t *testing.T) {
+	const orders = 500
+	listed, checks := true, 0
+	pool := newOrderReplicaPool(t)
+	sweep := newOrderSweep(t, pool, func(_ context.Context, _ string, req olist.Request) (*olist.Response, error) {
+		if req.Path != "/pedidos" {
+			checks++
+			return &olist.Response{Status: http.StatusNotFound}, nil
+		}
+		if !listed {
+			return &olist.Response{Status: http.StatusOK, Body: []byte(splitEmptyOrderListBody)}, nil
+		}
+		params, err := url.ParseQuery(req.RawQuery)
+		if err != nil {
+			return nil, err
+		}
+		offset, err := strconv.Atoi(params.Get("offset"))
+		if err != nil {
+			return nil, err
+		}
+		page := replica.ListPage{Items: []json.RawMessage{}}
+		page.Page.Limit, page.Page.Offset, page.Page.Total = 100, int64(offset), orders
+		for index := offset; index < min(orders, offset+100); index++ {
+			page.Items = append(page.Items, json.RawMessage(fmt.Sprintf(`{"id":%d,"numeroPedido":%d}`, orders-index, orders-index)))
+		}
+		body, err := json.Marshal(page)
+		return &olist.Response{Status: http.StatusOK, Body: body}, err
+	})
+	sweep.run()
+	listed = false
+	sweep.run()
+	sweep.clock.Add(25 * time.Hour)
+	// Start, the empty list page, 10 batches of 50 checks, and the publication.
+	leases := 0
+	var batches []int
+	for done := false; !done; leases++ {
+		if leases == 13 {
+			t.Fatalf("sweep did not complete in %d leases, %d checks", leases, checks)
+		}
+		before := checks
+		done = sweep.lease()
+		if checks > before {
+			batches = append(batches, checks-before)
+		}
+	}
+	if !slices.Equal(batches, slices.Repeat([]int{50}, 10)) {
+		t.Errorf("checks in each lease = %v, want 10 leases of 50", batches)
+	}
+	var deleted int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM replica.orders WHERE account_id=$1 AND deleted_at IS NOT NULL`, firstReplicaAccount).Scan(&deleted); err != nil {
+		t.Fatal(err)
+	}
+	if checks != orders || deleted != orders {
+		t.Fatalf("%d checks and %d tombstones in %d leases, want %d of each", checks, deleted, leases, orders)
 	}
 }
 
@@ -228,26 +415,72 @@ func TestListPublicationUpgrade071(t *testing.T) {
 	}
 }
 
-func newOrderSweep(t *testing.T, pool *pgxpool.Pool, fetch func(context.Context, string, olist.Request) (*olist.Response, error)) func() {
+// orderSweep drives the order list job of the first account, one lease at a
+// time.
+type orderSweep struct {
+	t       *testing.T
+	pool    *pgxpool.Pool
+	queue   *jobs.Queue
+	clock   *testClock
+	handler jobs.Handler
+}
+
+func newOrderSweep(t *testing.T, pool *pgxpool.Pool, fetch func(context.Context, string, olist.Request) (*olist.Response, error)) *orderSweep {
 	t.Helper()
-	ctx := t.Context()
 	kind := replicasync.JobKind(replica.Orders)
 	queue := jobs.NewQueue(pool)
 	clock := &testClock{now: time.Now().UTC()}
-	handler := replicasync.HandlersWithClock(pool, fetch, clock.Now)[kind]
-	if _, err := queue.Enqueue(ctx, jobs.Request{Kind: kind, AccountID: firstReplicaAccount, IdempotencyKey: kind}); err != nil {
+	if _, err := queue.Enqueue(t.Context(), jobs.Request{Kind: kind, AccountID: firstReplicaAccount, IdempotencyKey: kind}); err != nil {
 		t.Fatal(err)
 	}
-	return func() {
-		t.Helper()
-		clock.Add(25 * time.Hour)
-		for range 12 {
-			wakeTestJob(t, ctx, pool, kind)
-			driveMap(t, ctx, queue, map[string]jobs.Handler{kind: handler}, 1, nil)
-			if saved := splitCheckpoint(t, ctx, pool, firstReplicaAccount, kind); saved.Stage == "" {
-				return
-			}
+	return &orderSweep{t: t, pool: pool, queue: queue, clock: clock, handler: replicasync.HandlersWithClock(pool, fetch, clock.Now)[kind]}
+}
+
+// runToConfirmation makes a full list due and runs leases until its pages are
+// stored and the detail check of its second misses is next.
+func (s *orderSweep) runToConfirmation() {
+	s.t.Helper()
+	s.clock.Add(25 * time.Hour)
+	for leases := 0; s.checkpoint().Confirm == nil; leases++ {
+		if leases == 4 || s.lease() {
+			s.t.Fatal("sweep did not reach its detail check")
 		}
-		t.Fatal("sweep did not complete")
 	}
+}
+
+// retryLease runs one lease of the list job now, also while it waits for the
+// retry of a failure. It keeps the attempts of the job.
+func (s *orderSweep) retryLease() {
+	s.t.Helper()
+	ctx, kind := s.t.Context(), replicasync.JobKind(replica.Orders)
+	if _, err := s.pool.Exec(ctx, `UPDATE jobs SET next_run_at=statement_timestamp() WHERE kind=$1 AND state='pending'`, kind); err != nil {
+		s.t.Fatal(err)
+	}
+	driveMap(s.t, ctx, s.queue, map[string]jobs.Handler{kind: s.handler}, 1, nil)
+}
+
+// run makes a full list due and runs leases until the list completes.
+func (s *orderSweep) run() {
+	s.t.Helper()
+	s.clock.Add(25 * time.Hour)
+	for range 12 {
+		if s.lease() {
+			return
+		}
+	}
+	s.t.Fatal("sweep did not complete")
+}
+
+// lease runs one lease of the list job and reports whether the list completed.
+func (s *orderSweep) lease() bool {
+	s.t.Helper()
+	ctx, kind := s.t.Context(), replicasync.JobKind(replica.Orders)
+	wakeTestJob(s.t, ctx, s.pool, kind)
+	driveMap(s.t, ctx, s.queue, map[string]jobs.Handler{kind: s.handler}, 1, nil)
+	return s.checkpoint().Stage == ""
+}
+
+func (s *orderSweep) checkpoint() replicasync.Checkpoint {
+	s.t.Helper()
+	return splitCheckpoint(s.t, s.t.Context(), s.pool, firstReplicaAccount, replicasync.JobKind(replica.Orders))
 }

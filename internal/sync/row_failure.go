@@ -53,20 +53,18 @@ func classifyDependency(status int) dependencyAnswer {
 	}
 }
 
-// classifyRowFailure keeps infrastructure and authorization failures at the job level.
+// classifyRowFailure keeps infrastructure and authorization failures, and
+// deferrals, at the job level.
 func classifyRowFailure(err error) (rowFailureClass, string) {
-	if errors.Is(err, context.Canceled) || errors.Is(err, jobs.ErrPauseAccount) || errors.Is(err, jobs.ErrLeaseLost) {
+	if errors.Is(err, context.Canceled) || errors.Is(err, jobs.ErrPauseAccount) || errors.Is(err, jobs.ErrLeaseLost) ||
+		errors.Is(err, jobs.ErrDeferred) {
 		return retryJob, ""
 	}
-	for current := err; current != nil; current = errors.Unwrap(current) {
-		if f, ok := current.(*telemetry.Failure); ok {
-			if f.Status == http.StatusForbidden {
-				return unavailableResource, ""
-			}
-			if f.Status == http.StatusTooManyRequests {
-				return retryJob, ""
-			}
-		}
+	if hasStatus(err, func(status int) bool { return status == http.StatusForbidden }) {
+		return unavailableResource, ""
+	}
+	if hasStatus(err, func(status int) bool { return status == http.StatusTooManyRequests }) {
+		return retryJob, ""
 	}
 	var db *pgconn.PgError
 	if errors.As(err, &db) {
@@ -79,10 +77,8 @@ func classifyRowFailure(err error) (rowFailureClass, string) {
 	if errors.Is(err, context.DeadlineExceeded) || errors.As(err, &netErr) {
 		return retryRow, "request failed"
 	}
-	for current := err; current != nil; current = errors.Unwrap(current) {
-		if f, ok := current.(*telemetry.Failure); ok && f.Status >= 400 {
-			return retryRow, "upstream response"
-		}
+	if hasStatus(err, func(status int) bool { return status >= http.StatusBadRequest }) {
+		return retryRow, "upstream response"
 	}
 	return retryRow, "invalid detail"
 }
@@ -94,30 +90,26 @@ func (e *deferredRow) Unwrap() error { return e.error }
 
 // deferRow puts a failing row in backoff, so that the other rows continue. It
 // records the failure on the coverage and releases the lease for the next row.
-// It returns the failure for the report of this attempt. A failure that is not
-// a row failure comes back unchanged.
+// During an outage the job also waits. The returned error lets the runner
+// report the failure after the commit.
 func (s *cycle) deferRow(work *jobs.Work, state Checkpoint, now time.Time, id int64, failure error, related bool) error {
 	class, reason := classifyRowFailure(failure)
 	if class != retryRow {
 		return failure
 	}
 	state.Related = nil
+	next := s.outageRetry(state, failure)
+	if next.IsZero() {
+		next = now
+	}
 	// Not through save: this commit must keep the failure on the coverage.
-	err := work.SaveCheckpoint(now, func(ctx context.Context, tx jobs.Tx) (json.RawMessage, error) {
+	err := work.SaveCheckpoint(next, func(ctx context.Context, tx jobs.Tx) (json.RawMessage, error) {
 		if related {
 			if _, err := tx.Exec(ctx, `UPDATE `+s.spec.Table()+` SET detail_pending=true WHERE account_id=$1 AND olist_id=$2 AND deleted_at IS NULL`, work.AccountID, id); err != nil {
 				return nil, err
 			}
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO replica_row_failures (account_id,resource,olist_id,failure_count,retry_at,reason)
- VALUES ($1,$2,$3,1,statement_timestamp()+($4::bigint * interval '1 microsecond'),$6)
- ON CONFLICT (account_id,resource,olist_id) DO UPDATE SET
- failure_count=LEAST(replica_row_failures.failure_count+1,31),
- retry_at=statement_timestamp() + (LEAST($5::numeric,$4::numeric * power(2,LEAST(replica_row_failures.failure_count,30)))::bigint * interval '1 microsecond'), reason=$6`,
-			work.AccountID, s.spec.Name, id, rowRetryBase.Microseconds(), rowRetryMax.Microseconds(), reason); err != nil {
-			return nil, err
-		}
-		if err := recordCoverageError(ctx, tx, work.AccountID, s.spec.Name, s.coverageMessage(failure)); err != nil {
+		if err := s.saveRowFailure(ctx, tx, work.AccountID, id, reason, failure); err != nil {
 			return nil, err
 		}
 		return s.encodeProgress(state)
@@ -126,6 +118,19 @@ func (s *cycle) deferRow(work *jobs.Work, state Checkpoint, now time.Time, id in
 		return errors.Join(stageFailure(stageCheckpoint, telemetry.WrapCause("record sync row failure", err)), failure)
 	}
 	return &deferredRow{failure}
+}
+
+func (s *cycle) saveRowFailure(ctx context.Context, tx jobs.Tx, account string, id int64, reason string, failure error) error {
+	_, err := tx.Exec(ctx, `INSERT INTO replica_row_failures (account_id,resource,olist_id,failure_count,retry_at,reason)
+ VALUES ($1,$2,$3,1,statement_timestamp()+($4::bigint * interval '1 microsecond'),$6)
+ ON CONFLICT (account_id,resource,olist_id) DO UPDATE SET
+ failure_count=LEAST(replica_row_failures.failure_count+1,31),
+ retry_at=statement_timestamp() + (LEAST($5::numeric,$4::numeric * power(2,LEAST(replica_row_failures.failure_count,30)))::bigint * interval '1 microsecond'), reason=$6`,
+		account, s.spec.Name, id, rowRetryBase.Microseconds(), rowRetryMax.Microseconds(), reason)
+	if err != nil {
+		return err
+	}
+	return recordCoverageError(ctx, tx, account, s.spec.Name, s.coverageMessage(failure))
 }
 
 func clearRowFailure(ctx context.Context, tx jobs.Tx, account, resource string, id int64) error {

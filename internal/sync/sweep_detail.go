@@ -2,76 +2,168 @@ package sync
 
 import (
 	"context"
-	"errors"
+	"encoding/json"
+	"slices"
+	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/jobs"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
 )
 
-type sweepDetail struct {
-	id, revision int64
-	body         []byte
+// sweepConfirmation is the detail check of the second misses of a full list
+// whose pages are all stored.
+type sweepConfirmation struct {
+	// After is the last candidate checked. The check goes in ID order.
+	After int64
+	// Missing holds the candidates that the detail route did not find, and
+	// Retained those that it returned, also when their detail could not be
+	// stored. The other candidates stay unpublished, with no tombstone.
+	Missing, Retained []int64 `json:",omitempty"`
 }
 
-func (s *cycle) confirmSweepMisses(ctx context.Context, account string, sweep int64, page replica.ListPage) ([]int64, []sweepDetail, error) {
-	candidates, err := s.spec.SweepMisses(ctx, s.pool, account, sweep, page.IDs())
+// confirmBatchSize and confirmBatchTime bound the detail checks of one lease,
+// whichever comes first: no check starts after the time limit. Each check
+// commits with its result, so a deferral or a failure loses at most the check
+// in progress, and the bounds only give the worker back to the queue at regular
+// times. At the default share (15 reads a minute) one minute checks about 15
+// candidates; at a high share, 50 checks stop the lease. The incremental list
+// does not run between two batches: the checkpoint holds one list cursor, and
+// the sweep keeps it until it publishes.
+const (
+	confirmBatchSize = 50
+	confirmBatchTime = time.Minute
+)
+
+// confirmSweepMisses checks each second miss of the sweep one time, in ID
+// order, and publishes when no candidate is left. A candidate without an answer
+// gets no tombstone, and the next full sweep checks it again, so one record
+// that always fails cannot hold the list.
+func (s *cycle) confirmSweepMisses(ctx context.Context, work *jobs.Work, state *Checkpoint, now time.Time) error {
+	started := s.now()
+	for checked := 0; ; checked++ {
+		id, found, err := s.spec.NextSweepMiss(ctx, s.pool, work.AccountID, state.Sweep, state.Confirm.After, nil)
+		if err != nil {
+			return err
+		}
+		if !found {
+			readSucceeded := len(state.Confirm.Missing) > 0 || len(state.Confirm.Retained) > 0
+			return s.publishList(ctx, work, *state, now, readSucceeded, nil)
+		}
+		if checked > 0 && s.now().Sub(started) >= confirmBatchTime {
+			return work.Save(jobs.Progress{NextRun: now}, nil)
+		}
+		// Only a commit that returns the job to the queue clears its attempts.
+		// After a failed run the batch is one check, so that failures between
+		// committed checks do not add up to a dead job.
+		last := work.Attempts > 0 || checked+1 >= confirmBatchSize
+		released, err := s.confirmSweepMiss(ctx, work, state, id, last, now)
+		if err != nil || released {
+			return err
+		}
+	}
+}
+
+// confirmSweepMiss checks one candidate and commits the result. The commit
+// returns the job to the queue after the last check of the batch, or during an
+// outage. It reports whether it did.
+func (s *cycle) confirmSweepMiss(ctx context.Context, work *jobs.Work, state *Checkpoint, id int64, last bool, now time.Time) (released bool, err error) {
+	path := []int64{id}
+	if column, ok := s.spec.ParentColumn(); ok {
+		parent, err := s.parentID(ctx, s.spec.Table(), column, work.AccountID, id)
+		if err != nil {
+			return false, err
+		}
+		path = []int64{parent, id}
+	}
+	revision, err := replica.ReserveRevision(ctx, s.pool)
 	if err != nil {
-		return nil, nil, err
+		return false, err
 	}
-	var missing []int64
-	var positive []sweepDetail
-	for _, id := range candidates {
-		path := []int64{id}
-		if column, ok := s.spec.ParentColumn(); ok {
-			parent, err := s.parentID(ctx, s.spec.Table(), column, account, id)
-			if err != nil {
-				return nil, nil, err
-			}
-			path = []int64{parent, id}
+	response, err := s.read(ctx, work.AccountID, s.spec.Detail.Operation, path, nil)
+	answer := dependencyFailed
+	if err == nil {
+		answer = classifyDependency(response.Status)
+	}
+	// A refusal is no answer about this record, and no fault of the row.
+	var failure error
+	var reason string
+	if answer == dependencyFailed {
+		if err == nil {
+			err = errUpstreamStatus
 		}
-		revision, err := replica.ReserveRevision(ctx, s.pool)
-		if err != nil {
-			return nil, nil, err
-		}
-		response, err := s.read(ctx, account, s.spec.Detail.Operation, path, nil)
-		if err != nil {
-			if ctx.Err() != nil || errors.Is(err, jobs.ErrPauseAccount) {
-				return nil, nil, err
-			}
-			continue
-		}
-		switch classifyDependency(response.Status) {
-		case dependencyLoaded:
-			positive = append(positive, sweepDetail{id, revision, response.Body})
-		case dependencyMissing:
-			missing = append(missing, id)
+		failure = observationFailure(err, s.spec.Detail.Operation, response, id, nil)
+		var class rowFailureClass
+		if class, reason = classifyRowFailure(failure); ctx.Err() != nil || class != retryRow {
+			return false, failure
 		}
 	}
-	return missing, positive, nil
+	// Keep the previous cursor if the commit fails.
+	confirm := *state.Confirm
+	confirm.After = id
+	next := s.outageRetry(*state, failure)
+	outage := !next.IsZero()
+	if last && !outage {
+		next = now
+	}
+	err = work.SaveCheckpoint(next, func(ctx context.Context, tx jobs.Tx) (json.RawMessage, error) {
+		if err := s.spec.Resource.CheckSweep(ctx, tx, work.AccountID, state.Sweep); err != nil {
+			return nil, err
+		}
+		switch {
+		case failure != nil:
+			if err := s.saveRowFailure(ctx, tx, work.AccountID, id, reason, failure); err != nil {
+				return nil, err
+			}
+		case answer == dependencyMissing:
+			if err := clearRowFailure(ctx, tx, work.AccountID, s.spec.Name, id); err != nil {
+				return nil, err
+			}
+			confirm.Missing = append(slices.Clip(confirm.Missing), id)
+		case answer == dependencyLoaded:
+			if err := s.storeSweepDetail(ctx, tx, work.AccountID, id, revision, response.Body); err != nil {
+				return nil, err
+			}
+			// Olist returned the record, so it exists also without a stored detail.
+			confirm.Retained = append(slices.Clip(confirm.Retained), id)
+		}
+		progress := *state
+		progress.Confirm = &confirm
+		return s.encodeProgress(progress)
+	})
+	if err != nil {
+		return false, err
+	}
+	state.Confirm = &confirm
+	if outage {
+		return true, &deferredRow{failure}
+	}
+	return !next.IsZero(), nil
 }
 
-func (s *cycle) storeSweepDetails(ctx context.Context, tx jobs.Tx, account string, details []sweepDetail) ([]int64, error) {
-	var retained []int64
-	for _, detail := range details {
-		// A malformed detail can fail after writing dependent rows. Roll back
-		// its writes without discarding the complete list observation.
-		if _, err := tx.Exec(ctx, `SAVEPOINT sweep_detail`); err != nil {
-			return nil, err
-		}
-		if err := storeObservedDetail(ctx, tx, account, s.spec, detail.id, detail.revision, detail.body); err != nil {
-			class, _ := classifyRowFailure(err)
-			if class != retryRow {
-				return nil, err
-			}
-			if _, err := tx.Exec(ctx, `ROLLBACK TO SAVEPOINT sweep_detail`); err != nil {
-				return nil, err
-			}
-		} else {
-			retained = append(retained, detail.id)
-		}
-		if _, err := tx.Exec(ctx, `RELEASE SAVEPOINT sweep_detail`); err != nil {
-			return nil, err
-		}
+// storeSweepDetail stores the detail of a candidate, or records its row failure
+// when the detail cannot be stored.
+func (s *cycle) storeSweepDetail(ctx context.Context, tx jobs.Tx, account string, id, revision int64, body []byte) error {
+	// A malformed detail can fail after writing dependent rows. Roll back its
+	// writes so that the other candidates can proceed. The next sweep checks
+	// this one again.
+	if _, err := tx.Exec(ctx, `SAVEPOINT sweep_detail`); err != nil {
+		return err
 	}
-	return retained, nil
+	failure := storeObservedDetail(ctx, tx, account, s.spec, id, revision, body)
+	if failure != nil {
+		class, reason := classifyRowFailure(failure)
+		if class != retryRow {
+			return failure
+		}
+		if _, err := tx.Exec(ctx, `ROLLBACK TO SAVEPOINT sweep_detail`); err != nil {
+			return err
+		}
+		if err := s.saveRowFailure(ctx, tx, account, id, reason, failure); err != nil {
+			return err
+		}
+	} else if err := clearRowFailure(ctx, tx, account, s.spec.Name, id); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `RELEASE SAVEPOINT sweep_detail`)
+	return err
 }

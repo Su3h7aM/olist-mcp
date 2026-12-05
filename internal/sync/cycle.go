@@ -42,12 +42,13 @@ const (
 type Fetch func(context.Context, string, olist.Request) (*olist.Response, proxy.Report, error)
 
 type cycle struct {
-	now    func() time.Time
-	pool   *pgxpool.Pool
-	fetch  Fetch
-	spec   replica.ResourceSpec
-	logger *slog.Logger
-	calls  callTotals
+	now      func() time.Time
+	pool     *pgxpool.Pool
+	fetch    Fetch
+	spec     replica.ResourceSpec
+	logger   *slog.Logger
+	calls    callTotals
+	requests requestStreak
 }
 
 // runList commits one list page per lease so another account can make
@@ -74,9 +75,12 @@ func (s cycle) runList(ctx context.Context, work *jobs.Work) (err error) {
 	case "":
 		err = s.start(ctx, work, state, now)
 	case StageList:
-		if s.spec.PartitionFilter != "" && !state.Partition.Active {
+		switch {
+		case state.Confirm != nil:
+			err = s.confirmSweepMisses(ctx, work, &state, now)
+		case s.spec.PartitionFilter != "" && !state.Partition.Active:
 			err = s.start(ctx, work, state, now)
-		} else {
+		default:
 			err = s.list(ctx, work, state, now)
 		}
 	case StageChildren:
@@ -99,6 +103,7 @@ func (s cycle) runList(ctx context.Context, work *jobs.Work) (err error) {
 	if errors.Is(err, replica.ErrSweepChanged) {
 		state.Stage, state.LastFull = "", time.Time{}
 		state.Calls.add(s.calls)
+		state.Outage = s.requests.after(state.Outage)
 		if restartErr := work.SaveCheckpoint(now.Add(s.spec.Resource.Interval), func(context.Context, jobs.Tx) (json.RawMessage, error) {
 			return encodeCheckpoint(state)
 		}); restartErr != nil {
@@ -117,19 +122,7 @@ func (s cycle) runList(ctx context.Context, work *jobs.Work) (err error) {
 		}
 		return nil
 	}
-	if err != nil && ctx.Err() == nil {
-		message := s.coverageMessage(err)
-		if saveErr := work.SaveCheckpoint(time.Time{}, func(ctx context.Context, tx jobs.Tx) (json.RawMessage, error) {
-			e := recordCoverageError(ctx, tx, work.AccountID, s.spec.Resource.Name, message)
-			if e != nil || s.calls == (callTotals{}) {
-				return nil, e
-			}
-			return s.encodeProgress(state)
-		}); saveErr != nil {
-			err = errors.Join(stageFailure(stageCheckpoint, telemetry.WrapCause("record sync coverage failure", saveErr)), err)
-		}
-	}
-	return err
+	return s.saveFailure(ctx, work, state, err)
 }
 
 // stageFailure says which step failed, so that the worker can log it. The step
@@ -232,6 +225,7 @@ func (s *cycle) encodeProgress(state Checkpoint) (json.RawMessage, error) {
 	} else {
 		state.Calls.add(s.calls)
 	}
+	state.Outage = s.requests.after(state.Outage)
 	return encodeCheckpoint(state)
 }
 
@@ -247,7 +241,7 @@ func (s *cycle) start(ctx context.Context, work *jobs.Work, previous Checkpoint,
 	state := previous
 	state.Stage, state.Started = StageList, now
 	state.Offset, state.Total, state.Sweep, state.Refreshed, state.ListPages = 0, 0, 0, 0, 0
-	state.Related = nil
+	state.Related, state.Confirm = nil, nil
 	state.Partition = listPartition{Active: s.spec.PartitionFilter != ""}
 	state.Parent, state.ParentCursor, state.ParentOffset, state.ParentTotal, state.ParentRevision = 0, 0, 0, 0, 0
 	if s.spec.StoreParentPage != nil {
@@ -320,15 +314,14 @@ func (s *cycle) list(ctx context.Context, work *jobs.Work, state Checkpoint, now
 	if !done && state.ListPages >= maxListPages {
 		return replica.ErrSweepChanged
 	}
-	var missing []int64
-	var positive []sweepDetail
+	// A second miss needs a detail check before the sweep publishes. The later
+	// leases of the list do the checks, so this lease only stores its page.
+	confirm := false
 	if done && !incremental && s.spec.Detail.Operation != "" {
-		missing, positive, err = s.confirmSweepMisses(ctx, work.AccountID, state.Sweep, page)
-		if err != nil {
+		if _, confirm, err = s.spec.NextSweepMiss(ctx, s.pool, work.AccountID, state.Sweep, 0, page.IDs()); err != nil {
 			return err
 		}
 	}
-	duration := max(0, s.now().Sub(state.Started))
 	store := func(ctx context.Context, tx jobs.Tx) error {
 		if !incremental {
 			if err := s.spec.Resource.CheckSweep(ctx, tx, work.AccountID, state.Sweep); err != nil {
@@ -337,7 +330,10 @@ func (s *cycle) list(ctx context.Context, work *jobs.Work, state Checkpoint, now
 		}
 		return s.spec.StorePage(ctx, tx, work.AccountID, page, revision, state.Sweep, incremental)
 	}
-	if !done {
+	if !done || confirm {
+		if confirm {
+			state.Confirm = &sweepConfirmation{}
+		}
 		return s.saveCheckpoint(work, now, true, func(ctx context.Context, tx jobs.Tx) (json.RawMessage, error) {
 			if err := store(ctx, tx); err != nil {
 				return nil, err
@@ -345,22 +341,32 @@ func (s *cycle) list(ctx context.Context, work *jobs.Work, state Checkpoint, now
 			return s.encodeProgress(state)
 		})
 	}
+	return s.publishList(ctx, work, state, now, true, store)
+}
+
+// publishList completes a list run. store writes what the lease read, if
+// anything. A full sweep then publishes with the second misses that
+// state.Confirm checked.
+func (s *cycle) publishList(ctx context.Context, work *jobs.Work, state Checkpoint, now time.Time, readSucceeded bool, store func(context.Context, jobs.Tx) error) error {
+	duration := max(0, s.now().Sub(state.Started))
 	publish := func(ctx context.Context, tx jobs.Tx, completed *Checkpoint) error {
-		if err := store(ctx, tx); err != nil {
-			return err
-		}
-		if !incremental {
-			retained, err := s.storeSweepDetails(ctx, tx, work.AccountID, positive)
-			if err != nil {
+		if store != nil {
+			if err := store(ctx, tx); err != nil {
 				return err
 			}
-			count, err := s.spec.Resource.PublishSweep(ctx, tx, work.AccountID, state.Sweep, missing, retained)
-			completed.Total = count
-			return err
 		}
-		return nil
+		if state.Sweep == 0 {
+			return nil
+		}
+		var checked sweepConfirmation
+		if state.Confirm != nil {
+			checked = *state.Confirm
+		}
+		count, err := s.spec.Resource.PublishSweep(ctx, tx, work.AccountID, state.Sweep, checked.Missing, checked.Retained)
+		completed.Total = count
+		return err
 	}
-	return s.completeList(ctx, work, state, now, duration, true, publish, nil)
+	return s.completeList(ctx, work, state, now, duration, readSucceeded, publish, nil)
 }
 
 // completeList closes the list side of a finished list run. The cursor of the
@@ -381,7 +387,7 @@ func (s *cycle) completeList(ctx context.Context, work *jobs.Work, state Checkpo
 		state.LastFull = state.Started
 	}
 	state.Parent, state.ParentCursor, state.ParentOffset, state.ParentTotal, state.ParentRevision = 0, 0, 0, 0, 0
-	state.Partition, state.ListPages = listPartition{}, 0
+	state.Partition, state.ListPages, state.Confirm = listPartition{}, 0, nil
 	state.Refreshed = 0
 	// Only a completed list page that came from Olist proves that
 	// authorization works again. A child sweep that found no parent and the
@@ -478,6 +484,16 @@ func carryDetailState(ctx context.Context, tx jobs.Tx, account, detailKind strin
 
 var errUpstreamStatus = telemetry.NewCause("unexpected Olist response status")
 
+// hasStatus reports whether a failure in the chain has a matching Olist status.
+func hasStatus(err error, match func(int) bool) bool {
+	for current := err; current != nil; current = errors.Unwrap(current) {
+		if f, ok := current.(*telemetry.Failure); ok && match(f.Status) {
+			return true
+		}
+	}
+	return false
+}
+
 func observationFailure(err error, operation string, res *olist.Response, id int64, offset *int64) error {
 	if err == nil {
 		return nil
@@ -521,5 +537,6 @@ func (s *cycle) read(ctx context.Context, account, operation string, pathValues 
 	}
 	res, report, err := s.fetch(ctx, account, olist.Request{Path: path, RawQuery: params.Encode()})
 	s.calls.add(callTotals{report.Attempts, report.RateLimited, report.BudgetWait})
+	s.requests.observe(classifyRequest(res, err))
 	return res, err
 }

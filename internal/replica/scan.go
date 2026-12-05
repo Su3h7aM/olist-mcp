@@ -2,6 +2,7 @@ package replica
 
 import (
 	"context"
+	"errors"
 
 	"github.com/jackc/pgx/v5"
 
@@ -55,17 +56,19 @@ func (r Resource) CompleteSweep(ctx context.Context, tx Tx, account string, revi
 	return err
 }
 
-// SweepMisses finds second misses that require a detail check. The caller has
-// yet to store the last page, so its IDs are excluded here.
-func (r Resource) SweepMisses(ctx context.Context, db interface {
-	Query(context.Context, string, ...any) (pgx.Rows, error)
-}, account string, revision int64, lastPage []int64) ([]int64, error) {
-	rows, err := db.Query(ctx, `SELECT olist_id FROM `+r.Table()+` p WHERE `+sweepMiss+`
- AND missed_scans>=1 AND NOT (olist_id=ANY($4)) ORDER BY olist_id`, account, revision, r.Name, lastPage)
-	if err != nil {
-		return nil, err
+// NextSweepMiss returns the second miss with the lowest ID above after. A second
+// miss requires a detail check. The IDs of lastPage are excluded: the caller can
+// ask before it stores the last page.
+func (r Resource) NextSweepMiss(ctx context.Context, db interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, account string, revision, after int64, lastPage []int64) (int64, bool, error) {
+	var id int64
+	err := db.QueryRow(ctx, `SELECT olist_id FROM `+r.Table()+` p WHERE `+sweepMiss+`
+ AND missed_scans>=1 AND olist_id>$4 AND olist_id <> ALL(COALESCE($5::bigint[],'{}')) ORDER BY olist_id LIMIT 1`, account, revision, r.Name, after, lastPage).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, false, nil
 	}
-	return pgx.CollectRows(rows, pgx.RowTo[int64])
+	return id, err == nil, err
 }
 
 // A positive observation or gateway write after the sweep began can still

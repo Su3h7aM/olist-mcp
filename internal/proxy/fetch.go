@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/jobs"
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
@@ -14,20 +15,29 @@ import (
 )
 
 // FetchForSync applies the same token renewal and retry rules on the sync lane.
+// An error matches jobs.ErrDeferred when the budget of the account, or a limit
+// response, asks for a wait longer than syncWait allows. Give ctx the lease
+// state of WithSyncLease.
 func (h *Handler) FetchForSync(ctx context.Context, accountID string, request olist.Request) (*olist.Response, Report, error) {
 	var report Report
 	res, f := h.fetch(ctx, nil, accountID, request, ratelimit.LaneSync, &report)
 	if f == nil {
+		markSyncRead(ctx)
 		return res, report, nil
 	}
 	cause := f.cause
 	if telemetry.CauseText(cause) == "" {
 		cause = telemetry.WrapCause("Olist read failed", cause)
 	}
+	var wait *ratelimit.WaitError
+	if ctx.Err() == nil && errors.As(f.cause, &wait) {
+		cause = &jobs.Deferral{Block: h.budgets.For(accountID).LimitBlock(ratelimit.LaneSync), Wait: wait.Delay}
+	}
 	if f.code == errAccountInactive.code {
 		cause = jobs.ErrPauseAccount
 	}
 	if f.code == errPermission.code {
+		markSyncRead(ctx)
 		return &olist.Response{Status: f.status}, report, nil
 	}
 	return nil, report, &telemetry.Failure{Detail: f.message, Status: f.upstreamStatus, Cause: cause}
@@ -92,10 +102,31 @@ func (h *Handler) fetch(ctx context.Context, cred *policy.Credential, accountID 
 			}
 		}
 		failures++
-		if !transient || failures >= h.retry.Attempts {
+		if !transient {
 			return nil, f
 		}
-		if !retry.Pause(ctx, max(h.retry.Backoff(failures, h.jitter), f.retryAfter)) {
+		retryAfter := f.retryAfter
+		if lane == ratelimit.LaneSync && limited {
+			// The budget has the block of this response: not longer than its
+			// longest block, and known also when the response gives no time.
+			retryAfter = budget.LimitBlock(lane)
+		}
+		pause := max(h.retry.Backoff(failures, h.jitter), retryAfter)
+		// The sync lane does not hold a worker for a long pause, also after the
+		// last attempt: a limit response defers the job, and other failures go
+		// to the backoff of the job or row.
+		if lane == ratelimit.LaneSync {
+			if limited && pause > syncWait(ctx) {
+				return nil, f.because(&ratelimit.WaitError{Err: context.DeadlineExceeded, Delay: pause})
+			}
+			if !limited && pause > syncWaitLimit {
+				return nil, f
+			}
+		}
+		if failures >= h.retry.Attempts {
+			return nil, f
+		}
+		if !retry.Pause(ctx, pause) {
 			if ctx.Err() != nil {
 				stopped := contextFailure(ctx).because(f.cause)
 				stopped.upstreamStatus = f.upstreamStatus
@@ -115,7 +146,7 @@ func (h *Handler) attempt(ctx context.Context, cred *policy.Credential, accountI
 			return nil, false, err
 		}
 	}
-	release, waited, err := budget.Acquire(ctx, lane)
+	release, waited, err := acquire(ctx, budget, lane)
 	report.BudgetWait += waited
 	if err != nil {
 		return nil, false, err
@@ -130,6 +161,19 @@ func (h *Handler) attempt(ctx context.Context, cred *policy.Credential, accountI
 		limited = budget.Observe(lane, res.Status, res.Header)
 	}
 	return res, limited, err
+}
+
+// acquire waits for the budget of the account. On the sync lane, a wait that
+// would pass syncWait ends at once: a known wait when the queue starts or when a
+// block starts during the wait. Its delay is the longest of the block and the
+// pacing. The bound applies to the wait only, not to the request.
+func acquire(ctx context.Context, budget *ratelimit.Budget, lane ratelimit.Lane) (func(), time.Duration, error) {
+	if lane == ratelimit.LaneSync {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, syncWait(ctx))
+		defer cancel()
+	}
+	return budget.Acquire(ctx, lane)
 }
 
 // classify returns nil for a response that goes to the caller. For all other

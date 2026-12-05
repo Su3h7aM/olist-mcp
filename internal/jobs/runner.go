@@ -34,12 +34,15 @@ type Config struct {
 	PollInterval  time.Duration
 	RetryBase     time.Duration
 	RetryMax      time.Duration
-	// MaxAttempts counts handler failures. Pauses and interrupted runs do not count.
+	// MaxAttempts counts handler failures. Pauses, deferrals and interrupted
+	// runs do not count.
 	MaxAttempts int
 	StopTimeout time.Duration
 	// OnFailure receives handler, lease, and shutdown failures. Handler failures are reported before they are recorded.
 	// Report it with telemetry.Describe: the text of an error can hold data.
 	OnFailure func(Job, error)
+	// OnDeferred receives each job that the runner released after ErrDeferred.
+	OnDeferred func(Job, *Deferral)
 }
 
 func DefaultConfig() Config {
@@ -64,7 +67,8 @@ func (c Config) backoff(failures int) time.Duration {
 	return delay
 }
 
-// Runner runs one worker per call to Run. Workers lease only registered kinds.
+// Runner runs one worker per call to Run. Workers lease only registered kinds,
+// and the queue runs at most one lease for each account at a time.
 type Runner struct {
 	queue    *Queue
 	config   Config
@@ -216,9 +220,13 @@ func (r *Runner) runLease(parent context.Context, lease *lease) error {
 	if result == errStartCanceled {
 		return report("release", lease.release(finishCtx, r.queue.pool))
 	}
-	if result != nil && r.config.OnFailure != nil {
+	if result != nil && !errors.Is(result, ErrDeferred) && r.config.OnFailure != nil {
 		// One line for each attempt that failed, before the job is rescheduled.
 		r.config.OnFailure(lease.job, result)
 	}
-	return report("finish", lease.finish(finishCtx, result, r.config))
+	err := lease.finish(finishCtx, result, r.config)
+	if err == nil && errors.Is(result, ErrDeferred) && r.config.OnDeferred != nil {
+		r.config.OnDeferred(lease.job, deferralOf(result))
+	}
+	return report("finish", err)
 }

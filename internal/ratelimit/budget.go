@@ -149,6 +149,15 @@ func (b *Budget) Acquire(ctx context.Context, lane Lane) (release func(), waited
 	return sync.OnceFunc(b.release), waited, nil
 }
 
+// LimitBlock returns the time that remains of a known block of lane: the block
+// that a limit response set on the account, or a spent minute quota of the lane
+// with a known reset. It is zero without such a block.
+func (b *Budget) LimitBlock(lane Lane) time.Duration {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return max(b.blocked(lane, b.cfg.Clock.Now()), 0)
+}
+
 // Stats returns a snapshot of the counters.
 func (b *Budget) Stats() Stats {
 	b.mu.Lock()
@@ -232,6 +241,11 @@ func (b *Budget) release() {
 
 // dispatch grants the slot and all tokens together. Its caller holds mu.
 func (b *Budget) dispatch(now time.Time) {
+	// A new block fails a waiter that cannot wait for it at once, also when no
+	// slot is free for its lane.
+	for lane := range laneCount {
+		b.front(lane, now)
+	}
 	for b.inFlight < b.cfg.MaxConcurrent {
 		var next *waiter
 		var wakeAt time.Time
@@ -243,13 +257,7 @@ func (b *Budget) dispatch(now time.Time) {
 			if lane == LaneSync && b.inFlight >= b.cfg.MaxConcurrent-clientReserve {
 				break
 			}
-			for front := b.queues[lane].Front(); front != nil; front = b.queues[lane].Front() {
-				w := front.Value.(*waiter)
-				delay := b.delay(lane, now)
-				if err := checkWait(w.ctx, now, delay); err != nil {
-					b.finish(w, err)
-					continue
-				}
+			if w, delay := b.front(lane, now); w != nil {
 				priority = lane.priority()
 				if delay > 0 {
 					if at := now.Add(delay); wakeAt.IsZero() || at.Before(wakeAt) {
@@ -258,7 +266,6 @@ func (b *Budget) dispatch(now time.Time) {
 				} else if next == nil || w.sequence < next.sequence {
 					next = w
 				}
-				break
 			}
 		}
 		if next == nil {
@@ -276,6 +283,21 @@ func (b *Budget) dispatch(now time.Time) {
 		b.finish(next, nil)
 	}
 	b.setWake(time.Time{})
+}
+
+// front returns the first waiter of lane that can still wait, and its delay. It
+// fails each waiter before that one. Its caller holds mu.
+func (b *Budget) front(lane Lane, now time.Time) (*waiter, time.Duration) {
+	for element := b.queues[lane].Front(); element != nil; element = b.queues[lane].Front() {
+		w := element.Value.(*waiter)
+		delay := b.delay(lane, now)
+		err := checkWait(w.ctx, now, delay)
+		if err == nil {
+			return w, delay
+		}
+		b.finish(w, err)
+	}
+	return nil, 0
 }
 
 func (b *Budget) finish(w *waiter, err error) {
@@ -320,14 +342,23 @@ func checkWait(ctx context.Context, now time.Time, delay time.Duration) error {
 }
 
 func (b *Budget) delay(lane Lane, now time.Time) time.Duration {
-	quota := &b.quotas[lane.quota()]
-	blocked := max(b.blockedUntil.Sub(now), quota.blockedUntil.Sub(now))
 	short := b.starts[(b.nextStart+len(b.starts)-OlistShortLimit)%len(b.starts)].at.Add(time.Second).Sub(now)
-	tokens := 1
+	return max(b.blocked(lane, now), short, tokenDelay(b.quotas[lane.quota()].limiter, now, lane.tokens()))
+}
+
+// blocked is the time that remains of the account block or of the block of the
+// minute quota of lane. Its caller holds mu.
+func (b *Budget) blocked(lane Lane, now time.Time) time.Duration {
+	return max(b.blockedUntil.Sub(now), b.quotas[lane.quota()].blockedUntil.Sub(now))
+}
+
+// tokens is the number of quota tokens that a request of the lane needs. The
+// sync lane leaves the client reserve for client traffic.
+func (lane Lane) tokens() int {
 	if lane == LaneSync {
-		tokens += clientReserve
+		return 1 + clientReserve
 	}
-	return max(blocked, short, tokenDelay(quota.limiter, now, tokens))
+	return 1
 }
 
 func tokenDelay(limiter *rate.Limiter, now time.Time, tokens int) time.Duration {

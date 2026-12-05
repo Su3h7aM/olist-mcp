@@ -2,12 +2,40 @@ package sync
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
 	"github.com/Su3h7aM/olist-mcp/internal/jobs"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
+
+// recordsFailure reports whether a failed run goes on the coverage of the
+// resource. A run that stops or waits for the account budget did not fail.
+func recordsFailure(ctx context.Context, err error) bool {
+	return err != nil && ctx.Err() == nil && !errors.Is(err, jobs.ErrDeferred)
+}
+
+// saveFailure saves the last committed step and lets the runner retry the job.
+// An outage sets its own wait. A deferred row already saved its failure.
+func (s *cycle) saveFailure(ctx context.Context, work *jobs.Work, state Checkpoint, failure error) error {
+	if _, deferred := errors.AsType[*deferredRow](failure); deferred || !recordsFailure(ctx, failure) {
+		return failure
+	}
+	saveErr := work.SaveCheckpoint(s.outageRetry(state, failure), func(ctx context.Context, tx jobs.Tx) (json.RawMessage, error) {
+		if err := recordCoverageError(ctx, tx, work.AccountID, s.spec.Name, s.coverageMessage(failure)); err != nil {
+			return nil, err
+		}
+		if state.Outage == (outageState{}) && s.calls == (callTotals{}) && !s.requests.seen {
+			return nil, nil
+		}
+		return s.encodeProgress(state)
+	})
+	if saveErr != nil {
+		return errors.Join(stageFailure(stageCheckpoint, telemetry.WrapCause("record sync coverage failure", saveErr)), failure)
+	}
+	return failure
+}
 
 // coverageMessage is the fixed text that the coverage of the resource records
 // for a failed run.

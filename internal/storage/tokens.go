@@ -9,12 +9,10 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
+	"github.com/Su3h7aM/olist-mcp/internal/advisory"
 )
 
 const (
-	// accountLockSpace separates the account advisory locks from other
-	// advisory locks of the database.
-	accountLockSpace int32 = 7224
 	// persistTimeout limits the writes that do not follow the cancellation of
 	// the caller.
 	persistTimeout = 10 * time.Second
@@ -183,7 +181,7 @@ func (s *Store) lockAccount(ctx context.Context, accountID string) (pgx.Tx, erro
 	// timeout must not end it then: the new pair would be lost.
 	_, err = tx.Exec(ctx, "SET LOCAL idle_in_transaction_session_timeout = 0")
 	if err == nil {
-		_, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1, hashtext($2))", accountLockSpace, accountID)
+		_, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1, hashtext($2))", advisory.TokenAccount, accountID)
 	}
 	if err != nil {
 		rollback(ctx, tx)

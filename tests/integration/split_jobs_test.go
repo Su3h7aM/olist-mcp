@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Su3h7aM/olist-mcp/internal/advisory"
 	"github.com/Su3h7aM/olist-mcp/internal/jobs"
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
@@ -570,11 +571,12 @@ func TestSplitDetailMissDoesNotSuppressListMiss(t *testing.T) {
 	wake()
 	driveMap(t, ctx, queue, single, 1, nil)
 	// The third sweep misses the row again: two complete misses tombstone it.
+	// Its leases: start, page, the detail check of 42, and publication.
 	clock.Add(25 * time.Hour)
-	wake()
-	driveMap(t, ctx, queue, single, 1, nil)
-	wake()
-	driveMap(t, ctx, queue, single, 1, nil)
+	for range 4 {
+		wake()
+		driveMap(t, ctx, queue, single, 1, nil)
+	}
 	var missed int
 	var deleted bool
 	if err := pool.QueryRow(ctx, `SELECT missed_scans, deleted_at IS NOT NULL FROM replica.orders
@@ -887,8 +889,8 @@ func TestSplitUpgradeDrainShareLockOrder(t *testing.T) {
 	// waits holding nothing and the order is inverted.
 	var held int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_locks
- WHERE granted AND locktype='advisory' AND classid=826
- AND database=(SELECT oid FROM pg_database WHERE datname=current_database())`).Scan(&held); err != nil || held != 1 {
+ WHERE granted AND locktype='advisory' AND classid=$1::oid
+ AND database=(SELECT oid FROM pg_database WHERE datname=current_database())`, advisory.ReplicaAccount).Scan(&held); err != nil || held != 1 {
 		t.Fatalf("upgrade does not hold the account lock while blocked: held %d, err %v", held, err)
 	}
 	// While blocked the drain claims nothing: there is no detail job yet.
@@ -1080,7 +1082,7 @@ func TestSplitUpgradeTransfersBeforeClaim(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer lockTx.Rollback(ctx)
-	if _, err := lockTx.Exec(ctx, `SELECT pg_advisory_xact_lock(826, hashtext($1))`, firstReplicaAccount); err != nil {
+	if _, err := lockTx.Exec(ctx, `SELECT pg_advisory_xact_lock($1, hashtext($2))`, advisory.ReplicaAccount, firstReplicaAccount); err != nil {
 		t.Fatal(err)
 	}
 	// A background runner polls for the detail job with a fast poll, so any

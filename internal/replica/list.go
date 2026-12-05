@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/Su3h7aM/olist-mcp/internal/advisory"
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
@@ -231,7 +232,7 @@ type Tx interface {
 
 func lockResource(ctx context.Context, tx Tx, account string) error {
 	// Serialize short replica writes for an account. There is no lock during HTTP calls.
-	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(826, hashtext($1))", account)
+	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1, hashtext($2))", advisory.ReplicaAccount, account)
 	return err
 }
 

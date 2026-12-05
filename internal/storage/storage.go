@@ -14,13 +14,12 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
+	"github.com/Su3h7aM/olist-mcp/internal/advisory"
 	"github.com/Su3h7aM/olist-mcp/internal/keyring"
 )
 
 //go:embed migrations/*.sql
 var migrations embed.FS
-
-const migrationLock int64 = 722418219051
 
 // Field identifies a sealed value for associated data.
 type Field string
@@ -122,14 +121,14 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, options ...MigrateOption) 
 		return fmt.Errorf("acquire migration connection: %w", err)
 	}
 	defer conn.Release()
-	if _, err = conn.Exec(ctx, "SELECT pg_advisory_lock($1)", migrationLock); err != nil {
+	if _, err = conn.Exec(ctx, "SELECT pg_advisory_lock($1)", advisory.Migration); err != nil {
 		return fmt.Errorf("lock migrations: %w", err)
 	}
 	// Closing the connection also releases the lock if the context is cancelled.
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if _, err := conn.Exec(cleanup, "SELECT pg_advisory_unlock($1)", migrationLock); err != nil {
+		if _, err := conn.Exec(cleanup, "SELECT pg_advisory_unlock($1)", advisory.Migration); err != nil {
 			_ = conn.Hijack().Close(cleanup)
 		}
 	}()

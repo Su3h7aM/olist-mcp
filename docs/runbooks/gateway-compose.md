@@ -106,13 +106,19 @@ Use values from 2 to 4 for `GATEWAY_BUDGET_BURST` and `GATEWAY_BUDGET_MAX_CONCUR
 
 ## Read sync logs
 
+Up to 8 sync workers run at the same time, and not more than half of `GATEWAY_POOL_MAX_CONNS`. One account uses one worker at most, so an account that waits for its budget does not stop the others. The job that has been ready for the longest time runs first. The first Olist request of a sync job lease waits 30 seconds at most. If the wait is longer (pacing at a low share, an Olist limit block, or client traffic that holds the request slots), the job releases its worker at once. This loses nothing, because the lease has no data yet. After the first response, each request of the lease waits until it can go, also for a 429 response, but 10 minutes at most. Thus a job with several requests completes at a low share and with client traffic. A longer wait releases the job. A failure that is not a limit response and asks for a pause of more than 30 seconds ends the request, and the retry rules of the job or record apply. When the end of the wait is known (an Olist limit block of the account, or the pacing of its share), the job runs again within 5 seconds after that end. Otherwise it runs again after 15 seconds. This is not a failure: it adds no attempt, no coverage error and no `replica sync job failed` line. It writes one `replica sync job deferred` line with the account, the job kind and the reason. This line has the debug level, and `gateway serve` writes the info level and higher, so you do not see it.
+
+A sync job treats 3 requests in sequence that end in a 5xx status, a transport error or a timeout as an Olist outage. Each job counts its own requests. An answer from Olist resets the count, except for a 429. A job that has no reads to make also resets the count. An outage delays the whole job. A record that fails also gets its own retry wait, even during an outage. The job wait starts at up to 1 minute and doubles to at most 30 minutes, with a random part of up to half. The wait does not use a job attempt. A completed list can start its detail job before the wait ends.
+
+A full list reads the detail of each record that it missed two times, one time for each list, in ID order. If an outage stops these checks, the job records a coverage error and continues from its saved position after the wait. A record without an answer (a failure or a 403) is not marked as deleted. Like a record that the list missed one time, it is not in the published list, and its detail stays readable. The next full list checks it again, so one record that always fails does not stop the list. A second list miss can mark a record with a detail route as deleted only after a detail 404. A record whose detail read succeeds stays in the published list, also when the Gateway cannot store that detail. The record then gets a retry wait.
+
 Pending details load by the newest date the resource list supplies. When dates match or are missing, the larger Olist ID comes first. After a restart, the job selects from the records still marked pending.
 
 The `replica sync job completed` and `replica sync job failed` log lines report counters for one lease. The `replica sync cycle completed` line sums the saved counters for all leases in that cycle, including failed attempts that saved a checkpoint.
 
 - `olist_calls` counts attempts to send an Olist API request, including retries.
 - `olist_429s` counts HTTP 429 responses from Olist.
-- `rate_limit_wait_ms` measures time spent in the account budget queue in milliseconds, including waits for a concurrency slot and wait already accumulated when a lease is canceled. Retry backoff and OAuth token renewal are outside this measurement.
+- `rate_limit_wait_ms` measures time spent in the account budget queue in milliseconds, including waits for a concurrency slot and wait already accumulated when a lease is canceled. Retry backoff and OAuth token renewal are outside this measurement. A released job reports no counters, so its wait does not appear here.
 
 ## Test a local stack with fictional data
 
