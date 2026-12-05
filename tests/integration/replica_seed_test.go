@@ -19,11 +19,11 @@ func seedOrderReplica(t *testing.T, e *env, slug string, number int, name string
 	t.Helper()
 	ctx := t.Context()
 	account := e.ids[slug]
-	revision, err := replica.ReserveOrderRevision(ctx, e.pool)
+	revision, err := replica.ReserveRevision(ctx, e.pool)
 	if err != nil {
 		t.Fatal(err)
 	}
-	detailRevision, err := replica.ReserveOrderRevision(ctx, e.pool)
+	detailRevision, err := replica.ReserveRevision(ctx, e.pool)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,13 +34,13 @@ func seedOrderReplica(t *testing.T, e *env, slug string, number int, name string
 		t.Fatal(err)
 	}
 	if err := pgx.BeginFunc(ctx, e.pool, func(tx pgx.Tx) error {
-		if _, err := replica.StartOrderSweep(ctx, tx, account, revision, false); err != nil {
+		if _, err := replica.Orders.StartSweep(ctx, tx, account, revision, false); err != nil {
 			return err
 		}
 		if err := replica.StoreOrderPage(ctx, tx, account, page, revision, revision, false); err != nil {
 			return err
 		}
-		if err := replica.CompleteOrderSweep(ctx, tx, account, revision, 2, false); err != nil {
+		if err := replica.Orders.CompleteSweep(ctx, tx, account, revision, 2, false); err != nil {
 			return err
 		}
 		for _, row := range []struct {

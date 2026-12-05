@@ -182,14 +182,10 @@ func (s *Service) finish(ctx context.Context, intent Intent, token string, input
 			break
 		}
 	}
-	var windows []windowWrite
-	if status < http.StatusMultipleChoices && s.recorder != nil {
-		windows = s.windowWrites(intent.Path, targets, orderID)
-	}
 	logged := false
-	if orderID > 0 || len(windows) > 0 {
+	if orderID > 0 {
 		var err error
-		orderRevision, err = s.log.completeObserved(persistCtx, intent.Key, res, orderID, windows)
+		orderRevision, err = s.log.completeObserved(persistCtx, intent.Key, res, orderID)
 		logged = err == nil
 		if !logged {
 			result.replicaPending(err)

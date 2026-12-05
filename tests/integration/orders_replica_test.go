@@ -32,7 +32,7 @@ func TestOrderReplicaObservations(t *testing.T) {
 	}
 	reserve := func() int64 {
 		t.Helper()
-		revision, err := replica.ReserveOrderRevision(ctx, pool)
+		revision, err := replica.ReserveRevision(ctx, pool)
 		if err != nil {
 			t.Fatal(err)
 		}

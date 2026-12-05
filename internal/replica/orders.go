@@ -20,9 +20,7 @@ const (
 	GetOrderMarkers = "ObterMarcadoresPedidoAction"
 )
 
-type OrderPage = ListPage
-
-func DecodeOrderPage(body []byte, limit, offset int64) (OrderPage, error) {
+func DecodeOrderPage(body []byte, limit, offset int64) (ListPage, error) {
 	return decodeResourcePage(body, limit, offset, func(item []byte) (int64, error) {
 		_, id, err := orderFields(item)
 		return id, err
@@ -59,12 +57,6 @@ func orderFields(body []byte) (fields, int64, error) {
 	return f, id, nil
 }
 
-type OrderTx = Tx
-
-func lockOrders(ctx context.Context, tx Tx, account string) error {
-	return lockResource(ctx, tx, account)
-}
-
 // keepOrderItemObservation preserves the proof only while the parent observation
 // it describes is still current.
 func keepOrderItemObservation(condition string) string {
@@ -72,16 +64,10 @@ func keepOrderItemObservation(condition string) string {
 		",items_revision=CASE WHEN " + condition + " THEN p.items_revision END"
 }
 
-func ReserveOrderRevision(ctx context.Context, db interface {
-	QueryRow(context.Context, string, ...any) pgx.Row
-}) (int64, error) {
-	return ReserveRevision(ctx, db)
-}
-
 // ConfirmOrderWrite fences observations that started before this Olist success.
 // If read-back fails, the next detail read or sync still sees a pending record.
-func ConfirmOrderWrite(ctx context.Context, tx OrderTx, account string, id, revision int64) error {
-	if err := lockOrders(ctx, tx, account); err != nil {
+func ConfirmOrderWrite(ctx context.Context, tx Tx, account string, id, revision int64) error {
+	if err := lockResource(ctx, tx, account); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO replica.orders AS p (account_id, olist_id, raw, revision, write_revision, detail_pending)
@@ -100,8 +86,8 @@ func ConfirmOrderWrite(ctx context.Context, tx OrderTx, account string, id, revi
 
 // StoreOrderPage saves list observations. scan is nonzero for an unfiltered
 // sweep. updated is true for the incremental updates selected by Olist.
-func StoreOrderPage(ctx context.Context, tx OrderTx, account string, page OrderPage, revision, scan int64, _ bool) error {
-	if err := lockOrders(ctx, tx, account); err != nil {
+func StoreOrderPage(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64, _ bool) error {
+	if err := lockResource(ctx, tx, account); err != nil {
 		return err
 	}
 	typed := Orders.typedProjection(false, "p", "list_item")
@@ -154,7 +140,7 @@ WHERE p.write_revision <= excluded.revision AND (p.deleted_at IS NULL OR p.revis
 }
 
 // StoreOrderDetail saves the detail and replaces its items in the same transaction.
-func StoreOrderDetail(ctx context.Context, tx OrderTx, account string, upstreamID, revision int64, body []byte) error {
+func StoreOrderDetail(ctx context.Context, tx Tx, account string, upstreamID, revision int64, body []byte) error {
 	f, id, err := orderFields(body)
 	if err != nil || id != upstreamID {
 		return telemetry.NewCause("invalid order detail")
@@ -163,7 +149,7 @@ func StoreOrderDetail(ctx context.Context, tx OrderTx, account string, upstreamI
 	if err != nil {
 		return err
 	}
-	if err := lockOrders(ctx, tx, account); err != nil {
+	if err := lockResource(ctx, tx, account); err != nil {
 		return err
 	}
 	references, err := orderReferences(f, true)
@@ -278,6 +264,6 @@ func validMarkers(body []byte) bool {
 }
 
 // StoreMarkers stores the independent order markers response, which has its own revision.
-func StoreMarkers(ctx context.Context, tx OrderTx, account string, id, revision int64, body []byte) error {
+func StoreMarkers(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
 	return Orders.storeMarkers(ctx, tx, account, id, revision, body, " AND p.write_revision <= excluded.markers_revision")
 }

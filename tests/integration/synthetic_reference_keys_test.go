@@ -3,11 +3,9 @@
 package integration
 
 import (
-	"encoding/json"
 	"fmt"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -69,51 +67,13 @@ func TestSyntheticReferenceKeys(t *testing.T) {
 	}
 }
 
-func TestSyntheticReferenceKeysWindow(t *testing.T) {
-	e := newEnv(t, nil)
-	account := e.ids[companies[0]]
-	seedOrderReplica(t, e, companies[0], 100, "North")
-	ctx := t.Context()
-	spec, _ := replica.ResourceByName(replica.Orders.Name)
-	now := time.Now()
-	window := replica.MonthWindow("created_at", now)
-	day := window.Start.Format(time.DateOnly)
-	run, err := replica.ReserveRevision(ctx, e.pool)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rev, err := replica.ReserveRevision(ctx, e.pool)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Only the window knows this order, so only its writers can set the references.
-	const order = 99
-	page := replica.ListPage{Items: []json.RawMessage{fmt.Appendf(nil, `{"id":%d,"numeroPedido":100,"situacao":3,"dataCriacao":%q,"cliente":{"id":7}}`, order, day)}}
-	if err := pgx.BeginFunc(ctx, e.pool, func(tx pgx.Tx) error {
-		if err := spec.EnsureWindow(ctx, tx, account, window); err != nil {
-			return err
-		}
-		if err := spec.StoreWindowPage(ctx, tx, account, window, page, run, rev, 0); err != nil {
-			return err
-		}
-		return spec.CompleteWindow(ctx, tx, account, window, run, now, now)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if customer, _ := orderReferences(t, e.pool, account, order); customer == nil || *customer != 7 {
-		t.Fatalf("window list customer = %v", customer)
-	}
-	storeReferenceOrder(t, e.pool, account, order)
-	assertOrderReferences(t, e.pool, account, order, 7, 3, 3)
-}
-
 // storeReferenceOrder stores an order detail with a customer and two items of
 // one product.
 func storeReferenceOrder(t *testing.T, pool *pgxpool.Pool, account string, order int64) {
 	t.Helper()
 	ctx := t.Context()
 	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		revision, err := replica.ReserveOrderRevision(ctx, tx)
+		revision, err := replica.ReserveRevision(ctx, tx)
 		if err != nil {
 			return err
 		}

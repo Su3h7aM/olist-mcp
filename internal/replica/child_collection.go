@@ -334,18 +334,5 @@ func (r Resource) storeCollection(ctx context.Context, tx Tx, account string, pa
 	if err != nil || !observed {
 		return err
 	}
-	return child.replaceCollection(ctx, tx, account, parentID, parentRevision, revision, collection, rows, write)
-}
-
-// replaceCollection replaces one owned collection and records its observation.
-func (r Resource) replaceCollection(ctx context.Context, tx Tx, account string, parentID, parentRevision, revision int64,
-	collection Collection, rows []json.RawMessage, write childLinkWriter) error {
-	spec, ok := ResourceByName(r.Name)
-	if !ok || spec.Parent.Name == "" {
-		return telemetry.NewCause("child resource has no registered parent")
-	}
-	// The rows of a collection with no identity of its own are replaced through
-	// the shared store, which records the observation of the parent row when the
-	// rows apply.
-	return r.replaceChildLinks(ctx, tx, account, parentID, parentRevision, revision, rows, write)
+	return child.replaceChildLinks(ctx, tx, account, parentID, parentRevision, revision, rows, write)
 }

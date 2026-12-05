@@ -55,7 +55,7 @@ func (s *cycle) loadDependencies(ctx context.Context, account string, dependenci
 func (s *cycle) reference(ctx context.Context, account string, dep replica.Dependency, operation string) (_ *observation, failure error) {
 	var res *olist.Response
 	defer func() { failure = observationFailure(failure, operation, res, dep.ID, nil) }()
-	revision, err := replica.ReserveOrderRevision(ctx, s.pool)
+	revision, err := replica.ReserveRevision(ctx, s.pool)
 	if err != nil {
 		return nil, err
 	}

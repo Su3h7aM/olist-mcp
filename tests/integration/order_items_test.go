@@ -22,7 +22,7 @@ func TestOrderItemObservations(t *testing.T) {
 	const id = 42
 	reserve := func() int64 {
 		t.Helper()
-		revision, err := replica.ReserveOrderRevision(ctx, pool)
+		revision, err := replica.ReserveRevision(ctx, pool)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -43,7 +43,7 @@ func TestOrderItemObservations(t *testing.T) {
 	}
 	list := func(revision int64, body string) {
 		t.Helper()
-		page := replica.OrderPage{Items: []json.RawMessage{json.RawMessage(body)}}
+		page := replica.ListPage{Items: []json.RawMessage{json.RawMessage(body)}}
 		if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 			return replica.StoreOrderPage(ctx, tx, first, page, revision, 0, false)
 		}); err != nil {
@@ -160,7 +160,7 @@ func TestOrderItemObservationMigration(t *testing.T) {
 	if err := pool.QueryRow(ctx, query, args...).Scan(&id, &listRevision); err != nil || id != 1 {
 		t.Fatalf("legacy order was not queued: %d, %v", id, err)
 	}
-	revision, err := replica.ReserveOrderRevision(ctx, pool)
+	revision, err := replica.ReserveRevision(ctx, pool)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -239,7 +239,7 @@ func TestMirrorWriteReadBackFailureKeepsSuccess(t *testing.T) {
 		t.Fatalf("initial order detail: %d %s", res.status, res.body)
 	}
 	for _, tc := range []struct{ status, situacao int }{{http.StatusNotFound, 4}, {http.StatusOK, 7}} {
-		earlier, err := replica.ReserveOrderRevision(t.Context(), e.pool)
+		earlier, err := replica.ReserveRevision(t.Context(), e.pool)
 		if err != nil {
 			t.Fatal(err)
 		}

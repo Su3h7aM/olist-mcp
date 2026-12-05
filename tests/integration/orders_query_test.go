@@ -23,18 +23,18 @@ func TestOrderReplicaQueries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	revision, err := replica.ReserveOrderRevision(ctx, pool)
+	revision, err := replica.ReserveRevision(ctx, pool)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		if _, err := replica.StartOrderSweep(ctx, tx, firstReplicaAccount, revision, false); err != nil {
+		if _, err := replica.Orders.StartSweep(ctx, tx, firstReplicaAccount, revision, false); err != nil {
 			return err
 		}
 		if err := replica.StoreOrderPage(ctx, tx, firstReplicaAccount, page, revision, revision, false); err != nil {
 			return err
 		}
-		if err := replica.CompleteOrderSweep(ctx, tx, firstReplicaAccount, revision, 2, false); err != nil {
+		if err := replica.Orders.CompleteSweep(ctx, tx, firstReplicaAccount, revision, 2, false); err != nil {
 			return err
 		}
 		return replica.Orders.ObserveList(ctx, tx, firstReplicaAccount, time.Now().UTC(), nil)
@@ -56,7 +56,7 @@ func TestOrderReplicaQueries(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var page replica.OrderPage
+		var page replica.ListPage
 		if err := json.Unmarshal(result, &page); err != nil {
 			t.Fatal(err)
 		}

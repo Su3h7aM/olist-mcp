@@ -90,17 +90,6 @@ func enqueue(ctx context.Context, db queueDB, request Request) (int64, error) {
 	return id, err
 }
 
-// WakeExisting brings an existing pending job forward without creating it and
-// without taking over a running job. A demand uses it for detail jobs: detail
-// rows are born in the list-completion transaction with their transferred
-// state, so a demand must never create one.
-func (q *Queue) WakeExisting(ctx context.Context, kind, accountID string) (bool, error) {
-	tag, err := q.pool.Exec(ctx, `UPDATE jobs SET next_run_at=statement_timestamp()
- WHERE kind=$1 AND account_id=$2 AND idempotency_key=$1
- AND state='pending' AND attempts=0 AND next_run_at>statement_timestamp()`, kind, accountID)
-	return tag.RowsAffected() == 1, err
-}
-
 // RestartFailedKind returns an existing dead job of one kind to the queue
 // without creating it, and preserves its checkpoint. The scheduler uses it
 // for detail jobs: it restarts a failed detail row but never creates one.
@@ -362,25 +351,4 @@ func failureReason(err error) string {
 	default:
 		return "handler failed"
 	}
-}
-
-// RequestRun brings a pending job forward without resetting its checkpoint or
-// taking over a running job.
-func (q *Queue) RequestRun(ctx context.Context, request Request) error {
-	return requestRun(ctx, q.pool, request)
-}
-
-// RequestRunTx commits a demand and its queue wake in one transaction.
-func RequestRunTx(ctx context.Context, tx Tx, request Request) error {
-	return requestRun(ctx, tx, request)
-}
-
-func requestRun(ctx context.Context, db queueDB, request Request) error {
-	id, err := enqueue(ctx, db, request)
-	if err != nil {
-		return err
-	}
-	_, err = db.Exec(ctx, `UPDATE jobs SET next_run_at=statement_timestamp()
- WHERE id=$1 AND state='pending' AND attempts=0 AND next_run_at>statement_timestamp()`, id)
-	return err
 }

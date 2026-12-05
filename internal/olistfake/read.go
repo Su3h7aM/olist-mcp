@@ -13,8 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/Su3h7aM/olist-mcp/internal/replica"
 )
 
 func (s *Server) read(query url.Values, path string, op operation) response {
@@ -50,9 +48,8 @@ func (s *Server) read(query url.Values, path string, op operation) response {
 
 func listResponse(op operation, rows map[int64]object, query url.Values) response {
 	items := make([]object, 0)
-	filters := replica.ListWindowFilters(op.ID)
 	for _, row := range sortedRows(rows, query.Get("orderBy") == "asc") {
-		if !matches(row, query, filters) {
+		if !matches(row, query, op.ID) {
 			continue
 		}
 		if op.ID == "ListarContasReceberAction" {
@@ -150,14 +147,14 @@ func asID(value any) int64 {
 
 // Apply documented predicates when the replica has the corresponding value.
 // A missing field keeps the row so a fetch can still fill the demanded extent.
-func matches(row object, query url.Values, windowFilters map[string]replica.WindowFilter) bool {
+func matches(row object, query url.Values, operation string) bool {
 	for name, values := range query {
 		name = strings.TrimSuffix(name, "[]")
-		if bound, ok := windowFilters[name]; ok {
-			date, _ := row[bound.ListKey].(string)
-			_, err := time.Parse(time.DateOnly, date)
-			if err != nil || !slices.ContainsFunc(values, func(input string) bool {
-				if bound.Upper {
+		value, mode := filterValue(row, name)
+		if key, upper := dateFilter(operation, name); key != "" {
+			date, _ := row[key].(string)
+			if _, err := time.Parse(time.DateOnly, date); err != nil || !slices.ContainsFunc(values, func(input string) bool {
+				if upper {
 					return date <= input
 				}
 				return date >= input
@@ -166,7 +163,6 @@ func matches(row object, query url.Values, windowFilters map[string]replica.Wind
 			}
 			continue
 		}
-		value, mode := filterValue(row, name)
 		if value == nil {
 			if name == "idVenda" || name == "idNota" {
 				return false
@@ -195,6 +191,40 @@ func matches(row object, query url.Values, windowFilters map[string]replica.Wind
 		}
 	}
 	return true
+}
+
+func dateFilter(operation, parameter string) (string, bool) {
+	var key string
+	switch operation {
+	case "ListarPedidosAction":
+		if parameter == "dataInicial" || parameter == "dataFinal" {
+			key = "dataCriacao"
+		}
+	case "ListarNotasFiscaisAction":
+		if parameter == "dataInicial" || parameter == "dataFinal" {
+			key = "dataEmissao"
+		}
+	case "ListarLancamentosCaixaAction", "ListarOrdensCompraAction":
+		if parameter == "dataInicial" || parameter == "dataFinal" {
+			key = "data"
+		}
+	case "ListarOrcamentosAction":
+		if parameter == "dataInicio" || parameter == "dataFim" {
+			key = "data"
+		}
+	case "ListarOrdemServicoAction":
+		if parameter == "dataInicialEmissao" || parameter == "dataFinalEmissao" {
+			key = "data"
+		}
+	case "ListarContasReceberAction", "ListarContasPagarAction":
+		if parameter == "dataInicialEmissao" || parameter == "dataFinalEmissao" {
+			key = "data"
+		}
+		if parameter == "dataInicialVencimento" || parameter == "dataFinalVencimento" {
+			key = "dataVencimento"
+		}
+	}
+	return key, strings.HasPrefix(parameter, "dataFinal") || parameter == "dataFim"
 }
 
 func filterValue(row object, key string) (any, string) {

@@ -118,7 +118,6 @@ func (r Resource) RefreshLoadState(ctx context.Context, tx Tx, account string) e
 
 const PendingListDetail = "list_item IS NOT NULL AND (detail IS NULL OR detail_pending)"
 
-// ListObserved reports whether any list of the resource completed.
 // LoadDone reports whether the initial load finished: a complete list was
 // observed and no listed detail is pending.
 func (r Resource) LoadDone(ctx context.Context, db interface {
@@ -131,30 +130,6 @@ func (r Resource) LoadDone(ctx context.Context, db interface {
 		return false, nil
 	}
 	return done, err
-}
-
-func (r Resource) ListObserved(ctx context.Context, db interface {
-	QueryRow(context.Context, string, ...any) pgx.Row
-}, account string) (bool, error) {
-	var observed time.Time
-	err := db.QueryRow(ctx, `SELECT list_observed_at FROM replica_coverage
- WHERE account_id=$1 AND resource=$2`, account, r.Name).Scan(&observed)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
-	return !observed.IsZero(), err
-}
-
-func (r Resource) DetailsReady(ctx context.Context, db interface {
-	QueryRow(context.Context, string, ...any) pgx.Row
-}, account string) (bool, error) {
-	if !r.HasDetailStage() {
-		return true, nil
-	}
-	var ready bool
-	err := db.QueryRow(ctx, `SELECT NOT EXISTS (SELECT FROM `+r.Table()+`
- WHERE account_id=$1 AND deleted_at IS NULL AND missed_scans=0 AND `+PendingListDetail+`)`, account).Scan(&ready)
-	return ready, err
 }
 
 // The values of replica_coverage.last_error. The column holds only these fixed

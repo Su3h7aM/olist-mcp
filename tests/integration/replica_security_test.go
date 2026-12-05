@@ -43,31 +43,18 @@ SELECT count(*)
 		t.Fatal("gateway_replica_reader has unsafe role attributes")
 	}
 
-	// Zero table privileges outside the replica schema, except the explicitly
-	// RLS-protected public.replica_window_members (migration 055).
+	// Zero table privileges outside the replica schema.
 	var nonReplicaPrivs int
 	if err := pool.QueryRow(ctx, `
 SELECT count(*)
   FROM information_schema.table_privileges
  WHERE grantee = 'gateway_replica_reader'
-   AND NOT (table_schema = 'replica' OR (table_schema = 'public' AND table_name = 'replica_window_members'))`).Scan(&nonReplicaPrivs); err != nil {
+   AND table_schema <> 'replica'`).Scan(&nonReplicaPrivs); err != nil {
 		t.Fatal(err)
 	}
 	if nonReplicaPrivs != 0 {
 		t.Errorf("gateway_replica_reader holds %d unexpected table privileges outside replica schema", nonReplicaPrivs)
 	}
-	var windowProtected bool
-	if err := pool.QueryRow(ctx, `
-SELECT c.relrowsecurity
-   AND EXISTS (SELECT 1 FROM pg_policies p WHERE p.schemaname = 'public' AND p.tablename = 'replica_window_members' AND p.policyname = 'account_isolation')
-  FROM pg_class c
- WHERE c.relnamespace = 'public'::regnamespace AND c.relname = 'replica_window_members'`).Scan(&windowProtected); err != nil {
-		t.Fatal(err)
-	}
-	if !windowProtected {
-		t.Error("public.replica_window_members must have RLS enabled and account_isolation policy")
-	}
-
 	// Zero write privileges anywhere and zero SELECT on any replica.*.raw column.
 	var writePrivs int
 	if err := pool.QueryRow(ctx, `

@@ -35,10 +35,6 @@ func DetailJobKind(resource replica.Resource) string {
 	return jobKind(spec) + jobs.DetailKindSuffix
 }
 
-const windowJobSuffix = "-windows"
-
-func windowJobKind(spec replica.ResourceSpec) string { return jobKind(spec) + windowJobSuffix }
-
 func jobKind(spec replica.ResourceSpec) string { return "sync-" + spec.TableName() }
 
 type fetchResponse func(context.Context, string, olist.Request) (*olist.Response, error)
@@ -70,9 +66,6 @@ func handlers(pool *pgxpool.Pool, fetch Fetch, now func() time.Time, logger *slo
 			service := cycle{pool: pool, fetch: fetch, spec: spec, now: now, logger: logger}
 			handlers[jobKind(spec)] = service.runList
 			handlers[DetailJobKind(spec.Resource)] = service.runDetail
-			if len(spec.WindowMappings()) != 0 {
-				handlers[windowJobKind(spec)] = service.runWindow
-			}
 		}
 	}
 	return handlers

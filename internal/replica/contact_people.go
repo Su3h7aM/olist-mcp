@@ -60,7 +60,7 @@ func StoreContactDetail(ctx context.Context, tx Tx, account string, upstreamID, 
 	if err != nil {
 		return err
 	}
-	if _, err := storeRecord(ctx, tx, account, Contacts.Name, revision, body, true); err != nil {
+	if _, err := StoreRecord(ctx, tx, account, Contacts.Name, revision, body, true); err != nil {
 		return err
 	}
 	references := make([]reference, 0, 2)

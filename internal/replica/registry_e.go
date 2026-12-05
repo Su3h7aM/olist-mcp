@@ -198,11 +198,11 @@ func storeProductDetail(ctx context.Context, tx Tx, account string, id, revision
 		if !rows.Present() {
 			continue
 		}
-		collection, ok := productSpec.Collection(linked.resource)
+		_, ok := productSpec.Collection(linked.resource)
 		if !ok {
 			return errors.New("undeclared product collection")
 		}
-		if err := linked.resource.replaceCollection(ctx, tx, account, id, revision, revision, collection, rows.Rows(), linked.write); err != nil {
+		if err := linked.resource.replaceChildLinks(ctx, tx, account, id, revision, revision, rows.Rows(), linked.write); err != nil {
 			return err
 		}
 	}
@@ -250,11 +250,11 @@ func storeProductDetail(ctx context.Context, tx Tx, account string, id, revision
 	manufacturing := func(ctx context.Context, tx Tx, account string, productID, ordinal, revision int64, body []byte) (bool, error) {
 		return storeProductManufacturingRow(ctx, tx, account, productID, ordinal, revision, body, stages, stagesObserved)
 	}
-	collection, ok := productSpec.Collection(productManufacturing)
+	_, ok := productSpec.Collection(productManufacturing)
 	if !ok {
 		return errors.New("undeclared product collection")
 	}
-	return productManufacturing.replaceCollection(ctx, tx, account, id, revision, revision, collection, rows.Rows(), manufacturing)
+	return productManufacturing.replaceChildLinks(ctx, tx, account, id, revision, revision, rows.Rows(), manufacturing)
 }
 
 // childLinkWriter upserts one row of a child collection without an Olist
@@ -313,7 +313,7 @@ func storeProductRelated(ctx context.Context, tx Tx, account string, id, parentR
 }
 
 func storeProductTagRow(ctx context.Context, tx Tx, account string, productID, ordinal, revision int64, body []byte) (bool, error) {
-	tag, err := storeRecord(ctx, tx, account, Tags.Name, revision, body, false)
+	tag, err := StoreRecord(ctx, tx, account, Tags.Name, revision, body, false)
 	if err != nil {
 		return false, err
 	}

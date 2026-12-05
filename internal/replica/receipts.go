@@ -73,10 +73,6 @@ func (r Resource) storeReceiptDetail(ctx context.Context, tx Tx, account string,
 	return r.storeReceiptCollection(ctx, tx, account, parentID, 0, revision, body)
 }
 
-func (r Resource) storeReceiptChild(ctx context.Context, tx Tx, account string, parentID, parentRevision, revision int64, body []byte) error {
-	return r.storeReceiptCollection(ctx, tx, account, parentID, parentRevision, revision, body)
-}
-
 func (r Resource) storeReceiptCollection(ctx context.Context, tx Tx, account string, upstreamID, parentRevision, revision int64, body []byte) error {
 	page, whole, err := decodeReceiptCollection(body)
 	if err != nil {

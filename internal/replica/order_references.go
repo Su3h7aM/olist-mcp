@@ -159,10 +159,10 @@ func OrderDependencies(body []byte) ([]Dependency, error) {
 	return deps, nil
 }
 
-// storeRecord stores a record that a caller already holds in the shape of the
+// StoreRecord stores a record that a caller already holds in the shape of the
 // response, such as a resource detail. The identity is validated and a text
 // identity is normalized, so the record reaches the store like any reference.
-func storeRecord(ctx context.Context, tx OrderTx, account, resource string, revision int64, body []byte, detail bool) (*int64, error) {
+func StoreRecord(ctx context.Context, tx Tx, account, resource string, revision int64, body []byte, detail bool) (*int64, error) {
 	value, err := wholeReference(body)
 	if err != nil {
 		return nil, err
@@ -173,7 +173,7 @@ func storeRecord(ctx context.Context, tx OrderTx, account, resource string, revi
 // storeParentObservation stores a whole record that a follow-up write depends on,
 // and returns the body that the row holds. A text identity is normalized once, so
 // the follow-up guard compares like with like instead of missing the row.
-func storeParentObservation(ctx context.Context, tx OrderTx, account, resource string, revision int64, body []byte) ([]byte, error) {
+func storeParentObservation(ctx context.Context, tx Tx, account, resource string, revision int64, body []byte) ([]byte, error) {
 	value, err := wholeReference(body)
 	if err != nil {
 		return nil, err
@@ -184,14 +184,6 @@ func storeParentObservation(ctx context.Context, tx OrderTx, account, resource s
 	return []byte(value.Body()), nil
 }
 
-// StoreRecord stores a record that the caller holds in the shape of the
-// response, such as a resource detail from the sync. The store validates the
-// identity and normalizes a text one, so no raw payload value reaches
-// StoreReference (0109 review, types over scanning tests).
-func StoreRecord(ctx context.Context, tx OrderTx, account, resource string, revision int64, body []byte, detail bool) (*int64, error) {
-	return storeRecord(ctx, tx, account, resource, revision, body, detail)
-}
-
 // ReferenceID extracts the upstream identity from a referenced record.
 func ReferenceID(body []byte) int64 {
 	var f fields
@@ -200,7 +192,7 @@ func ReferenceID(body []byte) int64 {
 }
 
 // ReferenceLoaded reports whether an order dependency has a standalone detail.
-func ReferenceLoaded(ctx context.Context, db OrderTx, account string, dep Dependency) (bool, error) {
+func ReferenceLoaded(ctx context.Context, db Tx, account string, dep Dependency) (bool, error) {
 	spec, ok := ResourceByName(dep.Resource)
 	if !ok || !spec.Reference {
 		return false, telemetry.NewCause("unknown order reference resource")
@@ -216,7 +208,7 @@ func ReferenceLoaded(ctx context.Context, db OrderTx, account string, dep Depend
 
 // StoreReference can fill an identity from an order or store a standalone
 // record. An embedded observation cannot replace a standalone record.
-func StoreReference(ctx context.Context, tx OrderTx, account, resource string, revision int64, value decoded.Reference, detail bool) (*int64, error) {
+func StoreReference(ctx context.Context, tx Tx, account, resource string, revision int64, value decoded.Reference, detail bool) (*int64, error) {
 	spec, ok := ResourceByName(resource)
 	if !ok || !spec.Reference {
 		return nil, telemetry.NewCause("unknown order reference resource")
@@ -241,7 +233,7 @@ func StoreReference(ctx context.Context, tx OrderTx, account, resource string, r
 		return nil, nil
 	}
 	if detail {
-		if err := lockOrders(ctx, tx, account); err != nil {
+		if err := lockResource(ctx, tx, account); err != nil {
 			return nil, err
 		}
 	}

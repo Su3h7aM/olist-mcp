@@ -268,3 +268,8 @@ func DecodeChildPage(body []byte, limit, offset int64) (ListPage, error) {
 	page.Items, page.Page.Limit, page.Page.Total = items, limit, total
 	return page, validateListIDs(items, referenceListID)
 }
+
+// LockAccount serializes an external tombstone with normal replica ingestion.
+func LockAccount(ctx context.Context, tx Tx, account string) error {
+	return lockResource(ctx, tx, account)
+}

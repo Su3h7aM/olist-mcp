@@ -27,7 +27,7 @@ func registryG() []ResourceSpec {
 			Detail: DetailPolicy{
 				Operation:        GetReceivableReceipts,
 				Store:            ReceivableReceipts.storeReceiptDetail,
-				StoreChild:       ReceivableReceipts.storeReceiptChild,
+				StoreChild:       ReceivableReceipts.storeReceiptCollection,
 				EmptyOnNoContent: true,
 			},
 			Relations: []ResourceRelation{{"receivable_id", Receivables}},
@@ -37,7 +37,7 @@ func registryG() []ResourceSpec {
 			Detail: DetailPolicy{
 				Operation:        GetPayableReceipts,
 				Store:            PayableReceipts.storeReceiptDetail,
-				StoreChild:       PayableReceipts.storeReceiptChild,
+				StoreChild:       PayableReceipts.storeReceiptCollection,
 				EmptyOnNoContent: true,
 			},
 			Relations: []ResourceRelation{{"payable_id", Payables}},

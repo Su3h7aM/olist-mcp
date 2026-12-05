@@ -31,23 +31,24 @@ func (c *testClock) Add(d time.Duration) {
 	c.now = c.now.Add(d)
 }
 
-// staleDemand runs a client demand as if the list went stale: the clock jumps
-// past the interval and the post-completion gap for the demand call, then
-// returns. The pull writes database time, so the leases that follow stay
-// naturally due without chaining a demand before every lease.
-func staleDemand(t *testing.T, ctx context.Context, pool *pgxpool.Pool, clock *testClock, resource replica.Resource, jump time.Duration) {
+// wakeStaleList brings a list job forward so a later sweep can be tested.
+func wakeStaleList(t *testing.T, ctx context.Context, pool *pgxpool.Pool, clock *testClock, resource replica.Resource, jump time.Duration) {
 	t.Helper()
 	clock.Add(jump)
-	if _, err := replicasync.RequestList(ctx, pool, firstReplicaAccount, resource, clock.Now); err != nil {
-		t.Fatal(err)
-	}
+	wakeTestJob(t, ctx, pool, replicasync.JobKind(resource))
 	clock.Add(-jump)
 }
 
+func wakeTestJob(t *testing.T, ctx context.Context, pool *pgxpool.Pool, kind string) {
+	t.Helper()
+	tag, err := pool.Exec(ctx, `UPDATE jobs SET next_run_at=statement_timestamp() WHERE account_id=$1 AND kind=$2 AND state='pending' AND attempts=0`, firstReplicaAccount, kind)
+	if err != nil || tag.RowsAffected() != 1 {
+		t.Fatalf("wake job %s: %v", kind, err)
+	}
+}
+
 // driveMap runs one runner with the production handler set until count leases
-// complete, recording each claimed kind. Every run is naturally due: the
-// test either starts its clock behind the database clock or pulls a job
-// forward with a demand, never by editing the schedule.
+// complete, recording each claimed kind. Tests make jobs due as needed.
 func driveMap(t *testing.T, ctx context.Context, queue *jobs.Queue, handlers map[string]jobs.Handler, count int, kinds *[]string) {
 	t.Helper()
 	runCtx, stop := context.WithTimeout(ctx, 30*time.Second)
@@ -169,7 +170,7 @@ func splitNextRun(t *testing.T, ctx context.Context, pool *pgxpool.Pool, account
 }
 
 // A detail stage that outlasts the list interval does not hold the next list
-// start: the clock moves past the interval, a demand pulls the list forward,
+// start: the clock moves past the interval, the test makes the list due,
 // and the list refreshes while every detail stays pending.
 // waitDetailDrained waits until the detail job of a resource truly drained,
 // in one database snapshot: the job row is healthy and pending with its next
@@ -227,13 +228,11 @@ func TestSplitListRefreshesDuringLongDetailLoad(t *testing.T) {
 		t.Fatalf("after first list: observed %v, done %v", observed, done)
 	}
 	// The detail load runs long: the observation ages past the interval and
-	// past the post-completion gap, so a demand may pull the list again. The
+	// past the post-completion gap, so the test makes the list due again. The
 	// clock returns most of the way, so the refresh still starts after the
 	// first observation and the later leases stay naturally due.
 	clock.Add(50 * time.Minute)
-	if _, err := replicasync.RequestList(ctx, pool, firstReplicaAccount, replica.Orders, clock.Now); err != nil {
-		t.Fatal(err)
-	}
+	wakeTestJob(t, ctx, pool, replicasync.JobKind(replica.Orders))
 	clock.Add(-40 * time.Minute)
 	driveMap(t, ctx, queue, map[string]jobs.Handler{listKind: handlers[listKind]}, 2, nil)
 	refreshed, done := splitCoverage(t, ctx, pool, firstReplicaAccount, "orders")
@@ -242,40 +241,6 @@ func TestSplitListRefreshesDuringLongDetailLoad(t *testing.T) {
 	}
 	if ids := replicaListIDs(t, pool, firstReplicaAccount, replica.Orders, 100, 0); !listFreshAt(t, pool, firstReplicaAccount, replica.Orders, clock.Now()) || !slices.Equal(ids, []int64{11, 22, 33}) {
 		t.Fatalf("list during detail load = %v", ids)
-	}
-}
-
-// A demand with a fresh list and pending details wakes the detail job, not
-// the list: the client waits for details, so the list keeps its gap while
-// the detail job runs next.
-func TestSplitDemandWakesDetailNotList(t *testing.T) {
-	pool := newOrderReplicaPool(t)
-	ctx := t.Context()
-	clock := &testClock{now: time.Now().UTC().Truncate(time.Microsecond)}
-	queue := jobs.NewQueue(pool)
-	handlers := replicasync.HandlersWithClock(pool, splitOrderFetch(nil, map[string]string{
-		"limit=100&offset=0": splitOrderListBody(11, 22, 33),
-	}), clock.Now)
-	listKind := replicasync.JobKind(replica.Orders)
-	if _, err := queue.Enqueue(ctx, jobs.Request{Kind: listKind, AccountID: firstReplicaAccount, IdempotencyKey: listKind}); err != nil {
-		t.Fatal(err)
-	}
-	driveMap(t, ctx, queue, map[string]jobs.Handler{listKind: handlers[listKind]}, 2, nil)
-	if splitDetailPending(t, ctx, pool, firstReplicaAccount) != 3 {
-		t.Fatal("list did not store pending details")
-	}
-	detailKind := replicasync.DetailJobKind(replica.Orders)
-	delay, err := replicasync.RequestList(ctx, pool, firstReplicaAccount, replica.Orders, clock.Now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if next := splitNextRun(t, ctx, pool, firstReplicaAccount, detailKind); next.After(clock.Now().Add(time.Minute)) {
-		t.Fatalf("detail run not pulled forward: next %v, retry delay %v", next, delay)
-	}
-	// The list keeps its post-completion gap: the demand must not move its
-	// start earlier than half the interval after the last completion.
-	if next := splitNextRun(t, ctx, pool, firstReplicaAccount, listKind); !next.After(clock.Now().Add(7 * time.Minute)) {
-		t.Fatalf("demand pulled the list into its gap: next %v", next)
 	}
 }
 
@@ -353,11 +318,11 @@ func TestSplitJobsSurviveRestart(t *testing.T) {
 	if details != 3 || splitDetailPending(t, ctx, pool, firstReplicaAccount) != 0 {
 		t.Fatalf("after details: details %d", details)
 	}
-	// Restart with both jobs scheduled: time passes so the demand may pull
+	// Restart with both jobs scheduled: time passes so the test can run
 	// the stale list again. A new runner takes both, the detail worker runs
 	// after the last restart, and neither refetches.
 	lists, details = 0, 0
-	staleDemand(t, ctx, pool, clock, replica.Orders, 16*time.Minute)
+	wakeStaleList(t, ctx, pool, clock, replica.Orders, 16*time.Minute)
 	driveMap(t, ctx, queue, handlers, 3, nil)
 	if details != 0 {
 		t.Fatalf("restarted run refetched details: %d", details)
@@ -387,8 +352,8 @@ func TestSplitFullSweepSchedulesIncrementalNextRun(t *testing.T) {
 	if !next.After(clock.Now().Add(time.Minute)) {
 		t.Fatalf("full sweep did not schedule its next run in the future: next %v", next)
 	}
-	// Time passes so the demand may pull the stale list again.
-	staleDemand(t, ctx, pool, clock, replica.Orders, 16*time.Minute)
+	// Time passes so the test can run the stale list again.
+	wakeStaleList(t, ctx, pool, clock, replica.Orders, 16*time.Minute)
 	driveMap(t, ctx, queue, map[string]jobs.Handler{listKind: handlers[listKind]}, 1, nil)
 	if sweep := splitCheckpoint(t, ctx, pool, firstReplicaAccount, listKind).Sweep; sweep != 0 {
 		t.Fatalf("next orders run is not incremental: sweep %d", sweep)
@@ -542,9 +507,9 @@ func TestSplitLegacyDetailProgressMovesToDetailJob(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The upgrade closes the list side and carries the detail progress over
-	// in the same transaction. Time passes so the demand may pull the stale
+	// in the same transaction. Time passes so the test can run the stale
 	// list again.
-	staleDemand(t, ctx, pool, clock, resource, 16*time.Minute)
+	wakeStaleList(t, ctx, pool, clock, resource, 16*time.Minute)
 	driveMap(t, ctx, queue, map[string]jobs.Handler{listKind: handlers[listKind]}, 1, nil)
 	if saved := splitCheckpoint(t, ctx, pool, firstReplicaAccount, detailKind); saved.Related == nil {
 		t.Fatal("legacy related reads did not move to the detail job")
@@ -584,11 +549,9 @@ func TestSplitDetailMissDoesNotSuppressListMiss(t *testing.T) {
 	}
 	single := map[string]jobs.Handler{listKind: handlers[listKind]}
 	detail := map[string]jobs.Handler{detailKind: handlers[detailKind]}
-	demand := func() {
+	wake := func() {
 		t.Helper()
-		if _, err := replicasync.RequestList(ctx, pool, firstReplicaAccount, replica.Orders, clock.Now); err != nil {
-			t.Fatal(err)
-		}
+		wakeTestJob(t, ctx, pool, listKind)
 	}
 	// The first sweep lists the row.
 	driveMap(t, ctx, queue, single, 2, nil)
@@ -597,16 +560,16 @@ func TestSplitDetailMissDoesNotSuppressListMiss(t *testing.T) {
 	// not suppress the list miss.
 	missing = true
 	clock.Add(25 * time.Hour)
-	demand()
+	wake()
 	driveMap(t, ctx, queue, single, 1, nil)
 	driveMap(t, ctx, queue, detail, 1, nil)
-	demand()
+	wake()
 	driveMap(t, ctx, queue, single, 1, nil)
 	// The third sweep misses the row again: two complete misses tombstone it.
 	clock.Add(25 * time.Hour)
-	demand()
+	wake()
 	driveMap(t, ctx, queue, single, 1, nil)
-	demand()
+	wake()
 	driveMap(t, ctx, queue, single, 1, nil)
 	var missed int
 	var deleted bool
@@ -663,14 +626,8 @@ func TestSplitFirstListCompletesOnlyAtPublication(t *testing.T) {
 	}
 }
 
-// A due list job is claimed before any due detail job, whatever their ready
-// times, and the detail still drains while lists stay due: each detail lease
-// does one unit of work and requeues at once.
-// A polling client drains pending details without re-running the list: one
-// worker runs a demand and a single lease per round. Each demand routes to
-// the detail job while the list keeps its post-completion gap, so the list
-// never runs more often than the gap allows.
-func TestSplitPollingDemandLeavesRoomForDetail(t *testing.T) {
+// The detail job drains while the list waits for its next scheduled run.
+func TestSplitScheduleLeavesRoomForDetail(t *testing.T) {
 	pool := newOrderReplicaPool(t)
 	ctx := t.Context()
 	clock := &testClock{now: time.Now().UTC().Truncate(time.Microsecond)}
@@ -697,24 +654,19 @@ func TestSplitPollingDemandLeavesRoomForDetail(t *testing.T) {
 	if lists != 1 || splitDetailPending(t, ctx, pool, firstReplicaAccount) != 3 {
 		t.Fatalf("after list: lists %d, pending %d", lists, splitDetailPending(t, ctx, pool, firstReplicaAccount))
 	}
-	// One worker: each round polls (demand) and runs a single lease. The
-	// demand must not pull the list into its gap, so every lease drains a
-	// detail until none is left.
+	// Run one lease at a time until all details have been stored.
 	for range 6 {
-		if _, err := replicasync.RequestList(ctx, pool, firstReplicaAccount, replica.Orders, clock.Now); err != nil {
-			t.Fatal(err)
-		}
 		if splitDetailPending(t, ctx, pool, firstReplicaAccount) == 0 {
 			break
 		}
 		driveMap(t, ctx, queue, handlers, 1, &kinds)
 	}
 	if left := splitDetailPending(t, ctx, pool, firstReplicaAccount); left != 0 {
-		t.Fatalf("details did not drain under polling demand: %d left", left)
+		t.Fatalf("scheduled details did not drain: %d left", left)
 	}
 	for _, kind := range kinds[2:] {
 		if kind != detailKind {
-			t.Fatalf("polling demand re-ran the list: kinds %v", kinds)
+			t.Fatalf("scheduler re-ran the list: kinds %v", kinds)
 		}
 	}
 	if lists != 1 || details != 3 {
@@ -722,7 +674,7 @@ func TestSplitPollingDemandLeavesRoomForDetail(t *testing.T) {
 	}
 	// The list still waits its gap after the last completion.
 	if next := splitNextRun(t, ctx, pool, firstReplicaAccount, listKind); !next.After(clock.Now().Add(7 * time.Minute)) {
-		t.Fatalf("polling demand pulled the list into its gap: next %v", next)
+		t.Fatalf("scheduler pulled the list into its gap: next %v", next)
 	}
 }
 
@@ -743,11 +695,11 @@ func TestSplitInvalidatedSweepRunsFullNext(t *testing.T) {
 	}
 	driveMap(t, ctx, queue, map[string]jobs.Handler{listKind: handlers[listKind]}, 2, nil)
 	// The sweep goes stale after the full load completed. Time passes so the
-	// demand may pull the stale list again.
+	// test can run the stale list again.
 	if _, err := pool.Exec(ctx, `UPDATE replica.orders_scan SET ready=false WHERE account_id=$1`, firstReplicaAccount); err != nil {
 		t.Fatal(err)
 	}
-	staleDemand(t, ctx, pool, clock, replica.Orders, 16*time.Minute)
+	wakeStaleList(t, ctx, pool, clock, replica.Orders, 16*time.Minute)
 	// Start of the incremental run, then its completing page.
 	driveMap(t, ctx, queue, map[string]jobs.Handler{listKind: handlers[listKind]}, 2, nil)
 	if saved := splitCheckpoint(t, ctx, pool, firstReplicaAccount, listKind); !saved.LastFull.IsZero() {
@@ -761,7 +713,7 @@ func TestSplitInvalidatedSweepRunsFullNext(t *testing.T) {
 }
 
 // A list that finds its sweep stale runs one extra full list, then leaves
-// the detail jobs room: with no new demand, the detail queue drains to zero
+// the detail jobs room: without another forced run, the detail queue drains to zero
 // instead of requeueing another list at once for ever.
 func TestSplitListLeavesRoomForDetail(t *testing.T) {
 	pool := newOrderReplicaPool(t)
@@ -787,8 +739,8 @@ func TestSplitListLeavesRoomForDetail(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE replica.orders_scan SET ready=false WHERE account_id=$1`, firstReplicaAccount); err != nil {
 		t.Fatal(err)
 	}
-	// Time passes so the demand may pull the stale list again.
-	staleDemand(t, ctx, pool, clock, replica.Orders, 16*time.Minute)
+	// Time passes so the test can run the stale list again.
+	wakeStaleList(t, ctx, pool, clock, replica.Orders, 16*time.Minute)
 	// Incremental completion, full-list start, full-list completion, three
 	// detail loads, one drain: then every later lease would idle.
 	var kinds []string
@@ -831,9 +783,9 @@ func TestSplitSlowListLeavesRoomForDetails(t *testing.T) {
 		t.Fatal("list did not store pending details")
 	}
 	// The next list runs slow: its start and its page are 13 minutes apart
-	// on a 15 minute interval. Time passes so the demand may pull the stale
+	// on a 15 minute interval. Time passes so the test can run the stale
 	// list again.
-	staleDemand(t, ctx, pool, clock, replica.Orders, 16*time.Minute)
+	wakeStaleList(t, ctx, pool, clock, replica.Orders, 16*time.Minute)
 	single := map[string]jobs.Handler{listKind: handlers[listKind]}
 	driveMap(t, ctx, queue, single, 1, nil)
 	clock.Add(13 * time.Minute)
@@ -845,13 +797,11 @@ func TestSplitSlowListLeavesRoomForDetails(t *testing.T) {
 	if next.Before(completed.Add(7 * time.Minute)) {
 		t.Fatalf("next list too soon after a slow run: %v after %v", next, completed)
 	}
-	// The clock returns most of the way for the drain phase: rows the demand
-	// pulls to at once stay due, like on a real clock. The woken detail
+	// The clock returns most of the way for the drain phase: jobs made due by the test
+	// stay due, like on a real clock. The woken detail
 	// drains while the next list waits its gap.
 	clock.Add(-13 * time.Minute)
-	if err := jobs.NewQueue(pool).RequestRun(ctx, jobs.Request{Kind: detailKind, AccountID: firstReplicaAccount, IdempotencyKey: detailKind}); err != nil {
-		t.Fatal(err)
-	}
+	wakeTestJob(t, ctx, pool, detailKind)
 	var kinds []string
 	driveMap(t, ctx, queue, handlers, 2, &kinds)
 	for _, kind := range kinds {
@@ -927,8 +877,8 @@ func TestSplitUpgradeDrainShareLockOrder(t *testing.T) {
 	if _, err := pool.Exec(ctx, `DELETE FROM jobs WHERE account_id=$1 AND kind=$2 AND idempotency_key=$2`, firstReplicaAccount, detailKind); err != nil {
 		t.Fatal(err)
 	}
-	// Time passes so the demand may pull the stale list again.
-	staleDemand(t, ctx, pool, clock, resource, 16*time.Minute)
+	// Time passes so the test can run the stale list again.
+	wakeStaleList(t, ctx, pool, clock, resource, 16*time.Minute)
 	// A second worker holds the coverage row while the upgrade runs: every
 	// path takes the account lock before the coverage row, so the upgrade
 	// and the drain serialize instead of deadlocking.
@@ -1114,19 +1064,17 @@ func TestSplitInitialLoadDoneStaysDone(t *testing.T) {
 		t.Fatal("first load did not finish after its details drained")
 	}
 	// A later full list stores one new pending row. The clock jumps past the
-	// interval, so each lease needs its own demand to stay due.
+	// interval, so each lease needs to be made due to stay due.
 	clock.Add(25 * time.Hour)
 	second = true
-	demand := func() {
+	wake := func() {
 		t.Helper()
-		if _, err := replicasync.RequestList(ctx, pool, firstReplicaAccount, replica.Orders, clock.Now); err != nil {
-			t.Fatal(err)
-		}
+		wakeTestJob(t, ctx, pool, replicasync.JobKind(replica.Orders))
 	}
 	single := map[string]jobs.Handler{listKind: handlers[listKind]}
-	demand()
+	wake()
 	driveMap(t, ctx, queue, single, 1, nil)
-	demand()
+	wake()
 	driveMap(t, ctx, queue, single, 1, nil)
 	if left := splitDetailPending(t, ctx, pool, firstReplicaAccount); left != 1 {
 		t.Fatalf("later list left %d rows pending, want 1", left)
@@ -1199,8 +1147,8 @@ func TestSplitUpgradeTransfersBeforeClaim(t *testing.T) {
 	if _, err := pool.Exec(ctx, `DELETE FROM jobs WHERE account_id=$1 AND kind=$2 AND idempotency_key=$2`, firstReplicaAccount, detailKind); err != nil {
 		t.Fatal(err)
 	}
-	// Time passes so the demand may pull the stale list again.
-	staleDemand(t, ctx, pool, clock, resource, 16*time.Minute)
+	// Time passes so the test can run the stale list again.
+	wakeStaleList(t, ctx, pool, clock, resource, 16*time.Minute)
 	// A second worker holds the account replica lock while the upgrade runs.
 	lockConn, err := pool.Acquire(ctx)
 	if err != nil {

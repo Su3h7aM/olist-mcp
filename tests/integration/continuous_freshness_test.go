@@ -181,19 +181,7 @@ func TestListStaysFreshAcrossSyncs(t *testing.T) {
 			t.Fatalf("at %s, replica list = %v, want %v", now(), got, ids)
 		}
 	}
-	// overdue requires a list that is not current and returns the wait that a
-	// demand for it estimates.
-	overdue := func() time.Duration {
-		t.Helper()
-		if listFreshAt(t, pool, firstReplicaAccount, resource, now()) {
-			t.Fatalf("at %s, the list is still current", now())
-		}
-		delay, err := replicasync.RequestList(ctx, pool, firstReplicaAccount, resource, now)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return delay
-	}
+
 	for cycle := range 3 {
 		started := now()
 		step()
@@ -239,8 +227,8 @@ func TestListStaysFreshAcrossSyncs(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 	setTime(started.Add(startLead + time.Second))
-	if delay := overdue(); delay != time.Second {
-		t.Fatalf("overdue running list: retry in %s", delay)
+	if listFreshAt(t, pool, firstReplicaAccount, resource, now()) {
+		t.Fatal("running list is still current")
 	}
 	close(failPage)
 	if err := waitStep(); err == nil {
@@ -257,8 +245,8 @@ func TestListStaysFreshAcrossSyncs(t *testing.T) {
 			t.Fatal(ctx.Err())
 		}
 	}
-	if delay := overdue(); delay != listDuration {
-		t.Fatalf("failed list: retry in %s", delay)
+	if listFreshAt(t, pool, firstReplicaAccount, resource, now()) {
+		t.Fatal("failed list is still current")
 	}
 	step()
 	warm(100, 100, 101)

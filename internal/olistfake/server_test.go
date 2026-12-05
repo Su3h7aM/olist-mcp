@@ -162,6 +162,10 @@ func TestVerifiedDateWindowFilters(t *testing.T) {
 		{"ListarNotasFiscaisAction", "dataInicial", "dataFinal", "dataEmissao", "data"},
 		{"ListarContasReceberAction", "dataInicialEmissao", "dataFinalEmissao", "data", "dataVencimento"},
 		{"ListarContasPagarAction", "dataInicialVencimento", "dataFinalVencimento", "dataVencimento", "data"},
+		{"ListarLancamentosCaixaAction", "dataInicial", "dataFinal", "data", "dataCriacao"},
+		{"ListarOrdensCompraAction", "dataInicial", "dataFinal", "data", "dataCriacao"},
+		{"ListarOrcamentosAction", "dataInicio", "dataFim", "data", "dataCriacao"},
+		{"ListarOrdemServicoAction", "dataInicialEmissao", "dataFinalEmissao", "data", "dataCriacao"},
 	} {
 		t.Run(test.operation, func(t *testing.T) {
 			op := contract.operations[test.operation]

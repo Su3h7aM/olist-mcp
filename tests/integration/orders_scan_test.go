@@ -19,7 +19,7 @@ func TestOrderSweepReconciliation(t *testing.T) {
 	read := query.NewOrders(pool)
 	reserve := func() int64 {
 		t.Helper()
-		revision, err := replica.ReserveOrderRevision(ctx, pool)
+		revision, err := replica.ReserveRevision(ctx, pool)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -27,14 +27,17 @@ func TestOrderSweepReconciliation(t *testing.T) {
 	}
 	complete := func(revision int64, count int64) {
 		t.Helper()
-		if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error { return replica.CompleteOrderSweep(ctx, tx, account, revision, count, true) }); err != nil {
+		if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error { return replica.Orders.CompleteSweep(ctx, tx, account, revision, count, true) }); err != nil {
 			t.Fatal(err)
 		}
 	}
 	start := func() int64 {
 		t.Helper()
 		revision := reserve()
-		if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error { _, err := replica.StartOrderSweep(ctx, tx, account, revision, true); return err }); err != nil {
+		if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+			_, err := replica.Orders.StartSweep(ctx, tx, account, revision, true)
+			return err
+		}); err != nil {
 			t.Fatal(err)
 		}
 		return revision
@@ -44,7 +47,7 @@ func TestOrderSweepReconciliation(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := start()
-	store := func(scan int64, p replica.OrderPage) error {
+	store := func(scan int64, p replica.ListPage) error {
 		revision := reserve()
 		return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error { return replica.StoreOrderPage(ctx, tx, account, p, revision, scan, false) })
 	}
@@ -53,7 +56,7 @@ func TestOrderSweepReconciliation(t *testing.T) {
 	}
 	duplicate := page
 	duplicate.Page.Offset = 1
-	if err := store(first, duplicate); !errors.Is(err, replica.ErrOrderSweepChanged) {
+	if err := store(first, duplicate); !errors.Is(err, replica.ErrSweepChanged) {
 		t.Fatalf("duplicate page: %v", err)
 	}
 	if got, err := read.Read(ctx, account, replica.ListOrders, 0, nil); got != nil || err != nil {
@@ -91,7 +94,7 @@ func TestOrderSweepReconciliation(t *testing.T) {
 		}
 	}
 	partial := start()
-	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error { return replica.CompleteOrderSweep(ctx, tx, account, partial, 2, true) }); !errors.Is(err, replica.ErrOrderSweepChanged) {
+	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error { return replica.Orders.CompleteSweep(ctx, tx, account, partial, 2, true) }); !errors.Is(err, replica.ErrSweepChanged) {
 		t.Fatalf("partial sweep: %v", err)
 	}
 	assertDeletion(0, false)

@@ -39,7 +39,7 @@ func (r Resource) StoreReferencePage(ctx context.Context, tx Tx, account string,
 				return err
 			}
 		}
-		if _, err := storeRecord(ctx, tx, account, r.Name, revision, body, false); err != nil {
+		if _, err := StoreRecord(ctx, tx, account, r.Name, revision, body, false); err != nil {
 			return err
 		}
 		updated := referenceUpdatedAt(item, updateField)
@@ -93,7 +93,7 @@ func StorePriceListReferences(ctx context.Context, tx Tx, account string, page L
 		if err != nil {
 			return err
 		}
-		if _, err := storeRecord(ctx, tx, account, Products.Name, revision, body, false); err != nil {
+		if _, err := StoreRecord(ctx, tx, account, Products.Name, revision, body, false); err != nil {
 			return err
 		}
 	}
