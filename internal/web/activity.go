@@ -18,6 +18,24 @@ import (
 const defaultUsagePeriod = "24h"
 
 func (d dashboard) usagePage(w http.ResponseWriter, r *http.Request, current session) {
+	chosen, usage, ok := d.loadUsage(w, r)
+	if !ok {
+		return
+	}
+	render(w, r, http.StatusOK, usageView(d.base, current.csrf, chosen, usage))
+}
+
+// usageLive patches the counts and budgets of the period.
+func (d dashboard) usageLive(w http.ResponseWriter, r *http.Request, _ session) {
+	chosen, usage, ok := d.loadUsage(w, r)
+	if !ok {
+		return
+	}
+	patchLive(w, r, usageContent(d.base, chosen, usage))
+}
+
+// loadUsage reads the usage of the period that the address asks for.
+func (d dashboard) loadUsage(w http.ResponseWriter, r *http.Request) (period, admin.Usage, bool) {
 	chosen, ok := findPeriod(r.URL.Query().Get("period"))
 	if !ok {
 		chosen, _ = findPeriod(defaultUsagePeriod)
@@ -25,12 +43,12 @@ func (d dashboard) usagePage(w http.ResponseWriter, r *http.Request, current ses
 	usage, err := d.activity.Usage(r.Context(), time.Now().Add(-chosen.length))
 	if err != nil {
 		serverError(w)
-		return
+		return chosen, usage, false
 	}
 	slices.SortStableFunc(usage.Budgets, func(first, second admin.AccountBudgetUsage) int {
 		return compareAccounts(first.AccountSummary, second.AccountSummary)
 	})
-	render(w, r, http.StatusOK, usageView(d.base, current.csrf, chosen, usage))
+	return chosen, usage, true
 }
 
 type auditKind struct{ key, label string }
@@ -77,28 +95,43 @@ type auditView struct {
 
 func (d dashboard) auditPage(w http.ResponseWriter, r *http.Request, current session) {
 	filter := parseAuditFilter(r.URL.Query())
-	queryFilter := filter
-	queryFilter.Actor = strings.TrimSpace(filter.Actor)
-	entries, older, err := d.activity.Audit(r.Context(), queryFilter)
-	if err != nil {
-		serverError(w)
+	view, ok := d.loadAudit(w, r, filter)
+	if !ok {
 		return
 	}
-	view := auditView{
-		filter:  filter,
-		entries: entries,
-		older:   older,
-		patched: datastarRequest(r) && navigation(r) == "",
-		now:     time.Now(),
-	}
+	view.patched = datastarRequest(r) && navigation(r) == ""
 	switch {
 	case !view.patched:
 		render(w, r, http.StatusOK, auditPageView(d.base, current.csrf, view))
 	case filter.OlderThanID > 0:
-		appendRows(w, r, "#audit-rows", auditRows(d.base, entries, view.now), auditMore(d.base+"/audit", view))
+		appendRows(w, r, "#audit-rows", auditRows(d.base, view.entries, view.now), auditMore(d.base+"/audit", view))
 	default:
 		_ = datastar.NewSSE(w, r).PatchElementTempl(auditSection(d.base, view))
 	}
+}
+
+// auditLive patches the newest actions of the filter.
+func (d dashboard) auditLive(w http.ResponseWriter, r *http.Request, _ session) {
+	filter := parseAuditFilter(r.URL.Query())
+	filter.OlderThanID = 0
+	view, ok := d.loadAudit(w, r, filter)
+	if !ok {
+		return
+	}
+	patchLive(w, r, auditResults(d.base, view))
+}
+
+// loadAudit reads the page of actions of filter. The view keeps the actor as
+// typed; the query ignores the spaces around it.
+func (d dashboard) loadAudit(w http.ResponseWriter, r *http.Request, filter storage.AuditFilter) (auditView, bool) {
+	query := filter
+	query.Actor = strings.TrimSpace(filter.Actor)
+	entries, older, err := d.activity.Audit(r.Context(), query)
+	if err != nil {
+		serverError(w)
+		return auditView{}, false
+	}
+	return auditView{filter: filter, entries: entries, older: older, now: time.Now()}, true
 }
 
 var auditActions = map[string]string{

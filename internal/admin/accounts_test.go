@@ -84,6 +84,16 @@ func (a *fakeAuthorization) CompleteAuthorization(_ context.Context, _ url.Value
 	return oauth.AuthorizationResult{Status: http.StatusConflict, AccountID: "account-id", ActorID: a.actor.Event.ActorID, Failure: accounts.FailureIdentity}
 }
 
+// The routes that refresh a list sit next to the routes of one account.
+func TestAddRefusesTheReservedSlug(t *testing.T) {
+	store := new(accountStore)
+	err := NewAccounts(store, nil).Add(t.Context(), testActor, "live", "Live Store", "client", []byte("secret"))
+	var field FormError
+	if !errors.As(err, &field) || field.Field != "slug" || store.event.Action != "" {
+		t.Fatalf("add = %v, audit %q", err, store.event.Action)
+	}
+}
+
 func TestAccountUseCases(t *testing.T) {
 	store := new(accountStore)
 	provider := new(fakeAuthorization)

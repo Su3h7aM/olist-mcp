@@ -50,7 +50,12 @@ func (d dashboard) returnPath(address string) string {
 	if !strings.HasPrefix(cleaned+"/", home) {
 		return home
 	}
-	switch strings.TrimPrefix(cleaned, d.base) {
+	// A stream or a poll is data of a page, not a page.
+	route := strings.TrimPrefix(cleaned, d.base)
+	if strings.HasSuffix(route, "/live") {
+		return home
+	}
+	switch route {
 	case "/login", "/logout", "/oauth/callback", "/log/stream":
 		return home
 	}

@@ -26,6 +26,8 @@ type loginStore struct {
 	sessions map[string]time.Time
 	user     storage.DashboardUser
 	audit    []string
+	// idle is the idle time that each session check asked to add.
+	idle []time.Duration
 }
 
 func (*loginStore) AccountSummaries(context.Context) ([]storage.AccountSummary, error) {
@@ -60,9 +62,10 @@ func (store *loginStore) expireSessions() {
 	clear(store.sessions)
 }
 
-func (store *loginStore) SessionUser(_ context.Context, hash []byte, now time.Time, _, _ time.Duration) (string, error) {
+func (store *loginStore) SessionUser(_ context.Context, hash []byte, now time.Time, idle, _ time.Duration) (string, error) {
 	store.mu.Lock()
 	defer store.mu.Unlock()
+	store.idle = append(store.idle, idle)
 	if !store.sessions[string(hash)].After(now) {
 		return "", storage.ErrNotFound
 	}

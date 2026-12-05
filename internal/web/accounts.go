@@ -40,6 +40,16 @@ func (d dashboard) home(w http.ResponseWriter, r *http.Request, current session)
 	render(w, r, http.StatusOK, accountsView(d.base, current.csrf, "Accounts", list, time.Now(), note, nil))
 }
 
+// accountsLive patches the rows of the account list.
+func (d dashboard) accountsLive(w http.ResponseWriter, r *http.Request, _ session) {
+	list, err := d.accounts.List(r.Context())
+	if err != nil {
+		serverError(w)
+		return
+	}
+	patchLive(w, r, accountRows(d.base, list, time.Now()))
+}
+
 func (d dashboard) accountPage(w http.ResponseWriter, r *http.Request, current session) {
 	d.showAccount(w, r, current, http.StatusOK, accountForms{})
 }

@@ -47,7 +47,7 @@ templ addAccountLink(path, query string) {
 }
 
 templ accountRows(base string, list []storage.AccountSummary, now time.Time) {
-	<ul id="account-rows" class={ components.Separated, "divide-y" }>
+	<ul id="account-rows" class={ components.Separated, "divide-y" } { livePoll(base+"/accounts/live", slowPoll)... }>
 		for _, account := range sortedAccounts(list) {
 			@accountRow(base, account, now)
 		}

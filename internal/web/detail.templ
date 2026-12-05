@@ -163,11 +163,13 @@ templ listFilter(label, empty string) {
 }
 
 // filterRow is the attributes of a row that listFilter narrows: it shows while
-// its text holds what the operator typed.
+// its text holds what the operator typed. A patch keeps the style that hides
+// it, which Datastar sets again only when the filter changes.
 func filterRow(text ...string) templ.Attributes {
 	return templ.Attributes{
-		"data-filter": strings.ToLower(strings.Join(text, " ")),
-		"data-show":   "el.dataset.filter.includes($filter.trim().toLowerCase())",
+		"data-filter":        strings.ToLower(strings.Join(text, " ")),
+		"data-show":          "el.dataset.filter.includes($filter.trim().toLowerCase())",
+		"data-preserve-attr": "style",
 	}
 }
 

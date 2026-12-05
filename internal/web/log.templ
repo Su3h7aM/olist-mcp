@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 	"github.com/Su3h7aM/olist-mcp/internal/web/components"
 	"github.com/Su3h7aM/olist-mcp/internal/web/components/solar"
@@ -48,7 +49,7 @@ templ logSection(base string, view logView, now time.Time) {
 			if query.live {
 				<p role="status" class="mt-4 flex items-center gap-2 text-sm text-muted-foreground" data-signals="{streaming: false}" data-ignore-morph>
 					<span aria-hidden="true" class="size-2 shrink-0 rounded-full bg-muted-foreground" data-class="{'bg-success': $streaming, 'motion-safe:animate-pulse': $streaming}"></span>
-					<span data-text="$streaming ? 'Live. New requests appear at the top.' : 'Live view stopped. Reload the page to resume.'">Connecting…</span>
+					<span data-text="$streaming ? 'Live. New requests appear at the top.' : 'Live view stopped. Select Stop live view to return to the list that updates by itself.'">Connecting…</span>
 				</p>
 				<div id="log-stream" data-indicator:streaming data-init={ followLog(query.address(path + "/stream")) }></div>
 			}
@@ -208,6 +209,9 @@ templ logResults(base string, query logQuery, entries []storage.AccessLogEntry, 
 			</ul>
 		}
 		@logMore(base, query, entries, older)
+		if query.polls() {
+			<div id="log-poll" { livePoll(query.address(base+"/log/live"), fastPoll, readingOlder("log-rows", "log-more", admin.RequestPageSize))... }></div>
+		}
 	</div>
 }
 

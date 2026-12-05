@@ -18,6 +18,7 @@ templ syncView(base, csrf, title string, list []admin.AccountSync, now time.Time
 				@addAccountLink(base + "/add", syncAddQuery)
 			}
 			@syncList(base, list)
+			<div id="sync-live" { livePoll(base+"/sync/live", fastPoll)... }></div>
 		</section>
 	}
 }
@@ -30,15 +31,20 @@ templ syncListUpdate(base string, list []admin.AccountSync) {
 templ syncList(base string, list []admin.AccountSync) {
 	<div id="sync-list">
 		if len(list) > 0 {
-			{{ shared := sharedNames(list, syncAccountName) }}
 			@listFilter("Filter accounts", "No account matches.")
-			<ul class={ components.Separated, "divide-y" }>
-				for _, account := range list {
-					@syncRow(base, account, shared)
-				}
-			</ul>
 		}
+		@syncRows(base, list)
 	</div>
+}
+
+// syncRows is in the page also without accounts, so that a poll finds it.
+templ syncRows(base string, list []admin.AccountSync) {
+	{{ shared := sharedNames(list, syncAccountName) }}
+	<ul id="sync-rows" class={ components.Separated, "divide-y empty:hidden" }>
+		for _, account := range list {
+			@syncRow(base, account, shared)
+		}
+	</ul>
 }
 
 templ syncRow(base string, account admin.AccountSync, shared map[string]bool) {
@@ -127,53 +133,56 @@ templ syncDetail(base, csrf string, account admin.AccountSync, now time.Time) {
 		path := base + "/accounts/" + summary.Slug
 		title, text := syncStop(account)
 	}}
-	<div class={ components.Section, "flex flex-wrap items-start justify-between gap-3" }>
-		<div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-			@syncBadge(account)
-			<code class="font-mono text-xs break-all text-muted-foreground">{ summary.Slug }</code>
+	<div id="sync-detail-live" { livePoll(base+"/sync/"+summary.Slug+"/live", fastPoll)... }>
+		<div class={ components.Section, "flex flex-wrap items-start justify-between gap-3" }>
+			<div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+				@syncBadge(account)
+				<code class="font-mono text-xs break-all text-muted-foreground">{ summary.Slug }</code>
+			</div>
+			if summary.Status == accounts.StatusActive {
+				{{ progress := initialSyncProgress(account) }}
+				<div class="grid w-full gap-1.5 text-sm sm:max-w-xs">
+					<span>{ progress.text() }</span>
+					@syncCompletionBar(progress)
+				</div>
+			}
 		</div>
-		if summary.Status == accounts.StatusActive {
-			{{ progress := initialSyncProgress(account) }}
-			<div class="grid w-full gap-1.5 text-sm sm:max-w-xs">
-				<span>{ progress.text() }</span>
-				@syncCompletionBar(progress)
+		if title != "" {
+			<div class={ components.Section, components.Separated, components.ActionRow }>
+				<p class="min-w-0 text-sm"><span class="font-medium">{ title }.</span> <span class="text-muted-foreground">{ text }</span></p>
+				switch {
+					case needsNewCredentials(summary):
+						@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(path), Class: components.Action, Attributes: openDetail(path)}) { Open account }
+					case summary.Status == accounts.StatusDisabled:
+						@enableButton(path, csrf, "outline")
+					case summary.Status == accounts.StatusPendingAuthorization:
+						@authorizeButton(path, csrf, "default") { Authorize in Olist }
+					case summary.Status == accounts.StatusReauthorizationRequired:
+						@authorizeButton(path, csrf, "default") { Reauthorize in Olist }
+				}
 			</div>
 		}
-	</div>
-	if title != "" {
-		<div class={ components.Section, components.Separated, components.ActionRow }>
-			<p class="min-w-0 text-sm"><span class="font-medium">{ title }.</span> <span class="text-muted-foreground">{ text }</span></p>
-			switch {
-				case needsNewCredentials(summary):
-					@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(path), Class: components.Action, Attributes: openDetail(path)}) { Open account }
-				case summary.Status == accounts.StatusDisabled:
-					@enableButton(path, csrf, "outline")
-				case summary.Status == accounts.StatusPendingAuthorization:
-					@authorizeButton(path, csrf, "default") { Authorize in Olist }
-				case summary.Status == accounts.StatusReauthorizationRequired:
-					@authorizeButton(path, csrf, "default") { Reauthorize in Olist }
-			}
-		</div>
-	}
-	if notices := syncNotices(account); len(notices) > 0 {
-		<div class={ components.Section, components.Separated, "*:first:mt-0" }>
-			for _, notice := range notices {
-				@errorPanel(notice.help) {
-					A sync attempt failed: <span class="font-normal text-muted-foreground">{ strings.Join(notice.resources, ", ") }</span>
+		if notices := syncNotices(account); len(notices) > 0 {
+			<div class={ components.Section, components.Separated, "*:first:mt-0" }>
+				for _, notice := range notices {
+					@errorPanel(notice.help) {
+						A sync attempt failed: <span class="font-normal text-muted-foreground">{ strings.Join(notice.resources, ", ") }</span>
+					}
 				}
+			</div>
+		}
+		<ul class={ components.Separated, "divide-y" }>
+			for _, resource := range account.Resources {
+				@syncResource(resource, now)
+			}
+		</ul>
+		<div class={ components.Section, components.Separated, components.ActionRow }>
+			// A patch keeps the text that the script wrote.
+			<p class={ "min-w-0", components.Hint } data-text="'This view updates by itself.'" data-ignore-morph>Reload the page to update the ages.</p>
+			if !needsNewCredentials(summary) {
+				@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(path), Variant: "outline", Class: components.Action, Attributes: openDetail(path)}) { Open account }
 			}
 		</div>
-	}
-	<ul class={ components.Separated, "divide-y" }>
-		for _, resource := range account.Resources {
-			@syncResource(resource, now)
-		}
-	</ul>
-	<div class={ components.Section, components.Separated, components.ActionRow }>
-		<p class={ "min-w-0", components.Hint }>Reload the page to update the ages.</p>
-		if !needsNewCredentials(summary) {
-			@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(path), Variant: "outline", Class: components.Action, Attributes: openDetail(path)}) { Open account }
-		}
 	</div>
 }
 

@@ -43,6 +43,16 @@ func (d dashboard) credentialsHome(w http.ResponseWriter, r *http.Request, curre
 	render(w, r, http.StatusOK, credentialsView(d.base, current.csrf, "Credentials", list, time.Now(), note, nil))
 }
 
+// credentialsLive patches the rows of the credential list.
+func (d dashboard) credentialsLive(w http.ResponseWriter, r *http.Request, _ session) {
+	list, err := d.credentials.List(r.Context())
+	if err != nil {
+		serverError(w)
+		return
+	}
+	patchLive(w, r, credentialRows(d.base, list, time.Now()))
+}
+
 func (d dashboard) addCredentialPage(w http.ResponseWriter, r *http.Request, current session) {
 	d.showAddCredential(w, r, current, http.StatusOK, formState{formSpec: credentialSpec})
 }

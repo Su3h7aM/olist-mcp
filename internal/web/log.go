@@ -115,6 +115,10 @@ func parseLogQuery(values url.Values) logQuery {
 
 func (q logQuery) canFollow() bool { return q.to == "" }
 
+// polls tells whether the list asks for new requests by itself: it shows the
+// newest ones, and no stream sends them.
+func (q logQuery) polls() bool { return q.canFollow() && !q.live && q.older == 0 }
+
 // filtered tells whether any filter is set.
 func (q logQuery) filtered() bool {
 	return q.credential+q.account+q.operation+q.status+q.period != ""
@@ -334,13 +338,11 @@ const (
 // is logged. It ends when the operator leaves, the session ends or the gateway
 // stops. It does not count as activity of the session.
 func (d dashboard) logStream(w http.ResponseWriter, r *http.Request, current session) {
-	query := parseLogQuery(r.URL.Query())
-	query.live, query.older = true, 0
-	filter, err := query.filter(time.Now())
-	if err != nil || !query.canFollow() {
-		http.Error(w, "Invalid filter", http.StatusBadRequest)
+	query, filter, ok := followable(w, r)
+	if !ok {
 		return
 	}
+	query.live = true
 	live, err := d.activity.Follow(r.Context(), filter)
 	if err != nil {
 		serverError(w)
@@ -392,6 +394,33 @@ func (d dashboard) logStream(w http.ResponseWriter, r *http.Request, current ses
 		}
 		sent = time.Now()
 	}
+}
+
+// logLive patches the newest matching requests.
+func (d dashboard) logLive(w http.ResponseWriter, r *http.Request, _ session) {
+	query, filter, ok := followable(w, r)
+	if !ok {
+		return
+	}
+	entries, older, err := d.activity.Requests(r.Context(), filter)
+	if err != nil {
+		serverError(w)
+		return
+	}
+	patchLive(w, r, logResults(d.base, query, entries, older))
+}
+
+// followable reads the filter of a request for the newest requests, which a
+// period that ended cannot have; else it answers the request.
+func followable(w http.ResponseWriter, r *http.Request) (logQuery, storage.AccessLogFilter, bool) {
+	query := parseLogQuery(r.URL.Query())
+	query.live, query.older = false, 0
+	filter, err := query.filter(time.Now())
+	if err != nil || !query.canFollow() {
+		http.Error(w, "Invalid filter", http.StatusBadRequest)
+		return query, filter, false
+	}
+	return query, filter, true
 }
 
 func logOperationGroups() []admin.Resource {

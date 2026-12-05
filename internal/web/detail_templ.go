@@ -924,11 +924,13 @@ func listFilter(label, empty string) templ.Component {
 }
 
 // filterRow is the attributes of a row that listFilter narrows: it shows while
-// its text holds what the operator typed.
+// its text holds what the operator typed. A patch keeps the style that hides
+// it, which Datastar sets again only when the filter changes.
 func filterRow(text ...string) templ.Attributes {
 	return templ.Attributes{
-		"data-filter": strings.ToLower(strings.Join(text, " ")),
-		"data-show":   "el.dataset.filter.includes($filter.trim().toLowerCase())",
+		"data-filter":        strings.ToLower(strings.Join(text, " ")),
+		"data-show":          "el.dataset.filter.includes($filter.trim().toLowerCase())",
+		"data-preserve-attr": "style",
 	}
 }
 
@@ -963,7 +965,7 @@ func moreRows(id, label, href string) templ.Component {
 			var templ_7745c5c3_Var40 string
 			templ_7745c5c3_Var40, templ_7745c5c3_Err = templruntime.NewAttributeExpression(id).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `detail.templ`, Line: 182, Col: 14}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `detail.templ`, Line: 184, Col: 14}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var40)
 			if templ_7745c5c3_Err != nil {
@@ -985,7 +987,7 @@ func moreRows(id, label, href string) templ.Component {
 				var templ_7745c5c3_Var41 string
 				templ_7745c5c3_Var41, templ_7745c5c3_Err = templruntime.NewAttributeExpression(id).Resolve(ctx)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `detail.templ`, Line: 184, Col: 14}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `detail.templ`, Line: 186, Col: 14}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var41)
 				if templ_7745c5c3_Err != nil {
@@ -1042,7 +1044,7 @@ func moreRows(id, label, href string) templ.Component {
 				var templ_7745c5c3_Var45 string
 				templ_7745c5c3_Var45, templ_7745c5c3_Err = templ.JoinStringErrs(label)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `detail.templ`, Line: 186, Col: 11}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `detail.templ`, Line: 188, Col: 11}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var45))
 				if templ_7745c5c3_Err != nil {

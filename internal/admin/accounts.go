@@ -117,7 +117,7 @@ func (a *Accounts) List(ctx context.Context) ([]storage.AccountSummary, error) {
 func (a *Accounts) Add(ctx context.Context, actor Actor, slug, name, clientID string, clientSecret []byte) error {
 	name, nameErr := accountName(name)
 	clientID, clientIDErr := validClientID(clientID)
-	if err := collectFormErrors(nameErr, validateSlug(slug), clientIDErr, validSecret(clientSecret, true)); err != nil {
+	if err := collectFormErrors(nameErr, validateNewSlug(slug), clientIDErr, validSecret(clientSecret, true)); err != nil {
 		return err
 	}
 	_, err := a.store.AddAccount(ctx, slug, name, clientID, clientSecret, actor.audit("account.add"))
@@ -213,6 +213,18 @@ func validateSlug(slug string) error {
 		return FormError{"slug", SlugRule}
 	}
 	return nil
+}
+
+// reservedSlug names the routes that refresh the dashboard lists, next to the
+// routes of one account.
+const reservedSlug = "live"
+
+// validateNewSlug is validateSlug for an account that does not exist yet.
+func validateNewSlug(slug string) error {
+	if slug == reservedSlug {
+		return FormError{"slug", "The dashboard uses this ID. Enter another one."}
+	}
+	return validateSlug(slug)
 }
 
 // MaxNameLength is the longest account name, in characters.

@@ -140,12 +140,13 @@ const backOrForward = `const form = document.` + dirtyForm + `;
 
 // answers follows each Datastar request. A request that ended without any
 // answer failed: a navigation loads its address as a document, and another
-// request opens the dialog that says so. After a navigation, a focus that fell
+// request opens the dialog that says so, except a poll of the page, which the
+// next one repeats and which must not interrupt the operator. After a navigation, a focus that fell
 // to the page or to a disabled control goes to the heading of what changed.
 const answers = "const d = evt.detail, t = d.type; " +
 	"if (t === 'started') { if (!d.el.sent) d.el.heard = false; d.el.sent = (d.el.sent || 0) + 1; return } " +
 	"if (t.startsWith('datastar-')) { d.el.heard = true; if (t === 'datastar-patch-elements') " + components.RefreshTimes + "; return } " +
-	"if (t !== 'finished' || --d.el.sent > 0 || !d.el.isConnected) return; " +
+	"if (t !== 'finished' || --d.el.sent > 0 || !d.el.isConnected || d.el.hasAttribute('" + livePollMarker + "')) return; " +
 	"if (d.el.heard) { d.el === document.body && requestAnimationFrame(() => { const at = document.activeElement; (at === document.body || at.matches(':disabled')) && (document.querySelector('#detail-dialog #detail-title') || document.querySelector('#page h1'))?.focus({preventScroll: true}) }); return } " +
 	"if (d.el === document.body) { location.assign(location.href); return } " +
 	"const problem = document.getElementById('problem'); problem && !problem.open && problem.showModal()"

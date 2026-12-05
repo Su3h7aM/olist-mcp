@@ -31,7 +31,7 @@ func (d dashboard) syncDetailPage(w http.ResponseWriter, r *http.Request, curren
 		return
 	}
 	slug := r.PathValue("slug")
-	at := slices.IndexFunc(list, func(account admin.AccountSync) bool { return account.Account.Slug == slug })
+	at := findSync(list, slug)
 	if at < 0 {
 		d.notFound(w, r)
 		return
@@ -46,6 +46,35 @@ func (d dashboard) syncDetailPage(w http.ResponseWriter, r *http.Request, curren
 	d.showDetail(w, r, view, func(dialog templ.Component) {
 		render(w, r, http.StatusOK, syncView(d.base, current.csrf, view.title, list, now, dialog))
 	})
+}
+
+// syncLive patches the summary and the rows of the Sync list.
+func (d dashboard) syncLive(w http.ResponseWriter, r *http.Request, _ session) {
+	list, _, ok := d.loadSync(w, r)
+	if !ok {
+		return
+	}
+	patchLive(w, r, listDescription("sync-title", syncSummary(list)), syncRows(d.base, list))
+}
+
+// syncDetailLive patches the open dialog of one account. An account that is
+// gone leaves the dialog as it is.
+func (d dashboard) syncDetailLive(w http.ResponseWriter, r *http.Request, current session) {
+	list, now, ok := d.loadSync(w, r)
+	if !ok {
+		return
+	}
+	at := findSync(list, r.PathValue("slug"))
+	if at < 0 {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	patchLive(w, r, syncDetail(d.base, current.csrf, list[at], now))
+}
+
+// findSync is the index of the account in list, or -1.
+func findSync(list []admin.AccountSync, slug string) int {
+	return slices.IndexFunc(list, func(account admin.AccountSync) bool { return account.Account.Slug == slug })
 }
 
 // loadSync reads the sync of every account, in the order of account lists.
