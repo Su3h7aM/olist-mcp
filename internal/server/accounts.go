@@ -10,7 +10,7 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
-// listTimeout limits the account query of one scrape.
+// listTimeout limits the database reads of one collector in a scrape.
 const listTimeout = 5 * time.Second
 
 // AccountMetrics returns the metrics of the registered accounts at the time of

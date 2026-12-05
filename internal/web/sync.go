@@ -265,6 +265,21 @@ func recordsText(resource admin.ResourceSync) string {
 	return text
 }
 
+// jobText says which sync job of a resource failed, with the words that the job
+// runner saved.
+func jobText(job admin.JobFailure) string {
+	text := loadStage(job.Stage, true) + " job"
+	if job.Dead {
+		text += " stopped"
+	} else {
+		text += " failed"
+	}
+	if job.Error != "" {
+		text += ": " + job.Error
+	}
+	return text
+}
+
 // grouped writes a count with a comma between groups of three digits.
 func grouped(n int64) string {
 	text := strconv.FormatInt(n, 10)

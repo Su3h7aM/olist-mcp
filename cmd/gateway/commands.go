@@ -103,9 +103,9 @@ func serveCommand(env commandEnv, args []string) error {
 	defer stop()
 	go func() { <-ctx.Done(); stop() }()
 	env.ctx = ctx
-	logger := telemetry.NewLogger(env.stderr, slog.LevelInfo)
-	slog.SetDefault(logger)
 	return withStore(env, true, func(c config.Config, pool *pgxpool.Pool, store *storage.Store) error {
+		logger := telemetry.NewLogger(env.stderr, c.LogLevel)
+		slog.SetDefault(logger)
 		// The cutover to module levels runs only with the approval of the
 		// operator (D0086); every other migration ignores it.
 		approval := strings.TrimSpace(os.Getenv(storage.GrantSnapshotVariable))

@@ -25,8 +25,8 @@ type syncStore struct {
 	paused   []string
 	err      error
 
-	checkpoints []storage.SyncCheckpoint
-	counts      []storage.ReplicaCount
+	jobs   []storage.SyncJob
+	counts []storage.ReplicaCount
 	// loaded is what each load saved recently.
 	loaded int64
 }
@@ -41,8 +41,8 @@ func (s *syncStore) ReplicaCoverage(context.Context) ([]storage.Coverage, error)
 
 func (s *syncStore) PausedAccounts(context.Context) ([]string, error) { return s.paused, nil }
 
-func (s *syncStore) SyncCheckpoints(context.Context) ([]storage.SyncCheckpoint, error) {
-	return s.checkpoints, nil
+func (s *syncStore) SyncJobs(context.Context) ([]storage.SyncJob, error) {
+	return s.jobs, nil
 }
 
 func (s *syncStore) ReplicaCounts(context.Context) ([]storage.ReplicaCount, error) {
@@ -291,7 +291,7 @@ func TestSyncPageShowsLoadProgress(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		store.checkpoints = append(store.checkpoints, storage.SyncCheckpoint{AccountID: account.ID, Kind: replicasync.JobKind(resource), Checkpoint: saved})
+		store.jobs = append(store.jobs, storage.SyncJob{AccountID: account.ID, Kind: replicasync.JobKind(resource), Checkpoint: saved})
 	}
 	hour := time.Now().Add(-time.Hour)
 	job(replica.Orders, replicasync.Checkpoint{Stage: replicasync.StageList, Sweep: 1, Offset: 1200, Total: 3400, Started: hour})
@@ -338,6 +338,24 @@ func TestSyncPageShowsLoadProgress(t *testing.T) {
 	// Without a recent load there is no estimate.
 	store.loaded = 0
 	mustNotContain(t, "stalled", f.detail("north"), " left")
+}
+
+func TestSyncDetailShowsPendingWaitAndFailedJobs(t *testing.T) {
+	f, store := newSyncFixture(t)
+	account := summary("north", "North Store", accounts.StatusActive)
+	store.add(account, synced(time.Minute, ""))
+	mustNotContain(t, "healthy", f.detail("north"), "pending detail", " job ")
+
+	waiting := time.Now().Add(-3 * time.Hour)
+	store.counts = []storage.ReplicaCount{
+		{AccountID: account.ID, Resource: replica.Orders.Name, Records: 5, Listed: 5, Pending: 2, OldestPending: &waiting, Backoff: 1},
+	}
+	store.jobs = []storage.SyncJob{
+		{AccountID: account.ID, Kind: replicasync.JobKind(replica.Orders), Dead: true, LastError: "handler failed"},
+		{AccountID: account.ID, Kind: replicasync.DetailJobKind(replica.Orders), LastError: "handler deadline exceeded"},
+	}
+	mustContain(t, "failing", f.detail("north"), "1 waiting to retry", "Oldest pending detail waits 3 h",
+		"List job stopped: handler failed", "Details job failed: handler deadline exceeded")
 }
 
 func TestGroupedCounts(t *testing.T) {

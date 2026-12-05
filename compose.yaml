@@ -8,6 +8,7 @@ services:
       GATEWAY_CALLBACK_LISTEN_ADDR: 0.0.0.0:8787
       GATEWAY_PUBLIC_URL: ${GATEWAY_PUBLIC_URL:?Set the Gateway web URL}
       GATEWAY_BUDGET_DEFAULT_PERCENT: "${GATEWAY_BUDGET_DEFAULT_PERCENT:-50}"
+      GATEWAY_LOG_LEVEL: ${GATEWAY_LOG_LEVEL:-info}
       # Approves the one-time conversion to module levels (docs/runbooks/go-live.md).
       GATEWAY_GRANT_SNAPSHOT: ${GATEWAY_GRANT_SNAPSHOT:-}
       GATEWAY_DATABASE_URL_FILE: /run/secrets/database-url

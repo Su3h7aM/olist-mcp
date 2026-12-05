@@ -20,8 +20,8 @@ type syncStore struct {
 	paused   []string
 	err      error
 
-	checkpoints []storage.SyncCheckpoint
-	counts      []storage.ReplicaCount
+	jobs   []storage.SyncJob
+	counts []storage.ReplicaCount
 	// loaded is what each load saved recently; since records the start of each
 	// window that was asked for.
 	loaded int64
@@ -38,8 +38,8 @@ func (s syncStore) ReplicaCoverage(context.Context) ([]storage.Coverage, error) 
 
 func (s syncStore) PausedAccounts(context.Context) ([]string, error) { return s.paused, s.err }
 
-func (s syncStore) SyncCheckpoints(context.Context) ([]storage.SyncCheckpoint, error) {
-	return s.checkpoints, nil
+func (s syncStore) SyncJobs(context.Context) ([]storage.SyncJob, error) {
+	return s.jobs, nil
 }
 
 func (s syncStore) ReplicaCounts(context.Context) ([]storage.ReplicaCount, error) {
@@ -234,11 +234,11 @@ func TestSyncStatusLoadProgress(t *testing.T) {
 			count.Pending = 0
 		}
 		store := syncStore{
-			accounts:    []storage.AccountSummary{{ID: "one", Status: status}},
-			coverage:    []storage.Coverage{row},
-			checkpoints: []storage.SyncCheckpoint{{AccountID: "one", Kind: replicasync.JobKind(replica.Orders), Checkpoint: saved}},
-			counts:      []storage.ReplicaCount{count},
-			loaded:      test.loaded, since: &since,
+			accounts: []storage.AccountSummary{{ID: "one", Status: status}},
+			coverage: []storage.Coverage{row},
+			jobs:     []storage.SyncJob{{AccountID: "one", Kind: replicasync.JobKind(replica.Orders), Checkpoint: saved}},
+			counts:   []storage.ReplicaCount{count},
+			loaded:   test.loaded, since: &since,
 		}
 		if test.paused {
 			store.paused = []string{"one"}
@@ -262,12 +262,52 @@ func TestSyncStatusLoadProgress(t *testing.T) {
 
 func TestSyncStatusIgnoresACheckpointItCannotRead(t *testing.T) {
 	store := syncStore{
-		accounts:    []storage.AccountSummary{{ID: "one", Status: accounts.StatusActive}},
-		coverage:    []storage.Coverage{{AccountID: "one", Resource: replica.Orders.Name}},
-		checkpoints: []storage.SyncCheckpoint{{AccountID: "one", Kind: replicasync.JobKind(replica.Orders), Checkpoint: []byte(`[1]`)}},
+		accounts: []storage.AccountSummary{{ID: "one", Status: accounts.StatusActive}},
+		coverage: []storage.Coverage{{AccountID: "one", Resource: replica.Orders.Name}},
+		jobs:     []storage.SyncJob{{AccountID: "one", Kind: replicasync.JobKind(replica.Orders), Checkpoint: []byte(`[1]`)}},
 	}
 	list, err := NewSync(store).Status(t.Context(), time.Now())
 	if err != nil || list[0].Resources[0].Load != nil || list[0].Resources[0].OlistTotal != nil {
 		t.Fatalf("status %+v, %v", list, err)
+	}
+}
+
+func TestSyncStatusPendingBackoffAndJobFailures(t *testing.T) {
+	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	waiting, ahead := now.Add(-3*time.Hour), now.Add(time.Minute)
+	list, detail := replicasync.JobKind(replica.Orders), replicasync.DetailJobKind(replica.Orders)
+	store := syncStore{
+		accounts: []storage.AccountSummary{{ID: "one", Status: accounts.StatusActive}, {ID: "two", Status: accounts.StatusActive}},
+		counts: []storage.ReplicaCount{
+			{AccountID: "one", Resource: replica.Orders.Name, OldestPending: &waiting, Backoff: 4},
+			{AccountID: "two", Resource: replica.Orders.Name, OldestPending: &ahead},
+		},
+		jobs: []storage.SyncJob{
+			{AccountID: "one", Kind: detail, LastError: "handler failed"},
+			{AccountID: "one", Kind: list, Dead: true, LastError: "handler deadline exceeded"},
+			{AccountID: "one", Kind: "another-job", Dead: true},
+			{AccountID: "two", Kind: list},
+		},
+	}
+	status, err := NewSync(store).Status(t.Context(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, second := status[0].Resources[0], status[1].Resources[0]
+	if first.PendingAge == nil || *first.PendingAge != 3*time.Hour || first.Backoff != 4 {
+		t.Errorf("first: pending age %v, backoff %d", first.PendingAge, first.Backoff)
+	}
+	if second.PendingAge == nil || *second.PendingAge != 0 || second.Jobs != nil {
+		t.Errorf("second: pending age %v, jobs %+v", second.PendingAge, second.Jobs)
+	}
+	want := []JobFailure{
+		{Stage: LoadList, Dead: true, Error: "handler deadline exceeded"},
+		{Stage: LoadDetails, Error: "handler failed"},
+	}
+	if !reflect.DeepEqual(first.Jobs, want) {
+		t.Errorf("jobs = %+v", first.Jobs)
+	}
+	if other := status[0].Resources[1]; other.PendingAge != nil || other.Jobs != nil {
+		t.Errorf("another resource = %+v", other)
 	}
 }

@@ -100,7 +100,27 @@ func seedSync(ctx context.Context, pool *pgxpool.Pool, ids map[string]string) er
 			}
 		}
 	}
+	if err := seedFailures(ctx, pool, queue, ids[mixedAccount]); err != nil {
+		return err
+	}
 	return queue.SetPaused(ctx, ids["riverside"], true)
+}
+
+// seedFailures gives one account a long detail wait, a dead list job and a
+// failed detail job.
+func seedFailures(ctx context.Context, pool *pgxpool.Pool, queue *jobs.Queue, account string) error {
+	if _, err := pool.Exec(ctx, `UPDATE `+replica.Contacts.Table()+`
+ SET detail_pending_at=statement_timestamp()-interval '3 hours' WHERE account_id=$1 AND detail_pending`, account); err != nil {
+		return err
+	}
+	detail := ordersync.DetailJobKind(replica.Contacts)
+	if _, err := queue.Enqueue(ctx, jobs.Request{Kind: detail, AccountID: account, IdempotencyKey: detail, NextRun: time.Now().AddDate(1, 0, 0)}); err != nil {
+		return err
+	}
+	_, err := pool.Exec(ctx, `UPDATE jobs SET last_error='handler failed',
+ state=CASE WHEN kind=$2 THEN 'dead' ELSE state END WHERE account_id=$1 AND kind IN ($2,$3)`,
+		account, ordersync.JobKind(replica.Orders), detail)
+	return err
 }
 
 // requiredLink is a NOT NULL link of the records of a demo resource.

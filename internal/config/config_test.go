@@ -1,6 +1,7 @@
 package config
 
 import (
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,13 +28,15 @@ func TestLoad(t *testing.T) {
 	if c.DatabaseURL != dsn || c.APIURL != "https://api.tiny.com.br/public-api/v3" || !c.PKCE || c.StateTTL != 10*time.Minute ||
 		c.PublicURL != "http://127.0.0.1:8787" || c.RedirectURL() != "http://127.0.0.1:8787/oauth/callback" ||
 		c.ListenAddr != "127.0.0.1:8080" || c.CallbackListenAddr != "127.0.0.1:8787" || c.MetricsToken != "" ||
-		c.AccessLogRetention != 90*24*time.Hour || c.EncryptionKeys != nil || c.PoolMaxConns != 16 {
+		c.AccessLogRetention != 90*24*time.Hour || c.EncryptionKeys != nil || c.PoolMaxConns != 16 || c.LogLevel != slog.LevelInfo {
 		t.Fatal("invalid defaults")
 	}
 	for _, test := range []struct {
 		name  string
 		value string
 	}{
+		{"GATEWAY_LOG_LEVEL", "trace"},
+		{"GATEWAY_LOG_LEVEL", "info+2"},
 		{"GATEWAY_STATE_TTL", "0s"},
 		{"GATEWAY_PKCE", "maybe"},
 		{"GATEWAY_POOL_MAX_CONNS", "0"},
@@ -76,6 +79,16 @@ func TestLoad(t *testing.T) {
 		c.CallbackListenAddr != "127.0.0.1:9001" || c.MetricsToken != "fake-metrics" || c.AccessLogRetention != 30*24*time.Hour ||
 		c.EncryptionKeys == nil || c.RedirectURL() != "https://web.example.test/prefix/oauth/callback" {
 		t.Fatal("invalid overrides")
+	}
+}
+
+func TestParseLogLevel(t *testing.T) {
+	for raw, want := range map[string]slog.Level{
+		"debug": slog.LevelDebug, "INFO": slog.LevelInfo, "warn": slog.LevelWarn, "Error": slog.LevelError,
+	} {
+		if got, err := parseLogLevel(raw); err != nil || got != want {
+			t.Errorf("%q = %v, %v", raw, got, err)
+		}
 	}
 }
 

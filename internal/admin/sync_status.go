@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
@@ -17,7 +18,7 @@ type SyncStore interface {
 	AccountSummaries(context.Context) ([]storage.AccountSummary, error)
 	ReplicaCoverage(context.Context) ([]storage.Coverage, error)
 	PausedAccounts(context.Context) ([]string, error)
-	SyncCheckpoints(context.Context) ([]storage.SyncCheckpoint, error)
+	SyncJobs(context.Context) ([]storage.SyncJob, error)
 	ReplicaCounts(context.Context) ([]storage.ReplicaCount, error)
 	ReplicaLoadedSince(ctx context.Context, accountID string, resource replica.Resource, detailed bool, since time.Time) (int64, error)
 }
@@ -76,7 +77,14 @@ type ResourceSync struct {
 	Failure   SyncFailure
 	// Records is the number of records in the replica.
 	Records int64
+	// Backoff is the number of records that wait to retry after a failure.
 	Backoff int64
+	// PendingAge is how long the pending detail that waits longest has waited;
+	// nil when none is pending.
+	PendingAge *time.Duration
+	// Jobs are the sync jobs of the resource that are dead or whose last
+	// attempt failed.
+	Jobs []JobFailure
 	// OlistTotal is the number of records that Olist reported for the last full
 	// list; nil when unknown.
 	OlistTotal *int64
@@ -102,6 +110,16 @@ type Load struct {
 	// Left is a rough time to the end of the stage, from the recent rate; zero
 	// when there is no estimate.
 	Left time.Duration
+}
+
+// JobFailure is the failure state of one sync job of a resource.
+type JobFailure struct {
+	// Stage is the work of the job: the list or the details.
+	Stage LoadStage
+	Dead  bool
+	// Error is the fixed words that the job runner saved, so it holds no
+	// upstream data. It is empty when none is saved.
+	Error string
 }
 
 // AccountSync is the replica of one account.
@@ -195,7 +213,7 @@ func (s *Sync) Status(ctx context.Context, now time.Time) ([]AccountSync, error)
 	if err != nil {
 		return nil, err
 	}
-	checkpoints, err := s.checkpoints(ctx)
+	checkpoints, failures, err := s.jobs(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -225,6 +243,11 @@ func (s *Sync) Status(ctx context.Context, now time.Time) ([]AccountSync, error)
 			}
 			status.Records = count.Records
 			status.Backoff = count.Backoff
+			if count.OldestPending != nil {
+				age := max(now.Sub(*count.OldestPending), 0)
+				status.PendingAge = &age
+			}
+			status.Jobs = failures[at]
 			if checkpoint, ok := checkpoints[at]; ok {
 				if total, known := checkpoint.ReportedTotal(); known {
 					status.OlistTotal = &total
@@ -252,25 +275,42 @@ func (s *Sync) Status(ctx context.Context, now time.Time) ([]AccountSync, error)
 
 type syncKey struct{ account, resource string }
 
-// checkpoints reads the saved sync checkpoint of each account and resource. A
+// jobs reads the scheduled sync jobs: the saved checkpoint of the list job of
+// each account and resource, and the jobs that failed, the list job first. A
 // checkpoint that cannot be read gives no progress.
-func (s *Sync) checkpoints(ctx context.Context) (map[syncKey]replicasync.Checkpoint, error) {
-	saved, err := s.store.SyncCheckpoints(ctx)
+func (s *Sync) jobs(ctx context.Context) (map[syncKey]replicasync.Checkpoint, map[syncKey][]JobFailure, error) {
+	saved, err := s.store.SyncJobs(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	resources := map[string]string{}
+	type jobRole struct {
+		resource string
+		stage    LoadStage
+	}
+	roles := map[string]jobRole{}
 	for _, resource := range replica.SyncedResources() {
-		resources[replicasync.JobKind(resource)] = resource.Name
+		roles[replicasync.JobKind(resource)] = jobRole{resource.Name, LoadList}
+		roles[replicasync.DetailJobKind(resource)] = jobRole{resource.Name, LoadDetails}
 	}
-	result := map[syncKey]replicasync.Checkpoint{}
+	// A list job kind is a prefix of its detail job kind, so it sorts first.
+	slices.SortFunc(saved, func(a, b storage.SyncJob) int { return strings.Compare(a.Kind, b.Kind) })
+	checkpoints := map[syncKey]replicasync.Checkpoint{}
+	failures := map[syncKey][]JobFailure{}
 	for _, job := range saved {
+		role, ok := roles[job.Kind]
+		if !ok {
+			continue
+		}
+		at := syncKey{job.AccountID, role.resource}
 		var checkpoint replicasync.Checkpoint
-		if resource, ok := resources[job.Kind]; ok && json.Unmarshal(job.Checkpoint, &checkpoint) == nil {
-			result[syncKey{job.AccountID, resource}] = checkpoint
+		if role.stage == LoadList && json.Unmarshal(job.Checkpoint, &checkpoint) == nil {
+			checkpoints[at] = checkpoint
+		}
+		if job.Dead || job.LastError != "" {
+			failures[at] = append(failures[at], JobFailure{Stage: role.stage, Dead: job.Dead, Error: job.LastError})
 		}
 	}
-	return result, nil
+	return checkpoints, failures, nil
 }
 
 func loadProgress(checkpoint replicasync.Checkpoint, count storage.ReplicaCount) *Load {

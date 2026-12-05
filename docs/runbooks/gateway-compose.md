@@ -104,9 +104,33 @@ Before an upgrade, unset `GATEWAY_BUDGET_PER_MINUTE`, `GATEWAY_BUDGET_WRITE_PER_
 
 Use values from 2 to 4 for `GATEWAY_BUDGET_BURST` and `GATEWAY_BUDGET_MAX_CONCURRENT`. Background sync leaves one read token and one slot for clients. Remove `GATEWAY_BUDGET_SYNC_PERCENT` from deployments. The Gateway no longer reads it because sync uses the capacity that clients leave.
 
+## Set the log level
+
+`GATEWAY_LOG_LEVEL` sets the lowest level that `gateway serve` writes: `debug`, `info`, `warn` or `error`. The default is `info`, and the Gateway does not start with another value. Compose passes the variable from your environment. To change it, set it and make the container again: `GATEWAY_LOG_LEVEL=debug timeout 3m podman compose up -d gateway`. Use the same Compose file list as for the other lifecycle commands. The `debug` level adds the `replica sync job deferred` lines and one line for each successful probe request (`/healthz`, `/readyz`, `/metrics`), so use it only while you examine a problem.
+
+## Read sync health
+
+You do not need SQL. On the **Sync** page, open an account. Each resource shows these facts when they apply:
+
+- **Oldest pending detail waits**: how long the pending detail that waits longest has waited. It also grows during a large load, because newer records load first. If it grows for a long time after the load, some record does not get its detail: check the retry waits and the job lines. The time of a record that was already pending starts at the upgrade. Other existing records get the upgrade time too, but the status uses the time only while a record is pending.
+- **waiting to retry**: records in a retry wait after a failure.
+- **List job** or **Details job**, **failed** or **stopped**: the last attempt of the job failed. A stopped (dead) job used all its attempts. The scheduler starts it again after its retry wait, so this state is short. The text after the colon is the saved error of the job. The line goes away when the job saves its next step, also when that step puts one record in a retry wait.
+
+`/metrics` has the same facts when `GATEWAY_METRICS_TOKEN` or `GATEWAY_METRICS_TOKEN_FILE` is set (`compose.yaml` sets neither). Labels are `account` and `resource`, and for jobs `stage` (`list` or `detail`):
+
+| Metric | Value |
+| --- | --- |
+| `gateway_sync_oldest_pending_detail_seconds` | Age of the oldest wait. Absent when no detail is pending. |
+| `gateway_sync_backoff_records` | Records in a retry wait. |
+| `gateway_sync_job_dead` | 1 for a dead job. Absent otherwise. |
+| `gateway_sync_job_last_error` | 1 when the job has a saved error. Absent without an error. |
+| `gateway_sync_scrape_success` | 0 when the scrape could not read the sync status. |
+
+The metrics share a sync status result for 30 seconds. A refresh counts the records of all replica tables, with a limit of 5 seconds. The time on production data is UNCONFIRMED.
+
 ## Read sync logs
 
-Up to 8 sync workers run at the same time, and not more than half of `GATEWAY_POOL_MAX_CONNS`. One account uses one worker at most, so an account that waits for its budget does not stop the others. The job that has been ready for the longest time runs first. The first Olist request of a sync job lease waits 30 seconds at most. If the wait is longer (pacing at a low share, an Olist limit block, or client traffic that holds the request slots), the job releases its worker at once. This loses nothing, because the lease has no data yet. After the first response, each request of the lease waits until it can go, also for a 429 response, but 10 minutes at most. Thus a job with several requests completes at a low share and with client traffic. A longer wait releases the job. A failure that is not a limit response and asks for a pause of more than 30 seconds ends the request, and the retry rules of the job or record apply. When the end of the wait is known (an Olist limit block of the account, or the pacing of its share), the job runs again within 5 seconds after that end. Otherwise it runs again after 15 seconds. This is not a failure: it adds no attempt, no coverage error and no `replica sync job failed` line. It writes one `replica sync job deferred` line with the account, the job kind and the reason. This line has the debug level, and `gateway serve` writes the info level and higher, so you do not see it.
+Up to 8 sync workers run at the same time, and not more than half of `GATEWAY_POOL_MAX_CONNS`. One account uses one worker at most, so an account that waits for its budget does not stop the others. The job that has been ready for the longest time runs first. The first Olist request of a sync job lease waits 30 seconds at most. If the wait is longer (pacing at a low share, an Olist limit block, or client traffic that holds the request slots), the job releases its worker at once. This loses nothing, because the lease has no data yet. After the first response, each request of the lease waits until it can go, also for a 429 response, but 10 minutes at most. Thus a job with several requests completes at a low share and with client traffic. A longer wait releases the job. A failure that is not a limit response and asks for a pause of more than 30 seconds ends the request, and the retry rules of the job or record apply. When the end of the wait is known (an Olist limit block of the account, or the pacing of its share), the job runs again within 5 seconds after that end. Otherwise it runs again after 15 seconds. This is not a failure: it adds no attempt, no coverage error and no `replica sync job failed` line. It writes one `replica sync job deferred` line with the account, the job kind and the reason. This line has the debug level, so you see it only when you [set the log level](#set-the-log-level) to `debug`.
 
 A sync job treats 3 requests in sequence that end in a 5xx status, a transport error or a timeout as an Olist outage. Each job counts its own requests. An answer from Olist resets the count, except for a 429. A job that has no reads to make also resets the count. An outage delays the whole job. A record that fails also gets its own retry wait, even during an outage. The job wait starts at up to 1 minute and doubles to at most 30 minutes, with a random part of up to half. The wait does not use a job attempt. A completed list can start its detail job before the wait ends.
 

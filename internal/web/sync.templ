@@ -209,7 +209,7 @@ templ syncResource(resource admin.ResourceSync, now time.Time) {
 					<span>List incomplete</span>
 				}
 			}
-			if records := recordsText(resource); records != "" || resource.LastSync != nil || resource.DetailAge != nil {
+			if records := recordsText(resource); records != "" || resource.LastSync != nil || resource.DetailAge != nil || resource.PendingAge != nil || len(resource.Jobs) > 0 {
 				<span class="flex flex-wrap gap-x-3">
 					if records != "" {
 						<span>{ records }</span>
@@ -220,6 +220,12 @@ templ syncResource(resource admin.ResourceSync, now time.Time) {
 					}
 					if resource.DetailAge != nil {
 						<span>Oldest detail check { span(*resource.DetailAge) } ago</span>
+					}
+					if resource.PendingAge != nil {
+						<span>Oldest pending detail waits { span(*resource.PendingAge) }</span>
+					}
+					for _, job := range resource.Jobs {
+						<span>{ jobText(job) }</span>
 					}
 				</span>
 			}

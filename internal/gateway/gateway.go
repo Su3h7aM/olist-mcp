@@ -111,6 +111,8 @@ func New(c config.Config, d Dependencies) (*Gateway, error) {
 	})
 	metrics.Register(server.AccountMetrics(d.Logger, d.Store.List,
 		func(accountID string) ratelimit.Stats { return budgets.For(accountID).Stats() }))
+	syncStatus := admin.NewSync(d.Store)
+	metrics.Register(server.SyncMetrics(d.Logger, syncStatus.Status))
 	api, err := server.NewAPI(observer, server.API{
 		Proxy:       reads,
 		Credentials: credentialAuth{d.Store},
@@ -137,7 +139,7 @@ func New(c config.Config, d Dependencies) (*Gateway, error) {
 		Accounts:      admin.NewAccounts(&budgetAccountStore{Store: d.Store, budgets: budgets}, manager),
 		Credentials:   admin.NewCredentials(d.Store),
 		Activity:      admin.NewActivity(d.Store, budgets),
-		Sync:          admin.NewSync(d.Store),
+		Sync:          syncStatus,
 		Stopping:      stopping,
 	})
 	callback := server.NewWeb(observer, callbackURL.EscapedPath(), dashboard, dashboard)

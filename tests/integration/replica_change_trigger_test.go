@@ -10,6 +10,14 @@ func TestReplicaChangeTriggersCoverReadableColumns(t *testing.T) {
 	if _, err := pool.Exec(ctx, `SELECT replica.refresh_change_triggers()`); err != nil {
 		t.Fatal(err)
 	}
+	var privateTracked bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM replica.change_trigger_conditions
+ WHERE value_name='detail_pending_at')`).Scan(&privateTracked); err != nil {
+		t.Fatal(err)
+	}
+	if privateTracked {
+		t.Fatal("private pending time must not affect change counts")
+	}
 	rows, err := pool.Query(ctx, `
  SELECT a.table_id::regclass::text, COALESCE(a.value_name::text,'')
  FROM replica.change_trigger_conditions a

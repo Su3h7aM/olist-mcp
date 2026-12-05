@@ -4,6 +4,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"strconv"
@@ -22,6 +23,8 @@ const (
 
 // Config holds gateway settings.
 type Config struct {
+	// LogLevel is the lowest level that "gateway serve" writes to the log.
+	LogLevel slog.Level
 	// PublicURL is the public base URL of the web listener.
 	PublicURL string
 	// ListenAddr is the listen address of the internal API: the proxy, the
@@ -67,6 +70,9 @@ func Load() (Config, error) {
 	c.ListenAddr = value("GATEWAY_LISTEN_ADDR", "127.0.0.1:8080")
 	c.CallbackListenAddr = value("GATEWAY_CALLBACK_LISTEN_ADDR", "127.0.0.1:8787")
 	var err error
+	if c.LogLevel, err = parseLogLevel(value("GATEWAY_LOG_LEVEL", "info")); err != nil {
+		return Config{}, errors.New("GATEWAY_LOG_LEVEL must be debug, info, warn or error")
+	}
 	c.StateTTL, err = time.ParseDuration(value("GATEWAY_STATE_TTL", "10m"))
 	if err != nil || c.StateTTL <= 0 {
 		return Config{}, errors.New("GATEWAY_STATE_TTL must be a positive duration")
@@ -160,6 +166,17 @@ func value(name, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+// parseLogLevel accepts the four level names only, without the numeric offsets
+// that slog also reads.
+func parseLogLevel(raw string) (slog.Level, error) {
+	for _, level := range []slog.Level{slog.LevelDebug, slog.LevelInfo, slog.LevelWarn, slog.LevelError} {
+		if strings.EqualFold(raw, level.String()) {
+			return level, nil
+		}
+	}
+	return 0, errors.New("invalid log level")
 }
 
 func parseRetention(raw string) (time.Duration, error) {

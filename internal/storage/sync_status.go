@@ -50,22 +50,28 @@ func (s *Store) PausedAccounts(ctx context.Context) ([]string, error) {
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
-// SyncCheckpoint is the saved checkpoint of the scheduled sync job of one kind
-// and account.
-type SyncCheckpoint struct {
+// SyncJob is the saved state of the scheduled sync job of one kind and account.
+type SyncJob struct {
 	AccountID, Kind string
-	Checkpoint      []byte
+	// Checkpoint is nil before the first saved step.
+	Checkpoint []byte
+	// Dead is true while the job used all its attempts and waits for the
+	// scheduler to start it again.
+	Dead bool
+	// LastError is the fixed words of the job runner for the last failed
+	// attempt; empty after a saved step.
+	LastError string
 }
 
-// SyncCheckpoints lists the checkpoints of the scheduled jobs. The scheduled job
-// of a kind has the kind as its idempotency key.
-func (s *Store) SyncCheckpoints(ctx context.Context) ([]SyncCheckpoint, error) {
-	rows, err := s.pool.Query(ctx, `SELECT account_id::text,kind,checkpoint FROM jobs
- WHERE idempotency_key=kind AND checkpoint IS NOT NULL`)
+// SyncJobs lists the scheduled jobs. The scheduled job of a kind has the kind
+// as its idempotency key.
+func (s *Store) SyncJobs(ctx context.Context) ([]SyncJob, error) {
+	rows, err := s.pool.Query(ctx, `SELECT account_id::text,kind,checkpoint,state='dead',last_error FROM jobs
+ WHERE idempotency_key=kind`)
 	if err != nil {
-		return nil, fmt.Errorf("list sync checkpoints: %w", err)
+		return nil, fmt.Errorf("list sync jobs: %w", err)
 	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[SyncCheckpoint])
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[SyncJob])
 }
 
 // ReplicaCount counts the records of one resource of one account that the
@@ -76,7 +82,11 @@ type ReplicaCount struct {
 	// gave, and Pending those of them whose detail is not loaded.
 	Records, Listed, Pending int64
 	OldestDetailCheck        *time.Time
-	Backoff                  int64
+	// OldestPending is when the pending record that waits longest started to
+	// wait; nil when none is pending.
+	OldestPending *time.Time
+	// Backoff is the number of records that wait to retry after a failure.
+	Backoff int64
 }
 
 // ReplicaCounts counts the records of every account and synced resource.
@@ -84,15 +94,16 @@ func (s *Store) ReplicaCounts(ctx context.Context) ([]ReplicaCount, error) {
 	var queries []string
 	var names []any
 	for i, resource := range replica.SyncedResources() {
-		pending, oldest := "0::bigint", "NULL::timestamptz"
+		pending, oldest, waiting := "0::bigint", "NULL::timestamptz", "NULL::timestamptz"
 		if resource.HasDetailStage() {
 			pending = "count(*) FILTER (WHERE " + replica.PendingListDetail + ")"
 			oldest = "min(detail_checked_at) FILTER (WHERE list_item IS NOT NULL)"
+			waiting = "min(detail_pending_at) FILTER (WHERE " + replica.PendingListDetail + ")"
 		}
 		queries = append(queries, fmt.Sprintf(`SELECT account_id::text,$%d::text,count(*),count(list_item),
- %s,%s,count(*) FILTER (WHERE EXISTS (SELECT FROM replica_row_failures f WHERE f.account_id=detail_row.account_id
+ %s,%s,%s,count(*) FILTER (WHERE EXISTS (SELECT FROM replica_row_failures f WHERE f.account_id=detail_row.account_id
  AND f.olist_id=detail_row.olist_id AND f.resource=$%d AND f.retry_at>statement_timestamp())) FROM %s AS detail_row
- WHERE deleted_at IS NULL AND missed_scans=0 GROUP BY account_id`, i+1, pending, oldest, i+1, resource.Table()))
+ WHERE deleted_at IS NULL AND missed_scans=0 GROUP BY account_id`, i+1, pending, oldest, waiting, i+1, resource.Table()))
 		names = append(names, resource.Name)
 	}
 	rows, err := s.pool.Query(ctx, strings.Join(queries, " UNION ALL "), names...)
