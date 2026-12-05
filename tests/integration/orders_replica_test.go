@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
+	replicasync "github.com/Su3h7aM/olist-mcp/internal/sync"
 )
 
 func newOrderReplicaPool(t *testing.T) *pgxpool.Pool {
@@ -94,4 +95,35 @@ func TestOrderReplicaObservations(t *testing.T) {
 	} else {
 		requireReplicaSQLState(t, err, "42501")
 	}
+}
+
+func TestOrderListStoresFreightAndTracking(t *testing.T) {
+	pool := newOrderReplicaPool(t)
+	ctx := t.Context()
+	writer := replicasync.NewReadThrough(pool)
+	record := func(carrier string) {
+		t.Helper()
+		revision, err := writer.Reserve(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := `{"itens":[{"id":42,"numeroPedido":11` + carrier + `}],"paginacao":{"limit":100,"offset":0,"total":1}}`
+		if err := writer.Record(ctx, firstReplicaAccount, replica.ListOrders, 0, revision, nil, []byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(want string) {
+		t.Helper()
+		var got string
+		if err := pool.QueryRow(ctx, `SELECT concat_ws(' ',freight_payer,tracking_code,tracking_url) FROM replica.orders
+ WHERE account_id=$1 AND olist_id=42 AND detail IS NULL`, firstReplicaAccount).Scan(&got); err != nil || got != want {
+			t.Fatalf("freight and tracking = %q, want %q: %v", got, want, err)
+		}
+	}
+	record(`,"transportador":{"fretePorConta":"R","codigoRastreamento":"FIRST","urlRastreamento":"https://example.test/1"}`)
+	check("R FIRST https://example.test/1")
+	record("")
+	check("R FIRST https://example.test/1")
+	record(`,"transportador":{"fretePorConta":"D","codigoRastreamento":"SECOND","urlRastreamento":"https://example.test/2"}`)
+	check("D SECOND https://example.test/2")
 }

@@ -201,7 +201,8 @@ func TestPickingSync(t *testing.T) {
 		"ecommerce_channels": {"id": "bigint", "name": "text"},
 		"users":              {"id": "bigint", "name": "text"},
 		"picking_orders":     {"id": "bigint", "status": "text"},
-		"products":           {"id": "bigint", "name": "text", "sku": "text", "status": "text", "price": "numeric", "brand": "text"},
+		"products":           {"id": "bigint", "description": "text", "sku": "text", "status": "text", "price": "numeric", "brand": "text"},
+		"services":           {"id": "bigint", "name": "text"},
 	}
 	for _, name := range []string{replica.PickingOrders.Name, "picking_order_items"} {
 		resource, ok := replica.ResourceByName(name)

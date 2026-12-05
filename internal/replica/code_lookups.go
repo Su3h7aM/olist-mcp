@@ -2,7 +2,7 @@ package replica
 
 import (
 	"slices"
-	"strconv"
+	"strings"
 )
 
 // CodeLookup is the global table of one fixed upstream code domain. Each replica
@@ -11,44 +11,80 @@ import (
 type CodeLookup struct {
 	// Table is the unqualified table name in the replica schema.
 	Table string
-	// scope is the contract scope that supplies the codes and labels.
-	scope string
+	// scopes supply the codes and labels for this domain.
+	scopes []string
 }
 
 // LookupCode is one reviewed row of a lookup table.
 type LookupCode struct {
-	Code        int64
-	Slug, Label string
+	Code, Slug, Label string
 }
 
-var (
-	orderStatusCodes         = CodeLookup{"order_status_codes", schemaProperties + "ObterPedidoModelResponse/properties/situacao"}
-	invoiceStatusCodes       = CodeLookup{"invoice_status_codes", schemaProperties + "BaseNotaFiscalModel/properties/situacao"}
-	purchaseOrderStatusCodes = CodeLookup{"purchase_order_status_codes", purchaseOrderDetailStatusScope}
-	serviceOrderStatusCodes  = CodeLookup{"service_order_status_codes", serviceOrderDetailStatusScope}
-	pickingStatusCodes       = CodeLookup{"picking_status_codes", pickingDetailStatusScope}
-	pickingCheckoutCodes     = CodeLookup{"picking_checkout_status_codes", pickingCheckoutScope}
+const (
+	payableFormScope   = schemaProperties + "CriarContaPagarRequestModel/properties/formaPagamento"
+	receivingFormScope = schemaProperties + "ListagemFormasRecebimentoResponseModel/properties/forma"
 )
+
+var (
+	orderStatusCodes         = codeLookup("order_status_codes", schemaProperties+"ObterPedidoModelResponse/properties/situacao")
+	invoiceStatusCodes       = codeLookup("invoice_status_codes", schemaProperties+"BaseNotaFiscalModel/properties/situacao")
+	purchaseOrderStatusCodes = codeLookup("purchase_order_status_codes", purchaseOrderDetailStatusScope)
+	serviceOrderStatusCodes  = codeLookup("service_order_status_codes", serviceOrderDetailStatusScope)
+	pickingStatusCodes       = codeLookup("picking_status_codes", pickingDetailStatusScope)
+	pickingCheckoutCodes     = codeLookup("picking_checkout_status_codes", pickingCheckoutScope)
+	contactStatusCodes       = codeLookup("contact_status_codes", schemaProperties+"ContatoModel/properties/situacao")
+	productStatusCodes       = codeLookup("product_status_codes", schemaProperties+"ObterProdutoModelResponse/properties/situacao")
+	serviceStatusCodes       = codeLookup("service_status_codes", "query/ListarServicosAction/situacao")
+	paymentFormCodes         = codeLookup("payment_form_codes", payableFormScope, receivingFormScope)
+	paymentInstrumentCodes   = codeLookup("payment_instrument_codes", purchaseOrderMethodScope)
+)
+
+func codeLookup(table string, scopes ...string) CodeLookup {
+	return CodeLookup{Table: table, scopes: scopes}
+}
+
+func (l CodeLookup) field(field typedField) typedField {
+	field.lookup = l.Table
+	if field.enum == "" {
+		field.enum = l.scopes[0]
+	}
+	return field
+}
+
+// letterStatus is the status column that stores the upstream code itself. An
+// empty value is no status and cannot own a lookup row.
+func (l CodeLookup) letterStatus() typedField {
+	return l.field(typedField{column: "status", detailPath: "situacao",
+		transform: func(value string) string { return "NULLIF(" + value + ",'')" }})
+}
 
 // CodeLookups returns the lookup tables of the replica.
 func CodeLookups() []CodeLookup {
 	return []CodeLookup{
 		orderStatusCodes, invoiceStatusCodes, purchaseOrderStatusCodes,
 		serviceOrderStatusCodes, pickingStatusCodes, pickingCheckoutCodes,
+		contactStatusCodes, productStatusCodes, serviceStatusCodes, paymentFormCodes, paymentInstrumentCodes,
 	}
 }
 
-// Codes returns the reviewed rows of the lookup in code order.
+// Codes returns the reviewed rows of the lookup, ordered by code as text.
 func (l CodeLookup) Codes() []LookupCode {
 	var codes []LookupCode
-	for _, item := range scopeEnums(l.scope) {
-		code, err := strconv.ParseInt(item.olist, 10, 64)
-		if err != nil {
-			panic("lookup code is not an integer: " + l.scope + " " + item.olist)
+	byCode := make(map[string]LookupCode)
+	for _, scope := range l.scopes {
+		for _, item := range scopeEnums(scope) {
+			row := LookupCode{item.olist, item.slug, item.label}
+			if previous, exists := byCode[row.Code]; exists {
+				if previous != row {
+					panic("conflicting lookup code: " + l.Table + " " + row.Code)
+				}
+				continue
+			}
+			byCode[row.Code] = row
+			codes = append(codes, row)
 		}
-		codes = append(codes, LookupCode{code, item.slug, item.label})
 	}
-	slices.SortFunc(codes, func(a, b LookupCode) int { return int(a.Code - b.Code) })
+	slices.SortFunc(codes, func(a, b LookupCode) int { return strings.Compare(a.Code, b.Code) })
 	return codes
 }
 
@@ -76,8 +112,7 @@ const (
 // integer code gets a slug that replica.record_code adds to the lookup before the
 // row refers to it. Any other unreviewed value becomes NULL, and raw keeps it.
 func codeSlug(lookup CodeLookup, field typedField) typedField {
-	field.lookup = lookup.Table
-	return enumSlugWithUnknown(field, func(value string) string {
+	return enumSlugWithUnknown(lookup.field(field), func(value string) string {
 		// The value is a bare operator chain, which || would otherwise split.
 		return "CASE WHEN (" + value + ") ~ " + olistCodeRule + " THEN '" + unknownCodePrefix + "'||(" + value + ") END"
 	})

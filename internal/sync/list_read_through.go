@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-func recordPage(ctx context.Context, tx pgx.Tx, account string, revision int64, params url.Values, body []byte, spec replica.ResourceSpec) error {
+func recordPage(ctx context.Context, tx pgx.Tx, account string, revision int64, params url.Values, body []byte, spec replica.ResourceSpec, route replica.ListRoute) error {
 	limit, offset := int64(PageSize), int64(0)
 	for name, dst := range map[string]*int64{"limit": &limit, "offset": &offset} {
 		if raw := params[name]; len(raw) != 0 {
@@ -27,10 +27,16 @@ func recordPage(ctx context.Context, tx pgx.Tx, account string, revision int64, 
 	if err != nil {
 		return err
 	}
-	// Only an unfiltered, complete response can publish a list.
+	// A complete page publishes only the route that returned it.
 	var scan int64
-	if spec.PartitionFilter == "" && offset == 0 && (spec.Unpaginated || !page.TotalUnknown && page.Page.Total <= limit) && len(params) == pagingParameters(params) {
-		started, err := spec.StartSweep(ctx, tx, account, revision, false)
+	complete := spec.PartitionFilter == "" && offset == 0 && (spec.Unpaginated || !page.TotalUnknown && page.Page.Total <= limit) && len(params) == pagingParameters(params)
+	if complete {
+		if complete, err = spec.HoldsWholeList(ctx, tx, account); err != nil {
+			return err
+		}
+	}
+	if complete {
+		started, err := spec.StartReadSweep(ctx, tx, account, revision, route)
 		if err != nil {
 			return err
 		}
@@ -38,12 +44,19 @@ func recordPage(ctx context.Context, tx pgx.Tx, account string, revision int64, 
 			scan = revision
 		}
 	}
-	if err := spec.StorePage(ctx, tx, account, page, revision, scan, false); err != nil {
+	store := spec.StorePage
+	if route == replica.AlternateRoute {
+		store = spec.StoreAlternatePage
+	}
+	if err := store(ctx, tx, account, page, revision, scan, false); err != nil {
 		return err
 	}
 	if scan != 0 {
-		if err := spec.CompleteSweep(ctx, tx, account, scan, page.Page.Total); err != nil {
+		if err := spec.CompleteRouteSweep(ctx, tx, account, scan, page.Page.Total, route); err != nil {
 			return err
+		}
+		if route == replica.AlternateRoute {
+			return nil
 		}
 		return spec.ObserveList(ctx, tx, account, nil)
 	}

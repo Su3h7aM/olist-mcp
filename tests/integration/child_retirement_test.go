@@ -122,8 +122,21 @@ func TestChildDeletionBySource(t *testing.T) {
 		product := `{"id":700,"descricao":"Product","sku":"P","situacao":"A","tipo":"V",`
 		w.detail(w.revision(), "products", 700, product+`"variacoes":[{"id":701},{"id":702}],"anexos":[{"id":1},{"id":2}]}`)
 		w.detail(w.revision(), "products", 700, product+`"variacoes":[{"id":701}],"anexos":[]}`)
-		w.expect("omitted", "product_variants", 1, 1)
+		requireCatalogueRows(t, w.pool, "products", firstReplicaAccount, 700, 701, 702)
+		if linked := w.count(`SELECT count(*) FROM replica.products WHERE account_id=$1 AND parent_product_id IS NOT NULL`); linked != 1 {
+			t.Fatalf("linked variants = %d, want 1", linked)
+		}
 		w.expect("empty", "product_attachments", 0, 2)
+	})
+
+	t.Run("self-parent variant", func(t *testing.T) {
+		w := childWriters{t, newOrderReplicaPool(t)}
+		w.detail(w.revision(), "products", 702, `{"id":702,"produtoPai":{"id":702}}`)
+		w.detail(w.revision(), "products", 700, `{"id":700,"variacoes":[{"id":700},{"id":702,"grade":["green"]}]}`)
+		if n := w.count(`SELECT count(*) FROM replica.products WHERE account_id=$1 AND olist_id=702
+ AND parent_product_id IS NULL AND detail#>>'{produtoPai,id}'='702' AND variant_grid='["green"]'`); n != 1 {
+			t.Fatalf("self-parent variant rows = %d, want 1", n)
+		}
 	})
 
 	t.Run("list item array", func(t *testing.T) {

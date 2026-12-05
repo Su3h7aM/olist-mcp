@@ -60,7 +60,7 @@ func TestDepositListShapes(t *testing.T) {
 			e, company, kind := startDeposit(t, body, nil)
 			var names string
 			for deadline := time.Now().Add(wait); names != loaded && time.Now().Before(deadline); {
-				if err := e.pool.QueryRow(t.Context(), `SELECT string_agg(name,',' ORDER BY olist_id) FROM replica.deposits WHERE account_id=$1`,
+				if err := e.pool.QueryRow(t.Context(), `SELECT string_agg(description,',' ORDER BY olist_id) FROM replica.deposits WHERE account_id=$1`,
 					e.ids[company]).Scan(&names); err != nil {
 					names = ""
 				}

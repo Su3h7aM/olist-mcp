@@ -60,7 +60,7 @@ func TestPurchaseOrderSync(t *testing.T) {
 			}
 			return &olist.Response{Status: http.StatusOK, Body: []byte(purchaseOrderBody(account, id, true))}, nil
 		case strings.HasPrefix(req.Path, "/contatos/"), strings.HasPrefix(req.Path, "/produtos/"),
-			strings.HasPrefix(req.Path, "/categorias/"), strings.HasPrefix(req.Path, "/notas/"):
+			strings.HasPrefix(req.Path, "/notas/"):
 			// The embedded reference is readable, but this fake account cannot open
 			// the referenced resource on its own.
 			return &olist.Response{Status: http.StatusForbidden}, nil
@@ -100,6 +100,10 @@ func TestPurchaseOrderSync(t *testing.T) {
 	})
 
 	t.Run("typed detail and embedded item", func(t *testing.T) {
+		var productCategoryExists bool
+		if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM replica.product_categories WHERE olist_id=5)`).Scan(&productCategoryExists); err != nil || productCategoryExists {
+			t.Fatalf("purchase order created a product category: %t, %v", productCategoryExists, err)
+		}
 		var status, number, date, discount, freight, productTotal, total, expectedDate, freightPayer string
 		var notes, internalNotes, pvFreight, installmentID, ledgerID, quantity, unitPrice, ipi, sku string
 		var installmentNumber, days, dueDate, amount, paymentMethod, installmentNotes string
@@ -107,11 +111,11 @@ func TestPurchaseOrderSync(t *testing.T) {
 		err := pool.QueryRow(ctx, `SELECT p.status,p.number,p.date::text,p.discount::text,p.freight::text,
  p.product_total::text,p.total::text,p.expected_date::text,p.freight_payer,p.notes,p.internal_notes,p.freight_amount::text,
  inst.olist_id::text,COALESCE(inst.accounting_account_id::text,''),inst.number::text,inst.days::text,inst.due_date::text,
- inst.amount::text,inst.payment_method,inst.notes,
+ inst.amount::text,inst.payment_instrument,inst.notes,
  c.olist_id,pc.olist_id,inv.olist_id,i.quantity::text,i.unit_price::text,i.ipi::text,pr.sku
  FROM replica.purchase_orders p
  JOIN replica.contacts c ON c.id=p.contact_id
- JOIN replica.product_categories pc ON pc.id=p.product_category_id
+ JOIN replica.revenue_expense_categories pc ON (pc.account_id,pc.id)=(p.account_id,p.revenue_expense_category_id)
  JOIN replica.invoices inv ON inv.id=p.invoice_id
  JOIN replica.purchase_order_items i ON i.purchase_order_id=p.id
  JOIN replica.purchase_order_installments inst ON inst.purchase_order_id=p.id AND inst.olist_id=101
@@ -141,7 +145,7 @@ func TestPurchaseOrderSync(t *testing.T) {
 		var live int
 		var amount, method string
 		var noLedger bool
-		if err := pool.QueryRow(ctx, `SELECT count(*) OVER (), i.amount::text, i.payment_method, i.accounting_account_id IS NULL
+		if err := pool.QueryRow(ctx, `SELECT count(*) OVER (), i.amount::text, i.payment_instrument, i.accounting_account_id IS NULL
  FROM replica.purchase_order_installments i JOIN replica.purchase_orders p ON p.id=i.purchase_order_id
  WHERE p.account_id=$1 AND p.olist_id=1 AND i.deleted_at IS NULL ORDER BY i.olist_id LIMIT 1`, firstReplicaAccount).Scan(&live, &amount, &method, &noLedger); err != nil ||
 			live != 2 || amount != "1234.56" || method != "pix" || !noLedger {
@@ -213,7 +217,7 @@ func TestPurchaseOrderSync(t *testing.T) {
 		assertSet := func(want bool) {
 			t.Helper()
 			var contact, category, invoice, product bool
-			if err := pool.QueryRow(ctx, `SELECT p.contact_id IS NOT NULL,p.product_category_id IS NOT NULL,
+			if err := pool.QueryRow(ctx, `SELECT p.contact_id IS NOT NULL,p.revenue_expense_category_id IS NOT NULL,
  p.invoice_id IS NOT NULL,i.product_id IS NOT NULL FROM replica.purchase_orders p
  JOIN replica.purchase_order_items i ON i.purchase_order_id=p.id
  WHERE p.account_id=$1 AND p.olist_id=1 AND i.ordinal=0`, firstReplicaAccount).Scan(&contact, &category, &invoice, &product); err != nil {

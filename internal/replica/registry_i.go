@@ -76,7 +76,7 @@ func parityGroupI() []ResourceSpec {
 			Resource: shipmentPackages, Parent: shipments, typedFields: shipmentPackageFields,
 			Relations: []ResourceRelation{
 				{"shipment_id", shipments}, {"order_id", Orders}, {"invoice_id", invoices},
-				{"contact_id", Contacts}, {"freight_method_id", freightMethods}, {"carrier_id", carriers},
+				{"contact_id", Contacts}, {"freight_method_id", freightMethods}, {"carrier_contact_id", Contacts},
 			},
 		},
 	}
@@ -217,7 +217,7 @@ func shipmentPackageReferences(item fields) ([]reference, error) {
 		{"invoice_id", invoices.Name, item["notaFiscal"]},
 		{"contact_id", Contacts.Name, item["destinatario"]},
 		{"freight_method_id", freightMethods.Name, logistics["formaFrete"]},
-		{"carrier_id", carriers.Name, logistics["transportador"]},
+		{"carrier_contact_id", Contacts.Name, logistics["transportador"]},
 	}
 	refs := make([]reference, 0, len(raws))
 	for _, raw := range raws {
@@ -251,7 +251,7 @@ func storeShipmentPackageLinks(ctx context.Context, tx Tx, account string, id, r
 	logistics := item.nested("logistica")
 	return storePayloadLinks(ctx, tx, shipmentPackages, account, id, revision, logistics, []payloadRelation{
 		{ResourceRelation{"freight_method_id", freightMethods}, "formaFrete", false},
-		{ResourceRelation{"carrier_id", carriers}, "transportador", false},
+		{ResourceRelation{"carrier_contact_id", Contacts}, "transportador", false},
 	})
 }
 

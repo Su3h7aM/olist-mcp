@@ -293,7 +293,7 @@ func TestStockSync(t *testing.T) {
 		var depositCompany string
 		var depositOlistID int64
 		var disregard bool
-		if err := pool.QueryRow(ctx, `SELECT d.company,d.disregard,r.olist_id FROM replica.stock_item_deposits d
+		if err := pool.QueryRow(ctx, `SELECT r.company,r.disregard,r.olist_id FROM replica.stock_item_deposits d
  JOIN replica.stock_items s ON s.account_id=d.account_id AND s.id=d.stock_item_id
  JOIN replica.deposits r ON r.account_id=d.account_id AND r.id=d.deposit_id
  WHERE d.account_id=$1 AND s.olist_id=800 AND d.olist_id=9`, account).Scan(&depositCompany, &disregard, &depositOlistID); err != nil {

@@ -65,7 +65,10 @@ func TestReviewedRoundTrip(t *testing.T) {
 		"pedidos/itens":              "order_items",
 		"pedidos/pagamento.parcelas": "order_installments",
 		"contatos/tipos":             "contact_types",
-		"produtos/variacoes/custos":  "product_variant_costs",
+		"produtos/variacoes/custos":  "product_costs",
+		"formas-pagamento":           "payment_forms",
+		"formas-recebimento":         "payment_forms",
+		"meios-recebimento":          "payment_channels",
 	} {
 		if got, ok := TableOf(source); !ok || got != want {
 			t.Errorf("table of %q = %q, %t, want %q", source, got, ok, want)
@@ -89,6 +92,12 @@ func TestAllReviewedEntriesRoundTrip(t *testing.T) {
 			continue
 		}
 		upstream, ok := d.Olist(key.Kind, key.Scope, english)
+		if key.Kind == Table && key.Scope == "" && (english == "payment_forms" || english == "contacts") {
+			if ok {
+				t.Errorf("%s must have no unique upstream source, got %q", english, upstream)
+			}
+			continue
+		}
 		if !ok || upstream != key.Olist {
 			t.Errorf("%s round trip = %q", key, upstream)
 		}
@@ -175,5 +184,23 @@ path_parameter	-	"numeroPedido"	order_number
 	}
 	if _, _, err := ReviewInventory(items, review); err == nil || !strings.Contains(err.Error(), "same Gateway template") {
 		t.Fatalf("path ambiguity: %v", err)
+	}
+}
+
+func TestOnlyAllowedSourcesShareATable(t *testing.T) {
+	d := &Dictionary{forward: map[Key]string{}, reverse: map[Key]string{}}
+	for _, source := range sharedTables["payment_forms"] {
+		if err := d.add(Key{Table, "", source}, "payment_forms"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := d.add(Key{Table, "", "contatos"}, "payment_forms"); err == nil {
+		t.Error("a third source shares payment_forms")
+	}
+	if err := d.add(Key{Table, "", "vendedores"}, "sellers"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.add(Key{Table, "", "usuarios"}, "sellers"); err == nil {
+		t.Error("two sources share sellers")
 	}
 }

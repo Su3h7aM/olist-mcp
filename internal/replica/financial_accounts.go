@@ -19,13 +19,15 @@ const (
 // FinancialAccount describes the list and detail shapes for an Olist bill.
 type FinancialAccount struct {
 	Resource
-	ListOperation, DetailOperation, MarkerOperation          string
-	detailContact, methodField, methodResource, methodColumn string
+	ListOperation, DetailOperation, MarkerOperation string
+	detailContact, formField, formColumn            string
+	// Only receivables link to an account-specific payment form.
+	formResource string
 }
 
 var ReceivableAccount = FinancialAccount{
 	Resource: Receivables, ListOperation: ListReceivables, DetailOperation: GetReceivable, MarkerOperation: GetReceivableMarkers,
-	detailContact: "cliente", methodField: "formaRecebimento", methodResource: receivingMethods.Name, methodColumn: "receiving_method_id",
+	detailContact: "cliente", formField: "formaRecebimento", formResource: PaymentForms.Name, formColumn: "payment_form_id",
 }
 
 func receivableUpdatedAt(f fields) (*time.Time, error) {
@@ -62,8 +64,8 @@ func (r FinancialAccount) Dependencies(body []byte) ([]Dependency, error) {
 		return nil, err
 	}
 	deps := make([]Dependency, 0, 2)
-	for _, pair := range []struct{ resource, field string }{{Contacts.Name, r.detailContact}, {r.methodResource, r.methodField}} {
-		if id := ReferenceID(f[pair.field]); id > 0 {
+	for _, pair := range []struct{ resource, field string }{{Contacts.Name, r.detailContact}, {r.formResource, r.formField}} {
+		if id := ReferenceID(f[pair.field]); pair.resource != "" && id > 0 {
 			deps = append(deps, Dependency{Resource: pair.resource, ID: id})
 		}
 	}
@@ -137,33 +139,40 @@ func (r FinancialAccount) StoreDetail(ctx context.Context, tx Tx, account string
 	if err != nil {
 		return err
 	}
-	categoryRef, err := olistReference(f["categoria"])
+	categoryRef, err := olistReference(f[financeCategory.path])
 	if err != nil {
 		return err
 	}
-	category, err := StoreReference(ctx, tx, account, revenueExpenseCategories.Name, revision, categoryRef, false)
-	if err != nil {
-		return err
-	}
-	methodRef, err := olistReference(f[r.methodField])
-	if err != nil {
-		return err
-	}
-	method, err := StoreReference(ctx, tx, account, r.methodResource, revision, methodRef, false)
+	category, err := StoreReference(ctx, tx, account, financeCategory.Target.Name, revision, categoryRef, false)
 	if err != nil {
 		return err
 	}
 	typed := r.typedProjection(true, "c", "detail")
+	args := []any{account, id, body, revision, contact, category}
+	if r.formResource != "" {
+		formRef, err := olistReference(f[r.formField])
+		if err != nil {
+			return err
+		}
+		form, err := StoreReference(ctx, tx, account, r.formResource, revision, formRef, false)
+		if err != nil {
+			return err
+		}
+		typed.columns += "," + r.formColumn
+		typed.values += ",$7"
+		typed.assignments += "," + referenceAssignment("c", r.formColumn, "detail", r.formField)
+		args = append(args, form)
+	}
 	statement := fmt.Sprintf(`INSERT INTO %s AS c
- (account_id,olist_id,detail,raw,revision,contact_id,revenue_expense_category_id,%s,detail_checked_at%s)
- SELECT $1,$2,$3,$3,$4,$5,$6,$7,statement_timestamp()%s FROM (SELECT $3::jsonb r) s
+ (account_id,olist_id,detail,raw,revision,contact_id,revenue_expense_category_id,detail_checked_at%s)
+ SELECT $1,$2,$3,$3,$4,$5,$6,statement_timestamp()%s FROM (SELECT $3::jsonb r) s
  ON CONFLICT (account_id,olist_id) DO UPDATE SET
  detail=excluded.detail,raw=excluded.raw,revision=excluded.revision,synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0,
- detail_checked_at=excluded.detail_checked_at,detail_pending=false,%s,%s,%s%s
+ detail_checked_at=excluded.detail_checked_at,detail_pending=false,%s,%s%s
  WHERE replica.observation_is_current(c.revision,excluded.revision,c.olist_updated_at,excluded.olist_updated_at)`,
-		r.Table(), r.methodColumn, typed.columns, typed.values, referenceAssignment("c", "contact_id", "detail", r.detailContact),
-		referenceAssignment("c", "revenue_expense_category_id", "detail", "categoria"), referenceAssignment("c", r.methodColumn, "detail", r.methodField), typed.assignments)
-	_, err = tx.Exec(ctx, statement, account, id, body, revision, contact, category, method)
+		r.Table(), typed.columns, typed.values, referenceAssignment("c", "contact_id", "detail", r.detailContact),
+		referenceAssignment("c", financeCategory.Column, "detail", financeCategory.path), typed.assignments)
+	_, err = tx.Exec(ctx, statement, args...)
 	return err
 }
 

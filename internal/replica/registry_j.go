@@ -25,10 +25,7 @@ var (
 )
 
 var priceListTypedFields = []typedField{
-	// An embedded price list (order detail, ListaPrecoResponseModel) carries
-	// nome; the list and the detail carry descricao.
-	{column: "name", detailPath: "descricao", listPath: "nome"},
-	{column: "description", detailPath: "descricao"},
+	descriptionWithEmbeddedName,
 	{column: "markup_discount_percentage", detailPath: "acrescimoDesconto", cast: "numeric"},
 }
 
@@ -59,11 +56,11 @@ func parityGroupJ() []ResourceSpec {
 		},
 		{
 			Resource: priceListExceptions, Parent: priceLists, typedFields: priceListExceptionTypedFields,
-			Relations: []ResourceRelation{{"price_list_id", priceLists}, {"product_id", Products}},
+			Relations: []ResourceRelation{{"price_list_id", priceLists}, {"product_id", Products}, {"service_id", Services}},
 		},
 		{
 			Resource: orderInstallments, Parent: Orders, typedFields: orderInstallmentTypedFields,
-			Relations: []ResourceRelation{{"order_id", Orders}, {"receiving_method_id", receivingMethods}, {"payment_method_id", paymentMethods}},
+			Relations: []ResourceRelation{{"order_id", Orders}, {"payment_form_id", PaymentForms}, {"payment_channel_id", paymentChannels}},
 		},
 	}
 }
@@ -196,10 +193,18 @@ func storeOrdinalLinkRow(ctx context.Context, tx Tx, account string, child Resou
 	}
 	typed := projectFields(spec.typedFields, true, "c", "raw")
 	var columns, values, assignments strings.Builder
+	next := 6
 	for i, key := range keys {
-		columns.WriteString("," + key.column)
-		fmt.Fprintf(&values, ",$%d", i+6)
-		assignments.WriteString("," + referenceAssignment("c", key.column, "raw", key.key))
+		linked := []string{key.column}
+		if resolved[i] == Products.Name {
+			linked = catalogueColumns
+		}
+		for _, column := range linked {
+			columns.WriteString("," + column)
+			fmt.Fprintf(&values, ",$%d", next)
+			assignments.WriteString("," + referenceAssignment("c", column, "raw", key.key))
+			next++
+		}
 	}
 	statement := `INSERT INTO ` + child.Table() + ` AS c
  (account_id,` + parentColumn + `,ordinal,raw,revision,synced_at,missed_scans` + typed.columns + columns.String() + `)
@@ -212,6 +217,14 @@ func storeOrdinalLinkRow(ctx context.Context, tx Tx, account string, child Resou
 		value, err := olistReference(entry[key.key])
 		if err != nil {
 			return err
+		}
+		if resolved[i] == Products.Name {
+			link, err := storeCatalogueReference(ctx, tx, account, revision, value, "")
+			if err != nil {
+				return err
+			}
+			args = append(args, link.product, link.service)
+			continue
 		}
 		target, err := StoreReference(ctx, tx, account, resolved[i], revision, value, false)
 		if err != nil {
@@ -226,8 +239,8 @@ func storeOrdinalLinkRow(ctx context.Context, tx Tx, account string, child Resou
 var priceListExceptionKeys = []linkKey{{"product_id", "idProduto"}}
 
 var orderInstallmentKeys = []linkKey{
-	{"receiving_method_id", "formaRecebimento"},
-	{"payment_method_id", "meioPagamento"},
+	{"payment_form_id", "formaRecebimento"},
+	{"payment_channel_id", "meioPagamento"},
 }
 
 // storePriceListExceptionRow upserts one exception, keyed by its position in

@@ -150,11 +150,11 @@ func storeFinanceFields(ctx context.Context, tx Tx, r Resource, account string, 
 func storePayloadLinks(ctx context.Context, tx Tx, r Resource, account string, id, revision int64, item fields, refs []payloadRelation) error {
 	for _, ref := range refs {
 		if payload := item[ref.path]; payload != nil {
-			value, err := olistReference(payload)
+			link, err := referenceOf(ref.Column, ref.Target.Name, payload)
 			if err != nil {
 				return err
 			}
-			key, err := StoreReference(ctx, tx, account, ref.Target.Name, revision, value, false)
+			key, err := link.store(ctx, tx, account, revision)
 			if err != nil {
 				return err
 			}

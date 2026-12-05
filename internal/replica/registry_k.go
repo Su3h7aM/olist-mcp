@@ -72,7 +72,7 @@ var quoteItemTypedFields = []typedField{
 
 var quoteRelations = []ResourceRelation{
 	{"contact_id", Contacts}, {"price_list_id", priceLists}, {"transaction_type_id", transactionTypes},
-	{"seller_id", sellers}, {"carrier_id", carriers}, {"shipping_method_id", shippingMethods},
+	{"seller_id", sellers}, {"carrier_contact_id", Contacts}, {"shipping_method_id", shippingMethods},
 	{"freight_method_id", freightMethods},
 }
 
@@ -89,11 +89,11 @@ func parityGroupK() []ResourceSpec {
 		},
 		{
 			Resource: quoteItems, Parent: quotes, typedFields: quoteItemTypedFields,
-			Relations: []ResourceRelation{{"quote_id", quotes}, {"product_id", Products}},
+			Relations: []ResourceRelation{{"quote_id", quotes}, {"product_id", Products}, {"service_id", Services}},
 		},
 		{
 			Resource: quoteTemplateItems, Parent: quoteTemplates, typedFields: quoteItemTypedFields,
-			Relations: []ResourceRelation{{"quote_template_id", quoteTemplates}, {"product_id", Products}},
+			Relations: []ResourceRelation{{"quote_template_id", quoteTemplates}, {"product_id", Products}, {"service_id", Services}},
 		},
 		{
 			// The template list is the complete record, so every field keeps its
@@ -192,7 +192,7 @@ var quoteReferenceSpecs = []quoteReferenceSpec{
 	{"price_list_id", priceLists.Name, "listaPreco", false},
 	{"transaction_type_id", transactionTypes.Name, "naturezaOperacao", false},
 	{"seller_id", sellers.Name, "vendedor", false},
-	{"carrier_id", carriers.Name, "id", true},
+	{"carrier_contact_id", Contacts.Name, "id", true},
 	{"shipping_method_id", shippingMethods.Name, "idFormaEnvio", true},
 	{"freight_method_id", freightMethods.Name, "idFormaFrete", true},
 }
@@ -253,7 +253,7 @@ func storeQuoteLinks(ctx context.Context, tx Tx, account string, r Resource, id,
 			continue
 		}
 		if ref.value.ID() > 0 {
-			key, err := StoreReference(ctx, tx, account, ref.resource, revision, ref.value, false)
+			key, err := ref.store(ctx, tx, account, revision)
 			if err != nil {
 				return err
 			}
@@ -333,25 +333,22 @@ func (r Resource) storeQuoteItemRow(ctx context.Context, tx Tx, account string, 
 	if err != nil {
 		return false, err
 	}
-	var productID *int64
+	var link catalogueLink
 	if product.ID() > 0 {
-		productID, err = StoreReference(ctx, tx, account, Products.Name, revision, product, false)
+		link, err = storeCatalogueReference(ctx, tx, account, revision, product, itemType(product.Body()))
 		if err != nil {
 			return false, err
-		}
-		if productID == nil {
-			return false, telemetry.NewCause("unknown quote item product")
 		}
 	}
 	typed := r.typedProjection(true, "i", "raw")
 	tag, err := tx.Exec(ctx, `INSERT INTO `+r.Table()+` AS i
- (account_id,`+column+`,ordinal,raw,revision,synced_at,missed_scans,product_id`+typed.columns+`)
- SELECT $1,$2,$3,r,$5,statement_timestamp(),0,$6`+typed.values+` FROM (SELECT $4::jsonb r) item
+ (account_id,`+column+`,ordinal,raw,revision,synced_at,missed_scans,product_id,service_id`+typed.columns+`)
+ SELECT $1,$2,$3,r,$5,statement_timestamp(),0,$6,$8`+typed.values+` FROM (SELECT $4::jsonb r) item
  ON CONFLICT (account_id,`+column+`,ordinal) DO UPDATE SET raw=excluded.raw,revision=excluded.revision,
  synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0,
- product_id=CASE WHEN $7 THEN excluded.product_id ELSE i.product_id END`+typed.assignments+`
+ `+catalogueObserved("i", "$7")+typed.assignments+`
  WHERE replica.observation_is_current(i.revision,excluded.revision,NULL,NULL)`,
-		account, parentID, ordinal, json.RawMessage(body), revision, productID, product.Present())
+		account, parentID, ordinal, json.RawMessage(body), revision, link.product, product.Present(), link.service)
 	return tag.RowsAffected() == 1, err
 }
 

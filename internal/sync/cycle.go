@@ -80,7 +80,7 @@ func (s cycle) runList(ctx context.Context, work *jobs.Work) (err error) {
 		switch {
 		case state.Confirm != nil:
 			err = s.confirmSweepMisses(ctx, work, &state, now)
-		case s.spec.PartitionFilter != "" && !state.Partition.Active:
+		case partitioned(s.spec) && !state.Partition.Active:
 			err = s.start(ctx, work, state, now)
 		default:
 			err = s.list(ctx, work, state, now)
@@ -249,7 +249,7 @@ func (s *cycle) start(ctx context.Context, work *jobs.Work, previous Checkpoint,
 	state.Stage, state.Started = StageList, now
 	state.Offset, state.Total, state.Sweep, state.ListPages = 0, 0, 0, 0
 	state.Related, state.Confirm = nil, nil
-	state.Partition = listPartition{Active: s.spec.PartitionFilter != ""}
+	state.Partition = listPartition{Active: partitioned(s.spec)}
 	state.Parent, state.ParentCursor, state.ParentOffset, state.ParentTotal, state.ParentRevision = 0, 0, 0, 0, 0
 	if s.spec.StoreParentPage != nil {
 		// A list that names its parent sweeps the parents instead of one list.
@@ -287,37 +287,57 @@ func (s *cycle) start(ctx context.Context, work *jobs.Work, previous Checkpoint,
 }
 
 func (s *cycle) list(ctx context.Context, work *jobs.Work, state Checkpoint, now time.Time) (failure error) {
-	params := make(url.Values)
-	offset, partitions, err := s.listParameters(state, params)
-	if err != nil {
-		return err
-	}
-	var res *olist.Response
-	defer func() { failure = observationFailure(failure, s.spec.ListOperation, res, 0, &offset) }()
-	if !s.spec.Unpaginated {
-		params.Set("limit", strconv.Itoa(PageSize))
-		params.Set("offset", strconv.FormatInt(offset, 10))
-	}
 	incremental := state.Sweep == 0
-	if incremental {
-		params.Set(s.spec.UpdateFilter, s.spec.FormatUpdate(state.Watermark.Add(-updateOverlap)))
+	routed := len(s.spec.ListRoutes()) > 1
+	var request listRequest
+	var revision int64
+	var res *olist.Response
+	defer func() { failure = observationFailure(failure, request.operation, res, 0, &request.offset) }()
+	for {
+		params := make(url.Values)
+		var err error
+		if request, err = s.listParameters(state, params); err != nil {
+			return err
+		}
+		if !s.spec.Unpaginated {
+			params.Set("limit", strconv.Itoa(PageSize))
+			params.Set("offset", strconv.FormatInt(request.offset, 10))
+		}
+		if incremental {
+			params.Set(s.spec.UpdateFilter, s.spec.FormatUpdate(state.Watermark.Add(-updateOverlap)))
+		}
+		if revision, err = replica.ReserveRevision(ctx, s.pool); err != nil {
+			return err
+		}
+		if res, err = s.read(ctx, work.AccountID, request.operation, nil, params); err != nil {
+			return err
+		}
+		if res.Status != http.StatusForbidden || !routed || request.route != replica.PrimaryRoute {
+			break
+		}
+		state.refusePrimaryRoute()
 	}
-	revision, err := replica.ReserveRevision(ctx, s.pool)
-	if err != nil {
-		return err
+	// The sweep ends without the alternate list when only that route is refused.
+	// A refusal of both routes fails like the refusal of any list.
+	refused := routed && res.Status == http.StatusForbidden && !state.Partition.PrimaryRefused
+	var page replica.ListPage
+	done := refused
+	if refused {
+		state.Partition.AlternateRefused = true
+	} else {
+		if res.Status != http.StatusOK {
+			return errUpstreamStatus
+		}
+		var err error
+		if page, err = s.spec.DecodePage(res.Body, PageSize, request.offset); err != nil {
+			return err
+		}
+		done = state.advanceList(&page, request.offset, request.parts, s.spec.Unpaginated)
+		if routed {
+			// Each route has its own positions.
+			page.Page.Offset = request.offset
+		}
 	}
-	res, err = s.read(ctx, work.AccountID, s.spec.ListOperation, nil, params)
-	if err != nil {
-		return err
-	}
-	if res.Status != http.StatusOK {
-		return errUpstreamStatus
-	}
-	page, err := s.spec.DecodePage(res.Body, PageSize, offset)
-	if err != nil {
-		return err
-	}
-	done := state.advanceList(&page, offset, partitions, s.spec.Unpaginated)
 	if !done && state.ListPages >= maxListPages {
 		return telemetry.NewCause("list exceeds page limit")
 	}
@@ -325,6 +345,7 @@ func (s *cycle) list(ctx context.Context, work *jobs.Work, state Checkpoint, now
 	// leases of the list do the checks, so this lease only stores its page.
 	confirm := false
 	if done && !incremental && s.spec.Detail.Operation != "" {
+		var err error
 		if _, confirm, err = s.spec.NextSweepMiss(ctx, s.pool, work.AccountID, state.Sweep, 0, page.IDs()); err != nil {
 			return err
 		}
@@ -335,20 +356,27 @@ func (s *cycle) list(ctx context.Context, work *jobs.Work, state Checkpoint, now
 				return err
 			}
 		}
-		return s.spec.StorePage(ctx, tx, work.AccountID, page, revision, state.Sweep, incremental)
+		if refused {
+			return nil
+		}
+		store := s.spec.StorePage
+		if request.route == replica.AlternateRoute {
+			store = s.spec.StoreAlternatePage
+		}
+		return store(ctx, tx, work.AccountID, page, revision, state.Sweep, incremental)
 	}
 	if !done || confirm {
 		if confirm {
 			state.Confirm = &sweepConfirmation{}
 		}
-		return s.saveCheckpoint(work, now, true, func(ctx context.Context, tx jobs.Tx) (json.RawMessage, error) {
+		return s.saveCheckpoint(work, now, !refused, func(ctx context.Context, tx jobs.Tx) (json.RawMessage, error) {
 			if err := store(ctx, tx); err != nil {
 				return nil, err
 			}
 			return s.encodeProgress(state)
 		})
 	}
-	return s.publishList(ctx, work, state, now, true, store)
+	return s.publishList(ctx, work, state, now, !refused, store)
 }
 
 // publishList completes a list run. store writes what the lease read, if
@@ -369,7 +397,8 @@ func (s *cycle) publishList(ctx context.Context, work *jobs.Work, state Checkpoi
 		if state.Confirm != nil {
 			checked = *state.Confirm
 		}
-		count, err := s.spec.Resource.PublishSweep(ctx, tx, work.AccountID, state.Sweep, checked.Missing, checked.Retained)
+		count, err := s.spec.Resource.PublishSweep(ctx, tx, work.AccountID, state.Sweep, checked.Missing, checked.Retained,
+			state.Partition.refusedRoutes()...)
 		completed.Total = count
 		return err
 	}

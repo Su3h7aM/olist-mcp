@@ -39,7 +39,7 @@ func (r *ReadThrough) Record(ctx context.Context, account, operation string, id,
 	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
 		for _, spec := range r.specs {
 			switch {
-			case operation == spec.ListOperation && spec.ListOperation != "" && spec.StoreParentPage == nil:
+			case spec.ListOperation != "" && (operation == spec.ListOperation || operation == spec.AlternateListOperation) && spec.StoreParentPage == nil:
 				// A list that names its parent needs a sweep of every parent, and
 				// no account-wide page or sweep table exists for it.
 				stage = StageList
@@ -51,12 +51,13 @@ func (r *ReadThrough) Record(ctx context.Context, account, operation string, id,
 				if operation == replica.ListPayables && len(params) != pagingParameters(params) {
 					return nil
 				}
-				return recordPage(ctx, tx, account, revision, params, body, spec)
-			case operation == spec.Detail.Operation && spec.Detail.Store != nil && len(params) == 0:
-				stage = StageDetail
-				return storeObservedDetail(ctx, tx, account, spec, id, revision, body)
-			case operation == spec.Detail.Operation && operation != "" && spec.Reference && len(params) == 0:
+				return recordPage(ctx, tx, account, revision, params, body, spec, spec.ListRoute(operation))
+			case spec.Detail.Operation != "" && (operation == spec.Detail.Operation || operation == spec.AlternateDetailOperation) &&
+				(spec.Detail.Store != nil || spec.Reference) && len(params) == 0:
 				stage = stageReference
+				if spec.Detail.Store != nil {
+					stage = StageDetail
+				}
 				return storeObservedDetail(ctx, tx, account, spec, id, revision, body)
 			case operation == spec.MarkerOperation && spec.StoreMarkers != nil && len(params) == 0:
 				stage = "markers"

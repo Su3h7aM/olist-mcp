@@ -11,7 +11,7 @@ var (
 	financialAccounts = groupCResource("financial_accounts", "Financial accounts", cadenceReference)
 	bankAccounts      = groupCResource("bank_accounts", "Bank accounts", cadenceReference)
 	users             = groupCResource("users", "Users", cadenceReference)
-	services          = groupCResource("services", "Services", cadenceReference)
+	Services          = groupCResource("services", "Services", cadenceReference)
 	companyDetails    = groupCResource("company_details", "Company details", cadenceReference)
 	crmStages         = groupCResource("crm_stages", "CRM stages", cadenceReference)
 	crmSubjects       = groupCResource("crm_subjects", "CRM subjects", cadenceDocuments)
@@ -20,7 +20,6 @@ var (
 var (
 	financialStatus       = typedField{column: "status", detailPath: "situacao", enum: schemaProperties + "ListagemContasFinanceirasResponseModel/properties/situacao", customEnum: true}
 	userType              = typedField{column: "type", detailPath: "tipo", enum: schemaProperties + "UsuarioModelResponse/properties/tipo", customEnum: true}
-	serviceStatus         = typedField{column: "status", detailPath: "situacao", enum: "query/ListarServicosAction/situacao", enumAliases: map[string]string{"ATIVO": "A"}, customEnum: true}
 	companyTaxRegime      = typedField{column: "tax_regime", detailPath: "regimeTributario", enum: schemaProperties + "ObterInfoContaModelResponse/properties/regimeTributario", customEnum: true}
 	crmNextActionType     = typedField{column: "next_action_type", detailPath: "proximaAcao,tipo", enum: schemaProperties + "CrmProximaAcaoModel/properties/tipo", customEnum: true, listOnly: true}
 	crmCustomerPersonType = typedField{column: "customer_person_type", detailPath: "cliente,tipoPessoa", enum: schemaProperties + "CrmClienteResumoModel/properties/tipoPessoa", customEnum: true}
@@ -36,9 +35,9 @@ func groupCResources() []ResourceSpec {
 		return ResourceSpec{Resource: r, Reference: true, ListOperation: operation,
 			DecodePage: decodeReferencePage, StorePage: r.storeStandaloneReferencePage}
 	}
-	withDetail := func(r Resource, listOperation, detailOperation, nameField string) ResourceSpec {
+	withDetail := func(r Resource, listOperation, detailOperation string, label typedField) ResourceSpec {
 		spec := list(r, listOperation)
-		spec.typedFields = []typedField{{column: "name", detailPath: nameField}}
+		spec.typedFields = []typedField{label}
 		spec.Detail = DetailPolicy{
 			Operation: detailOperation, PendingPredicate: detailPending,
 			MissingFields: ",detail_loaded=false",
@@ -47,26 +46,35 @@ func groupCResources() []ResourceSpec {
 		return spec
 	}
 	financial := list(financialAccounts, "ListarContasFinanceirasAction")
-	financial.typedFields = []typedField{financialStatus}
+	financial.typedFields = []typedField{descriptionWithEmbeddedName, financialStatus}
 	financial.StorePage = financialAccounts.storeFinancialAccounts
 	userList := list(users, "ListarUsuariosAction")
-	userList.typedFields = []typedField{userType}
+	userList.typedFields = []typedField{{column: "name", detailPath: "nome"}, userType}
 	userList.StorePage = users.storeUsers
-	stages := withDetail(crmStages, "ListarCrmEstagiosAction", "ObterCrmEstagioAction", "descricao")
+	stages := withDetail(crmStages, "ListarCrmEstagiosAction", "ObterCrmEstagioAction", descriptionWithEmbeddedName)
 	stages.DecodePage = decodeCRMStagePage
-	service := withDetail(services, "ListarServicosAction", "ObterServicoAction", "nome")
-	service.typedFields = append(service.typedFields, serviceStatus, typedField{column: "price", detailPath: "preco", cast: "numeric", money: true, generated: true})
+	service := withDetail(Services, ListServices, GetService, typedField{column: "name", detailPath: "nome"})
+	// A service that only an item names has the item description as its name.
+	service.typedFields = []typedField{{column: "name", detailPath: "nome",
+		transform: func(value string) string { return "COALESCE(" + value + ",r#>>'{descricao}')" }}}
 	service.StorePage, service.Detail.Store = storeServicePage, storeServiceDetail
-	subjects := withDetail(crmSubjects, "ListarCrmAssuntosAction", "ObterCrmAssuntoAction", "assunto")
+	service.typedFields = append(service.typedFields, serviceStatusCodes.field(typedField{
+		column: "status", detailPath: "situacao",
+		transform: func(value string) string { return "replica.service_status_code(" + value + ")" },
+	}), typedField{column: "price", detailPath: "preco", cast: "numeric", money: true, generated: true})
+	subjects := withDetail(crmSubjects, "ListarCrmAssuntosAction", "ObterCrmAssuntoAction", typedField{column: "subject", detailPath: "assunto", preferDetail: true})
 	subjects.typedFields = append(subjects.typedFields, crmNextActionType, crmCustomerPersonType, crmCustomerStatus)
 	subjects.StorePage, subjects.Detail.Store = storeCRMSubjectPage, storeCRMSubjectDetail
 	subjects.Detail.PendingDate = "COALESCE(olist_updated_at, date::timestamp AT TIME ZONE 'America/Sao_Paulo')"
 	subjects.Relations = []ResourceRelation{crmSubjectContact.ResourceRelation, crmSubjectStage.ResourceRelation}
 	subjects.listReferencePaths = payloadListReferencePaths(crmSubjectContact, crmSubjectStage)
+	bank := list(bankAccounts, "ListarContasBancariasAction")
+	bank.typedFields = []typedField{descriptionWithEmbeddedName}
+	categories := list(revenueExpenseCategories, "ListarCategoriasReceitaDespesaAction")
+	categories.typedFields = []typedField{descriptionWithEmbeddedName}
 	return []ResourceSpec{
-		financial, list(bankAccounts, "ListarContasBancariasAction"),
-		list(revenueExpenseCategories, "ListarCategoriasReceitaDespesaAction"),
-		withDetail(intermediaries, "ListarIntermediadoresAction", "ObterIntermediadorAction", "nome"),
+		financial, bank, categories,
+		withDetail(intermediaries, "ListarIntermediadoresAction", "ObterIntermediadorAction", typedField{column: "name", detailPath: "nome"}),
 		userList, service,
 		{Resource: companyDetails, Singleton: true, ListOperation: "ObterInfoContaAction", Unpaginated: true,
 			DecodePage: decodeCompanyDetails, StorePage: storeCompanyDetails, typedFields: []typedField{companyTaxRegime}},

@@ -76,7 +76,7 @@ func English(kind Kind, scope, olist string) (string, bool) {
 }
 
 // Olist returns the upstream name for a reviewed name in the given scope.
-// Module has only forward lookups because tags can share a permission module.
+// A name shared by several upstream sources has no reverse lookup.
 func Olist(kind Kind, scope, english string) (string, bool) {
 	return dictionary().Olist(kind, scope, english)
 }
@@ -112,7 +112,30 @@ func (d *Dictionary) English(kind Kind, scope, olist string) (string, bool) {
 
 func (d *Dictionary) Olist(kind Kind, scope, english string) (string, bool) {
 	value, ok := d.reverse[Key{kind, scope, english}]
-	return value, ok
+	return value, ok && (kind != Table || value != "")
+}
+
+// sharedTables lists the tables that more than one upstream source supplies by
+// design. All other tables have one source. A child source is its parent path and
+// its field path.
+var sharedTables = map[string][]string{
+	"contacts":      {"contatos", "transportador"},
+	"payment_forms": {"formas-pagamento", "formas-recebimento"},
+	"product_costs": {"produtos/custos", "produtos/variacoes/custos"},
+	"products":      {"produtos", "produtos/variacoes"},
+}
+
+// tableSource names the upstream source of a table row.
+func tableSource(scope, olist string) string {
+	if scope == "" {
+		return olist
+	}
+	return scope + "/" + olist
+}
+
+// sharesTable reports whether a source is an allowed source of a shared table.
+func sharesTable(table, source string) bool {
+	return slices.Contains(sharedTables[table], source)
 }
 
 func (d *Dictionary) add(key Key, english string) error {
@@ -122,7 +145,14 @@ func (d *Dictionary) add(key Key, english string) error {
 	}
 	reverse := Key{key.Kind, key.Scope, english}
 	if other, exists := d.reverse[reverse]; exists && other != key.Olist {
-		return fmt.Errorf("%s and %q both map to %q", key, other, english)
+		// An empty source marks a table that two allowed sources already share.
+		if key.Kind != Table || !sharesTable(english, tableSource(key.Scope, key.Olist)) ||
+			other != "" && !sharesTable(english, tableSource(key.Scope, other)) {
+			return fmt.Errorf("%s and %q both map to %q", key, other, english)
+		}
+		d.forward[key] = english
+		d.reverse[reverse] = ""
+		return nil
 	}
 	d.forward[key] = english
 	d.reverse[reverse] = key.Olist

@@ -106,7 +106,7 @@ func parityGroupP() []ResourceSpec {
 		{
 			Resource: pickingOrderItems, Parent: PickingOrders, typedFields: pickingItemTypedFields,
 			// The parent relation comes first: ParentColumn names it (D0073).
-			Relations: []ResourceRelation{{"picking_order_id", PickingOrders}, {"product_id", Products}},
+			Relations: []ResourceRelation{{"picking_order_id", PickingOrders}, {"product_id", Products}, {"service_id", Services}},
 		},
 	}
 }
@@ -293,18 +293,18 @@ func storePickingOrderItem(ctx context.Context, tx Tx, account string, pickingOr
 	if err != nil {
 		return false, err
 	}
-	product, err := StoreReference(ctx, tx, account, Products.Name, revision, productRef, false)
+	link, err := storeCatalogueReference(ctx, tx, account, revision, productRef, itemType(productRef.Body()))
 	if err != nil {
 		return false, err
 	}
 	typed := pickingOrderItems.typedProjection(true, "i", "raw")
 	_, err = tx.Exec(ctx, `INSERT INTO `+pickingOrderItems.Table()+` AS i
- (account_id,picking_order_id,ordinal,raw,revision,synced_at,missed_scans,product_id`+typed.columns+`)
- SELECT $1,$2,$3,r,$5,statement_timestamp(),0,$6`+typed.values+`
+ (account_id,picking_order_id,ordinal,raw,revision,synced_at,missed_scans,product_id,service_id`+typed.columns+`)
+ SELECT $1,$2,$3,r,$5,statement_timestamp(),0,$6,$7`+typed.values+`
  FROM (SELECT $4::jsonb r) item
  ON CONFLICT (account_id,picking_order_id,ordinal) DO UPDATE SET picking_order_id=excluded.picking_order_id,raw=excluded.raw,
- revision=excluded.revision,synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0,`+referenceAssignment("i", "product_id", "raw", "produto")+typed.assignments+`
+ revision=excluded.revision,synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0,`+catalogueAssignment("i", "raw", "produto")+typed.assignments+`
  WHERE replica.observation_is_current(i.revision,excluded.revision,NULL,NULL)`,
-		account, pickingOrderID, ordinal, body, revision, product)
+		account, pickingOrderID, ordinal, body, revision, link.product, link.service)
 	return true, err
 }

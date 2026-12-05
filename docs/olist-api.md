@@ -16,6 +16,52 @@ Do not add a fact here without a source. Facts that need a live test are marked 
 - In the canonical OpenAPI, `GET /pedidos`, `GET /contatos` and `GET /produtos` do not document an ID cursor or guarantee ID order. The order list exposes a customer ID in `cliente.id`. It has no customer ID or product ID query parameter. `GET /pedidos/{idPedido}` exposes product IDs in `itens[].produto.id`. The contact and product lists accept partial `nome`. The product list accepts `codigo` for product code, and returns the SKU as `sku`.
 - The changelog is listed in `llms.txt` (latest entry: 3.1.20).
 
+## Observed list order
+
+The pilot tested the first page of up to 100 items on one account on 2026-12-05.
+
+| Route | Result without `orderBy` |
+|---|---|
+| `/pedidos`, `/contatos`, `/notas`, `/caixa`, `/contas-receber`, `/contas-pagar`, `/ordem-compra` | Descending ID |
+| `/produtos`, `/estoque`, `/vendedores` | Ascending ID (`idProduto` for stock) |
+| `/ordem-servico` | HTTP 400 without a filter or `orderBy` |
+
+For `/ordem-servico`, the sync sends `situacao` on every page. One sweep reads each `situacao` value of the contract.
+
+The pilot verified that `orderBy=asc` and `orderBy=desc` sort by ID on `/contatos`, `/notas` and `/caixa`. `/pedidos`, `/contas-receber` and `/ordem-servico` also returned the requested ID order. Their results left the sort key unconfirmed because the other fields followed the same order. The replica positions suggest that `/orcamentos` sorts by date, but this is unconfirmed.
+
+On the pilot account, a stock movement did not change `dataAlteracao` on `/estoque`. The filter followed the product change time and missed a product with newer stock movements. The stock sync uses full sweeps.
+
+## Update filters and deleted records
+
+The pilot checked these rules on 2026-12-05.
+
+- The order filter `dataAtualizacao` uses `America/Sao_Paulo` time with one-second precision. It accepts `YYYY-MM-DD HH:MM:SS` or `YYYY-MM-DD`. A date alone starts at local midnight.
+- Olist sets `situacao=E` when a contact or product is deleted. The default lists still include these records. Use `situacao=E` to select them. The replica keeps the status, the row and its links.
+- Deleted orders disappear from the order list, as confirmed in the ERP. The pilot verified HTTP `404` for nonexistent orders. The detail response for a known deleted order remains unconfirmed. The pilot confirmed that an invoice disappeared from the list and its detail returned `404`. During sync, a full list sweep uses a detail `404` to confirm a missing order or invoice before it sets `deleted_at`.
+- An invoice can carry `origem.tipo=devolucao`. The pilot found no matching order, purchase order or invoice for the checked origin ID. The ID may belong to the ERP sales returns module. This target is unconfirmed, and the pinned Swagger defines no route for it. The replica keeps the origin type and ID without a foreign key. [Olist sales returns](https://ajuda.olist.com/pedidos/devolucoes-de-vendas)
+
+## Products and services
+
+The pilot checked the upstream facts on 2026-12-05, on one account.
+
+- Products and services share one Olist ID space. `/produtos` also lists services and returns them by ID. `/servicos` lists only services, but `GET /servicos/{id}` also returns an ordinary product.
+- The type `S` of a product record means `Simples`. The type `S` of an item object means service, and `P` means product.
+- The replica keeps products in `products` and services in `services`. A record is in one table only.
+- Only the `/servicos` list and an item of type `S` make a record a service. A `/servicos/{id}` response updates a known service only.
+- When a service has a product row, the replica moves it. Links change from `product_id` to `service_id`. The product collections of the row are deleted, and a product whose parent it was has no parent.
+- A row that names a catalogue record has `product_id` or `service_id`, not the two. A known service gets `service_id`. If not, the item type decides, and an item without a type names a product.
+- `GET /produtos/{serviceId}` reads from Olist, because the stored service document does not have the product shape. The `/produtos` list also reads from Olist for an account that has a service in the replica. `GET /servicos/{id}` reads the replica for a known service only.
+- Open: the effect of `POST /servicos/{id}/transformar-produto` is unconfirmed (checked: pinned Swagger only). The replica does not move a service back to `products`.
+
+## Catalogue and payment links
+
+- `/formas-pagamento` and `/formas-recebimento` share the `payment_forms` table. Only the receiving list supplies the form code. Both detail routes use the same detail shape.
+- The two lists do not have to contain the same forms. One sweep reads both lists, and each mirror route serves its own records in the order of its own list. A form is a miss only when the two lists omit it, and a tombstone also needs `404` from the two detail routes. The pilot on one account found the same records in the two lists. If Olist can return different lists, or grant only one of them, is unconfirmed (checked: pinned Swagger and that pilot).
+- If Olist returns `403` for one list, the sweep reads the other list only, and the refused route reads from Olist. A form that one detail route refuses gets no tombstone.
+- Payable `formaPagamento.id` and receiving-list `forma` use the `payment_form_codes` lookup. Each Swagger definition includes its own selection of codes. `meioPagamento.id` identifies a payment channel from `/meios-recebimento`.
+- An order can use payment form ID `1`, named `Múltiplas`. The replica can keep this ID as a stub with no form code. A sweep never deletes it. The installments hold the individual form IDs.
+
 ## Replica list publication
 
 The HTTP mirror serves the last fresh list while a full sweep runs. The sweep
@@ -178,6 +224,7 @@ Source: `documentacao/comecando/limites-de-consulta` and the help center page.
 
 - Limit per minute, per account (not per application). All applications of an account share it.
 - Read (`GET`) and write (`POST`, `PUT`, `DELETE`) have separate limits; read is higher. The value depends on the plan; extensions add +120 read / +80 write or +240 read / +160 write per minute.
+- On 2026-12-05, the pilot observed `X-RateLimit-Limit` values of 30 and 60 reads per minute on accounts with different plans. The pilot checked read requests.
 - The lowest documented plan gives 30 reads and 30 writes per minute (checked 2026-11-30). The Gateway uses this base for each request type until a successful response reports that limit. [Olist plan limits](https://ajuda.olist.com/hubs-e-plataformas-via-api/aplicativos-api-v3-configuracoes-e-utilizacao#limites-disponveis-6)
 - Response headers: `X-RateLimit-Limit` (limit per minute), `X-RateLimit-Remaining` (left in the current minute), `X-RateLimit-Reset` (seconds until reset).
 - Over the limit, "the call returns an error". The documentation gives no status code, and the OpenAPI lists no `429`.

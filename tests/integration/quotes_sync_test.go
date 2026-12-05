@@ -176,7 +176,7 @@ func TestQuoteSync(t *testing.T) {
  JOIN replica.price_lists pl ON pl.account_id=q.account_id AND pl.id=q.price_list_id
  JOIN replica.transaction_types tt ON tt.account_id=q.account_id AND tt.id=q.transaction_type_id
  JOIN replica.sellers se ON se.account_id=q.account_id AND se.id=q.seller_id
- JOIN replica.carriers ca ON ca.account_id=q.account_id AND ca.id=q.carrier_id
+ JOIN replica.contacts ca ON ca.account_id=q.account_id AND ca.id=q.carrier_contact_id
  JOIN replica.shipping_methods sm ON sm.account_id=q.account_id AND sm.id=q.shipping_method_id
  JOIN replica.freight_methods fm ON fm.account_id=q.account_id AND fm.id=q.freight_method_id
  JOIN replica.quote_items i ON i.account_id=q.account_id AND i.quote_id=q.id AND i.deleted_at IS NULL
@@ -253,7 +253,7 @@ func TestQuoteSync(t *testing.T) {
  COALESCE(sm.olist_id::text,''),COALESCE(fm.olist_id::text,''),q.status
  FROM replica.quotes q
  LEFT JOIN replica.contacts c ON c.account_id=q.account_id AND c.id=q.contact_id
- LEFT JOIN replica.carriers ca ON ca.account_id=q.account_id AND ca.id=q.carrier_id
+ LEFT JOIN replica.contacts ca ON ca.account_id=q.account_id AND ca.id=q.carrier_contact_id
  LEFT JOIN replica.shipping_methods sm ON sm.account_id=q.account_id AND sm.id=q.shipping_method_id
  LEFT JOIN replica.freight_methods fm ON fm.account_id=q.account_id AND fm.id=q.freight_method_id
  WHERE q.account_id=$1 AND q.olist_id=42`, firstReplicaAccount).Scan(&contact, &carrier, &shipping, &freight, &status)
@@ -395,13 +395,13 @@ func checkQuoteRelations(t *testing.T, pool *pgxpool.Pool) {
 		"quote_items":       {"quantity": "numeric"},
 		"quote_templates":   {"model_name": "text"},
 		"contacts":          {"name": "text"},
-		"price_lists":       {"name": "text"},
+		"price_lists":       {"description": "text"},
 		"transaction_types": {"name": "text"},
 		"sellers":           {"name": "text"},
-		"carriers":          {"name": "text"},
 		"shipping_methods":  {"name": "text"},
 		"freight_methods":   {"name": "text"},
-		"products":          {"name": "text"},
+		"products":          {"description": "text"},
+		"services":          {"name": "text"},
 	}
 	for _, table := range []string{"quotes", "quote_items", "quote_templates", "quote_template_items"} {
 		spec, ok := replica.ResourceByName(table)

@@ -182,25 +182,22 @@ func storePurchaseOrderItemRow(ctx context.Context, tx Tx, account string, paren
 	if err != nil {
 		return false, err
 	}
-	var productID *int64
+	var link catalogueLink
 	if product.ID() > 0 {
-		productID, err = StoreReference(ctx, tx, account, Products.Name, revision, product, false)
+		link, err = storeCatalogueReference(ctx, tx, account, revision, product, itemType(product.Body()))
 		if err != nil {
 			return false, err
-		}
-		if productID == nil {
-			return false, telemetry.NewCause("unknown purchase order item product")
 		}
 	}
 	typed := purchaseOrderItems.typedProjection(true, "i", "raw")
 	tag, err := tx.Exec(ctx, `INSERT INTO `+purchaseOrderItems.Table()+` AS i
- (account_id,`+column+`,ordinal,raw,revision,synced_at,missed_scans,product_id`+typed.columns+`)
- SELECT $1,$2,$3,r,$5,statement_timestamp(),0,$6`+typed.values+` FROM (SELECT $4::jsonb r) item
+ (account_id,`+column+`,ordinal,raw,revision,synced_at,missed_scans,product_id,service_id`+typed.columns+`)
+ SELECT $1,$2,$3,r,$5,statement_timestamp(),0,$6,$8`+typed.values+` FROM (SELECT $4::jsonb r) item
  ON CONFLICT (`+column+`,ordinal) DO UPDATE SET raw=excluded.raw,revision=excluded.revision,
  synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0,
- product_id=CASE WHEN $7 THEN excluded.product_id ELSE i.product_id END`+typed.assignments+`
+ `+catalogueObserved("i", "$7")+typed.assignments+`
  WHERE replica.observation_is_current(i.revision,excluded.revision,NULL,NULL)`,
-		account, parentID, ordinal, json.RawMessage(body), revision, productID, product.Present())
+		account, parentID, ordinal, json.RawMessage(body), revision, link.product, product.Present(), link.service)
 	return tag.RowsAffected() == 1, err
 }
 

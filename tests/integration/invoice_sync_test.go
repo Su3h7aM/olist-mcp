@@ -21,10 +21,10 @@ func TestInvoiceSync(t *testing.T) {
 	pool := newOrderReplicaPool(t)
 	ctx := t.Context()
 	targetFields := map[string]map[string]string{
-		"invoices": {"number": "text"}, "orders": {"order_number": "bigint"}, "purchase_orders": {"number": "text"}, "service_orders": {"service_order_number": "text"}, "products": {"price": "numeric"}, "contacts": {"tax_id": "text"},
+		"invoices": {"number": "text"}, "orders": {"order_number": "bigint"}, "purchase_orders": {"number": "text"}, "service_orders": {"service_order_number": "text"}, "products": {"price": "numeric"}, "services": {"name": "text"}, "contacts": {"tax_id": "text"},
 		"sellers": {"name": "text"}, "shipping_methods": {"type": "text"}, "freight_methods": {"code": "text"},
-		"intermediaries": {"name": "text"}, "transaction_types": {"name": "text"}, "payment_types": {"status": "text"},
-		"payment_methods": {"type": "text"}, "ecommerce_channels": {"sales_channel": "text"},
+		"intermediaries": {"name": "text"}, "transaction_types": {"name": "text"}, "payment_forms": {"status": "text"},
+		"payment_channels": {"type": "text"}, "ecommerce_channels": {"sales_channel": "text"},
 	}
 	var relations []replica.Relation
 	for _, name := range []string{"invoices", "invoice_items", "invoice_installments", "invoice_integrated_payments"} {
@@ -165,8 +165,8 @@ func TestInvoiceSync(t *testing.T) {
 		err = pool.QueryRow(ctx, `SELECT a.days||','||a.date||','||a.amount||','||ty.olist_id||','||m.olist_id||','||b.amount||','||b.card_brand_code
  FROM replica.invoices i
  JOIN replica.invoice_installments a ON a.invoice_id=i.id
- JOIN replica.payment_types ty ON ty.id=a.payment_type_id
- JOIN replica.payment_methods m ON m.id=a.payment_method_id
+ JOIN replica.payment_forms ty ON ty.id=a.payment_form_id
+ JOIN replica.payment_channels m ON m.id=a.payment_channel_id
  JOIN replica.invoice_integrated_payments b ON b.invoice_id=i.id WHERE i.account_id=$1 AND i.olist_id=7`, account).Scan(&payments)
 		if err != nil || payments != "7,2026-12-05,12.375,74,75,11.081,4" {
 			t.Fatalf("invoice payments for %s: %q err=%v", account, payments, err)

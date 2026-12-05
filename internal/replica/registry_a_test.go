@@ -28,12 +28,10 @@ func TestDecodeReferenceItems(t *testing.T) {
 func TestCatalogueLookupsAreRegistered(t *testing.T) {
 	for _, test := range []struct{ table, list, detail string }{
 		{"contact_types", ListContactTypes, ""},
-		{"payment_types", ListPaymentTypes, GetPaymentType},
-		{"receiving_methods", ListReceivingMethods, GetReceivingMethod},
-		{"payment_methods", ListPaymentMethods, ""},
+		{"payment_forms", ListReceivingForms, GetReceivingForm},
+		{"payment_channels", ListPaymentChannels, ""},
 		{"shipping_methods", ListShippingMethods, GetShippingMethod},
 		{"freight_methods", "", ""},
-		{"carriers", "", ""},
 		{"transaction_types", "", ""},
 		{"ecommerce_channels", "", ""},
 	} {

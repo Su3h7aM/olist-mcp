@@ -143,7 +143,7 @@ func TestFinancialFoundationsSync(t *testing.T) {
 		{`SELECT "group" FROM replica.revenue_expense_categories WHERE olist_id=7`, "Fixed expenses"},
 		{`SELECT sales_channel FROM replica.intermediaries WHERE olist_id=7`, "Store"},
 		{`SELECT type FROM replica.users WHERE olist_id=7`, "standard_user"},
-		{`SELECT price::text FROM replica.services WHERE olist_id=7 AND status='inactive' AND service_list_code='01.01'`, "12.345"},
+		{`SELECT price::text FROM replica.services WHERE olist_id=7 AND status='I' AND service_list_code='01.01'`, "12.345"},
 		{`SELECT tax_regime FROM replica.company_details WHERE olist_id=1 AND address_postal_code='00000-000'`, "simples_nacional"},
 		{`SELECT s.description FROM replica.crm_subjects x JOIN replica.crm_stages s ON s.id=x.crm_stage_id
  JOIN replica.contacts c ON c.id=x.contact_id WHERE x.olist_id=7 AND c.olist_id=7 AND c.name='Customer'

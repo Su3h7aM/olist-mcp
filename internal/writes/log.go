@@ -180,8 +180,20 @@ func DeleteObservation(ctx context.Context, db executor, account string, spec re
 			account, id, revision, parentID)
 		return err
 	}
+	// A product delete can name a service, and a service delete can name an
+	// ordinary product. Neither adds a service: only the services list does.
+	if spec.Resource == replica.Products || spec.Resource == replica.Services {
+		if _, err := db.Exec(ctx, `UPDATE `+replica.Services.Table()+` SET deleted_at=statement_timestamp(),revision=$3
+ WHERE account_id=$1 AND olist_id=$2 AND revision<=$3`, account, id, revision); err != nil || spec.Resource == replica.Services {
+			return err
+		}
+	}
+	unless := ""
+	if spec.Resource == replica.Products {
+		unless = " WHERE NOT EXISTS (SELECT FROM " + replica.Services.Table() + " WHERE account_id=$1 AND olist_id=$2)"
+	}
 	_, err := db.Exec(ctx, `INSERT INTO `+spec.Table()+` AS r0 (account_id,olist_id,raw,revision,deleted_at)
- VALUES ($1,$2,'{}'::jsonb,$3,statement_timestamp())
+ SELECT $1::uuid,$2::bigint,'{}'::jsonb,$3::bigint,statement_timestamp()`+unless+`
  ON CONFLICT (account_id,olist_id) DO UPDATE
  SET deleted_at=statement_timestamp(),revision=excluded.revision
  WHERE r0.revision IS NULL OR r0.revision <= excluded.revision`, account, id, revision)

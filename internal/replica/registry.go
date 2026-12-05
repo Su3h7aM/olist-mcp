@@ -16,13 +16,19 @@ type ResourceSpec struct {
 	// Singleton marks a resource with one record per account, Olist ID 1.
 	Singleton     bool
 	ListOperation string
+	// Alternate operations observe the same kind of record. A sweep reads both
+	// lists, each list has its own publication, and only a detail that both
+	// routes do not find proves that a record is gone.
+	AlternateListOperation   string
+	AlternateDetailOperation string
 	// PartitionFilter is a required enum filter. A sweep covers every enum value.
-	PartitionFilter string
-	Unpaginated     bool
-	UpdateFilter    string
-	UpdateLayout    string
-	DecodePage      func([]byte, int64, int64) (ListPage, error)
-	StorePage       func(context.Context, Tx, string, ListPage, int64, int64, bool) error
+	PartitionFilter    string
+	Unpaginated        bool
+	UpdateFilter       string
+	UpdateLayout       string
+	DecodePage         func([]byte, int64, int64) (ListPage, error)
+	StorePage          func(context.Context, Tx, string, ListPage, int64, int64, bool) error
+	StoreAlternatePage func(context.Context, Tx, string, ListPage, int64, int64, bool) error
 	// StoreParentPage stores one page of a list whose route names its parent.
 	StoreParentPage func(context.Context, Tx, string, int64, int64, ListPage, bool) error
 	Detail          DetailPolicy
@@ -34,10 +40,11 @@ type ResourceSpec struct {
 	// ChildOperations are the routes of a child whose identity is the parent
 	// ID. The sync fills the rows from the parent response, so it schedules no
 	// job for them; the registry records them for the parity test.
-	ChildOperations   []string
-	MarkerOperation   string
-	StoreMarkers      func(context.Context, Tx, string, int64, int64, []byte) error
-	onReferenceDetail referenceObservation
+	ChildOperations        []string
+	MarkerOperation        string
+	StoreMarkers           func(context.Context, Tx, string, int64, int64, []byte) error
+	onReferenceDetail      referenceObservation
+	mergeReferencePayloads bool
 }
 
 // RefreshesDetails reports whether the sync checks the age of stored details.
@@ -258,16 +265,19 @@ func init() {
 				{column: "total_value", cast: "numeric", detailPath: "valorTotalPedido", listPath: "valor", money: true},
 				{column: "created_at", detailPath: "data", listPath: "dataCriacao", transform: orderCalendarDate},
 				{column: "ecommerce_order_number", detailPath: "ecommerce,numeroPedidoEcommerce"},
+				{column: "freight_payer", detailPath: "transportador,fretePorConta", enum: schemaProperties + "TransportadorResponseModel/properties/fretePorConta"},
+				{column: "tracking_code", detailPath: "transportador,codigoRastreamento"},
+				{column: "tracking_url", detailPath: "transportador,urlRastreamento"},
 			}, ListOperation: ListOrders, UpdateFilter: updateFilter, UpdateLayout: time.DateOnly,
 			DecodePage: DecodeOrderPage, StorePage: StoreOrderPage, listReferencePaths: payloadListReferencePaths(orderListReferences...), MarkerOperation: GetOrderMarkers, StoreMarkers: StoreMarkers,
 			Detail: DetailPolicy{Operation: GetOrder, PendingPredicate: "(detail_pending OR items_pending)",
 				PendingDate: createdAt, MissingFields: ",markers=CASE WHEN markers_revision>$4 THEN markers END,items_checked_at=NULL,items_revision=NULL,items_pending=false", MissingGuard: " AND write_revision <= $4",
 				Dependencies: OrderDependencies, Store: StoreOrderDetail},
 			Relations: []ResourceRelation{
-				{"customer_id", Contacts}, {"carrier_id", carriers}, {"seller_id", sellers}, {"ecommerce_id", ecommerce},
+				{"customer_id", Contacts}, {"carrier_contact_id", Contacts}, {"seller_id", sellers}, {"ecommerce_id", ecommerce},
 				{"deposit_id", deposits}, {"shipping_method_id", shippingMethods}, {"freight_method_id", freightMethods},
 				{"price_list_id", priceLists}, {"transaction_type_id", transactionTypes}, {"intermediary_id", intermediaries},
-				{"receiving_method_id", receivingMethods}, {"payment_method_id", paymentMethods},
+				{"payment_form_id", PaymentForms}, {"payment_channel_id", paymentChannels},
 				{"revenue_expense_category_id", revenueExpenseCategories}, {"invoice_id", invoices},
 			},
 		},
@@ -278,7 +288,7 @@ func init() {
 			Detail: DetailPolicy{Operation: ReceivableAccount.DetailOperation, PendingPredicate: detailPending,
 				PendingDate: issueDate, MissingFields: ",markers=CASE WHEN markers_revision>$4 THEN markers END", Dependencies: ReceivableAccount.Dependencies,
 				Children: []string{ReceivableReceipts.Name}, Store: ReceivableAccount.StoreDetail},
-			Relations:          []ResourceRelation{financialListContact.ResourceRelation, {"revenue_expense_category_id", revenueExpenseCategories}, {ReceivableAccount.methodColumn, receivingMethods}},
+			Relations:          []ResourceRelation{financialListContact.ResourceRelation, {"revenue_expense_category_id", revenueExpenseCategories}, {ReceivableAccount.formColumn, PaymentForms}},
 			listReferencePaths: payloadListReferencePaths(financialListContact),
 		},
 		{
@@ -291,14 +301,14 @@ func init() {
 		},
 		{
 			Resource: Products, Reference: true, typedFields: []typedField{
-				{column: "name", detailPath: "descricao"},
+				{column: "description", detailPath: "descricao"},
 				{column: "sku", detailPath: "sku", transform: skuKey},
-				{column: "status", detailPath: "situacao", enum: schemaProperties + "ObterProdutoModelResponse/properties/situacao"},
+				productStatusCodes.letterStatus(),
 				{column: "type", detailPath: "tipo", enum: schemaProperties + "ObterProdutoModelResponse/properties/tipo"},
 				{column: "price", cast: "numeric", detailPath: "precos,preco", money: true},
 				{column: "brand", detailPath: "marca,nome", detailOnly: true},
+				{column: "variant_grid", cast: "jsonb", detailPath: "grade", detailOnly: true},
 			}, Collections: []Collection{
-				{Child: productVariants, Column: "variants"},
 				{Child: productAttachments, Column: "attachments"},
 				{Child: productTags, Column: "tags"},
 				{Child: productKitItems, Column: "kit_items"},
@@ -307,24 +317,24 @@ func init() {
 			DecodePage: DecodeContactProductPage, StorePage: Products.StoreReferencePage,
 			Detail: DetailPolicy{Operation: GetProduct, PendingPredicate: detailPending,
 				PendingDate: updatedAt, MissingFields: ",detail_loaded=false", Store: storeProductDetail,
-				Children: []string{productCosts.Name, productChangeLogs.Name},
-				Related:  productRelatedReads, StoreRelated: storeProductRelated},
+				Children: []string{productCosts.Name, productChangeLogs.Name}},
 			Relations: []ResourceRelation{{"brand_id", Brands}, {"product_category_id", ProductCategories}, {"parent_product_id", Products}},
 		},
 		{
-			Resource: Payables, typedFields: financialTypedFields(schemaProperties + "ObterContaPagarModelResponse/properties/situacao"), ListOperation: PayableAccount.ListOperation, DecodePage: PayableAccount.DecodePage, StorePage: PayableAccount.StorePage,
+			Resource: Payables, typedFields: append(financialTypedFields(schemaProperties+"ObterContaPagarModelResponse/properties/situacao"), payableForm), ListOperation: PayableAccount.ListOperation, DecodePage: PayableAccount.DecodePage, StorePage: PayableAccount.StorePage,
 			MarkerOperation: PayableAccount.MarkerOperation, StoreMarkers: PayableAccount.StoreMarkers,
 			Detail: DetailPolicy{Operation: PayableAccount.DetailOperation, PendingPredicate: detailPending,
 				PendingDate: issueDate, MissingFields: ",markers=CASE WHEN markers_revision>$4 THEN markers END",
 				Dependencies: PayableAccount.Dependencies, Children: []string{PayableReceipts.Name}, Store: PayableAccount.StoreDetail,
 				RefreshClearsMarkers: true},
-			Relations:          []ResourceRelation{financialListContact.ResourceRelation, {"revenue_expense_category_id", revenueExpenseCategories}, {PayableAccount.methodColumn, paymentTypes}},
+			Relations:          []ResourceRelation{financialListContact.ResourceRelation, financeCategory.ResourceRelation},
 			listReferencePaths: payloadListReferencePaths(financialListContact),
 		},
-		{Resource: orderItems, Parent: Orders, typedFields: append(orderItemFields, typedField{column: "line_total", money: true}), Relations: []ResourceRelation{{"order_id", Orders}, {"product_id", Products}}},
-		{Resource: sellers, Reference: true, ListOperation: "ListarVendedoresAction",
+		{Resource: orderItems, Parent: Orders, typedFields: append(orderItemFields, typedField{column: "line_total", money: true}), Relations: []ResourceRelation{{"order_id", Orders}, {"product_id", Products}, {"service_id", Services}}},
+		{Resource: sellers, Reference: true, typedFields: []typedField{{column: "name", detailPath: "nome",
+			transform: func(value string) string { return "COALESCE(" + value + ",r#>>'{contato,nome}')" }}}, ListOperation: "ListarVendedoresAction",
 			DecodePage: decodeReferencePage, StorePage: storeSellerPage, Relations: []ResourceRelation{sellerContact.ResourceRelation}},
-		{Resource: deposits, Reference: true, ListOperation: "ListarDepositosAction", Unpaginated: true,
+		{Resource: deposits, Reference: true, typedFields: []typedField{descriptionWithEmbeddedName}, ListOperation: "ListarDepositosAction", Unpaginated: true,
 			DecodePage: deposits.decodeReferenceArray, StorePage: deposits.storeStandaloneReferencePage, Detail: DetailPolicy{Operation: "ObterDepositoAction"}},
 	}
 	registry = append(registry, groupFResources()...)
@@ -355,7 +365,7 @@ var contactsTypedFields = []typedField{
 	{column: "state_registration", detailPath: "inscricaoEstadual"},
 	{column: "city_registration", detailPath: "inscricaoMunicipal", detailOnly: true},
 	{column: "rg", detailPath: "rg"},
-	{column: "status", detailPath: "situacao", enum: schemaProperties + "ContatoModel/properties/situacao"},
+	contactStatusCodes.letterStatus(),
 	{column: "person_type", detailPath: "tipoPessoa", enum: schemaProperties + "ContatoModel/properties/tipoPessoa"},
 	{column: "crm_status", detailPath: "statusCrm", enum: schemaProperties + "ObterContatoModelResponse/properties/statusCrm"},
 	{column: "email", detailPath: "email"},
@@ -369,7 +379,7 @@ var contactsTypedFields = []typedField{
 	{column: "sex", detailPath: "sexo", detailOnly: true, enum: schemaProperties + "ContatoModel/properties/sexo"},
 	{column: "birth_date", cast: "date", detailPath: "dataNascimento", detailOnly: true},
 	{column: "profession", detailPath: "profissao", detailOnly: true},
-	{column: "nationality", detailPath: "naturalidade", detailOnly: true},
+	{column: "birthplace", detailPath: "naturalidade", detailOnly: true},
 	{column: "father_name", detailPath: "nomePai", detailOnly: true},
 	{column: "mother_name", detailPath: "nomeMae", detailOnly: true},
 	{column: "father_cpf", detailPath: "cpfPai", detailOnly: true},

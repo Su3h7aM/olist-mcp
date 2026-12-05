@@ -23,7 +23,7 @@ const integratedPaymentsPath = "pagamentosIntegrados"
 // have no foreign key.
 var integratedPaymentFields = []typedField{
 	{column: "amount", detailPath: "valor", cast: "numeric", money: true},
-	{column: "payment_type", detailPath: "tipoPagamento", cast: "bigint"},
+	{column: "payment_instrument_code", detailPath: "tipoPagamento", cast: "bigint"},
 	{column: "intermediary_cnpj", detailPath: "cnpjIntermediador"},
 	{column: "authorization_code", detailPath: "codigoAutorizacao"},
 	{column: "card_brand_code", detailPath: "codigoBandeira", cast: "bigint"},

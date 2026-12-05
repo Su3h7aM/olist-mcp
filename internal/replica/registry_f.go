@@ -31,8 +31,8 @@ var invoiceReferences = []invoiceReference{
 	{ResourceRelation{"freight_method_id", freightMethods}, "idFormaFrete", true},
 	{ResourceRelation{"intermediary_id", intermediaries}, "idIntermediador", false},
 	{ResourceRelation{"transaction_type_id", transactionTypes}, "idNaturezaOperacao", false},
-	{ResourceRelation{"payment_type_id", paymentTypes}, "idFormaPagamento", false},
-	{ResourceRelation{"payment_method_id", paymentMethods}, "idMeioPagamento", false},
+	{ResourceRelation{"payment_form_id", PaymentForms}, "idFormaPagamento", false},
+	{ResourceRelation{"payment_channel_id", paymentChannels}, "idMeioPagamento", false},
 	{ResourceRelation{"ecommerce_channel_id", ecommerce}, "ecommerce", true},
 }
 
@@ -57,7 +57,7 @@ func groupFResources() []ResourceSpec {
 				PendingDate: issueDate, MissingFields: ",detail_loaded=false", Store: invoices.StoreReferenceDetail,
 				Related: invoiceRelatedReads, StoreRelated: storeInvoiceRelated}},
 		{Resource: invoiceItems, Parent: invoices, typedFields: invoiceItemFields,
-			Relations: []ResourceRelation{{"invoice_id", invoices}, {"product_id", Products}},
+			Relations: []ResourceRelation{{"invoice_id", invoices}, {"product_id", Products}, {"service_id", Services}},
 			Detail:    DetailPolicy{Operation: getInvoiceItem}},
 	}
 	for _, child := range invoiceCollections {

@@ -53,12 +53,12 @@ func TestParityGroupLRegistry(t *testing.T) {
 	if spec.Resource != ServiceOrders || spec.ListOperation != ListServiceOrders || spec.Detail.Operation != GetServiceOrder || spec.MarkerOperation != GetServiceOrderMarkers {
 		t.Fatalf("unexpected service order spec: %+v", spec)
 	}
-	if spec.Reference || spec.Unpaginated || spec.UpdateFilter != "" {
+	if spec.Reference || spec.Unpaginated || spec.UpdateFilter != "" || spec.PartitionFilter != "situacao" {
 		t.Fatalf("unexpected service order flags: %+v", spec)
 	}
 	wantRelations := []ResourceRelation{
-		{"contact_id", Contacts}, {"seller_id", sellers},
-		{"revenue_expense_category_id", revenueExpenseCategories}, {"receiving_method_id", receivingMethods},
+		{"contact_id", Contacts}, {"seller_contact_id", Contacts},
+		{"revenue_expense_category_id", revenueExpenseCategories}, {"payment_form_id", PaymentForms},
 		{"price_list_id", priceLists}, {"deposit_id", deposits},
 	}
 	if len(spec.Relations) != len(wantRelations) {
@@ -72,7 +72,7 @@ func TestParityGroupLRegistry(t *testing.T) {
 	wantFields := []string{
 		"status", "date", "expected_date", "amount", "service_order_number", "service_total", "service_order_total",
 		"parts_total", "equipment", "equipment_serial_number", "problem_description", "notes", "quote", "quoted",
-		"service_notes", "internal_notes", "commission_rate", "commission_amount", "form_id", "accounting_account_id",
+		"service_notes", "internal_notes", "commission_rate", "commission_amount", "accounting_account_id",
 		"discount", "service_location_id", "completed_at", "technician",
 	}
 	if len(spec.typedFields) != len(wantFields) {
@@ -92,8 +92,8 @@ func TestServiceOrderDependencies(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []Dependency{
-		{Resource: Contacts.Name, ID: 7}, {Resource: sellers.Name, ID: 8},
-		{Resource: revenueExpenseCategories.Name, ID: 5}, {Resource: receivingMethods.Name, ID: 6},
+		{Resource: Contacts.Name, ID: 7}, {Resource: Contacts.Name, ID: 8},
+		{Resource: revenueExpenseCategories.Name, ID: 5}, {Resource: PaymentForms.Name, ID: 6},
 		{Resource: priceLists.Name, ID: 9}, {Resource: deposits.Name, ID: 10},
 	}
 	if len(deps) != len(want) {
@@ -135,5 +135,37 @@ func TestServiceOrderZeroReferenceIsUnset(t *testing.T) {
 	}
 	if _, err := olistReference([]byte(`-1`)); err == nil {
 		t.Fatal("accepted a negative reference")
+	}
+}
+
+func TestServiceOrderPaymentForm(t *testing.T) {
+	for _, test := range []struct {
+		body    string
+		id      int64
+		present bool
+	}{
+		{`{"id":1,"formaRecebimento":{"id":5},"formaPagamento":{"id":6},"idForma":7}`, 5, true},
+		{`{"id":1,"formaPagamento":{"id":6},"idForma":7}`, 6, true},
+		{`{"id":1,"idForma":7}`, 7, true},
+		{`{"id":1,"formaRecebimento":null,"idForma":7}`, 0, true},
+		{`{"id":1}`, 0, false},
+	} {
+		item, _, err := serviceOrderFields([]byte(test.body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		refs, err := serviceOrderReferences(item, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var forms []reference
+		for _, ref := range refs {
+			if ref.resource == PaymentForms.Name {
+				forms = append(forms, ref)
+			}
+		}
+		if len(forms) != 1 || forms[0].column != "payment_form_id" || forms[0].value.ID() != test.id || forms[0].value.Present() != test.present {
+			t.Errorf("%s: payment form = %+v, want %d and present %t", test.body, forms, test.id, test.present)
+		}
 	}
 }

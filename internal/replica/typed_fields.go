@@ -11,6 +11,7 @@ import (
 // An empty list path uses the detail path. The flags limit a field to one response.
 type typedField struct {
 	column, cast, detailPath, listPath string
+	fallbackPath                       string
 	detailOnly, listOnly               bool
 	// money marks a numeric field that carries money in the contract. Every
 	// other numeric field is a quantity, a rate or a dimension, and the read
@@ -21,18 +22,21 @@ type typedField struct {
 	enum, listEnum string
 	// lookup names the global code table that the column refers to.
 	lookup string
-	// enumAliases normalize observed spellings to contract codes before lookup.
-	enumAliases map[string]string
 	// Custom enum writers apply their own observation guards.
 	customEnum bool
 	enumSQL    func(string) string
 	transform  func(string) string
 	// A present list value can clear a key even if normalization returns NULL.
 	clearWhenObserved bool
+	// A list fills gaps in a description that a detail already supplied.
+	preferDetail bool
 	// anchor applies to a replaced collection: a record that omits the field
 	// keeps the stored value while the anchor column of its position is unchanged.
 	anchor string
 }
+
+// A catalog record can have a description on its own route and a name in a reference.
+var descriptionWithEmbeddedName = typedField{column: "description", detailPath: "descricao", fallbackPath: "nome", preferDetail: true}
 
 type typedProjection struct {
 	columns, values, assignments, observedAssignments string
@@ -55,7 +59,7 @@ func projectFields(fields []typedField, detail bool, alias, payload string) type
 		value := payloadValue(field, path)
 		p.columns += "," + field.column
 		p.values += "," + value
-		p.assignments += "," + observedUpsert(alias, field.column, payload, key)
+		p.assignments += "," + observedUpsert(alias, field.column, payload, key, field.fallbackPath)
 		guard := " AND " + alias + ".revision <= $4"
 		if field.listOnly {
 			// The list revision guards fields that the detail cannot update.
@@ -77,12 +81,19 @@ func selectedAssignments(fields []typedField, alias string) string {
 			continue
 		}
 		if field.clearWhenObserved {
-			assignments += "," + observedUpsert(alias, field.column, "list_item", "'{"+field.listPayloadPath()+"}'")
+			guard := " AND " + alias + ".revision <= excluded.list_revision"
+			if field.listOnly {
+				guard = ""
+			}
+			assignments += "," + assignObserved(field.column, "excluded.list_item", "'{"+field.listPayloadPath()+"}'", "excluded."+field.column, alias, guard)
 			continue
 		}
 		value := "excluded." + field.column
-		assignments += "," + field.column + "=CASE WHEN " + value + " IS NOT NULL AND " +
-			alias + ".revision <= excluded.revision THEN " + value + " ELSE " + alias + "." + field.column + " END"
+		condition := value + " IS NOT NULL AND " + alias + ".revision <= excluded.revision"
+		if field.preferDetail {
+			condition += " AND (NOT " + alias + ".detail_loaded OR " + alias + ".deleted_at IS NOT NULL OR " + alias + "." + field.column + " IS NULL)"
+		}
+		assignments += "," + assignIf(field.column, condition, value, alias)
 	}
 	return assignments
 }
@@ -168,6 +179,9 @@ func scopeEnums(scope string) []scopeEnum {
 // payloadValue reads one scalar of the payload r and casts it to its column type.
 func payloadValue(field typedField, path string) string {
 	value := "r#>>'{" + path + "}'"
+	if field.fallbackPath != "" {
+		value = "COALESCE(" + value + ",r#>>'{" + field.fallbackPath + "}')"
+	}
 	switch field.cast {
 	case "":
 	case "date":
@@ -232,17 +246,26 @@ func (r Resource) typedProjection(detail bool, alias, payload string) typedProje
 
 // referenceAssignment keeps a foreign key when the observation omits its field.
 func referenceAssignment(alias, column, payload string, path ...string) string {
-	return observedUpsert(alias, column, payload, "'{"+strings.Join(path, ",")+"}'")
+	return observedUpsert(alias, column, payload, "'{"+strings.Join(path, ",")+"}'", "")
 }
 
-func observedUpsert(alias, column, payload, path string) string {
+func observedUpsert(alias, column, payload, path, fallbackPath string) string {
 	guard := ""
 	if payload == "list_item" {
 		guard = " AND " + alias + ".revision <= excluded.list_revision"
 	}
-	return assignObserved(column, "excluded."+payload, path, "excluded."+column, alias, guard)
+	source := "excluded." + payload
+	present := source + "#>" + path + " IS NOT NULL"
+	if fallbackPath != "" {
+		present = "(" + present + " OR " + source + "#>'{" + fallbackPath + "}' IS NOT NULL)"
+	}
+	return assignIf(column, present+guard, "excluded."+column, alias)
 }
 
 func assignObserved(column, source, path, value, alias, guard string) string {
-	return column + "=CASE WHEN " + source + "#>" + path + " IS NOT NULL" + guard + " THEN " + value + " ELSE " + alias + "." + column + " END"
+	return assignIf(column, source+"#>"+path+" IS NOT NULL"+guard, value, alias)
+}
+
+func assignIf(column, condition, value, alias string) string {
+	return column + "=CASE WHEN " + condition + " THEN " + value + " ELSE " + alias + "." + column + " END"
 }

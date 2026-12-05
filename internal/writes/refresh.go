@@ -56,6 +56,7 @@ var responseTargets = map[string][]responseTarget{
 	"IncluirXmlNotaFiscalFornecedorAction":               {{path: "/notas/{id}", field: "idNota"}},
 	"IncluirLancamentoMovimentacaoExtratoBancarioAction": {{path: "/caixa/{id}", field: "id"}},
 	"IncluirCustosProdutosAction":                        {{path: "/produtos/{id}/custos", field: "idProduto", array: "."}},
+	"IncluirVariacoesCustoEmLoteAction":                  {{path: "/produtos/{id}/custos", field: "idVariacao", array: "."}},
 	"OneStepShippingAction": {
 		{path: "/expedicao/{id}", field: "idAgrupamento", array: "itens"},
 		{path: "/pedidos/{id}", field: "idPedido", array: "itens"},
@@ -122,6 +123,9 @@ func readBackTargets(routes map[string]refreshRoute, intent Intent, requestBody,
 		idField = "id"
 	}
 	add(intent.Path, readID(responseBody, idField))
+	if direct, ok := catalog.DirectVariantCostPath(intent.Path); ok {
+		add(direct, 0)
+	}
 	for _, target := range responseTargets[intent.OperationID] {
 		for _, record := range target.records(responseBody) {
 			if id := readID(record, target.field); id > 0 {

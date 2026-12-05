@@ -56,7 +56,7 @@ func TestParityGroupJRegistry(t *testing.T) {
 	if len(spec.Relations) != 0 {
 		t.Fatalf("price list relations = %+v, want none", spec.Relations)
 	}
-	wantFields := []string{"name", "description", "markup_discount_percentage"}
+	wantFields := []string{"description", "markup_discount_percentage"}
 	if len(spec.typedFields) != len(wantFields) {
 		t.Fatalf("price list typed fields = %+v", spec.typedFields)
 	}
@@ -67,7 +67,7 @@ func TestParityGroupJRegistry(t *testing.T) {
 	}
 	// An embedded price list (order detail, ListaPrecoResponseModel) carries
 	// nome; the list and the detail carry descricao.
-	if spec.typedFields[0].detailPath != "descricao" || spec.typedFields[0].listPath != "nome" {
+	if spec.typedFields[0].detailPath != "descricao" || spec.typedFields[0].fallbackPath != "nome" {
 		t.Fatalf("price list name paths = %+v", spec.typedFields[0])
 	}
 	if spec.onReferenceDetail == nil {
@@ -81,7 +81,7 @@ func TestParityGroupJRegistry(t *testing.T) {
 	if exceptions.Parent != priceLists {
 		t.Fatalf("exceptions parent = %+v, want price lists", exceptions.Parent)
 	}
-	wantExceptionRelations := []ResourceRelation{{"price_list_id", priceLists}, {"product_id", Products}}
+	wantExceptionRelations := []ResourceRelation{{"price_list_id", priceLists}, {"product_id", Products}, {"service_id", Services}}
 	if len(exceptions.Relations) != len(wantExceptionRelations) {
 		t.Fatalf("exception relations = %+v", exceptions.Relations)
 	}
@@ -101,7 +101,7 @@ func TestParityGroupJRegistry(t *testing.T) {
 	if installments.Parent != Orders {
 		t.Fatalf("installment parent = %+v, want orders", installments.Parent)
 	}
-	wantInstallmentRelations := []ResourceRelation{{"order_id", Orders}, {"receiving_method_id", receivingMethods}, {"payment_method_id", paymentMethods}}
+	wantInstallmentRelations := []ResourceRelation{{"order_id", Orders}, {"payment_form_id", PaymentForms}, {"payment_channel_id", paymentChannels}}
 	if len(installments.Relations) != len(wantInstallmentRelations) {
 		t.Fatalf("installment relations = %+v", installments.Relations)
 	}
@@ -222,8 +222,13 @@ func TestOrdinalLinkKeysResolve(t *testing.T) {
 		if _, ok := spec.ParentColumn(); !ok {
 			t.Fatalf("%s has no registered parent relation", name)
 		}
-		if len(keys) != len(spec.Relations)-1 {
-			t.Fatalf("%s has %d keys for %d non-parent relations", name, len(keys), len(spec.Relations)-1)
+		// The service link shares the payload key of the product link.
+		relations := len(spec.Relations) - 1
+		if _, ok := relationTarget(spec, "service_id"); ok {
+			relations--
+		}
+		if len(keys) != relations {
+			t.Fatalf("%s has %d keys for %d non-parent relations", name, len(keys), relations)
 		}
 		for _, key := range keys {
 			if _, ok := relationTarget(spec, key.column); !ok {

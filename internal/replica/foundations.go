@@ -16,7 +16,7 @@ const (
 	causeCRMTimestamp = "invalid CRM timestamp"
 )
 
-func normalizeEnum(raw json.RawMessage, scope string, aliases map[string]string) (*string, error) {
+func normalizeEnum(raw json.RawMessage, scope string) (*string, error) {
 	if len(raw) == 0 || string(raw) == "null" {
 		return nil, nil
 	}
@@ -27,9 +27,6 @@ func normalizeEnum(raw json.RawMessage, scope string, aliases map[string]string)
 			return nil, telemetry.WrapCause("invalid Olist enum type", err)
 		}
 		code = string(raw)
-	}
-	if alias, ok := aliases[code]; ok {
-		code = alias
 	}
 	slug, ok := vocabulary.English(vocabulary.Enum, scope, code)
 	if !ok {
@@ -46,7 +43,7 @@ func (field typedField) enumValue(item fields, detail bool) (*string, error) {
 	for {
 		key, rest, nested := strings.Cut(path, ",")
 		if !nested {
-			return normalizeEnum(item[key], scope, field.enumAliases)
+			return normalizeEnum(item[key], scope)
 		}
 		item = item.nested(key)
 		path = rest
@@ -73,7 +70,6 @@ var (
 	storeFinancialStatus  = financialAccounts.enumObservation(financialStatus)
 	storeUserType         = users.enumObservation(userType)
 	storeCompanyTaxRegime = companyDetails.enumObservation(companyTaxRegime)
-	storeServiceStatus    = services.enumObservation(serviceStatus)
 )
 
 func (r Resource) storeFinancialAccounts(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64, _ bool) error {
@@ -82,18 +78,6 @@ func (r Resource) storeFinancialAccounts(ctx context.Context, tx Tx, account str
 
 func (r Resource) storeUsers(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64, _ bool) error {
 	return r.storeReferenceSweep(ctx, tx, account, page, revision, scan, referenceListID, storeUserType)
-}
-
-func storeServicePage(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64, _ bool) error {
-	return services.storeReferenceSweep(ctx, tx, account, page, revision, scan, referenceListID, storeServiceStatus)
-}
-
-func storeServiceDetail(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
-	normalized, err := storeParentObservation(ctx, tx, account, services.Name, revision, body)
-	if err != nil {
-		return err
-	}
-	return storeServiceStatus(ctx, tx, account, id, revision, normalized)
 }
 
 func crmDate(raw json.RawMessage) (*time.Time, error) {

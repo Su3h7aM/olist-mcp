@@ -106,7 +106,7 @@ func TestParityGroupPRegistry(t *testing.T) {
 	if items.Parent != PickingOrders || items.ListOperation != "" || items.Detail.Operation != "" || items.Reference {
 		t.Fatalf("unexpected picking item spec: %+v", items)
 	}
-	wantItemRelations := []ResourceRelation{{"picking_order_id", PickingOrders}, {"product_id", Products}}
+	wantItemRelations := []ResourceRelation{{"picking_order_id", PickingOrders}, {"product_id", Products}, {"service_id", Services}}
 	if len(items.Relations) != len(wantItemRelations) {
 		t.Fatalf("item relations = %+v", items.Relations)
 	}
@@ -238,7 +238,8 @@ func TestPickingOrderTextReferences(t *testing.T) {
 		if _, err := storePickingOrderItem(ctx, tx, "account", 1, 0, 1, []byte(`{"produto":`+value+`,"quantidade":1}`)); err != nil {
 			t.Errorf("item did not accept %s: %v", value, err)
 		}
-		if len(tx.queries) != 1 {
+		// The product store checks for a service before it writes the row.
+		if len(tx.queries) != 2 {
 			t.Errorf("item %s used %d queries", value, len(tx.queries))
 		}
 	}
@@ -267,7 +268,12 @@ func (r fakePickingRow) Scan(dest ...any) error {
 	if r.err != nil {
 		return r.err
 	}
-	*(dest[0].(*int64)) = r.id
+	switch value := dest[0].(type) {
+	case *int64:
+		*value = r.id
+	case *bool:
+		*value = false
+	}
 	return nil
 }
 

@@ -23,7 +23,7 @@ type reference struct {
 // orderListReferences are the references that the order list response carries.
 var orderListReferences = []payloadRelation{
 	{ResourceRelation{"customer_id", Contacts}, "cliente", true},
-	{ResourceRelation{"carrier_id", carriers}, "transportador", true},
+	{ResourceRelation{"carrier_contact_id", Contacts}, "transportador", true},
 	{ResourceRelation{"seller_id", sellers}, "vendedor", true},
 	{ResourceRelation{"ecommerce_id", ecommerce}, "ecommerce", true},
 }
@@ -76,8 +76,8 @@ func orderReferences(f fields, detail bool) ([]reference, error) {
 		{"price_list_id", priceLists.Name, f["listaPreco"]},
 		{"transaction_type_id", transactionTypes.Name, f["naturezaOperacao"]},
 		{"intermediary_id", intermediaries.Name, f["intermediador"]},
-		{"receiving_method_id", receivingMethods.Name, payment["formaRecebimento"]},
-		{"payment_method_id", paymentMethods.Name, payment["meioPagamento"]},
+		{"payment_form_id", PaymentForms.Name, payment["formaRecebimento"]},
+		{"payment_channel_id", paymentChannels.Name, payment["meioPagamento"]},
 		{"revenue_expense_category_id", revenueExpenseCategories.Name, payment["categoria"]},
 	} {
 		if err := add(pair.column, pair.resource, pair.raw); err != nil {
@@ -92,13 +92,38 @@ func orderReferences(f fields, detail bool) ([]reference, error) {
 func storeReferences(ctx context.Context, tx Tx, account string, references []reference, revision int64) (map[string]*int64, error) {
 	refs := make(map[string]*int64)
 	for _, ref := range references {
-		id, err := StoreReference(ctx, tx, account, ref.resource, revision, ref.value, false)
+		id, err := ref.store(ctx, tx, account, revision)
 		if err != nil {
 			return nil, err
 		}
 		refs[ref.column] = id
 	}
 	return refs, nil
+}
+
+// A freight observation carries document data as well as a contact identity.
+func (ref reference) store(ctx context.Context, tx Tx, account string, revision int64) (*int64, error) {
+	value := ref.value
+	if ref.column == "carrier_contact_id" && value.ID() > 0 {
+		var carrier fields
+		if err := json.Unmarshal(value.Body(), &carrier); err != nil {
+			return nil, err
+		}
+		identity := fields{"id": carrier["id"]}
+		if name := carrier["nome"]; name != nil {
+			identity["nome"] = name
+		}
+		body, err := json.Marshal(identity)
+		if err != nil {
+			return nil, err
+		}
+		value, err = wholeReference(body)
+		if err != nil {
+			return nil, err
+		}
+		return storeReference(ctx, tx, account, ref.resource, revision, value, false, true)
+	}
+	return StoreReference(ctx, tx, account, ref.resource, revision, value, false)
 }
 
 // Dependency identifies an upstream resource used by an order.
@@ -142,7 +167,7 @@ func OrderDependencies(body []byte) ([]Dependency, error) {
 		if json.Unmarshal(item, &row) != nil {
 			continue
 		}
-		add(Products.Name, row["produto"])
+		catalogueDependency(add, row["produto"])
 	}
 	rows, err := orderInstallmentRows(f)
 	if err != nil {
@@ -153,8 +178,8 @@ func OrderDependencies(body []byte) ([]Dependency, error) {
 		if json.Unmarshal(row, &entry) != nil {
 			return nil, telemetry.NewCause("invalid order installments")
 		}
-		add(receivingMethods.Name, entry["formaRecebimento"])
-		add(paymentMethods.Name, entry["meioPagamento"])
+		add(PaymentForms.Name, entry["formaRecebimento"])
+		add(paymentChannels.Name, entry["meioPagamento"])
 	}
 	return deps, nil
 }
@@ -197,6 +222,12 @@ func ReferenceLoaded(ctx context.Context, db Tx, account string, dep Dependency)
 	if !ok || !spec.Reference {
 		return false, telemetry.NewCause("unknown order reference resource")
 	}
+	if dep.Resource == Products.Name {
+		// A service has no product detail to load.
+		if service, err := isService(ctx, db, account, dep.ID); err != nil || service {
+			return service, err
+		}
+	}
 	var loaded bool
 	guard := ""
 	if spec.Detail.Store != nil {
@@ -209,6 +240,10 @@ func ReferenceLoaded(ctx context.Context, db Tx, account string, dep Dependency)
 // StoreReference can fill an identity from an order or store a standalone
 // record. An embedded observation cannot replace a standalone record.
 func StoreReference(ctx context.Context, tx Tx, account, resource string, revision int64, value decoded.Reference, detail bool) (*int64, error) {
+	return storeReference(ctx, tx, account, resource, revision, value, detail, false)
+}
+
+func storeReference(ctx context.Context, tx Tx, account, resource string, revision int64, value decoded.Reference, detail, contactIdentity bool) (*int64, error) {
 	spec, ok := ResourceByName(resource)
 	if !ok {
 		return nil, telemetry.NewCause("unknown order reference resource")
@@ -240,14 +275,15 @@ func StoreReference(ctx context.Context, tx Tx, account, resource string, revisi
 			return nil, err
 		}
 	}
-	var updated *time.Time
-	columns, values, assignments := ",name", ",COALESCE(r->>'nome',r->>'descricao')", ",name=COALESCE(excluded.name,r0.name)"
-	if len(spec.typedFields) != 0 {
-		// A resource that declares typed fields writes exactly those, and name is
-		// one of them: every observation of a reference row carries it.
-		typed := projectFields(spec.typedFields, detail, "r0", "raw")
-		columns, values, assignments = typed.columns, typed.values, typed.assignments
+	if resource == Products.Name {
+		// A service is also a /produtos record. It has no product row.
+		if service, err := isService(ctx, tx, account, f.id("id")); err != nil || service {
+			return nil, err
+		}
 	}
+	var updated *time.Time
+	typed := projectFields(spec.typedFields, detail, "r0", "raw")
+	columns, values, assignments := typed.columns, typed.values, typed.assignments
 	guard := ""
 	if spec.Detail.Store != nil {
 		if detail && spec.Detail.UpdateField != "" {
@@ -270,16 +306,22 @@ func StoreReference(ctx context.Context, tx Tx, account, resource string, revisi
 		assignments += ",missed_scans=CASE WHEN $5 THEN 0 ELSE r0.missed_scans END"
 	}
 	table := spec.Table()
+	rawUpdate := spec.referenceRawUpdate()
+	if contactIdentity {
+		// The carrier can fill a missing name without replacing other contact fields.
+		rawUpdate = "excluded.raw || r0.raw"
+		guard += " AND r0.name IS NULL AND excluded.name IS NOT NULL"
+	}
 	var id int64
 	var applied bool
 	err := tx.QueryRow(ctx, fmt.Sprintf(`INSERT INTO %s AS r0 (account_id,olist_id,raw,revision,detail_loaded,olist_updated_at%s)
  SELECT $1,$2,$3,$4,$5,$6%s FROM (SELECT $3::jsonb r) s
- ON CONFLICT (account_id,olist_id) DO UPDATE SET raw=excluded.raw,revision=excluded.revision,
+ ON CONFLICT (account_id,olist_id) DO UPDATE SET raw=%s,revision=excluded.revision,
  detail_loaded=excluded.detail_loaded,synced_at=excluded.synced_at,deleted_at=NULL,
  olist_updated_at=COALESCE(excluded.olist_updated_at,r0.olist_updated_at)%s
  WHERE (NOT r0.detail_loaded OR excluded.detail_loaded)
  AND replica.observation_is_current(r0.revision, excluded.revision, r0.olist_updated_at, excluded.olist_updated_at)%s
- RETURNING id,revision=$4`, table, columns, values, assignments, guard), account, f.id("id"), body, revision, detail, updated).Scan(&id, &applied)
+ RETURNING id,revision=$4`, table, columns, values, rawUpdate, assignments, guard), account, f.id("id"), body, revision, detail, updated).Scan(&id, &applied)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = tx.QueryRow(ctx, "SELECT id FROM "+table+" WHERE account_id=$1 AND olist_id=$2", account, f.id("id")).Scan(&id)
 	}

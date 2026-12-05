@@ -43,7 +43,7 @@ func (s *cycle) loadDependencies(ctx context.Context, account string, dependenci
 		if loaded {
 			continue
 		}
-		record, err := s.reference(ctx, account, dep, spec.Detail.Operation)
+		record, err := s.reference(ctx, account, dep, spec)
 		if err != nil {
 			return nil, err
 		}
@@ -54,14 +54,16 @@ func (s *cycle) loadDependencies(ctx context.Context, account string, dependenci
 	return records, nil
 }
 
-func (s *cycle) reference(ctx context.Context, account string, dep replica.Dependency, operation string) (_ *observation, failure error) {
+func (s *cycle) reference(ctx context.Context, account string, dep replica.Dependency, spec replica.ResourceSpec) (_ *observation, failure error) {
 	var res *olist.Response
+	operation := spec.Detail.Operation
 	defer func() { failure = observationFailure(failure, operation, res, dep.ID, nil) }()
 	revision, err := replica.ReserveRevision(ctx, s.pool)
 	if err != nil {
 		return nil, err
 	}
-	res, err = s.read(ctx, account, operation, []int64{dep.ID}, nil)
+	answered, err := s.readDetail(ctx, account, spec, []int64{dep.ID})
+	res, operation = answered.response, answered.operation
 	if err != nil {
 		return nil, err
 	}

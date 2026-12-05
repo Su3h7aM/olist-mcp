@@ -107,12 +107,12 @@ func StoreOrderPage(ctx context.Context, tx Tx, account string, page ListPage, r
 		}
 		if _, err := tx.Exec(ctx, `
 INSERT INTO replica.orders AS p (account_id, olist_id, list_item, raw, revision, list_revision, detail_pending,
- customer_id, carrier_id, seller_id, ecommerce_id`+typed.columns+`)
+ customer_id, carrier_contact_id, seller_id, ecommerce_id`+typed.columns+`)
 SELECT $1, $2, $3, $3, $4, $4, true, $5, $6, $7, $8`+typed.values+` FROM (SELECT $3::jsonb r) s
 ON CONFLICT (account_id, olist_id) DO UPDATE SET
  list_item = excluded.list_item, list_revision = excluded.list_revision`+typed.assignments+`,
  `+referenceAssignment("p", "customer_id", "list_item", "cliente")+`,
- `+referenceAssignment("p", "carrier_id", "list_item", "transportador")+`,
+ `+referenceAssignment("p", "carrier_contact_id", "list_item", "transportador")+`,
  `+referenceAssignment("p", "seller_id", "list_item", "vendedor")+`,
  `+referenceAssignment("p", "ecommerce_id", "list_item", "ecommerce")+`,
  detail_pending = p.detail_pending OR (`+changed+`)`+keepItems+`,
@@ -121,7 +121,7 @@ ON CONFLICT (account_id, olist_id) DO UPDATE SET
  synced_at = excluded.synced_at, deleted_at = NULL, missed_scans=0
 WHERE p.write_revision <= excluded.revision AND (p.deleted_at IS NULL OR p.revision < excluded.revision)
  AND replica.observation_is_current(COALESCE(p.list_revision, 0), excluded.list_revision, NULL, NULL)`,
-			account, id, body, revision, refs["customer_id"], refs["carrier_id"], refs["seller_id"], refs["ecommerce_id"]); err != nil {
+			account, id, body, revision, refs["customer_id"], refs["carrier_contact_id"], refs["seller_id"], refs["ecommerce_id"]); err != nil {
 			return err
 		}
 		if scan != 0 {
@@ -214,19 +214,19 @@ RETURNING id, p.markers_revision IS NOT DISTINCT FROM $4`, args...).Scan(&localI
 			if err != nil {
 				return err
 			}
-			product, err := StoreReference(ctx, tx, account, Products.Name, revision, productRef, false)
+			link, err := storeCatalogueReference(ctx, tx, account, revision, productRef, itemType(productRef.Body()))
 			if err != nil {
 				return err
 			}
 			// An item that omits the product keeps the stored one; a present 0
 			// clears it.
-			if _, err := tx.Exec(ctx, `INSERT INTO replica.order_items AS oi (account_id,order_id,product_id,ordinal,raw,revision`+orderItemProjection.columns+`)
- SELECT $1,$2,CASE WHEN $7 THEN $3::bigint END,$4,$5,$6`+orderItemProjection.values+` FROM (SELECT $5::jsonb r) item
+			if _, err := tx.Exec(ctx, `INSERT INTO replica.order_items AS oi (account_id,order_id,product_id,ordinal,raw,revision,service_id`+orderItemProjection.columns+`)
+ SELECT $1,$2,CASE WHEN $7 THEN $3::bigint END,$4,$5,$6,CASE WHEN $7 THEN $8::bigint END`+orderItemProjection.values+` FROM (SELECT $5::jsonb r) item
  ON CONFLICT (order_id,ordinal) DO UPDATE SET raw=excluded.raw,revision=excluded.revision,
- product_id=CASE WHEN $7 THEN excluded.product_id ELSE oi.product_id END,
+ `+catalogueObserved("oi", "$7")+`,
  quantity=excluded.quantity,unit_price=excluded.unit_price
  WHERE replica.observation_is_current(oi.revision,excluded.revision,NULL,NULL)`,
-				account, localID, product, ordinal, item, revision, productRef.Present()); err != nil {
+				account, localID, link.product, ordinal, item, revision, productRef.Present(), link.service); err != nil {
 				return err
 			}
 		}

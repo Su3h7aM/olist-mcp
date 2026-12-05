@@ -40,7 +40,6 @@ var serviceOrderTypedFields = []typedField{
 	{column: "internal_notes", detailPath: "observacoesInternas", detailOnly: true},
 	{column: "commission_rate", cast: "numeric", detailPath: "alqComissao", detailOnly: true},
 	{column: "commission_amount", cast: "numeric", detailPath: "vlrComissao", detailOnly: true, money: true},
-	{column: "form_id", cast: "bigint", detailPath: "idForma", detailOnly: true},
 	{column: "accounting_account_id", cast: "bigint", detailPath: "idContaContabil", detailOnly: true},
 	{column: "discount", cast: "numeric", detailPath: "desconto", detailOnly: true, money: true},
 	{column: "service_location_id", detailPath: "idLocalPrestacao", detailOnly: true},
@@ -49,6 +48,7 @@ var serviceOrderTypedFields = []typedField{
 }
 
 var serviceOrderListContact = payloadRelation{ResourceRelation{"contact_id", Contacts}, "cliente", true}
+var serviceOrderSeller = payloadRelation{ResourceRelation{"seller_contact_id", Contacts}, "vendedor", false}
 
 func parityGroupL() []ResourceSpec {
 	return []ResourceSpec{{
@@ -62,8 +62,8 @@ func parityGroupL() []ResourceSpec {
 			RefreshClearsMarkers: true,
 		},
 		Relations: []ResourceRelation{
-			serviceOrderListContact.ResourceRelation, {"seller_id", sellers},
-			{"revenue_expense_category_id", revenueExpenseCategories}, {"receiving_method_id", receivingMethods},
+			serviceOrderListContact.ResourceRelation, serviceOrderSeller.ResourceRelation,
+			{"revenue_expense_category_id", revenueExpenseCategories}, {"payment_form_id", PaymentForms},
 			{"price_list_id", priceLists}, {"deposit_id", deposits},
 		},
 	}}
@@ -120,15 +120,23 @@ func serviceOrderReferences(item fields, detail bool) ([]reference, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Some details name the form with only its ID or the payment-form object.
+	form := item["formaRecebimento"]
+	if form == nil {
+		form = item["formaPagamento"]
+	}
+	if form == nil {
+		form = item["idForma"]
+	}
 	refs := make([]reference, 0, 6)
 	for _, pair := range []struct {
 		column, resource string
 		raw              json.RawMessage
 	}{
 		{"contact_id", Contacts.Name, item["contato"]},
-		{"seller_id", sellers.Name, item["vendedor"]},
+		{serviceOrderSeller.Column, serviceOrderSeller.Target.Name, item[serviceOrderSeller.path]},
 		{"revenue_expense_category_id", revenueExpenseCategories.Name, item["categoria"]},
-		{"receiving_method_id", receivingMethods.Name, item["formaRecebimento"]},
+		{"payment_form_id", PaymentForms.Name, form},
 	} {
 		ref, err := referenceOf(pair.column, pair.resource, pair.raw)
 		if err != nil {

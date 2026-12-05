@@ -16,7 +16,7 @@ import (
 	replicasync "github.com/Su3h7aM/olist-mcp/internal/sync"
 )
 
-// TestCatalogueLookupSync loads parity group A from the fake Olist: five lists,
+// TestCatalogueLookupSync loads parity group A from the fake Olist: four lists,
 // the shipping method detail with the freight methods it lists, the lookups that
 // only a parent response carries, two accounts that share an Olist ID, and the
 // two-sweep tombstone.
@@ -31,22 +31,30 @@ func TestCatalogueLookupSync(t *testing.T) {
 		switch req.Path {
 		case "/contatos/tipos":
 			body = `{"itens":[{"id":21,"nome":"Cliente","perfilContato":1}],"paginacao":{"limit":100,"offset":0,"total":1}}`
-		case "/formas-pagamento":
+		case "/formas-recebimento":
 			switch {
 			case !first:
-				body = `{"itens":[{"id":5,"nome":"Pix of the second account","situacao":2}],"paginacao":{"limit":100,"offset":0,"total":1}}`
+				body = `{"itens":[{"id":5,"nome":"Pix of the second account","situacao":2,"forma":15}],"paginacao":{"limit":100,"offset":0,"total":1}}`
 			case omit.Load():
-				body = `{"itens":[{"id":5,"nome":"Pix","situacao":1}],"paginacao":{"limit":100,"offset":0,"total":1}}`
+				body = `{"itens":[{"id":5,"nome":"Pix","situacao":1,"forma":15}],"paginacao":{"limit":100,"offset":0,"total":1}}`
 			default:
-				body = `{"itens":[{"id":5,"nome":"Pix","situacao":1},{"id":6,"nome":"Boleto","situacao":2}],"paginacao":{"limit":100,"offset":0,"total":2}}`
+				body = `{"itens":[{"id":5,"nome":"Pix","situacao":1,"forma":15},{"id":6,"nome":"Boleto","situacao":2,"forma":5}],"paginacao":{"limit":100,"offset":0,"total":2}}`
 			}
+		case "/formas-recebimento/5":
+			if first {
+				body = `{"id":5,"nome":"Pix","situacao":1}`
+			} else {
+				body = `{"id":5,"nome":"Pix of the second account","situacao":2}`
+			}
+		case "/formas-pagamento":
+			body = `{"itens":[],"paginacao":{"limit":100,"offset":0,"total":0}}`
 		case "/formas-pagamento/6":
+			return &olist.Response{Status: http.StatusNotFound}, nil
+		case "/formas-recebimento/6":
 			if first && omit.Load() {
 				return &olist.Response{Status: http.StatusNotFound}, nil
 			}
-			return nil, fmt.Errorf("unexpected payment type detail %q", req.Path)
-		case "/formas-recebimento":
-			body = `{"itens":[{"id":7,"nome":"Dinheiro","situacao":1}],"paginacao":{"limit":100,"offset":0,"total":1}}`
+			body = `{"id":6,"nome":"Boleto","situacao":2}`
 		case "/meios-recebimento":
 			// The contract documents no pagination for this list.
 			if req.RawQuery != "" {
@@ -69,8 +77,10 @@ func TestCatalogueLookupSync(t *testing.T) {
 			body = fmt.Sprintf(`{"id":9,"nome":%q,"tipo":2,"situacao":1,"gatewayLogistico":{"id":3,"nome":"Gateway"},"formasFrete":%s}`, name, freight)
 		case "/pedidos":
 			body = `{"itens":[{"id":42,"numeroPedido":11,"situacao":3,"cliente":{"id":7,"nome":"Customer"}}],"paginacao":{"limit":100,"offset":0,"total":1}}`
+		case "/contatos/41":
+			return &olist.Response{Status: http.StatusNotFound}, nil
 		case "/pedidos/42":
-			body = `{"id":42,"numeroPedido":11,"situacao":3,"transportador":{"id":41,"nome":"Carrier","fretePorConta":"R","formaEnvio":{"id":9,"nome":"SEDEX"},"formaFrete":{"id":31,"nome":"SEDEX 10"}},"naturezaOperacao":{"id":51,"nome":"Venda"},"ecommerce":{"id":61,"nome":"Loja","canalVenda":"Site"}}`
+			body = `{"id":42,"numeroPedido":11,"situacao":3,"transportador":{"id":41,"nome":"Carrier","fretePorConta":"R","codigoRastreamento":"TRACK-42","urlRastreamento":"https://example.test/42","formaEnvio":{"id":9,"nome":"SEDEX"},"formaFrete":{"id":31,"nome":"SEDEX 10"}},"naturezaOperacao":{"id":51,"nome":"Venda"},"ecommerce":{"id":61,"nome":"Loja","canalVenda":"Site"}}`
 		default:
 			return nil, fmt.Errorf("unexpected path %q", req.Path)
 		}
@@ -83,19 +93,18 @@ func TestCatalogueLookupSync(t *testing.T) {
 	}
 
 	run(firstReplicaAccount, "contact_types", time.Time{})
-	paymentTypes := run(firstReplicaAccount, "payment_types", time.Time{})
-	run(secondReplicaAccount, "payment_types", time.Time{})
-	run(firstReplicaAccount, "receiving_methods", time.Time{})
-	run(firstReplicaAccount, "payment_methods", time.Time{})
+	formList := run(firstReplicaAccount, "payment_forms", time.Time{})
+	run(secondReplicaAccount, "payment_forms", time.Time{})
+	run(firstReplicaAccount, "payment_channels", time.Time{})
 	shippingMethods := run(firstReplicaAccount, "shipping_methods", time.Time{})
 
 	// Each list fills the identity and the typed columns of its documented fields.
 	for _, test := range []struct{ query, want string }{
 		{`SELECT contact_profile FROM replica.contact_types WHERE olist_id=21`, "1"},
-		{`SELECT status FROM replica.payment_types WHERE olist_id=5`, "1"},
-		{`SELECT status FROM replica.receiving_methods WHERE olist_id=7`, "1"},
+		{`SELECT status FROM replica.payment_forms WHERE olist_id=5`, "1"},
+		{`SELECT payment_form_code::text FROM replica.payment_forms WHERE olist_id=5`, "15"},
 		{`SELECT type||' '||status||' '||coalesce(gateway_code::text,'-')||' '||coalesce(bank_code,'-')||' '||details_description
-		  FROM replica.payment_methods WHERE olist_id=11`, "gateway 1 4 - Olistpay"},
+		  FROM replica.payment_channels WHERE olist_id=11`, "gateway 1 4 - Olistpay"},
 		{`SELECT type||' '||status||' '||logistics_gateway_id||' '||logistics_gateway
 		  FROM replica.shipping_methods WHERE olist_id=9`, "2 1 3 Gateway"},
 	} {
@@ -107,7 +116,7 @@ func TestCatalogueLookupSync(t *testing.T) {
 	// Two accounts keep their own row for the same Olist ID.
 	var names string
 	if err := pool.QueryRow(ctx, `SELECT string_agg(account_id::text||'='||name, ',' ORDER BY account_id)
- FROM replica.payment_types WHERE olist_id=5`).Scan(&names); err != nil ||
+ FROM replica.payment_forms WHERE olist_id=5`).Scan(&names); err != nil ||
 		names != firstReplicaAccount+"=Pix,"+secondReplicaAccount+"=Pix of the second account" {
 		t.Fatalf("payment type of both accounts = %q: %v", names, err)
 	}
@@ -129,15 +138,15 @@ func TestCatalogueLookupSync(t *testing.T) {
 	// An order fills the lookups that no route returns, and its embedded summary
 	// cannot replace a standalone observation of a freight method.
 	run(firstReplicaAccount, "orders", time.Time{})
-	var carrierName, freightPayer, transactionType, ecommerceName, salesChannel, freightLink string
-	err = pool.QueryRow(ctx, `SELECT c.name,c.freight_payer,t.name,e.name,e.sales_channel,
+	var carrierName, freightPayer, trackingCode, trackingURL, transactionType, ecommerceName, salesChannel, freightLink string
+	err = pool.QueryRow(ctx, `SELECT c.name,o.freight_payer,o.tracking_code,o.tracking_url,t.name,e.name,e.sales_channel,
  (SELECT coalesce(shipping_method_id::text,'-') FROM replica.freight_methods WHERE account_id=$1 AND olist_id=31)
- FROM replica.orders o JOIN replica.carriers c ON c.id=o.carrier_id JOIN replica.transaction_types t ON t.id=o.transaction_type_id
- JOIN replica.ecommerce_channels e ON e.id=o.ecommerce_id WHERE o.account_id=$1 AND o.olist_id=42`,
-		firstReplicaAccount).Scan(&carrierName, &freightPayer, &transactionType, &ecommerceName, &salesChannel, &freightLink)
-	if err != nil || carrierName != "Carrier" || freightPayer != "R" || transactionType != "Venda" ||
+ FROM replica.orders o JOIN replica.contacts c ON (c.account_id,c.id)=(o.account_id,o.carrier_contact_id) JOIN replica.transaction_types t ON t.id=o.transaction_type_id
+ JOIN replica.ecommerce_channels e ON e.id=o.ecommerce_id WHERE o.account_id=$1 AND o.olist_id=42 AND c.raw='{"id":41,"nome":"Carrier"}'`,
+		firstReplicaAccount).Scan(&carrierName, &freightPayer, &trackingCode, &trackingURL, &transactionType, &ecommerceName, &salesChannel, &freightLink)
+	if err != nil || carrierName != "Carrier" || freightPayer != "R" || trackingCode != "TRACK-42" || trackingURL != "https://example.test/42" || transactionType != "Venda" ||
 		ecommerceName != "Loja" || salesChannel != "Site" || freightLink != strconv.FormatInt(shippingID, 10) {
-		t.Fatalf("order lookups %q %q %q %q %q %q: %v", carrierName, freightPayer, transactionType, ecommerceName, salesChannel, freightLink, err)
+		t.Fatalf("order lookups %q %q %q %q %q %q %q %q: %v", carrierName, freightPayer, trackingCode, trackingURL, transactionType, ecommerceName, salesChannel, freightLink, err)
 	}
 	var keptCode string
 	if err := pool.QueryRow(ctx, `SELECT code FROM replica.freight_methods WHERE account_id=$1 AND olist_id=31`,
@@ -168,10 +177,10 @@ func TestCatalogueLookupSync(t *testing.T) {
 	// Only two complete sweeps tombstone a record that the list no longer returns.
 	omit.Store(true)
 	for wantMissed := 1; wantMissed <= 2; wantMissed++ {
-		paymentTypes = run(firstReplicaAccount, "payment_types", paymentTypes)
+		formList = run(firstReplicaAccount, "payment_forms", formList)
 		var missed int
 		var deleted bool
-		err := pool.QueryRow(ctx, `SELECT missed_scans,deleted_at IS NOT NULL FROM replica.payment_types
+		err := pool.QueryRow(ctx, `SELECT missed_scans,deleted_at IS NOT NULL FROM replica.payment_forms
  WHERE account_id=$1 AND olist_id=6`, firstReplicaAccount).Scan(&missed, &deleted)
 		if err != nil || missed != wantMissed || deleted != (wantMissed == 2) {
 			t.Fatalf("sweep %d: missed %d, deleted %t: %v", wantMissed, missed, deleted, err)
@@ -186,13 +195,12 @@ func TestCatalogueLookupSchema(t *testing.T) {
 	ctx := t.Context()
 	for _, test := range []struct{ table, column, kind string }{
 		{"contact_types", "contact_profile", "text"},
-		{"payment_types", "status", "text"},
-		{"receiving_methods", "status", "text"},
-		{"payment_methods", "type", "text"},
-		{"payment_methods", "status", "text"},
-		{"payment_methods", "bank_code", "text"},
-		{"payment_methods", "gateway_code", "bigint"},
-		{"payment_methods", "details_description", "text"},
+		{"payment_forms", "status", "text"},
+		{"payment_channels", "type", "text"},
+		{"payment_channels", "status", "text"},
+		{"payment_channels", "bank_code", "text"},
+		{"payment_channels", "gateway_code", "bigint"},
+		{"payment_channels", "details_description", "text"},
 		{"shipping_methods", "type", "text"},
 		{"shipping_methods", "status", "text"},
 		{"shipping_methods", "logistics_gateway_id", "bigint"},
@@ -201,7 +209,7 @@ func TestCatalogueLookupSchema(t *testing.T) {
 		{"freight_methods", "external_code", "text"},
 		{"freight_methods", "delivery_type", "text"},
 		{"freight_methods", "shipping_method_id", "bigint"},
-		{"carriers", "freight_payer", "text"},
+		{"orders", "freight_payer", "text"},
 		{"ecommerce_channels", "sales_channel", "text"},
 	} {
 		var kind string

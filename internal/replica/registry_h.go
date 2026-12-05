@@ -58,8 +58,6 @@ var (
 		{column: "balance", cast: "numeric", detailPath: "saldo"},
 		{column: "reserved", cast: "numeric", detailPath: "reservado"},
 		{column: "available", cast: "numeric", detailPath: "disponivel"},
-		{column: "disregard", cast: "boolean", detailPath: "desconsiderar"},
-		{column: "company", detailPath: "empresa"},
 	}
 	stockMovementTypedFields = []typedField{
 		enumSlug(typedField{column: "type", detailPath: "tipo", enum: stockMovementTypeScope}),
@@ -87,7 +85,7 @@ func parityGroupH() []ResourceSpec {
 				MissingFields: ",detail_loaded=false", Store: storeStockItemDetail,
 				Children: []string{StockMovementLogs.Name},
 			},
-			Relations: []ResourceRelation{{"product_id", Products}},
+			Relations: []ResourceRelation{{"product_id", Products}, {"service_id", Services}},
 			// The two owned collections carry their own observation (D0079).
 			Collections: []Collection{
 				{Child: StockItemDeposits, Column: "deposits"},
@@ -100,7 +98,7 @@ func parityGroupH() []ResourceSpec {
 		},
 		{
 			Resource: StockMovementLogs, Parent: StockItems, typedFields: stockMovementTypedFields,
-			Relations: []ResourceRelation{{"stock_item_id", StockItems}, {"product_id", Products}, {"deposit_id", deposits}},
+			Relations: []ResourceRelation{{"stock_item_id", StockItems}, {"product_id", Products}, {"service_id", Services}, {"deposit_id", deposits}},
 			Detail:    DetailPolicy{Operation: ListStockMovementLogs, Window: &stockMovementWindow},
 		},
 	}
@@ -123,25 +121,25 @@ func DecodeStockItemPage(body []byte, limit, offset int64) (ListPage, error) {
 
 func storeStockItemPage(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64, _ bool) error {
 	return StockItems.storeLinkedReferenceSweep(ctx, tx, account, page, revision, scan, stockItemIdentity,
-		&requiredLink{"product_id", stockItemProduct}, nil)
+		&requiredLink{catalogueColumns, stockItemRecord}, storeListedDepositAttributes, PrimaryRoute)
 }
 
-// stockItemProduct resolves the product of the stock row, which the contract
-// writes as a bare ID. The reference row is created when the product is not
-// replicated yet, and the products sync fills it.
-func stockItemProduct(ctx context.Context, tx Tx, account string, revision int64, body []byte) (int64, error) {
+// stockItemRecord resolves the catalogue record of the stock row, which the
+// contract writes as a bare ID. The reference row is created when the record is
+// not replicated yet, and its sync fills it.
+func stockItemRecord(ctx context.Context, tx Tx, account string, revision int64, body []byte) ([]*int64, error) {
 	var item fields
 	if json.Unmarshal(body, &item) != nil || item == nil {
-		return 0, telemetry.NewCause("invalid stock item")
+		return nil, telemetry.NewCause("invalid stock item")
 	}
-	product, present, err := stockReference(ctx, tx, account, Products.Name, revision, item["idProduto"])
+	link, present, err := stockCatalogueReference(ctx, tx, account, revision, item["idProduto"])
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	if !present || product == nil {
-		return 0, telemetry.NewCause("stock item names no product")
+	if !present || link.empty() {
+		return nil, telemetry.NewCause("stock item names no product")
 	}
-	return *product, nil
+	return link.keys(), nil
 }
 
 // storeStockItemDetail writes the stock detail and the per-deposit balances it
@@ -155,22 +153,22 @@ func storeStockItemDetail(ctx context.Context, tx Tx, account string, upstreamID
 	if err := lockResource(ctx, tx, account); err != nil {
 		return err
 	}
-	product, present, err := stockReference(ctx, tx, account, Products.Name, revision, item["id"])
-	if err != nil || !present || product == nil {
+	link, present, err := stockCatalogueReference(ctx, tx, account, revision, item["id"])
+	if err != nil || !present || link.empty() {
 		return err
 	}
 	typed := StockItems.typedProjection(true, "s", "detail")
 	_, err = tx.Exec(ctx, `INSERT INTO `+StockItems.Table()+` AS s
- (account_id,olist_id,detail,raw,revision,detail_loaded,detail_pending,detail_checked_at,product_id`+typed.columns+`)
- SELECT $1,$2,$3,$3,$4,true,false,statement_timestamp(),$5`+typed.values+`
+ (account_id,olist_id,detail,raw,revision,detail_loaded,detail_pending,detail_checked_at,product_id,service_id`+typed.columns+`)
+ SELECT $1,$2,$3,$3,$4,true,false,statement_timestamp(),$5,$6`+typed.values+`
  FROM (SELECT $3::jsonb r) item
  ON CONFLICT (account_id,olist_id) DO UPDATE SET
   detail=excluded.detail,raw=excluded.raw,revision=excluded.revision,synced_at=excluded.synced_at,
   deleted_at=NULL,missed_scans=0,detail_loaded=true,detail_pending=false,
-  detail_checked_at=excluded.detail_checked_at,product_id=COALESCE(excluded.product_id,s.product_id),
+  detail_checked_at=excluded.detail_checked_at,product_id=excluded.product_id,service_id=excluded.service_id,
   olist_updated_at=COALESCE(excluded.olist_updated_at,s.olist_updated_at)`+typed.assignments+`
  WHERE replica.observation_is_current(s.revision,excluded.revision,s.olist_updated_at,excluded.olist_updated_at)`,
-		account, upstreamID, body, revision, *product)
+		account, upstreamID, body, revision, link.product, link.service)
 	if err != nil {
 		return err
 	}
@@ -186,7 +184,51 @@ func storeStockItemDetail(ctx context.Context, tx Tx, account string, upstreamID
 		ListPage{Items: rows.Rows()}, true, childCollection{
 			parentKey: true, detail: true, source: authoritativeObservation, identify: identifyChild,
 			identityReference: &ResourceRelation{"deposit_id", deposits},
+			observe:           storeStockDepositAttributes,
 		})
+}
+
+// The attributes belong to the deposit even when a stock list is the only observation.
+func storeListedDepositAttributes(ctx context.Context, tx Tx, account string, _ int64, revision int64, body []byte) error {
+	var stock fields
+	if err := json.Unmarshal(body, &stock); err != nil {
+		return err
+	}
+	rows, err := stock.collection("depositos")
+	if err != nil {
+		return err
+	}
+	for _, row := range rows.Rows() {
+		item, _, err := identifyChild(row)
+		if err != nil {
+			return err
+		}
+		ref, err := olistReference(item["id"])
+		if err != nil {
+			return err
+		}
+		if _, err := StoreReference(ctx, tx, account, deposits.Name, revision, ref, false); err != nil {
+			return err
+		}
+		if err := storeStockDepositAttributes(ctx, tx, account, 0, revision, item); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func storeStockDepositAttributes(ctx context.Context, tx Tx, account string, _, revision int64, item fields) error {
+	if item["empresa"] == nil && item["desconsiderar"] == nil && item["nome"] == nil {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `UPDATE replica.deposits SET
+ description=COALESCE(description,$6::jsonb #>> '{}'),
+ company=CASE WHEN $4::jsonb IS NOT NULL THEN $4::jsonb #>> '{}' ELSE company END,
+ disregard=CASE WHEN $5::jsonb IS NOT NULL THEN ($5::jsonb #>> '{}')::boolean ELSE disregard END,
+ stock_attributes_revision=$3
+ WHERE account_id=$1 AND olist_id=$2 AND COALESCE(stock_attributes_revision,0)<=$3`,
+		account, item.id("id"), revision, item["empresa"], item["desconsiderar"], item["nome"])
+	return err
 }
 
 // stockMovementWindow is the reviewed range of the movement history. The sync
@@ -208,6 +250,17 @@ func stockReference(ctx context.Context, tx Tx, account, resource string, revisi
 	}
 	value, err := StoreReference(ctx, tx, account, resource, revision, reference, false)
 	return value, true, err
+}
+
+// stockCatalogueReference is stockReference for the product or the service that
+// a stock payload names.
+func stockCatalogueReference(ctx context.Context, tx Tx, account string, revision int64, raw json.RawMessage) (catalogueLink, bool, error) {
+	reference, err := olistReferenceOptional(raw)
+	if err != nil || !reference.Present() {
+		return catalogueLink{}, false, err
+	}
+	link, err := storeCatalogueReference(ctx, tx, account, revision, reference, "")
+	return link, true, err
 }
 
 // storeStockMovementWindow replaces one window of the movement log of one stock
@@ -237,28 +290,34 @@ func (r Resource) storeStockMovementWindow(ctx context.Context, tx Tx, account s
 	})
 }
 
-// storeStockMovementLinks keeps the product and the deposit of one movement
+// storeStockMovementLinks keeps the catalogue record and the deposit of one movement
 // line. A field that the payload omits keeps the stored reference, and an
 // explicit null or zero clears it (0097).
 func storeStockMovementLinks(ctx context.Context, tx Tx, account string, id, revision int64, item fields) error {
-	columns, args := make([]string, 0, 2), []any{id}
-	for _, reference := range []struct{ column, resource, key string }{
-		{"product_id", Products.Name, "idProduto"},
-		{"deposit_id", deposits.Name, "idDeposito"},
-	} {
-		value, present, err := stockReference(ctx, tx, account, reference.resource, revision, item[reference.key])
-		if err != nil {
-			return err
-		}
-		if !present {
-			continue
-		}
+	columns, args := make([]string, 0, 3), []any{id}
+	assign := func(column string, value *int64) {
 		args = append(args, value)
-		columns = append(columns, fmt.Sprintf("%s=$%d", reference.column, len(args)))
+		columns = append(columns, fmt.Sprintf("%s=$%d", column, len(args)))
+	}
+	link, present, err := stockCatalogueReference(ctx, tx, account, revision, item["idProduto"])
+	if err != nil {
+		return err
+	}
+	if present {
+		for i, key := range link.keys() {
+			assign(catalogueColumns[i], key)
+		}
+	}
+	deposit, present, err := stockReference(ctx, tx, account, deposits.Name, revision, item["idDeposito"])
+	if err != nil {
+		return err
+	}
+	if present {
+		assign("deposit_id", deposit)
 	}
 	if len(columns) == 0 {
 		return nil
 	}
-	_, err := tx.Exec(ctx, `UPDATE replica.stock_movement_logs SET `+strings.Join(columns, ",")+` WHERE id=$1`, args...)
+	_, err = tx.Exec(ctx, `UPDATE replica.stock_movement_logs SET `+strings.Join(columns, ",")+` WHERE id=$1`, args...)
 	return err
 }

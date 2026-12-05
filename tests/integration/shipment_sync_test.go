@@ -28,7 +28,6 @@ func TestShipmentSync(t *testing.T) {
 		"contacts":         {"name": "text"},
 		"shipping_methods": {"name": "text"},
 		"freight_methods":  {"name": "text"},
-		"carriers":         {"name": "text"},
 	}
 	var relations []replica.Relation
 	for _, name := range []string{"shipments", "shipment_packages"} {
@@ -100,7 +99,7 @@ func TestShipmentSync(t *testing.T) {
 			} else {
 				return &olist.Response{Status: http.StatusNotFound, Body: []byte(`{"message":"not available"}`)}, nil
 			}
-		case "/notas/9", "/contatos/11":
+		case "/notas/9", "/contatos/11", "/contatos/16":
 			body = `{"message":"not available"}`
 			return &olist.Response{Status: http.StatusNotFound, Body: []byte(body)}, nil
 		default:
@@ -199,7 +198,7 @@ func TestShipmentSync(t *testing.T) {
  LEFT JOIN replica.invoices i ON i.account_id=p.account_id AND i.id=p.invoice_id
  LEFT JOIN replica.contacts c ON c.account_id=p.account_id AND c.id=p.contact_id
  LEFT JOIN replica.freight_methods f ON f.account_id=p.account_id AND f.id=p.freight_method_id
- LEFT JOIN replica.carriers ca ON ca.account_id=p.account_id AND ca.id=p.carrier_id
+ LEFT JOIN replica.contacts ca ON ca.account_id=p.account_id AND ca.id=p.carrier_contact_id
  WHERE s.account_id=$1 AND s.olist_id=42`, account).Scan(
 			&row.Identification, &row.Date, &row.ObjectCount, &row.ShippingName, &row.Status, &row.ObjectType, &row.IssuedAt,
 			&row.ObjectID, &row.SaleNumber, &row.SaleDate, &row.SaleStatus, &row.InvoiceNumber, &row.InvoiceDate, &row.InvoiceStatus,
@@ -276,7 +275,7 @@ func TestShipmentSync(t *testing.T) {
 	}
 	var references string
 	if err := pool.QueryRow(ctx, `SELECT string_agg(olist_id::text||':'||(order_id IS NULL)::text||':'||
- (invoice_id IS NULL)::text||':'||(contact_id IS NULL)::text||':'||(freight_method_id IS NULL)::text||':'||(carrier_id IS NULL)::text,',' ORDER BY olist_id)
+ (invoice_id IS NULL)::text||':'||(contact_id IS NULL)::text||':'||(freight_method_id IS NULL)::text||':'||(carrier_contact_id IS NULL)::text,',' ORDER BY olist_id)
  FROM replica.shipment_packages WHERE account_id=$1 AND olist_id IN (60,61,62)`, firstReplicaAccount).Scan(&references); err != nil || references != "60:false:false:false:false:false,61:true:true:true:true:true,62:true:true:true:true:true" {
 		t.Fatalf("absent, null, and zero child references = %q, error %v", references, err)
 	}

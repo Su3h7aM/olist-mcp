@@ -126,7 +126,7 @@ func TestProductCatalogueSync(t *testing.T) {
 	for _, account := range []string{firstReplicaAccount, secondReplicaAccount} {
 		run(replica.Products, account)
 		var brand, category, categoryPath, tag, group string
-		if err := pool.QueryRow(ctx, `SELECT b.name,c.name,c.full_path FROM replica.products p
+		if err := pool.QueryRow(ctx, `SELECT b.name,c.description,c.full_path FROM replica.products p
  JOIN replica.brands b ON b.account_id=p.account_id AND b.id=p.brand_id
  JOIN replica.product_categories c ON c.account_id=p.account_id AND c.id=p.product_category_id
  WHERE p.account_id=$1 AND p.olist_id=100`, account).Scan(&brand, &category, &categoryPath); err != nil {
@@ -159,7 +159,7 @@ func TestProductCatalogueSync(t *testing.T) {
 		if err := pool.QueryRow(ctx, `SELECT name,description FROM replica.brands WHERE account_id=$1 AND olist_id=7`, account).Scan(&brand, &description); err != nil {
 			t.Fatal(err)
 		}
-		if brand != "Listed brand "+name || description != "Listed brand "+name {
+		if brand != "Embedded brand" || description != "Listed brand "+name {
 			t.Fatalf("brand list for %s: %q, %q", account, brand, description)
 		}
 		if err := pool.QueryRow(ctx, `SELECT name FROM replica.tag_groups WHERE account_id=$1 AND olist_id=3`, account).Scan(&group); err != nil {
@@ -177,14 +177,14 @@ func TestProductCatalogueSync(t *testing.T) {
 		if err := pool.QueryRow(ctx, `SELECT count(*) FROM replica.product_categories WHERE account_id=$1`, account).Scan(&count); err != nil {
 			t.Fatal(err)
 		}
-		if err := pool.QueryRow(ctx, `SELECT child.description,parent.description,parent.full_path,child.category_path,
+		if err := pool.QueryRow(ctx, `SELECT child.description,parent.description,parent.full_path,child.full_path,
  child.product_category_id=parent.id,child.list_item IS NOT NULL,child.detail_pending,child.detail_loaded
  FROM replica.product_categories child JOIN replica.product_categories parent
   ON parent.account_id=child.account_id AND parent.id=child.product_category_id
  WHERE child.account_id=$1 AND child.olist_id=10`, account).Scan(&child, &parent, &fullPath, &treePath, &linked, &listItem, &pending, &loaded); err != nil {
 			t.Fatal(err)
 		}
-		if count != 2 || child != "Child detail" || parent != "Root detail" || fullPath != "Root/Child" || treePath != "Root category / Child category" || !linked || !listItem || pending || !loaded {
+		if count != 2 || child != "Child detail" || parent != "Root detail" || fullPath != "Root category" || treePath != "Root category->Child category" || !linked || !listItem || pending || !loaded {
 			t.Fatalf("category tree for %s: count %d, child %q, parent %q, path %q, tree path %q, linked %t, list %t, pending %t, loaded %t", account, count, child, parent, fullPath, treePath, linked, listItem, pending, loaded)
 		}
 	}

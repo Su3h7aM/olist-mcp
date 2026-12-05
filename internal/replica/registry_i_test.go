@@ -21,7 +21,7 @@ func TestParityGroupIRegistry(t *testing.T) {
 	}
 	wantRelations := []ResourceRelation{
 		{"shipment_id", shipments}, {"order_id", Orders}, {"invoice_id", invoices},
-		{"contact_id", Contacts}, {"freight_method_id", freightMethods}, {"carrier_id", carriers},
+		{"contact_id", Contacts}, {"freight_method_id", freightMethods}, {"carrier_contact_id", Contacts},
 	}
 	if !slices.Equal(packages.Relations, wantRelations) {
 		t.Fatalf("package relations = %+v, want %+v", packages.Relations, wantRelations)
@@ -90,7 +90,7 @@ func TestShipmentDependencies(t *testing.T) {
 		{Resource: invoices.Name, ID: 9}, {Resource: Contacts.Name, ID: 11},
 		// These targets have no detail operation, but the dependency list keeps
 		// the documented identity and the sync ignores it.
-		{Resource: freightMethods.Name, ID: 15}, {Resource: carriers.Name, ID: 16},
+		{Resource: freightMethods.Name, ID: 15}, {Resource: Contacts.Name, ID: 16},
 	}
 	if !slices.Equal(deps, want) {
 		t.Fatalf("dependencies = %+v, want %+v", deps, want)

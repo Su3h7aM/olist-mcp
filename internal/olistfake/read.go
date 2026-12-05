@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 )
 
 func (s *Server) read(query url.Values, path string, op operation) response {
@@ -23,6 +25,9 @@ func (s *Server) read(query url.Values, path string, op operation) response {
 		return fictionalDocument(document.Kind, query.Get("format"))
 	}
 	rows, seeded := s.seed.Lists[path]
+	if direct, ok := catalog.DirectVariantCostPath(path); ok && !seeded {
+		rows, seeded = s.seed.Lists[direct]
+	}
 	if op.paged || op.array || seeded || op.ID == "ListarMeiosRecebimentoAction" || op.ID == "ListarArvoreCategoriasAction" {
 		if len(op.PathParams) > 0 && !seeded && s.seed.Records[parentPath(path)] == nil {
 			return problem(http.StatusNotFound, "parent record not in seed")

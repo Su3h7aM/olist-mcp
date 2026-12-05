@@ -23,9 +23,9 @@ func TestCodeLookups(t *testing.T) {
 // Each column of a lookup reads its list and detail scopes. A code that differs
 // from the seed in one of them would break the foreign key.
 func TestCodeColumnScopesMatchTheirLookup(t *testing.T) {
-	lookups := make(map[string][]LookupCode)
+	lookups := make(map[string]CodeLookup)
 	for _, lookup := range CodeLookups() {
-		lookups[lookup.Table] = lookup.Codes()
+		lookups[lookup.Table] = lookup
 	}
 	used := make(map[string]bool)
 	for _, spec := range Registry() {
@@ -33,7 +33,7 @@ func TestCodeColumnScopesMatchTheirLookup(t *testing.T) {
 			if field.lookup == "" {
 				continue
 			}
-			want, ok := lookups[field.lookup]
+			lookup, ok := lookups[field.lookup]
 			if !ok {
 				t.Errorf("%s.%s names the unlisted lookup %s", spec.Name, field.column, field.lookup)
 				continue
@@ -43,8 +43,15 @@ func TestCodeColumnScopesMatchTheirLookup(t *testing.T) {
 				if scope == "" {
 					continue
 				}
-				if got := (CodeLookup{Table: field.lookup, scope: scope}).Codes(); !slices.Equal(got, want) {
+				want := lookup.Codes()
+				got := codeLookup(field.lookup, scope).Codes()
+				if len(lookup.scopes) == 1 && !slices.Equal(got, want) {
 					t.Errorf("%s.%s: scope %s gives %+v, lookup holds %+v", spec.Name, field.column, scope, got, want)
+				}
+				for _, code := range got {
+					if !slices.Contains(want, code) {
+						t.Errorf("%s.%s: scope %s has code %+v missing from the lookup", spec.Name, field.column, scope, code)
+					}
 				}
 			}
 		}
@@ -57,7 +64,7 @@ func TestCodeColumnScopesMatchTheirLookup(t *testing.T) {
 }
 
 func TestCodeSlugKeepsAnUnreviewedIntegerCode(t *testing.T) {
-	field := codeSlug(invoiceStatusCodes, typedField{column: "status", detailPath: "situacao", enum: invoiceStatusCodes.scope})
+	field := codeSlug(invoiceStatusCodes, typedField{column: "status", detailPath: "situacao", enum: invoiceStatusCodes.scopes[0]})
 	sql := payloadValue(field, field.detailPath)
 	for _, part := range []string{`"6":"authorized"`, olistCodeRule, "'" + unknownCodePrefix + "'||("} {
 		if !strings.Contains(sql, part) {

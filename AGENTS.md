@@ -11,6 +11,10 @@ Go HTTP gateway for Olist ERP API v3 (`github.com/Su3h7aM/olist-mcp`): a multi-a
 
 ## Engineering principles
 
+- Store every field that Olist returns. Keep each record in one table and store each value once.
+- Use standard English names that describe the data.
+- Use composite foreign keys for account relations and lookup tables for documented code sets.
+
 - Always build code cleanly, modularly, and with clear separation of concerns. If a feature does not fit naturally, stop and propose a refactor instead of bolting it on.
 - Do not duplicate definitions or logic. When the same constant, type, validation, or block of logic appears in more than one place, extract a shared helper and reuse it.
 - Design for readability, scalability, and orthogonality. Prefer plain, direct code over clever abstractions; comments explain why, not what.

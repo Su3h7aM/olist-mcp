@@ -14,8 +14,8 @@ func TestMarkerAndPaymentRegistry(t *testing.T) {
 	}{
 		{Orders, orderMarkers, "order_id", []string{"description"}},
 		{invoices, invoiceMarkers, "invoice_id", []string{"description", "color"}},
-		{Orders, orderIntegratedPayments, "order_id", []string{"amount", "payment_type", "intermediary_cnpj", "authorization_code", "card_brand_code"}},
-		{invoices, invoiceIntegratedPayments, "invoice_id", []string{"amount", "payment_type", "intermediary_cnpj", "authorization_code", "card_brand_code"}},
+		{Orders, orderIntegratedPayments, "order_id", []string{"amount", "payment_instrument_code", "intermediary_cnpj", "authorization_code", "card_brand_code"}},
+		{invoices, invoiceIntegratedPayments, "invoice_id", []string{"amount", "payment_instrument_code", "intermediary_cnpj", "authorization_code", "card_brand_code"}},
 	} {
 		spec, ok := ResourceByName(test.child.Name)
 		if !ok || spec.Parent != test.parent || spec.ListOperation != "" {
@@ -42,7 +42,7 @@ func TestMarkerAndPaymentRegistry(t *testing.T) {
 func TestSnapshotAssignmentsReplaceEveryColumn(t *testing.T) {
 	spec, _ := ResourceByName(orderIntegratedPayments.Name)
 	got := snapshotAssignments(spec.typedFields, "c")
-	want := ",amount=excluded.amount,payment_type=excluded.payment_type,intermediary_cnpj=excluded.intermediary_cnpj" +
+	want := ",amount=excluded.amount,payment_instrument_code=excluded.payment_instrument_code,intermediary_cnpj=excluded.intermediary_cnpj" +
 		",authorization_code=excluded.authorization_code,card_brand_code=excluded.card_brand_code"
 	if got != want {
 		t.Fatalf("payment assignments = %s", got)

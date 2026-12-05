@@ -12,32 +12,30 @@ import (
 // replicated resource, except a freight method that belongs to a shipping
 // method. Their resource name is the reviewed table name.
 const (
-	ListContactTypes     = "ListarTiposDeContatosAction"
-	ListPaymentTypes     = "ListarFormasPagamentoAction"
-	GetPaymentType       = "ObterFormaPagamentoAction"
-	ListReceivingMethods = "ListarFormasRecebimentoAction"
-	GetReceivingMethod   = "ObterFormaRecebimentoAction"
-	ListPaymentMethods   = "ListarMeiosRecebimentoAction"
-	ListShippingMethods  = "ListarFormasEnvioAction"
-	GetShippingMethod    = "ObterFormaEnvioAction"
+	ListContactTypes    = "ListarTiposDeContatosAction"
+	ListPaymentForms    = "ListarFormasPagamentoAction"
+	GetPaymentForm      = "ObterFormaPagamentoAction"
+	ListReceivingForms  = "ListarFormasRecebimentoAction"
+	GetReceivingForm    = "ObterFormaRecebimentoAction"
+	ListPaymentChannels = "ListarMeiosRecebimentoAction"
+	ListShippingMethods = "ListarFormasEnvioAction"
+	GetShippingMethod   = "ObterFormaEnvioAction"
 )
 
 var (
-	contactTypes     = Resource{Name: "contact_types", Label: "Contact types", Cadence: cadenceReference}
-	paymentTypes     = Resource{Name: "payment_types", Label: "Payment types", Cadence: cadenceReference}
-	receivingMethods = Resource{Name: "receiving_methods", Label: "Receiving methods", Cadence: cadenceReference}
-	paymentMethods   = Resource{Name: "payment_methods", Label: "Payment methods", Cadence: cadenceReference}
-	shippingMethods  = Resource{Name: "shipping_methods", Label: "Shipping methods", Cadence: cadenceReference}
+	contactTypes    = Resource{Name: "contact_types", Label: "Contact types", Cadence: cadenceReference}
+	PaymentForms    = Resource{Name: "payment_forms", Label: "Payment forms", Cadence: cadenceReference}
+	paymentChannels = Resource{Name: "payment_channels", Label: "Payment channels", Cadence: cadenceReference}
+	shippingMethods = Resource{Name: "shipping_methods", Label: "Shipping methods", Cadence: cadenceReference}
 
-	carriers         = Resource{Name: "carriers"}
 	freightMethods   = Resource{Name: "freight_methods"}
 	transactionTypes = Resource{Name: "transaction_types"}
 	ecommerce        = Resource{Name: "ecommerce_channels"}
 )
 
-// catalogueLookups returns the registry entries of parity group A. The five
+// catalogueLookups returns the registry entries of parity group A. The
 // lists page like the other reference lists, except /meios-recebimento: the
-// contract documents no pagination for it. Carriers, freight methods,
+// contract documents no pagination for it. Freight methods,
 // transaction types and ecommerce channels have no route of their own, so a
 // parent response fills them.
 func catalogueLookups() []ResourceSpec {
@@ -48,22 +46,21 @@ func catalogueLookups() []ResourceSpec {
 				{column: "name", detailPath: "nome"},
 				{column: "contact_profile", detailPath: "perfilContato", enum: schemaProperties + "ListarTiposDeContatosModelResponse/properties/perfilContato"},
 			}},
-		{Resource: paymentTypes, Reference: true, ListOperation: ListPaymentTypes,
-			DecodePage: decodeReferencePage, StorePage: paymentTypes.storeStandaloneReferencePage,
-			Detail: DetailPolicy{Operation: GetPaymentType},
-			typedFields: []typedField{
-				{column: "name", detailPath: "nome"},
-				{column: "status", detailPath: "situacao", enum: schemaProperties + "FormaPagamentoModel/properties/situacao"},
-			}},
-		{Resource: receivingMethods, Reference: true, ListOperation: ListReceivingMethods,
-			DecodePage: decodeReferencePage, StorePage: receivingMethods.storeStandaloneReferencePage,
-			Detail: DetailPolicy{Operation: GetReceivingMethod},
+		{Resource: PaymentForms, Reference: true, ListOperation: ListReceivingForms,
+			// A sweep reads both form lists. A form is missing only when both omit it.
+			AlternateListOperation: ListPaymentForms, AlternateDetailOperation: GetPaymentForm,
+			DecodePage: decodeReferencePage, StorePage: PaymentForms.storeStandaloneReferencePage,
+			StoreAlternatePage: PaymentForms.storeAlternateReferencePage,
+			Detail: DetailPolicy{Operation: GetReceivingForm, PendingPredicate: detailPending,
+				MissingFields: ",detail_loaded=false", Store: PaymentForms.StoreReferenceDetail},
+			mergeReferencePayloads: true,
 			typedFields: []typedField{
 				{column: "name", detailPath: "nome"},
 				{column: "status", detailPath: "situacao", enum: schemaProperties + "FormaRecebimentoModel/properties/situacao"},
+				paymentFormCodes.field(typedField{column: "payment_form_code", cast: "bigint", listPath: "forma", listOnly: true, clearWhenObserved: true}),
 			}},
-		{Resource: paymentMethods, Reference: true, ListOperation: ListPaymentMethods, Unpaginated: true,
-			DecodePage: decodeReferenceItems, StorePage: paymentMethods.storeStandaloneReferencePage,
+		{Resource: paymentChannels, Reference: true, ListOperation: ListPaymentChannels, Unpaginated: true,
+			DecodePage: decodeReferenceItems, StorePage: paymentChannels.storeStandaloneReferencePage,
 			typedFields: []typedField{
 				{column: "name", detailPath: "nome"},
 				{column: "type", detailPath: "tipo", enum: schemaProperties + "MeioRecebimentoResponseModel/properties/tipo"},
@@ -92,11 +89,6 @@ func catalogueLookups() []ResourceSpec {
 				{column: "external_code", detailPath: "codigoExterno"},
 				{column: "delivery_type", detailPath: "tipoEntrega", enum: schemaProperties + "FormaFreteModel/properties/tipoEntrega"},
 			}},
-		{Resource: carriers, Reference: true,
-			typedFields: []typedField{
-				{column: "name", detailPath: "nome"},
-				{column: "freight_payer", detailPath: "fretePorConta", enum: schemaProperties + "TransportadorResponseModel/properties/fretePorConta"},
-			}},
 		{Resource: transactionTypes, Reference: true,
 			typedFields: []typedField{{column: "name", detailPath: "nome"}}},
 		{Resource: ecommerce, Reference: true,
@@ -115,7 +107,7 @@ func decodeReferenceItems(body []byte, _, offset int64) (ListPage, error) {
 	if offset != 0 {
 		return page, telemetry.NewCause("invalid unpaginated list")
 	}
-	items, total, err := objectItems(paymentMethods.Name, body)
+	items, total, err := objectItems(paymentChannels.Name, body)
 	if err != nil {
 		return page, err
 	}

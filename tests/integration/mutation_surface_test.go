@@ -46,7 +46,7 @@ func TestMirrorMutationReadBack(t *testing.T) {
 	e.olist.reply("/produtos/34", `{"id":34,"sku":"fixture","descricao":"Fictional product","tipo":"S","situacao":"A"}`)
 	replay(http.MethodPost, "/produtos", "create-product", productBody, http.StatusOK)
 	var name string
-	if err := e.pool.QueryRow(t.Context(), `SELECT name FROM replica.products WHERE account_id=$1 AND olist_id=34 AND deleted_at IS NULL`, e.ids[account]).Scan(&name); err != nil || name != "Fictional product" {
+	if err := e.pool.QueryRow(t.Context(), `SELECT description FROM replica.products WHERE account_id=$1 AND olist_id=34 AND deleted_at IS NULL`, e.ids[account]).Scan(&name); err != nil || name != "Fictional product" {
 		t.Fatalf("replica product = %q, %v", name, err)
 	}
 

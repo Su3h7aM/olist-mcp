@@ -66,9 +66,11 @@ func (h *Handler) readThrough(ctx context.Context, cred *policy.Credential, acco
 
 func replicaID(operation, path string) (int64, bool) {
 	switch operation {
-	case replica.ListOrders, replica.ListReceivables, replica.ListContacts, replica.ListProducts, replica.ListPayables:
+	case replica.ListOrders, replica.ListReceivables, replica.ListContacts, replica.ListProducts, replica.ListPayables,
+		replica.ListPaymentForms, replica.ListReceivingForms:
 		return 0, true
-	case replica.GetOrder, replica.GetOrderMarkers, replica.GetReceivable, replica.GetReceivableMarkers, replica.GetContact, replica.GetProduct, replica.GetPayable, replica.GetPayableMarkers:
+	case replica.GetOrder, replica.GetOrderMarkers, replica.GetReceivable, replica.GetReceivableMarkers, replica.GetContact, replica.GetProduct, replica.GetService, replica.GetPayable, replica.GetPayableMarkers,
+		replica.GetPaymentForm, replica.GetReceivingForm:
 		_, id := olist.ResourceID(path)
 		return id, true
 	default:

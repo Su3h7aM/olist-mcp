@@ -26,7 +26,7 @@ func codeLookupTables() []string {
 
 func codeLookupRows(t *testing.T, pool *pgxpool.Pool, table string) []replica.LookupCode {
 	t.Helper()
-	rows, err := pool.Query(t.Context(), "SELECT code,slug,label_pt_br FROM "+pgx.Identifier{"replica", table}.Sanitize()+" ORDER BY code")
+	rows, err := pool.Query(t.Context(), `SELECT code::text,slug,label_pt_br FROM `+pgx.Identifier{"replica", table}.Sanitize()+` ORDER BY code::text COLLATE "C"`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,16 +115,21 @@ func TestCodeLookupsAcceptUnreviewedCodes(t *testing.T) {
 			t.Errorf("%s = %s, want %s", query, got, want)
 		}
 	}
-	recorded := func(table string, code int64, slug, label string) {
+	recorded := func(table string, code, slug, label string) {
 		t.Helper()
 		if !slices.Contains(codeLookupRows(t, pool, table), replica.LookupCode{Code: code, Slug: slug, Label: label}) {
-			t.Errorf("%s did not record code %d", table, code)
+			t.Errorf("%s did not record code %s", table, code)
 		}
 	}
 
 	// Repeat delivery must find the row that the first one recorded.
 	for range 2 {
 		list(replica.Orders.Name, `{"id":1,"numeroPedido":1,"situacao":91}`)
+		list(replica.Contacts.Name, `{"id":21,"situacao":"X"}`)
+		list(replica.Products.Name, `{"id":22,"tipo":"S","situacao":"Y"}`)
+		list("services", `{"id":23,"situacao":"FUTURO"}`)
+		list("payment_forms", `{"id":24,"forma":"102"}`)
+		detail(replica.Payables.Name, 25, `{"id":25,"formaPagamento":{"id":101}}`)
 		list("invoices", `{"id":2,"situacao":"92"}`)
 		list("purchase_orders", `{"id":3,"situacao":93}`)
 		list("service_orders", `{"id":4,"situacao":"94"}`)
@@ -133,26 +138,43 @@ func TestCodeLookupsAcceptUnreviewedCodes(t *testing.T) {
 		detail("shipments", 6, `{"id":6,"expedicoes":[{"id":7,"venda":{"id":8,"situacao":99},"notaFiscal":{"id":9,"situacao":100}}]}`)
 	}
 
+	value("SELECT status FROM replica.contacts WHERE olist_id=21", "X")
+	recorded("contact_status_codes", "X", "unknown_X", "X")
+	value("SELECT status FROM replica.products WHERE olist_id=22", "Y")
+	recorded("product_status_codes", "Y", "unknown_Y", "Y")
+	value("SELECT status FROM replica.services WHERE olist_id=23", "FUTURO")
+	recorded("service_status_codes", "FUTURO", "unknown_FUTURO", "FUTURO")
+	value("SELECT payment_form_code FROM replica.payables WHERE olist_id=25", "101")
+	recorded("payment_form_codes", "101", "unknown_101", "101")
+	value("SELECT payment_form_code FROM replica.payment_forms WHERE olist_id=24", "102")
+	recorded("payment_form_codes", "102", "unknown_102", "102")
+
+	detail(replica.Payables.Name, 25, `{"id":25,"formaPagamento":{"id":0}}`)
+	detail(replica.Payables.Name, 25, `{"id":25}`)
+	value("SELECT payment_form_code FROM replica.payables WHERE olist_id=25", "0")
+	detail(replica.Payables.Name, 25, `{"id":25,"formaPagamento":null}`)
+	value("SELECT payment_form_code FROM replica.payables WHERE olist_id=25", "NULL")
+
 	value("SELECT status FROM replica.orders WHERE olist_id=1", "91")
-	recorded("order_status_codes", 91, "unknown_91", "91")
+	recorded("order_status_codes", "91", "unknown_91", "91")
 	value("SELECT status FROM replica.invoices WHERE olist_id=2", "unknown_92")
-	recorded("invoice_status_codes", 92, "unknown_92", "92")
+	recorded("invoice_status_codes", "92", "unknown_92", "92")
 	value("SELECT status FROM replica.purchase_orders WHERE olist_id=3", "unknown_93")
-	recorded("purchase_order_status_codes", 93, "unknown_93", "93")
+	recorded("purchase_order_status_codes", "93", "unknown_93", "93")
 	value("SELECT status FROM replica.service_orders WHERE olist_id=4", "unknown_94")
-	recorded("service_order_status_codes", 94, "unknown_94", "94")
+	recorded("service_order_status_codes", "94", "unknown_94", "94")
 	value("SELECT status FROM replica.picking_orders WHERE olist_id=5", "unknown_95")
-	recorded("picking_status_codes", 95, "unknown_95", "95")
+	recorded("picking_status_codes", "95", "unknown_95", "95")
 	value("SELECT order_status FROM replica.picking_orders WHERE olist_id=5", "unknown_96")
-	recorded("order_status_codes", 96, "unknown_96", "96")
+	recorded("order_status_codes", "96", "unknown_96", "96")
 	value("SELECT invoice_status FROM replica.picking_orders WHERE olist_id=5", "unknown_97")
-	recorded("invoice_status_codes", 97, "unknown_97", "97")
+	recorded("invoice_status_codes", "97", "unknown_97", "97")
 	value("SELECT checkout_status FROM replica.picking_orders WHERE olist_id=5", "unknown_98")
-	recorded("picking_checkout_status_codes", 98, "unknown_98", "98")
+	recorded("picking_checkout_status_codes", "98", "unknown_98", "98")
 	value("SELECT sale_status FROM replica.shipment_packages WHERE olist_id=7", "unknown_99")
-	recorded("order_status_codes", 99, "unknown_99", "99")
+	recorded("order_status_codes", "99", "unknown_99", "99")
 	value("SELECT invoice_status FROM replica.shipment_packages WHERE olist_id=7", "unknown_100")
-	recorded("invoice_status_codes", 100, "unknown_100", "100")
+	recorded("invoice_status_codes", "100", "unknown_100", "100")
 
 	// A value that cannot own a lookup row stays in raw only.
 	for id, status := range map[string]string{"10": `"future"`, "11": `"06"`} {
@@ -209,7 +231,7 @@ func TestCodeLookupMigrationKeepsStoredOrderCodes(t *testing.T) {
 		t.Fatal(err)
 	}
 	codes := codeLookupRows(t, pool, "order_status_codes")
-	if !slices.Contains(codes, replica.LookupCode{Code: 77, Slug: "unknown_77", Label: "77"}) {
+	if !slices.Contains(codes, replica.LookupCode{Code: "77", Slug: "unknown_77", Label: "77"}) {
 		t.Fatalf("stored code 77 is not in the lookup: %+v", codes)
 	}
 }

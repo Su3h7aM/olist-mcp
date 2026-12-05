@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -36,7 +37,25 @@ func (q *Mirror) Read(ctx context.Context, accountID, operation string, id int64
 	case replica.GetContact:
 		return readDetail(ctx, pool, replica.Contacts, accountID, id, params, "detail", "NOT detail_pending")
 	case replica.GetProduct:
+		// A service has no product row, and its stored document does not have the
+		// product shape, so a service ID reads through.
 		return readDetail(ctx, pool, replica.Products, accountID, id, params, "detail", "NOT detail_pending")
+	case replica.GetService:
+		// The services list runs rarely. The detail window follows the products.
+		services := replica.Services
+		services.Cadence.List = replica.Products.Cadence.List
+		return readDetail(ctx, pool, services, accountID, id, params, "detail", "NOT detail_pending")
+	case replica.ListPaymentForms, replica.ListReceivingForms:
+		op, _ := catalog.ByID(operation)
+		args, recognized, valid := pageArgs(accountID, op, params)
+		if !valid || recognized != len(params) {
+			return nil, nil
+		}
+		spec, _ := replica.ResourceByName(replica.PaymentForms.Name)
+		route := spec.ListRoute(operation)
+		return readRoute(ctx, pool, accountID, replica.PaymentForms, route, routeListStatement(replica.PaymentForms, route, "", len(args)+1), args...)
+	case replica.GetPaymentForm, replica.GetReceivingForm:
+		return readDetail(ctx, pool, replica.PaymentForms, accountID, id, params, "detail", "NOT detail_pending")
 	default:
 		return q.orders.Read(ctx, accountID, operation, id, params)
 	}
@@ -76,9 +95,16 @@ func contactProductList(account, operation string, resource replica.Resource, pa
 	if recognized != len(params) {
 		return "", nil, false
 	}
-	statement := listStatement(resource, filter, len(args)+1)
+	var conditions []string
 	if params.Has("situacao") {
-		statement += ` WHERE NOT EXISTS (SELECT FROM members WHERE list_item->>'situacao' IS NULL)`
+		conditions = append(conditions, `NOT EXISTS (SELECT FROM members WHERE list_item->>'situacao' IS NULL)`)
+	}
+	if operation == replica.ListProducts {
+		conditions = append(conditions, replica.HasNoServices)
+	}
+	statement := listStatement(resource, filter, len(args)+1)
+	if len(conditions) != 0 {
+		statement += " WHERE " + strings.Join(conditions, " AND ")
 	}
 	return statement, args, true
 }

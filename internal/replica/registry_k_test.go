@@ -22,7 +22,7 @@ func TestParityGroupKRegistry(t *testing.T) {
 	}
 	wantRelations := []ResourceRelation{
 		{"contact_id", Contacts}, {"price_list_id", priceLists}, {"transaction_type_id", transactionTypes},
-		{"seller_id", sellers}, {"carrier_id", carriers}, {"shipping_method_id", shippingMethods},
+		{"seller_id", sellers}, {"carrier_contact_id", Contacts}, {"shipping_method_id", shippingMethods},
 		{"freight_method_id", freightMethods},
 	}
 	if len(spec.Relations) != len(wantRelations) {
@@ -35,7 +35,7 @@ func TestParityGroupKRegistry(t *testing.T) {
 	}
 
 	items, ok := ResourceByName(quoteItems.Name)
-	if !ok || items.Parent != quotes || items.ListOperation != "" || len(items.Relations) != 2 ||
+	if !ok || items.Parent != quotes || items.ListOperation != "" || len(items.Relations) != 3 || items.Relations[2] != (ResourceRelation{"service_id", Services}) ||
 		items.Relations[0] != (ResourceRelation{"quote_id", quotes}) || items.Relations[1] != (ResourceRelation{"product_id", Products}) {
 		t.Fatalf("unexpected quote item spec: %+v", items)
 	}

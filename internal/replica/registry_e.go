@@ -12,8 +12,8 @@ import (
 )
 
 // The child routes of a product. The product detail carries five of them; the
-// cost history and the change logs are child collections of the detail stage,
-// and the variant costs follow one related read per variant.
+// cost history and the change logs are child collections of the detail stage.
+// A variant uses the same direct cost route as any other product.
 const (
 	GetProductAttachments   = "ObterAnexosProdutoAction"
 	ListProductCosts        = "ListaCustosProdutoAction"
@@ -25,8 +25,6 @@ const (
 )
 
 var (
-	productVariants      = Resource{Name: "product_variants"}
-	productVariantCosts  = Resource{Name: "product_variant_costs"}
 	productCosts         = Resource{Name: "product_costs"}
 	productTags          = Resource{Name: "product_tags"}
 	productKitItems      = Resource{Name: "product_kit_items"}
@@ -55,34 +53,10 @@ var productCostFields = []typedField{
 func parityGroupE() []ResourceSpec {
 	return []ResourceSpec{
 		{
-			Resource: productVariants, Parent: Products, typedFields: []typedField{
-				{column: "name", detailPath: "descricao"},
-				{column: "sku", detailPath: "sku"},
-				{column: "gtin", detailPath: "gtin"},
-				{column: "price", cast: "numeric", detailPath: "precos,preco", money: true},
-				{column: "promotional_price", cast: "numeric", detailPath: "precos,precoPromocional", money: true},
-				{column: "cost_price", cast: "numeric", detailPath: "precos,precoCusto", money: true},
-				{column: "average_cost_price", cast: "numeric", detailPath: "precos,precoCustoMedio", money: true},
-				{column: "control", cast: "boolean", detailPath: "estoque,controlar"},
-				{column: "made_to_order", cast: "boolean", detailPath: "estoque,sobEncomenda"},
-				{column: "preparation_days", cast: "bigint", detailPath: "estoque,diasPreparacao"},
-				{column: "location", detailPath: "estoque,localizacao"},
-				{column: "minimum", cast: "numeric", detailPath: "estoque,minimo"},
-				{column: "maximum", cast: "numeric", detailPath: "estoque,maximo"},
-				{column: "quantity", cast: "numeric", detailPath: "estoque,quantidade"},
-				{column: "grid", cast: "jsonb", detailPath: "grade"},
-			},
-			Relations: []ResourceRelation{{"product_id", Products}},
-		},
-		{
-			Resource: productVariantCosts, Parent: productVariants, typedFields: productCostFields,
-			Relations:       []ResourceRelation{{"product_variant_id", productVariants}},
-			ChildOperations: []string{ListProductVariantCosts},
-		},
-		{
 			Resource: productCosts, Parent: Products, typedFields: productCostFields,
-			Relations: []ResourceRelation{{"product_id", Products}},
-			Detail:    DetailPolicy{Operation: ListProductCosts, StoreChild: productCosts.storeProductChild},
+			ChildOperations: []string{ListProductVariantCosts},
+			Relations:       []ResourceRelation{{"product_id", Products}},
+			Detail:          DetailPolicy{Operation: ListProductCosts, StoreChild: productCosts.storeProductChild},
 		},
 		{
 			Resource: productTags, Parent: Products, typedFields: []typedField{
@@ -96,7 +70,7 @@ func parityGroupE() []ResourceSpec {
 			Resource: productKitItems, Parent: Products,
 			typedFields: []typedField{productQuantity},
 			// The parent relation comes first: ParentColumn names it (D0073).
-			Relations:       []ResourceRelation{{"parent_product_id", Products}, {"product_id", Products}},
+			Relations:       []ResourceRelation{{"parent_product_id", Products}, {"product_id", Products}, {"service_id", Services}},
 			ChildOperations: []string{GetProductKit},
 		},
 		{
@@ -104,7 +78,7 @@ func parityGroupE() []ResourceSpec {
 			// stages copies producao.etapas and is not a path of the line.
 			typedFields: []typedField{productQuantity},
 			// The parent relation comes first: ParentColumn names it (D0073).
-			Relations:       []ResourceRelation{{"parent_product_id", Products}, {"product_id", Products}},
+			Relations:       []ResourceRelation{{"parent_product_id", Products}, {"product_id", Products}, {"service_id", Services}},
 			ChildOperations: []string{GetProductManufacturing},
 		},
 		{
@@ -160,24 +134,15 @@ func storeProductDetail(ctx context.Context, tx Tx, account string, id, revision
 	if err != nil {
 		return err
 	}
-	for _, embedded := range []struct {
-		resource Resource
-		path     string
-	}{
-		{productVariants, "variacoes"},
-		{productAttachments, "anexos"},
-	} {
-		rows, err := product.collection(embedded.path)
-		if err != nil {
-			return err
-		}
-		if !rows.Present() {
-			continue
-		}
-		if _, ok := productSpec.Collection(embedded.resource); !ok {
-			return errors.New("undeclared product collection")
-		}
-		if err := embedded.resource.storeChildPage(ctx, tx, account, id, revision, revision, ListPage{Items: rows.Rows()}, true,
+	if err := storeProductVariants(ctx, tx, account, id, productID, revision, product); err != nil {
+		return err
+	}
+	attachments, err := product.collection("anexos")
+	if err != nil {
+		return err
+	}
+	if attachments.Present() {
+		if err := productAttachments.storeChildPage(ctx, tx, account, id, revision, revision, ListPage{Items: attachments.Rows()}, true,
 			childCollection{detail: true, source: authoritativeObservation, identify: identifyChild}); err != nil {
 			return err
 		}
@@ -275,42 +240,46 @@ func (r Resource) storeProductChild(ctx context.Context, tx Tx, account string, 
 		return err
 	}
 	return r.storeChildPage(ctx, tx, account, productOlistID, parentRevision, revision, page, true,
-		childCollection{identify: identifyChild})
+		childCollection{identify: identifyChild, parentKey: r == productCosts})
 }
 
-// productRelatedReads lists the routes that the product detail does not carry
-// and whose path needs both the product and one of its variants.
-func productRelatedReads(id int64, body []byte) ([]RelatedRead, error) {
-	var product fields
-	if json.Unmarshal(body, &product) != nil || product == nil {
-		return nil, errors.New("invalid product detail")
-	}
+// Products own their identity and lifetime. The parent detail can supply a
+// parent link or grid that a variant's own response does not carry.
+func storeProductVariants(ctx context.Context, tx Tx, account string, upstreamID, productID, revision int64, product fields) error {
 	variants, err := product.collection("variacoes")
-	if err != nil {
-		return nil, err
+	if err != nil || !variants.Present() {
+		return err
 	}
-	reads := make([]RelatedRead, 0, len(variants.Rows()))
-	for _, variant := range variants.Rows() {
-		var row fields
-		if json.Unmarshal(variant, &row) != nil || row.id("id") <= 0 {
-			return nil, errors.New("invalid product variant")
-		}
-		reads = append(reads, RelatedRead{Resource: productVariantCosts.Name, Operation: ListProductVariantCosts,
-			PathIDs: map[string]int64{"idProduto": id, "idVariacao": row.id("id")}})
-	}
-	return reads, nil
-}
-
-func storeProductRelated(ctx context.Context, tx Tx, account string, id, parentRevision int64, read RelatedRead, revision int64, body []byte) error {
-	if read.Operation != ListProductVariantCosts {
-		return errors.New("unknown product related operation " + read.Operation)
-	}
-	page, err := decodeResourceList(productVariantCosts.Name, body, 0, referenceListID)
+	refs, err := uniqueReferences(variants.Rows())
 	if err != nil {
 		return err
 	}
-	return productVariantCosts.storeChildPage(ctx, tx, account, read.PathIDs["idVariacao"], parentRevision, revision,
-		page, true, childCollection{identify: identifyChild})
+	ids := make([]int64, 0, len(refs))
+	for _, variant := range refs {
+		if variant.ID() == upstreamID {
+			continue
+		}
+		local, err := StoreReference(ctx, tx, account, Products.Name, revision, variant, false)
+		if err != nil {
+			return err
+		}
+		if local == nil {
+			continue
+		}
+		ids = append(ids, *local)
+		if _, err := tx.Exec(ctx, `UPDATE replica.products SET
+ parent_product_id=CASE WHEN COALESCE(detail ? 'produtoPai',false) THEN parent_product_id ELSE $3 END,
+ variant_grid=CASE WHEN COALESCE(detail ? 'grade',false) THEN variant_grid ELSE COALESCE(NULLIF($5::jsonb->'grade','null'),variant_grid) END,
+ variant_revision=$4
+ WHERE account_id=$1 AND id=$2 AND deleted_at IS NULL AND COALESCE(variant_revision,0)<=$4`,
+			account, *local, productID, revision, variant.Body()); err != nil {
+			return err
+		}
+	}
+	_, err = tx.Exec(ctx, `UPDATE replica.products SET parent_product_id=NULL,variant_revision=$4
+ WHERE account_id=$1 AND parent_product_id=$2 AND id <> ALL($3) AND COALESCE(variant_revision,0)<=$4
+ AND NOT COALESCE(detail ? 'produtoPai',false)`, account, productID, ids, revision)
+	return err
 }
 
 // productTagWriter returns the writer of one replacement of the tags of one
@@ -395,30 +364,32 @@ func storeProductKitRow(ctx context.Context, tx Tx, account string, productID, o
 	if err != nil {
 		return false, err
 	}
-	if present && component == nil {
+	if present && component.empty() {
 		// A present 0 or null names no component, and the column rejects NULL:
 		// the position writes no row, so the row that held it retires.
 		return false, nil
 	}
 	quantity := projectInsert([]typedField{productQuantity})
 	// An omitted component is no observation of the key: the row of this position
-	// keeps its product, stores the other fields and resets its miss count. A row
+	// keeps its component, stores the other fields and resets its miss count. A row
 	// that does not exist yet is not created from an omitted reference.
 	_, err = tx.Exec(ctx, `INSERT INTO replica.product_kit_items AS k
- (account_id,parent_product_id,ordinal,raw,revision,synced_at,missed_scans,product_id`+quantity.columns+`)
+ (account_id,parent_product_id,ordinal,raw,revision,synced_at,missed_scans,product_id,service_id`+quantity.columns+`)
  SELECT $1,$2,$3,r,$5,statement_timestamp(),0,
   CASE WHEN $7 THEN $6::bigint ELSE (SELECT product_id FROM replica.product_kit_items k0
+   WHERE k0.account_id=$1 AND k0.parent_product_id=$2 AND k0.ordinal=$3 AND k0.deleted_at IS NULL) END,
+  CASE WHEN $7 THEN $8::bigint ELSE (SELECT service_id FROM replica.product_kit_items k0
    WHERE k0.account_id=$1 AND k0.parent_product_id=$2 AND k0.ordinal=$3 AND k0.deleted_at IS NULL) END`+quantity.values+`
  FROM (SELECT $4::jsonb r) s
  WHERE $7 OR EXISTS (SELECT FROM replica.product_kit_items k0
   WHERE k0.account_id=$1 AND k0.parent_product_id=$2 AND k0.ordinal=$3 AND k0.deleted_at IS NULL)
  ON CONFLICT (account_id,parent_product_id,ordinal) DO UPDATE SET raw=excluded.raw,revision=excluded.revision,
  synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0,
- product_id=CASE WHEN $7 THEN excluded.product_id ELSE k.product_id END,
+ `+catalogueObserved("k", "$7")+`,
  quantity=excluded.quantity
  WHERE replica.observation_is_current(k.revision,excluded.revision,NULL,NULL)
  AND ($7 OR k.deleted_at IS NULL)`,
-		account, productID, ordinal, body, revision, component, present)
+		account, productID, ordinal, body, revision, component.product, present, component.service)
 	return true, err
 }
 
@@ -432,44 +403,39 @@ func storeProductManufacturingRow(ctx context.Context, tx Tx, account string, pr
 	quantity := projectInsert([]typedField{productQuantity})
 	// An absent component keeps the stored product; a present 0 or null clears it.
 	_, err = tx.Exec(ctx, `INSERT INTO replica.product_manufacturing AS m
- (account_id,parent_product_id,ordinal,raw,revision,synced_at,missed_scans,product_id`+quantity.columns+`,stages)
- SELECT $1,$2,$3,r,$5,statement_timestamp(),0,CASE WHEN $7 THEN $6::bigint END`+quantity.values+`,CASE WHEN $9 THEN $8::jsonb END
+ (account_id,parent_product_id,ordinal,raw,revision,synced_at,missed_scans,product_id,service_id`+quantity.columns+`,stages)
+ SELECT $1,$2,$3,r,$5,statement_timestamp(),0,CASE WHEN $7 THEN $6::bigint END,CASE WHEN $7 THEN $10::bigint END`+quantity.values+`,CASE WHEN $9 THEN $8::jsonb END
  FROM (SELECT $4::jsonb r) s
  ON CONFLICT (account_id,parent_product_id,ordinal) DO UPDATE SET raw=excluded.raw,revision=excluded.revision,
  synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0,
- product_id=CASE WHEN $7 THEN excluded.product_id ELSE m.product_id END,
+ `+catalogueObserved("m", "$7")+`,
  quantity=excluded.quantity,
  stages=CASE WHEN $9 THEN excluded.stages ELSE m.stages END
  WHERE replica.observation_is_current(m.revision,excluded.revision,NULL,NULL)`,
-		account, productID, ordinal, body, revision, component, present, stages, stagesObserved)
+		account, productID, ordinal, body, revision, component.product, present, stages, stagesObserved, component.service)
 	return true, err
 }
 
-// childProduct reads the component product that a kit line or a production line
-// names, and reports whether the line carried the reference at all. An absent
-// reference is no observation; a present one that names no product (0 or null)
+// childProduct reads the component that a kit line or a production line names,
+// and reports whether the line carried the reference at all. An absent
+// reference is no observation; a present one that names no record (0 or null)
 // is an explicit unset reference (0109 rule 2).
-func childProduct(ctx context.Context, tx Tx, account string, revision int64, body []byte) (*int64, bool, error) {
+func childProduct(ctx context.Context, tx Tx, account string, revision int64, body []byte) (catalogueLink, bool, error) {
+	var link catalogueLink
 	row, err := decodeObject(body, telemetry.NewCause("invalid product child"))
 	if err != nil {
-		return nil, false, err
+		return link, false, err
 	}
 	productRef, err := olistReference(row["produto"])
 	if err != nil {
-		return nil, false, err
+		return link, false, err
 	}
 	if !productRef.Present() {
-		return nil, false, nil
+		return link, false, nil
 	}
 	if productRef.Body() == nil {
-		return nil, true, nil
+		return link, true, nil
 	}
-	product, err := StoreReference(ctx, tx, account, Products.Name, revision, productRef, false)
-	if err != nil {
-		return nil, true, err
-	}
-	if product == nil {
-		return nil, true, errors.New("invalid product child reference")
-	}
-	return product, true, nil
+	link, err = storeCatalogueReference(ctx, tx, account, revision, productRef, itemType(productRef.Body()))
+	return link, true, err
 }

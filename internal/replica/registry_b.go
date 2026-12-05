@@ -23,9 +23,8 @@ func parityGroupB() []ResourceSpec {
 		},
 		{
 			Resource: ProductCategories, Reference: true, typedFields: []typedField{
-				{column: "name", detailPath: "descricao", listPath: "nome"},
-				{column: "description", detailPath: "descricao", listPath: "descricao"},
-				{column: "full_path", detailPath: "caminhoCompleto", listPath: "caminhoCompleto"},
+				descriptionWithEmbeddedName,
+				{column: "full_path", detailPath: "caminhoCompleto"},
 			}, ListOperation: ListCategoryTree, Unpaginated: true,
 			DecodePage: DecodeCategoryTree, StorePage: ProductCategories.storeCategoryTreePage,
 			Detail: DetailPolicy{
@@ -36,11 +35,11 @@ func parityGroupB() []ResourceSpec {
 			listReferencePaths: map[string]string{categoryTreeParentColumn: categoryChildrenKey},
 		},
 		{
-			Resource: TagGroups, Reference: true, ListOperation: ListTagGroups,
+			Resource: TagGroups, Reference: true, typedFields: []typedField{{column: "name", detailPath: "nome"}}, ListOperation: ListTagGroups,
 			DecodePage: decodeReferencePage, StorePage: TagGroups.storeCataloguePage,
 		},
 		{
-			Resource: Tags, Reference: true, ListOperation: ListTags,
+			Resource: Tags, Reference: true, typedFields: []typedField{{column: "name", detailPath: "nome"}}, ListOperation: ListTags,
 			DecodePage: decodeReferencePage, StorePage: Tags.storeCataloguePage,
 			Relations: []ResourceRelation{{tagGroupColumn, TagGroups}}, listReferencePaths: map[string]string{tagGroupColumn: tagGroupKey},
 		},

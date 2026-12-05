@@ -53,9 +53,12 @@ var childShapeExceptions = map[string]string{
 // target table. The foreign-key column follows the role (customer_id,
 // parent_product_id, responsible_user_id), and that is the existing schema.
 var roleRelations = map[string]string{
+	"carrier_contact":  "a document names a carrier contact",
+	"variant":          "the product detail names other product IDs as its variants",
 	"customer":         "the contact of an order is its customer (orders.customer_id)",
 	"parent_product":   "the parent of a product is another product (products.parent_product_id)",
 	"responsible_user": "a CRM action has an owner and a responsible user (crm_actions.responsible_user_id)",
+	"seller_contact":   "the seller on a service order is a contact (service_orders.seller_contact_id)",
 }
 
 // unclearEdges lists the reference edges that section 3.1 states but whose
@@ -106,18 +109,18 @@ func newParity(t *testing.T) *parity {
 		if !ok {
 			t.Fatalf("%s has no reviewed table name", item.Key)
 		}
-		key := item.Olist
-		if item.Scope != "" {
-			key = item.Scope + "/" + item.Olist
-		}
-		if other, exists := p.tables[name]; exists {
+		key := tableSource(item.Scope, item.Olist)
+		if other, exists := p.tables[name]; exists && !(sharesTable(name, other) && sharesTable(name, key)) {
 			t.Fatalf("sources %q and %q both map to table %q", other, key, name)
 		}
 		if other, exists := p.source[key]; exists {
 			t.Fatalf("source %q maps to tables %q and %q", key, other, name)
 		}
-		p.tables[name] = key
 		p.source[key] = name
+		if _, alias := p.tables[name]; alias {
+			continue
+		}
+		p.tables[name] = key
 		if item.Scope == "" {
 			continue
 		}
@@ -246,7 +249,7 @@ func (p *parity) checkRelationConvention(t *testing.T) {
 			t.Errorf("%s: no table loads from its scope", relation.key)
 		}
 		column := source + "." + relation.name + "_id"
-		if columns[column] {
+		if columns[column] && p.tables[source] == relation.key.Scope {
 			t.Errorf("%s writes column %q twice", relation.key, column)
 		}
 		columns[column] = true

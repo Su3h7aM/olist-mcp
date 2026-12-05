@@ -2,7 +2,6 @@ package replica
 
 import (
 	"net/http"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -19,12 +18,10 @@ func TestParityGroupERegistry(t *testing.T) {
 		list        string
 		childRoutes []string
 	}{
-		{productVariants, Products, []ResourceRelation{{"product_id", Products}}, "", nil},
-		{productVariantCosts, productVariants, []ResourceRelation{{"product_variant_id", productVariants}}, "", []string{ListProductVariantCosts}},
-		{productCosts, Products, []ResourceRelation{{"product_id", Products}}, ListProductCosts, nil},
+		{productCosts, Products, []ResourceRelation{{"product_id", Products}}, ListProductCosts, []string{ListProductVariantCosts}},
 		{productTags, Products, []ResourceRelation{{"product_id", Products}, {"tag_id", Tags}, {"tag_group_id", TagGroups}}, "", []string{GetProductTags}},
-		{productKitItems, Products, []ResourceRelation{{"parent_product_id", Products}, {"product_id", Products}}, "", []string{GetProductKit}},
-		{productManufacturing, Products, []ResourceRelation{{"parent_product_id", Products}, {"product_id", Products}}, "", []string{GetProductManufacturing}},
+		{productKitItems, Products, []ResourceRelation{{"parent_product_id", Products}, {"product_id", Products}, {"service_id", Services}}, "", []string{GetProductKit}},
+		{productManufacturing, Products, []ResourceRelation{{"parent_product_id", Products}, {"product_id", Products}, {"service_id", Services}}, "", []string{GetProductManufacturing}},
 		{productAttachments, Products, []ResourceRelation{{"product_id", Products}}, "", []string{GetProductAttachments}},
 		{productChangeLogs, Products, []ResourceRelation{{"product_id", Products}}, ListProductChangeLogs, nil},
 	} {
@@ -46,8 +43,6 @@ func TestParityGroupERegistry(t *testing.T) {
 		resource Resource
 		parent   string
 	}{
-		{productVariants, "product_id"},
-		{productVariantCosts, "product_variant_id"},
 		{productCosts, "product_id"},
 		{productTags, "product_id"},
 		{productKitItems, "parent_product_id"},
@@ -64,7 +59,7 @@ func TestParityGroupERegistry(t *testing.T) {
 		}
 	}
 	products, ok := ResourceByName(Products.Name)
-	if !ok || products.Detail.Store == nil || products.Detail.Related == nil || products.Detail.StoreRelated == nil {
+	if !ok || products.Detail.Store == nil || products.Detail.Related != nil || products.Detail.StoreRelated != nil {
 		t.Fatalf("unexpected product detail: %+v", products.Detail)
 	}
 	if want := []string{productCosts.Name, productChangeLogs.Name}; !slices.Equal(products.Detail.Children, want) {
@@ -90,32 +85,6 @@ func TestParityGroupETableNames(t *testing.T) {
 			if !ok || table != spec.TableName() {
 				t.Fatalf("%s names table %q, want %q", id, table, spec.TableName())
 			}
-		}
-	}
-}
-
-// The variant costs route needs the product and one variant, so it is a related
-// read of the product detail: one read for each variant the detail carries.
-func TestProductRelatedReads(t *testing.T) {
-	reads, err := productRelatedReads(800, []byte(`{"id":800,"variacoes":[{"id":9001},{"id":9002}]}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []RelatedRead{
-		{Resource: productVariantCosts.Name, Operation: ListProductVariantCosts, PathIDs: map[string]int64{"idProduto": 800, "idVariacao": 9001}},
-		{Resource: productVariantCosts.Name, Operation: ListProductVariantCosts, PathIDs: map[string]int64{"idProduto": 800, "idVariacao": 9002}},
-	}
-	if !reflect.DeepEqual(reads, want) {
-		t.Fatalf("reads = %+v, want %+v", reads, want)
-	}
-	for _, body := range []string{`{"id":800}`, `{"id":800,"variacoes":[]}`, `{"id":800,"variacoes":null}`} {
-		if reads, err := productRelatedReads(800, []byte(body)); err != nil || len(reads) != 0 {
-			t.Errorf("%s: reads %+v, error %v", body, reads, err)
-		}
-	}
-	for _, body := range []string{`null`, `{"variacoes":{}}`, `{"variacoes":[{"id":0}]}`, `{"variacoes":[{"sku":"A"}]}`} {
-		if _, err := productRelatedReads(800, []byte(body)); err == nil {
-			t.Errorf("accepted %s", body)
 		}
 	}
 }

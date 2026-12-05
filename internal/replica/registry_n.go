@@ -23,14 +23,13 @@ var (
 	purchaseOrderInstallments    = Resource{Name: "purchase_order_installments"}
 	purchaseOrderReferenceFields = []payloadRelation{
 		{ResourceRelation{"contact_id", Contacts}, "contato", true},
-		{ResourceRelation{"product_category_id", ProductCategories}, "categoria", true},
+		{financeCategory.ResourceRelation, financeCategory.path, true},
 		{ResourceRelation{"invoice_id", invoices}, "notaFiscal", true},
 	}
 )
 
 var purchaseOrderTypedFields = []typedField{
 	codeSlug(purchaseOrderStatusCodes, typedField{column: "status", detailPath: "situacao", enum: purchaseOrderDetailStatusScope, listEnum: purchaseOrderListStatusScope}),
-	{column: "name", detailPath: "contato,nome"},
 	{column: "number", detailPath: "numeroPedido", listPath: "numero"},
 	{column: "date", cast: "date", detailPath: "data"},
 	{column: "discount", cast: "numeric", detailPath: "desconto", money: true},
@@ -57,7 +56,7 @@ var purchaseOrderInstallmentTypedFields = []typedField{
 	{column: "due_date", cast: "date", detailPath: "dataVencimento"},
 	{column: "amount", cast: "numeric", detailPath: "valor", money: true},
 	{column: "accounting_account_id", cast: "bigint", detailPath: "contaContabil,id", transform: purchaseOrderZeroUnset},
-	enumSlug(typedField{column: "payment_method", detailPath: "meioPagamento", enum: purchaseOrderMethodScope}),
+	codeSlug(paymentInstrumentCodes, typedField{column: "payment_instrument", detailPath: "meioPagamento"}),
 	{column: "notes", detailPath: "observacoes"},
 }
 
@@ -79,12 +78,12 @@ func parityGroupN() []ResourceSpec {
 				RefreshClearsMarkers: true,
 			},
 			Relations: []ResourceRelation{
-				{"contact_id", Contacts}, {"product_category_id", ProductCategories}, {"invoice_id", invoices},
+				{"contact_id", Contacts}, financeCategory.ResourceRelation, {"invoice_id", invoices},
 			},
 		},
 		{
 			Resource: purchaseOrderItems, Parent: PurchaseOrders, typedFields: purchaseOrderItemTypedFields,
-			Relations: []ResourceRelation{{"purchase_order_id", PurchaseOrders}, {"product_id", Products}},
+			Relations: []ResourceRelation{{"purchase_order_id", PurchaseOrders}, {"product_id", Products}, {"service_id", Services}},
 		},
 		{
 			Resource: purchaseOrderInstallments, Parent: PurchaseOrders, typedFields: purchaseOrderInstallmentTypedFields,
@@ -173,7 +172,7 @@ func purchaseOrderDependencies(body []byte) ([]Dependency, error) {
 		if err != nil {
 			return nil, err
 		}
-		add(Products.Name, product.Body())
+		catalogueDependency(add, product.Body())
 	}
 	return deps, nil
 }

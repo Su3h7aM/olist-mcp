@@ -312,6 +312,12 @@ func resolveChildParent(ctx context.Context, tx Tx, spec ResourceSpec, account s
 	if err := lockResource(ctx, tx, account); err != nil {
 		return 0, false, err
 	}
+	if spec.Parent == Products {
+		// A service has no product row, so its product collections are not stored.
+		if service, err := isService(ctx, tx, account, parentID); err != nil || service {
+			return 0, false, err
+		}
+	}
 	var localID, currentRevision, checkedRevision int64
 	checkColumn := "0::bigint"
 	if parentCheck != "" {

@@ -968,8 +968,8 @@ func TestTextParentIdentityWritesChildren(t *testing.T) {
 			[]byte(`{"id":"801","descricao":"P","sku":"P","situacao":"A","tipo":"P","variacoes":[{"id":9001,"sku":"V"}]}`))
 	})
 	var variants int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM replica.product_variants v
- JOIN replica.products p ON p.account_id=v.account_id AND p.id=v.product_id
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM replica.products v
+ JOIN replica.products p ON p.account_id=v.account_id AND p.id=v.parent_product_id
  WHERE v.account_id=$1 AND p.olist_id=801`, firstReplicaAccount).Scan(&variants); err != nil {
 		t.Fatal(err)
 	}
@@ -991,6 +991,15 @@ func TestTextParentIdentityWritesChildren(t *testing.T) {
 		t.Fatal("a text subject identity skipped the follow-up fields")
 	}
 
+	// Only the list adds a service, so the detail needs a listed one.
+	serviceSpec, _ := replica.ResourceByName(replica.Services.Name)
+	servicePage, err := serviceSpec.DecodePage([]byte(`{"itens":[{"id":1,"nome":"Service"}],"paginacao":{"limit":100,"offset":0,"total":1}}`), 100, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	observe(t, pool, func(ctx context.Context, tx pgx.Tx, revision int64) error {
+		return serviceSpec.StorePage(ctx, tx, firstReplicaAccount, servicePage, revision, 0, false)
+	})
 	service := storeDetail(t, "services")
 	observe(t, pool, func(ctx context.Context, tx pgx.Tx, revision int64) error {
 		return service(ctx, tx, firstReplicaAccount, 1, revision,

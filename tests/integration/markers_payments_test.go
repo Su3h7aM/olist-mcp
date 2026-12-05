@@ -70,7 +70,7 @@ func TestMarkersAndOrderPayments(t *testing.T) {
 	const orderMarkerRows = `SELECT m.ordinal||':'||COALESCE(m.description,'-') FROM replica.order_markers m
  JOIN replica.orders p ON p.id=m.order_id AND p.account_id=m.account_id
  WHERE p.olist_id=$1 AND m.deleted_at IS NULL ORDER BY m.ordinal`
-	const paymentRows = `SELECT concat_ws(',',m.ordinal,m.amount,COALESCE(m.payment_type::text,'-'),COALESCE(m.intermediary_cnpj,'-'),
+	const paymentRows = `SELECT concat_ws(',',m.ordinal,m.amount,COALESCE(m.payment_instrument_code::text,'-'),COALESCE(m.intermediary_cnpj,'-'),
  COALESCE(m.authorization_code,'-'),COALESCE(m.card_brand_code::text,'-')) FROM replica.order_integrated_payments m
  JOIN replica.orders p ON p.id=m.order_id AND p.account_id=m.account_id
  WHERE p.olist_id=$1 AND m.deleted_at IS NULL ORDER BY m.ordinal`
@@ -174,7 +174,7 @@ func TestMarkersAndOrderPayments(t *testing.T) {
 	rows(account, invoiceMarkerRows, "0:first:#111111")
 
 	// Invoice integrated payments follow the rule of the order payments.
-	const invoicePaymentRows = `SELECT concat_ws(',',m.ordinal,m.amount,COALESCE(m.payment_type::text,'-'),COALESCE(m.intermediary_cnpj,'-'),
+	const invoicePaymentRows = `SELECT concat_ws(',',m.ordinal,m.amount,COALESCE(m.payment_instrument_code::text,'-'),COALESCE(m.intermediary_cnpj,'-'),
  COALESCE(m.authorization_code,'-'),COALESCE(m.card_brand_code::text,'-')) FROM replica.invoice_integrated_payments m
  JOIN replica.invoices p ON p.id=m.invoice_id AND p.account_id=m.account_id
  WHERE p.olist_id=$1 AND m.deleted_at IS NULL ORDER BY m.ordinal`

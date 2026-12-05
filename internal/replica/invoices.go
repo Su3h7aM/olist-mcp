@@ -112,7 +112,7 @@ func storeInvoiceItems(ctx context.Context, tx Tx, account string, parent, revis
 		if err != nil {
 			return err
 		}
-		product, err := StoreReference(ctx, tx, account, Products.Name, revision, productRef, false)
+		link, err := storeCatalogueReference(ctx, tx, account, revision, productRef, "")
 		if err != nil {
 			return err
 		}
@@ -123,16 +123,16 @@ func storeInvoiceItems(ctx context.Context, tx Tx, account string, parent, revis
 			conflict = "(account_id,olist_id)"
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO replica.invoice_items AS p
- (account_id,invoice_id,olist_id,ordinal,raw,revision,product_id`+typed.columns+`)
- SELECT $1,$2,$3,$4,r,$6,$7`+typed.values+` FROM (SELECT $5::jsonb r) item
+ (account_id,invoice_id,olist_id,ordinal,raw,revision,product_id,service_id`+typed.columns+`)
+ SELECT $1,$2,$3,$4,r,$6,$7,$8`+typed.values+` FROM (SELECT $5::jsonb r) item
  ON CONFLICT `+conflict+` DO UPDATE SET
  ordinal=excluded.ordinal,
  raw=CASE WHEN p.detail_loaded AND p.deleted_at IS NULL THEN p.raw ELSE excluded.raw END,
  detail_loaded=p.detail_loaded AND p.deleted_at IS NULL,
  revision=excluded.revision,synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0`+
-			","+referenceAssignment("p", "product_id", "raw", "idProduto")+typed.assignments+`
+			","+catalogueAssignment("p", "raw", "idProduto")+typed.assignments+`
  WHERE p.invoice_id=excluded.invoice_id AND replica.observation_is_current(p.revision,excluded.revision,NULL,NULL)`,
-			account, parent, id, ordinal, item.body, revision, product)
+			account, parent, id, ordinal, item.body, revision, link.product, link.service)
 		if err != nil {
 			return err
 		}
@@ -159,14 +159,15 @@ func storeInvoiceItemDetail(ctx context.Context, tx Tx, account string, parent, 
 	if err != nil {
 		return err
 	}
-	product, err := StoreReference(ctx, tx, account, Products.Name, revision, productRef, false)
+	link, err := storeCatalogueReference(ctx, tx, account, revision, productRef, itemType(body))
 	if err != nil {
 		return err
 	}
 	typed := invoiceItems.typedProjection(true, "p", "raw")
 	_, err = tx.Exec(ctx, `UPDATE replica.invoice_items p SET raw=r,revision=$4,
- detail_loaded=true,synced_at=statement_timestamp(),product_id=CASE WHEN r ? 'idProduto' THEN $6 ELSE p.product_id END`+typed.observedAssignments+`
+ detail_loaded=true,synced_at=statement_timestamp(),product_id=CASE WHEN r ? 'idProduto' THEN $6 ELSE p.product_id END,
+ service_id=CASE WHEN r ? 'idProduto' THEN $7 ELSE p.service_id END`+typed.observedAssignments+`
  FROM (SELECT $3::jsonb r) item WHERE p.account_id=$1 AND p.olist_id=$2 AND p.invoice_id=$5
- AND p.deleted_at IS NULL AND replica.observation_is_current(p.revision,$4,NULL,NULL)`, account, id, body, revision, parent, product)
+ AND p.deleted_at IS NULL AND replica.observation_is_current(p.revision,$4,NULL,NULL)`, account, id, body, revision, parent, link.product, link.service)
 	return err
 }

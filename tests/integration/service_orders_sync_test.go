@@ -31,6 +31,7 @@ func TestServiceOrderSync(t *testing.T) {
 	queue := jobs.NewQueue(pool)
 	var omit atomic.Bool
 	var details atomic.Int32
+	var requestedStatuses sync.Map
 	accountName := func(account string) string {
 		if account == secondReplicaAccount {
 			return "second"
@@ -50,6 +51,7 @@ func TestServiceOrderSync(t *testing.T) {
 			if partition == "" {
 				return &olist.Response{Status: http.StatusBadRequest}, nil
 			}
+			requestedStatuses.Store(account+"/"+partition, true)
 			if partition == "0" && query.Get("offset") == "100" {
 				return &olist.Response{Status: http.StatusOK, Body: []byte(`{"itens":[],"paginacao":{"limit":100,"offset":100,"total":100}}`)}, nil
 			}
@@ -70,11 +72,13 @@ func TestServiceOrderSync(t *testing.T) {
 				return &olist.Response{Status: http.StatusNotFound}, nil
 			}
 			details.Add(1)
-			body = fmt.Sprintf(`{"id":42,"situacao":3,"data":"2026-11-29","dataPrevista":"2026-12-01 09:30:00","totalServicos":"100.25","totalOrdemServico":"456.78","totalPecas":"2.5","numeroOrdemServico":"OS-42","equipamento":"Equipment","equipamentoSerie":"SN-42","descricaoProblema":"Problem","observacoes":"Notes","orcar":false,"orcado":true,"observacoesServico":"Service notes","observacoesInternas":"Internal notes","alqComissao":10.5,"vlrComissao":45,"idForma":99,"idContaContabil":88,"desconto":"5,25","idListaPreco":9,"idLocalPrestacao":"LOC-1","idDeposito":10,"dataConclusao":"2026-11-29","vendedor":{"id":8,"nome":"Seller %s"},"contato":{"id":7,"nome":"Customer %s"},"tecnico":"Technician","categoria":{"id":5,"descricao":"Category"},"formaRecebimento":{"id":6,"nome":"Receiving method"},"formaPagamento":null,"unlisted":{"live":true}}`, name, name)
+			body = fmt.Sprintf(`{"id":42,"situacao":3,"data":"2026-11-29","dataPrevista":"2026-12-01 09:30:00","totalServicos":"100.25","totalOrdemServico":"456.78","totalPecas":"2.5","numeroOrdemServico":"OS-42","equipamento":"Equipment","equipamentoSerie":"SN-42","descricaoProblema":"Problem","observacoes":"Notes","orcar":false,"orcado":true,"observacoesServico":"Service notes","observacoesInternas":"Internal notes","alqComissao":10.5,"vlrComissao":45,"idForma":99,"idContaContabil":88,"desconto":"5,25","idListaPreco":9,"idLocalPrestacao":"LOC-1","idDeposito":10,"dataConclusao":"2026-11-29","vendedor":{"id":8,"nome":"Seller %s","codigo":"C-8","tipoPessoa":"J"},"contato":{"id":7,"nome":"Customer %s"},"tecnico":"Technician","categoria":{"id":5,"descricao":"Category"},"formaRecebimento":{"id":6,"nome":"Receiving method"},"formaPagamento":null,"unlisted":{"live":true}}`, name, name)
 		case "/ordem-servico/42/marcadores":
 			body = `[{"descricao":"Reviewed"}]`
 		case "/contatos/7":
 			body = fmt.Sprintf(`{"id":7,"nome":"Customer %s","codigo":"C-7","cpfCnpj":"000","situacao":"A","tipoPessoa":"F","email":"customer@example.test","telefone":"000"}`, name)
+		case "/contatos/8":
+			return &olist.Response{Status: http.StatusForbidden}, nil
 		case "/formas-recebimento/6":
 			body = `{"id":6,"nome":"Receiving method","situacao":"A"}`
 		case "/listas-precos/9":
@@ -148,18 +152,33 @@ func TestServiceOrderSync(t *testing.T) {
 	}
 
 	firstSync := run(firstReplicaAccount, time.Time{})
+	// A service order in a status that the sweep skips never enters the replica.
+	for _, lookup := range replica.CodeLookups() {
+		if lookup.Table != "service_order_status_codes" {
+			continue
+		}
+		for _, status := range lookup.Codes() {
+			if _, ok := requestedStatuses.Load(fmt.Sprintf("%s/%s", firstReplicaAccount, status.Code)); !ok {
+				t.Errorf("service order sweep did not request status %s", status.Code)
+			}
+		}
+	}
 	run(secondReplicaAccount, time.Time{})
 	if got := details.Load(); got != 2 {
 		t.Fatalf("service order detail calls = %d, want 2", got)
 	}
 
+	var sellerExists bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM replica.sellers WHERE olist_id=8)`).Scan(&sellerExists); err != nil || sellerExists {
+		t.Fatalf("service order created a seller: %t, %v", sellerExists, err)
+	}
+
 	targets := map[string]map[string]string{
 		"contacts":                   {"name": "text", "code": "text", "tax_id": "text", "status": "text", "person_type": "text", "email": "text", "phone": "text"},
-		"sellers":                    {"name": "text"},
-		"revenue_expense_categories": {"name": "text"},
-		"receiving_methods":          {"name": "text"},
-		"price_lists":                {"name": "text"},
-		"deposits":                   {"name": "text"},
+		"revenue_expense_categories": {"description": "text"},
+		"payment_forms":              {"name": "text"},
+		"price_lists":                {"description": "text"},
+		"deposits":                   {"description": "text"},
 	}
 	spec, _ := replica.ResourceByName(replica.ServiceOrders.Name)
 	for _, relation := range spec.Relations {
@@ -176,16 +195,16 @@ func TestServiceOrderSync(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx)
-	rows, err := tx.Query(ctx, `SELECT s.account_id::text,c.name,se.name,cat.name,rm.name,pl.name,d.name,
+	rows, err := tx.Query(ctx, `SELECT s.account_id::text,c.name,se.name,cat.description,rm.name,pl.description,d.description,
  s.status,s.date::text,s.expected_date::text,s.amount::text,s.service_order_number,s.service_total::text,s.service_order_total::text,s.parts_total::text,
  s.equipment,s.equipment_serial_number,s.problem_description,s.notes,s.quote,s.quoted,s.service_notes,s.internal_notes,
- s.commission_rate::text,s.commission_amount::text,s.form_id::text,s.accounting_account_id::text,s.discount::text,s.service_location_id,s.completed_at::text,s.technician,
+ s.commission_rate::text,s.commission_amount::text,s.detail->>'idForma',s.accounting_account_id::text,s.discount::text,s.service_location_id,s.completed_at::text,s.technician,
  s.markers->0->>'descricao',s.detail IS NOT NULL,s.detail_pending
  FROM replica.service_orders s
  JOIN replica.contacts c ON c.account_id=s.account_id AND c.id=s.contact_id
- JOIN replica.sellers se ON se.account_id=s.account_id AND se.id=s.seller_id
+ JOIN replica.contacts se ON se.account_id=s.account_id AND se.id=s.seller_contact_id AND se.olist_id=8
  JOIN replica.revenue_expense_categories cat ON cat.account_id=s.account_id AND cat.id=s.revenue_expense_category_id
- JOIN replica.receiving_methods rm ON rm.account_id=s.account_id AND rm.id=s.receiving_method_id
+ JOIN replica.payment_forms rm ON rm.account_id=s.account_id AND rm.id=s.payment_form_id
  JOIN replica.price_lists pl ON pl.account_id=s.account_id AND pl.id=s.price_list_id
  JOIN replica.deposits d ON d.account_id=s.account_id AND d.id=s.deposit_id
  ORDER BY s.account_id`)

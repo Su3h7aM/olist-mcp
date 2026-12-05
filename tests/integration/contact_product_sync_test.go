@@ -24,11 +24,11 @@ import (
 
 func TestContactProductSync(t *testing.T) {
 	for _, test := range []struct {
-		resource           replica.Resource
-		path, filter, name string
+		resource                   replica.Resource
+		path, filter, name, column string
 	}{
-		{replica.Contacts, "/contatos", "dataAtualizacao", "nome"},
-		{replica.Products, "/produtos", "dataAlteracao", "descricao"},
+		{replica.Contacts, "/contatos", "dataAtualizacao", "nome", "name"},
+		{replica.Products, "/produtos", "dataAlteracao", "descricao", "description"},
 	} {
 		t.Run(test.resource.Name, func(t *testing.T) {
 			ctx := t.Context()
@@ -179,7 +179,7 @@ func TestContactProductSync(t *testing.T) {
 			}
 			for key, want := range map[string]string{account: "resource detail", secondReplicaAccount: "other account"} {
 				var got string
-				if err := pool.QueryRow(ctx, `SELECT name FROM `+test.resource.Table()+` WHERE account_id=$1 AND olist_id=1`, key).Scan(&got); err != nil || got != want {
+				if err := pool.QueryRow(ctx, `SELECT `+test.column+` FROM `+test.resource.Table()+` WHERE account_id=$1 AND olist_id=1`, key).Scan(&got); err != nil || got != want {
 					t.Fatalf("reference name = %q, want %q: %v", got, want, err)
 				}
 			}

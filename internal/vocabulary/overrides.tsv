@@ -159,8 +159,8 @@ field	-	"fone"	phone
 field	-	"forma"	form
 field	-	"formaEnvio"	shipping_method
 field	-	"formaFrete"	freight_method
-field	-	"formaPagamento"	payment_type
-field	-	"formaRecebimento"	receiving_method
+field	-	"formaPagamento"	payment_form
+field	-	"formaRecebimento"	receiving_form
 field	-	"formas"	forms
 field	-	"formasFrete"	freight_methods
 field	-	"fornecedores"	suppliers
@@ -195,14 +195,14 @@ field	-	"idExterno"	external_id
 field	-	"idForma"	form_id
 field	-	"idFormaEnvio"	shipping_method_id
 field	-	"idFormaFrete"	freight_method_id
-field	-	"idFormaPagamento"	payment_type_id
+field	-	"idFormaPagamento"	payment_form_id
 field	-	"idGrupoTag"	tag_group_id
 field	-	"idIntermediador"	intermediary_id
 field	-	"idItem"	item_id
 field	-	"idLancamento"	entry_id
 field	-	"idListaPreco"	price_list_id
 field	-	"idLocalPrestacao"	service_location_id
-field	-	"idMeioPagamento"	payment_method_id
+field	-	"idMeioPagamento"	payment_channel_id
 field	-	"idNaturezaOperacao"	transaction_type_id
 field	-	"idNota"	invoice_id
 field	-	"idNotaFiscal"	invoice_id
@@ -264,7 +264,7 @@ field	-	"motivoIsenscao"	exemption_reason
 field	-	"movimentacoes"	movements
 field	-	"multa"	fine
 field	-	"municipio"	municipality
-field	-	"naturalidade"	nationality
+field	-	"naturalidade"	birthplace
 field	-	"natureza"	nature
 field	-	"naturezaOperacao"	transaction_type
 field	-	"nbs"	nbs
@@ -390,7 +390,7 @@ field	-	"tipoItemSped"	sped_item_type
 field	-	"tipoNotaCredito"	credit_invoice_type
 field	-	"tipoNotaDebito"	debit_invoice_type
 field	-	"tipoObjeto"	object_type
-field	-	"tipoPagamento"	payment_type
+field	-	"tipoPagamento"	payment_instrument_code
 field	-	"tipoPessoa"	person_type
 field	-	"tipoVariacao"	variant_type
 field	-	"tipos"	types
@@ -663,8 +663,8 @@ operation	-	"ListarDepositosAction"	list_deposits
 operation	-	"ListarEstoqueAction"	list_stock_items
 operation	-	"ListarExtratosBancariosAction"	list_bank_statements
 operation	-	"ListarFormasEnvioAction"	list_shipping_methods
-operation	-	"ListarFormasPagamentoAction"	list_payment_types
-operation	-	"ListarFormasRecebimentoAction"	list_receiving_methods
+operation	-	"ListarFormasPagamentoAction"	list_payment_forms
+operation	-	"ListarFormasRecebimentoAction"	list_receiving_forms
 operation	-	"ListarGruposTagsAction"	list_tag_groups
 operation	-	"ListarIntermediadoresAction"	list_intermediaries
 operation	-	"ListarLancamentosCaixaAction"	list_cash_entries
@@ -673,7 +673,7 @@ operation	-	"ListarLogsAlteracaoProdutoAction"	list_product_change_logs
 operation	-	"ListarLogsMovimentacaoEstoqueAction"	list_stock_movement_logs
 operation	-	"ListarMarcadoresOrcamentoAction"	list_quote_markers
 operation	-	"ListarMarcasAction"	list_brands
-operation	-	"ListarMeiosRecebimentoAction"	list_payment_methods
+operation	-	"ListarMeiosRecebimentoAction"	list_payment_channels
 operation	-	"ListarModelosOrcamentoAction"	list_quote_templates
 operation	-	"ListarNotasFiscaisAction"	list_invoices
 operation	-	"ListarOrcamentosAction"	list_quotes
@@ -704,8 +704,8 @@ operation	-	"ObterEtiquetasAgrupamentoAction"	get_grouping_labels
 operation	-	"ObterEtiquetasExpedicaoAgrupamentoAction"	get_grouping_shipment_labels
 operation	-	"ObterExtratoBancarioAction"	get_bank_statement
 operation	-	"ObterFormaEnvioAction"	get_shipping_method
-operation	-	"ObterFormaPagamentoAction"	get_payment_type
-operation	-	"ObterFormaRecebimentoAction"	get_receiving_method
+operation	-	"ObterFormaPagamentoAction"	get_payment_form
+operation	-	"ObterFormaRecebimentoAction"	get_receiving_form
 operation	-	"ObterInfoContaAction"	get_account_info
 operation	-	"ObterIntermediadorAction"	get_intermediary
 operation	-	"ObterItemNotaFiscalAction"	get_invoice_item
@@ -751,8 +751,8 @@ path_parameter	-	"idEstagio"	stage_id
 path_parameter	-	"idExpedicao"	shipment_id
 path_parameter	-	"idExtratoBancario"	bank_statement_id
 path_parameter	-	"idFormaEnvio"	shipping_method_id
-path_parameter	-	"idFormaPagamento"	payment_type_id
-path_parameter	-	"idFormaRecebimento"	receiving_method_id
+path_parameter	-	"idFormaPagamento"	payment_form_id
+path_parameter	-	"idFormaRecebimento"	payment_form_id
 path_parameter	-	"idIntermediador"	intermediary_id
 path_parameter	-	"idItem"	item_id
 path_parameter	-	"idLancamento"	entry_id
@@ -848,11 +848,10 @@ relation	caixa	"conta"	financial_account	financial_accounts
 relation	caixa	"contato"	contact	contacts
 relation	contas-pagar	"categoria"	revenue_expense_category	revenue_expense_categories
 relation	contas-pagar	"contato"	contact	contacts
-relation	contas-pagar	"formaPagamento"	payment_type	payment_types
 relation	contas-pagar	"recebimentos"	receipts	payable_receipts
 relation	contas-receber	"categoria"	revenue_expense_category	revenue_expense_categories
 relation	contas-receber	"cliente"	contact	contacts
-relation	contas-receber	"formaRecebimento"	receiving_method	receiving_methods
+relation	contas-receber	"formaRecebimento"	payment_form	payment_forms
 relation	contas-receber	"recebimentos"	receipts	receivable_receipts
 relation	contatos	"listaPreco"	price_list	price_lists
 relation	contatos	"pessoas"	people	contact_people
@@ -875,7 +874,7 @@ relation	expedicao	"expedicoes"	packages	shipment_packages
 relation	expedicao	"formaEnvio"	shipping_method	shipping_methods
 relation	expedicao/expedicoes	"destinatario"	contact	contacts
 relation	expedicao/expedicoes	"logistica.formaFrete"	freight_method	freight_methods
-relation	expedicao/expedicoes	"logistica.transportador"	carrier	carriers
+relation	expedicao/expedicoes	"logistica.transportador"	carrier_contact	contacts
 relation	expedicao/expedicoes	"notaFiscal"	invoice	invoices
 relation	expedicao/expedicoes	"venda"	order	orders
 relation	extratos-bancarios	"conta"	financial_account	financial_accounts
@@ -890,9 +889,9 @@ relation	notas	"cliente"	contact	contacts
 relation	notas	"ecommerce"	ecommerce_channel	ecommerce_channels
 relation	notas	"idFormaEnvio"	shipping_method	shipping_methods
 relation	notas	"idFormaFrete"	freight_method	freight_methods
-relation	notas	"idFormaPagamento"	payment_type	payment_types
+relation	notas	"idFormaPagamento"	payment_form	payment_forms
 relation	notas	"idIntermediador"	intermediary	intermediaries
-relation	notas	"idMeioPagamento"	payment_method	payment_methods
+relation	notas	"idMeioPagamento"	payment_channel	payment_channels
 relation	notas	"idNaturezaOperacao"	transaction_type	transaction_types
 relation	notas	"itens"	items	invoice_items
 relation	notas	"marcadores"	markers	invoice_markers
@@ -900,19 +899,19 @@ relation	notas	"pagamentosIntegrados"	integrated_payments	invoice_integrated_pay
 relation	notas	"parcelas"	installments	invoice_installments
 relation	notas	"vendedor"	seller	sellers
 relation	notas/itens	"idProduto"	product	products
-relation	notas/parcelas	"idFormaPagamento"	payment_type	payment_types
-relation	notas/parcelas	"idMeioPagamento"	payment_method	payment_methods
+relation	notas/parcelas	"idFormaPagamento"	payment_form	payment_forms
+relation	notas/parcelas	"idMeioPagamento"	payment_channel	payment_channels
 relation	orcamentos	"contato"	contact	contacts
 relation	orcamentos	"itens"	items	quote_items
 relation	orcamentos/modelos	"itens"	items	quote_template_items
 relation	orcamentos	"listaPreco"	price_list	price_lists
 relation	orcamentos	"naturezaOperacao"	transaction_type	transaction_types
-relation	orcamentos	"transportador"	carrier	carriers
+relation	orcamentos	"transportador"	carrier_contact	contacts
 relation	orcamentos	"transportador.idFormaEnvio"	shipping_method	shipping_methods
 relation	orcamentos	"transportador.idFormaFrete"	freight_method	freight_methods
 relation	orcamentos	"vendedor"	seller	sellers
 relation	orcamentos/itens	"produto"	product	products
-relation	ordem-compra	"categoria"	product_category	product_categories
+relation	ordem-compra	"categoria"	revenue_expense_category	revenue_expense_categories
 relation	ordem-compra	"contato"	contact	contacts
 relation	ordem-compra	"itens"	items	purchase_order_items
 relation	ordem-compra	"parcelas"	installments	purchase_order_installments
@@ -920,9 +919,10 @@ relation	ordem-compra	"notaFiscal"	invoice	invoices
 relation	ordem-compra/itens	"produto"	product	products
 relation	ordem-servico	"categoria"	revenue_expense_category	revenue_expense_categories
 relation	ordem-servico	"contato"	contact	contacts
-relation	ordem-servico	"formaRecebimento"	receiving_method	receiving_methods
+relation	ordem-servico	"formaRecebimento"	payment_form	payment_forms
 relation	ordem-servico	"idDeposito"	deposit	deposits
 relation	ordem-servico	"idListaPreco"	price_list	price_lists
+relation	ordem-servico	"vendedor"	seller_contact	contacts
 relation	pedidos	"cliente"	customer	contacts
 relation	pedidos	"deposito"	deposit	deposits
 relation	pedidos	"ecommerce"	ecommerce_channel	ecommerce_channels
@@ -933,17 +933,17 @@ relation	pedidos	"marcadores"	markers	order_markers
 relation	pedidos	"naturezaOperacao"	transaction_type	transaction_types
 relation	pedidos	"notaFiscal"	invoice	invoices
 relation	pedidos	"pagamento.categoria"	revenue_expense_category	revenue_expense_categories
-relation	pedidos	"pagamento.formaRecebimento"	receiving_method	receiving_methods
-relation	pedidos	"pagamento.meioPagamento"	payment_method	payment_methods
+relation	pedidos	"pagamento.formaRecebimento"	payment_form	payment_forms
+relation	pedidos	"pagamento.meioPagamento"	payment_channel	payment_channels
 relation	pedidos	"pagamento.parcelas"	installments	order_installments
 relation	pedidos	"pagamentosIntegrados"	integrated_payments	order_integrated_payments
-relation	pedidos	"transportador"	carrier	carriers
+relation	pedidos	"transportador"	carrier_contact	contacts
 relation	pedidos	"transportador.formaEnvio"	shipping_method	shipping_methods
 relation	pedidos	"transportador.formaFrete"	freight_method	freight_methods
 relation	pedidos	"vendedor"	seller	sellers
 relation	pedidos/itens	"produto"	product	products
-relation	pedidos/pagamento.parcelas	"formaRecebimento"	receiving_method	receiving_methods
-relation	pedidos/pagamento.parcelas	"meioPagamento"	payment_method	payment_methods
+relation	pedidos/pagamento.parcelas	"formaRecebimento"	payment_form	payment_forms
+relation	pedidos/pagamento.parcelas	"meioPagamento"	payment_channel	payment_channels
 relation	produtos	"anexos"	attachments	product_attachments
 relation	produtos	"categoria"	product_category	product_categories
 relation	produtos	"custos"	costs	product_costs
@@ -953,12 +953,12 @@ relation	produtos	"logs-alteracao"	change_logs	product_change_logs
 relation	produtos	"marca"	brand	brands
 relation	produtos	"produtoPai"	parent_product	products
 relation	produtos	"tags"	tags	product_tags
-relation	produtos	"variacoes"	variants	product_variants
+relation	produtos	"variacoes"	variant	products
 relation	produtos/fabricado	"producao.produtos"	product	products
 relation	produtos/kit	"produto"	product	products
 relation	produtos/tags	"id"	tag	tags
 relation	produtos/tags	"idGrupoTag"	tag_group	tag_groups
-relation	produtos/variacoes	"custos"	costs	product_variant_costs
+relation	produtos/variacoes	"custos"	costs	product_costs
 relation	separacao	"cliente"	contact	contacts
 relation	separacao	"ecommerce"	ecommerce_channel	ecommerce_channels
 relation	separacao	"formaEnvio"	shipping_method	shipping_methods
@@ -1012,15 +1012,15 @@ resource	-	"extratos-bancarios/movimentacoes/ignorar"	bank_statements/movements/
 resource	-	"extratos-bancarios/movimentacoes/lancamento"	bank_statements/movements/entry
 resource	-	"extratos-bancarios/movimentacoes/vinculo-conta"	bank_statements/movements/account_link
 resource	-	"formas-envio"	shipping_methods
-resource	-	"formas-pagamento"	payment_types
-resource	-	"formas-recebimento"	receiving_methods
+resource	-	"formas-pagamento"	payment_forms
+resource	-	"formas-recebimento"	receiving_forms
 resource	-	"grupos-tags"	tag_groups
 resource	-	"info"	company_details
 resource	-	"intermediadores"	intermediaries
 resource	-	"listas-precos"	price_lists
 resource	-	"listas-precos/produtos"	price_lists/products
 resource	-	"marcas"	brands
-resource	-	"meios-recebimento"	payment_methods
+resource	-	"meios-recebimento"	payment_channels
 resource	-	"notas"	invoices
 resource	-	"notas/cancelar"	invoices/cancel
 resource	-	"notas/comprovante"	invoices/document
@@ -1103,14 +1103,14 @@ table	-	"expedicao"	shipments
 table	-	"extratos-bancarios"	bank_statements
 table	-	"forma_frete"	freight_methods
 table	-	"formas-envio"	shipping_methods
-table	-	"formas-pagamento"	payment_types
-table	-	"formas-recebimento"	receiving_methods
+table	-	"formas-pagamento"	payment_forms
+table	-	"formas-recebimento"	payment_forms
 table	-	"grupos-tags"	tag_groups
 table	-	"info"	company_details
 table	-	"intermediadores"	intermediaries
 table	-	"listas-precos"	price_lists
 table	-	"marcas"	brands
-table	-	"meios-recebimento"	payment_methods
+table	-	"meios-recebimento"	payment_channels
 table	-	"natureza_operacao"	transaction_types
 table	-	"notas"	invoices
 table	-	"orcamentos"	quotes
@@ -1122,7 +1122,7 @@ table	-	"produtos"	products
 table	-	"separacao"	picking_orders
 table	-	"servicos"	services
 table	-	"tags"	tags
-table	-	"transportador"	carriers
+table	-	"transportador"	contacts
 table	-	"usuarios"	users
 table	-	"vendedores"	sellers
 table	contas-pagar	"recebimentos"	payable_receipts
@@ -1152,6 +1152,6 @@ table	produtos	"fabricado"	product_manufacturing
 table	produtos	"kit"	product_kit_items
 table	produtos	"logs-alteracao"	product_change_logs
 table	produtos	"tags"	product_tags
-table	produtos	"variacoes"	product_variants
-table	produtos/variacoes	"custos"	product_variant_costs
+table	produtos	"variacoes"	products
+table	produtos/variacoes	"custos"	product_costs
 table	separacao	"itens"	picking_order_items

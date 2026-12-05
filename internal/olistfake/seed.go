@@ -21,6 +21,7 @@ type seedRow struct {
 	fallbackID          int64
 	categoryParentID    int64
 	raw, detail, listed json.RawMessage
+	alternate           json.RawMessage
 	markers             json.RawMessage
 }
 
@@ -38,8 +39,9 @@ func (c *Contract) SeedReplica(ctx context.Context, db seedReader, account, acce
 	wrappers := make(map[string]bool)
 	for _, name := range slices.Sorted(maps.Keys(specs)) {
 		spec := specs[name]
-		operations := append([]string{spec.ListOperation, spec.Detail.Operation, spec.MarkerOperation}, spec.ChildOperations...)
-		if !slices.ContainsFunc(operations, func(id string) bool { return id != "" }) && name != "product_variants" && name != "bank_statement_movements" {
+		operations := append([]string{spec.ListOperation, spec.Detail.Operation, spec.AlternateListOperation,
+			spec.AlternateDetailOperation, spec.MarkerOperation}, spec.ChildOperations...)
+		if !slices.ContainsFunc(operations, func(id string) bool { return id != "" }) && name != "bank_statement_movements" {
 			continue
 		}
 		statement := resourceQuery(spec, specs, columns)
@@ -52,7 +54,7 @@ func (c *Contract) SeedReplica(ctx context.Context, db seedReader, account, acce
 		}
 		// A row carries its ancestors' upstream IDs in path order.
 		var row seedRow
-		_, err = pgx.ForEachRow(rows, []any{&row.ids, &row.fallbackID, &row.raw, &row.detail, &row.listed, &row.markers, &row.categoryParentID}, func() error {
+		_, err = pgx.ForEachRow(rows, []any{&row.ids, &row.fallbackID, &row.raw, &row.detail, &row.listed, &row.alternate, &row.markers, &row.categoryParentID}, func() error {
 			for _, id := range operations {
 				if op, ok := c.operations[id]; ok {
 					if path := s.seedRoute(spec, row, op); path != "" {
@@ -60,17 +62,9 @@ func (c *Contract) SeedReplica(ctx context.Context, db seedReader, account, acce
 					}
 				}
 			}
-			if name == "product_variants" || name == "bank_statement_movements" {
-				pattern := "/produtos/{idProduto}/variacoes/{idVariacao}"
-				if name == "bank_statement_movements" {
-					pattern = "/extratos-bancarios/{idExtratoBancario}/movimentacoes/{idMovimentacao}"
-				}
-				if path, ok := bindPath(pattern, row.ids); ok {
-					record := decodeObject(row.raw)
-					s.seed.Records[path] = record
-					if name == "product_variants" {
-						s.putList(parentPath(path), row.ids[len(row.ids)-1], record)
-					}
+			if name == "bank_statement_movements" {
+				if path, ok := bindPath("/extratos-bancarios/{idExtratoBancario}/movimentacoes/{idMovimentacao}", row.ids); ok {
+					s.seed.Records[path] = decodeObject(row.raw)
 				}
 			}
 			return nil
@@ -108,6 +102,19 @@ func (c *Contract) SeedReplica(ctx context.Context, db seedReader, account, acce
 			}
 		}
 	}
+	for path, product := range s.seed.Records {
+		if parentPath(path) != "/produtos" {
+			continue
+		}
+		collection := path + "/variacoes"
+		for _, variant := range objectRows(product["variacoes"]) {
+			if id := asID(variant["id"]); id > 0 {
+				s.seed.Records[recordPath(collection, id)] = variant
+				s.putList(collection, id, variant)
+			}
+		}
+	}
+
 	if len(s.seed.Lists["/separacao"]) == 0 {
 		server, err := NewServer(c, s.seed)
 		if err != nil {
@@ -169,6 +176,7 @@ func resourceQuery(spec replica.ResourceSpec, specs map[string]replica.ResourceS
 	return "SELECT ARRAY[" + strings.Join(ids, ",") + "], r0.id, r0.raw, " +
 		optionalColumn(cols[spec.Name], "r0.", "detail", "NULL::jsonb") + ", " +
 		optionalColumn(cols[spec.Name], "r0.", "list_item", "NULL::jsonb") + ", " +
+		optionalColumn(cols[spec.Name], "r0.", "alternate_list_item", "NULL::jsonb") + ", " +
 		optionalColumn(cols[spec.Name], "r0.", "markers", "NULL::jsonb") + ", " + categoryParent + join + where
 }
 
@@ -205,12 +213,16 @@ func (s *Server) seedRoute(spec replica.ResourceSpec, row seedRow, op operation)
 	}
 	wrapper := op.ID == "ObterProdutoFabricadoAction" || op.ID == "ObterTagsProdutoAction"
 	collection := !spec.Singleton && (op.ID == spec.ListOperation || op.array || op.paged || wrapper)
+	listed := row.listed
+	if op.ID == spec.AlternateListOperation && len(row.alternate) != 0 {
+		listed = row.alternate
+	}
 	if collection {
 		path, ok := bindPath(op.Path, row.ids[:len(row.ids)-1])
 		if !ok {
 			return ""
 		}
-		item := decodeObject(row.listed)
+		item := decodeObject(listed)
 		if item == nil {
 			item = detail
 			if spec.Resource == replica.StockItems && item != nil {

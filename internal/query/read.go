@@ -15,6 +15,11 @@ import (
 )
 
 func read(ctx context.Context, pool *pgxpool.Pool, account string, listResource replica.Resource, statement string, args ...any) ([]byte, error) {
+	return readRoute(ctx, pool, account, listResource, replica.PrimaryRoute, statement, args...)
+}
+
+// readRoute reads like read, with the freshness of one list route.
+func readRoute(ctx context.Context, pool *pgxpool.Pool, account string, listResource replica.Resource, route replica.ListRoute, statement string, args ...any) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	tx, err := replica.BeginSnapshotRead(ctx, pool, []string{account})
@@ -23,7 +28,7 @@ func read(ctx context.Context, pool *pgxpool.Pool, account string, listResource 
 	}
 	defer rollbackRead(ctx, tx)
 	if listResource.Name != "" {
-		order, fresh, err := listFresh(ctx, tx, account, listResource)
+		order, fresh, err := listFresh(ctx, tx, account, listResource, route)
 		if err != nil || !fresh {
 			return nil, err
 		}
@@ -40,12 +45,16 @@ func read(ctx context.Context, pool *pgxpool.Pool, account string, listResource 
 	return body, tx.Commit(ctx)
 }
 
-func listFresh(ctx context.Context, tx pgx.Tx, account string, resource replica.Resource) (string, bool, error) {
+func listFresh(ctx context.Context, tx pgx.Tx, account string, resource replica.Resource, route replica.ListRoute) (string, bool, error) {
 	var observedAt *time.Time
 	var now time.Time
 	var order string
-	err := tx.QueryRow(ctx, `SELECT list_observed_at,statement_timestamp(),list_order FROM replica.read_list_coverage($1,$2)`,
-		account, resource.Name).Scan(&observedAt, &now, &order)
+	coverage, args := "replica.read_list_coverage($1,$2)", []any{account, resource.Name}
+	if resource.HasAlternateList() {
+		coverage, args = "replica.read_list_route_coverage($1,$2,$3)", append(args, route.Name())
+	}
+	err := tx.QueryRow(ctx, `SELECT list_observed_at,statement_timestamp(),list_order FROM `+coverage,
+		args...).Scan(&observedAt, &now, &order)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", false, nil
 	}
@@ -60,12 +69,16 @@ func rollbackRead(ctx context.Context, tx pgx.Tx) {
 }
 
 func listStatement(resource replica.Resource, filters string, orderParameter int) string {
+	return routeListStatement(resource, replica.PrimaryRoute, filters, orderParameter)
+}
+
+func routeListStatement(resource replica.Resource, route replica.ListRoute, filters string, orderParameter int) string {
 	direction := "$" + strconv.Itoa(orderParameter)
 	order := `CASE WHEN list_position IS NULL AND ` + direction + `='id_desc' THEN -1 ELSE list_position END,
   CASE WHEN list_position IS NULL AND ` + direction + `='id_desc' THEN olist_id END DESC, olist_id`
 	return `WITH members AS NOT MATERIALIZED (
   SELECT list_item,list_position,olist_id FROM ` + replica.PublishedListTable + `
-  WHERE account_id=$1 AND table_name='` + resource.Name + `'
+  WHERE account_id=$1 AND table_name='` + resource.Name + `' AND route='` + route.Name() + `'
  ), matching AS NOT MATERIALIZED (SELECT p.list_item,p.list_position,p.olist_id FROM members p WHERE true` + filters + `)
  SELECT jsonb_build_object('itens',COALESCE((
   SELECT jsonb_agg(p.list_item ORDER BY ` + order + `)

@@ -68,14 +68,14 @@ func TestStandaloneReferenceSync(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT id,name FROM replica.sellers WHERE account_id=$1 AND olist_id=7`, firstReplicaAccount).Scan(&sellerID, &name); err != nil || name != "Listed seller" {
 		t.Fatalf("seller list gave %q: %v", name, err)
 	}
-	if err := pool.QueryRow(ctx, `SELECT id,name FROM replica.deposits WHERE account_id=$1 AND olist_id=8`, firstReplicaAccount).Scan(&depositID, &name); err != nil || name != "Listed deposit" {
+	if err := pool.QueryRow(ctx, `SELECT id,description FROM replica.deposits WHERE account_id=$1 AND olist_id=8`, firstReplicaAccount).Scan(&depositID, &name); err != nil || name != "Listed deposit" {
 		t.Fatalf("deposit list gave %q: %v", name, err)
 	}
 	run(replica.Orders, time.Time{})
 	run(deposit, depositSync)
 	var linkedSeller, linkedDeposit int64
 	var sellerName, depositName, depositListName string
-	err := pool.QueryRow(ctx, `SELECT s.id,d.id,s.name,d.name,d.list_item->>'descricao' FROM replica.orders o
+	err := pool.QueryRow(ctx, `SELECT s.id,d.id,s.name,d.description,d.list_item->>'descricao' FROM replica.orders o
  JOIN replica.sellers s ON s.id=o.seller_id JOIN replica.deposits d ON d.id=o.deposit_id WHERE o.olist_id=42`).Scan(&linkedSeller, &linkedDeposit, &sellerName, &depositName, &depositListName)
 	if err != nil || linkedSeller != sellerID || linkedDeposit != depositID || sellerName != "Listed seller" || depositName != "Deposit detail" || depositListName != "Listed deposit" || depositDetails.Load() != 1 {
 		t.Fatalf("order references: seller %d %q, deposit %d %q (list %q), detail calls %d: %v", linkedSeller, sellerName, linkedDeposit, depositName, depositListName, depositDetails.Load(), err)
@@ -89,5 +89,34 @@ func TestStandaloneReferenceSync(t *testing.T) {
 		if err != nil || missed != wantMissed || deleted != (wantMissed == 2) {
 			t.Fatalf("sweep %d: missed %d, deleted %t: %v", wantMissed, missed, deleted, err)
 		}
+	}
+}
+
+func TestPaymentFormMultipleStubSurvivesSweeps(t *testing.T) {
+	pool := newOrderReplicaPool(t)
+	ctx := t.Context()
+	queue := jobs.NewQueue(pool)
+	_, err := pool.Exec(ctx, `INSERT INTO replica.payment_forms (account_id,olist_id,raw,revision) VALUES ($1,1,'{}',1)`, firstReplicaAccount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handlers := replicasync.Handlers(pool, func(_ context.Context, _ string, req olist.Request) (*olist.Response, error) {
+		switch req.Path {
+		case "/formas-recebimento", "/formas-pagamento":
+			return &olist.Response{Status: http.StatusOK, Body: []byte(`{"itens":[],"paginacao":{"limit":100,"offset":0,"total":0}}`)}, nil
+		case "/formas-recebimento/1", "/formas-pagamento/1":
+			return &olist.Response{Status: http.StatusNotFound}, nil
+		default:
+			return nil, fmt.Errorf("unexpected path %q", req.Path)
+		}
+	})
+	newSyncQueue(t, pool, handlers)
+	var after time.Time
+	for range 3 {
+		after = runResourceSync(t, ctx, pool, queue, firstReplicaAccount, replica.PaymentForms, after)
+	}
+	var deleted bool
+	if err := pool.QueryRow(ctx, `SELECT deleted_at IS NOT NULL FROM replica.payment_forms WHERE account_id=$1 AND olist_id=1`, firstReplicaAccount).Scan(&deleted); err != nil || deleted {
+		t.Fatalf("multiple form deleted=%t: %v", deleted, err)
 	}
 }

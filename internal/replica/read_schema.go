@@ -73,7 +73,7 @@ ORDER BY c.relname,a.attnum`, tables)
 // foreign keys enter the public model as relations to account-local Olist IDs.
 func (r ResourceSpec) IsReadDataColumn(name string) bool {
 	switch name {
-	case "id", "account_id", "ordinal", "raw", "list_item", "detail", "detail_loaded", "detail_pending", "synced_at", "olist_updated_at", CategoryTreePath, "deleted_at", "missed_scans", "list_position", "revision":
+	case "id", "account_id", "ordinal", "raw", "list_item", "detail", "detail_loaded", "detail_pending", "synced_at", "olist_updated_at", "deleted_at", "missed_scans", "list_position", "revision":
 		return false
 	}
 	if strings.HasSuffix(name, "_revision") || strings.HasSuffix(name, "_checked_at") {

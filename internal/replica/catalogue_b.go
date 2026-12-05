@@ -162,9 +162,6 @@ func storeTagFields(ctx context.Context, tx Tx, account string, id, revision int
 
 const categoryTreeParentColumn = "product_category_id"
 
-// CategoryTreePath is the label observed in the full category tree.
-const CategoryTreePath = "category_path"
-
 func (r Resource) storeCategoryTreePage(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64, incremental bool) error {
 	if r != ProductCategories || page.Page.Offset != 0 || incremental {
 		return telemetry.NewCause("invalid category tree page")
@@ -199,14 +196,14 @@ func (r Resource) storeCategoryTreePage(ctx context.Context, tx Tx, account stri
 		case path == "":
 			path = name
 		default:
-			path += " / " + name
+			path += "->" + name
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO replica.product_categories AS p
- (account_id,olist_id,list_item,raw,revision,list_revision,name,description,detail_pending,product_category_id,`+CategoryTreePath+`)
- SELECT $1,$2,$3,$3,$4,$4,COALESCE(r->>'nome',r->>'descricao'),r->>'descricao',true,NULL,NULLIF($5,'')
+ (account_id,olist_id,list_item,raw,revision,list_revision,description,detail_pending,product_category_id,full_path)
+ SELECT $1,$2,$3,$3,$4,$4,COALESCE(r->>'descricao',r->>'nome'),true,NULL,NULLIF($5,'')
  FROM (SELECT $3::jsonb r) s
  ON CONFLICT (account_id,olist_id) DO UPDATE SET
-  list_item=excluded.list_item,list_revision=excluded.list_revision,name=excluded.name,description=excluded.description,`+CategoryTreePath+`=excluded.`+CategoryTreePath+`,
+  list_item=excluded.list_item,list_revision=excluded.list_revision,description=COALESCE(excluded.description,p.description),full_path=COALESCE(excluded.full_path,p.full_path),
   `+categoryTreeParentColumn+`=NULL,
   detail_pending=p.detail_pending OR (p.revision<excluded.revision AND
    (p.detail IS NULL OR p.deleted_at IS NOT NULL OR p.list_item IS DISTINCT FROM excluded.list_item)),
@@ -286,6 +283,7 @@ func storeProductCatalogueReferences(ctx context.Context, tx Tx, account string,
 	if err != nil {
 		return err
 	}
+	// Olist can return the variant itself as produtoPai. The detail keeps that ID.
 	if parentRef.ID() == product.id("id") {
 		parentRef, err = olistReference(json.RawMessage("null"))
 		if err != nil {
@@ -351,11 +349,6 @@ func storeCategoryDetailReferences(ctx context.Context, tx Tx, account string, u
 		if _, err := StoreReference(ctx, tx, account, ProductCategories.Name, revision, parent, false); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE replica.product_categories SET
- name=COALESCE($3::jsonb->>'nome',$3::jsonb->>'descricao')
- WHERE account_id=$1 AND olist_id=$2 AND revision=$4`, account, parentID, parent.Body(), revision); err != nil {
-			return err
-		}
 	}
 	// A category that does not carry the key keeps the stored parent; a present 0
 	// makes it a root.
@@ -391,9 +384,8 @@ func storeCategoryDetailReferences(ctx context.Context, tx Tx, account string, u
 				return err
 			}
 			tag, err := tx.Exec(ctx, `UPDATE replica.product_categories SET product_category_id=
-  (SELECT id FROM replica.product_categories WHERE account_id=$1 AND olist_id=$3),
- name=COALESCE($5::jsonb->>'nome',$5::jsonb->>'descricao')
-  WHERE account_id=$1 AND olist_id=$2 AND revision=$4`, account, id, parent, revision, body)
+  (SELECT id FROM replica.product_categories WHERE account_id=$1 AND olist_id=$3)
+  WHERE account_id=$1 AND olist_id=$2 AND revision=$4`, account, id, parent, revision)
 			if err != nil {
 				return err
 			}

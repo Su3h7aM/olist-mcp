@@ -38,7 +38,7 @@ func TestStockListRequiresProduct(t *testing.T) {
 				replica.ListPage{Items: []json.RawMessage{json.RawMessage(body)}}, revision, 0, false)
 		})
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO replica.products (account_id,olist_id,name,raw,revision)
+	if _, err := pool.Exec(ctx, `INSERT INTO replica.products (account_id,olist_id,description,raw,revision)
  VALUES ($1,800,'Known','{}',1)`, firstReplicaAccount); err != nil {
 		t.Fatal(err)
 	}
@@ -57,9 +57,9 @@ func TestStockListRequiresProduct(t *testing.T) {
 		t.Fatalf("products = %d, want 2", n)
 	}
 	_, err := pool.Exec(ctx, `UPDATE replica.stock_items SET product_id=NULL WHERE account_id=$1`, firstReplicaAccount)
-	requireReplicaSQLState(t, err, "23502")
+	requireReplicaSQLState(t, err, "23514")
 	_, err = pool.Exec(ctx, `INSERT INTO replica.stock_items (account_id,olist_id,raw,revision) VALUES ($1,802,'{}',1)`, firstReplicaAccount)
-	requireReplicaSQLState(t, err, "23502")
+	requireReplicaSQLState(t, err, "23514")
 }
 
 func TestCRMChildrenRequireSubject(t *testing.T) {

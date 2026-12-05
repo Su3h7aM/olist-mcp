@@ -54,13 +54,11 @@ func TestPayablesSync(t *testing.T) {
 			} else if phase.Load() >= 1 {
 				paid = "1.34"
 			}
-			body = fmt.Sprintf(`{"id":%s,"contato":{"id":7},"categoria":{"id":8},"formaPagamento":{"id":9},"valorPago":%s}`, id, paid)
+			body = fmt.Sprintf(`{"id":%s,"contato":{"id":7},"categoria":{"id":8},"formaPagamento":{"id":5,"nome":"Fictional payment form"},"valorPago":%s}`, id, paid)
 		case "/contas-pagar/1/recebimentos", "/contas-pagar/2/recebimentos":
 			body = `[]`
 		case "/contatos/7":
 			body = fmt.Sprintf(`{"id":7,"nome":%q}`, account)
-		case "/formas-pagamento/9":
-			body = `{"id":9,"nome":"Fictional payment method"}`
 		default:
 			return nil, fmt.Errorf("unexpected sync path %s", req.Path)
 		}
@@ -124,13 +122,14 @@ func TestPayablesSync(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer func() { _ = tx.Rollback(ctx) }()
-		var name, method, paid, balance string
-		var total int
-		err = tx.QueryRow(ctx, `SELECT c.name,m.name,p.paid_amount::text,p.balance::text,count(*) OVER ()
- FROM replica.payables p JOIN replica.contacts c ON c.id=p.contact_id
- JOIN replica.payment_types m ON m.id=p.payment_type_id WHERE p.olist_id=2`).Scan(&name, &method, &paid, &balance, &total)
-		if err != nil || name != account || method != "Fictional payment method" || paid != wantPaid || balance != "7.25" || total != 1 {
-			t.Fatalf("payable row has contact %q, method %q, paid %q, balance %q, rows %d: %v", name, method, paid, balance, total, err)
+		var name, paid, balance string
+		var formCode, total int
+		var paymentTypeExists bool
+		err = tx.QueryRow(ctx, `SELECT c.name,p.payment_form_code,p.paid_amount::text,p.balance::text,count(*) OVER (),
+ EXISTS (SELECT FROM replica.payment_forms WHERE olist_id=p.payment_form_code)
+ FROM replica.payables p JOIN replica.contacts c ON c.id=p.contact_id WHERE p.olist_id=2`).Scan(&name, &formCode, &paid, &balance, &total, &paymentTypeExists)
+		if err != nil || name != account || formCode != 5 || paymentTypeExists || paid != wantPaid || balance != "7.25" || total != 1 {
+			t.Fatalf("payable row has contact %q, form code %d, payment type exists %t, paid %q, balance %q, rows %d: %v", name, formCode, paymentTypeExists, paid, balance, total, err)
 		}
 	}
 	assertRow(firstReplicaAccount, "1.12")

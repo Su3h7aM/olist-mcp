@@ -48,12 +48,12 @@ func TestParityGroupNRegistry(t *testing.T) {
 		t.Fatalf("unexpected purchase order flags or detail: %+v", spec)
 	}
 	wantRelations := []ResourceRelation{
-		{"contact_id", Contacts}, {"product_category_id", ProductCategories}, {"invoice_id", invoices},
+		{"contact_id", Contacts}, {"revenue_expense_category_id", revenueExpenseCategories}, {"invoice_id", invoices},
 	}
 	if !slices.Equal(spec.Relations, wantRelations) {
 		t.Fatalf("relations = %+v, want %+v", spec.Relations, wantRelations)
 	}
-	wantPaths := map[string]string{"contact_id": "contato", "product_category_id": "categoria", "invoice_id": "notaFiscal"}
+	wantPaths := map[string]string{"contact_id": "contato", "revenue_expense_category_id": "categoria", "invoice_id": "notaFiscal"}
 	if !reflect.DeepEqual(spec.listReferencePaths, wantPaths) {
 		t.Fatalf("list reference paths = %+v, want %+v", spec.listReferencePaths, wantPaths)
 	}
@@ -65,7 +65,7 @@ func TestParityGroupNRegistry(t *testing.T) {
 		t.Fatalf("collections = %+v, want %+v", spec.Collections, wantCollections)
 	}
 	wantFields := []string{
-		"status", "name", "number", "date", "discount", "freight", "product_total", "total", "expected_date",
+		"status", "number", "date", "discount", "freight", "product_total", "total", "expected_date",
 		"freight_payer", "notes", "internal_notes", "freight_amount",
 	}
 	if len(spec.typedFields) != len(wantFields) {
@@ -83,7 +83,7 @@ func TestParityGroupNRegistry(t *testing.T) {
 		fields   []string
 	}{
 		{purchaseOrderItems, PurchaseOrders, "purchase_order_id", []string{"gtin", "quantity", "unit_price", "ipi"}},
-		{purchaseOrderInstallments, PurchaseOrders, "purchase_order_id", []string{"number", "days", "due_date", "amount", "accounting_account_id", "payment_method", "notes"}},
+		{purchaseOrderInstallments, PurchaseOrders, "purchase_order_id", []string{"number", "days", "due_date", "amount", "accounting_account_id", "payment_instrument", "notes"}},
 	} {
 		child, ok := ResourceByName(test.resource.Name)
 		if !ok || child.Parent != test.parent || child.ListOperation != "" || child.Detail.Operation != "" {
@@ -164,7 +164,7 @@ func TestPurchaseOrderDependencies(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []Dependency{
-		{Resource: Contacts.Name, ID: 7}, {Resource: ProductCategories.Name, ID: 5},
+		{Resource: Contacts.Name, ID: 7}, {Resource: revenueExpenseCategories.Name, ID: 5},
 		{Resource: invoices.Name, ID: 9}, {Resource: Products.Name, ID: 11}, {Resource: Products.Name, ID: 12},
 	}
 	if !reflect.DeepEqual(deps, want) {

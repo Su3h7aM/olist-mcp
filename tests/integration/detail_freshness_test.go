@@ -44,7 +44,7 @@ func TestListAndDetailTypedParity(t *testing.T) {
 			"name,code,status,person_type,email,phone", `["Example", "X123", "A", "F", "person@example.test", "1234567"]`},
 		{replica.Products, `{"id":7,"descricao":"Example","sku":"X123","situacao":"A","tipo":"P","precos":{"preco":25.75}}`,
 			`{"id":7,"descricao":"Example","sku":"X123","situacao":"A","tipo":"P","precos":{"preco":25.75}}`,
-			"name,sku,status,type,price", `["Example", "X123", "A", "P", 25.75]`},
+			"description,sku,status,type,price", `["Example", "X123", "A", "P", 25.75]`},
 	} {
 		t.Run(test.resource.Name, func(t *testing.T) {
 			spec, _ := replica.ResourceByName(test.resource.Name)

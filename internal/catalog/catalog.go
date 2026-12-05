@@ -182,3 +182,18 @@ func (t template) match(parts []string) bool {
 func digits(s string) bool {
 	return len(s) > 0 && len(s) <= 20 && !strings.ContainsFunc(s, func(r rune) bool { return r < '0' || r > '9' })
 }
+
+// DirectVariantCostPath returns the product cost path for a nested variant cost
+// path. Both paths name the same variant product and cost IDs.
+func DirectVariantCostPath(path string) (string, bool) {
+	parts := strings.Split(path, "/")
+	if (len(parts) != 6 && len(parts) != 7) || parts[1] != "produtos" || parts[3] != "variacoes" || parts[5] != "custos" {
+		return "", false
+	}
+	for _, id := range []string{parts[2], parts[4]} {
+		if n, err := strconv.ParseInt(id, 10, 64); err != nil || n <= 0 {
+			return "", false
+		}
+	}
+	return "/produtos/" + strings.Join(parts[4:], "/"), true
+}

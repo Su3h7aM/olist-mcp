@@ -103,6 +103,9 @@ func writeFormField(writer *multipart.Writer, name string, value any, binary boo
 }
 
 func (s *Server) mutate(path string, op operation, body any) response {
+	if direct, ok := catalog.DirectVariantCostPath(path); ok {
+		path = direct
+	}
 	if op.ID == "ExcluirProdutoListaDePrecosAction" {
 		return s.deletePriceException(path, op)
 	}
@@ -558,7 +561,7 @@ func (s *Server) createVariantCosts(parent string, op operation, patch object) r
 	changes := make([]object, 0, len(variants))
 	for _, variant := range variants {
 		id := asID(variant["id"])
-		row := maps.Clone(s.storeCost(recordPath(collection, id)+"/custos", patch))
+		row := maps.Clone(s.storeCost(recordPath("/produtos", id)+"/custos", patch))
 		row["idVariacao"] = id
 		changes = append(changes, row)
 	}

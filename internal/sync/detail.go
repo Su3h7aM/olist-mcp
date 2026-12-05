@@ -106,8 +106,9 @@ func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoin
 		return err
 	}
 	var res *olist.Response
+	operation := policy.Operation
 	defer func() {
-		failure = observationFailure(failure, policy.Operation, res, id, nil)
+		failure = observationFailure(failure, operation, res, id, nil)
 		if failure != nil && ctx.Err() == nil && !errors.Is(failure, replica.ErrSweepChanged) {
 			failure = s.deferRow(work, state, now, id, failure, false)
 		}
@@ -125,7 +126,8 @@ func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoin
 		}
 		pathValues = []int64{parent, id}
 	}
-	res, err = s.read(ctx, work.AccountID, policy.Operation, pathValues, nil)
+	answered, err := s.readDetail(ctx, work.AccountID, s.spec, pathValues)
+	res, operation = answered.response, answered.operation
 	if err != nil {
 		return err
 	}

@@ -182,11 +182,11 @@ func TestCRMDetailSync(t *testing.T) {
 		target string
 		fields map[string]string
 	}{
-		{"crm_actions", "crm_subject_id", "crm_subjects", map[string]string{"id": "bigint", "account_id": "uuid", "name": "text"}},
+		{"crm_actions", "crm_subject_id", "crm_subjects", map[string]string{"id": "bigint", "account_id": "uuid", "subject": "text"}},
 		{"crm_actions", "contact_id", "contacts", map[string]string{"id": "bigint", "account_id": "uuid", "name": "text", "code": "text", "tax_id": "text", "status": "text", "person_type": "text", "email": "text", "phone": "text"}},
 		{"crm_actions", "user_id", "users", map[string]string{"id": "bigint", "account_id": "uuid", "name": "text"}},
 		{"crm_actions", "responsible_user_id", "users", map[string]string{"id": "bigint", "account_id": "uuid", "name": "text"}},
-		{"crm_annotations", "crm_subject_id", "crm_subjects", map[string]string{"id": "bigint", "account_id": "uuid", "name": "text"}},
+		{"crm_annotations", "crm_subject_id", "crm_subjects", map[string]string{"id": "bigint", "account_id": "uuid", "subject": "text"}},
 	} {
 		relation := replica.Relation{SourceTable: spec.table, SourceColumn: spec.column, TargetTable: spec.target, TargetFields: spec.fields}
 		if err := replica.CheckRelations(ctx, pool, []replica.Relation{relation}); err != nil {

@@ -29,11 +29,11 @@ func TestPriceListSync(t *testing.T) {
 			t.Fatalf("missing registry entry for %s", name)
 		}
 		for _, relation := range spec.Relations {
-			targets := map[string]string{"price_lists": "name", "products": "price", "orders": "order_number", "receiving_methods": "name", "payment_methods": "type"}
+			targets := map[string]string{"price_lists": "description", "products": "price", "services": "name", "orders": "order_number", "payment_forms": "name", "payment_channels": "type"}
 			fields := map[string]string{}
 			for target, column := range targets {
 				if relation.Target.Name == target {
-					fields[column] = map[string]string{"name": "text", "price": "numeric", "order_number": "bigint", "type": "text"}[column]
+					fields[column] = map[string]string{"name": "text", "description": "text", "price": "numeric", "order_number": "bigint", "type": "text"}[column]
 				}
 			}
 			if len(fields) == 0 {
@@ -241,8 +241,8 @@ func TestOrderInstallmentSync(t *testing.T) {
 	err = pool.QueryRow(ctx, `SELECT i.days::text||','||i.date::text||','||i.amount::text||','||i.notes||','||
  r.olist_id::text||','||m.olist_id::text||','||i.external_id||','||i.external_payment_id
  FROM replica.orders o JOIN replica.order_installments i ON i.order_id=o.id
- JOIN replica.receiving_methods r ON r.id=i.receiving_method_id
- JOIN replica.payment_methods m ON m.id=i.payment_method_id
+ JOIN replica.payment_forms r ON r.id=i.payment_form_id
+ JOIN replica.payment_channels m ON m.id=i.payment_channel_id
  WHERE o.account_id=$1 AND o.olist_id=42 AND i.deleted_at IS NULL`, firstReplicaAccount).Scan(&row)
 	if err != nil || row != "7,2026-12-05,12.375,First,74,75,EXT-1,PAY-1" {
 		t.Fatalf("order installments: %q err=%v", row, err)
@@ -338,7 +338,7 @@ func TestPriceListExceptionReplacement(t *testing.T) {
 		t.Fatal(err)
 	}
 	var name string
-	if err := pool.QueryRow(ctx, `SELECT name FROM replica.price_lists WHERE account_id=$1 AND olist_id=9`, account).Scan(&name); err != nil || name != "Embedded list" {
+	if err := pool.QueryRow(ctx, `SELECT description FROM replica.price_lists WHERE account_id=$1 AND olist_id=9`, account).Scan(&name); err != nil || name != "Embedded list" {
 		t.Fatalf("embedded price list name = %q err=%v", name, err)
 	}
 	two := `{"id":9,"descricao":"Standard","excecoes":[{"idProduto":22,"codigo":"C-1"},{"idProduto":23,"codigo":"C-2"}]}`

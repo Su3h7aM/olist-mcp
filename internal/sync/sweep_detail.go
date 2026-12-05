@@ -79,10 +79,15 @@ func (s *cycle) confirmSweepMiss(ctx context.Context, work *jobs.Work, state *Ch
 	if err != nil {
 		return false, err
 	}
-	response, err := s.read(ctx, work.AccountID, s.spec.Detail.Operation, path, nil)
+	answered, err := s.readDetail(ctx, work.AccountID, s.spec, path)
+	response := answered.response
 	answer := dependencyFailed
 	if err == nil {
 		answer = classifyDependency(response.Status)
+	}
+	if answer == dependencyMissing && !answered.absent {
+		// One route did not find the record and the other refused to answer.
+		answer = dependencyRefused
 	}
 	// A refusal is no answer about this record, and no fault of the row.
 	var failure error
@@ -91,7 +96,7 @@ func (s *cycle) confirmSweepMiss(ctx context.Context, work *jobs.Work, state *Ch
 		if err == nil {
 			err = errUpstreamStatus
 		}
-		failure = observationFailure(err, s.spec.Detail.Operation, response, id, nil)
+		failure = observationFailure(err, answered.operation, response, id, nil)
 		var class rowFailureClass
 		if class, reason = classifyRowFailure(failure); ctx.Err() != nil || class != retryRow {
 			return false, failure
