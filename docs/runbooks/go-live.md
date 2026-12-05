@@ -4,7 +4,7 @@ Use this runbook to move from the pilot to production on the real Olist account.
 
 ## 1. Build and deploy the release
 
-1. Select the release commit on `dev` that passed `mise run gate` and `mise run integration`.
+1. Select the release commit on `dev` that passed `mise run gate`. The gate includes the integration suite. After the first push of this release, watch the first CI run (`.github/workflows/checks.yaml`): it runs the full suite, which adds about 3 minutes (UNCONFIRMED on the CI runner). For an existing database, also follow [Upgrade the replica to this release](#upgrade-the-replica-to-this-release).
 2. Prepare the host as in [the Gateway runbook](gateway-compose.md): set `GATEWAY_SECRET_DIR` with the three secret files, set `GATEWAY_PUBLIC_URL`, and route the two Cloudflare Tunnel hostnames to `http://127.0.0.1:8080` (API) and `http://127.0.0.1:8787` (web) (D0042). PostgreSQL has no public port. The Gateway image runs as UID `10001`, non-root, pinned by digest (`compose.yaml`, `Containerfile`).
 3. Use one Compose file list for every lifecycle command. Once the backup fragment is active, that list is `-f compose.yaml -f compose.backup.yaml`. Start the stack from the repository root:
 
@@ -26,6 +26,71 @@ It checks `/healthz` and `/readyz`, the highest-numbered migration file, the Oli
 ## 2. Migrations
 
 `gateway serve` applies pending migrations at startup under an advisory lock (`internal/storage/storage.go:110`). `/readyz` returns success only when PostgreSQL is reachable, so a passed `/readyz` after a fresh start proves that the startup migration ran. The highest-numbered file in `internal/storage/migrations/` is the current version. `scripts/preflight` prints it and, when database access is configured, compares it with `schema_migrations`. Never edit a migration after `main`; add a new one.
+
+### Upgrade the replica to this release
+
+This release adds the migrations `062` to `082`. The previous release stops at `061`. Upgrade from `061` only. The Gateway applies the migrations in file name order, each in its own transaction.
+
+1. Plan a period of low traffic. Test the migration time on a production-size copy before the upgrade.
+2. Build the new image. Then stop every old Gateway process that uses the database, on all hosts: `timeout 3m podman compose -f compose.yaml -f compose.backup.yaml stop gateway`. Never run old and new processes against one database at the same time. The job lock changed from a key for each job (the negative job ID) to the key pair `(827, hashtext(account_id))` (`internal/jobs/queue.go`), so the two versions do not exclude each other.
+3. Take a restore point as in step 6 of [the upgrade to module levels](#one-time-upgrade-to-module-levels), with a new file name. Each migration commits on its own, so a later failure keeps the earlier ones. To return to the old release, restore this restore point and reconcile as in that section.
+4. Change the external SQL queries for the [breaking changes](#breaking-changes-for-sql-readers) before you start the new release.
+5. Start the new release: `timeout 12m podman compose -f compose.yaml -f compose.backup.yaml up -d gateway`. If the module levels upgrade is also pending, use its step 7.
+6. Follow the startup with `timeout 30s podman compose -f compose.yaml -f compose.backup.yaml logs --tail 50 gateway`. A failure prints `gateway: migration <file>: ...`. The restart policy then starts the Gateway again, and it retries the failed migration. These queries show the applied migrations and the active statements:
+
+```sh
+dbq() { timeout 30s podman compose -f compose.yaml -f compose.backup.yaml exec -T -u postgres postgres psql -d gateway -c "$1"; }
+dbq 'SELECT name, applied_at FROM schema_migrations ORDER BY name DESC LIMIT 5'
+dbq "SELECT pid, state, wait_event_type, now() - xact_start AS age, left(query, 80) AS query FROM pg_stat_activity WHERE datname = current_database() AND state <> 'idle'"
+```
+
+7. Wait for `/readyz`. The last row of `schema_migrations` must be `082_standardize_replica_naming.sql`.
+
+#### Locks and duration
+
+Each migration holds its table locks until its commit. Migrations 064, 069, 070 and 072 to 082 limit each wait for a lock to 15 seconds (`lock_timeout`). This does not limit the total time. On a lock timeout (`SQLSTATE 55P03`), the migration rolls back. Stop long queries and other database clients, and let the Gateway retry. Migrations 062, 063, 065 to 068 and 071 have no lock limit.
+
+- 064 replaces the 131 foreign keys between replica tables with composite keys that include the account.
+- 071 moves list publication to `replica.list_items` and copies the published positions.
+- 072 builds partial indexes for detail refresh on 21 tables. PostgreSQL reads each table, uses disk space for the new indexes and blocks writes to those tables until the commit. Reads can continue. The disk space on production data is UNCONFIRMED.
+- 073 adds `detail_pending_at` to the replica tables with details and writes it on each pending row.
+- 074 to 082 rewrite replica tables and refresh the change triggers. The trigger refresh also locks the other replica tables.
+
+Migrations 062 to 074 took 4.1 seconds in total on a copy of the pilot data (about 100,000 contacts), with no other workload. The slowest were 071 (1.17 s), 064 (0.84 s) and 074 (0.47 s). This measurement used the earlier file numbers of the same migrations. The time of 075 to 082 is UNCONFIRMED. A larger replica takes longer.
+
+#### Breaking changes for SQL readers
+
+- 062 removes the calendar window tables (`replica_window_*`), their functions and triggers, and the `sync-*-windows` jobs.
+- 064 changes each foreign key between replica tables to `(account_id, <column>)`. The constraint names do not change.
+- 069 and 070 make `stock_item_deposits.deposit_id`, `stock_items.product_id` (075 changes this again), `crm_actions.crm_subject_id` and `crm_annotations.crm_subject_id` required, and add unique keys on stock and product tag rows.
+- 071 removes `replica_coverage.last_sync`. Use `list_observed_at`.
+- 074 renames `purchase_orders.product_category_id` to `revenue_expense_category_id`, `payables.payment_type_id` to `payment_form_code` (now the Olist code, not a row ID) and `service_orders.seller_id` to `seller_contact_id`.
+- 075 moves services out of `replica.products` into `replica.services`. A row that names a service has `service_id` in place of `product_id`, and `product_id` of `stock_items` and `product_kit_items` can be NULL.
+- 076 merges `payment_types` and `receiving_methods` into `payment_forms` (`payment_form_id` in the documents that refer to a form) and renames `payment_methods` to `payment_channels` (`payment_channel_id`). It also renames `contacts.nationality` to `birthplace`, `purchase_order_installments.payment_method` to `payment_instrument`, and `payment_type` of the integrated payment tables to `payment_instrument_code`. `orders.freight_payer` replaces `carriers.freight_payer`, and `service_orders.form_id` is removed.
+- 077 removes `carriers`, `product_variants` and `product_variant_costs`. Carriers are contacts (`carrier_contact_id`), variants are products, and variant costs are in `product_costs`. It moves `company` and `disregard` from `stock_item_deposits` to `deposits`, renames `name` to `description` (and `crm_subjects.name` to `subject`) and removes the duplicate name columns of documents.
+- 078 adds the alternate list columns to `payment_forms`, adds `route` to the primary key of `replica.list_items` and adds `public.replica_list_routes`.
+- 079 stores upstream codes in place of slugs in the status and type columns, and removes `invoices.origin_type_raw` (the code is in `origin_type`). Join the code lookup tables for slugs or Portuguese labels.
+- 080 removes typed copies of fields that belong to linked records (for example the customer columns of `crm_subjects` and the order, sale and invoice columns of `picking_orders` and `shipment_packages`). It adds rows for product suppliers, manufacturing stages, payment channel form codes and document markers, and removes the `markers` columns.
+- 081 removes `raw` from the 37 replica tables that also store `list_item` or `detail`. Read `list_item`, `detail` or `reference_item`.
+- 082 renames 69 replica columns to standard English names and `product_manufacturing` to `product_manufacturing_items`, with their constraints and indexes. Examples: `orders.customer_id` to `contact_id`, `orders.created_at` to `order_date`, money columns to `amount` or `*_amount`. See `internal/storage/migrations/082_standardize_replica_naming.sql` and [Replica names](../olist-api.md#replica-names).
+
+The commit messages of the release give the full lists.
+
+#### A migration that stops on data
+
+Migrations 064, 069 and 070 stop when the data violates a new constraint. The failed migration rolls back and deletes no data. 064 names the table and the constraint of a reference without a target in the same account. 069 and 070 name the table and the problem (a missing required value or a duplicate), but no rows. In that case:
+
+1. Stop the Gateway, so that it does not retry.
+2. Find the rows on protected storage. For 069 and 070, use the condition of the failed check in the file in `internal/storage/migrations/` as a `SELECT`. Record only keys and counts.
+3. Do not delete or change rows without a decision from the developer. Then correct the rows and start the new release again, or return to the old release as in step 3 above.
+
+The other migrations have no check that reports violations.
+
+#### After the upgrade
+
+- `GATEWAY_LOG_LEVEL` is new. The default is `info`, and the Gateway does not start with a value other than `debug`, `info`, `warn` or `error` ([Set the log level](gateway-compose.md#set-the-log-level)).
+- Payment forms come from `/formas-recebimento` and `/formas-pagamento`. The publication of `/formas-recebimento` stays. `/formas-pagamento` reads through to Olist until its first list observation. A payment form sweep in progress starts again ([Catalogue and payment links](../olist-api.md#catalogue-and-payment-links)).
+- Expect a backlog of details (see [First-load expectations](#5-first-load-expectations)).
 
 ### One-time upgrade to module levels
 
@@ -113,7 +178,12 @@ Set 100% for an account that only the Gateway uses. The **Usage** page shows the
 
 ## 5. First-load expectations
 
-The initial load runs in two phases: list pages first (100 items per call), then details by priority (recent and open records first). Incremental sync uses overlapping update windows; other resources use periodic full scans. A record becomes a tombstone only after two complete scans miss it. A missing referenced record is fetched by the sync. A reauthorization pause stops jobs without retries. During the first load the API still answers: a missing record is read through Olist, stored and returned (D0058). Allow one day per 20,000 records at a conservative share; the dashboard **Sync** page shows coverage per account and resource, last sync, last error and pending details.
+The initial load of a resource runs in two phases: list pages first (100 items per call), then pending details, newest records first. The list and detail jobs of different resources take turns. Incremental sync uses overlapping update windows; other resources use periodic full scans. Each resource has a cadence class ([the cadence table](../olist-api.md#replica-sync-cadence)): the next list starts one list period after the last run completes, 15 minutes for orders, receivables, contacts and products, 30 minutes for payables and stock, 6 hours for documents, and 24 hours for reference data and CRM walks. A record whose detail fails waits for a retry (1 minute, doubled to at most 24 hours) while the other records continue, and the first load can complete before that retry. A `403` on the list or detail of a resource stops that job for 6 hours. A `403` on a referenced record, a child collection or a related route skips only that read, and the coverage of that resource records it. A record becomes a tombstone after two complete full scans miss it. A child row (for example an item or an installment) that a parent detail, or an unpaginated child route, omits is deleted at once; a child row of a list or a paginated route needs two complete observations without it. Contact types are an exception: each observed array replaces them at once, also from a list item. For resources with incremental sync, full scans start at least 24 hours apart. Retries and backlogs can increase the delay. A missing referenced record is fetched by the sync. A reauthorization pause stops jobs without retries. During the first load the API still answers: a missing record is read through Olist, stored and returned (D0058). Allow one day per 20,000 records at a conservative share; the dashboard **Sync** page shows coverage per account and resource, last sync, last error and pending details.
+
+After the upgrade, expect a backlog of listed details older than their detail
+round. The jobs check the oldest eligible details first after pending work.
+The backlog uses the account's available sync share and can take longer than
+one round to clear. [Replica sync cadence](../olist-api.md#replica-sync-cadence)
 
 ## 6. Back up before the first write
 
@@ -151,7 +221,7 @@ Run the checks on the real account with the short-lived credential. Each row in 
 
 ## 9. What to watch
 
-Dashboard: **Sync** (coverage per account and resource, last sync, last error, pending details), **Usage** (upstream attempts per account in the last minute, share use), **Credentials** (grants), **Access log** (one row per request with credential, account, operation, status and error code; read source and internal failures stay here, never in client answers per D0058), **Audit** (account budget changes, grant changes). Logs: `replica sync job completed`, `replica sync job failed` and `replica sync cycle completed` lines with `olist_calls`, `olist_429s` and `rate_limit_wait_ms`. Metrics (`/metrics` with its own bearer, `GATEWAY_METRICS_TOKEN_FILE`): `gateway_requests_total`, `gateway_request_duration_seconds`, `gateway_upstream_attempts_total`. Page on failed backup, backup age over 26 hours (full over 170 hours), WAL lag over 8 minutes and free space below `BACKUP_WAL_RESERVE_KIB` (D0054).
+Dashboard: **Sync** (coverage per account and resource, last sync, last error, pending details), **Usage** (upstream attempts per account in the last minute, share use), **Credentials** (grants), **Access log** (one row per request with credential, account, operation, status and error code; read source and internal failures stay here, never in client answers per D0058), **Audit** (account budget changes, grant changes). Logs: `replica sync job completed`, `replica sync job failed` and `replica sync cycle completed` lines with `olist_calls`, `olist_429s` and `rate_limit_wait_ms`. The `replica sync job deferred` line has the debug level. To see it, set `GATEWAY_LOG_LEVEL=debug` (see [Set the log level](gateway-compose.md#set-the-log-level)). For the age of pending details, retry waits and failed jobs, see [Read sync health](gateway-compose.md#read-sync-health). Metrics (`/metrics` with its own bearer, `GATEWAY_METRICS_TOKEN_FILE`): `gateway_requests_total`, `gateway_request_duration_seconds`, `gateway_upstream_attempts_total`, `gateway_sync_oldest_pending_detail_seconds`, `gateway_sync_backoff_records`, `gateway_sync_job_dead`, `gateway_sync_job_last_error`. Page on failed backup, backup age over 26 hours (full over 170 hours), WAL lag over 8 minutes and free space below `BACKUP_WAL_RESERVE_KIB` (D0054).
 
 ## Commands used in this runbook
 
