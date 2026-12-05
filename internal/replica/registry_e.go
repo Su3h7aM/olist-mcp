@@ -169,7 +169,14 @@ func storeProductDetail(ctx context.Context, tx Tx, account string, id, revision
 		if !ok {
 			return errors.New("undeclared product collection")
 		}
-		if err := linked.resource.replaceChildLinks(ctx, tx, account, id, revision, revision, rows.Rows(), authoritativeObservation,
+		childRows := rows.Rows()
+		if linked.resource == productTags {
+			_, childRows, err = uniqueReferences(childRows)
+			if err != nil {
+				return err
+			}
+		}
+		if err := linked.resource.replaceChildLinks(ctx, tx, account, id, revision, revision, childRows, authoritativeObservation,
 			linked.write); err != nil {
 			return err
 		}
@@ -272,7 +279,7 @@ func storeProductVariants(ctx context.Context, tx Tx, account string, upstreamID
 	if err != nil || !variants.Present() {
 		return err
 	}
-	refs, err := uniqueReferences(variants.Rows())
+	refs, _, err := uniqueReferences(variants.Rows())
 	if err != nil {
 		return err
 	}

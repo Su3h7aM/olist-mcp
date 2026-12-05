@@ -39,7 +39,7 @@ func storeContactTypes(ctx context.Context, tx Tx, account string, id, revision 
 	if err != nil || !observed {
 		return err
 	}
-	refs, err := uniqueReferences(rows)
+	refs, _, err := uniqueReferences(rows)
 	if err != nil {
 		return err
 	}

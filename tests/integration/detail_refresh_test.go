@@ -30,15 +30,16 @@ func TestDetailThatDoesNotApplyWaitsForRetry(t *testing.T) {
 			pool := newOrderReplicaPool(t)
 			ctx := t.Context()
 			queue := jobs.NewQueue(pool)
-			kind := replicasync.DetailJobKind(replica.Contacts)
-			// Contact 1 goes first in both selections. Only its stored change
+			resource := replica.SyncedResource("crm_subjects")
+			kind := replicasync.DetailJobKind(resource)
+			// Subject 1 goes first in both selections. Only its stored change
 			// time is newer than the time that its detail route returns.
-			if _, err := pool.Exec(ctx, `INSERT INTO replica.contacts
+			if _, err := pool.Exec(ctx, `INSERT INTO replica.crm_subjects
  (account_id,olist_id,list_item,detail,detail_loaded,revision,detail_pending,detail_checked_at,olist_updated_at)
  SELECT $1,n,jsonb_build_object('id',n),jsonb_build_object('id',n),true,0,$3,
  statement_timestamp()-$2::interval-(3-n)*interval '1 hour',
  CASE n WHEN 1 THEN TIMESTAMPTZ '2026-11-02' ELSE TIMESTAMPTZ '2025-01-01'+(2-n)*interval '1 day' END
- FROM generate_series(1,2) n`, firstReplicaAccount, replica.Contacts.Cadence.DetailRound, tc.pending); err != nil {
+ FROM generate_series(1,2) n`, firstReplicaAccount, resource.Cadence.DetailRound, tc.pending); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := queue.Enqueue(ctx, jobs.Request{Kind: kind, AccountID: firstReplicaAccount, IdempotencyKey: kind}); err != nil {
@@ -48,7 +49,7 @@ func TestDetailThatDoesNotApplyWaitsForRetry(t *testing.T) {
 			handlers := replicasync.Handlers(pool, func(_ context.Context, _ string, req olist.Request) (*olist.Response, error) {
 				calls = append(calls, req.Path)
 				var id int
-				if _, err := fmt.Sscanf(req.Path, "/contatos/%d", &id); err != nil {
+				if _, err := fmt.Sscanf(req.Path, "/crm/assuntos/%d", &id); err != nil {
 					return nil, err
 				}
 				return &olist.Response{Status: http.StatusOK, Body: fmt.Appendf(nil, `{"id":%d,"dataAtualizacao":"2026-11-01 00:00:00"}`, id)}, nil
@@ -58,12 +59,12 @@ func TestDetailThatDoesNotApplyWaitsForRetry(t *testing.T) {
 				_ = handlers[kind](ctx, work)
 				return nil
 			}}, 2, nil)
-			if want := []string{"/contatos/1", "/contatos/2"}; !slices.Equal(calls, want) {
+			if want := []string{"/crm/assuntos/1", "/crm/assuntos/2"}; !slices.Equal(calls, want) {
 				t.Fatalf("detail checks = %v, want %v", calls, want)
 			}
 			var failed []int64
 			if err := pool.QueryRow(ctx, `SELECT array_agg(olist_id) FROM replica_row_failures
- WHERE account_id=$1 AND resource=$2 AND retry_at>statement_timestamp()`, firstReplicaAccount, replica.Contacts.Name).Scan(&failed); err != nil {
+ WHERE account_id=$1 AND resource=$2 AND retry_at>statement_timestamp()`, firstReplicaAccount, resource.Name).Scan(&failed); err != nil {
 				t.Fatal(err)
 			}
 			if !slices.Equal(failed, []int64{1}) {

@@ -1,7 +1,9 @@
 package replica
 
 import (
+	"bytes"
 	"encoding/json"
+	"reflect"
 
 	"github.com/Su3h7aM/olist-mcp/internal/replica/decoded"
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
@@ -85,19 +87,35 @@ func collectionOf(raw, pagination json.RawMessage) (decoded.Collection, error) {
 	return decoded.CollectionOf(raw, pagination)
 }
 
-func uniqueReferences(rows []json.RawMessage) ([]decoded.Reference, error) {
+// uniqueReferences keeps the first raw row and decoded reference for each ID.
+func uniqueReferences(rows []json.RawMessage) ([]decoded.Reference, []json.RawMessage, error) {
 	refs := make([]decoded.Reference, 0, len(rows))
-	seen := make(map[int64]bool, len(rows))
+	uniqueRows := make([]json.RawMessage, 0, len(rows))
+	seen := make(map[int64]int, len(rows))
 	for _, row := range rows {
 		ref, err := olistReference(row)
-		if err != nil {
-			return nil, err
+		if err != nil || ref.ID() <= 0 {
+			return nil, nil, telemetry.NewCause("invalid or missing reference identity")
 		}
-		if ref.ID() <= 0 || seen[ref.ID()] {
-			return nil, telemetry.NewCause("invalid or duplicate reference identity")
+		if index, duplicate := seen[ref.ID()]; duplicate {
+			if !equalReferenceBodies(refs[index].Body(), ref.Body()) {
+				return nil, nil, telemetry.NewCause("conflicting duplicate reference identity")
+			}
+			continue
 		}
-		seen[ref.ID()] = true
+		seen[ref.ID()] = len(refs)
 		refs = append(refs, ref)
+		uniqueRows = append(uniqueRows, row)
 	}
-	return refs, nil
+	return refs, uniqueRows, nil
+}
+
+func equalReferenceBodies(first, second []byte) bool {
+	var a, b map[string]any
+	left := json.NewDecoder(bytes.NewReader(first))
+	right := json.NewDecoder(bytes.NewReader(second))
+	// Float conversion can make two distinct large numbers compare equal.
+	left.UseNumber()
+	right.UseNumber()
+	return left.Decode(&a) == nil && right.Decode(&b) == nil && reflect.DeepEqual(a, b)
 }

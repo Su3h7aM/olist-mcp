@@ -299,7 +299,7 @@ func storeProductCatalogueReferences(ctx context.Context, tx Tx, account string,
 	if err != nil {
 		return err
 	}
-	refs, err := uniqueReferences(tags.Rows())
+	refs, _, err := uniqueReferences(tags.Rows())
 	if err != nil {
 		return err
 	}

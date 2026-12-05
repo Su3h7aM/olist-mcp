@@ -329,16 +329,24 @@ func storeReference(ctx context.Context, tx Tx, account, resource string, revisi
 		// The carrier can fill a missing name without replacing other contact fields.
 		guard += " AND r0.name IS NULL AND excluded.name IS NOT NULL"
 	}
+	currentUpdatedAt := "r0.olist_updated_at"
+	updatedAtAssignment := "COALESCE(excluded.olist_updated_at,r0.olist_updated_at)"
+	if spec.Detail.UpdateField != "" {
+		// List and detail timestamps can differ for the same contact. Use the
+		// revision to order detail writes and keep the newest upstream timestamp.
+		currentUpdatedAt = "CASE WHEN $5 THEN NULL ELSE r0.olist_updated_at END"
+		updatedAtAssignment = "CASE WHEN $5 THEN GREATEST(excluded.olist_updated_at,r0.olist_updated_at) ELSE " + updatedAtAssignment + " END"
+	}
 	var id int64
 	var applied bool
 	err = tx.QueryRow(ctx, fmt.Sprintf(`INSERT INTO %s AS r0 (account_id,olist_id,revision,detail_loaded,olist_updated_at%s)
  SELECT $1,$2,$4,$5,$6%s FROM (SELECT $3::jsonb r) s
  ON CONFLICT (account_id,olist_id) DO UPDATE SET revision=excluded.revision,
  detail_loaded=excluded.detail_loaded,synced_at=excluded.synced_at,deleted_at=NULL,
- olist_updated_at=COALESCE(excluded.olist_updated_at,r0.olist_updated_at)%s
+ olist_updated_at=%s%s
  WHERE (NOT r0.detail_loaded OR excluded.detail_loaded)
- AND replica.observation_is_current(r0.revision, excluded.revision, r0.olist_updated_at, excluded.olist_updated_at)%s
- RETURNING id,revision=$4`, table, columns, values, assignments, guard), account, f.id("id"), body, revision, detail, updated).Scan(&id, &applied)
+ AND replica.observation_is_current(r0.revision, excluded.revision, %s, excluded.olist_updated_at)%s
+ RETURNING id,revision=$4`, table, columns, values, updatedAtAssignment, assignments, currentUpdatedAt, guard), account, f.id("id"), body, revision, detail, updated).Scan(&id, &applied)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = tx.QueryRow(ctx, "SELECT id FROM "+table+" WHERE account_id=$1 AND olist_id=$2", account, f.id("id")).Scan(&id)
 	}
