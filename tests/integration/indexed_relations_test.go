@@ -74,20 +74,18 @@ func TestIndexedRelations(t *testing.T) {
 	if !maps.Equal(filesBefore, filesAfter) || !maps.Equal(rowsBefore, rowsAfter) {
 		t.Fatal("replica rename changed a table, index, sequence, or fixture row")
 	}
-	_, err = pool.Exec(ctx, `UPDATE replica.orders SET customer_id = (
-	 SELECT id FROM replica.contacts WHERE account_id = $2 AND olist_id = 1
-	) WHERE account_id = $1 AND olist_id = 1`, firstReplicaAccount, secondReplicaAccount)
+	_, err = pool.Exec(ctx, setOrderCustomer, firstReplicaAccount, secondReplicaAccount)
 	requireReplicaSQLState(t, err, "23514")
 
 	historical := replicaRelations(t, pool)
 	if len(historical) != 22 {
 		t.Fatalf("foreign keys after migration 023 = %d, want 22", len(historical))
 	}
-	if err := replica.CheckRelations(ctx, pool, historical); err != nil {
-		t.Fatal(err)
+	if err := replica.CheckRelations(ctx, pool, historical); err == nil || !strings.Contains(err.Error(), "missing enforced composite foreign key") {
+		t.Fatalf("check legacy relations = %v, want a missing composite foreign key error", err)
 	}
-	t.Run("catalog failures", func(t *testing.T) { testRelationCheckFailures(t, pool) })
 	t.Run("typed fields and plans", func(t *testing.T) { testRelationRead(t, pool) })
+	testCompositeRelationUpgrade(t, pool)
 	if err := storage.Migrate(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
@@ -95,6 +93,59 @@ func TestIndexedRelations(t *testing.T) {
 	checkRegistryRelations(t, relations, replicaSchema(t, pool))
 	if err := replica.CheckRelations(ctx, pool, relations); err != nil {
 		t.Fatal(err)
+	}
+	t.Run("catalog failures", func(t *testing.T) { testRelationCheckFailures(t, pool) })
+	t.Run("composite reference", func(t *testing.T) { testCompositeRelation(t, pool) })
+}
+
+// The target IDs differ locally even though both accounts have Olist contact 1.
+const setOrderCustomer = `UPDATE replica.orders SET customer_id = (
+ SELECT id FROM replica.contacts WHERE account_id = $2 AND olist_id = 1
+) WHERE account_id = $1 AND olist_id = 1`
+
+func testCompositeRelationUpgrade(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	ctx := t.Context()
+	if _, err := pool.Exec(ctx, `ALTER TABLE replica.orders DISABLE TRIGGER same_account_customer_id`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, setOrderCustomer, firstReplicaAccount, secondReplicaAccount); err != nil {
+		t.Fatal(err)
+	}
+	const migration = "064_composite_account_foreign_keys.sql"
+	err := storage.Migrate(ctx, pool)
+	fkErr := requireReplicaSQLState(t, err, "23503")
+	if fkErr.ConstraintName != "orders_customer_id_fkey" ||
+		!strings.Contains(fkErr.Message, "without a target in the same account") || !strings.Contains(err.Error(), migration) {
+		t.Fatalf("upgrade error = %v, want the migration and the constraint with an invalid account reference", err)
+	}
+	var rolledBack bool
+	if err := pool.QueryRow(ctx, `SELECT to_regclass('replica.contacts_account_id_id_key') IS NULL
+ AND to_regprocedure('replica.check_same_account()') IS NOT NULL
+ AND NOT EXISTS (SELECT FROM schema_migrations WHERE name = $1)`, migration).Scan(&rolledBack); err != nil || !rolledBack {
+		t.Fatalf("migration rolled back = %t, %v", rolledBack, err)
+	}
+	if _, err := pool.Exec(ctx, setOrderCustomer, firstReplicaAccount, firstReplicaAccount); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `ALTER TABLE replica.orders ENABLE TRIGGER same_account_customer_id`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func testCompositeRelation(t *testing.T, pool *pgxpool.Pool) {
+	ctx := t.Context()
+	_, err := pool.Exec(ctx, setOrderCustomer, firstReplicaAccount, secondReplicaAccount)
+	if fkErr := requireReplicaSQLState(t, err, "23503"); fkErr.ConstraintName != "orders_customer_id_fkey" {
+		t.Fatalf("cross-account update = %v, want the customer foreign key violation", err)
+	}
+	result, err := pool.Exec(ctx, `UPDATE replica.orders SET customer_id = NULL WHERE account_id = $1 AND olist_id = 1`, firstReplicaAccount)
+	if err != nil || result.RowsAffected() != 1 {
+		t.Fatalf("cleared the customer of %d orders, want 1: %v", result.RowsAffected(), err)
+	}
+	var customerID int64
+	if err := pool.QueryRow(ctx, setOrderCustomer+` RETURNING customer_id`, firstReplicaAccount, firstReplicaAccount).Scan(&customerID); err != nil {
+		t.Fatalf("set the customer from the same account: %v", err)
 	}
 }
 
@@ -182,7 +233,8 @@ SELECT child.relname, a.attname, parent.relname
 FROM pg_constraint fk
 JOIN pg_class child ON child.oid = fk.conrelid
 JOIN pg_class parent ON parent.oid = fk.confrelid
-JOIN pg_attribute a ON a.attrelid = child.oid AND a.attnum = ANY(fk.conkey)
+JOIN pg_attribute account ON account.attrelid = parent.oid AND account.attname = 'account_id'
+JOIN pg_attribute a ON a.attrelid = child.oid AND a.attnum = fk.conkey[LEAST(2, cardinality(fk.conkey))]
 WHERE fk.contype = 'f' AND child.relnamespace = 'replica'::regnamespace AND parent.relnamespace = child.relnamespace
 ORDER BY child.relname, a.attname`)
 	if err != nil {
@@ -222,8 +274,7 @@ ORDER BY child.relname, a.attname`)
 	return relations
 }
 
-// replicaSchema returns the tables and the table.column pairs of the snapshot
-// database, which applies the migrations up to 023 only.
+// replicaSchema returns the tables and the table.column pairs of the database.
 func replicaSchema(t *testing.T, pool *pgxpool.Pool) map[string]bool {
 	t.Helper()
 	rows, err := pool.Query(t.Context(), `SELECT table_name FROM information_schema.tables WHERE table_schema = 'replica'`)
@@ -293,15 +344,20 @@ func testRelationCheckFailures(t *testing.T, pool *pgxpool.Pool) {
 		TargetFields: map[string]string{"phone": "text"},
 	}
 	for _, test := range []struct{ name, sql, want string }{
-		{"foreign key", `ALTER TABLE replica.orders DROP CONSTRAINT orders_customer_id_fkey`, "missing enforced foreign key"},
+		{"missing foreign key", `ALTER TABLE replica.orders DROP CONSTRAINT orders_customer_id_fkey`, "missing enforced composite foreign key"},
+		{"single column foreign key", `ALTER TABLE replica.orders DROP CONSTRAINT orders_customer_id_fkey,
+		 ADD CONSTRAINT orders_customer_id_fkey FOREIGN KEY (customer_id) REFERENCES replica.contacts (id)`, "missing enforced composite foreign key"},
+		{"full match", `ALTER TABLE replica.orders DROP CONSTRAINT orders_customer_id_fkey,
+		 ADD CONSTRAINT orders_customer_id_fkey FOREIGN KEY (account_id, customer_id) REFERENCES replica.contacts (account_id, id) MATCH FULL`, "missing enforced composite foreign key"},
+		{"unvalidated foreign key", `ALTER TABLE replica.orders DROP CONSTRAINT orders_customer_id_fkey,
+		 ADD CONSTRAINT orders_customer_id_fkey FOREIGN KEY (account_id, customer_id) REFERENCES replica.contacts (account_id, id) NOT VALID`, "missing enforced composite foreign key"},
+		{"disabled native triggers", `ALTER TABLE replica.orders DISABLE TRIGGER ALL`, "missing enforced composite foreign key"},
 		{"index key order", `DROP INDEX replica.orders_account_id_customer_id_idx;
 		 CREATE INDEX ON replica.orders (customer_id, account_id)`, "missing index"},
 		{"partial index", `DROP INDEX replica.orders_account_id_customer_id_idx;
 		 CREATE INDEX ON replica.orders (account_id, customer_id) WHERE deleted_at IS NULL`, "missing index"},
-		{"disabled trigger", `ALTER TABLE replica.orders DISABLE TRIGGER same_account_customer_id`, "missing enabled same-account trigger"},
-		{"trigger arguments", `CREATE OR REPLACE TRIGGER same_account_customer_id BEFORE INSERT OR UPDATE ON replica.orders
-		 FOR EACH ROW EXECUTE FUNCTION replica.check_same_account('seller_id', 'sellers')`, "missing enabled same-account trigger"},
-		{"target type", `ALTER TABLE replica.contacts DROP COLUMN phone, ADD COLUMN phone bigint`, "missing or incorrect typed target columns [phone]"},
+		{"target type", `ALTER TABLE replica.contacts RENAME COLUMN phone TO fixture_phone;
+		 ALTER TABLE replica.contacts ADD COLUMN phone bigint`, "missing or incorrect typed target columns [phone]"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			tx, err := pool.Begin(ctx)

@@ -31,20 +31,21 @@ CREATE TABLE replica.fixture_parent (
  olist_updated_at timestamptz,
  deleted_at timestamptz,
  revision bigint NOT NULL,
- UNIQUE (account_id, olist_id)
+ UNIQUE (account_id, olist_id),
+ UNIQUE (account_id, id)
 );
 CREATE TABLE replica.fixture_child (
  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
  account_id uuid NOT NULL REFERENCES accounts(id),
- parent_id bigint NOT NULL REFERENCES replica.fixture_parent(id),
+ parent_id bigint NOT NULL,
  ordinal integer NOT NULL,
  quantity bigint NOT NULL,
  raw jsonb NOT NULL,
- UNIQUE (parent_id, ordinal)
+ UNIQUE (parent_id, ordinal),
+ FOREIGN KEY (account_id, parent_id) REFERENCES replica.fixture_parent(account_id, id)
 );
 SELECT replica.protect_table('replica.fixture_parent');
 SELECT replica.protect_table('replica.fixture_child');
-SELECT replica.protect_reference('replica.fixture_child', 'parent_id');
 `
 
 func TestReplicaFoundation(t *testing.T) {
@@ -190,23 +191,25 @@ func testReplicaReferences(t *testing.T, pool *pgxpool.Pool) {
 	for _, query := range []string{
 		`INSERT INTO replica.fixture_child (account_id, parent_id, ordinal, quantity, raw)
 		 SELECT $1, id, 2, 1, '{}' FROM replica.fixture_parent WHERE account_id = $2`,
-		`UPDATE replica.fixture_child SET parent_id = (SELECT id FROM replica.fixture_parent WHERE account_id = $2)
+		`UPDATE replica.fixture_child SET parent_id = (SELECT id FROM replica.fixture_parent WHERE account_id = $2), ordinal = 2
 		 WHERE account_id = $1`,
-		`UPDATE replica.fixture_parent SET account_id = $2 WHERE account_id = $1`,
 	} {
 		_, err := pool.Exec(t.Context(), query, firstReplicaAccount, secondReplicaAccount)
-		requireReplicaSQLState(t, err, "23514")
+		requireReplicaSQLState(t, err, "23503")
 	}
-	_, err := pool.Exec(t.Context(), `INSERT INTO replica.fixture_child (account_id, parent_id, ordinal, quantity, raw) VALUES ($1, 99999, 2, 1, '{}')`, firstReplicaAccount)
+	_, err := pool.Exec(t.Context(), `UPDATE replica.fixture_parent SET account_id = $2 WHERE account_id = $1`, firstReplicaAccount, secondReplicaAccount)
+	requireReplicaSQLState(t, err, "23514")
+	_, err = pool.Exec(t.Context(), `INSERT INTO replica.fixture_child (account_id, parent_id, ordinal, quantity, raw) VALUES ($1, 99999, 2, 1, '{}')`, firstReplicaAccount)
 	requireReplicaSQLState(t, err, "23503")
 }
 
-func requireReplicaSQLState(t *testing.T, err error, state string) {
+func requireReplicaSQLState(t *testing.T, err error, state string) *pgconn.PgError {
 	t.Helper()
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) || pgErr.Code != state {
 		t.Fatalf("expected SQLSTATE %s, got %v", state, err)
 	}
+	return pgErr
 }
 
 func testReplicaObservations(t *testing.T, pool *pgxpool.Pool) {

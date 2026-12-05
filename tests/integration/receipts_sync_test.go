@@ -147,7 +147,7 @@ func testFinancialReceiptsSync(t *testing.T, parent, child replica.Resource, par
 	}
 	_, err = pool.Exec(ctx, `UPDATE `+child.Table()+` SET `+parentColumn+`=(SELECT id FROM `+parent.Table()+` WHERE account_id=$2 AND olist_id=$3)
   WHERE account_id=$1 AND olist_id=100`, firstReplicaAccount, secondReplicaAccount, parentID)
-	requireReplicaSQLState(t, err, "23514")
+	requireReplicaSQLState(t, err, "23503")
 
 	forceDetailRefresh := func(after time.Time) time.Time {
 		t.Helper()

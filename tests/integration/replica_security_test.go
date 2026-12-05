@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/Su3h7aM/olist-mcp/internal/replica"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 )
 
@@ -15,7 +16,7 @@ import (
 // - gateway_replica_reader cannot login, bypass RLS, or access non-replica schemas,
 // - gateway_replica_reader holds no write privileges and no SELECT on raw columns,
 // - every replica.* table has RLS enabled, an account_isolation policy, and keep_account trigger,
-// - every replica-to-replica FK has a same_account_<column> trigger.
+// - every business foreign key enforces the account ID.
 func TestReplicaSecurityCatalog(t *testing.T) {
 	dsn := os.Getenv("GATEWAY_TEST_DSN")
 	if dsn == "" {
@@ -116,37 +117,19 @@ SELECT c.relname,
 		t.Fatal("no tables found in replica schema")
 	}
 
-	// Every single-column FK between replica tables must have a same_account_<column> trigger.
-	fkRows, err := pool.Query(ctx, `
-SELECT child.relname,
-       src.attname,
-       EXISTS (
-         SELECT 1 FROM pg_trigger tg
-          WHERE tg.tgrelid = child.oid
-            AND NOT tg.tgisinternal
-            AND tg.tgname = 'same_account_' || src.attname
-       )
-  FROM pg_constraint fk
-  JOIN pg_class child ON child.oid = fk.conrelid AND child.relnamespace = 'replica'::regnamespace
-  JOIN pg_class parent ON parent.oid = fk.confrelid AND parent.relnamespace = 'replica'::regnamespace
-  JOIN pg_attribute src ON src.attrelid = child.oid AND src.attnum = fk.conkey[1]
- WHERE fk.contype = 'f' AND array_length(fk.conkey, 1) = 1
- ORDER BY child.relname, src.attname`)
-	if err != nil {
+	relations := replicaRelations(t, pool)
+	if len(relations) == 0 {
+		t.Fatal("no business foreign keys found in replica schema")
+	}
+	if err := replica.CheckRelations(ctx, pool, relations); err != nil {
 		t.Fatal(err)
 	}
-	defer fkRows.Close()
-	for fkRows.Next() {
-		var table, col string
-		var protected bool
-		if err := fkRows.Scan(&table, &col, &protected); err != nil {
-			t.Fatal(err)
-		}
-		if !protected {
-			t.Errorf("replica.%s(%s) foreign key is missing same_account_%s trigger", table, col, col)
-		}
-	}
-	if err := fkRows.Err(); err != nil {
+	var legacyFunctionsRemoved bool
+	if err := pool.QueryRow(ctx, `SELECT to_regprocedure('replica.check_same_account()') IS NULL
+ AND to_regprocedure('replica.protect_reference(regclass, name)') IS NULL`).Scan(&legacyFunctionsRemoved); err != nil {
 		t.Fatal(err)
+	}
+	if !legacyFunctionsRemoved {
+		t.Error("replica still has legacy reference trigger functions")
 	}
 }

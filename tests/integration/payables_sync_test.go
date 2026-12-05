@@ -4,7 +4,6 @@ package integration
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -12,8 +11,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/Su3h7aM/olist-mcp/internal/jobs"
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
@@ -137,10 +134,7 @@ func TestPayablesSync(t *testing.T) {
 	assertRow(secondReplicaAccount, "2.12")
 	_, err = pool.Exec(ctx, `UPDATE replica.payables SET contact_id=(SELECT id FROM replica.contacts WHERE account_id=$2 AND olist_id=7)
  WHERE account_id=$1 AND olist_id=2`, firstReplicaAccount, secondReplicaAccount)
-	var crossAccount *pgconn.PgError
-	if !errors.As(err, &crossAccount) || crossAccount.Code != "23514" {
-		t.Fatalf("cross-account payable reference returned %v", err)
-	}
+	requireReplicaSQLState(t, err, "23503")
 	advance := func(after time.Time, next int32) time.Time {
 		t.Helper()
 		phase.Store(next)

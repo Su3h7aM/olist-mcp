@@ -75,9 +75,10 @@ func catalogueLookups() []ResourceSpec {
 			}},
 		{Resource: shippingMethods, Reference: true, ListOperation: ListShippingMethods,
 			DecodePage: decodeReferencePage, StorePage: shippingMethods.storeStandaloneReferencePage,
+			onReferenceDetail: storeFreightMethods,
 			Detail: DetailPolicy{Operation: GetShippingMethod, PendingPredicate: detailPending,
 				OrderBy: referenceOrder, MissingFields: ",detail_loaded=false",
-				Store: shippingMethods.StoreDetailWithFreight, Refresh: standardDetailRefresh},
+				Store: shippingMethods.StoreReferenceDetail, Refresh: standardDetailRefresh},
 			typedFields: []typedField{
 				{column: "name", detailPath: "nome"},
 				{column: "type", detailPath: "tipo", enum: schemaProperties + "FormaEnvioModel/properties/tipo"},
@@ -123,20 +124,14 @@ func decodeReferenceItems(body []byte, _, offset int64) (ListPage, error) {
 	return page, validateListIDs(items, referenceListID)
 }
 
-// StoreDetailWithFreight stores a shipping method detail with the freight
-// methods it lists. The relation lives on the freight method: a shipping method
-// lists many, so one key on the parent row cannot hold them. A freight method
-// that leaves the list keeps its row and loses the link, because an order, an
-// invoice or a quote can name it too.
-func (r Resource) StoreDetailWithFreight(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
-	value, err := olistReference(body)
-	if err != nil || value.ID() != id {
-		return telemetry.NewCause("invalid shipping method detail")
-	}
-	row, err := StoreReference(ctx, tx, account, r.Name, revision, value, true)
-	if err != nil || row == nil {
-		return err
-	}
+// storeFreightMethods stores the freight methods that a shipping method detail
+// lists. It runs as the onReferenceDetail of the shipping method, so a detail
+// that lost the parent row changes no link, and a dependency load writes them
+// too. The relation lives on the freight method: a shipping method lists many,
+// so one key on the parent row cannot hold them. A freight method that leaves
+// the list keeps its row and loses the link, because an order, an invoice or a
+// quote can name it too.
+func storeFreightMethods(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
 	var f fields
 	if json.Unmarshal(body, &f) != nil {
 		return telemetry.NewCause("invalid shipping method detail")
@@ -149,6 +144,10 @@ func (r Resource) StoreDetailWithFreight(ctx context.Context, tx Tx, account str
 		// The detail does not carry the freight methods, so it cannot unlink one.
 		return nil
 	}
+	row, err := currentRow(ctx, tx, shippingMethods, account, id, revision)
+	if err != nil || row == 0 {
+		return err
+	}
 	ids := make([]int64, 0, len(listed.Rows()))
 	for _, item := range listed.Rows() {
 		value, err := olistReference(item)
@@ -160,12 +159,16 @@ func (r Resource) StoreDetailWithFreight(ctx context.Context, tx Tx, account str
 		if _, err := StoreReference(ctx, tx, account, freightMethods.Name, revision, value, true); err != nil {
 			return err
 		}
+		// Only a shipping method detail loads a freight method. A newer one owns
+		// the link, also when it came from another shipping method. A newer
+		// embedded summary names no shipping method, so it does not fence.
 		if _, err := tx.Exec(ctx, `UPDATE `+freightMethods.Table()+`
- SET shipping_method_id=$3 WHERE account_id=$1 AND olist_id=$2`, account, freight, *row); err != nil {
+ SET shipping_method_id=$3 WHERE account_id=$1 AND olist_id=$2 AND (NOT detail_loaded OR revision<=$4)`,
+			account, freight, row, revision); err != nil {
 			return err
 		}
 	}
 	_, err = tx.Exec(ctx, `UPDATE `+freightMethods.Table()+`
- SET shipping_method_id=NULL WHERE account_id=$1 AND shipping_method_id=$2 AND olist_id <> ALL($3)`, account, *row, ids)
+ SET shipping_method_id=NULL WHERE account_id=$1 AND shipping_method_id=$2 AND olist_id <> ALL($3)`, account, row, ids)
 	return err
 }

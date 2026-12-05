@@ -218,7 +218,7 @@ func TestPickingSync(t *testing.T) {
 	_, err = pool.Exec(ctx, `UPDATE replica.picking_orders SET contact_id=(
  SELECT id FROM replica.contacts WHERE account_id=$2 ORDER BY olist_id LIMIT 1)
  WHERE account_id=$1 AND olist_id=42`, firstReplicaAccount, secondReplicaAccount)
-	requireReplicaSQLState(t, err, "23514")
+	requireReplicaSQLState(t, err, "23503")
 
 	record := replicasync.NewReadThrough(pool)
 	recordBody := func(body string) error {

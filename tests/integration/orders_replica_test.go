@@ -82,7 +82,7 @@ func TestOrderReplicaObservations(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = pool.Exec(ctx, `UPDATE replica.order_items SET product_id=(SELECT id FROM replica.products WHERE account_id=$2) WHERE account_id=$1`, firstReplicaAccount, secondReplicaAccount)
-	requireReplicaSQLState(t, err, "23514")
+	requireReplicaSQLState(t, err, "23503")
 	tx, err = replica.BeginRead(ctx, pool, []string{firstReplicaAccount})
 	if err != nil {
 		t.Fatal(err)

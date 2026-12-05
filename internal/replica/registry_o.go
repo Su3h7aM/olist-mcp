@@ -177,8 +177,12 @@ func storeCRMActionDetail(ctx context.Context, tx Tx, account string, upstreamID
 		return err
 	}
 	var rowID int64
+	// A newer collection or detail owns the row: this detail writes no field and
+	// no link, and a pending row stays in the queue. The account lock holds the
+	// answer until the update below.
 	err = tx.QueryRow(ctx, `SELECT id FROM replica.crm_actions
- WHERE account_id=$1 AND olist_id=$2 AND deleted_at IS NULL`, account, upstreamID).Scan(&rowID)
+ WHERE account_id=$1 AND olist_id=$2 AND deleted_at IS NULL
+ AND replica.observation_is_current(revision,$3,NULL,NULL)`, account, upstreamID, revision).Scan(&rowID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -202,9 +206,9 @@ func storeCRMActionDetail(ctx context.Context, tx Tx, account string, upstreamID
 		return err
 	}
 	_, err = tx.Exec(ctx, `UPDATE replica.crm_actions AS c SET detail=$2,detail_pending=false,
- detail_checked_at=statement_timestamp(),`+contactAssignment+
+ detail_checked_at=statement_timestamp(),revision=$5,`+contactAssignment+
 		updateAssignments(crmActionTypedFields, "c")+`
- FROM (SELECT $4::jsonb r) item WHERE c.id=$1`, rowID, body, contact, body)
+ FROM (SELECT $4::jsonb r) item WHERE c.id=$1`, rowID, body, contact, body, revision)
 	return err
 }
 

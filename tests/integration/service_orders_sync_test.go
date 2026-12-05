@@ -240,7 +240,7 @@ func TestServiceOrderSync(t *testing.T) {
 
 	_, err = pool.Exec(ctx, `UPDATE replica.service_orders SET contact_id=(SELECT id FROM replica.contacts WHERE account_id=$2 AND olist_id=7)
  WHERE account_id=$1 AND olist_id=42`, firstReplicaAccount, secondReplicaAccount)
-	requireReplicaSQLState(t, err, "23514")
+	requireReplicaSQLState(t, err, "23503")
 
 	omit.Store(true)
 	for sweep := 1; sweep <= 2; sweep++ {

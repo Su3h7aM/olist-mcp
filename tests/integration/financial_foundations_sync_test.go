@@ -160,7 +160,7 @@ func TestFinancialFoundationsSync(t *testing.T) {
 	}
 	_, err = pool.Exec(ctx, `UPDATE replica.crm_subjects SET crm_stage_id=(SELECT id FROM replica.crm_stages WHERE account_id=$2)
  WHERE account_id=$1`, firstReplicaAccount, secondReplicaAccount)
-	requireReplicaSQLState(t, err, "23514")
+	requireReplicaSQLState(t, err, "23503")
 
 	omitFinancialAccount.Store(true)
 	for want := 1; want <= 2; want++ {

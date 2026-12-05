@@ -196,7 +196,7 @@ func TestCRMDetailSync(t *testing.T) {
 	_, err = pool.Exec(ctx, `UPDATE replica.crm_actions SET crm_subject_id=(
   SELECT id FROM replica.crm_subjects WHERE account_id=$2 ORDER BY olist_id LIMIT 1)
   WHERE account_id=$1 AND olist_id=100`, firstReplicaAccount, secondReplicaAccount)
-	requireReplicaSQLState(t, err, "23514")
+	requireReplicaSQLState(t, err, "23503")
 
 	assertMissing := func(missed int, deleted bool) {
 		t.Helper()

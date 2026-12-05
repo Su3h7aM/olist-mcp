@@ -173,7 +173,7 @@ func TestCashAndBankStatementSync(t *testing.T) {
 	}
 	_, err = pool.Exec(ctx, `UPDATE replica.bank_statement_movements SET cash_entry_id=(SELECT id FROM replica.cash_entries WHERE account_id=$2 AND olist_id=7)
  WHERE account_id=$1 AND olist_id=9`, firstReplicaAccount, secondReplicaAccount)
-	requireReplicaSQLState(t, err, "23514")
+	requireReplicaSQLState(t, err, "23503")
 
 	omit.Store(true)
 	for sweep := 1; sweep <= 2; sweep++ {

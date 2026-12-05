@@ -228,7 +228,7 @@ func TestShipmentSync(t *testing.T) {
 
 	_, err = pool.Exec(ctx, `UPDATE replica.shipment_packages SET contact_id=(SELECT id FROM replica.contacts WHERE account_id=$2 AND olist_id=11)
  WHERE account_id=$1 AND olist_id=55`, firstReplicaAccount, secondReplicaAccount)
-	requireReplicaSQLState(t, err, "23514")
+	requireReplicaSQLState(t, err, "23503")
 
 	readThrough := replicasync.NewReadThrough(pool)
 	record := func(body string) error {
