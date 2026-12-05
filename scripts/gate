@@ -2,8 +2,8 @@
 #MISE description="Gate: every check a change must pass before it enters main"
 set -eu
 
-# Keep this list in sync with the gate section of TESTING.md. Never weaken it
-# to get green. Steps run in order and stop at the first failure.
+# Never weaken this list to get green. Steps run in order, fast checks first,
+# and stop at the first failure.
 cd -- "$(dirname -- "$0")/.."
 
 echo "gate: dashboard assets" >&2
@@ -24,19 +24,20 @@ scripts/build
 echo "gate: Compose" >&2
 scripts/compose-check
 
-echo "gate: replica schema identifiers and security catalog" >&2
-(
-    . scripts/lib/postgres.sh
-    if [ -z "${GATEWAY_TEST_DSN:-}" ]; then
-        runtime=${CONTAINER_ENGINE:-podman}
-        trap stop_postgres EXIT
-        start_postgres postgres "gateway-schema-gate-$$"
-        export GATEWAY_TEST_DSN="postgres://postgres@127.0.0.1:$database_port/postgres?sslmode=disable"
-    fi
-    timeout 180s go test -tags integration -race -count=1 -timeout 120s ./tests/integration -run '^TestReplica(Identifiers|SecurityCatalog)$'
-)
-
 echo "gate: secret scan" >&2
 scripts/secret-scan
+
+echo "gate: integration tests" >&2
+(
+    if [ -z "${GATEWAY_TEST_DSN:-}" ]; then
+        . scripts/lib/postgres.sh
+        runtime=${CONTAINER_ENGINE:-podman}
+        trap stop_postgres EXIT
+        trap 'exit 1' HUP INT TERM
+        start_postgres postgres "gateway-gate-$$"
+        export GATEWAY_TEST_DSN="postgres://postgres@127.0.0.1:$database_port/postgres?sslmode=disable"
+    fi
+    scripts/integration
+)
 
 echo "gate: passed" >&2

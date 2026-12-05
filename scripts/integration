@@ -3,7 +3,7 @@
 set -eu
 
 cd -- "$(dirname -- "$0")/.."
-# The gate does not see files behind the build tag, so check them here.
+# scripts/lint does not format-check files behind the build tag, so check them here.
 unformatted=$(timeout 120 gofmt -l tests/integration)
 if [ -n "$unformatted" ]; then
     echo "integration: not gofmt-formatted:" >&2

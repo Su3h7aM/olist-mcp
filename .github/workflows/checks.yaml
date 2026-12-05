@@ -29,12 +29,3 @@ jobs:
           CI: "true"
           CONTAINER_ENGINE: docker
         run: mise run gate
-      - name: Integration tests
-        run: |
-          set -eu
-          . scripts/lib/postgres.sh
-          runtime=docker
-          trap stop_postgres EXIT
-          start_postgres postgres gateway-ci-postgres
-          export GATEWAY_TEST_DSN="postgres://postgres@127.0.0.1:$database_port/postgres?sslmode=disable"
-          mise run integration
