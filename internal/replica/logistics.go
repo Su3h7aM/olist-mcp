@@ -51,15 +51,15 @@ var shipmentPackageFields = []typedField{
 	{column: "has_delivery_receipt", cast: "boolean", detailPath: "logistica,possuiAvisoRecebimento"},
 }
 
-func parityGroupI() []ResourceSpec {
+func shipmentSpecs() []ResourceSpec {
 	return []ResourceSpec{
 		{
 			Resource: shipments, typedFields: shipmentFields,
-			ListOperation: ListShipments, DecodePage: decodeShipmentPage, StorePage: storeShipmentPage,
+			ListOperation: ListShipments, DecodePage: shipmentDoc.decodePage, StorePage: shipmentDoc.storeList,
 			Detail: DetailPolicy{
 				Operation: GetShipment, PendingPredicate: detailPending,
 				Dependencies: shipmentDependencies,
-				Store:        storeShipmentDetail, Related: shipmentRelatedReads, StoreRelated: storeShipmentRelated,
+				Store:        shipmentDoc.storeDetail, Related: shipmentRelatedReads, StoreRelated: storeShipmentRelated,
 			},
 			Relations: []ResourceRelation{{"shipping_method_id", shippingMethods}},
 		},
@@ -73,115 +73,18 @@ func parityGroupI() []ResourceSpec {
 	}
 }
 
-// shipmentRecord keeps undocumented keys in the stored JSON. Only the identity is required:
-// references decode where the store reads them, so a list summary without an
-// identity stays readable (decoded.Optional, 0109).
-func shipmentRecord(body []byte) (fields, int64, error) {
-	var item fields
-	if json.Unmarshal(body, &item) != nil || item.id("id") <= 0 {
-		return nil, 0, telemetry.NewCause("invalid shipment identity")
-	}
-	return item, item.id("id"), nil
-}
+var shipmentRecord = identifier(telemetry.NewCause("invalid shipment identity"))
 
-func decodeShipmentPage(body []byte, limit, offset int64) (ListPage, error) {
-	var envelope fields
-	if json.Unmarshal(body, &envelope) == nil && envelope != nil && envelope["itens"] != nil && envelope["paginacao"] != nil {
-		// Keep the shared pagination and count checks, but do not reject an
-		// upstream envelope key that the contract does not document.
-		if normalized, err := json.Marshal(fields{"itens": envelope["itens"], "paginacao": envelope["paginacao"]}); err == nil {
-			body = normalized
-		}
-	}
-	return decodeResourcePage(body, limit, offset, func(item []byte) (int64, error) {
-		_, id, err := shipmentRecord(item)
-		return id, err
-	})
-}
+var shipmentDoc = (&document{Resource: shipments, identify: identifier(telemetry.NewCause("invalid shipment identity")),
+	badDetail:   telemetry.NewCause("invalid shipment detail"),
+	refs:        []docRef{{column: "shipping_method_id", target: shippingMethods, list: "formaEnvio", optional: true}},
+	afterDetail: storeShipmentPackages}).init()
 
-func storeShipmentPage(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64, _ bool) error {
-	if err := lockResource(ctx, tx, account); err != nil {
-		return err
-	}
-	typed := shipments.typedProjection(false, "s", "list_item")
-	for i, body := range page.Items {
-		item, id, err := shipmentRecord(body)
-		if err != nil {
-			return err
-		}
-		// A list summary can carry a partial record without an identity, which
-		// names no row and keeps the stored key (decoded.Optional).
-		shippingMethod, err := olistReferenceOptional(item["formaEnvio"])
-		if err != nil {
-			return err
-		}
-		methodKey, err := StoreReference(ctx, tx, account, shippingMethods.Name, revision, shippingMethod, false)
-		if err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, `INSERT INTO `+shipments.Table()+` AS s
- (account_id,olist_id,list_item,list_revision,revision,detail_pending,shipping_method_id`+typed.columns+`)
- SELECT $1,$2,$3,$4,$4,true,$5`+typed.values+` FROM (SELECT $3::jsonb r) item
- ON CONFLICT (account_id,olist_id) DO UPDATE SET
-  list_item=excluded.list_item,list_revision=excluded.list_revision,
-  reference_item=CASE WHEN s.detail IS NULL OR s.deleted_at IS NOT NULL THEN NULL ELSE s.reference_item END,
-  `+referenceAssignment("s", "shipping_method_id", "list_item", "formaEnvio")+`,
-  detail_pending=s.detail_pending OR (s.revision<excluded.revision AND (s.deleted_at IS NOT NULL OR s.list_item IS DISTINCT FROM excluded.list_item)),
-  revision=GREATEST(s.revision,excluded.revision),synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0`+typed.assignments+`
- WHERE (s.deleted_at IS NULL OR s.revision<excluded.revision)
-  AND replica.observation_is_current(COALESCE(s.list_revision,0),excluded.list_revision,NULL,NULL)`, account, id, body, revision, methodKey)
-		if err != nil {
-			return err
-		}
-		if scan != 0 {
-			if err := shipments.setPosition(ctx, tx, account, id, scan, page.Page.Offset+int64(i)); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-func storeShipmentDetail(ctx context.Context, tx Tx, account string, upstreamID, revision int64, body []byte) error {
-	item, id, err := shipmentRecord(body)
-	if err != nil || id != upstreamID {
-		return telemetry.NewCause("invalid shipment detail")
-	}
+func storeShipmentPackages(ctx context.Context, tx Tx, account string, id, revision int64, item fields) error {
 	packages, err := item.collection("expedicoes")
-	if err != nil {
+	if err != nil || !packages.Present() {
+		// A detail without the packages keeps the stored rows.
 		return err
-	}
-	if err := lockResource(ctx, tx, account); err != nil {
-		return err
-	}
-	shippingMethod, err := olistReference(item["formaEnvio"])
-	if err != nil {
-		return err
-	}
-	methodKey, err := StoreReference(ctx, tx, account, shippingMethods.Name, revision, shippingMethod, false)
-	if err != nil {
-		return err
-	}
-	typed := shipments.typedProjection(true, "s", "detail")
-	var localID int64
-	err = tx.QueryRow(ctx, `INSERT INTO `+shipments.Table()+` AS s
- (account_id,olist_id,detail,revision,shipping_method_id,detail_checked_at`+typed.columns+`)
- SELECT $1,$2,$3,$4,$5,statement_timestamp()`+typed.values+` FROM (SELECT $3::jsonb r) item
- ON CONFLICT (account_id,olist_id) DO UPDATE SET
-  detail=excluded.detail,reference_item=NULL,revision=excluded.revision,synced_at=excluded.synced_at,
-  deleted_at=NULL,missed_scans=0,detail_pending=false,detail_checked_at=excluded.detail_checked_at,
-  `+referenceAssignment("s", "shipping_method_id", "detail", "formaEnvio")+typed.assignments+`
- WHERE replica.observation_is_current(s.revision,excluded.revision,NULL,NULL)
- RETURNING id`, account, id, body, revision, methodKey).Scan(&localID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if !packages.Present() {
-		// The detail does not carry the packages: the stored rows stay.
-		return nil
 	}
 	return shipmentPackages.storeChildPage(ctx, tx, account, id, revision, revision, ListPage{Items: packages.Rows()}, true,
 		childCollection{detail: true, source: authoritativeObservation, identify: shipmentPackageRecord, observe: storeShipmentPackageLinks})
@@ -346,3 +249,89 @@ func storeShipmentRelated(ctx context.Context, tx Tx, account string, _, _ int64
 	}
 	return StoreOrderDetail(ctx, tx, account, read.PathIDs["idPedido"], revision, body)
 }
+
+// Parity group N, picking part: one list and one detail that carries the items.
+const (
+	ListPickingOrders = "ListarSeparacaoAction"
+	GetPickingOrder   = "ObterSeparacaoAction"
+
+	pickingListStatusScope   = schemaProperties + "ListagemSeparacaoResponseModel/properties/situacao"
+	pickingDetailStatusScope = schemaProperties + "ObterSeparacaoResponseModel/properties/situacao"
+	pickingCheckoutScope     = schemaProperties + "ObterSeparacaoResponseModel/properties/situacaoCheckout"
+)
+
+var (
+	PickingOrders     = Resource{Name: "picking_orders", Label: "Picking orders", Cadence: cadenceDocuments}
+	pickingOrderItems = Resource{Name: "picking_order_items"}
+)
+
+var picking = (&document{Resource: PickingOrders, identify: identifier(telemetry.NewCause("invalid picking order identity")),
+	badDetail: telemetry.NewCause("invalid picking order detail"),
+	refs: []docRef{
+		{column: "contact_id", target: Contacts, list: "cliente"},
+		{column: "order_id", target: Orders, list: "venda"},
+		{column: "invoice_id", target: invoices, list: "notaFiscal"},
+		{column: "shipping_method_id", target: shippingMethods, list: "formaEnvio"},
+		{column: "ecommerce_channel_id", target: ecommerce, list: "ecommerce"},
+		{column: "user_id", target: users, detail: "idUsuarioEmbalador"},
+	},
+	afterDetail: storePickingItems}).init()
+
+var pickingOrderTypedFields = []typedField{
+	pickingStatusCodes.integerField(typedField{column: "status", detailPath: "situacao", enum: pickingDetailStatusScope, listEnum: pickingListStatusScope}),
+	pickingCheckoutCodes.integerField(typedField{column: "checkout_status", detailPath: "situacaoCheckout", detailOnly: true, enum: pickingCheckoutScope}),
+	{column: "freight_method", detailPath: "formaFrete", detailOnly: true},
+	{column: "source_object", detailPath: "objOrigem", detailOnly: true},
+	{column: "source_status", cast: "bigint", detailPath: "situacaoOrigem", detailOnly: true},
+	{column: "volumes", detailPath: "volumes", detailOnly: true},
+	{column: "created_at", detailPath: "dataCriacao", transform: invoiceTimestamp},
+	{column: "separated_at", detailPath: "dataSeparacao", transform: invoiceTimestamp},
+	{column: "checkout_at", detailPath: "dataCheckout", transform: invoiceTimestamp},
+	{column: "issue_date", cast: "date", detailPath: "dataEmissao", listOnly: true},
+	{column: "linked_source_id", cast: "bigint", detailPath: "idOrigemVinc", listOnly: true},
+	{column: "linked_source_object", detailPath: "objOrigemVinc", listOnly: true},
+	{column: "sales_channel_order_number", detailPath: "ecommerce,numeroPedidoCanalVenda"},
+}
+
+var pickingItemTypedFields = []typedField{
+	{column: "quantity", cast: "numeric", detailPath: "quantidade"},
+	{column: "unit", detailPath: "unidade"},
+	{column: "location", detailPath: "localizacao"},
+	{column: "additional_description", detailPath: "infoAdicional"},
+}
+
+func pickingSpecs() []ResourceSpec {
+	return []ResourceSpec{
+		{
+			Resource: PickingOrders, typedFields: pickingOrderTypedFields,
+			ListOperation: ListPickingOrders, DecodePage: picking.decodePage, StorePage: picking.storeList,
+			Detail: DetailPolicy{
+				Operation: GetPickingOrder, PendingPredicate: detailPending,
+				PendingDate: createdAt,
+				Store:       picking.storeDetail,
+			},
+			Relations: []ResourceRelation{
+				{"contact_id", Contacts}, {"order_id", Orders}, {"invoice_id", invoices},
+				{"shipping_method_id", shippingMethods}, {"ecommerce_channel_id", ecommerce},
+				{"user_id", users},
+			},
+		},
+		{
+			Resource: pickingOrderItems, Parent: PickingOrders, typedFields: pickingItemTypedFields,
+			// The parent relation comes first: ParentColumn names it (D0073).
+			Relations: []ResourceRelation{{"picking_order_id", PickingOrders}, {"product_id", Products}, {"service_id", Services}},
+		},
+	}
+}
+
+func storePickingItems(ctx context.Context, tx Tx, account string, id, revision int64, item fields) error {
+	rows, err := item.collection("itens")
+	if err != nil || !rows.Present() {
+		// A detail without the items keeps the stored rows.
+		return err
+	}
+	return pickingOrderItems.replaceChildLinks(ctx, tx, account, id, revision, revision, rows.Rows(), authoritativeObservation,
+		storePickingOrderItem)
+}
+
+var storePickingOrderItem = pickingOrderItems.ordinalRow(telemetry.NewCause("invalid picking order item"), observedRow, catalogueRow("produto"))

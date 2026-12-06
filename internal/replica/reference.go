@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -43,7 +44,7 @@ var (
 // contract documents no pagination for it. Freight methods,
 // transaction types and ecommerce channels have no route of their own, so a
 // parent response fills them.
-func catalogueLookups() []ResourceSpec {
+func lookupSpecs() []ResourceSpec {
 	return []ResourceSpec{
 		{Resource: contactTypes, Reference: true, ListOperation: ListContactTypes,
 			DecodePage: decodeReferencePage, StorePage: contactTypes.storeStandaloneReferencePage,
@@ -157,7 +158,7 @@ func storePaymentChannelForms(ctx context.Context, tx Tx, account string, id, re
 		}
 	}
 	return paymentChannelFormCodes.replaceOrdinalRows(ctx, tx, account, id, parentRevision, revision, rows,
-		authoritativeObservation, snapshotValueRow(paymentChannelFormCodes))
+		authoritativeObservation, paymentChannelFormCodes.snapshotWriter(scalarRows))
 }
 
 // storeFreightMethods stores the freight methods that a shipping method detail
@@ -208,3 +209,181 @@ func storeFreightMethods(ctx context.Context, tx Tx, account string, id, revisio
  SET shipping_method_id=NULL WHERE account_id=$1 AND shipping_method_id=$2 AND olist_id <> ALL($3)`, account, row, ids)
 	return err
 }
+
+var (
+	financialAccounts = groupCResource("financial_accounts", "Financial accounts", cadenceReference)
+	bankAccounts      = groupCResource("bank_accounts", "Bank accounts", cadenceReference)
+	users             = groupCResource("users", "Users", cadenceReference)
+	Services          = groupCResource("services", "Services", cadenceReference)
+	companyDetails    = groupCResource("company_details", "Company details", cadenceReference)
+	crmStages         = groupCResource("crm_stages", "CRM stages", cadenceReference)
+	crmSubjects       = groupCResource("crm_subjects", "CRM subjects", cadenceDocuments)
+)
+
+var (
+	financialStatus   = financialAccountStatusCodes.textField(typedField{column: "status", detailPath: "situacao", enum: schemaProperties + "ListagemContasFinanceirasResponseModel/properties/situacao", customEnum: true})
+	userType          = userTypeCodes.field(typedField{column: "type", detailPath: "tipo", enum: schemaProperties + "UsuarioModelResponse/properties/tipo", customEnum: true})
+	companyTaxRegime  = taxRegimeCodes.integerField(typedField{column: "tax_regime", detailPath: "regimeTributario", enum: schemaProperties + "ObterInfoContaModelResponse/properties/regimeTributario", customEnum: true})
+	crmNextActionType = crmActionDateTypeCodes.field(typedField{column: "next_action_type", detailPath: "proximaAcao,tipo", enum: schemaProperties + "CrmProximaAcaoModel/properties/tipo", customEnum: true, listOnly: true})
+)
+
+func groupCResource(table, label string, cadence Cadence) Resource {
+	return Resource{Name: table, Label: label, Cadence: cadence}
+}
+
+func accountSpecs() []ResourceSpec {
+	list := func(r Resource, operation string) ResourceSpec {
+		return ResourceSpec{Resource: r, Reference: true, ListOperation: operation,
+			DecodePage: decodeReferencePage, StorePage: r.storeStandaloneReferencePage}
+	}
+	withDetail := func(r Resource, listOperation, detailOperation string, label typedField) ResourceSpec {
+		spec := list(r, listOperation)
+		spec.typedFields = []typedField{label}
+		spec.Detail = DetailPolicy{
+			Operation: detailOperation, PendingPredicate: detailPending,
+			MissingFields: ",detail_loaded=false",
+			Store:         r.StoreReferenceDetail,
+		}
+		return spec
+	}
+	financial := list(financialAccounts, "ListarContasFinanceirasAction")
+	financial.typedFields = []typedField{descriptionWithEmbeddedName, financialStatus}
+	financial.StorePage = financialAccounts.storeFinancialAccounts
+	userList := list(users, "ListarUsuariosAction")
+	userList.typedFields = []typedField{{column: "name", detailPath: "nome"}, userType}
+	userList.StorePage = users.storeUsers
+	stages := withDetail(crmStages, "ListarCrmEstagiosAction", "ObterCrmEstagioAction", descriptionWithEmbeddedName)
+	stages.DecodePage = decodeCRMStagePage
+	service := withDetail(Services, ListServices, GetService, typedField{column: "name", detailPath: "nome"})
+	// A service that only an item names has the item description as its name.
+	service.typedFields = []typedField{{column: "name", detailPath: "nome",
+		transform: func(value string) string { return "COALESCE(" + value + ",r#>>'{descricao}')" }}}
+	service.StorePage, service.Detail.Store = storeServicePage, storeServiceDetail
+	service.typedFields = append(service.typedFields, serviceStatusCodes.field(typedField{
+		column: "status", detailPath: "situacao",
+		transform: func(value string) string { return "replica.service_status_code(" + value + ")" },
+	}), typedField{column: "price_amount", detailPath: "preco", cast: "numeric", generated: true})
+	subjects := withDetail(crmSubjects, "ListarCrmAssuntosAction", "ObterCrmAssuntoAction", typedField{column: "subject", detailPath: "assunto", preferDetail: true})
+	subjects.typedFields = append(subjects.typedFields, crmNextActionType)
+	subjects.StorePage, subjects.Detail.Store = storeCRMSubjectPage, storeCRMSubjectDetail
+	subjects.Detail.PendingDate = "COALESCE(olist_updated_at, date::timestamp AT TIME ZONE 'America/Sao_Paulo')"
+	subjects.Relations = []ResourceRelation{crmSubjectContact.ResourceRelation, crmSubjectStage.ResourceRelation}
+	subjects.listReferencePaths = payloadListReferencePaths(crmSubjectContact, crmSubjectStage)
+	bank := list(bankAccounts, "ListarContasBancariasAction")
+	bank.typedFields = []typedField{descriptionWithEmbeddedName}
+	categories := list(revenueExpenseCategories, "ListarCategoriasReceitaDespesaAction")
+	categories.typedFields = []typedField{descriptionWithEmbeddedName}
+	return []ResourceSpec{
+		financial, bank, categories,
+		withDetail(intermediaries, "ListarIntermediadoresAction", "ObterIntermediadorAction", typedField{column: "name", detailPath: "nome"}),
+		userList, service,
+		{Resource: companyDetails, Singleton: true, ListOperation: "ObterInfoContaAction", Unpaginated: true,
+			DecodePage: decodeCompanyDetails, StorePage: storeCompanyDetails, typedFields: []typedField{companyTaxRegime}},
+		stages, subjects,
+	}
+}
+
+func decodeCRMStagePage(body []byte, limit, offset int64) (ListPage, error) {
+	var page ListPage
+	if err := json.Unmarshal(body, &page.Items); err != nil {
+		return decodeReferencePage(body, limit, offset)
+	}
+	if page.Items == nil || int64(len(page.Items)) > limit {
+		return ListPage{}, telemetry.NewCause("invalid CRM stage array page")
+	}
+	page.Page.Limit, page.Page.Offset = limit, offset
+	page.Page.Total = offset + int64(len(page.Items))
+	page.TotalUnknown = int64(len(page.Items)) == limit
+	return page, validateListIDs(page.Items, referenceListID)
+}
+
+// The endpoint gives no Olist identifier. Reserve one key within each account.
+func companyDetailsID(body []byte) (int64, error) {
+	if _, err := decodeObject(body, telemetry.NewCause("invalid company details")); err != nil {
+		return 0, err
+	}
+	return 1, nil
+}
+
+func decodeCompanyDetails(body []byte, _, offset int64) (ListPage, error) {
+	if offset != 0 {
+		return ListPage{}, telemetry.NewCause("invalid company details offset")
+	}
+	if _, err := companyDetailsID(body); err != nil {
+		return ListPage{}, err
+	}
+	page := ListPage{Items: []json.RawMessage{body}}
+	page.Page.Total = 1
+	return page, nil
+}
+
+func storeCompanyDetails(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64, _ bool) error {
+	return companyDetails.storeReferenceSweep(ctx, tx, account, page, revision, scan, companyDetailsID, storeCompanyTaxRegime)
+}
+
+const (
+	schemaProperties  = "#/components/schemas/"
+	causeCRMDate      = "invalid CRM date"
+	causeCRMTimestamp = "invalid CRM timestamp"
+)
+
+func decodeCode(raw json.RawMessage) (*string, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, nil
+	}
+	var code string
+	if err := json.Unmarshal(raw, &code); err != nil {
+		var number int64
+		if err := json.Unmarshal(raw, &number); err != nil {
+			return nil, telemetry.WrapCause("invalid Olist enum type", err)
+		}
+		code = string(raw)
+	}
+	return &code, nil
+}
+
+func (field typedField) codeValue(item fields) (*string, error) {
+	path := field.detailPath
+	for {
+		key, rest, nested := strings.Cut(path, ",")
+		if !nested {
+			value, err := decodeCode(item[key])
+			if value != nil && strings.TrimSpace(*value) == "" {
+				return nil, err
+			}
+			return value, err
+		}
+		item = item.nested(key)
+		path = rest
+	}
+}
+
+// enumObservation sets an enum of a list-only resource when the row holds this
+// list observation.
+func (r Resource) enumObservation(field typedField) referenceObservation {
+	return func(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
+		_, err := tx.Exec(ctx, `UPDATE `+r.Table()+` SET `+field.column+`=`+payloadValue(field, field.detailPath)+`
+ FROM (SELECT $4::jsonb AS r) observed
+ WHERE account_id=$1 AND olist_id=$2 AND revision=$3 AND list_item=r`, account, id, revision, body)
+		return err
+	}
+}
+
+var (
+	storeFinancialStatus  = financialAccounts.enumObservation(financialStatus)
+	storeUserType         = users.enumObservation(userType)
+	storeCompanyTaxRegime = companyDetails.enumObservation(companyTaxRegime)
+)
+
+func (r Resource) storeFinancialAccounts(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64, _ bool) error {
+	return r.storeReferenceSweep(ctx, tx, account, page, revision, scan, referenceListID, storeFinancialStatus)
+}
+
+func (r Resource) storeUsers(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64, _ bool) error {
+	return r.storeReferenceSweep(ctx, tx, account, page, revision, scan, referenceListID, storeUserType)
+}
+
+var (
+	intermediaries           = Resource{Name: "intermediaries", Label: "Intermediaries", Cadence: cadenceReference}
+	revenueExpenseCategories = Resource{Name: "revenue_expense_categories", Label: "Revenue and expense categories", Cadence: cadenceReference}
+)

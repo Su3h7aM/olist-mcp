@@ -1,15 +1,226 @@
 package replica
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
+
+const (
+	ListReceivables        = "ListarContasReceberAction"
+	GetReceivable          = "ObterContaReceberAction"
+	GetReceivableMarkers   = "ObterMarcadoresContaReceberAction"
+	receivableUpdateLayout = "2006-01-02 15:04:05"
+)
+
+// FinancialAccount names the routes of an Olist bill and holds its store.
+type FinancialAccount struct {
+	Resource
+	ListOperation, DetailOperation, MarkerOperation string
+	doc                                             *document
+}
+
+var financialFields = identifier(telemetry.NewCause("invalid financial account identity"))
+
+// billDependencies loads the contact and the payment form that a bill detail names
+// as records. The category is left to its own sync.
+func billDependencies(contactKey, formKey string) func([]byte) ([]Dependency, error) {
+	return func(body []byte) ([]Dependency, error) {
+		f, _, err := financialFields(body)
+		if err != nil {
+			return nil, err
+		}
+		deps := make([]Dependency, 0, 2)
+		if id := ReferenceID(f[contactKey]); id > 0 {
+			deps = append(deps, Dependency{Resource: Contacts.Name, ID: id})
+		}
+		if id := ReferenceID(f[formKey]); formKey != "" && id > 0 {
+			deps = append(deps, Dependency{Resource: PaymentForms.Name, ID: id})
+		}
+		return deps, nil
+	}
+}
+
+func financialAccount(r Resource, list, detail, markers, contactKey string, extra ...docRef) FinancialAccount {
+	refs := append([]docRef{
+		{column: "contact_id", target: Contacts, list: "cliente", detail: contactKey},
+		{column: "revenue_expense_category_id", target: revenueExpenseCategories, detail: "categoria"},
+	}, extra...)
+	return FinancialAccount{Resource: r, ListOperation: list, DetailOperation: detail, MarkerOperation: markers,
+		doc: (&document{Resource: r, identify: financialFields, badDetail: telemetry.NewCause("invalid financial account detail"), refs: refs, updated: receivableUpdatedAt,
+			staleMarkers: true, merge: true}).init()}
+}
+
+var ReceivableAccount = financialAccount(Receivables, ListReceivables, GetReceivable, GetReceivableMarkers, "cliente",
+	docRef{column: "payment_form_id", target: PaymentForms, detail: "formaRecebimento"})
+
+func receivableUpdatedAt(f fields) (*time.Time, error) {
+	var value string
+	if raw := f["dataAtualizacao"]; raw != nil && json.Unmarshal(raw, &value) != nil {
+		return nil, telemetry.NewCause("invalid receivable update timestamp")
+	}
+	if value == "" {
+		return nil, nil
+	}
+	updated, err := time.ParseInLocation(receivableUpdateLayout, value, brasilia)
+	if err != nil {
+		return nil, telemetry.NewCause("invalid receivable update timestamp")
+	}
+	return &updated, nil
+}
+
+func (r FinancialAccount) StoreMarkers(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
+	return r.storeMarkers(ctx, tx, account, id, revision, body, " AND (p.list_revision IS NULL OR p.list_revision < excluded.markers_revision)")
+}
+
+const (
+	ListPayables      = "ListarContasPagarAction"
+	GetPayable        = "ObterContaPagarAction"
+	GetPayableMarkers = "ObterMarcadoresContaPagarAction"
+)
+
+var PayableAccount = financialAccount(Payables, ListPayables, GetPayable, GetPayableMarkers, "contato")
+
+var payableForm = paymentFormCodes.field(typedField{
+	column: "payment_form_code", detailPath: "formaPagamento", detailOnly: true,
+	transform: func(value string) string { return "replica.payable_form_code(" + value + ")" },
+})
+
+// decodeReceiptCollection reads the receipts of one bill and reports whether the
+// response proves that it holds the whole collection. Only an array proves it,
+// empty or not: a null collection is no observation. A response that carries
+// pagination and does not prove it (a non-zero offset, or no total, or a total
+// that disagrees with the records) is a page of a collection that this reader
+// cannot complete, so its rows are stored but never reconciled: two pages would
+// otherwise tombstone valid receipts.
+func decodeReceiptCollection(body []byte) (page ListPage, whole bool, err error) {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 || string(trimmed) == "null" {
+		// A null route body is no observation: it stores and reconciles nothing.
+		return page, false, nil
+	}
+	if trimmed[0] == '[' {
+		rows, err := collectionOf(trimmed, nil)
+		if err != nil {
+			return page, false, telemetry.NewCause("invalid receipt collection")
+		}
+		page.Items, page.Page.Total = rows.Rows(), int64(len(rows.Rows()))
+		return page, true, validateListIDs(rows.Rows(), receiptID)
+	}
+	var shape map[string]json.RawMessage
+	if json.Unmarshal(body, &shape) != nil || shape == nil {
+		return page, false, telemetry.NewCause("invalid receipt collection")
+	}
+	rows, err := collectionOf(shape["itens"], shape["paginacao"])
+	if err != nil {
+		return page, false, telemetry.NewCause("invalid receipt collection items")
+	}
+	if !rows.Present() {
+		// A null or absent collection is not an empty one: it proves nothing.
+		return page, false, nil
+	}
+	page.Items, page.Page.Total = rows.Rows(), int64(len(rows.Rows()))
+	return page, rows.Whole(), validateListIDs(rows.Rows(), receiptID)
+}
+
+func receiptID(body []byte) (int64, error) {
+	_, id, err := receiptFields(body)
+	return id, err
+}
+
+// receiptFields reads one receipt. It checks the identity, not the key set: raw
+// keeps a key that the contract does not list (0109 rule 1).
+func receiptFields(body []byte) (fields, int64, error) {
+	return decodeIdentified(body, telemetry.NewCause("invalid receipt identity"))
+}
+
+func validateReceiptParent(f fields, parentID int64) error {
+	raw, exists := f["idConta"]
+	if !exists {
+		return nil
+	}
+	var value string
+	if json.Unmarshal(raw, &value) != nil || value != strconv.FormatInt(parentID, 10) {
+		return telemetry.NewCause("receipt parent does not match its route")
+	}
+	return nil
+}
+
+func (r Resource) storeReceiptDetail(ctx context.Context, tx Tx, account string, parentID, revision int64, body []byte) error {
+	return r.storeReceiptCollection(ctx, tx, account, parentID, 0, revision, body)
+}
+
+func (r Resource) storeReceiptCollection(ctx context.Context, tx Tx, account string, upstreamID, parentRevision, revision int64, body []byte) error {
+	page, whole, err := decodeReceiptCollection(body)
+	if err != nil {
+		return err
+	}
+	return r.storeChildPage(ctx, tx, account, upstreamID, parentRevision, revision, page, whole, childCollection{
+		detail:      true,
+		source:      authoritativeObservation,
+		parentCheck: "receipts",
+		identify: func(item []byte) (fields, int64, error) {
+			f, id, err := receiptFields(item)
+			if err != nil {
+				return nil, 0, err
+			}
+			return f, id, validateReceiptParent(f, upstreamID)
+		},
+	})
+}
+
+const (
+	GetReceivableReceipts = "ObterRecebimentosContaReceberAction"
+	GetPayableReceipts    = "ObterRecebimentosContaPagarAction"
+)
+
+var (
+	ReceivableReceipts = Resource{Name: "receivable_receipts", Label: "Receivable receipts"}
+	PayableReceipts    = Resource{Name: "payable_receipts", Label: "Payable receipts"}
+)
+
+var receiptTypedFields = []typedField{
+	{column: "date", cast: "date", detailPath: "data"},
+	{column: "type", detailPath: "tipo"},
+	{column: "paid_amount", cast: "numeric", detailPath: "valorPago"},
+	{column: "fee_amount", cast: "numeric", detailPath: "valorTaxa"},
+	{column: "interest_amount", cast: "numeric", detailPath: "valorJuro"},
+	{column: "discount_amount", cast: "numeric", detailPath: "valorDesconto"},
+	{column: "addition_amount", cast: "numeric", detailPath: "valorAcrescimo"},
+}
+
+func receiptSpecs() []ResourceSpec {
+	return []ResourceSpec{
+		{
+			Resource: ReceivableReceipts, Parent: Receivables, typedFields: receiptTypedFields,
+			Detail: DetailPolicy{
+				Operation:        GetReceivableReceipts,
+				Store:            ReceivableReceipts.storeReceiptDetail,
+				StoreChild:       ReceivableReceipts.storeReceiptCollection,
+				EmptyOnNoContent: true,
+			},
+			Relations: []ResourceRelation{{"receivable_id", Receivables}},
+		},
+		{
+			Resource: PayableReceipts, Parent: Payables, typedFields: receiptTypedFields,
+			Detail: DetailPolicy{
+				Operation:        GetPayableReceipts,
+				Store:            PayableReceipts.storeReceiptDetail,
+				StoreChild:       PayableReceipts.storeReceiptCollection,
+				EmptyOnNoContent: true,
+			},
+			Relations: []ResourceRelation{{"payable_id", Payables}},
+		},
+	}
+}
 
 var (
 	cashEntries        = Resource{Name: "cash_entries", Label: "Cash entries", Cadence: cadenceDocuments}
@@ -42,7 +253,7 @@ var (
 	}
 )
 
-func groupMResources() []ResourceSpec {
+func cashSpecs() []ResourceSpec {
 	return []ResourceSpec{
 		financeResource(cashEntries, "ListarLancamentosCaixaAction", "ObterLancamentoCaixaAction",
 			append(slices.Clone(financeHistoryFields),
@@ -248,4 +459,49 @@ func tombstoneFinanceChildren(ctx context.Context, tx Tx, child Resource, parent
 	_, err := tx.Exec(ctx, `UPDATE `+child.Table()+` SET deleted_at=statement_timestamp(),revision=$3
  WHERE account_id=$1 AND `+parentColumn+`=$2 AND revision<$3 AND deleted_at IS NULL`, account, parentID, revision)
 	return err
+}
+
+// Receivables covers the receivable list and details.
+var Receivables = Resource{Name: "receivables", Label: "Receivables", Cadence: cadenceChanges}
+
+// Payables covers the payable list and details.
+var Payables = Resource{Name: "payables", Label: "Payables", Cadence: cadenceOpen}
+
+func financialTypedFields(statusScope string) []typedField {
+	return []typedField{
+		financialDocumentStatusCodes.textField(typedField{column: "status", detailPath: "situacao", enum: statusScope}),
+		{column: "issue_date", cast: "date", detailPath: "data"},
+		{column: "due_date", cast: "date", detailPath: "dataVencimento"},
+		{column: "document_number", detailPath: "numeroDocumento"},
+		{column: "document_series", detailPath: "serieDocumento"},
+		{column: "amount", cast: "numeric", detailPath: "valor"},
+		{column: "balance_amount", cast: "numeric", detailPath: "saldo"},
+		{column: "paid_amount", cast: "numeric", detailPath: "valorPago", detailOnly: true},
+	}
+}
+
+func receivableSpec() ResourceSpec {
+	return ResourceSpec{
+		Resource: Receivables, typedFields: append(financialTypedFields(schemaProperties+"ObterContaReceberResponseModel/properties/situacao"), typedField{column: "bank_number", detailPath: "numeroBanco"}), ListOperation: ReceivableAccount.ListOperation, UpdateFilter: updateFilter, UpdateLayout: time.DateTime,
+		DecodePage: ReceivableAccount.doc.decodePage, StorePage: ReceivableAccount.doc.storeList,
+		MarkerOperation: ReceivableAccount.MarkerOperation, StoreMarkers: ReceivableAccount.StoreMarkers,
+		Detail: DetailPolicy{Operation: ReceivableAccount.DetailOperation, PendingPredicate: detailPending,
+			PendingDate: issueDate, MissingFields: ",markers_present=CASE WHEN markers_revision>$4 THEN markers_present ELSE false END", Dependencies: billDependencies("cliente", "formaRecebimento"),
+			Children: []string{ReceivableReceipts.Name}, Store: ReceivableAccount.doc.storeDetail},
+		Relations:          ReceivableAccount.doc.relations(),
+		listReferencePaths: ReceivableAccount.doc.listPaths(),
+	}
+}
+
+func payableSpec() ResourceSpec {
+	return ResourceSpec{
+		Resource: Payables, typedFields: append(financialTypedFields(schemaProperties+"ObterContaPagarModelResponse/properties/situacao"), payableForm), ListOperation: PayableAccount.ListOperation, DecodePage: PayableAccount.doc.decodePage, StorePage: PayableAccount.doc.storeList,
+		MarkerOperation: PayableAccount.MarkerOperation, StoreMarkers: PayableAccount.StoreMarkers,
+		Detail: DetailPolicy{Operation: PayableAccount.DetailOperation, PendingPredicate: detailPending,
+			PendingDate: issueDate, MissingFields: ",markers_present=CASE WHEN markers_revision>$4 THEN markers_present ELSE false END",
+			Dependencies: billDependencies("contato", ""), Children: []string{PayableReceipts.Name}, Store: PayableAccount.doc.storeDetail,
+			RefreshClearsMarkers: true},
+		Relations:          PayableAccount.doc.relations(),
+		listReferencePaths: PayableAccount.doc.listPaths(),
+	}
 }

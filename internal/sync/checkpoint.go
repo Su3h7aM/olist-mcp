@@ -9,8 +9,8 @@ import (
 // The stages of a cycle that a checkpoint records. Between two cycles the stage
 // is empty.
 const (
-	StageList     = "list"
-	StageDetail   = "detail"
+	StageList     = replica.StageList
+	StageDetail   = replica.StageDetail
 	StageChildren = "children"
 )
 

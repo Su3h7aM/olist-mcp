@@ -156,7 +156,7 @@ func (s *cycle) storeSweepDetail(ctx context.Context, tx jobs.Tx, account string
 	if _, err := tx.Exec(ctx, `SAVEPOINT sweep_detail`); err != nil {
 		return err
 	}
-	failure := storeObservedDetail(ctx, tx, account, s.spec, id, revision, body)
+	failure := s.spec.ObserveDetail(ctx, tx, account, id, revision, body)
 	if failure != nil {
 		class, reason := classifyRowFailure(failure)
 		if class != retryRow {

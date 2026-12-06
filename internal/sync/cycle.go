@@ -24,7 +24,7 @@ import (
 )
 
 const (
-	PageSize = 100
+	PageSize = replica.PageSize
 	// The overlap allows for clock and time zone differences around the watermark.
 	updateOverlap = 48 * time.Hour
 	// A short retry lets a changed sweep recover without a long freshness gap.
@@ -34,7 +34,7 @@ const (
 	// The stage words of a failure, for the log line of the worker. They are fixed
 	// words, so a log line can hold them.
 	stageStart      = "start"
-	stageReference  = "reference"
+	stageReference  = replica.StageReference
 	stageCheckpoint = "checkpoint"
 	stageUnknown    = "unknown"
 )

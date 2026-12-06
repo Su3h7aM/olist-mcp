@@ -57,5 +57,5 @@ func (r Resource) storeMarkerRows(ctx context.Context, tx Tx, account string, id
 	if !ok {
 		return telemetry.NewCause("undeclared marker collection")
 	}
-	return collection.Child.replaceOrdinalRows(ctx, tx, account, id, parentRevision, revision, rows, source, snapshotRow(collection.Child))
+	return collection.Child.replaceOrdinalRows(ctx, tx, account, id, parentRevision, revision, rows, source, collection.Child.snapshotWriter(0))
 }

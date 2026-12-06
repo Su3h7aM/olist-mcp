@@ -75,12 +75,12 @@ var quoteRelations = []ResourceRelation{
 	{"freight_method_id", freightMethods},
 }
 
-func parityGroupK() []ResourceSpec {
+func quoteSpecs() []ResourceSpec {
 	return []ResourceSpec{
 		{
 			Resource: quotes, Reference: true, typedFields: quoteTypedFields, Relations: quoteRelations,
 			Collections:   []Collection{{Child: quoteItems, Column: "items"}},
-			ListOperation: ListQuotes, DecodePage: decodeQuotePage, StorePage: storeQuotePage,
+			ListOperation: ListQuotes, DecodePage: decodeReferencePage, StorePage: storeQuotePage,
 			MarkerOperation: ListQuoteMarkers, StoreMarkers: storeQuoteMarkers, onReferenceDetail: storeQuoteDetail,
 			Detail: DetailPolicy{Operation: GetQuote, PendingPredicate: detailPending,
 				MissingFields: ",detail_loaded=false", Store: quotes.StoreReferenceDetail,
@@ -116,47 +116,27 @@ func quoteTemplateFields() []typedField {
 func storeQuotePage(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64, _ bool) error {
 	return quotes.storeReferenceSweep(ctx, tx, account, page, revision, scan, referenceListID,
 		func(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
-			return storeQuoteObservation(ctx, tx, account, quotes, quoteItems, id, revision, body, false)
+			return storeQuoteObservation(ctx, tx, account, quotes, quoteItems, quoteItemRow, id, revision, body, false)
 		})
-}
-
-// decodeQuotePage reads the proposal list. The shared decoder refuses a page
-// object with more keys than the contract documents, and Olist adds keys (0096),
-// so this one drops the extra keys before that check.
-func decodeQuotePage(body []byte, limit, offset int64) (ListPage, error) {
-	var page map[string]json.RawMessage
-	if json.Unmarshal(body, &page) != nil || page == nil {
-		return decodeReferencePage(body, limit, offset)
-	}
-	for key := range page {
-		if key != "itens" && key != "paginacao" {
-			delete(page, key)
-		}
-	}
-	reduced, err := json.Marshal(page)
-	if err != nil {
-		return ListPage{}, telemetry.NewCause("invalid quote page")
-	}
-	return decodeReferencePage(reduced, limit, offset)
 }
 
 func storeQuoteTemplatePage(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64, _ bool) error {
 	return quoteTemplates.storeReferenceSweep(ctx, tx, account, page, revision, scan, referenceListID,
 		func(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
-			return storeQuoteObservation(ctx, tx, account, quoteTemplates, quoteTemplateItems, id, revision, body, false)
+			return storeQuoteObservation(ctx, tx, account, quoteTemplates, quoteTemplateItems, quoteTemplateItemRow, id, revision, body, false)
 		})
 }
 
 // storeQuoteDetail writes what the reference store cannot: the keys that only
 // the detail names, and the item collection that the detail replaces.
 func storeQuoteDetail(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
-	return storeQuoteObservation(ctx, tx, account, quotes, quoteItems, id, revision, body, true)
+	return storeQuoteObservation(ctx, tx, account, quotes, quoteItems, quoteItemRow, id, revision, body, true)
 }
 
 // storeQuoteObservation applies one quote observation of a proposal or a
 // template, together with the item collection that the page owns. A row that a
 // newer observation replaced keeps what it wrote.
-func storeQuoteObservation(ctx context.Context, tx Tx, account string, r, items Resource, id, revision int64, body []byte, detail bool) error {
+func storeQuoteObservation(ctx context.Context, tx Tx, account string, r, items Resource, row childLinkWriter, id, revision int64, body []byte, detail bool) error {
 	localID, err := currentRow(ctx, tx, r, account, id, revision)
 	if err != nil || localID == 0 {
 		return err
@@ -176,8 +156,7 @@ func storeQuoteObservation(ctx context.Context, tx Tx, account string, r, items 
 	if detail != r.HasDetailStage() {
 		return nil
 	}
-	return r.storeCollection(ctx, tx, account, id, revision, revision, quote, "itens", items, detailSource(detail),
-		items.storeQuoteItemRow)
+	return r.storeCollection(ctx, tx, account, id, revision, revision, quote, "itens", items, detailSource(detail), row)
 }
 
 // A quote reference is an object with an ID, or, inside the carrier, a bare ID.
@@ -291,44 +270,10 @@ func storeQuoteStatus(ctx context.Context, tx Tx, r Resource, id int64, quote fi
 	return err
 }
 
-// storeQuoteItemRow writes one item of a proposal or of a template. The parent
-// column comes from the child table's registered relation, and the writer
-// reports whether it wrote the row of that position.
-func (r Resource) storeQuoteItemRow(ctx context.Context, tx Tx, account string, parentID, ordinal, revision int64, body []byte) (bool, error) {
-	spec, ok := ResourceByName(r.Name)
-	if !ok {
-		return false, telemetry.NewCause("unknown quote item resource")
-	}
-	column, ok := spec.ParentColumn()
-	if !ok {
-		return false, telemetry.NewCause("quote item has no parent relation")
-	}
-	item, err := decodeObject(body, telemetry.NewCause("invalid quote item"))
-	if err != nil {
-		return false, err
-	}
-	product, err := olistReference(item["produto"])
-	if err != nil {
-		return false, err
-	}
-	var link catalogueLink
-	if product.ID() > 0 {
-		link, err = storeCatalogueReference(ctx, tx, account, revision, product, itemType(product.Body()))
-		if err != nil {
-			return false, err
-		}
-	}
-	typed := r.typedProjection(true, "i", "raw")
-	tag, err := tx.Exec(ctx, `INSERT INTO `+r.Table()+` AS i
- (account_id,`+column+`,ordinal,raw,revision,synced_at,missed_scans,product_id,service_id`+typed.columns+`)
- SELECT $1,$2,$3,r,$5,statement_timestamp(),0,$6,$8`+typed.values+` FROM (SELECT $4::jsonb r) item
- ON CONFLICT (account_id,`+column+`,ordinal) DO UPDATE SET raw=excluded.raw,revision=excluded.revision,
- synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0,
- `+catalogueObserved("i", "$7")+typed.assignments+`
- WHERE replica.observation_is_current(i.revision,excluded.revision,NULL,NULL)`,
-		account, parentID, ordinal, json.RawMessage(body), revision, link.product, product.Present(), link.service)
-	return tag.RowsAffected() == 1, err
-}
+var (
+	quoteItemRow         = quoteItems.ordinalRow(telemetry.NewCause("invalid quote item"), observedRow, catalogueRow("produto"))
+	quoteTemplateItemRow = quoteTemplateItems.ordinalRow(telemetry.NewCause("invalid quote item"), observedRow, catalogueRow("produto"))
+)
 
 // storeQuoteMarkers keeps the marker list of one proposal. The contract
 // documents a description and a colour, and a marker can carry more (0096), so

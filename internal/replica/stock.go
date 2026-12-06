@@ -69,11 +69,13 @@ var (
 	}
 )
 
-func parityGroupH() []ResourceSpec {
+func stockSpecs() []ResourceSpec {
 	return []ResourceSpec{
 		{
 			Resource: StockItems, typedFields: stockItemTypedFields,
-			ListOperation: ListStockItems, DecodePage: DecodeStockItemPage, StorePage: storeStockItemPage,
+			ListOperation: ListStockItems, DecodePage: func(body []byte, limit, offset int64) (ListPage, error) {
+				return decodeResourcePage(body, limit, offset, stockItemIdentity)
+			}, StorePage: storeStockItemPage,
 			Detail: DetailPolicy{
 				Operation: GetStockItem, PendingPredicate: detailPending,
 				MissingFields: ",detail_loaded=false", Store: storeStockItemDetail,
@@ -105,12 +107,6 @@ func stockItemIdentity(body []byte) (int64, error) {
 		return 0, telemetry.NewCause("invalid stock item identity")
 	}
 	return item.id("idProduto"), nil
-}
-
-// DecodeStockItemPage reads the page of ListarEstoqueAction. The item schema
-// documents no identity named id: the row is the stock of the product it names.
-func DecodeStockItemPage(body []byte, limit, offset int64) (ListPage, error) {
-	return decodeResourcePage(body, limit, offset, stockItemIdentity)
 }
 
 func storeStockItemPage(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64, _ bool) error {
@@ -312,4 +308,11 @@ func storeStockMovementLinks(ctx context.Context, tx Tx, account string, id, rev
 	}
 	_, err = tx.Exec(ctx, `UPDATE replica.stock_movement_logs SET `+strings.Join(columns, ",")+` WHERE id=$1`, args...)
 	return err
+}
+
+var deposits = Resource{Name: "deposits", Label: "Deposits", Cadence: cadenceReference}
+
+func depositSpec() ResourceSpec {
+	return ResourceSpec{Resource: deposits, Reference: true, typedFields: []typedField{descriptionWithEmbeddedName}, ListOperation: "ListarDepositosAction", Unpaginated: true,
+		DecodePage: deposits.decodeReferenceArray, StorePage: deposits.storeStandaloneReferencePage, Detail: DetailPolicy{Operation: "ObterDepositoAction"}}
 }

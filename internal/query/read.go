@@ -68,10 +68,6 @@ func rollbackRead(ctx context.Context, tx pgx.Tx) {
 	_ = tx.Rollback(cleanup)
 }
 
-func listStatement(resource replica.Resource, filters string, orderParameter int) string {
-	return routeListStatement(resource, replica.PrimaryRoute, filters, orderParameter)
-}
-
 func routeListStatement(resource replica.Resource, route replica.ListRoute, filters string, orderParameter int) string {
 	direction := "$" + strconv.Itoa(orderParameter)
 	order := `CASE WHEN list_position IS NULL AND ` + direction + `='id_desc' THEN -1 ELSE list_position END,
