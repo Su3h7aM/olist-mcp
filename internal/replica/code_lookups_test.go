@@ -75,3 +75,37 @@ func TestIntegerFieldKeepsAnUnreviewedCode(t *testing.T) {
 		t.Errorf("lookup = %q", field.lookup)
 	}
 }
+
+func TestUserTypeProjectionPreservesEmptyCode(t *testing.T) {
+	got := payloadValue(userType, "tipo")
+	want := "CASE WHEN btrim(r#>>'{tipo}') = '' AND r#>>'{tipo}' <> '' THEN NULL ELSE r#>>'{tipo}' END"
+	if got != want {
+		t.Fatalf("projection = %s, want %s", got, want)
+	}
+}
+
+func TestLookupProjectionsNormalizeMissingCodes(t *testing.T) {
+	cases := []struct {
+		name  string
+		field typedField
+		want  string
+	}{
+		{"blank text", personTypeCodes.textField(typedField{detailPath: "value"}), "btrim("},
+		{"tax zero", taxRegimeCodes.field(typedField{detailPath: "value", cast: "bigint"}), ",0)"},
+		{"marital zero", maritalStatusCodes.field(typedField{detailPath: "value", cast: "bigint"}), ",0)"},
+		{"freight", freightPayerCodes.textField(typedField{detailPath: "value"}), "replica.freight_payer_code("},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := payloadValue(tc.field, "value"); !strings.Contains(got, tc.want) {
+				t.Fatalf("projection = %s, want %s", got, tc.want)
+			}
+		})
+	}
+	for _, lookup := range []CodeLookup{orderStatusCodes, paymentFormCodes, contactProfileCodes} {
+		field := lookup.integerField(typedField{detailPath: "value"})
+		if got := payloadValue(field, "value"); strings.Contains(got, ",0)") {
+			t.Errorf("%s removes valid zero: %s", lookup.Table, got)
+		}
+	}
+}

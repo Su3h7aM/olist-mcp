@@ -108,7 +108,12 @@ func (l CodeLookup) letterStatus() typedField {
 }
 
 func (l CodeLookup) textField(field typedField) typedField {
-	field.transform = func(value string) string { return "NULLIF(" + value + ",'')" }
+	field.transform = func(value string) string {
+		if l.Table == "freight_payer_codes" {
+			return "replica.freight_payer_code(" + value + ")"
+		}
+		return value
+	}
 	return l.field(field)
 }
 

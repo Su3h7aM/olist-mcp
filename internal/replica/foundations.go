@@ -36,7 +36,7 @@ func (field typedField) codeValue(item fields) (*string, error) {
 		key, rest, nested := strings.Cut(path, ",")
 		if !nested {
 			value, err := decodeCode(item[key])
-			if value != nil && *value == "" {
+			if value != nil && strings.TrimSpace(*value) == "" {
 				return nil, err
 			}
 			return value, err

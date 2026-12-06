@@ -169,6 +169,13 @@ func payloadValue(field typedField, path string) string {
 	if field.fallbackPath != "" {
 		value = "COALESCE(" + value + ",r#>>'{" + field.fallbackPath + "}')"
 	}
+	if field.lookup != "" {
+		blank := "btrim(" + value + ") = ''"
+		if field.lookup == userTypeCodes.Table {
+			blank += " AND " + value + " <> ''"
+		}
+		value = "CASE WHEN " + blank + " THEN NULL ELSE " + value + " END"
+	}
 	switch field.cast {
 	case "":
 	case "date":
@@ -182,10 +189,12 @@ func payloadValue(field typedField, path string) string {
 		value = "NULLIF(" + value + ",'')::" + field.cast
 	}
 	if field.enumSQL != nil {
-		return field.enumSQL(value)
+		value = field.enumSQL(value)
+	} else if field.transform != nil {
+		value = field.transform(value)
 	}
-	if field.transform != nil {
-		return field.transform(value)
+	if field.lookup == "tax_regime_codes" || field.lookup == "marital_status_codes" {
+		return "NULLIF(" + value + ",0)"
 	}
 	return value
 }
