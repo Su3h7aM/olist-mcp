@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -30,13 +29,12 @@ type commandEnv struct {
 type commandFunc func(commandEnv, []string) error
 
 var commands = map[string]commandFunc{
-	"serve":           serveCommand,
-	"budget-config":   budgetConfigCommand,
-	"grant-preflight": grantPreflightCommand,
-	"user":            userCommand,
+	"serve":         serveCommand,
+	"budget-config": budgetConfigCommand,
+	"user":          userCommand,
 }
 
-const commandUsage = "usage: gateway <serve|user|budget-config|grant-preflight>"
+const commandUsage = "usage: gateway <serve|user|budget-config>"
 
 func dispatch(env commandEnv, args []string, table map[string]commandFunc, usage string) error {
 	if len(args) > 0 {
@@ -106,10 +104,7 @@ func serveCommand(env commandEnv, args []string) error {
 	return withStore(env, true, func(c config.Config, pool *pgxpool.Pool, store *storage.Store) error {
 		logger := telemetry.NewLogger(env.stderr, c.LogLevel)
 		slog.SetDefault(logger)
-		// The cutover to module levels runs only with the approval of the
-		// operator (D0086); every other migration ignores it.
-		approval := strings.TrimSpace(os.Getenv(storage.GrantSnapshotVariable))
-		if err := storage.Migrate(ctx, pool, storage.ApproveGrantCutover(approval)); err != nil {
+		if err := storage.Migrate(ctx, pool); err != nil {
 			return err
 		}
 		g, err := gateway.New(c, gateway.Dependencies{Pool: pool, Store: store, Logger: logger})

@@ -32,13 +32,7 @@ func bootstrap(ctx context.Context, contract *olistfake.Contract, path, account 
 		return err
 	}
 	defer pool.Close()
-	// The copy is disposable and every copied credential is revoked below, so
-	// its grant cutover needs no review.
-	cutover, err := storage.PreflightGrantCutover(ctx, pool)
-	if err != nil {
-		return stageError("read the grants of the database copy", err)
-	}
-	if err := storage.Migrate(ctx, pool, storage.ApproveGrantCutover(cutover.Digest)); err != nil {
+	if err := storage.Migrate(ctx, pool); err != nil {
 		return stageError("migrate the database copy", err)
 	}
 	var id, slug string

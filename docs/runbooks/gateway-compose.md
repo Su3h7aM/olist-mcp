@@ -28,13 +28,6 @@ timeout 30s podman compose ps
 
 The Gateway applies database migrations at startup. `/healthz` checks that the Gateway responds, and `/readyz` also checks PostgreSQL. After both probes pass, start sending traffic through the tunnel. To stop the stack and keep its PostgreSQL data volume, run `timeout 205s podman compose stop`.
 
-## Upgrade operation grants to module grants
-
-1. Stop the old Gateway before you start the release that uses module grants. Take a database backup with the [backup runbook](postgres-backup.md). Use that backup if you must run the old release again.
-2. Start the new Gateway. The migration retains a module capability for an account when the credential had every operation in that capability. It copies each retained route's fixed filters with their values. Partial access is removed. The migration adds no access.
-3. When grants remain, this release also needs the [one-time upgrade to module levels](go-live.md#one-time-upgrade-to-module-levels), so the first start stops and names its preflight. Before you approve it, read what the upgrade to module grants removed, with the account, route and reason of each loss: `timeout 60s podman compose exec -T -u postgres postgres psql -d gateway -c 'SELECT name, grant_migration_losses FROM credentials WHERE grant_migration_losses IS NOT NULL'`. When no grant remains, the Gateway starts at once and the column is named `grant_migration_loss_archive`. Check the client's needs before you grant access again.
-4. Check representative requests with limited credentials before you resume traffic.
-
 ## Upgrade an existing PostgreSQL 18 volume
 
 Use a maintenance window for this standalone Gateway cluster with one `gateway` database and no custom tablespaces. A logical dump and restore needs downtime and space for both volumes and the dump. It keeps the 18 volume available for rollback. Run `timeout 8m mise run postgres-upgrade-drill` first. For an installation with additional databases or tablespaces, include them in a separate upgrade plan.

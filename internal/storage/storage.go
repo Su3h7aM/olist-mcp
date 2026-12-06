@@ -9,7 +9,6 @@ import (
 	"sort"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -99,23 +98,19 @@ func (s *Store) Open(accountID string, field Field, columns SealedColumns) ([]by
 	})
 }
 
-// MigrateOption configures one run of Migrate.
-type MigrateOption func(*migrationRun)
+const (
+	// initialMigration holds the whole schema of the first release.
+	initialMigration = "001_initial_schema.sql"
+	// pilotMigration is the last migration of the pilot database before the
+	// squash. The pilot already has the schema that initialMigration describes.
+	pilotMigration = "085_clean_code_lookup_placeholders.sql"
+)
 
-type migrationRun struct{ grantApproval string }
-
-// ApproveGrantCutover gives Migrate the digest of the grant changes that the
-// operator approved. An empty digest approves nothing.
-func ApproveGrantCutover(digest string) MigrateOption {
-	return func(run *migrationRun) { run.grantApproval = digest }
-}
+// ErrUnsupportedSchema reports a database that the squashed migrations cannot upgrade.
+var ErrUnsupportedSchema = errors.New("storage: the database is older than migration " + pilotMigration + " and cannot be upgraded; restore it from a backup of the pilot at or after that migration")
 
 // Migrate applies embedded migrations under a database lock.
-func Migrate(ctx context.Context, pool *pgxpool.Pool, options ...MigrateOption) error {
-	var run migrationRun
-	for _, option := range options {
-		option(&run)
-	}
+func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
 		return fmt.Errorf("acquire migration connection: %w", err)
@@ -134,6 +129,9 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, options ...MigrateOption) 
 	}()
 	if _, err = conn.Exec(ctx, "CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())"); err != nil {
 		return fmt.Errorf("create migration table: %w", err)
+	}
+	if err = adoptPilotSchema(ctx, conn); err != nil {
+		return err
 	}
 	entries, err := migrations.ReadDir("migrations")
 	if err != nil {
@@ -157,7 +155,7 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, options ...MigrateOption) 
 		if err != nil {
 			return fmt.Errorf("begin migration %s: %w", name, err)
 		}
-		if err = run.apply(ctx, tx, name, string(sql)); err == nil {
+		if _, err = tx.Exec(ctx, string(sql)); err == nil {
 			_, err = tx.Exec(ctx, "INSERT INTO schema_migrations(name) VALUES($1)", name)
 		}
 		if err != nil {
@@ -171,13 +169,27 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, options ...MigrateOption) 
 	return nil
 }
 
-// apply runs one migration in its transaction. Most are SQL only.
-func (run migrationRun) apply(ctx context.Context, tx pgx.Tx, name, sql string) error {
-	if name == grantCutoverMigration {
-		return applyGrantCutover(ctx, tx, sql, run.grantApproval)
+// adoptPilotSchema marks the initial migration as applied on the pilot
+// database, which has its schema from the 85 migrations that the initial one
+// replaced. A fresh database is left alone, and any other database is refused.
+func adoptPilotSchema(ctx context.Context, conn *pgxpool.Conn) error {
+	var total int
+	var initial, pilot bool
+	err := conn.QueryRow(ctx, `SELECT count(*), COALESCE(bool_or(name = $1), false), COALESCE(bool_or(name = $2), false)
+		FROM schema_migrations`, initialMigration, pilotMigration).Scan(&total, &initial, &pilot)
+	if err != nil {
+		return fmt.Errorf("read migration history: %w", err)
 	}
-	_, err := tx.Exec(ctx, sql)
-	return err
+	switch {
+	case total == 0 || initial:
+		return nil
+	case !pilot:
+		return ErrUnsupportedSchema
+	}
+	if _, err = conn.Exec(ctx, "INSERT INTO schema_migrations(name) VALUES($1)", initialMigration); err != nil {
+		return fmt.Errorf("adopt pilot schema: %w", err)
+	}
+	return nil
 }
 
 // Add registers an account and seals its client secret.

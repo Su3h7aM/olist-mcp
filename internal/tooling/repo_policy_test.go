@@ -23,7 +23,7 @@ func repoRoot(t *testing.T) string {
 }
 
 // TestMigrationPrefixesUnique rejects new duplicate numeric prefixes in
-// internal/storage/migrations. The historical 057 pair is already applied.
+// internal/storage/migrations.
 func TestMigrationPrefixesUnique(t *testing.T) {
 	dir := filepath.Join(repoRoot(t), "internal/storage/migrations")
 	entries, err := os.ReadDir(dir)
@@ -31,10 +31,6 @@ func TestMigrationPrefixesUnique(t *testing.T) {
 		t.Fatal(err)
 	}
 	seen := make(map[string]string)
-	historical057 := map[string]bool{
-		"057_product_category_path.sql": true,
-		"057_read_window_coverage.sql":  true,
-	}
 	prefixRe := regexp.MustCompile(`^([0-9]+)_.*\.sql$`)
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".sql") {
@@ -47,9 +43,6 @@ func TestMigrationPrefixesUnique(t *testing.T) {
 		}
 		prefix := m[1]
 		if prev, ok := seen[prefix]; ok {
-			if prefix == "057" && historical057[prev] && historical057[entry.Name()] {
-				continue
-			}
 			t.Errorf("duplicate migration prefix %s: %s and %s", prefix, prev, entry.Name())
 		}
 		seen[prefix] = entry.Name()
