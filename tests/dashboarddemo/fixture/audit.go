@@ -14,17 +14,13 @@ import (
 
 // seedAudit creates a second demo operator and writes 60 administrative audit
 // rows across account, credential, and user actions with spread timestamps.
-func seedAudit(ctx context.Context, pool *pgxpool.Pool, store *storage.Store, accountIDs map[string]string, adminID string) error {
+func seedAudit(ctx context.Context, pool *pgxpool.Pool, store *storage.Store, accountIDs map[string]string, adminID string, credentials []storage.Credential) error {
 	if err := store.CreateUser(ctx, "operator", demoPasswordHash, storage.AuditEvent{
 		ActorID: adminID, Action: "user.create", ClientIP: netip.MustParseAddr("127.0.0.1"),
 	}); err != nil {
 		return err
 	}
 	operator, err := store.UserByName(ctx, "operator")
-	if err != nil {
-		return err
-	}
-	credentials, err := store.ListCredentials(ctx)
 	if err != nil {
 		return err
 	}
@@ -47,25 +43,13 @@ func seedAudit(ctx context.Context, pool *pgxpool.Pool, store *storage.Store, ac
 	for i := range total {
 		s := samples[i%len(samples)]
 		age := total - i
-		var actorID any
-		switch s.actor {
-		case "admin":
-			actorID = adminID
-		case "operator":
-			actorID = operator.ID
-		}
-		var target string
-		switch s.kind {
-		case "account":
-			target = accountIDs[accountSlugs[i%len(accountSlugs)]]
-		case "credential":
-			if len(credentials) > 0 {
-				target = credentials[i%len(credentials)].ID
-			}
-		case "user":
-			target = []string{operator.ID, adminID}[i%2]
-		case "removed":
-			target = "00000000-0000-0000-0000-000000000099"
+		actorID := map[string]any{"admin": adminID, "operator": operator.ID}[s.actor]
+		target := map[string]string{
+			"account": accountIDs[accountSlugs[i%len(accountSlugs)]], "user": []string{operator.ID, adminID}[i%2],
+			"removed": "00000000-0000-0000-0000-000000000099",
+		}[s.kind]
+		if s.kind == "credential" && len(credentials) > 0 {
+			target = credentials[i%len(credentials)].ID
 		}
 		batch.Queue(`INSERT INTO admin_audit(occurred_at, actor_id, action, target, client_ip) VALUES($1, $2::uuid, $3, $4, $5)`,
 			now.Add(-time.Duration(age*age/2+age+1)*time.Minute), actorID, s.action, target, netip.MustParseAddr("192.0.2."+strconv.Itoa(10+i%6)))

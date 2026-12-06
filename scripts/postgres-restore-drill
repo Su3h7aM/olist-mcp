@@ -5,17 +5,14 @@ umask 077
 cd "$(dirname "$0")/.."
 
 . scripts/lib/postgres.sh
+. scripts/lib/compose.sh
 pg_image=$(postgres_image)
-engine=${CONTAINER_ENGINE:-podman}
-scratch=.agents/scratch/0043
-mkdir -p "$scratch"
-work=$(mktemp -d "$PWD/$scratch/gateway-drill-0043-XXXXXXXX")
-prefix=$(printf '%s' "${work##*/}" | tr '[:upper:]' '[:lower:]')
+scratch_project 0043 gateway-drill-0043
 started=$(date +%s)
 
 export GATEWAY_PUBLIC_URL=https://web.example.invalid
 export GATEWAY_SECRET_DIR="$work/secrets" BACKUP_SECRET_DIR="$work/secrets"
-export POSTGRES_BACKUP_IMAGE="localhost/$prefix"
+export POSTGRES_BACKUP_IMAGE="localhost/$project"
 export PGBACKREST_REPO1_S3_ENDPOINT=backup-s3 PGBACKREST_REPO1_S3_REGION=us-east-1 PGBACKREST_REPO1_S3_BUCKET=drill
 
 cat > "$work/drill.yaml" <<'YAML'
@@ -24,13 +21,9 @@ services:
     profiles: [manual]
 YAML
 
-container() { timeout 30s "$engine" "$@"; }
 compose() {
-    timeout 210s "$engine" compose -p "$prefix" -f compose.yaml -f compose.backup.yaml -f compose.backup-example.yaml \
+    timeout 210s "$engine" compose -p "$project" -f compose.yaml -f compose.backup.yaml -f compose.backup-example.yaml \
         -f "$work/drill.yaml" "$@"
-}
-service_id() {
-    container ps -aq --filter "label=com.docker.compose.project=$prefix" --filter "label=com.docker.compose.service=$1"
 }
 check_private_service() {
     [ -n "$1" ] && published_ports=$(container port "$1") && [ -z "$published_ports" ]
@@ -41,7 +34,7 @@ cleanup() {
     if [ "$status" -ne 0 ]; then
         compose logs --tail 25 >&2 || :
     fi
-    restore_job=$(container ps -aq --filter "name=^${prefix}-restore-job$") || status=1
+    restore_job=$(container ps -aq --filter "name=^${project}-restore-job$") || status=1
     if [ -n "$restore_job" ]; then
         container rm -f "$restore_job" >/dev/null || status=1
     fi
@@ -70,7 +63,7 @@ source_id=$(service_id postgres)
 store_id=$(service_id backup-s3)
 check_private_service "$source_id"
 check_private_service "$store_id"
-[ "$(container network inspect "${prefix}_backup" --format '{{.Internal}}')" = true ]
+[ "$(container network inspect "${project}_backup" --format '{{.Internal}}')" = true ]
 
 sql() {
     name=$1
@@ -137,7 +130,7 @@ printf '%s\n' "$health" | grep -F 'Alert: PostgreSQL WAL free space is below its
 
 # Remove the source and its active keyring. Use only the repository and the emergency copy.
 container rm -f "$source_id" >/dev/null
-container volume rm "${prefix}_postgres-data" >/dev/null
+container volume rm "${project}_postgres-data" >/dev/null
 rm "$work/keyring-active" "$BACKUP_SECRET_DIR/backup-passphrase"
 cp "$work/passphrase-emergency" "$BACKUP_SECRET_DIR/backup-passphrase"
 chmod 444 "$BACKUP_SECRET_DIR/backup-passphrase"
@@ -149,7 +142,7 @@ YAML
 restore_started=$(date +%s)
 # The shell expands PGDATA and the restore arguments inside the container.
 # shellcheck disable=SC2016
-compose run -T --rm --no-deps --name "$prefix-restore-job" --entrypoint sh postgres \
+compose run -T --rm --no-deps --name "$project-restore-job" --entrypoint sh postgres \
     -ec 'mkdir -p "$PGDATA"; chmod 700 "$PGDATA"; chown postgres:postgres "$PGDATA"; exec gosu postgres pgbackrest "$@"' restore \
     --stanza=gateway --type=time --target="$target" --target-action=promote --archive-mode=off \
     '--recovery-option=restore_command=pgbackrest --stanza=gateway archive-get "%f" "%p"' restore

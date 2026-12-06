@@ -12,11 +12,7 @@ import (
 
 // seedAccessLog writes past requests of each kind, spread over the periods of
 // the usage page, so that the log and usage pages have older data.
-func seedAccessLog(ctx context.Context, store *storage.Store) error {
-	list, err := store.ListCredentials(ctx)
-	if err != nil {
-		return err
-	}
+func seedAccessLog(ctx context.Context, store *storage.Store, list []storage.Credential) error {
 	ids := make(map[string]storage.Credential, len(list))
 	for _, credential := range list {
 		ids[credential.Name] = credential

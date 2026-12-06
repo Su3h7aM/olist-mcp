@@ -46,11 +46,12 @@ fi
 if [ -n "${PREFLIGHT_DSN_FILE:-}" ]; then
     [ -r "$PREFLIGHT_DSN_FILE" ] || { echo 'preflight: cannot read PREFLIGHT_DSN_FILE.' >&2; exit 1; }
     dsn=$(cat -- "$PREFLIGHT_DSN_FILE")
-    applied=$(timeout 15 psql "$dsn" -X -At -c "SELECT count(*) FROM schema_migrations WHERE name = '$(basename -- "$latest")'")
-    [ "$applied" = 1 ] || { echo 'preflight: database is not at the latest migration.' >&2; exit 1; }
-    echo 'preflight: database is at the latest migration'
-elif [ -n "${PGHOST:-}${PGDATABASE:-}" ]; then
-    applied=$(timeout 15 psql -X -At -c "SELECT count(*) FROM schema_migrations WHERE name = '$(basename -- "$latest")'")
+    set -- "$dsn"
+else
+    set --
+fi
+if [ -n "${PREFLIGHT_DSN_FILE:-}${PGHOST:-}${PGDATABASE:-}" ]; then
+    applied=$(timeout 15 psql "$@" -X -At -c "SELECT count(*) FROM schema_migrations WHERE name = '$(basename -- "$latest")'")
     [ "$applied" = 1 ] || { echo 'preflight: database is not at the latest migration.' >&2; exit 1; }
     echo 'preflight: database is at the latest migration'
 else

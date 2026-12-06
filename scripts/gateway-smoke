@@ -3,22 +3,13 @@
 set -eu
 umask 077
 cd -- "$(dirname -- "$0")/.."
-
-engine=${CONTAINER_ENGINE:-podman}
-scratch=.agents/scratch/0041
-mkdir -p "$scratch"
-work=$(mktemp -d "$PWD/$scratch/gateway-smoke-0041-XXXXXXXX")
-project=$(printf '%s' "${work##*/}" | tr '[:upper:]' '[:lower:]')
+. scripts/lib/compose.sh
+scratch_project 0041 gateway-smoke-0041
 
 compose() {
     limit=$1
     shift
     timeout "$limit" "$engine" compose -p "$project" -f compose.yaml "$@"
-}
-container() { timeout 30s "$engine" "$@"; }
-service_id() {
-    container ps -aq --filter "label=com.docker.compose.project=$project" \
-        --filter "label=com.docker.compose.service=$1"
 }
 cleanup() {
     status=$?

@@ -103,8 +103,12 @@ func Seed(ctx context.Context, env *demo.Env) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := seedAccessLog(ctx, store); err != nil {
+	credentials, err := store.ListCredentials(ctx)
+	if err != nil {
 		return nil, err
 	}
-	return tokens, seedAudit(ctx, pool, store, ids, user.ID)
+	if err := seedAccessLog(ctx, store, credentials); err != nil {
+		return nil, err
+	}
+	return tokens, seedAudit(ctx, pool, store, ids, user.ID, credentials)
 }
