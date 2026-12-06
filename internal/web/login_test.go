@@ -176,9 +176,10 @@ func TestCSRFNonSafeMethodsAndCrossOrigin(t *testing.T) {
 	// PUT and DELETE without a CSRF token are refused on authenticated handlers.
 	d := dashboard{users: users}
 	called := false
-	protected := d.authenticated(func(w http.ResponseWriter, _ *http.Request, _ session) {
+	protected := d.authenticated(func(w http.ResponseWriter, _ *http.Request, _ session) error {
 		called = true
 		w.WriteHeader(http.StatusOK)
+		return nil
 	})
 	for _, method := range []string{http.MethodPut, http.MethodDelete} {
 		if res := sendForm(protected, method, "/resource", nil, sessionCookie); res.Code != http.StatusForbidden {

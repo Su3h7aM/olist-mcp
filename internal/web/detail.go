@@ -60,16 +60,16 @@ func listAddress(address string) string {
 // alone, with its title for the browser. A page load or a navigation gets the
 // list that holds the dialog, which full writes. A request from inside the
 // dialog gets its new content.
-func (d dashboard) showDetail(w http.ResponseWriter, r *http.Request, view rowDetail, full func(dialog templ.Component)) {
-	if inDialog(r) {
+func (d dashboard) showDetail(w http.ResponseWriter, r *http.Request, view rowDetail, full func(dialog templ.Component) error) error {
+	switch {
+	case inDialog(r):
 		_ = replaceDetail(datastar.NewSSE(w, r), view)
-		return
-	}
-	if opensDetail(r) {
+	case opensDetail(r):
 		openDetailDialog(w, r, view)
-		return
+	default:
+		return full(detailDialog(view, true))
 	}
-	full(detailDialog(view, true))
+	return nil
 }
 
 func openDetailDialog(w http.ResponseWriter, r *http.Request, view rowDetail) {

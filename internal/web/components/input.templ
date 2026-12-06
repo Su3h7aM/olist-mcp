@@ -52,8 +52,8 @@ templ input(args InputArgs) {
 }
 
 // Label follows DatastarUI components/label.
-templ Label(forID, class string) {
+templ Label(forID, class, text string) {
 	<label data-slot="label" for={ forID } class={ cn("flex items-center gap-2 text-sm leading-none font-medium select-none", class) }>
-		{ children... }
+		{ text }
 	</label>
 }

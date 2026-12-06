@@ -1,16 +1,12 @@
 package components
 
-import (
-	"time"
-
-	"github.com/Su3h7aM/olist-mcp/internal/web/components/solar"
-)
+import "time"
 
 templ DateTimeInput(args InputArgs, label string, now time.Time) {
 	{{
 		panel := args.ID + "-calendar"
 		calendar := newPickerState("calendar", args.ID)
-		args.Control = pickerTrigger(panel, "Open calendar for "+label, solar.Calendar(""))
+		args.Control = pickerTrigger(panel, "Open calendar for "+label, Icon("calendar", ""))
 	}}
 	<div class="field-picker date-time" data-signals={ calendar.signals(calendarFields) }>
 		@Input(args)
@@ -28,12 +24,14 @@ templ DateTimeInput(args InputArgs, label string, now time.Time) {
 			@calendarGrid(calendar)
 			<div class="mt-3 grid grid-cols-[1fr_auto] items-end gap-2 border-t pt-3">
 				<div class={ Field, "min-w-0" }>
-					@Label(panel+"-time", "") { Time (UTC) }
+					@Label(panel+"-time", "", "Time (UTC)")
 					@Input(InputArgs{ID: panel + "-time", Type: "text", Placeholder: "e.g. 09:30", Attributes: templ.Attributes{
 						"data-picker-time": true, "autocomplete": "off", "data-on:keydown": "if (evt.key === 'Enter') { evt.preventDefault(); el.closest('[popover]').querySelector('[data-picker-done]').click() }",
 					}})
 				</div>
-				@Button(ButtonArgs{Attributes: templ.Attributes{"data-picker-done": true, "data-on:click": calendar.expression(commitCalendar)}}) { Done }
+				@Button(ButtonArgs{Attributes: templ.Attributes{"data-picker-done": true, "data-on:click": calendar.expression(commitCalendar)}}) {
+					Done 
+				}
 			</div>
 		</div>
 	</div>
@@ -61,6 +59,6 @@ templ calendarGrid(calendar pickerState) {
 
 templ calendarMonthButton(calendar pickerState, label, offset, class string) {
 	@Button(ButtonArgs{Variant: "outline", Size: "icon", Class: "border-input", Attributes: templ.Attributes{"aria-label": label, "value": offset, "data-on:click": calendar.expression(stepCalendarMonth)}}) {
-		@solar.ArrowRight(class)
+		@Icon("arrow-right", class)
 	}
 }

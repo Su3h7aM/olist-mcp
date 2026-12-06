@@ -11,7 +11,6 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 	"github.com/Su3h7aM/olist-mcp/internal/web/components"
-	"github.com/Su3h7aM/olist-mcp/internal/web/components/solar"
 )
 
 templ accessLogView(base, csrf, title string, view logView, now time.Time, detail templ.Component) {
@@ -35,15 +34,9 @@ templ logSection(base string, view logView, now time.Time) {
 					<p class="mt-2 text-sm text-muted-foreground">Requests to the API, newest first.</p>
 				</div>
 				if query.live {
-					@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(query.address(path)), Variant: "outline", Class: components.Action}) {
-						@solar.Stop()
-						Stop live view
-					}
+					@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(query.address(path)), Variant: "outline", Class: components.Action, Icon: "stop", Label: "Stop live view"})
 				} else if query.canFollow() && view.problem.Field == "" {
-					@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(query.address(path, "live", "1")), Class: components.Action}) {
-						@solar.Play()
-						Start live view
-					}
+					@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(query.address(path, "live", "1")), Class: components.Action, Icon: "play", Label: "Start live view"})
 				}
 			</div>
 			if query.live {
@@ -85,71 +78,46 @@ templ logFilters(path string, view logView, now time.Time) {
 		if query.live {
 			<input type="hidden" name="live" value="1"/>
 		}
-		<div class={ components.Field, "log-credential min-w-0" }>
-			@components.Label("credential", "") {
-				Credential 
+		@filterSelect("credential", "Credential", "log-credential", change) {
+			@components.Option("", query.credential, "All")
+			for _, credential := range sortedCredentials(view.credentials) {
+				if names[strings.ToLower(credential.Name)] {
+					@components.Option(credential.ID, query.credential, credential.Name+" ("+credential.TokenPrefix+")")
+				} else {
+					@components.Option(credential.ID, query.credential, credential.Name)
+				}
 			}
-			@components.Select(components.InputArgs{ID: "credential", Name: "credential", Attributes: change}) {
-				@components.Option("", query.credential, "All")
-				for _, credential := range sortedCredentials(view.credentials) {
-					if names[strings.ToLower(credential.Name)] {
-						@components.Option(credential.ID, query.credential, credential.Name+" ("+credential.TokenPrefix+")")
-					} else {
-						@components.Option(credential.ID, query.credential, credential.Name)
+			@components.Option(anonymous, query.credential, "No valid credential")
+		}
+		@filterSelect("account", "Account", "log-account", change) {
+			@components.Option("", query.account, "All")
+			for _, account := range sortedAccounts(view.accounts) {
+				@components.Option(account.Slug, query.account, account.Name+" ("+account.Slug+")")
+			}
+		}
+		@filterSelect("operation", "Operation", "log-operation col-span-2 sm:col-span-1 xl:col-span-2", change) {
+			@components.Option("", query.operation, "All")
+			for _, resource := range logOperationGroups() {
+				<optgroup label={ resource.Name }>
+					for _, op := range resource.Operations {
+						@components.Option(op.ID, query.operation, op.Summary)
 					}
-				}
-				@components.Option(anonymous, query.credential, "No valid credential")
+				</optgroup>
 			}
-		</div>
-		<div class={ components.Field, "log-account min-w-0" }>
-			@components.Label("account", "") {
-				Account 
+		}
+		@filterSelect("status", "Status", "log-status", change) {
+			@components.Option("", query.status, "All")
+			for _, choice := range statusChoices {
+				@components.Option(choice.key, query.status, choice.label)
 			}
-			@components.Select(components.InputArgs{ID: "account", Name: "account", Attributes: change}) {
-				@components.Option("", query.account, "All")
-				for _, account := range sortedAccounts(view.accounts) {
-					@components.Option(account.Slug, query.account, account.Name+" ("+account.Slug+")")
-				}
+		}
+		@filterSelect("period", "Period", "log-period", change) {
+			@components.Option("", query.period, "All kept")
+			for _, choice := range periods {
+				@components.Option(choice.key, query.period, choice.label)
 			}
-		</div>
-		<div class={ components.Field, "log-operation col-span-2 min-w-0 sm:col-span-1 xl:col-span-2" }>
-			@components.Label("operation", "") {
-				Operation 
-			}
-			@components.Select(components.InputArgs{ID: "operation", Name: "operation", Attributes: change}) {
-				@components.Option("", query.operation, "All")
-				for _, resource := range logOperationGroups() {
-					<optgroup label={ resource.Name }>
-						for _, op := range resource.Operations {
-							@components.Option(op.ID, query.operation, op.Summary)
-						}
-					</optgroup>
-				}
-			}
-		</div>
-		<div class={ components.Field, "log-status min-w-0" }>
-			@components.Label("status", "") {
-				Status 
-			}
-			@components.Select(components.InputArgs{ID: "status", Name: "status", Attributes: change}) {
-				@components.Option("", query.status, "All")
-				for _, choice := range statusChoices {
-					@components.Option(choice.key, query.status, choice.label)
-				}
-			}
-		</div>
-		<div class={ components.Field, "log-period min-w-0" }>
-			@components.Label("period", "") {
-				Period 
-			}
-			@components.Select(components.InputArgs{ID: "period", Name: "period", Attributes: change}) {
-				@components.Option("", query.period, "All kept")
-				for _, choice := range periods {
-					@components.Option(choice.key, query.period, choice.label)
-				}
-				@components.Option(periodCustom, query.period, "Custom")
-			}
-		</div>
+			@components.Option(periodCustom, query.period, "Custom")
+		}
 		if query.period == periodCustom {
 			@customTimeField(path, "from", "From", query.from, view, now)
 			@customTimeField(path, "to", "To", query.to, view, now)
@@ -173,9 +141,7 @@ templ customTimeField(path, name, label, value string, view logView, now time.Ti
 		}
 	}}
 	<div class={ components.Field, "log-" + name + " min-w-0" }>
-		@components.Label(name, "") {
-			{ label + " (UTC)" }
-		}
+		@components.Label(name, "", label + " (UTC)")
 		@components.DateTimeInput(args, label, now)
 		if invalid {
 			<p id={ name + "-note" } role="alert" class={ components.Problem }>{ view.problem.Message }</p>
@@ -189,14 +155,12 @@ templ logResults(base string, query logQuery, entries []storage.AccessLogEntry, 
 	<div id="log-results" class={ components.Separated }>
 		if query.older != 0 {
 			<div class={ components.Section, "border-b" }>
-				@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(query.address(base + "/log")), Variant: "outline", Class: components.Action}) {
-					Newest requests 
-				}
+				@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(query.address(base + "/log")), Variant: "outline", Class: components.Action, Label: "Newest requests"})
 			</div>
 		}
 		if len(entries) == 0 {
 			<p class={ components.Section, "flex items-center gap-2 text-sm text-muted-foreground" }>
-				@solar.ClipboardList("size-4 shrink-0")
+				@components.Icon("clipboard-list", "size-4 shrink-0")
 				if query.filtered() || query.older != 0 {
 					No request matches.
 				} else {
@@ -253,9 +217,7 @@ templ logRow(base string, query logQuery, entry storage.AccessLogEntry) {
 }
 
 templ httpStatus(status int) {
-	@components.Badge(statusClass(status)) {
-		{ strconv.Itoa(status) }
-	}
+	@components.Badge(statusClass(status), strconv.Itoa(status))
 }
 
 // requestDetail is everything that the log keeps of one request.

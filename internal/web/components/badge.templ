@@ -11,9 +11,9 @@ var badgeTone = map[string]string{
 	"muted":       "border-border bg-muted text-muted-foreground",
 }
 
-templ Badge(tone string) {
+templ Badge(tone, text string) {
 	<span data-slot="badge" class={ cn("inline-flex w-fit shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm border px-2 py-0.5 text-xs font-medium", badgeTone[tone]) }>
 		<span aria-hidden="true" class="size-1.5 rounded-full bg-current"></span>
-		{ children... }
+		{ text }
 	</span>
 }

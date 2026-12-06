@@ -1,6 +1,8 @@
 package web
 
 import (
+	"cmp"
+	"maps"
 	"net/url"
 	"slices"
 	"strconv"
@@ -293,4 +295,65 @@ func editAttributes(address, label string) templ.Attributes {
 	attributes := openInDialog(address)
 	attributes["aria-label"] = label
 	return attributes
+}
+
+// grantLine describes the fixed filters of one granted operation.
+type grantLine struct {
+	resource, summary string
+	filters           []string
+}
+
+// grantLines describes grants, by tag and summary. An operation that a newer
+// catalog no longer has shows its ID: the Gateway refuses it.
+func grantLines(grants []storage.ModuleGrant) []grantLine {
+	lines := make([]grantLine, 0, len(grants))
+	for _, grant := range grants {
+		for id, filters := range grant.FixedFilters {
+			line := grantLine{resource: catalog.ModuleLabel(grant.Module), summary: operationName(id), filters: filterTexts(filters)}
+			lines = append(lines, line)
+		}
+	}
+	slices.SortStableFunc(lines, func(a, b grantLine) int {
+		return cmp.Or(strings.Compare(a.resource, b.resource), strings.Compare(a.summary, b.summary))
+	})
+	return lines
+}
+
+// filterTexts writes fixed filters as "name=value, value", by name.
+func filterTexts(filters map[string][]string) []string {
+	var texts []string
+	for _, name := range slices.Sorted(maps.Keys(filters)) {
+		texts = append(texts, name+"="+strings.Join(filters[name], ", "))
+	}
+	return texts
+}
+
+// exposureNote names a filtered list and the granted routes that read past its
+// filter.
+type exposureNote struct {
+	list   string
+	routes []string
+}
+
+func exposureNotes(grants []storage.ModuleGrant) []exposureNote {
+	return notesOf(admin.UnfilteredRoutes(grants))
+}
+
+// notesOf groups exposures by the filtered list.
+func notesOf(exposures []admin.Exposure) []exposureNote {
+	var notes []exposureNote
+	for _, exposure := range exposures {
+		at := slices.IndexFunc(notes, func(note exposureNote) bool { return note.list == exposure.List.Summary })
+		if at < 0 {
+			at = len(notes)
+			notes = append(notes, exposureNote{list: exposure.List.Summary})
+		}
+		notes[at].routes = append(notes[at].routes, exposure.Route.Summary)
+	}
+	return notes
+}
+
+// quoted joins names in quotation marks.
+func quoted(names []string) string {
+	return "“" + strings.Join(names, "”, “") + "”"
 }

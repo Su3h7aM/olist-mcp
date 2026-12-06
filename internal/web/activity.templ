@@ -7,7 +7,6 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 	"github.com/Su3h7aM/olist-mcp/internal/web/components"
-	"github.com/Su3h7aM/olist-mcp/internal/web/components/solar"
 )
 
 templ usageView(base, csrf string, chosen period, usage admin.Usage) {
@@ -120,17 +119,14 @@ templ auditSection(base string, view auditView) {
 
 templ auditFilters(path string, filter storage.AuditFilter, filtered bool) {
 	<form method="get" action={ templ.SafeURL(path) } novalidate aria-label="Filters" data-indicator:filtering class={ components.Section, components.Separated, "grid grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-3 sm:gap-x-6 lg:grid-cols-[minmax(0,12rem)_minmax(0,18rem)_auto]" }>
-		<div class={ components.Field, "min-w-0" }>
-			@components.Label("kind", "") { Action category }
-			@components.Select(components.InputArgs{ID: "kind", Name: "kind", Attributes: applyOnChange(path)}) {
-				for _, choice := range auditKinds {
-					@components.Option(choice.key, filter.Kind, choice.label)
-				}
+		@filterSelect("kind", "Action category", "", applyOnChange(path)) {
+			for _, choice := range auditKinds {
+				@components.Option(choice.key, filter.Kind, choice.label)
 			}
-		</div>
+		}
 		<div class={ components.Field, "min-w-0" }>
-			@components.Label("actor", "") { Actor }
-			@components.Input(components.InputArgs{ID: "actor", Name: "actor", Type: "search", Value: filter.Actor, Autocomplete: "off", Icon: solar.Magnifier(""), Attributes: applyOnType(path)})
+			@components.Label("actor", "", "Actor")
+			@components.Input(components.InputArgs{ID: "actor", Name: "actor", Type: "search", Value: filter.Actor, Autocomplete: "off", Icon: components.Icon("magnifier", ""), Attributes: applyOnType(path)})
 		</div>
 		@filterActions("col-span-2 sm:col-span-1", path, "kind", filtered)
 	</form>
@@ -141,14 +137,12 @@ templ auditResults(base string, view auditView) {
 	<div id="audit-results" data-attr:aria-busy="$filtering" class={ components.Separated }>
 		if view.filter.OlderThanID > 0 {
 			<div class={ components.Section, "border-b" }>
-				@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(auditAddress(path, view.filter, 0)), Variant: "outline", Class: components.Action}) {
-					Newest actions
-				}
+				@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(auditAddress(path, view.filter, 0)), Variant: "outline", Class: components.Action, Label: "Newest actions"})
 			</div>
 		}
 		if len(view.entries) == 0 {
 			<div role="status" class={ components.Section, "flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground" }>
-				@solar.ClipboardList("size-4 shrink-0")
+				@components.Icon("clipboard-list", "size-4 shrink-0")
 				if view.filter.Kind != "" || view.filter.Actor != "" || view.filter.OlderThanID > 0 {
 					<span>No actions match these filters.</span>
 					<a href={ templ.SafeURL(path) } { clearFilters(path, "kind")... } class="rounded-sm font-medium text-primary underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring">Clear filters</a>

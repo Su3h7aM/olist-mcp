@@ -423,29 +423,22 @@ func applyChoice(values url.Values, choice string, credential storage.Credential
 	}
 }
 
-func (d dashboard) permissionsPage(w http.ResponseWriter, r *http.Request, current session) {
-	credential, ok := d.editable(w, r)
-	if !ok {
-		return
+func (d dashboard) permissionsPage(w http.ResponseWriter, r *http.Request, current session) error {
+	credential, err := d.editable(r)
+	if err != nil {
+		return err
 	}
-	d.showPermissions(w, r, current, credential, storedValues(credential, r.URL.Query()["account"]), admin.FormError{})
+	return d.showPermissions(w, r, current, credential, storedValues(credential, r.URL.Query()["account"]), admin.FormError{})
 }
 
-// editable returns the credential of the path when its access can change; else
-// it answers the request.
-func (d dashboard) editable(w http.ResponseWriter, r *http.Request) (storage.Credential, bool) {
+// editable returns the credential of the path when its access can change. The
+// error of a revoked credential ends the request (see answer).
+func (d dashboard) editable(r *http.Request) (storage.Credential, error) {
 	credential, err := d.credentials.Get(r.Context(), r.PathValue("id"))
-	switch {
-	case errors.Is(err, storage.ErrNotFound):
-		d.notFound(w, r)
-	case err != nil:
-		serverError(w, r, err)
-	case revoked(credential):
-		d.finishChange(w, r, admin.ErrCredentialRevoked, d.credentialEnd("", credential.ID))
-	default:
-		return credential, true
+	if err == nil && revoked(credential) {
+		err = admin.ErrCredentialRevoked
 	}
-	return storage.Credential{}, false
+	return credential, err
 }
 
 // olistDenials reads the latest denials of each account.
@@ -490,16 +483,14 @@ func (f permissionForm) post(path string) string {
 
 // showPermissions renders the editor: the page, or after a rejection the form
 // for Datastar.
-func (d dashboard) showPermissions(w http.ResponseWriter, r *http.Request, current session, credential storage.Credential, values url.Values, problem admin.FormError) {
+func (d dashboard) showPermissions(w http.ResponseWriter, r *http.Request, current session, credential storage.Credential, values url.Values, problem admin.FormError) error {
 	list, err := d.accounts.List(r.Context())
 	if err != nil {
-		serverError(w, r, err)
-		return
+		return err
 	}
 	form, err := d.editorForm(r, credential, list, values, problem)
 	if err != nil {
-		serverError(w, r, err)
-		return
+		return err
 	}
 	// A POST shows values that are not saved yet.
 	form.dirty = r.Method == http.MethodPost
@@ -507,77 +498,76 @@ func (d dashboard) showPermissions(w http.ResponseWriter, r *http.Request, curre
 	if problem.Field != "" {
 		status = http.StatusBadRequest
 	}
+	path := d.credentialPath(credential.ID)
 	// A link in the dialog of the credential opens the editor in its place.
 	if form.dialog && r.Method == http.MethodGet {
-		path := d.credentialPath(credential.ID)
 		// The query of the request also holds the Datastar signals.
 		address := editorAddress(path, r.URL.Query()["account"]...)
-		d.showDetail(w, r, rowDetail{title: editorAction(form.loaded), url: address, back: d.base + "/credentials", width: components.WideDialog, body: dialogEditor(path, current.csrf, form)}, nil)
-		return
+		return d.showDetail(w, r, rowDetail{title: editorAction(form.loaded), url: address, back: d.base + "/credentials", width: components.WideDialog, body: dialogEditor(path, current.csrf, form)}, nil)
 	}
-	page := func() {
-		render(w, r, status, permissionsView(d.base, current.csrf, form))
-	}
+	page := func() error { return render(w, r, status, permissionsView(d.base, current.csrf, form)) }
 	if problem.Field == "" {
-		page()
-		return
+		return page()
 	}
-	showAgain(w, r, permissionsFields(d.credentialPath(credential.ID), current.csrf, form), page)
+	return showAgain(w, r, permissionsFields(path, current.csrf, form), page)
 }
 
-func (d dashboard) savePermissions(w http.ResponseWriter, r *http.Request, current session) {
+func (d dashboard) savePermissions(w http.ResponseWriter, r *http.Request, current session) error {
 	// Without scripts, every button of the editor sends the form here.
 	if choice := r.PostForm.Get(fieldChoice); choice != "" {
-		credential, ok := d.editable(w, r)
-		if !ok {
-			return
-		}
-		list, err := d.accounts.List(r.Context())
+		credential, list, err := d.editableWithAccounts(r)
 		if err != nil {
-			serverError(w, r, err)
-			return
+			return err
 		}
 		applyChoice(r.PostForm, choice, credential, list)
-		d.showPermissions(w, r, current, credential, r.PostForm, admin.FormError{})
-		return
+		return d.showPermissions(w, r, current, credential, r.PostForm, admin.FormError{})
 	}
 	err := d.credentials.Grant(r.Context(), current.operator(r), r.PathValue("id"), parseDraft(r.PostForm))
 	var invalid admin.FormError
 	var pending *admin.ConfirmationError
 	switch {
-	case errors.As(err, &invalid):
-		if credential, ok := d.editable(w, r); ok {
-			d.showPermissions(w, r, current, credential, r.PostForm, invalid)
+	case errors.As(err, &invalid), errors.As(err, &pending):
+		credential, err := d.editable(r)
+		if err != nil {
+			return err
 		}
-	case errors.As(err, &pending):
-		if credential, ok := d.editable(w, r); ok {
-			d.askConfirmation(w, r, current, credential, pending.Plan)
+		if pending != nil {
+			return d.askConfirmation(w, r, current, credential, pending.Plan)
 		}
-	default:
-		d.finishAccess(w, r, current, err, noticePermissions)
+		return d.showPermissions(w, r, current, credential, r.PostForm, invalid)
 	}
+	return d.finishAccess(w, r, current, err, noticePermissions)
+}
+
+// editableWithAccounts reads the credential of the path and the accounts that
+// its editor offers.
+func (d dashboard) editableWithAccounts(r *http.Request) (storage.Credential, []storage.AccountSummary, error) {
+	credential, err := d.editable(r)
+	if err != nil {
+		return credential, nil, err
+	}
+	list, err := d.accounts.List(r.Context())
+	return credential, list, err
 }
 
 // askConfirmation shows what the posted form would change: Datastar gets the
 // dialog, a plain POST the form with it.
-func (d dashboard) askConfirmation(w http.ResponseWriter, r *http.Request, current session, credential storage.Credential, plan admin.SavePlan) {
+func (d dashboard) askConfirmation(w http.ResponseWriter, r *http.Request, current session, credential storage.Credential, plan admin.SavePlan) error {
 	list, err := d.accounts.List(r.Context())
 	if err != nil {
-		serverError(w, r, err)
-		return
+		return err
 	}
 	view := buildConfirmation(credential, list, plan)
 	if datastarRequest(r) {
 		_ = datastar.NewSSE(w, r).PatchElementTempl(confirmationOutlet(view))
-		return
+		return nil
 	}
 	form, err := d.editorForm(r, credential, list, r.PostForm, admin.FormError{})
 	if err != nil {
-		serverError(w, r, err)
-		return
+		return err
 	}
 	form.confirm, form.dirty = view, true
-	render(w, r, http.StatusOK, permissionsView(d.base, current.csrf, form))
+	return render(w, r, http.StatusOK, permissionsView(d.base, current.csrf, form))
 }
 
 // checkPermissions answers a change of the editor and saves nothing. A change
@@ -586,15 +576,10 @@ func (d dashboard) askConfirmation(w http.ResponseWriter, r *http.Request, curre
 // whole form: a patch
 // replaces them, because a morph keeps the checked state and the values that
 // the browser holds.
-func (d dashboard) checkPermissions(w http.ResponseWriter, r *http.Request, current session) {
-	credential, ok := d.editable(w, r)
-	if !ok {
-		return
-	}
-	list, err := d.accounts.List(r.Context())
+func (d dashboard) checkPermissions(w http.ResponseWriter, r *http.Request, current session) error {
+	credential, list, err := d.editableWithAccounts(r)
 	if err != nil {
-		serverError(w, r, err)
-		return
+		return err
 	}
 	choice := r.Form.Get(fieldChoice)
 	if choice != "" {
@@ -602,21 +587,22 @@ func (d dashboard) checkPermissions(w http.ResponseWriter, r *http.Request, curr
 	}
 	form, err := d.editorForm(r, credential, list, r.PostForm, admin.FormError{})
 	if err != nil {
-		serverError(w, r, err)
-		return
+		return err
 	}
 	sse := datastar.NewSSE(w, r)
 	replace := datastar.WithMode(datastar.ElementPatchModeReplace)
+	path := d.credentialPath(credential.ID)
 	switch choice {
 	case choiceCopy:
 		form.dirty = true
-		_ = sse.PatchElementTempl(permissionsFields(d.credentialPath(credential.ID), current.csrf, form), replace)
-		return
+		_ = sse.PatchElementTempl(permissionsFields(path, current.csrf, form), replace)
+		return nil
 	case "":
 	default:
 		if err := sse.PatchElementTempl(editorChecks(form), replace); err != nil {
-			return
+			return nil
 		}
 	}
-	_ = sse.PatchElementTempl(editorStatus(d.credentialPath(credential.ID), form))
+	_ = sse.PatchElementTempl(editorStatus(path, form))
+	return nil
 }

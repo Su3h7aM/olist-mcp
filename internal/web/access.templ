@@ -33,7 +33,7 @@ templ accessSection(path string, block accessBlock, editable bool) {
 				}
 			</ul>
 			if editable {
-				@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(editorAddress(path, block.slugs()...)), Variant: "outline", Class: "w-20 justify-self-end sm:w-40", Attributes: editAttributes(editorAddress(path, block.slugs()...), "Edit access to "+joinNames(block.names()))}) { Edit }
+				@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(editorAddress(path, block.slugs()...)), Variant: "outline", Class: "w-20 justify-self-end sm:w-40", Attributes: editAttributes(editorAddress(path, block.slugs()...), "Edit access to "+joinNames(block.names())), Label: "Edit"})
 			}
 		</div>
 		if len(block.grants) == 0 {
@@ -58,9 +58,7 @@ templ accessSection(path string, block accessBlock, editable bool) {
 				}
 			</dl>
 			if attention := block.attention(); attention != "" {
-				@components.Notice("mt-3 text-sm") {
-					{ attention }
-				}
+				@components.Notice("mt-3 text-sm", attention)
 			}
 			@accessDetails(path, block, editable)
 		}
@@ -73,11 +71,9 @@ templ accountState(status accounts.Status) {
 	switch status {
 		case accounts.StatusActive:
 		case accounts.StatusDisabled:
-			<span class="text-muted-foreground">{ statusLabel(status) }</span>
+			<span class="text-muted-foreground">{ accountBadge(status).label }</span>
 		default:
-			@components.Notice("") {
-				{ statusLabel(status) }
-			}
+			@components.Notice("", accountBadge(status).label)
 	}
 }
 
@@ -95,7 +91,7 @@ templ accessFact(label string) {
 // levelValue is how far one level of an access reaches: the share on the first
 // line, the resources under it. Only a granted delete has a color.
 templ levelValue(access levelAccess) {
-	switch {
+	switch  {
 		case access.granted() == 0:
 			<p class="text-muted-foreground">None</p>
 		case access.level == admin.LevelRead && access.complete():

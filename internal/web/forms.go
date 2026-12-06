@@ -139,7 +139,7 @@ type changeEnd struct {
 
 // finishChange ends a change that has no form to show again: back to the page
 // with a notice, also when the object changed in the meantime.
-func (d dashboard) finishChange(w http.ResponseWriter, r *http.Request, err error, end changeEnd) {
+func (d dashboard) finishChange(w http.ResponseWriter, r *http.Request, err error, end changeEnd) error {
 	var invalid admin.FormError
 	switch {
 	case err == nil:
@@ -152,8 +152,9 @@ func (d dashboard) finishChange(w http.ResponseWriter, r *http.Request, err erro
 		d.setNotice(w, end.gone, end.subject)
 		goTo(w, r, end.home)
 	default:
-		serverError(w, r, err)
+		return err
 	}
+	return nil
 }
 
 // goTo sends the browser to target. A redirect from an event stream needs an
@@ -169,17 +170,16 @@ func goTo(w http.ResponseWriter, r *http.Request, target string) {
 
 // finishForm patches the notes of a rejected Datastar form. A plain POST
 // gets the full page. Errors outside the form go through finishChange.
-func (d dashboard) finishForm(w http.ResponseWriter, r *http.Request, err error, end changeEnd, spec formSpec, page func(formState)) {
+func (d dashboard) finishForm(w http.ResponseWriter, r *http.Request, err error, end changeEnd, spec formSpec, page func(formState) error) error {
 	form, ok := spec.rejected(r, err)
 	if !ok {
-		d.finishChange(w, r, err, end)
-		return
+		return d.finishChange(w, r, err, end)
 	}
 	if form.inPlace {
 		_ = datastar.NewSSE(w, r).PatchElementTempl(validationNotes(form), datastar.WithMode(datastar.ElementPatchModeReplace))
-		return
+		return nil
 	}
-	page(form)
+	return page(form)
 }
 
 var syncFieldNote = "const field = document.getElementById(el.id.slice(0, -5)); if (!field) return; " +
@@ -194,19 +194,17 @@ func focusField(name string) string {
 	return "(" + name + ".matches('fieldset') ? " + name + ".elements[0] : " + name + ").focus()"
 }
 
-// invalidForm answers a form that the dashboard did not send.
-func invalidForm(w http.ResponseWriter) {
-	http.Error(w, "Invalid form", http.StatusBadRequest)
-}
+// errInvalidForm answers a form that the dashboard did not send.
+var errInvalidForm = statusError{http.StatusBadRequest, "Invalid form"}
 
 // showAgain answers a form POST with new content: a Datastar request replaces
 // the element of the fragment, a plain POST runs page.
-func showAgain(w http.ResponseWriter, r *http.Request, fragment templ.Component, page func()) {
+func showAgain(w http.ResponseWriter, r *http.Request, fragment templ.Component, page func() error) error {
 	if datastarRequest(r) {
 		_ = datastar.NewSSE(w, r).PatchElementTempl(fragment, datastar.WithMode(datastar.ElementPatchModeReplace))
-		return
+		return nil
 	}
-	page()
+	return page()
 }
 
 func datastarRequest(r *http.Request) bool {

@@ -12,6 +12,16 @@ import (
 //go:embed assets/*
 var assetFiles embed.FS
 
+// iconSprite is the Solar icon sprite. Every document carries it once, so that
+// an icon is a same-document <use> that needs no request and no CSP exception.
+var iconSprite = func() string {
+	sprite, err := assetFiles.ReadFile("assets/icons.svg")
+	if err != nil {
+		panic(err)
+	}
+	return string(sprite)
+}()
+
 // assetVersions is a content hash of each asset, by file name.
 var assetVersions = fingerprints()
 

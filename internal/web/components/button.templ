@@ -8,12 +8,20 @@ templ Button(args ButtonArgs) {
 		}
 	}}
 	<button type={ kind } class={ buttonClasses(args.Variant, args.Size, args.Class) } disabled?={ args.Disabled } { args.Attributes... }>
+		if args.Icon != "" {
+			@Icon(args.Icon, "")
+		}
+		{ args.Label }
 		{ children... }
 	</button>
 }
 
 templ LinkButton(args LinkButtonArgs) {
 	<a href={ args.Href } class={ buttonClasses(args.Variant, args.Size, args.Class) } { args.Attributes... }>
+		if args.Icon != "" {
+			@Icon(args.Icon, "")
+		}
+		{ args.Label }
 		{ children... }
 	</a>
 }

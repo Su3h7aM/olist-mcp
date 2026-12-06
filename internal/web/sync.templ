@@ -15,7 +15,7 @@ templ syncView(base, csrf, title string, list []admin.AccountSync, now time.Time
 	@layout(page{base: base, title: title, csrf: csrf, section: sectionSync, interactive: true, detail: detail}) {
 		<section aria-labelledby="sync-title" class="rounded-xl border bg-card shadow-sm">
 			@listHeader("sync-title", "Sync", syncSummary(list)) {
-				@addAccountLink(base + "/add", syncAddQuery)
+				@addAccountLink(base+"/add", syncAddQuery)
 			}
 			@syncList(base, list)
 			<div id="sync-live" { livePoll(base+"/sync/live", fastPoll)... }></div>
@@ -118,23 +118,22 @@ templ syncBadge(account admin.AccountSync) {
 		case admin.HealthBlocked, admin.HealthDisabled:
 			@statusBadge(account.Account.Status)
 		default:
-			{{ label, tone := syncHealth(account.Health()) }}
-			@components.Badge(tone) {
-				{ label }
-			}
+			@components.Badge(syncHealth(account.Health()).tone, syncHealth(account.Health()).label)
 	}
 }
 
 // syncDetail is everything about the sync of one account: why it does not run
 // with the next action, each resource, and the failed attempts.
 templ syncDetail(base, csrf string, account admin.AccountSync, now time.Time, note notice, problem string) {
- @toasts(note)
- if problem != "" {
-   <div class={ components.Section }>
-     @errorPanel("") { { problem } }
-   </div>
- }
- @syncDetailContent(base, csrf, account, now)
+	@toasts(note)
+	if problem != "" {
+		<div class={ components.Section }>
+			@errorPanel("") {
+				{ problem }
+			}
+		</div>
+	}
+	@syncDetailContent(base, csrf, account, now)
 }
 
 templ syncDetailContent(base, csrf string, account admin.AccountSync, now time.Time) {
@@ -160,15 +159,15 @@ templ syncDetailContent(base, csrf string, account admin.AccountSync, now time.T
 		if title != "" {
 			<div class={ components.Section, components.Separated, components.ActionRow }>
 				<p class="min-w-0 text-sm"><span class="font-medium">{ title }.</span> <span class="text-muted-foreground">{ text }</span></p>
-				switch {
+				switch  {
 					case needsNewCredentials(summary):
-						@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(path), Class: components.Action, Attributes: openDetail(path)}) { Open account }
+						@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(path), Class: components.Action, Attributes: openDetail(path), Label: "Open account"})
 					case summary.Status == accounts.StatusDisabled:
-						@enableButton(path, csrf, "outline")
+						@postButton(path+"/enable", csrf, "outline", "Enable account")
 					case summary.Status == accounts.StatusPendingAuthorization:
-						@authorizeButton(path, csrf, "default") { Authorize in Olist }
+						@postButton(path+"/authorize", csrf, "default", "Authorize in Olist")
 					case summary.Status == accounts.StatusReauthorizationRequired:
-						@authorizeButton(path, csrf, "default") { Reauthorize in Olist }
+						@postButton(path+"/authorize", csrf, "default", "Reauthorize in Olist")
 				}
 			</div>
 		}
@@ -181,49 +180,49 @@ templ syncDetailContent(base, csrf string, account admin.AccountSync, now time.T
 				}
 			</div>
 		}
-    @syncUnavailable(base, csrf, account)
+		@syncUnavailable(base, csrf, account)
 		<ul class={ components.Separated, "divide-y empty:hidden" }>
 			for _, resource := range account.Resources {
-        if resource.Failure != admin.SyncUnavailable {
-				  @syncResource(resource, now)
-        }
+				if resource.Failure != admin.SyncUnavailable {
+					@syncResource(resource, now)
+				}
 			}
 		</ul>
 		<div class={ components.Section, components.Separated, components.ActionRow }>
 			// A patch keeps the text that the script wrote.
 			<p class={ "min-w-0", components.Hint } data-text="'This view updates by itself.'" data-ignore-morph>Reload the page to update the ages.</p>
 			if !needsNewCredentials(summary) {
-				@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(path), Variant: "outline", Class: components.Action, Attributes: openDetail(path)}) { Open account }
+				@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(path), Variant: "outline", Class: components.Action, Attributes: openDetail(path), Label: "Open account"})
 			}
 		</div>
 	</div>
 }
 
 templ syncUnavailable(base, csrf string, account admin.AccountSync) {
- if hasUnavailable(account) {
-   {{ path := base + "/sync/" + account.Account.Slug + "/retry" }}
-   <section aria-labelledby="sync-unavailable-title" class={ components.Section, components.Separated, "grid gap-2" }>
-     <h3 id="sync-unavailable-title" class="text-sm font-medium">Unavailable in Olist</h3>
-     <p class={ components.Hint }>The sync checks these resources once a week while the account is active.</p>
-     <ul class="divide-y">
-       for _, resource := range account.Resources {
-         if unavailableResource(resource) {
-           {{ label := unavailableLabel(resource) }}
-           <li class={ components.ActionRow, "py-2" }>
-             <span class="min-w-0 break-words text-sm">{ label }</span>
-             if account.Account.Status == accounts.StatusActive && !account.Paused {
-               <form method="post" action={ templ.SafeURL(path) } data-on:submit__prevent={ dialogPost(path) }>
-                 @formToken(csrf)
-                 <input type="hidden" name="resource" value={ resource.Resource }/>
-                 @components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: components.Action, Attributes: templ.Attributes{"aria-label": "Retry " + label + " now"}}) { Retry now }
-               </form>
-             }
-           </li>
-         }
-       }
-     </ul>
-   </section>
- }
+	if hasUnavailable(account) {
+		{{ path := base + "/sync/" + account.Account.Slug + "/retry" }}
+		<section aria-labelledby="sync-unavailable-title" class={ components.Section, components.Separated, "grid gap-2" }>
+			<h3 id="sync-unavailable-title" class="text-sm font-medium">Unavailable in Olist</h3>
+			<p class={ components.Hint }>The sync checks these resources once a week while the account is active.</p>
+			<ul class="divide-y">
+				for _, resource := range account.Resources {
+					if unavailableResource(resource) {
+						{{ label := unavailableLabel(resource) }}
+						<li class={ components.ActionRow, "py-2" }>
+							<span class="min-w-0 break-words text-sm">{ label }</span>
+							if account.Account.Status == accounts.StatusActive && !account.Paused {
+								<form method="post" action={ templ.SafeURL(path) } data-on:submit__prevent={ dialogPost(path) }>
+									@formToken(csrf)
+									<input type="hidden" name="resource" value={ resource.Resource }/>
+									@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: components.Action, Attributes: templ.Attributes{"aria-label": "Retry " + label + " now"}, Label: "Retry now"})
+								</form>
+							}
+						</li>
+					}
+				}
+			</ul>
+		</section>
+	}
 }
 
 // syncResource is one resource of an account: what the replica holds, and
@@ -232,9 +231,7 @@ templ syncResource(resource admin.ResourceSync, now time.Time) {
 	<li id={ "sync-resource-" + resource.Resource } class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 px-4 py-3 sm:grid-cols-[minmax(7rem,1fr)_7rem_minmax(0,3fr)] sm:px-6">
 		<h3 class="text-sm font-medium">{ resourceLabel(resource.Resource) }</h3>
 		<span class="justify-self-end sm:justify-self-start">
-			@components.Badge(syncStateTone(resource.State)) {
-				{ syncStateLabel(resource.State) }
-			}
+			@components.Badge(syncStateBadge(resource.State).tone, syncStateBadge(resource.State).label)
 		</span>
 		<div class="col-span-2 grid min-w-0 gap-1.5 text-sm text-muted-foreground tabular-nums empty:hidden sm:col-span-1">
 			if load := resource.Load; load != nil {

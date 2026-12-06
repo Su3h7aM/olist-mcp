@@ -1,9 +1,6 @@
 package web
 
-import (
-	"github.com/Su3h7aM/olist-mcp/internal/web/components"
-	"github.com/Su3h7aM/olist-mcp/internal/web/components/solar"
-)
+import "github.com/Su3h7aM/olist-mcp/internal/web/components"
 
 // page holds what every page layout needs. csrf is set only for a signed-in
 // operator, and then the header shows Sign out and the dashboard navigates in
@@ -13,9 +10,9 @@ import (
 // succeeded sets it to the next URL, because a redirect from an event stream
 // needs an inline script, which the CSP blocks (see navigationAttributes).
 type page struct {
-	base  string
-	title string
-	csrf  string
+	base      string
+	title     string
+	csrf      string
 	themeForm themeForm
 	// section marks the current entry of the main navigation.
 	section     section
@@ -84,10 +81,11 @@ templ document(p page) {
 			class="min-h-screen bg-background font-sans text-foreground"
 			{ navigationAttributes(inPlace, p.base)... }
 		>
+			@templ.Raw(iconSprite)
 			<header class={ "border-b bg-card", components.Gutter }>
 				<div class={ components.Column, "flex h-16 items-center justify-between gap-3" }>
 					<a class="flex items-center gap-2 rounded-sm text-sm font-semibold tracking-tight outline-none focus-visible:ring-2 focus-visible:ring-ring" href={ templ.SafeURL(p.base + "/") }>
-						@solar.Server("size-6 shrink-0")
+						@components.Icon("server", "size-6 shrink-0")
 						Olist Gateway
 					</a>
 					<div class="flex items-center gap-1 sm:gap-2">
@@ -103,7 +101,7 @@ templ document(p page) {
 						if p.csrf != "" {
 							<form method="post" action={ templ.SafeURL(p.base + "/logout") }>
 								@formToken(p.csrf)
-								@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Size: "sm"}) { Sign out }
+								@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Size: "sm", Label: "Sign out"})
 							</form>
 						}
 					</div>
@@ -155,11 +153,11 @@ templ pageContent(p page, arrival string) {
 // dialog, so it also shows over the dialog of a row.
 templ problemDialog() {
 	@components.Dialog("problem", "problem-title", "problem-text", false) {
-		@components.DialogTitle("problem-title") { The dashboard did not answer }
-		@components.DialogDescription("problem-text") { Reload the page. If you made a change, check that it is saved. }
+		@components.DialogTitle("problem-title", "The dashboard did not answer")
+		@components.DialogDescription("problem-text", "Reload the page. If you made a change, check that it is saved.")
 		@components.DialogFooter() {
-			@components.Button(components.ButtonArgs{Variant: "outline", Attributes: templ.Attributes{"data-on:click": components.DialogClose}}) { Close }
-			@components.Button(components.ButtonArgs{Attributes: templ.Attributes{"data-on:click": "window.location.reload()", "autofocus": true}}) { Reload }
+			@components.Button(components.ButtonArgs{Variant: "outline", Attributes: templ.Attributes{"data-on:click": components.DialogClose}, Label: "Close"})
+			@components.Button(components.ButtonArgs{Attributes: templ.Attributes{"data-on:click": "window.location.reload()", "autofocus": true}, Label: "Reload"})
 		}
 	}
 }
@@ -170,11 +168,11 @@ templ discardDialog() {
 		Attributes: templ.Attributes{"data-on:close": keepChanges},
 	}) {
 		<div class="p-6">
-			@components.DialogTitle(discardDialogID + "-title") { Discard changes? }
-			@components.DialogDescription(discardDialogID + "-text") { Your changes will be lost. }
+			@components.DialogTitle(discardDialogID + "-title", "Discard changes?")
+			@components.DialogDescription(discardDialogID + "-text", "Your changes will be lost.")
 			@components.DialogFooter() {
-				@components.Button(components.ButtonArgs{Variant: "outline", Class: "border-input", Attributes: templ.Attributes{"data-on:click": components.DialogClose, "autofocus": true}}) { Keep editing }
-				@components.Button(components.ButtonArgs{Variant: "destructive", Attributes: templ.Attributes{"data-on:click": discardChanges}}) { Discard changes }
+				@components.Button(components.ButtonArgs{Variant: "outline", Class: "border-input", Attributes: templ.Attributes{"data-on:click": components.DialogClose, "autofocus": true}, Label: "Keep editing"})
+				@components.Button(components.ButtonArgs{Variant: "destructive", Attributes: templ.Attributes{"data-on:click": discardChanges}, Label: "Discard changes"})
 			}
 		</div>
 	}
@@ -193,7 +191,7 @@ templ mainNav(p page) {
 				} else {
 					<span>Pages</span>
 				}
-				@solar.ArrowDown("size-4 shrink-0 [details[open]>summary>&]:rotate-180")
+				@components.Icon("arrow-down", "size-4 shrink-0 [details[open]>summary>&]:rotate-180")
 			</summary>
 			<div class="grid gap-1 pb-1">
 				@mainNavLinks(p, "rounded-md px-3 hover:bg-accent aria-[current=page]:bg-accent")
@@ -225,7 +223,7 @@ templ notFound(base, csrf string, theme themeForm) {
 				<p class="font-mono text-sm text-muted-foreground">404</p>
 				<h1 tabindex="-1" class="text-2xl font-semibold tracking-tight outline-none">Page not found</h1>
 				<p class="text-sm text-muted-foreground">This page does not exist.</p>
-				@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(base + "/"), Variant: "outline", Class: "mt-2"}) { Back to accounts }
+				@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(base + "/"), Variant: "outline", Class: "mt-2", Label: "Back to accounts"})
 			</div>
 		</div>
 	}

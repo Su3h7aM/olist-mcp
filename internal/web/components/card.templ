@@ -1,33 +1,15 @@
 package components
 
-// The card parts follow DatastarUI components/card.
-
-templ Card(class string, attributes templ.Attributes) {
-	<div data-slot="card" class={ cn("bg-card text-card-foreground flex flex-col gap-6 rounded-xl border py-6 shadow-sm", class) } { attributes... }>
-		{ children... }
-	</div>
-}
-
-templ CardHeader(class string) {
-	<div data-slot="card-header" class={ cn("grid auto-rows-min items-start gap-1.5 px-6", class) }>
-		{ children... }
-	</div>
-}
-
-templ CardTitle(class string) {
-	<h2 data-slot="card-title" class={ cn("leading-none font-semibold", class) }>
-		{ children... }
-	</h2>
-}
-
-templ CardDescription(class string) {
-	<p data-slot="card-description" class={ cn("text-muted-foreground text-sm", class) }>
-		{ children... }
-	</p>
-}
-
-templ CardContent(class string) {
-	<div data-slot="card-content" class={ cn("px-6", class) }>
-		{ children... }
+// Card is the single panel of the sign-in and authorization pages. It follows
+// DatastarUI components/card; the children are its content.
+templ Card(class, title, description string, alert bool) {
+	<div class={ cn("bg-card text-card-foreground flex w-full flex-col gap-6 rounded-xl border py-6 shadow-sm", class) }>
+		<div class="grid auto-rows-min items-start gap-1.5 px-6">
+			<h2 class="text-xl leading-none font-semibold">{ title }</h2>
+			<p class="text-muted-foreground text-sm" role?={ alert }>{ description }</p>
+		</div>
+		<div class="px-6">
+			{ children... }
+		</div>
 	</div>
 }

@@ -1,40 +1,31 @@
 package web
 
-import (
-	"github.com/Su3h7aM/olist-mcp/internal/web/components"
-	"github.com/Su3h7aM/olist-mcp/internal/web/components/solar"
-)
+import "github.com/Su3h7aM/olist-mcp/internal/web/components"
 
 // signIn is the sign-in page. next is the page that follows the sign-in.
 templ signIn(base, csrf, next, username, problem string, note notice) {
 	@layout(page{base: base, title: "Sign in", themeForm: themeForm{csrf: csrf, next: next, login: true}}) {
 		<div class="grid min-h-[70vh] place-items-center">
-			@components.Card("w-full max-w-sm", nil) {
-				@components.CardHeader("") {
-					@components.CardTitle("text-xl") { Sign in }
-					@components.CardDescription("") { Manage the Olist accounts of this gateway. }
-				}
-				@components.CardContent("") {
-					<form method="post" action={ templ.SafeURL(base + "/login") } novalidate class="grid gap-5">
-						@formToken(csrf)
-						<input type="hidden" name={ returnField } value={ next }/>
-						if !note.empty() {
-							<p class="rounded-lg border border-success/40 bg-success/10 px-3 py-2 text-sm text-foreground" role="status">{ note.text() }</p>
-						}
-						if problem != "" {
-							<p id="login-problem" class="text-sm text-destructive" role="alert">{ problem }</p>
-						}
-						<div class={ components.Field }>
-							@components.Label("username", "") { Username }
-							@components.Input(components.InputArgs{ID: "username", Name: "username", Value: username, Autocomplete: "username", Required: true, Invalid: problem != "" && username == "", DescribedBy: problemID(problem, "login-problem"), Focus: username == "", Icon: solar.User(), Attributes: templ.Attributes{"maxlength": "64"}})
-						</div>
-						<div class={ components.Field }>
-							@components.Label("password", "") { Password }
-							@components.Input(components.InputArgs{ID: "password", Name: "password", Type: "password", Autocomplete: "current-password", Required: true, Invalid: problem != "", DescribedBy: problemID(problem, "login-problem"), Focus: username != "", Icon: solar.LockKeyhole()})
-						</div>
-						@components.Button(components.ButtonArgs{Type: "submit", Class: "w-full"}) { Sign in }
-					</form>
-				}
+			@components.Card("max-w-sm", "Sign in", "Manage the Olist accounts of this gateway.", false) {
+				<form method="post" action={ templ.SafeURL(base + "/login") } novalidate class="grid gap-5">
+					@formToken(csrf)
+					<input type="hidden" name={ returnField } value={ next }/>
+					if !note.empty() {
+						<p class="rounded-lg border border-success/40 bg-success/10 px-3 py-2 text-sm text-foreground" role="status">{ note.text() }</p>
+					}
+					if problem != "" {
+						<p id="login-problem" class="text-sm text-destructive" role="alert">{ problem }</p>
+					}
+					<div class={ components.Field }>
+						@components.Label("username", "", "Username")
+						@components.Input(components.InputArgs{ID: "username", Name: "username", Value: username, Autocomplete: "username", Required: true, Invalid: problem != "" && username == "", DescribedBy: problemID(problem, "login-problem"), Focus: username == "", Icon: components.Icon("user", ""), Attributes: templ.Attributes{"maxlength": "64"}})
+					</div>
+					<div class={ components.Field }>
+						@components.Label("password", "", "Password")
+						@components.Input(components.InputArgs{ID: "password", Name: "password", Type: "password", Autocomplete: "current-password", Required: true, Invalid: problem != "", DescribedBy: problemID(problem, "login-problem"), Focus: username != "", Icon: components.Icon("lock-keyhole", "")})
+					</div>
+					@components.Button(components.ButtonArgs{Type: "submit", Class: "w-full", Label: "Sign in"})
+				</form>
 			}
 		</div>
 	}

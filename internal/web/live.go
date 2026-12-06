@@ -29,7 +29,7 @@ const livePollMarker = "data-live-poll"
 // passive is authenticated for a request that the page sends by itself. It is
 // no activity of the operator, so it does not extend the session: an
 // unattended page still signs out.
-func (d dashboard) passive(next func(http.ResponseWriter, *http.Request, session)) http.HandlerFunc {
+func (d dashboard) passive(next handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		token := d.readCookie(r, "session")
 		err := d.users.Active(r.Context(), token)
@@ -42,7 +42,7 @@ func (d dashboard) passive(next func(http.ResponseWriter, *http.Request, session
 			return
 		}
 		d.datastarPolicy(w)
-		next(w, r, session{token: token, csrf: admin.SessionCSRF(token)})
+		d.answer(w, r, next(w, r, session{token: token, csrf: admin.SessionCSRF(token)}))
 	}
 }
 
@@ -71,12 +71,29 @@ func readingOlder(rows, more string, size int) string {
 		" || document.querySelector('#" + more + " a')?.getBoundingClientRect().top < innerHeight"
 }
 
-// patchLive answers a poll: each component replaces the element with its ID.
-func patchLive(w http.ResponseWriter, r *http.Request, components ...templ.Component) {
-	stream := datastar.NewSSE(w, r)
-	for _, component := range components {
-		if stream.PatchElementTempl(component) != nil {
-			return
+// statusError ends a request with a status and no page; text, when set, is the
+// body.
+type statusError struct {
+	status int
+	text   string
+}
+
+func (e statusError) Error() string { return e.text }
+
+// live is the route of a poll. build gives the parts that each replace the
+// element with their ID.
+func live(build func(*http.Request, session) ([]templ.Component, error)) handler {
+	return func(w http.ResponseWriter, r *http.Request, current session) error {
+		parts, err := build(r, current)
+		if err != nil {
+			return err
 		}
+		stream := datastar.NewSSE(w, r)
+		for _, part := range parts {
+			if stream.PatchElementTempl(part) != nil {
+				break
+			}
+		}
+		return nil
 	}
 }

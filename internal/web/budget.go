@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
@@ -12,6 +13,7 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 	"github.com/Su3h7aM/olist-mcp/internal/web/components"
 	"github.com/a-h/templ"
+	"github.com/starfederation/datastar-go/datastar"
 )
 
 // budgetInput is what the budget form holds: the text that the operator
@@ -120,51 +122,46 @@ func (input budgetInput) removeRow(text string) (budgetInput, bool) {
 	return input, true
 }
 
-func (d dashboard) editBudget(w http.ResponseWriter, r *http.Request, current session) {
+func (d dashboard) editBudget(w http.ResponseWriter, r *http.Request, current session) error {
 	slug := r.PathValue("slug")
 	input, ok := budgetInputFrom(r.PostForm)
 	if !ok {
-		invalidForm(w)
-		return
+		return errInvalidForm
 	}
 	err := d.accounts.EditBudget(r.Context(), current.operator(r), slug, admin.BudgetForm(input))
-	d.finishForm(w, r, err, d.accountEnd(noticeBudget, slug), budgetSpecFor(len(input.Rows)), func(form formState) {
-		d.showAccount(w, r, current, http.StatusBadRequest, accountForms{budget: budgetState{formState: form, input: input, submitted: true, previewOpen: r.PostForm.Get("preview_open") == "true"}})
+	return d.finishForm(w, r, err, d.accountEnd(noticeBudget, slug), budgetSpecFor(len(input.Rows)), func(form formState) error {
+		return d.showAccount(w, r, current, http.StatusBadRequest, accountForms{budget: budgetState{formState: form, input: input, submitted: true, previewOpen: r.PostForm.Get("preview_open") == "true"}})
 	})
 }
 
 // budgetRows adds a row to the budget form or removes one, and shows the form
 // again with the other values as they are. It saves nothing.
-func (d dashboard) budgetRows(w http.ResponseWriter, r *http.Request, current session) {
+func (d dashboard) budgetRows(w http.ResponseWriter, r *http.Request, current session) error {
 	input, ok := budgetInputFrom(r.PostForm)
 	if !ok {
-		invalidForm(w)
-		return
+		return errInvalidForm
 	}
 	list, err := d.accounts.List(r.Context())
 	if err != nil {
-		serverError(w, r, err)
-		return
+		return err
 	}
 	account, ok := findAccount(list, r.PathValue("slug"))
 	if !ok {
-		d.notFound(w, r)
-		return
+		return storage.ErrNotFound
 	}
 	usage := d.accountBudget(account)
 	input.Mode = admin.BudgetModeSchedule
 	if query := r.URL.Query(); query.Has(budgetRemoveQuery) {
 		if input, ok = input.removeRow(query.Get(budgetRemoveQuery)); !ok {
-			invalidForm(w)
-			return
+			return errInvalidForm
 		}
 	} else {
 		input.Rows = append(input.Rows, admin.BudgetRow{})
 	}
 	state := budgetState{formState: formState{formSpec: budgetSpecFor(len(input.Rows))}, input: input, submitted: true, dirty: true, previewOpen: r.PostForm.Get("preview_open") == "true"}
 	fragment := budgetForm(d.accountPath(account.Slug), current.csrf, usage, state)
-	showAgain(w, r, fragment, func() {
-		d.showAccount(w, r, current, http.StatusOK, accountForms{budget: state})
+	return showAgain(w, r, fragment, func() error {
+		return d.showAccount(w, r, current, http.StatusOK, accountForms{budget: state})
 	})
 }
 
@@ -355,3 +352,68 @@ const budgetRangeFocus = `if (!el.classList.contains('sr-only') || evt.target.ta
 	if (!panel.matches(':popover-open')) panel.showPopover();
 	const name = evt.target.id === panel.dataset.start ? 'start' : 'end';
 	panel.querySelector('[data-range-draft="' + name + '"]').focus()`
+
+func budgetPreviewAction(path string) string { return path + "/budget/preview" }
+
+func budgetPreviewOnInput(path, draft string) string {
+	return `el.isConnected && el.elements.mode.value === 'schedule' && ` + postForm(budgetPreviewAction(path)+"?draft="+draft)
+}
+
+func (d dashboard) previewBudget(w http.ResponseWriter, r *http.Request, current session) error {
+	input, ok := budgetInputFrom(r.PostForm)
+	if !ok {
+		return errInvalidForm
+	}
+	input.Mode = admin.BudgetModeSchedule
+	if datastarRequest(r) {
+		draft := r.URL.Query().Get("draft")
+		if draft == "" || strings.Trim(draft, "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567") != "" {
+			return errInvalidForm
+		}
+		// A preview can arrive after a row action replaces its form.
+		selector := `[data-budget-draft="` + draft + `"] #budget-preview`
+		_ = datastar.NewSSE(w, r).PatchElementTempl(budgetPreview(input), datastar.WithSelector(selector), datastar.WithMode(datastar.ElementPatchModeReplace))
+		return nil
+	}
+	state := budgetState{formState: formState{formSpec: budgetSpecFor(len(input.Rows))}, input: input, submitted: true, dirty: true}
+	return d.showAccount(w, r, current, http.StatusOK, accountForms{budget: state})
+}
+
+const (
+	budgetBaseBand      = "budget-band-base"
+	budgetExceptionBand = "budget-band-exception"
+	budgetOverlapBand   = "budget-band-overlap"
+)
+
+var budgetAxis = [...]accounts.TimeOfDay{0, accounts.DayEnd / 4, accounts.DayEnd / 2, accounts.DayEnd * 3 / 4, accounts.DayEnd}
+
+func percentText(percent int) string { return strconv.Itoa(percent) + "%" }
+
+type budgetPreviewDay struct {
+	day      time.Weekday
+	segments []accounts.Segment
+}
+
+func budgetPreviewDays(week accounts.Timeline) [7]budgetPreviewDay {
+	var days [7]budgetPreviewDay
+	for i, day := range accounts.WeekFromMonday {
+		days[i].day = day
+		end := 0
+		for end < len(week) && week[end].Day == day {
+			end++
+		}
+		days[i].segments, week = week[:end], week[end:]
+	}
+	return days
+}
+
+func budgetBand(segment accounts.Segment) (class, kind, text string) {
+	switch {
+	case segment.Overlap:
+		return budgetOverlapBand, "Overlap", "Overlap"
+	case segment.Row != 0:
+		return budgetExceptionBand, "Exception window", percentText(segment.Percent)
+	default:
+		return budgetBaseBand, "Base share", percentText(segment.Percent)
+	}
+}

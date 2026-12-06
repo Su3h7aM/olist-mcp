@@ -1,6 +1,5 @@
 package components
 
-
 // Modal is the dialog without padding. Its children fill it, so that a click
 // that reaches the dialog itself came from the backdrop.
 templ Modal(args ModalArgs) {
@@ -31,14 +30,15 @@ templ Dialog(id, labelledBy, describedBy string, open bool) {
 	}
 }
 
-templ DialogTitle(id string) {
-	<h2 id={ id } data-slot="dialog-title" class="text-lg leading-none font-semibold break-words">{ children... }</h2>
+templ DialogTitle(id, text string) {
+	<h2 id={ id } data-slot="dialog-title" class="text-lg leading-none font-semibold break-words">{ text }</h2>
 }
 
-templ DialogDescription(id string) {
-	<p id={ id } data-slot="dialog-description" class="mt-2 text-sm text-muted-foreground">{ children... }</p>
+templ DialogDescription(id, text string) {
+	<p id={ id } data-slot="dialog-description" class="mt-2 text-sm text-muted-foreground">{ text }</p>
 }
 
 templ DialogFooter() {
-	<div data-slot="dialog-footer" class="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">{ children... }</div>
+	<div data-slot="dialog-footer" class="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">{ children... }
+</div>
 }

@@ -17,20 +17,20 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/web/components"
 )
 
-func (d dashboard) syncPage(w http.ResponseWriter, r *http.Request, current session) {
-	list, now, ok := d.loadSync(w, r)
-	if !ok {
-		return
+func (d dashboard) syncPage(w http.ResponseWriter, r *http.Request, current session) error {
+	list, now, err := d.loadSync(r)
+	if err != nil {
+		return err
 	}
-	render(w, r, http.StatusOK, syncView(d.base, current.csrf, "Sync", list, now, nil))
+	return render(w, r, http.StatusOK, syncView(d.base, current.csrf, "Sync", list, now, nil))
 }
 
 // syncDetailPage is the sync of one account, in a dialog over the Sync list.
-func (d dashboard) syncDetailPage(w http.ResponseWriter, r *http.Request, current session) {
-	d.showSyncDetail(w, r, current, http.StatusOK, "")
+func (d dashboard) syncDetailPage(w http.ResponseWriter, r *http.Request, current session) error {
+	return d.showSyncDetail(w, r, current, http.StatusOK, "")
 }
 
-func (d dashboard) retryUnavailableResource(w http.ResponseWriter, r *http.Request, current session) {
+func (d dashboard) retryUnavailableResource(w http.ResponseWriter, r *http.Request, current session) error {
 	slug := r.PathValue("slug")
 	err := d.sync.RetryUnavailableResource(r.Context(), current.operator(r), slug, r.PostForm.Get("resource"))
 	var invalid admin.FormError
@@ -38,27 +38,24 @@ func (d dashboard) retryUnavailableResource(w http.ResponseWriter, r *http.Reque
 	case err == nil:
 		d.setNotice(w, noticeSyncRetry, slug)
 		goTo(w, r, d.base+"/sync/"+slug)
-	case errors.Is(err, storage.ErrNotFound):
-		d.notFound(w, r)
+		return nil
 	case errors.As(err, &invalid):
-		d.showSyncDetail(w, r, current, http.StatusBadRequest, invalid.Message)
+		return d.showSyncDetail(w, r, current, http.StatusBadRequest, invalid.Message)
 	case errors.Is(err, storage.ErrSyncNotUnavailable):
-		d.showSyncDetail(w, r, current, http.StatusConflict, "This resource cannot be retried now.")
-	default:
-		serverError(w, r, err)
+		return d.showSyncDetail(w, r, current, http.StatusConflict, "This resource cannot be retried now.")
 	}
+	return err
 }
 
-func (d dashboard) showSyncDetail(w http.ResponseWriter, r *http.Request, current session, status int, problem string) {
-	list, now, ok := d.loadSync(w, r)
-	if !ok {
-		return
+func (d dashboard) showSyncDetail(w http.ResponseWriter, r *http.Request, current session, status int, problem string) error {
+	list, now, err := d.loadSync(r)
+	if err != nil {
+		return err
 	}
 	slug := r.PathValue("slug")
 	at := findSync(list, slug)
 	if at < 0 {
-		d.notFound(w, r)
-		return
+		return storage.ErrNotFound
 	}
 	account := list[at]
 	note := d.takeNotice(w, r, accountNames([]storage.AccountSummary{account.Account}))
@@ -69,33 +66,29 @@ func (d dashboard) showSyncDetail(w http.ResponseWriter, r *http.Request, curren
 		width: components.SyncDetailDialog,
 		body:  syncDetail(d.base, current.csrf, account, now, note, problem),
 	}
-	d.showDetail(w, r, view, func(dialog templ.Component) {
-		render(w, r, status, syncView(d.base, current.csrf, view.title, list, now, dialog))
+	return d.showDetail(w, r, view, func(dialog templ.Component) error {
+		return render(w, r, status, syncView(d.base, current.csrf, view.title, list, now, dialog))
 	})
 }
 
-// syncLive patches the summary and the rows of the Sync list.
-func (d dashboard) syncLive(w http.ResponseWriter, r *http.Request, _ session) {
-	list, _, ok := d.loadSync(w, r)
-	if !ok {
-		return
-	}
-	patchLive(w, r, listDescription("sync-title", syncSummary(list)), syncRows(d.base, list))
+// syncLive is the poll of the summary and the rows of the Sync list.
+func (d dashboard) syncLive(r *http.Request, _ session) ([]templ.Component, error) {
+	list, _, err := d.loadSync(r)
+	return []templ.Component{listDescription("sync-title", syncSummary(list)), syncRows(d.base, list)}, err
 }
 
-// syncDetailLive patches the open dialog of one account. An account that is
-// gone leaves the dialog as it is.
-func (d dashboard) syncDetailLive(w http.ResponseWriter, r *http.Request, current session) {
-	list, now, ok := d.loadSync(w, r)
-	if !ok {
-		return
+// syncDetailLive is the poll of the open dialog of one account. An account that
+// is gone leaves the dialog as it is.
+func (d dashboard) syncDetailLive(r *http.Request, current session) ([]templ.Component, error) {
+	list, now, err := d.loadSync(r)
+	if err != nil {
+		return nil, err
 	}
 	at := findSync(list, r.PathValue("slug"))
 	if at < 0 {
-		w.WriteHeader(http.StatusNoContent)
-		return
+		return nil, statusError{status: http.StatusNoContent}
 	}
-	patchLive(w, r, syncDetailContent(d.base, current.csrf, list[at], now))
+	return []templ.Component{syncDetailContent(d.base, current.csrf, list[at], now)}, nil
 }
 
 // findSync is the index of the account in list, or -1.
@@ -104,15 +97,11 @@ func findSync(list []admin.AccountSync, slug string) int {
 }
 
 // loadSync reads the sync of every account, in the order of account lists.
-func (d dashboard) loadSync(w http.ResponseWriter, r *http.Request) ([]admin.AccountSync, time.Time, bool) {
+func (d dashboard) loadSync(r *http.Request) ([]admin.AccountSync, time.Time, error) {
 	now := time.Now()
 	list, err := d.sync.Status(r.Context(), now)
-	if err != nil {
-		serverError(w, r, err)
-		return nil, now, false
-	}
 	slices.SortStableFunc(list, func(a, b admin.AccountSync) int { return compareAccounts(a.Account, b.Account) })
-	return list, now, true
+	return list, now, err
 }
 
 func syncAccountName(account admin.AccountSync) string { return account.Account.Name }
@@ -322,18 +311,33 @@ func grouped(n int64) string {
 	return text
 }
 
-// syncHealth is the label and the tone of the badge of an account that can
-// sync. A blocked or disabled account shows its account status instead.
-func syncHealth(health admin.SyncHealth) (label, tone string) {
+// syncStates are the badges of the states of a resource. An unknown state
+// counts as not started.
+var syncStates = map[admin.SyncState]badge{
+	admin.SyncCurrent:    {"Current", "success"},
+	admin.SyncBehind:     {"Behind", "warning"},
+	admin.SyncIncomplete: {"Incomplete", "warning"},
+}
+
+func syncStateBadge(state admin.SyncState) badge {
+	if found, ok := syncStates[state]; ok {
+		return found
+	}
+	return badge{"Not started", "muted"}
+}
+
+// syncHealth is the badge of an account that can sync. A blocked or disabled
+// account shows its account status instead.
+func syncHealth(health admin.SyncHealth) badge {
 	switch health {
 	case admin.HealthFailing:
-		return "Needs attention", "warning"
+		return badge{"Needs attention", "warning"}
 	case admin.HealthLoading:
-		return "Loading", "info"
+		return badge{"Loading", "info"}
 	case admin.HealthCurrent:
-		return syncStateLabel(admin.SyncCurrent), syncStateTone(admin.SyncCurrent)
+		return syncStateBadge(admin.SyncCurrent)
 	}
-	return syncStateLabel(admin.SyncNotStarted), syncStateTone(admin.SyncNotStarted)
+	return syncStateBadge(admin.SyncNotStarted)
 }
 
 // syncNotice explains failed attempts of one account once, for all the
@@ -374,28 +378,6 @@ func unavailableLabel(resource admin.ResourceSync) string {
 		return label + " (related data)"
 	}
 	return label
-}
-
-func syncStateLabel(state admin.SyncState) string {
-	switch state {
-	case admin.SyncCurrent:
-		return "Current"
-	case admin.SyncBehind:
-		return "Behind"
-	case admin.SyncIncomplete:
-		return "Incomplete"
-	}
-	return "Not started"
-}
-
-func syncStateTone(state admin.SyncState) string {
-	switch state {
-	case admin.SyncCurrent:
-		return "success"
-	case admin.SyncBehind, admin.SyncIncomplete:
-		return "warning"
-	}
-	return "muted"
 }
 
 // syncFailureHelp says what a failed attempt means for an account. It is empty

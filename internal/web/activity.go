@@ -11,44 +11,38 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
+	"github.com/a-h/templ"
 	"github.com/starfederation/datastar-go/datastar"
 )
 
 // defaultUsagePeriod is the period that the usage page opens with.
 const defaultUsagePeriod = "24h"
 
-func (d dashboard) usagePage(w http.ResponseWriter, r *http.Request, current session) {
-	chosen, usage, ok := d.loadUsage(w, r)
-	if !ok {
-		return
+func (d dashboard) usagePage(w http.ResponseWriter, r *http.Request, current session) error {
+	chosen, usage, err := d.loadUsage(r)
+	if err != nil {
+		return err
 	}
-	render(w, r, http.StatusOK, usageView(d.base, current.csrf, chosen, usage))
+	return render(w, r, http.StatusOK, usageView(d.base, current.csrf, chosen, usage))
 }
 
-// usageLive patches the counts and budgets of the period.
-func (d dashboard) usageLive(w http.ResponseWriter, r *http.Request, _ session) {
-	chosen, usage, ok := d.loadUsage(w, r)
-	if !ok {
-		return
-	}
-	patchLive(w, r, usageContent(d.base, chosen, usage))
+// usageLive is the poll of the counts and budgets of the period.
+func (d dashboard) usageLive(r *http.Request, _ session) ([]templ.Component, error) {
+	chosen, usage, err := d.loadUsage(r)
+	return []templ.Component{usageContent(d.base, chosen, usage)}, err
 }
 
 // loadUsage reads the usage of the period that the address asks for.
-func (d dashboard) loadUsage(w http.ResponseWriter, r *http.Request) (period, admin.Usage, bool) {
+func (d dashboard) loadUsage(r *http.Request) (period, admin.Usage, error) {
 	chosen, ok := findPeriod(r.URL.Query().Get("period"))
 	if !ok {
 		chosen, _ = findPeriod(defaultUsagePeriod)
 	}
 	usage, err := d.activity.Usage(r.Context(), time.Now().Add(-chosen.length))
-	if err != nil {
-		serverError(w, r, err)
-		return chosen, usage, false
-	}
 	slices.SortStableFunc(usage.Budgets, func(first, second admin.AccountBudgetUsage) int {
 		return compareAccounts(first.AccountSummary, second.AccountSummary)
 	})
-	return chosen, usage, true
+	return chosen, usage, err
 }
 
 type auditKind struct{ key, label string }
@@ -93,45 +87,39 @@ type auditView struct {
 	now     time.Time
 }
 
-func (d dashboard) auditPage(w http.ResponseWriter, r *http.Request, current session) {
+func (d dashboard) auditPage(w http.ResponseWriter, r *http.Request, current session) error {
 	filter := parseAuditFilter(r.URL.Query())
-	view, ok := d.loadAudit(w, r, filter)
-	if !ok {
-		return
+	view, err := d.loadAudit(r, filter)
+	if err != nil {
+		return err
 	}
 	view.patched = datastarRequest(r) && navigation(r) == ""
 	switch {
 	case !view.patched:
-		render(w, r, http.StatusOK, auditPageView(d.base, current.csrf, view))
+		return render(w, r, http.StatusOK, auditPageView(d.base, current.csrf, view))
 	case filter.OlderThanID > 0:
 		appendRows(w, r, "#audit-rows", auditRows(d.base, view.entries, view.now), auditMore(d.base+"/audit", view))
 	default:
 		_ = datastar.NewSSE(w, r).PatchElementTempl(auditSection(d.base, view))
 	}
+	return nil
 }
 
-// auditLive patches the newest actions of the filter.
-func (d dashboard) auditLive(w http.ResponseWriter, r *http.Request, _ session) {
+// auditLive is the poll of the newest actions of the filter.
+func (d dashboard) auditLive(r *http.Request, _ session) ([]templ.Component, error) {
 	filter := parseAuditFilter(r.URL.Query())
 	filter.OlderThanID = 0
-	view, ok := d.loadAudit(w, r, filter)
-	if !ok {
-		return
-	}
-	patchLive(w, r, auditResults(d.base, view))
+	view, err := d.loadAudit(r, filter)
+	return []templ.Component{auditResults(d.base, view)}, err
 }
 
 // loadAudit reads the page of actions of filter. The view keeps the actor as
 // typed; the query ignores the spaces around it.
-func (d dashboard) loadAudit(w http.ResponseWriter, r *http.Request, filter storage.AuditFilter) (auditView, bool) {
+func (d dashboard) loadAudit(r *http.Request, filter storage.AuditFilter) (auditView, error) {
 	query := filter
 	query.Actor = strings.TrimSpace(filter.Actor)
 	entries, older, err := d.activity.Audit(r.Context(), query)
-	if err != nil {
-		serverError(w, r, err)
-		return auditView{}, false
-	}
-	return auditView{filter: filter, entries: entries, older: older, now: time.Now()}, true
+	return auditView{filter: filter, entries: entries, older: older, now: time.Now()}, err
 }
 
 var auditActions = map[string]string{

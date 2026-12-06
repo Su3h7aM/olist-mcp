@@ -1,7 +1,5 @@
 package components
 
-import "github.com/Su3h7aM/olist-mcp/internal/web/components/solar"
-
 // Toast follows DatastarUI components/toast. The server renders a toast only
 // for a one-time notice, so it starts open and closes itself. On a phone it
 // sits in the page flow above the content, so it never covers a control; from
@@ -25,13 +23,14 @@ templ Toast(id, tone string) {
 			class={ cn("pointer-events-auto relative mb-4 flex w-full items-start gap-3 rounded-lg border py-3 pr-12 pl-4 text-sm shadow-sm sm:mb-0 sm:max-w-sm sm:shadow-lg", toastTone[tone]) }
 		>
 			if tone == "destructive" {
-				@solar.DangerCircle("mt-0.5 size-4 shrink-0 text-destructive")
+				@Icon("danger-circle", "mt-0.5 size-4 shrink-0 text-destructive")
 			} else {
-				@solar.CheckCircle("mt-0.5 size-4 shrink-0 text-success")
+				@Icon("check-circle", "mt-0.5 size-4 shrink-0 text-success")
 			}
-			<p class="min-w-0 flex-1">{ children... }</p>
+			<p class="min-w-0 flex-1">{ children... }
+</p>
 			<button type="button" aria-label="Close" class={ IconControl, "absolute top-0.5 right-0.5 inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring outline-none" } data-on:click={ open + " = false" }>
-				@solar.Close("size-4")
+				@Icon("close", "size-4")
 			</button>
 		</div>
 	</div>

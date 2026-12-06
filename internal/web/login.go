@@ -64,15 +64,15 @@ func (d dashboard) returnPath(address string) string {
 
 // loginPage sends a signed-in operator to the dashboard. After Sign out it
 // says so once.
-func (d dashboard) loginPage(w http.ResponseWriter, r *http.Request) {
+func (d dashboard) loginPage(w http.ResponseWriter, r *http.Request) error {
 	next := d.returnPath(r.URL.Query().Get(returnField))
 	if _, ok := d.session(r); ok {
 		http.Redirect(w, r, next, http.StatusSeeOther)
-		return
+		return nil
 	}
 	csrf := d.loginFormToken(w, r)
 	note := d.takeNotice(w, r, nil)
-	render(w, r, http.StatusOK, signIn(d.base, csrf, next, "", "", note))
+	return render(w, r, http.StatusOK, signIn(d.base, csrf, next, "", "", note))
 }
 
 func (d dashboard) loginFormToken(w http.ResponseWriter, r *http.Request) string {
@@ -84,48 +84,49 @@ func (d dashboard) loginFormToken(w http.ResponseWriter, r *http.Request) string
 	return csrf
 }
 
-func (d dashboard) login(w http.ResponseWriter, r *http.Request) {
+func (d dashboard) login(w http.ResponseWriter, r *http.Request) error {
 	csrf := d.readCookie(r, "login")
 	if !validForm(w, r, csrf) {
-		return
+		return nil
 	}
-	next := d.returnPath(r.PostForm.Get(returnField))
+	next, username := d.returnPath(r.PostForm.Get(returnField)), r.PostForm.Get("username")
 	password := []byte(r.PostForm.Get("password"))
 	defer clear(password)
-	if strings.TrimSpace(r.PostForm.Get("username")) == "" || len(password) == 0 {
+	problem := func(status int, text string) error {
+		return render(w, r, status, signIn(d.base, csrf, next, username, text, notice{}))
+	}
+	if strings.TrimSpace(username) == "" || len(password) == 0 {
 		// An empty form is not a failed login: say what is missing and
 		// leave the login limit alone.
-		render(w, r, http.StatusBadRequest, signIn(d.base, csrf, next, r.PostForm.Get("username"), "Enter your username and password.", notice{}))
-		return
+		return problem(http.StatusBadRequest, "Enter your username and password.")
 	}
-	token, err := d.users.Login(r.Context(), r.PostForm.Get("username"), password, d.readCookie(r, "session"), server.WebClientIP(r))
+	token, err := d.users.Login(r.Context(), username, password, d.readCookie(r, "session"), server.WebClientIP(r))
 	switch {
-	case errors.Is(err, admin.ErrLogin):
+	case errors.Is(err, admin.ErrLogin), errors.Is(err, admin.ErrLoginLimit):
 		csrf = rand.Text()
 		d.writeCookie(w, "login", csrf, loginLifetime)
-		render(w, r, http.StatusUnauthorized, signIn(d.base, csrf, next, r.PostForm.Get("username"), "Incorrect username or password.", notice{}))
-	case errors.Is(err, admin.ErrLoginLimit):
-		csrf = rand.Text()
-		d.writeCookie(w, "login", csrf, loginLifetime)
+		if errors.Is(err, admin.ErrLogin) {
+			return problem(http.StatusUnauthorized, "Incorrect username or password.")
+		}
 		w.Header().Set("Retry-After", "2")
-		render(w, r, http.StatusTooManyRequests, signIn(d.base, csrf, next, r.PostForm.Get("username"), "Too many attempts. Try again in a few seconds.", notice{}))
+		return problem(http.StatusTooManyRequests, "Too many attempts. Try again in a few seconds.")
 	case err != nil:
-		serverError(w, r, err)
-	default:
-		d.writeCookie(w, "login", "", -1)
-		d.writeCookie(w, "session", token, admin.SessionLifetime)
-		http.Redirect(w, r, next, http.StatusSeeOther)
+		return err
 	}
+	d.writeCookie(w, "login", "", -1)
+	d.writeCookie(w, "session", token, admin.SessionLifetime)
+	http.Redirect(w, r, next, http.StatusSeeOther)
+	return nil
 }
 
-func (d dashboard) logout(w http.ResponseWriter, r *http.Request, current session) {
+func (d dashboard) logout(w http.ResponseWriter, r *http.Request, current session) error {
 	if err := d.users.Logout(r.Context(), current.actor, current.token, server.WebClientIP(r)); err != nil {
-		serverError(w, r, err)
-		return
+		return err
 	}
 	d.writeCookie(w, "session", "", -1)
 	d.setNotice(w, noticeSignedOut, "")
 	http.Redirect(w, r, d.base+"/login", http.StatusSeeOther)
+	return nil
 }
 
 func (d dashboard) cookieName(kind string) string {

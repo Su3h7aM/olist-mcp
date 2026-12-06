@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
+	"github.com/Su3h7aM/olist-mcp/internal/storage"
 	"github.com/a-h/templ"
 )
 
@@ -68,13 +69,13 @@ func New(options Options) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /assets", http.NotFound)
 	mux.Handle("GET /assets/", http.StripPrefix("/assets", assets()))
-	mux.HandleFunc("GET /login", d.loginPage)
-	mux.HandleFunc("POST /login", d.login)
+	mux.HandleFunc("GET /login", d.open(d.loginPage))
+	mux.HandleFunc("POST /login", d.open(d.login))
 	mux.HandleFunc("POST /theme", d.setTheme)
 	mux.HandleFunc("POST /logout", d.authenticated(d.logout))
 	mux.HandleFunc("GET /{$}", d.authenticated(d.home))
 	mux.HandleFunc("GET /add", d.authenticated(d.addPage))
-	mux.HandleFunc("GET /accounts/live", d.passive(d.accountsLive))
+	mux.HandleFunc("GET /accounts/live", d.passive(live(d.accountsLive)))
 	mux.HandleFunc("GET /accounts/{slug}", d.authenticated(d.accountPage))
 	mux.HandleFunc("POST /accounts", d.authenticated(d.addAccount))
 	mux.HandleFunc("POST /accounts/{slug}/rename", d.authenticated(d.renameAccount))
@@ -87,13 +88,13 @@ func New(options Options) http.Handler {
 	mux.HandleFunc("POST /accounts/{slug}/credentials", d.authenticated(d.editCredentials))
 	mux.HandleFunc("POST /accounts/{slug}/delete", d.authenticated(d.deleteAccount))
 	mux.HandleFunc("GET /sync", d.authenticated(d.syncPage))
-	mux.HandleFunc("GET /sync/live", d.passive(d.syncLive))
+	mux.HandleFunc("GET /sync/live", d.passive(live(d.syncLive)))
 	mux.HandleFunc("GET /sync/{slug}", d.authenticated(d.syncDetailPage))
 	mux.HandleFunc("POST /sync/{slug}/retry", d.authenticated(d.retryUnavailableResource))
-	mux.HandleFunc("GET /sync/{slug}/live", d.passive(d.syncDetailLive))
+	mux.HandleFunc("GET /sync/{slug}/live", d.passive(live(d.syncDetailLive)))
 	mux.HandleFunc("GET /credentials", d.authenticated(d.credentialsHome))
 	mux.HandleFunc("GET /credentials/add", d.authenticated(d.addCredentialPage))
-	mux.HandleFunc("GET /credentials/live", d.passive(d.credentialsLive))
+	mux.HandleFunc("GET /credentials/live", d.passive(live(d.credentialsLive)))
 	mux.HandleFunc("POST /credentials", d.authenticated(d.createCredential))
 	mux.HandleFunc("GET /credentials/{id}", d.authenticated(d.credentialPage))
 	mux.HandleFunc("POST /credentials/{id}/rate", d.authenticated(d.setRate))
@@ -104,13 +105,13 @@ func New(options Options) http.Handler {
 	mux.HandleFunc("POST /credentials/{id}/accounts/{slug}/remove", d.authenticated(d.removeAccess))
 	mux.HandleFunc("GET /log", d.authenticated(d.logPage))
 	mux.HandleFunc("GET /log/stream", d.authenticated(d.logStream))
-	mux.HandleFunc("GET /log/live", d.passive(d.logLive))
+	mux.HandleFunc("GET /log/live", d.passive(live(d.logLive)))
 	mux.HandleFunc("GET /log/{id}", d.authenticated(d.logEntryPage))
 	mux.HandleFunc("GET /usage", d.authenticated(d.usagePage))
-	mux.HandleFunc("GET /usage/live", d.passive(d.usageLive))
+	mux.HandleFunc("GET /usage/live", d.passive(live(d.usageLive)))
 	mux.HandleFunc("GET /audit", d.authenticated(d.auditPage))
-	mux.HandleFunc("GET /audit/live", d.passive(d.auditLive))
-	mux.HandleFunc("GET /oauth/callback", d.callback)
+	mux.HandleFunc("GET /audit/live", d.passive(live(d.auditLive)))
+	mux.HandleFunc("GET /oauth/callback", d.open(d.callback))
 	mux.HandleFunc("/", d.notFound)
 	protected := http.NewCrossOriginProtection().Handler(mux)
 	return http.StripPrefix(d.base, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -127,7 +128,34 @@ func isSafeMethod(method string) bool {
 	return method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions
 }
 
-func (d dashboard) authenticated(next func(http.ResponseWriter, *http.Request, session)) http.HandlerFunc {
+// handler is a route of a signed-in operator. The error it returns answers the
+// request: a record that is gone is the page that is not found, and anything
+// else is a failure of the dashboard.
+type handler func(http.ResponseWriter, *http.Request, session) error
+
+func (d dashboard) answer(w http.ResponseWriter, r *http.Request, err error) {
+	var status statusError
+	switch {
+	case err == nil:
+	case errors.Is(err, storage.ErrNotFound):
+		d.notFound(w, r)
+	case errors.Is(err, admin.ErrCredentialRevoked):
+		d.answer(w, r, d.finishChange(w, r, err, d.credentialEnd("", r.PathValue("id"))))
+	case errors.As(err, &status) && status.text == "":
+		w.WriteHeader(status.status)
+	case errors.As(err, &status):
+		http.Error(w, status.text, status.status)
+	default:
+		serverError(w, r, err)
+	}
+}
+
+// open is a route that needs no session.
+func (d dashboard) open(next func(http.ResponseWriter, *http.Request) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) { d.answer(w, r, next(w, r)) }
+}
+
+func (d dashboard) authenticated(next handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		current, err := d.authenticate(r)
 		if errors.Is(err, admin.ErrSession) {
@@ -143,7 +171,7 @@ func (d dashboard) authenticated(next func(http.ResponseWriter, *http.Request, s
 		}
 		// Every page of a signed-in operator runs Datastar.
 		d.datastarPolicy(w)
-		next(w, r, current)
+		d.answer(w, r, next(w, r, current))
 	}
 }
 
@@ -170,7 +198,7 @@ func validForm(w http.ResponseWriter, r *http.Request, expected string) bool {
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, formLimit)
 	if err := r.ParseForm(); err != nil {
-		invalidForm(w)
+		http.Error(w, "Invalid form", http.StatusBadRequest)
 		return false
 	}
 	if !admin.ValidCSRF(expected, r.PostForm.Get("csrf")) {
@@ -182,19 +210,19 @@ func validForm(w http.ResponseWriter, r *http.Request, expected string) bool {
 
 // render writes a page: the document, or for a navigation the parts of it that
 // change. A navigation answers 200, because Datastar patches nothing else.
-func render(w http.ResponseWriter, r *http.Request, status int, page templ.Component) {
+func render(w http.ResponseWriter, r *http.Request, status int, page templ.Component) error {
 	if mode := navigation(r); mode != "" {
 		renderInPlace(w, r, mode, page)
-		return
+		return nil
 	}
 	var body bytes.Buffer
 	if err := page.Render(r.Context(), &body); err != nil {
-		serverError(w, r, err)
-		return
+		return err
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	_, _ = body.WriteTo(w)
+	return nil
 }
 
 // notFound keeps the signed-in header when the request has a session. A row
@@ -212,7 +240,7 @@ func (d dashboard) notFound(w http.ResponseWriter, r *http.Request) {
 	} else if isSafeMethod(r.Method) {
 		theme = themeForm{csrf: d.loginFormToken(w, r), next: addressOf(r.Context())}
 	}
-	render(w, r, http.StatusNotFound, notFound(d.base, csrf, theme))
+	d.answer(w, r, render(w, r, http.StatusNotFound, notFound(d.base, csrf, theme)))
 }
 
 // statusClientClosedRequest is the status of a request that its caller left.

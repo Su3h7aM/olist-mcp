@@ -6,7 +6,6 @@ import (
 
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/web/components"
-	"github.com/Su3h7aM/olist-mcp/internal/web/components/solar"
 )
 
 templ permissionsView(base, csrf string, form permissionForm) {
@@ -34,9 +33,10 @@ templ permissionEditor(path, csrf string, form permissionForm) {
 	if len(form.loaded) == 1 {
 		<div class={ components.Section, components.Separated, components.ActionRow }>
 			<p class="text-sm text-muted-foreground break-words">Removing hides { form.loaded[0].name } from this credential.</p>
-			@components.Button(components.ButtonArgs{Variant: "outline", Class: components.Action + " text-destructive hover:text-destructive", Attributes: templ.Attributes{"data-on:click": components.DialogOpen("remove")}}) { Remove access… }
+			@components.Button(components.ButtonArgs{Variant: "outline", Class: components.Action + " text-destructive hover:text-destructive", Attributes: templ.Attributes{"data-on:click": components.DialogOpen("remove")}, Label: "Remove access…"})
 		</div>
-		@removeAccessDialog(path, csrf, form)
+		{{ action := path + "/accounts/" + form.loaded[0].slug + "/remove" }}
+			@confirmDialog("remove", "Remove access to "+form.loaded[0].name+"?", form.credential.Name+" loses access to "+form.loaded[0].name+". The module grants and fixed filters for this account are deleted.", action, form.post(action), csrf, "Remove access")
 	}
 }
 
@@ -75,8 +75,8 @@ templ permissionsFields(path, csrf string, form permissionForm) {
 		<div class={ components.Section, components.Separated, "flex flex-col gap-3 bg-card sm:sticky sm:bottom-0 sm:z-10 lg:flex-row lg:items-center lg:justify-between lg:gap-6", templ.KV("rounded-b-xl", len(form.loaded) != 1) }>
 			@saveSummary(form.selection)
 			<div class="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end lg:shrink-0">
-				@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(path), Variant: "outline", Class: components.Action, Attributes: cancelAttributes(form, path)}) { Cancel }
-				@components.Button(components.ButtonArgs{Type: "submit", Class: components.Action, Attributes: templ.Attributes{"data-indicator:granting": true, "data-attr:disabled": "$granting"}}) { Save access }
+				@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(path), Variant: "outline", Class: components.Action, Attributes: cancelAttributes(form, path), Label: "Cancel"})
+				@components.Button(components.ButtonArgs{Type: "submit", Class: components.Action, Attributes: templ.Attributes{"data-indicator:granting": true, "data-attr:disabled": "$granting"}, Label: "Save access"})
 			</div>
 		</div>
 	</form>
@@ -99,7 +99,7 @@ templ accountFields(path string, form permissionForm) {
 						}
 					}
 					<noscript>
-						@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: components.Action, Attributes: templ.Attributes{"name": fieldChoice, "value": choiceCopy}}) { Copy }
+						@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: components.Action, Attributes: templ.Attributes{"name": fieldChoice, "value": choiceCopy}, Label: "Copy"})
 					</noscript>
 				}
 			</div>
@@ -162,11 +162,11 @@ templ editorStatus(path string, form permissionForm) {
 }
 
 templ selectAccountsButton(path string, form permissionForm) {
-	@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: idleChoice, Attributes: idleAttributes(choiceAttributes(form, path, "choose-accounts", choiceAccounts), form.selection.allAccounts)}) { Select all accounts }
+	@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: idleChoice, Attributes: idleAttributes(choiceAttributes(form, path, "choose-accounts", choiceAccounts), form.selection.allAccounts), Label: "Select all accounts"})
 }
 
 templ bulkButton(path string, form permissionForm, button bulkChoice) {
-	@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: button.class(), Attributes: idleAttributes(choiceAttributes(form, path, button.id, button.value), button.idle)}) { { button.label } }
+	@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: button.class(), Attributes: idleAttributes(choiceAttributes(form, path, button.id, button.value), button.idle), Label: button.label})
 }
 
 templ zoneHead(title string, status templ.Component) {
@@ -257,7 +257,7 @@ templ levelRadios(module moduleChoice) {
 		for _, radio := range module.levels {
 			if radio.offered {
 				<label class={ "flex min-h-10 min-w-0 cursor-pointer items-center gap-1.5 text-sm sm:gap-2", templ.KV("text-destructive", radio.level == admin.LevelDelete) }>
-					@components.Radio(admin.LevelField(module.id), radio.value, radio.checked, radio.level == admin.LevelDelete)
+					<input type="radio" data-slot="radio" name={ admin.LevelField(module.id) } value={ radio.value } checked?={ radio.checked } class={ "size-5 shrink-0 appearance-none rounded-full border border-muted-foreground bg-background shadow-xs outline-none motion-safe:transition-shadow checked:border-[6px] focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/10", templ.KV("checked:border-primary", radio.level != admin.LevelDelete), templ.KV("checked:border-destructive", radio.level == admin.LevelDelete) }/>
 					<span class="min-w-0 break-words">{ radio.label }</span>
 				</label>
 			} else {
@@ -307,9 +307,7 @@ templ moduleNotes(module moduleChoice) {
 			<span class="text-muted-foreground">Filtered</span>
 		}
 		if module.denied {
-			@components.Notice("") {
-				Denied by Olist
-			}
+			@components.Notice("", "Denied by Olist")
 		}
 	</span>
 }
@@ -321,7 +319,7 @@ templ groupProblem(id string, problem admin.FormError, field string) {
 }
 
 templ chevron() {
-	@solar.ArrowRight("size-4 shrink-0 text-muted-foreground [details[open]>summary>&]:rotate-90")
+	@components.Icon("arrow-right", "size-4 shrink-0 text-muted-foreground [details[open]>summary>&]:rotate-90")
 }
 
 // operationRow is one operation that can be granted. Its route shows on hover.
@@ -388,7 +386,7 @@ templ filterInput(filter filterChoice, problem admin.FormError) {
 		}
 	}}
 	<div class={ components.Field, "group/field min-w-0" }>
-		@components.Label(filter.field, "font-mono break-all") { { filter.name } }
+		@components.Label(filter.field, "font-mono break-all", filter.name)
 		if len(filter.options) > 0 {
 			@components.Select(args) {
 				@components.Option("", filter.value, "Any")
@@ -422,9 +420,7 @@ templ excludedFilters(form permissionForm) {
 		<div id="excluded-filters" hidden></div>
 	} else {
 		<div id="excluded-filters" class={ components.Section, components.Separated, "grid gap-2 text-sm" }>
-			@components.Notice("font-medium") {
-				The chosen levels do not include these filters
-			}
+			@components.Notice("font-medium", "The chosen levels do not include these filters")
 			<ul class="grid gap-1">
 				for _, filter := range form.excluded {
 					<li class="break-words">
@@ -454,9 +450,7 @@ templ grantWarnings(selected selection) {
 			<details data-preserve-attr="open">
 				<summary class="flex min-h-10 w-fit cursor-pointer list-none items-center gap-2 rounded-sm text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
 					@chevron()
-					@components.Notice("") {
-						A filter leaves routes open
-					}
+					@components.Notice("", "A filter leaves routes open")
 				</summary>
 				<div class="grid gap-3 py-2">
 					@exposureWarnings(selected.exposures)
@@ -484,24 +478,4 @@ templ saveSummary(selected selection) {
 			<span class="text-muted-foreground">No module level selected</span>
 		}
 	</div>
-}
-
-templ removeAccessDialog(path, csrf string, form permissionForm) {
-	{{
-		id, account, credential := "remove", form.loaded[0], form.credential.Name
-		action := path + "/accounts/" + account.slug + "/remove"
-	}}
-	@components.Dialog(id, id+"-title", id+"-text", false) {
-		@components.DialogTitle(id + "-title") { Remove access to { account.name }? }
-		@components.DialogDescription(id + "-text") {
-			{ credential } loses access to { account.name }. The module grants and fixed filters for this account are deleted.
-		}
-		@components.DialogFooter() {
-			@components.Button(components.ButtonArgs{Variant: "outline", Attributes: templ.Attributes{"data-on:click": components.DialogClose, "autofocus": true}}) { Cancel }
-			<form method="post" action={ templ.SafeURL(action) } data-on:submit__prevent={ form.post(action) }>
-				@formToken(csrf)
-				@components.Button(components.ButtonArgs{Type: "submit", Variant: "destructive", Class: "w-full"}) { Remove access }
-			</form>
-		}
-	}
 }

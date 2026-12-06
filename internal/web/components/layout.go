@@ -1,5 +1,10 @@
 package components
 
+import (
+	"strconv"
+	"strings"
+)
+
 // The dashboard spacing scale. Pages use these classes for every card
 // section, field and action, so the left and right edges of all blocks line
 // up and stacked actions form one column. The classes live in this package
@@ -51,3 +56,52 @@ const (
 
 // Every control is 40 px high at every width, so that controls in a row line up.
 const controlHeight = "h-10"
+
+// cn joins class lists. DatastarUI merges them with tailwind-merge; the
+// dashboard passes only extra classes that do not conflict with the base
+// ones, so a plain join is enough and saves a dependency.
+func cn(parts ...string) string {
+	return strings.Join(strings.Fields(strings.Join(parts, " ")), " ")
+}
+
+// signal turns a component ID into a Datastar signal name, as DatastarUI
+// utils.Signals does.
+func signal(id string) string {
+	return strings.ReplaceAll(id, "-", "_")
+}
+
+// Theme is the color theme that the operator chose. System follows the
+// preference of the device through CSS.
+type Theme string
+
+const (
+	ThemeSystem Theme = "system"
+	ThemeLight  Theme = "light"
+	ThemeDark   Theme = "dark"
+)
+
+const (
+	ThemeCookie = "gateway_theme"
+	ThemeMaxAge = 365 * 24 * 60 * 60
+)
+
+var changeTheme = "const theme = el.dataset.themeChoice; " +
+	"document.cookie = '" + ThemeCookie + "=' + theme + '; Path=/; Max-Age=' + (theme === 'system' ? 0 : " + strconv.Itoa(ThemeMaxAge) + ") + '; SameSite=Lax' + (location.protocol === 'https:' ? '; Secure' : ''); " +
+	"document.documentElement.dataset.theme = theme; document.querySelector('meta[name=color-scheme]').content = theme === 'system' ? 'light dark' : theme; " +
+	"for (const choice of document.querySelectorAll('[data-theme-choice]')) choice.setAttribute('aria-pressed', String(choice.dataset.themeChoice === theme)); " +
+	"el.closest('details')?.removeAttribute('open')"
+
+// ColorScheme is the color-scheme value of the theme. The browser paints a new
+// page in it before the stylesheet applies.
+func (t Theme) ColorScheme() string {
+	if t == ThemeSystem {
+		return "light dark"
+	}
+	return string(t)
+}
+
+// themes are the choices of the toggle, in order, with the icon of each.
+var themes = []struct {
+	value       Theme
+	label, icon string
+}{{ThemeLight, "Light", "sun"}, {ThemeDark, "Dark", "moon"}, {ThemeSystem, "System", "monitor"}}

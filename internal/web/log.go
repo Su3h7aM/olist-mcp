@@ -214,105 +214,87 @@ type logView struct {
 
 // logPage answers a page load with the page. Datastar asks the same address for
 // the next page of a list, or for the list after a change of its filters.
-func (d dashboard) logPage(w http.ResponseWriter, r *http.Request, current session) {
+func (d dashboard) logPage(w http.ResponseWriter, r *http.Request, current session) error {
 	switch {
 	case !datastarRequest(r) || navigation(r) != "":
-		d.renderLog(w, r, current, "Access log", nil)
+		return d.renderLog(w, r, current, "Access log", nil)
 	case parseLogQuery(r.URL.Query()).older != 0:
-		d.moreLog(w, r)
-	default:
-		d.filterLog(w, r)
+		return d.moreLog(w, r)
 	}
-}
-
-// filterLog replaces the list with the one of the filters of the address. A
-// wrong period is part of the list, so it is not a failed request.
-func (d dashboard) filterLog(w http.ResponseWriter, r *http.Request) {
+	// A wrong period is part of the list, so it is not a failed request.
 	now := time.Now()
-	view, _, ok := d.loadLogView(w, r, now)
-	if !ok {
-		return
+	view, _, err := d.loadLogView(r, now)
+	if err != nil {
+		return err
 	}
 	view.patched = true
 	_ = datastar.NewSSE(w, r).PatchElementTempl(logSection(d.base, view, now))
+	return nil
 }
 
 // loadLog reads the requests that the address asks for. status is not OK when
 // the period is wrong, and then view.problem says why.
-func (d dashboard) loadLog(w http.ResponseWriter, r *http.Request, now time.Time) (view logView, status int, ok bool) {
+func (d dashboard) loadLog(r *http.Request, now time.Time) (view logView, status int, err error) {
 	view = logView{query: parseLogQuery(r.URL.Query())}
 	filter, err := view.query.filter(now)
 	if errors.As(err, &view.problem) {
 		view.query.live = false
-		return view, http.StatusBadRequest, true
+		return view, http.StatusBadRequest, nil
 	}
 	if view.entries, view.older, err = d.activity.Requests(r.Context(), filter); err != nil {
-		serverError(w, r, err)
-		return view, 0, false
+		return view, 0, err
 	}
-	return view, http.StatusOK, true
+	return view, http.StatusOK, nil
 }
 
 // moreLog answers the link at the end of the list: the next page of requests.
-func (d dashboard) moreLog(w http.ResponseWriter, r *http.Request) {
-	now := time.Now()
-	view, status, ok := d.loadLog(w, r, now)
+func (d dashboard) moreLog(w http.ResponseWriter, r *http.Request) error {
+	view, status, err := d.loadLog(r, time.Now())
 	switch {
-	case !ok:
+	case err != nil:
+		return err
 	case status != http.StatusOK:
-		http.Error(w, "Invalid page", http.StatusBadRequest)
-	default:
-		appendRows(w, r, "#log-rows", logRows(d.base, view.query, view.entries), logMore(d.base, view.query, view.entries, view.older))
+		return statusError{http.StatusBadRequest, "Invalid page"}
 	}
+	appendRows(w, r, "#log-rows", logRows(d.base, view.query, view.entries), logMore(d.base, view.query, view.entries, view.older))
+	return nil
 }
 
 // renderLog writes the list of the log page, as the address asks for it, with
 // the dialog of one request when dialog is set.
-func (d dashboard) renderLog(w http.ResponseWriter, r *http.Request, current session, title string, dialog templ.Component) {
+func (d dashboard) renderLog(w http.ResponseWriter, r *http.Request, current session, title string, dialog templ.Component) error {
 	now := time.Now()
-	view, status, ok := d.loadLogView(w, r, now)
-	if !ok {
-		return
+	view, status, err := d.loadLogView(r, now)
+	if err != nil {
+		return err
 	}
-	render(w, r, status, accessLogView(d.base, current.csrf, title, view, now, dialog))
+	return render(w, r, status, accessLogView(d.base, current.csrf, title, view, now, dialog))
 }
 
 // loadLogView is loadLog with the choices of the filters.
-func (d dashboard) loadLogView(w http.ResponseWriter, r *http.Request, now time.Time) (view logView, status int, ok bool) {
-	if view, status, ok = d.loadLog(w, r, now); !ok {
-		return view, status, false
+func (d dashboard) loadLogView(r *http.Request, now time.Time) (view logView, status int, err error) {
+	if view, status, err = d.loadLog(r, now); err != nil {
+		return view, 0, err
 	}
-	var err error
 	if view.credentials, err = d.credentials.List(r.Context()); err != nil {
-		serverError(w, r, err)
-		return view, 0, false
+		return view, 0, err
 	}
-	if view.accounts, err = d.accounts.List(r.Context()); err != nil {
-		serverError(w, r, err)
-		return view, 0, false
-	}
-	return view, status, true
+	view.accounts, err = d.accounts.List(r.Context())
+	return view, status, err
 }
 
-func (d dashboard) logEntryPage(w http.ResponseWriter, r *http.Request, current session) {
+func (d dashboard) logEntryPage(w http.ResponseWriter, r *http.Request, current session) error {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
-		d.notFound(w, r)
-		return
+		return storage.ErrNotFound
 	}
 	entry, err := d.activity.Request(r.Context(), id)
-	if errors.Is(err, storage.ErrNotFound) {
-		d.notFound(w, r)
-		return
-	}
 	if err != nil {
-		serverError(w, r, err)
-		return
+		return err
 	}
 	list, err := d.accounts.List(r.Context())
 	if err != nil {
-		serverError(w, r, err)
-		return
+		return err
 	}
 	query := parseLogQuery(r.URL.Query())
 	view := rowDetail{
@@ -321,8 +303,8 @@ func (d dashboard) logEntryPage(w http.ResponseWriter, r *http.Request, current 
 		back:  query.here(d.base + "/log"),
 		body:  requestDetail(d.base, entry, accountNames(list)),
 	}
-	d.showDetail(w, r, view, func(dialog templ.Component) {
-		d.renderLog(w, r, current, view.title, dialog)
+	return d.showDetail(w, r, view, func(dialog templ.Component) error {
+		return d.renderLog(w, r, current, view.title, dialog)
 	})
 }
 
@@ -337,16 +319,15 @@ const (
 // logStream sends the newest matching requests, then again each time a new one
 // is logged. It ends when the operator leaves, the session ends or the gateway
 // stops. It does not count as activity of the session.
-func (d dashboard) logStream(w http.ResponseWriter, r *http.Request, current session) {
-	query, filter, ok := followable(w, r)
-	if !ok {
-		return
+func (d dashboard) logStream(w http.ResponseWriter, r *http.Request, current session) error {
+	query, filter, err := followable(r)
+	if err != nil {
+		return err
 	}
 	query.live = true
 	live, err := d.activity.Follow(r.Context(), filter)
 	if err != nil {
-		serverError(w, r, err)
-		return
+		return err
 	}
 	// The write timeout of the server is for one answer; a stream moves its
 	// deadline as long as it runs.
@@ -358,7 +339,7 @@ func (d dashboard) logStream(w http.ResponseWriter, r *http.Request, current ses
 		return stream.PatchElementTempl(logResults(d.base, query, live.Window(), false))
 	}
 	if send() != nil {
-		return
+		return nil
 	}
 	ticker := time.NewTicker(d.liveInterval)
 	defer ticker.Stop()
@@ -366,9 +347,9 @@ func (d dashboard) logStream(w http.ResponseWriter, r *http.Request, current ses
 	for {
 		select {
 		case <-r.Context().Done():
-			return
+			return nil
 		case <-d.stopping:
-			return
+			return nil
 		case <-ticker.C:
 		}
 		extend()
@@ -376,12 +357,12 @@ func (d dashboard) logStream(w http.ResponseWriter, r *http.Request, current ses
 			if errors.Is(err, admin.ErrSession) {
 				goTo(w, r, d.base+"/login")
 			}
-			return
+			return nil
 		}
 		changed, err := live.Poll(r.Context())
 		switch {
 		case err != nil:
-			return
+			return nil
 		case changed:
 			err = send()
 		case time.Since(sent) >= liveHeartbeat:
@@ -390,37 +371,32 @@ func (d dashboard) logStream(w http.ResponseWriter, r *http.Request, current ses
 			continue
 		}
 		if err != nil {
-			return
+			return nil
 		}
 		sent = time.Now()
 	}
 }
 
-// logLive patches the newest matching requests.
-func (d dashboard) logLive(w http.ResponseWriter, r *http.Request, _ session) {
-	query, filter, ok := followable(w, r)
-	if !ok {
-		return
+// logLive is the poll of the newest matching requests.
+func (d dashboard) logLive(r *http.Request, _ session) ([]templ.Component, error) {
+	query, filter, err := followable(r)
+	if err != nil {
+		return nil, err
 	}
 	entries, older, err := d.activity.Requests(r.Context(), filter)
-	if err != nil {
-		serverError(w, r, err)
-		return
-	}
-	patchLive(w, r, logResults(d.base, query, entries, older))
+	return []templ.Component{logResults(d.base, query, entries, older)}, err
 }
 
 // followable reads the filter of a request for the newest requests, which a
-// period that ended cannot have; else it answers the request.
-func followable(w http.ResponseWriter, r *http.Request) (logQuery, storage.AccessLogFilter, bool) {
+// period that ended cannot have.
+func followable(r *http.Request) (logQuery, storage.AccessLogFilter, error) {
 	query := parseLogQuery(r.URL.Query())
 	query.live, query.older = false, 0
 	filter, err := query.filter(time.Now())
 	if err != nil || !query.canFollow() {
-		http.Error(w, "Invalid filter", http.StatusBadRequest)
-		return query, filter, false
+		return query, filter, statusError{http.StatusBadRequest, "Invalid filter"}
 	}
-	return query, filter, true
+	return query, filter, nil
 }
 
 func logOperationGroups() []admin.Resource {

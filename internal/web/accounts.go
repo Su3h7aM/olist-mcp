@@ -26,44 +26,37 @@ type accountForms struct {
 }
 
 // home lists the accounts. With no account, it opens the form to add one.
-func (d dashboard) home(w http.ResponseWriter, r *http.Request, current session) {
+func (d dashboard) home(w http.ResponseWriter, r *http.Request, current session) error {
 	list, err := d.accounts.List(r.Context())
 	if err != nil {
-		serverError(w, r, err)
-		return
+		return err
 	}
 	if len(list) == 0 {
 		http.Redirect(w, r, d.base+"/add", http.StatusSeeOther)
-		return
+		return nil
 	}
 	note := d.takeNotice(w, r, accountNames(list))
-	render(w, r, http.StatusOK, accountsView(d.base, current.csrf, "Accounts", list, time.Now(), note, nil))
+	return render(w, r, http.StatusOK, accountsView(d.base, current.csrf, "Accounts", list, time.Now(), note, nil))
 }
 
-// accountsLive patches the rows of the account list.
-func (d dashboard) accountsLive(w http.ResponseWriter, r *http.Request, _ session) {
+// accountsLive is the poll of the account list: its rows.
+func (d dashboard) accountsLive(r *http.Request, _ session) ([]templ.Component, error) {
+	list, err := d.accounts.List(r.Context())
+	return []templ.Component{accountRows(d.base, list, time.Now())}, err
+}
+
+func (d dashboard) accountPage(w http.ResponseWriter, r *http.Request, current session) error {
+	return d.showAccount(w, r, current, http.StatusOK, accountForms{})
+}
+
+func (d dashboard) showAccount(w http.ResponseWriter, r *http.Request, current session, status int, forms accountForms) error {
 	list, err := d.accounts.List(r.Context())
 	if err != nil {
-		serverError(w, r, err)
-		return
-	}
-	patchLive(w, r, accountRows(d.base, list, time.Now()))
-}
-
-func (d dashboard) accountPage(w http.ResponseWriter, r *http.Request, current session) {
-	d.showAccount(w, r, current, http.StatusOK, accountForms{})
-}
-
-func (d dashboard) showAccount(w http.ResponseWriter, r *http.Request, current session, status int, forms accountForms) {
-	list, err := d.accounts.List(r.Context())
-	if err != nil {
-		serverError(w, r, err)
-		return
+		return err
 	}
 	account, ok := findAccount(list, r.PathValue("slug"))
 	if !ok {
-		d.notFound(w, r)
-		return
+		return storage.ErrNotFound
 	}
 	note := notice{}
 	if status == http.StatusOK {
@@ -71,8 +64,8 @@ func (d dashboard) showAccount(w http.ResponseWriter, r *http.Request, current s
 	}
 	now := time.Now()
 	view := d.accountView(current, account, forms, now, note)
-	d.showDetail(w, r, view, func(dialog templ.Component) {
-		render(w, r, status, accountsView(d.base, current.csrf, account.Name, list, now, notice{}, dialog))
+	return d.showDetail(w, r, view, func(dialog templ.Component) error {
+		return render(w, r, status, accountsView(d.base, current.csrf, account.Name, list, now, notice{}, dialog))
 	})
 }
 
@@ -98,34 +91,31 @@ func (d dashboard) accountView(current session, account storage.AccountSummary, 
 func (d dashboard) accountPath(slug string) string { return d.base + "/accounts/" + slug }
 
 func findAccount(list []storage.AccountSummary, slug string) (storage.AccountSummary, bool) {
-	for _, account := range list {
-		if account.Slug == slug {
-			return account, true
-		}
+	at := slices.IndexFunc(list, func(account storage.AccountSummary) bool { return account.Slug == slug })
+	if at < 0 {
+		return storage.AccountSummary{}, false
 	}
-	return storage.AccountSummary{}, false
+	return list[at], true
 }
 
 // addPage serves the Add account form.
-func (d dashboard) addPage(w http.ResponseWriter, r *http.Request, current session) {
-	d.showAddPage(w, r, current, http.StatusOK, formState{formSpec: addSpec})
+func (d dashboard) addPage(w http.ResponseWriter, r *http.Request, current session) error {
+	return d.showAddPage(w, r, current, http.StatusOK, formState{formSpec: addSpec})
 }
 
-func (d dashboard) showAddPage(w http.ResponseWriter, r *http.Request, current session, status int, form formState) {
+func (d dashboard) showAddPage(w http.ResponseWriter, r *http.Request, current session, status int, form formState) error {
 	list, err := d.accounts.List(r.Context())
 	if err != nil {
-		serverError(w, r, err)
-		return
+		return err
 	}
 	first := len(list) == 0
 	target := d.addAccountTarget(r, first)
 	body := addAccountForm(current.csrf, form, target)
 	if opensDetail(r) {
-		view := rowDetail{title: "Add account", url: d.base + "/add", back: target.back, width: components.WideDialog, body: body}
-		openDetailDialog(w, r, view)
-		return
+		openDetailDialog(w, r, rowDetail{title: "Add account", url: d.base + "/add", back: target.back, width: components.WideDialog, body: body})
+		return nil
 	}
-	render(w, r, status, addAccountPage(d.base, current.csrf, first, body))
+	return render(w, r, status, addAccountPage(d.base, current.csrf, first, body))
 }
 
 const syncAddQuery = "?from=sync"
@@ -151,37 +141,34 @@ func (d dashboard) datastarPolicy(w http.ResponseWriter) {
 	w.Header().Set("Content-Security-Policy", policy+"; script-src 'self' 'unsafe-eval'")
 }
 
-func (d dashboard) addAccount(w http.ResponseWriter, r *http.Request, current session) {
+func (d dashboard) addAccount(w http.ResponseWriter, r *http.Request, current session) error {
 	slug := r.PostForm.Get("slug")
 	secret := []byte(r.PostForm.Get("client_secret"))
 	defer clear(secret)
 	err := d.accounts.Add(r.Context(), current.operator(r), slug, r.PostForm.Get("name"), r.PostForm.Get("client_id"), secret)
 	if err == nil && inDialog(r) {
-		d.finishAddAccount(w, r, current, slug)
-		return
+		return d.finishAddAccount(w, r, current, slug)
 	}
-	d.finishForm(w, r, err, d.accountEnd(noticeAdded, slug), addSpec, func(form formState) {
-		d.showAddPage(w, r, current, http.StatusBadRequest, form)
+	return d.finishForm(w, r, err, d.accountEnd(noticeAdded, slug), addSpec, func(form formState) error {
+		return d.showAddPage(w, r, current, http.StatusBadRequest, form)
 	})
 }
 
-func (d dashboard) finishAddAccount(w http.ResponseWriter, r *http.Request, current session, slug string) {
+func (d dashboard) finishAddAccount(w http.ResponseWriter, r *http.Request, current session, slug string) error {
 	list, err := d.accounts.List(r.Context())
 	if err != nil {
-		serverError(w, r, err)
-		return
+		return err
 	}
 	account, ok := findAccount(list, slug)
 	if !ok {
-		d.notFound(w, r)
-		return
+		return storage.ErrNotFound
 	}
 	now := time.Now()
 	var rows templ.Component = accountRows(d.base, list, now)
 	if r.URL.Query().Get("from") == "sync" {
-		sync, _, ok := d.loadSync(w, r)
-		if !ok {
-			return
+		sync, _, err := d.loadSync(r)
+		if err != nil {
+			return err
 		}
 		rows = syncListUpdate(d.base, sync)
 	}
@@ -190,60 +177,60 @@ func (d dashboard) finishAddAccount(w http.ResponseWriter, r *http.Request, curr
 	if replaceDetail(stream, view) == nil {
 		_ = stream.PatchElementTempl(rows)
 	}
+	return nil
 }
 
-func (d dashboard) renameAccount(w http.ResponseWriter, r *http.Request, current session) {
+func (d dashboard) renameAccount(w http.ResponseWriter, r *http.Request, current session) error {
 	slug := r.PathValue("slug")
 	err := d.accounts.Rename(r.Context(), current.operator(r), slug, r.PostForm.Get("name"))
-	d.finishForm(w, r, err, d.accountEnd(noticeRenamed, slug), renameSpec, func(form formState) {
-		d.showAccount(w, r, current, http.StatusBadRequest, accountForms{rename: form})
+	return d.finishForm(w, r, err, d.accountEnd(noticeRenamed, slug), renameSpec, func(form formState) error {
+		return d.showAccount(w, r, current, http.StatusBadRequest, accountForms{rename: form})
 	})
 }
 
-func (d dashboard) editCredentials(w http.ResponseWriter, r *http.Request, current session) {
+func (d dashboard) editCredentials(w http.ResponseWriter, r *http.Request, current session) error {
 	slug := r.PathValue("slug")
 	secret := []byte(r.PostForm.Get("client_secret"))
 	defer clear(secret)
 	err := d.accounts.EditCredentials(r.Context(), current.operator(r), slug, r.PostForm.Get("client_id"), secret)
-	d.finishForm(w, r, err, d.accountEnd(noticeCredentials, slug), credentialsSpec, func(form formState) {
-		d.showAccount(w, r, current, http.StatusBadRequest, accountForms{credentials: form})
+	return d.finishForm(w, r, err, d.accountEnd(noticeCredentials, slug), credentialsSpec, func(form formState) error {
+		return d.showAccount(w, r, current, http.StatusBadRequest, accountForms{credentials: form})
 	})
 }
 
-func (d dashboard) deleteAccount(w http.ResponseWriter, r *http.Request, current session) {
+func (d dashboard) deleteAccount(w http.ResponseWriter, r *http.Request, current session) error {
 	slug := r.PathValue("slug")
 	err := d.accounts.Delete(r.Context(), current.operator(r), slug)
-	if errors.Is(err, admin.ErrAccountAuthorized) {
-		d.accountChange(w, r, nil, noticeAuthorizedOnce, slug)
-		return
-	}
-	if err == nil {
+	switch {
+	case errors.Is(err, admin.ErrAccountAuthorized):
+		return d.accountChange(w, r, nil, noticeAuthorizedOnce, slug)
+	case err == nil:
 		d.setNotice(w, noticeDeleted, slug)
 		goTo(w, r, d.base+"/")
-		return
+		return nil
 	}
-	d.accountChange(w, r, err, "", slug)
+	return d.accountChange(w, r, err, "", slug)
 }
 
-func (d dashboard) disableAccount(w http.ResponseWriter, r *http.Request, current session) {
+func (d dashboard) disableAccount(w http.ResponseWriter, r *http.Request, current session) error {
 	slug := r.PathValue("slug")
-	d.accountChange(w, r, d.accounts.Disable(r.Context(), current.operator(r), slug), noticeDisabled, slug)
+	return d.accountChange(w, r, d.accounts.Disable(r.Context(), current.operator(r), slug), noticeDisabled, slug)
 }
 
-func (d dashboard) enableAccount(w http.ResponseWriter, r *http.Request, current session) {
+func (d dashboard) enableAccount(w http.ResponseWriter, r *http.Request, current session) error {
 	slug := r.PathValue("slug")
-	d.accountChange(w, r, d.accounts.Enable(r.Context(), current.operator(r), slug), noticeEnabled, slug)
+	return d.accountChange(w, r, d.accounts.Enable(r.Context(), current.operator(r), slug), noticeEnabled, slug)
 }
 
-func (d dashboard) authorizeAccount(w http.ResponseWriter, r *http.Request, current session) {
+func (d dashboard) authorizeAccount(w http.ResponseWriter, r *http.Request, current session) error {
 	slug := r.PathValue("slug")
 	target, nonce, err := d.accounts.Authorize(r.Context(), current.operator(r), current.token, slug)
 	if err != nil {
-		d.accountChange(w, r, err, "", slug)
-		return
+		return d.accountChange(w, r, err, "", slug)
 	}
 	d.writeOAuthCookie(w, nonce, d.stateTTL)
 	goTo(w, r, target)
+	return nil
 }
 
 // accountEnd is the end of a change of one account: its page, with a notice
@@ -253,30 +240,28 @@ func (d dashboard) accountEnd(done noticeKind, slug string) changeEnd {
 }
 
 // accountChange ends a change of one account that has no form to show again.
-func (d dashboard) accountChange(w http.ResponseWriter, r *http.Request, err error, done noticeKind, slug string) {
-	d.finishChange(w, r, err, d.accountEnd(done, slug))
+func (d dashboard) accountChange(w http.ResponseWriter, r *http.Request, err error, done noticeKind, slug string) error {
+	return d.finishChange(w, r, err, d.accountEnd(done, slug))
 }
 
 // callback finishes an OAuth consent. When the account is known, the
 // operator goes back to the accounts page with a notice. The way back is a
 // page that refreshes itself: a redirect from the provider's navigation would
 // not carry the SameSite=Strict session cookie.
-func (d dashboard) callback(w http.ResponseWriter, r *http.Request) {
+func (d dashboard) callback(w http.ResponseWriter, r *http.Request) error {
 	nonce := d.readOAuthCookie(r)
 	if nonce != "" {
 		d.writeOAuthCookie(w, "", -1)
 	}
 	result, err := d.accounts.Complete(r.Context(), r.URL.Query(), nonce, server.WebClientIP(r))
 	if err != nil {
-		serverError(w, r, err)
-		return
+		return err
 	}
 	slug := ""
 	if result.AccountID != "" {
 		list, err := d.accounts.List(r.Context())
 		if err != nil {
-			serverError(w, r, err)
-			return
+			return err
 		}
 		for _, account := range list {
 			if account.ID == result.AccountID {
@@ -285,8 +270,7 @@ func (d dashboard) callback(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if slug == "" {
-		render(w, r, http.StatusBadRequest, authorizationProblem(d.base, result.Message))
-		return
+		return render(w, r, http.StatusBadRequest, authorizationProblem(d.base, result.Message))
 	}
 	// A failed attempt shows only in the account card, from the recorded
 	// failure, so a toast would say it twice.
@@ -295,7 +279,7 @@ func (d dashboard) callback(w http.ResponseWriter, r *http.Request) {
 	}
 	// The answer is 200 also after a failure: a reverse proxy can replace an
 	// error answer with its own page, and then the way back is lost (D0087).
-	render(w, r, http.StatusOK, callbackRedirect(d.base, d.accountPath(slug)))
+	return render(w, r, http.StatusOK, callbackRedirect(d.base, d.accountPath(slug)))
 }
 
 func (current session) operator(r *http.Request) admin.Actor {
@@ -346,30 +330,22 @@ func accountNames(list []storage.AccountSummary) func(string) string {
 	}
 }
 
-// statusLabel names a status in its badge. A failed authorization is an event,
-// not a status: it shows apart from the badge.
-func statusLabel(status accounts.Status) string {
-	switch status {
-	case accounts.StatusActive:
-		return "Active"
-	case accounts.StatusDisabled:
-		return "Disabled"
-	case accounts.StatusReauthorizationRequired:
-		return "Reauthorization required"
-	}
-	return "Pending authorization"
+// badge is the text and the tone of a status badge.
+type badge struct{ label, tone string }
+
+// accountBadges name each status. A failed authorization is an event, not a
+// status: it shows apart from the badge. An unknown status counts as pending.
+var accountBadges = map[accounts.Status]badge{
+	accounts.StatusActive:                  {"Active", "success"},
+	accounts.StatusDisabled:                {"Disabled", "muted"},
+	accounts.StatusReauthorizationRequired: {"Reauthorization required", "destructive"},
 }
 
-func statusTone(status accounts.Status) string {
-	switch status {
-	case accounts.StatusActive:
-		return "success"
-	case accounts.StatusDisabled:
-		return "muted"
-	case accounts.StatusReauthorizationRequired:
-		return "destructive"
+func accountBadge(status accounts.Status) badge {
+	if found, ok := accountBadges[status]; ok {
+		return found
 	}
-	return "warning"
+	return badge{"Pending authorization", "warning"}
 }
 
 // credentialsRejected tells that Olist refused the client ID or secret, so
@@ -395,6 +371,15 @@ func failureHelp(failure accounts.Failure) string {
 		return "The Olist login belongs to another company. Sign in to Olist with a login of this company and authorize again."
 	}
 	return "Olist did not complete the authorization. Try again. If it fails again, check the client ID and secret."
+}
+
+// disableText says what disabling an account does.
+func disableText(account storage.AccountSummary) string {
+	text := "API calls for " + account.Name + " stop until you enable the account again."
+	if account.HasTokens {
+		text += " The tokens are kept."
+	}
+	return text
 }
 
 func statusHelp(account storage.AccountSummary) string {

@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/Su3h7aM/olist-mcp/internal/web/components"
-	"github.com/Su3h7aM/olist-mcp/internal/web/components/solar"
 )
 
 // listHeader is the title of a list, with its main action as the children.
@@ -71,31 +70,55 @@ templ detailDialog(view rowDetail, loaded bool) {
 	if part, _ := fragmentOf(ctx); part.part == partDialog {
 		@detailBody(view)
 	} else {
-	@components.Modal(components.ModalArgs{
-		ID:         "detail-dialog",
-		LabelledBy: "detail-title",
-		Class:      cmp.Or(view.width, "max-w-2xl"),
-		Open:       true,
-		OnShow:     "el.dataset.back = el.dataset.back || location.pathname + location.search; history.replaceState(null, '', " + jsString(view.url) + ")",
-		Attributes: attributes,
-	}) {
-		<div>
-			<div class="sticky top-0 z-20 flex items-start gap-3 border-b bg-card py-2 pr-2 pl-4 sm:pl-6">
-				@detailTitle(view.title)
-				<a
-					href={ templ.SafeURL(view.back) }
-					aria-label="Close"
-					title="Close"
-					data-leaves
-					data-on:click__prevent={ components.DialogClose }
-					class={ components.IconControl, "inline-flex shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" }
-				>
-					@solar.Close("size-5")
-				</a>
+		@components.Modal(components.ModalArgs{
+			ID:         "detail-dialog",
+			LabelledBy: "detail-title",
+			Class:      cmp.Or(view.width, "max-w-2xl"),
+			Open:       true,
+			OnShow:     "el.dataset.back = el.dataset.back || location.pathname + location.search; history.replaceState(null, '', " + jsString(view.url) + ")",
+			Attributes: attributes,
+		}) {
+			<div>
+				<div class="sticky top-0 z-20 flex items-start gap-3 border-b bg-card py-2 pr-2 pl-4 sm:pl-6">
+					@detailTitle(view.title)
+					<a
+						href={ templ.SafeURL(view.back) }
+						aria-label="Close"
+						title="Close"
+						data-leaves
+						data-on:click__prevent={ components.DialogClose }
+						class={ components.IconControl, "inline-flex shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" }
+					>
+						@components.Icon("close", "size-5")
+					</a>
+				</div>
+				@detailBody(view)
 			</div>
-			@detailBody(view)
-		</div>
+		}
 	}
+}
+
+// dangerRow is a card section that explains a destructive change and opens the
+// dialog that confirms it.
+templ dangerRow(text, label, dialog string) {
+	<div class={ components.Section, components.Separated, components.ActionRow }>
+		<p class="min-w-0 text-sm text-muted-foreground">{ text }</p>
+		@components.Button(components.ButtonArgs{Variant: "outline", Class: components.Action + " text-destructive hover:text-destructive", Attributes: templ.Attributes{"data-on:click": components.DialogOpen(dialog)}, Label: label})
+	</div>
+}
+
+// confirmDialog asks before a destructive change. Cancel has the focus.
+templ confirmDialog(id, title, text, action, submit, csrf, label string) {
+	@components.Dialog(id, id+"-title", id+"-text", false) {
+		@components.DialogTitle(id + "-title", title)
+		@components.DialogDescription(id + "-text", text)
+		@components.DialogFooter() {
+			@components.Button(components.ButtonArgs{Variant: "outline", Attributes: templ.Attributes{"data-on:click": components.DialogClose, "autofocus": true}, Label: "Cancel"})
+			<form method="post" action={ templ.SafeURL(action) } data-on:submit__prevent={ submit }>
+				@formToken(csrf)
+				@components.Button(components.ButtonArgs{Type: "submit", Variant: "destructive", Class: "w-full", Label: label})
+			</form>
+		}
 	}
 }
 
@@ -130,21 +153,23 @@ templ detailSwap(view rowDetail) {
 templ filterActions(class, href, focus string, filtered bool) {
 	<div class={ "flex flex-col-reverse gap-3 self-end lg:flex-row", class }>
 		if filtered {
-			@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(href), Variant: "outline", Class: components.FilterAction + " border-input", Attributes: clearFilters(href, focus)}) {
-				@solar.Restart()
-				Clear filters
-			}
+			@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(href), Variant: "outline", Class: components.FilterAction + " border-input", Attributes: clearFilters(href, focus), Icon: "restart", Label: "Clear filters"})
 		} else {
-			@components.Button(components.ButtonArgs{Variant: "outline", Class: components.FilterAction, Disabled: true}) {
-				@solar.Restart()
-				Clear filters
-			}
+			@components.Button(components.ButtonArgs{Variant: "outline", Class: components.FilterAction, Disabled: true, Icon: "restart", Label: "Clear filters"})
 		}
 		<noscript>
-			@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: components.FilterAction}) {
-				Apply filters
-			}
+			@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: components.FilterAction, Label: "Apply filters"})
 		</noscript>
+	</div>
+}
+
+// filterSelect is a labelled select of a filter form.
+templ filterSelect(id, label, class string, change templ.Attributes) {
+	<div class={ components.Field, "min-w-0", class }>
+		@components.Label(id, "", label)
+		@components.Select(components.InputArgs{ID: id, Name: id, Attributes: change}) {
+			{ children... }
+		}
 	</div>
 }
 
@@ -153,10 +178,10 @@ templ filterActions(class, href, focus string, filtered bool) {
 templ listFilter(label, empty string) {
 	<div class={ components.Section, components.Separated, "hidden" } data-class:hidden="false" data-signals="{filter: ''}">
 		<div class="lg:max-w-sm">
-			@components.Input(components.InputArgs{ID: "filter", Type: "search", Placeholder: label, Autocomplete: "off", Icon: solar.Magnifier(""), Attributes: templ.Attributes{"data-bind:filter": true, "aria-label": label}})
+			@components.Input(components.InputArgs{ID: "filter", Type: "search", Placeholder: label, Autocomplete: "off", Icon: components.Icon("magnifier", ""), Attributes: templ.Attributes{"data-bind:filter": true, "aria-label": label}})
 		</div>
 		<p role="status" class="mt-2 flex items-center gap-2 text-sm text-muted-foreground has-[span:empty]:sr-only">
-			@solar.Magnifier("size-4 shrink-0")
+			@components.Icon("magnifier", "size-4 shrink-0")
 			<span data-text={ "[...document.querySelectorAll('[data-filter]')].some(row => row.dataset.filter.includes($filter.trim().toLowerCase())) ? '' : " + jsString(empty) }></span>
 		</p>
 	</div>
@@ -184,9 +209,7 @@ templ moreRows(id, label, href string) {
 		<div id={ id }></div>
 	} else {
 		<div id={ id } class={ components.Section, components.Separated, "flex" }>
-			@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(href), Variant: "outline", Class: components.Action + " sm:mx-auto", Attributes: templ.Attributes{"data-on-intersect": "@get(" + jsString(href) + ", {requestCancellation: 'cleanup'})"}}) {
-				{ label }
-			}
+			@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(href), Variant: "outline", Class: components.Action + " sm:mx-auto", Attributes: templ.Attributes{"data-on-intersect": "@get(" + jsString(href) + ", {requestCancellation: 'cleanup'})"}, Label: label})
 		</div>
 	}
 }

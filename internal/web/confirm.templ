@@ -40,16 +40,16 @@ templ confirmationDialog(view *confirmation) {
 		// Only the changes scroll, so that the question and the buttons stay in
 		// view and the focus on Cancel moves nothing.
 		<div class="flex max-h-[calc(100dvh-3rem)] flex-col p-6">
-			@components.DialogTitle(id + "-title") { { view.title } }
-			@components.DialogDescription(id + "-text") { Nothing is saved yet. }
+			@components.DialogTitle(id + "-title", view.title)
+			@components.DialogDescription(id + "-text", "Nothing is saved yet.")
 			<div tabindex="0" role="group" aria-label="Changes" class="mt-4 grid min-h-0 content-start gap-3 overflow-y-auto rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring">
 				for _, group := range view.groups {
 					@changeBlock(group)
 				}
 			</div>
 			@components.DialogFooter() {
-				@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Attributes: templ.Attributes{"name": "set", "value": choiceCancel, "data-on:click__prevent": components.DialogClose, "autofocus": true}}) { Cancel }
-				@components.Button(components.ButtonArgs{Type: "submit", Variant: variant, Attributes: templ.Attributes{"name": "confirm", "value": view.token}}) { Save access }
+				@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Attributes: templ.Attributes{"name": "set", "value": choiceCancel, "data-on:click__prevent": components.DialogClose, "autofocus": true}, Label: "Cancel"})
+				@components.Button(components.ButtonArgs{Type: "submit", Variant: variant, Attributes: templ.Attributes{"name": "confirm", "value": view.token}, Label: "Save access"})
 			}
 		</div>
 	}
@@ -60,9 +60,7 @@ templ changeBlock(group changeGroup) {
 		<h3 class="font-semibold break-words">{ joinNames(group.accounts) }</h3>
 		if group.replaced {
 			<div>
-				@components.Notice("font-medium") {
-					Replaces the stored access
-				}
+				@components.Notice("font-medium", "Replaces the stored access")
 				<p class="mt-1 text-muted-foreground">The editor did not show its current access.</p>
 			</div>
 		}
@@ -83,9 +81,7 @@ templ changeBlock(group changeGroup) {
 				// A change of a filter that widens what the client reads needs
 				// the operator.
 				if filter.Changes() {
-					@components.Notice("font-medium") {
-						{ filterChangeTitle(filter) }
-					}
+					@components.Notice("font-medium", filterChangeTitle(filter))
 				} else {
 					<p class="font-medium">{ filterChangeTitle(filter) }</p>
 				}
@@ -124,7 +120,7 @@ templ changeBlock(group changeGroup) {
 // show how far they reach; many writes show a count for each resource, with the
 // names one step away. Deletes always show by name.
 templ changedOperations(access levelAccess) {
-	switch {
+	switch  {
 		case access.level == admin.LevelRead && access.summarized():
 			<p class="mt-1 text-muted-foreground">{ access.extent() }</p>
 		case access.level == admin.LevelWrite && access.summarized():

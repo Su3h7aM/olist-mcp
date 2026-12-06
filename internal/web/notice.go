@@ -68,45 +68,38 @@ func (d dashboard) takeNotice(w http.ResponseWriter, r *http.Request, nameOf fun
 	return noticeFor(noticeKind(kind), name)
 }
 
-// noticeFor builds the text of a notice and names its subject in it.
+// notices holds the text of each kind; name stands where the subject goes.
+var notices = map[noticeKind]struct {
+	tone, before string
+	named        bool
+	after        string
+}{
+	noticeAdded:          {"success", "", true, " added. Authorize it next."},
+	noticeRenamed:        {"success", "Renamed to ", true, "."},
+	noticeDisabled:       {"success", "", true, " disabled."},
+	noticeEnabled:        {"success", "", true, " enabled."},
+	noticeAuthorized:     {"success", "", true, " authorized."},
+	noticeCredentials:    {"success", "Credentials saved.", false, ""},
+	noticeBudget:         {"success", "Saved the Olist budget for ", true, "."},
+	noticeSyncRetry:      {"success", "Requested a sync retry for ", true, "."},
+	noticeDeleted:        {"success", "Account deleted.", false, ""},
+	noticeAuthorizedOnce: {"destructive", "", true, " was authorized before, so you cannot delete it. Disable it instead."},
+	noticeSignedOut:      {"success", "Signed out.", false, ""},
+	noticeUnavailable:    {"destructive", "The account is no longer available.", false, ""},
+	noticePermissions:    {"success", "Access of ", true, " saved."},
+	noticeAccessRemoved:  {"success", "Access removed.", false, ""},
+	noticeRate:           {"success", "Rate limit saved.", false, ""},
+	noticeRevoked:        {"success", "", true, " revoked."},
+	noticeAlreadyRevoked: {"destructive", "", true, " is revoked, so it cannot change."},
+	noticeStale:          {"destructive", "This changed in the meantime. Check it and try again.", false, ""},
+}
+
+// noticeFor builds the text of a notice and names its subject in it. An unknown
+// kind gives the empty notice.
 func noticeFor(kind noticeKind, name string) notice {
-	switch kind {
-	case noticeAdded:
-		return notice{"success", "", name, " added. Authorize it next."}
-	case noticeRenamed:
-		return notice{"success", "Renamed to ", name, "."}
-	case noticeDisabled:
-		return notice{"success", "", name, " disabled."}
-	case noticeEnabled:
-		return notice{"success", "", name, " enabled."}
-	case noticeAuthorized:
-		return notice{"success", "", name, " authorized."}
-	case noticeCredentials:
-		return notice{"success", "Credentials saved.", "", ""}
-	case noticeBudget:
-		return notice{"success", "Saved the Olist budget for ", name, "."}
-	case noticeSyncRetry:
-		return notice{"success", "Requested a sync retry for ", name, "."}
-	case noticeDeleted:
-		return notice{"success", "Account deleted.", "", ""}
-	case noticeAuthorizedOnce:
-		return notice{"destructive", "", name, " was authorized before, so you cannot delete it. Disable it instead."}
-	case noticeSignedOut:
-		return notice{"success", "Signed out.", "", ""}
-	case noticeUnavailable:
-		return notice{"destructive", "The account is no longer available.", "", ""}
-	case noticePermissions:
-		return notice{"success", "Access of ", name, " saved."}
-	case noticeAccessRemoved:
-		return notice{"success", "Access removed.", "", ""}
-	case noticeRate:
-		return notice{"success", "Rate limit saved.", "", ""}
-	case noticeRevoked:
-		return notice{"success", "", name, " revoked."}
-	case noticeAlreadyRevoked:
-		return notice{"destructive", "", name, " is revoked, so it cannot change."}
-	case noticeStale:
-		return notice{"destructive", "This changed in the meantime. Check it and try again.", "", ""}
+	text := notices[kind]
+	if !text.named {
+		name = ""
 	}
-	return notice{}
+	return notice{text.tone, text.before, name, text.after}
 }

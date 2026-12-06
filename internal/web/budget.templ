@@ -10,7 +10,6 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/ratelimit"
 	"github.com/Su3h7aM/olist-mcp/internal/web/components"
-	"github.com/Su3h7aM/olist-mcp/internal/web/components/solar"
 )
 
 templ budgetForm(path, csrf string, budget admin.AccountBudgetUsage, state budgetState) {
@@ -40,11 +39,11 @@ templ budgetForm(path, csrf string, budget admin.AccountBudgetUsage, state budge
 		// Enter in a field presses the first submit button of the form. Add and
 		// Remove exception window are submit buttons too, so this hidden copy of Save comes
 		// first and keeps Enter a save.
-		@components.Button(components.ButtonArgs{Type: "submit", Class: "sr-only", Attributes: templ.Attributes{"tabindex": "-1", "aria-hidden": "true", "data-attr:disabled": budgetUnchanged}}) { Save budget }
+		@components.Button(components.ButtonArgs{Type: "submit", Class: "sr-only", Attributes: templ.Attributes{"tabindex": "-1", "aria-hidden": "true", "data-attr:disabled": budgetUnchanged}, Label: "Save budget"})
 		<h2 class="text-sm font-semibold">Olist request budget</h2>
 		<p class={ components.Hint }>The share of the Olist limit that the Gateway may use, for reads and for writes.</p>
 		<div class={ components.Field }>
-			@components.Label(form.fieldID(admin.BudgetModeField), "") { Mode }
+			@components.Label(form.fieldID(admin.BudgetModeField), "", "Mode")
 			@components.Select(form.input(admin.BudgetModeField, components.InputArgs{})) {
 				for _, option := range budgetModeOptions(budget.DefaultPercent) {
 					@components.Option(option.value, state.input.Mode, option.label)
@@ -89,10 +88,7 @@ templ budgetForm(path, csrf string, budget admin.AccountBudgetUsage, state budge
 			}
 			@fieldNote(form, schedule)
 			<div class="flex">
-				@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Size: "sm", Attributes: budgetRowsButton(path, -1)}) {
-					@solar.Add()
-					Add exception window
-				}
+				@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Size: "sm", Attributes: budgetRowsButton(path, -1), Icon: "add", Label: "Add exception window"})
 			</div>
 			<input type="hidden" name="preview_open" value={ strconv.FormatBool(state.previewOpen) }/>
 			<details class="budget-preview-disclosure" open?={ state.previewOpen } data-on:toggle="el.closest('form').elements.preview_open.value = el.open ? 'true' : 'false'">
@@ -100,11 +96,11 @@ templ budgetForm(path, csrf string, budget admin.AccountBudgetUsage, state budge
 				@budgetPreview(state.input)
 			</details>
 			<noscript>
-				@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Attributes: templ.Attributes{"formaction": budgetPreviewAction(path)}}) { Update preview }
+				@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Attributes: templ.Attributes{"formaction": budgetPreviewAction(path)}, Label: "Update preview"})
 			</noscript>
 		</div>
 		<div class="flex justify-end">
-			@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: components.Action, Attributes: templ.Attributes{"data-attr:disabled": budgetUnchanged}}) { Save budget }
+			@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: components.Action, Attributes: templ.Attributes{"data-attr:disabled": budgetUnchanged}, Label: "Save budget"})
 		</div>
 	</form>
 }
@@ -119,9 +115,7 @@ templ budgetRow(form formState, path string, index int, row admin.BudgetRow) {
 	<div class="grid gap-3 p-3">
 		<div class="flex items-center justify-between gap-3">
 			<p class="text-sm font-medium">Exception window { number }</p>
-			@components.Button(components.ButtonArgs{Type: "submit", Variant: "ghost", Size: "icon", Attributes: budgetRemoveButton(path, index, number)}) {
-				@solar.Close("")
-			}
+			@components.Button(components.ButtonArgs{Type: "submit", Variant: "ghost", Size: "icon", Attributes: budgetRemoveButton(path, index, number), Icon: "close"})
 		</div>
 		<div class={ components.Field }>
 			<fieldset
@@ -154,7 +148,7 @@ templ budgetRow(form formState, path string, index int, row admin.BudgetRow) {
 // of the field that form.budgetFieldInput makes.
 templ budgetField(form formState, name, label string, control templ.Component) {
 	<div class={ components.Field }>
-		@components.Label(form.fieldID(name), "") { { label } }
+		@components.Label(form.fieldID(name), "", label)
 		@control
 		@fieldNote(form, name)
 	</div>
@@ -172,15 +166,15 @@ templ budgetTimeRange(form formState, index int, row admin.BudgetRow, clockConte
 	}}
 	<div class="grid gap-2 min-w-0" data-signals={ "{" + key + ": {start: " + jsString(row.Start) + ", end: " + jsString(row.End) + ", draftStart: '', draftEnd: '', choosingEnd: false}}" }>
 		<div data-init="if (typeof HTMLElement.prototype.showPopover === 'function') { el.classList.add('sr-only'); for (const input of el.querySelectorAll('input')) input.tabIndex = -1 }" data-on:focusin={ budgetRangeFocus }>
-			@components.Label(form.fieldID(start), "") { Start }
+			@components.Label(form.fieldID(start), "", "Start")
 			@components.Input(form.budgetFieldInput(start, row.Start, budgetTimeAttributes(false)))
-			@components.Label(form.fieldID(end), "") { End }
+			@components.Label(form.fieldID(end), "", "End")
 			@components.Input(form.budgetFieldInput(end, row.End, budgetTimeAttributes(true)))
 		</div>
 		<div class="field-picker min-w-0">
 			<p class="mb-2 text-sm font-medium">Time range</p>
 			@components.Button(components.ButtonArgs{Variant: "outline", Class: "w-full justify-start", Attributes: templ.Attributes{"hidden": true, "data-init": "el.hidden = typeof HTMLElement.prototype.showPopover !== 'function'", "popovertarget": id, "aria-label": "Choose time range" + clockContext}}) {
-				@solar.ClockCircle("")
+				@components.Icon("clock-circle", "")
 				<span data-text={ expr("($range.start || 'Start') + ' → ' + ($range.end || 'End')") }>{ row.Start } → { row.End }</span>
 			}
 			<div id={ id } popover="auto" class="field-picker-popover budget-range-popover rounded-xl border bg-card p-3 text-foreground shadow-lg" data-ignore-morph data-start={ form.fieldID(start) } data-end={ form.fieldID(end) } data-on:beforetoggle={ expr(budgetRangeOpen) }>
@@ -208,8 +202,8 @@ templ budgetTimeRange(form formState, index int, row admin.BudgetRow, clockConte
 					</div>
 				</div>
 				<div class="sticky bottom-0 mt-3 flex justify-end gap-2 border-t bg-card pt-3">
-					@components.Button(components.ButtonArgs{Variant: "ghost", Attributes: templ.Attributes{"popovertarget": id, "popovertargetaction": "hide"}}) { Cancel }
-					@components.Button(components.ButtonArgs{Attributes: templ.Attributes{"data-on:click": expr(budgetRangeApply)}}) { Apply }
+					@components.Button(components.ButtonArgs{Variant: "ghost", Attributes: templ.Attributes{"popovertarget": id, "popovertargetaction": "hide"}, Label: "Cancel"})
+					@components.Button(components.ButtonArgs{Attributes: templ.Attributes{"data-on:click": expr(budgetRangeApply)}, Label: "Apply"})
 				</div>
 			</div>
 		</div>
@@ -256,4 +250,63 @@ templ budgetUsageValue(label, value string) {
 		<dt class={ components.Hint, "break-words" }>{ label }</dt>
 		<dd class="tabular-nums">{ value }</dd>
 	</div>
+}
+
+templ budgetPreview(input budgetInput) {
+	{{ week, incomplete := admin.BudgetForm(input).Preview() }}
+	<section id="budget-preview" aria-label="Weekly preview" class={ components.Field, "min-w-0 mt-3" }>
+		if len(week) == 0 {
+			<p class={ components.Hint } role="status">Enter a base share from 1 to 100 to see the preview.</p>
+		} else {
+			<ul class="flex flex-wrap gap-x-4 gap-y-1 text-xs" aria-label="Legend">
+				@budgetLegend(budgetBaseBand, "Base share")
+				@budgetLegend(budgetExceptionBand, "Exception windows")
+				@budgetLegend(budgetOverlapBand, "Overlap")
+			</ul>
+			if incomplete {
+				<p class={ components.Hint } role="status">Complete each exception window to include it in the preview.</p>
+			}
+			<div class="budget-preview-grid text-xs tabular-nums">
+				<div class="budget-preview-axis text-muted-foreground" aria-hidden="true">
+					for _, at := range budgetAxis {
+						<span>{ at.String() }</span>
+					}
+				</div>
+				<dl class="contents">
+					for _, day := range budgetPreviewDays(week) {
+						<dt class="font-medium">
+							<span aria-hidden="true">{ weekdayLabels[day.day] }</span><span class="sr-only">{ day.day.String() }</span>
+						</dt>
+						<dd class="min-w-0">
+							<svg aria-hidden="true" class="budget-preview-bar" width="100%" height="10" viewBox={ "0 0 " + strconv.Itoa(int(accounts.DayEnd)) + " 10" } preserveAspectRatio="none">
+								for _, segment := range day.segments {
+									{{ class, _, _ := budgetBand(segment) }}
+									<rect class={ class } x={ strconv.Itoa(int(segment.Start)) } width={ strconv.Itoa(int(segment.End - segment.Start)) }></rect>
+								}
+							</svg>
+							<ul class="sr-only">
+								for _, segment := range day.segments {
+									{{ class, kind, text := budgetBand(segment) }}
+									<li>
+										<span class={ "budget-preview-key", class } aria-hidden="true"></span>
+										if !segment.Overlap {
+											<span class="sr-only">{ kind }</span>
+										}
+										<span>{ segment.Start.String() }–{ segment.End.String() } { text }</span>
+									</li>
+								}
+							</ul>
+						</dd>
+					}
+				</dl>
+			</div>
+		}
+	</section>
+}
+
+templ budgetLegend(class, text string) {
+	<li class="inline-flex items-center gap-1">
+		<span class={ "budget-preview-key", class } aria-hidden="true"></span>
+		{ text }
+	</li>
 }
