@@ -19,10 +19,9 @@ import (
 // an account.
 func requireCatalogueRows(t *testing.T, pool *pgxpool.Pool, table, account string, want ...int64) {
 	t.Helper()
-	var got []int64
-	if err := pool.QueryRow(t.Context(), `SELECT array_agg(olist_id ORDER BY olist_id) FROM replica.`+table+
-		` WHERE account_id=$1`, account).Scan(&got); err != nil || !slices.Equal(got, want) {
-		t.Fatalf("%s = %v, want %v (%v)", table, got, want, err)
+	if got := queryValue[[]int64](t, pool, `SELECT array_agg(olist_id ORDER BY olist_id) FROM replica.`+table+
+		` WHERE account_id=$1`, account); !slices.Equal(got, want) {
+		t.Fatalf("%s = %v, want %v", table, got, want)
 	}
 }
 
@@ -30,11 +29,10 @@ func requireCatalogueRows(t *testing.T, pool *pgxpool.Pool, table, account strin
 func requireServiceLinks(t *testing.T, pool *pgxpool.Pool, account string, id int64, tables ...string) {
 	t.Helper()
 	for _, table := range tables {
-		var rows int
-		if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM replica.`+table+` r
+		if rows := queryValue[int](t, pool, `SELECT count(*) FROM replica.`+table+` r
  JOIN replica.services s ON (s.account_id,s.id)=(r.account_id,r.service_id)
- WHERE r.account_id=$1 AND s.olist_id=$2 AND r.product_id IS NULL`, account, id).Scan(&rows); err != nil || rows == 0 {
-			t.Errorf("%s has %d links to service %d: %v", table, rows, id, err)
+ WHERE r.account_id=$1 AND s.olist_id=$2 AND r.product_id IS NULL`, account, id); rows == 0 {
+			t.Errorf("%s has %d links to service %d", table, rows, id)
 		}
 	}
 }
@@ -137,8 +135,6 @@ func (w childWriters) revision() int64 {
 func (w childWriters) count(query string) int {
 	w.t.Helper()
 	var n int
-	if err := w.pool.QueryRow(w.t.Context(), query, firstReplicaAccount).Scan(&n); err != nil {
-		w.t.Fatal(err)
-	}
+	must(w.t, w.pool.QueryRow(w.t.Context(), query, firstReplicaAccount).Scan(&n))
 	return n
 }

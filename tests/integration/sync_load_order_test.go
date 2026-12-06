@@ -28,10 +28,7 @@ func TestSyncPendingDetailsResumeNewestFirst(t *testing.T) {
 	kind := replicasync.JobKind(replica.Orders)
 	detailKind := replicasync.DetailJobKind(replica.Orders)
 	ctx := t.Context()
-	id, err := queue.Enqueue(ctx, jobs.Request{Kind: kind, AccountID: firstReplicaAccount, IdempotencyKey: kind})
-	if err != nil {
-		t.Fatal(err)
-	}
+	id := enqueueSync(t, pool, replica.Orders, firstReplicaAccount)
 	var paths []string
 	var failed bool
 	fetch := func(_ context.Context, _ string, req olist.Request) (*olist.Response, proxy.Report, error) {
@@ -39,7 +36,7 @@ func TestSyncPendingDetailsResumeNewestFirst(t *testing.T) {
 		report := proxy.Report{Attempts: 1}
 		if req.Path == "/pedidos" {
 			body := `{"itens":[{"id":99,"numeroPedido":99,"situacao":3,"dataCriacao":"2026-11-10"},{"id":10,"numeroPedido":10,"situacao":2,"dataCriacao":"2026-11-20"},{"id":1000,"numeroPedido":1000,"situacao":2},{"id":20,"numeroPedido":20,"situacao":2,"dataCriacao":"2026-11-20"}],"paginacao":{"limit":100,"offset":0,"total":4}}`
-			return &olist.Response{Status: http.StatusOK, Body: []byte(body)}, report, nil
+			return answer(body), report, nil
 		}
 		if req.Path == "/pedidos/20" && !failed {
 			failed = true
@@ -59,37 +56,28 @@ func TestSyncPendingDetailsResumeNewestFirst(t *testing.T) {
 		config.OnFailure = func(_ jobs.Job, err error) {
 			logger.LogAttrs(ctx, slog.LevelError, "replica sync job failed", replicasync.JobFailureFields(err)...)
 		}
-		runner, err := jobs.NewRunner(queue, config, map[string]jobs.Handler{kind: func(ctx context.Context, work *jobs.Work) error {
+		runner := must1(jobs.NewRunner(queue, config, map[string]jobs.Handler{kind: func(ctx context.Context, work *jobs.Work) error {
 			err := handler(ctx, work)
 			count--
 			if count == 0 {
 				stop()
 			}
 			return err
-		}})
-		if err != nil {
-			t.Fatal(err)
-		}
+		}}))(t)
 		if err := runner.Run(runCtx); err != nil || count != 0 {
 			t.Fatalf("runner stopped with %d leases left: %v", count, err)
 		}
 	}
 	runLeases(kind, 2) // Start, list. The list ensures the detail job.
 	var checkpoint replicasync.Checkpoint
-	var body []byte
-	if err := pool.QueryRow(ctx, "SELECT checkpoint FROM jobs WHERE id=$1", id).Scan(&body); err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal(body, &checkpoint); err != nil {
-		t.Fatal(err)
-	}
+	body := queryValue[[]byte](t, pool, "SELECT checkpoint FROM jobs WHERE id=$1", id)
+	must(t, json.Unmarshal(body, &checkpoint))
 	if checkpoint.Stage != "" || checkpoint.Total != 4 || checkpoint.Sweep == 0 {
 		t.Fatalf("unexpected list checkpoint after two leases: %+v\n%s", checkpoint, logs.String())
 	}
 	runLeases(detailKind, 2) // Failed detail, then the next newest one.
-	var pending int
-	if err := pool.QueryRow(ctx, "SELECT count(*) FROM replica.orders WHERE account_id=$1 AND detail_pending", firstReplicaAccount).Scan(&pending); err != nil || pending != 3 {
-		t.Fatalf("pending after the failure = %d, err = %v", pending, err)
+	if pending := pendingOrders(t, pool); pending != 3 {
+		t.Fatalf("pending after the failure = %d", pending)
 	}
 	runLeases(detailKind, 3) // Two other details and the drain.
 	expireRowBackoff(t, pool, detailKind)
@@ -98,8 +86,8 @@ func TestSyncPendingDetailsResumeNewestFirst(t *testing.T) {
 	if !slices.Equal(paths, want) {
 		t.Errorf("sync paths = %v, want %v", paths, want)
 	}
-	if err := pool.QueryRow(ctx, "SELECT count(*) FROM replica.orders WHERE account_id=$1 AND detail_pending", firstReplicaAccount).Scan(&pending); err != nil || pending != 0 {
-		t.Fatalf("pending after restart = %d: %v", pending, err)
+	if pending := pendingOrders(t, pool); pending != 0 {
+		t.Fatalf("pending after restart = %d", pending)
 	}
 	decoder := json.NewDecoder(&logs)
 	var cycleLogs, failedLogs, jobLogs, drainedLogs int

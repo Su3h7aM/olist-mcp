@@ -10,22 +10,13 @@ import (
 	"testing"
 )
 
-func repoRoot(t *testing.T) string {
-	t.Helper()
-	root, err := filepath.Abs("../..")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(root, "go.mod")); err != nil {
-		t.Fatalf("repo root %s missing go.mod: %v", root, err)
-	}
-	return root
-}
+// repoRoot is relative to this package. A wrong value fails every read and walk.
+const repoRoot = "../.."
 
 // TestMigrationPrefixesUnique rejects new duplicate numeric prefixes in
 // internal/storage/migrations.
 func TestMigrationPrefixesUnique(t *testing.T) {
-	dir := filepath.Join(repoRoot(t), "internal/storage/migrations")
+	dir := filepath.Join(repoRoot, "internal/storage/migrations")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -52,7 +43,7 @@ func TestMigrationPrefixesUnique(t *testing.T) {
 // TestXERJConfigParity enforces that committed agent MCP configs disable
 // outbound XERJ feedback and hide memory/brain/feedback tools where supported.
 func TestXERJConfigParity(t *testing.T) {
-	root := repoRoot(t)
+	root := repoRoot
 	hiddenTools := []string{
 		"xerj_memory_store",
 		"xerj_memory_recall",
@@ -119,7 +110,7 @@ func TestXERJConfigParity(t *testing.T) {
 // TestAgentTrackingIntegrity checks decision/proposal index completeness and
 // issue header status enums whenever those files exist in the repository.
 func TestAgentTrackingIntegrity(t *testing.T) {
-	root := repoRoot(t)
+	root := repoRoot
 
 	checkIndex := func(logRel, indexRel string, idRe *regexp.Regexp) {
 		logBytes, err := os.ReadFile(filepath.Join(root, logRel))
@@ -176,7 +167,7 @@ func TestAgentTrackingIntegrity(t *testing.T) {
 // TestNoTrackedScratchOrTaskFiles prevents agent checklist/scratch files
 // (.agents/TASKS.md, .agents/scratch/) from leaking into version control.
 func TestNoTrackedScratchOrTaskFiles(t *testing.T) {
-	root := repoRoot(t)
+	root := repoRoot
 	ignore, err := os.ReadFile(filepath.Join(root, ".gitignore"))
 	if err != nil {
 		t.Fatal(err)

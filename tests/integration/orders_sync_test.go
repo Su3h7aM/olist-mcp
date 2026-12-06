@@ -5,13 +5,11 @@ package integration
 import (
 	"context"
 	"errors"
-	"net/http"
 	"net/url"
 	"strconv"
 	"testing"
 	"time"
 
-	"github.com/Su3h7aM/olist-mcp/internal/jobs"
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
 	ordersync "github.com/Su3h7aM/olist-mcp/internal/sync"
@@ -20,11 +18,7 @@ import (
 func TestOrderSync(t *testing.T) {
 	pool := newOrderReplicaPool(t)
 	ctx := t.Context()
-	queue := jobs.NewQueue(pool)
-	_, err := queue.Enqueue(ctx, jobs.Request{Kind: ordersync.JobKind(replica.Orders), AccountID: firstReplicaAccount, IdempotencyKey: "orders"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	enqueueSync(t, pool, replica.Orders, firstReplicaAccount)
 	var calls []string
 	var window string
 	handlers := syncTestHandlers(pool, func(_ context.Context, account string, req olist.Request) (*olist.Response, error) {
@@ -40,15 +34,15 @@ func TestOrderSync(t *testing.T) {
 			}
 			if value := query.Get("dataAtualizacao"); value != "" {
 				window = value
-				return &olist.Response{Status: http.StatusOK, Body: []byte(`{"itens":[],"paginacao":{"limit":100,"offset":0,"total":0}}`)}, nil
+				return answer(emptyPage), nil
 			}
-			return &olist.Response{Status: http.StatusOK, Body: []byte(`{"itens":[{"id":42,"numeroPedido":11,"situacao":3,"cliente":{"id":7,"nome":"Listed"}}],"paginacao":{"limit":100,"offset":0,"total":1}}`)}, nil
+			return answer(`{"itens":[{"id":42,"numeroPedido":11,"situacao":3,"cliente":{"id":7,"nome":"Listed"}}],"paginacao":{"limit":100,"offset":0,"total":1}}`), nil
 		case "/pedidos/42":
-			return &olist.Response{Status: http.StatusOK, Body: []byte(`{"id":42,"numeroPedido":11,"cliente":{"id":7,"nome":"Embedded"},"itens":[{"produto":{"id":3,"sku":"sku"},"quantidade":2}]}`)}, nil
+			return answer(`{"id":42,"numeroPedido":11,"cliente":{"id":7,"nome":"Embedded"},"itens":[{"produto":{"id":3,"sku":"sku"},"quantidade":2}]}`), nil
 		case "/contatos/7":
-			return &olist.Response{Status: http.StatusOK, Body: []byte(`{"id":7,"nome":"Standalone"}`)}, nil
+			return answer(`{"id":7,"nome":"Standalone"}`), nil
 		case "/produtos/3":
-			return &olist.Response{Status: http.StatusOK, Body: []byte(`{"id":3,"sku":"full-sku"}`)}, nil
+			return answer(`{"id":3,"sku":"full-sku"}`), nil
 		default:
 			return nil, errors.New("unexpected order sync path")
 		}

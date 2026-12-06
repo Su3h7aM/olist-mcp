@@ -26,8 +26,6 @@ type loginStore struct {
 	sessions map[string]time.Time
 	user     storage.DashboardUser
 	audit    []string
-	// idle is the idle time that each session check asked to add.
-	idle []time.Duration
 }
 
 func (*loginStore) AccountSummaries(context.Context) ([]storage.AccountSummary, error) {
@@ -55,10 +53,9 @@ func (store *loginStore) StartSession(_ context.Context, _ storage.DashboardUser
 	return nil
 }
 
-func (store *loginStore) SessionUser(_ context.Context, hash []byte, now time.Time, idle, _ time.Duration) (string, error) {
+func (store *loginStore) SessionUser(_ context.Context, hash []byte, now time.Time, _, _ time.Duration) (string, error) {
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	store.idle = append(store.idle, idle)
 	if !store.sessions[string(hash)].After(now) {
 		return "", storage.ErrNotFound
 	}
@@ -105,6 +102,27 @@ func serve(handler http.Handler, req *http.Request) *httptest.ResponseRecorder {
 
 func sendForm(handler http.Handler, method, path string, form url.Values, cookies ...*http.Cookie) *httptest.ResponseRecorder {
 	return serve(handler, newFormRequest(method, path, form, cookies...))
+}
+
+func signInSession(t *testing.T, handler http.Handler, base string) (*http.Cookie, string) {
+	t.Helper()
+	page := sendForm(handler, http.MethodGet, base+"/login", nil)
+	loginCookie := page.Result().Cookies()[0]
+	res := sendForm(handler, http.MethodPost, base+"/login", url.Values{
+		"csrf":     {loginCookie.Value},
+		"username": {"operator"},
+		"password": {examplePassword},
+	}, loginCookie)
+	if res.Code != http.StatusSeeOther {
+		t.Fatalf("login = %d", res.Code)
+	}
+	for _, c := range res.Result().Cookies() {
+		if strings.HasSuffix(c.Name, "gateway_session") && c.MaxAge > 0 {
+			return c, admin.SessionCSRF(c.Value)
+		}
+	}
+	t.Fatal("missing session cookie")
+	return nil, ""
 }
 
 func TestDashboardSessionsAndCSRF(t *testing.T) {
@@ -159,19 +177,7 @@ func TestDashboardSessionsAndCSRF(t *testing.T) {
 func TestCSRFNonSafeMethodsAndCrossOrigin(t *testing.T) {
 	_, users := testUsers(t)
 	handler := New(Options{Users: users})
-
-	// Sign in to get a valid session.
-	page := sendForm(handler, "GET", "/login", nil)
-	loginCookie := page.Result().Cookies()[0]
-	loginRes := sendForm(handler, "POST", "/login", url.Values{
-		"csrf":     {loginCookie.Value},
-		"username": {"operator"},
-		"password": {examplePassword},
-	}, loginCookie)
-	if loginRes.Code != http.StatusSeeOther {
-		t.Fatalf("login = %d", loginRes.Code)
-	}
-	sessionCookie := loginRes.Result().Cookies()[1]
+	sessionCookie, csrf := signInSession(t, handler, "")
 
 	// PUT and DELETE without a CSRF token are refused on authenticated handlers.
 	d := dashboard{users: users}
@@ -191,23 +197,14 @@ func TestCSRFNonSafeMethodsAndCrossOrigin(t *testing.T) {
 	}
 
 	// Cross-site POST is refused by CrossOriginProtection even with a valid CSRF token.
-	req := httptest.NewRequest(http.MethodPost, "/logout", strings.NewReader(url.Values{"csrf": {admin.SessionCSRF(sessionCookie.Value)}}.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Sec-Fetch-Site", "cross-site")
-	req.AddCookie(sessionCookie)
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("cross-site POST (Sec-Fetch-Site) = %d, want 403", rec.Code)
-	}
-
-	req2 := httptest.NewRequest(http.MethodPost, "http://dashboard.example/logout", strings.NewReader(url.Values{"csrf": {admin.SessionCSRF(sessionCookie.Value)}}.Encode()))
-	req2.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req2.Header.Set("Origin", "https://evil.example")
-	req2.AddCookie(sessionCookie)
-	rec2 := httptest.NewRecorder()
-	handler.ServeHTTP(rec2, req2)
-	if rec2.Code != http.StatusForbidden {
-		t.Fatalf("cross-site POST (Origin mismatch) = %d, want 403", rec2.Code)
+	for _, tc := range []struct{ target, header, value string }{
+		{"/logout", "Sec-Fetch-Site", "cross-site"},
+		{"http://dashboard.example/logout", "Origin", "https://evil.example"},
+	} {
+		req := newFormRequest(http.MethodPost, tc.target, url.Values{"csrf": {csrf}}, sessionCookie)
+		req.Header.Set(tc.header, tc.value)
+		if res := serve(handler, req); res.Code != http.StatusForbidden {
+			t.Fatalf("cross-site POST (%s) = %d, want 403", tc.header, res.Code)
+		}
 	}
 }

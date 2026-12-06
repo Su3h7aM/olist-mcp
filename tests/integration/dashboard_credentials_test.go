@@ -25,23 +25,10 @@ func TestDashboardCredentialWorkflow(t *testing.T) {
 	const company, otherCompany, receivables = "empresa_01", "empresa_02", "ListarContasReceberAction"
 	g.authorize(company, otherCompany)
 	_, session := e.operator()
-	cookie := &http.Cookie{Name: "gateway_session", Value: session}
 
 	open := func(ctx context.Context, method, path string, form url.Values, status int) *http.Response {
 		t.Helper()
-		if form != nil {
-			form.Set("csrf", admin.SessionCSRF(session))
-		}
-		req, err := http.NewRequestWithContext(ctx, method, g.callback+path, strings.NewReader(form.Encode()))
-		if err != nil {
-			t.Fatal(err)
-		}
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.AddCookie(cookie)
-		res, err := client.Transport.RoundTrip(req)
-		if err != nil {
-			t.Fatal(err)
-		}
+		res := must1(client.Transport.RoundTrip(g.dashboardFormRequest(ctx, method, path, session, form)))(t)
 		t.Cleanup(func() { _ = res.Body.Close() })
 		if res.StatusCode != status {
 			t.Fatalf("%s %s = %d, want %d", method, path, res.StatusCode, status)
@@ -55,10 +42,7 @@ func TestDashboardCredentialWorkflow(t *testing.T) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(t.Context(), wait)
 		defer cancel()
-		body, err := io.ReadAll(open(ctx, method, path, form, status).Body)
-		if err != nil {
-			t.Fatal(err)
-		}
+		body := must1(io.ReadAll(open(ctx, method, path, form, status).Body))(t)
 		for _, fragment := range fragments {
 			if !strings.Contains(string(body), fragment) {
 				t.Errorf("%s: missing %q", path, fragment)
@@ -71,16 +55,8 @@ func TestDashboardCredentialWorkflow(t *testing.T) {
 	}
 
 	created := page(http.MethodPost, "/credentials", url.Values{"name": {"Fictional partner"}}, http.StatusOK, "It is not shown again.")
-	found := regexp.MustCompile(`>(olgw_[A-Za-z0-9_-]+)</code>`).FindStringSubmatch(created)
-	if found == nil {
-		t.Fatal("no token in the answer")
-	}
-	token = found[1]
-	e.tokens = append(e.tokens, token)
-	var id string
-	if err := e.pool.QueryRow(t.Context(), "SELECT id::text FROM credentials WHERE name='Fictional partner'").Scan(&id); err != nil {
-		t.Fatal(err)
-	}
+	token = e.shownToken(created)
+	id := queryValue[string](t, e.pool, "SELECT id::text FROM credentials WHERE name='Fictional partner'")
 	path := "/credentials/" + id
 
 	// Nothing is granted by default.
@@ -147,10 +123,7 @@ func TestDashboardCredentialWorkflow(t *testing.T) {
 		t.Fatal("the Gateway resent a denied write")
 	}
 	waitForDenial()
-	denials, err := e.store.OlistDenials(t.Context(), company)
-	if err != nil {
-		t.Fatal(err)
-	}
+	denials := must1(e.store.OlistDenials(t.Context(), company))(t)
 	when, denied := denials[createOrder]
 	if !denied {
 		t.Fatal("the Olist denial was not logged")
@@ -201,33 +174,14 @@ func TestDashboardBulkGrant(t *testing.T) {
 	const first, second = "empresa_01", "empresa_02"
 	g.authorize(first, second)
 	_, session := e.operator()
-	created, err := e.creds.Create(t.Context(), admin.Actor{}, "Fictional reader")
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.tokens = append(e.tokens, created.Token)
+	created := e.credential("Fictional reader", nil)
 	post := func(form url.Values, status int) string {
 		t.Helper()
-		form.Set("csrf", admin.SessionCSRF(session))
-		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, g.callback+"/credentials/"+created.Credential.ID+"/permissions", strings.NewReader(form.Encode()))
-		if err != nil {
-			t.Fatal(err)
+		res := g.submit(http.MethodPost, "/credentials/"+created.Credential.ID+"/permissions", session, form)
+		if res.status != status {
+			t.Fatalf("save status %d, want %d", res.status, status)
 		}
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.AddCookie(&http.Cookie{Name: "gateway_session", Value: session})
-		res, err := client.Transport.RoundTrip(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer res.Body.Close()
-		body, err := io.ReadAll(res.Body)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if res.StatusCode != status {
-			t.Fatalf("save status %d, want %d", res.StatusCode, status)
-		}
-		return string(body)
+		return res.body
 	}
 	shown := post(url.Values{"account": {first, second}, "set": {"level:read"}}, http.StatusOK)
 	form := url.Values{"account": {first, second}}
@@ -235,10 +189,7 @@ func TestDashboardBulkGrant(t *testing.T) {
 		form.Set(admin.LevelField(catalog.ParseScope(found[1]).Module), found[1])
 	}
 	post(form, http.StatusSeeOther)
-	stored, err := e.creds.Get(t.Context(), created.Credential.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	stored := must1(e.creds.Get(t.Context(), created.Credential.ID))(t)
 	want := len(admin.EveryModule(admin.LevelRead))
 	if want == 0 || len(stored.Grants) != 2*want {
 		t.Fatalf("stored %d grants, want %d for each account", len(stored.Grants), want)

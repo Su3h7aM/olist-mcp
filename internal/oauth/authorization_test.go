@@ -13,7 +13,6 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -54,14 +53,9 @@ func (s *scriptedStore) SaveTokens(context.Context, string, []byte, storage.Toke
 	return s.saveErr
 }
 
-// provider is a fake token endpoint with one answer. Every other path of its
+// tokenEndpoint is a fake token endpoint with one answer. Every other path of its
 // server refuses the request.
-type provider struct {
-	url string
-}
-
-func newProvider(t *testing.T, status int, body string) *provider {
-	p := &provider{}
+func tokenEndpoint(t *testing.T, status int, body string) string {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/token" {
 			http.Error(w, leak, http.StatusForbidden)
@@ -72,17 +66,18 @@ func newProvider(t *testing.T, status int, body string) *provider {
 		_, _ = io.WriteString(w, body)
 	}))
 	t.Cleanup(server.Close)
-	p.url = server.URL
-	return p
+	return server.URL + "/token"
 }
 
 const authorizationTokens = `{"access_token":"private-marker-access","refresh_token":"private-marker-refresh","token_type":"Bearer","expires_in":3600,"refresh_expires_in":7200}`
 
 func complete(t *testing.T, store Store, tokenURL string, q url.Values) (AuthorizationResult, string) {
 	t.Helper()
-	logs := &logBuffer{}
+	logs := &bytes.Buffer{}
 	m := New(store, Config{TokenURL: tokenURL, RedirectURL: "http://localhost/callback", Logger: slog.New(slog.NewJSONHandler(logs, nil))})
-	return m.CompleteAuthorization(testContext(t), q, nil, netip.Addr{}), logs.String()
+	ctx, cancel := context.WithTimeout(t.Context(), testTimeout)
+	defer cancel()
+	return m.CompleteAuthorization(ctx, q, nil, netip.Addr{}), logs.String()
 }
 
 func TestAuthorizationFailuresAreLogged(t *testing.T) {
@@ -143,7 +138,7 @@ func TestAuthorizationFailuresAreLogged(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			tokenURL := test.tokenURL
 			if tokenURL == "" {
-				tokenURL = newProvider(t, test.status, test.body).url + "/token"
+				tokenURL = tokenEndpoint(t, test.status, test.body)
 			}
 			result, logs := complete(t, &test.store, tokenURL, test.query)
 			if result.Status != test.want || result.Failure != test.failure {
@@ -165,28 +160,4 @@ func TestAuthorizationFailuresAreLogged(t *testing.T) {
 			}
 		})
 	}
-}
-
-func testContext(t *testing.T) context.Context {
-	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
-	t.Cleanup(cancel)
-	return ctx
-}
-
-// logBuffer collects log output from several goroutines.
-type logBuffer struct {
-	mu     sync.Mutex
-	buffer bytes.Buffer
-}
-
-func (b *logBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buffer.Write(p)
-}
-
-func (b *logBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buffer.String()
 }

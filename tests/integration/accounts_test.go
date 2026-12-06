@@ -90,9 +90,7 @@ func TestOnlyAuthorizedAccountsRead(t *testing.T) {
 	}
 	e.assertError(g.get("empresa_02", "/pedidos"), http.StatusConflict, "account_not_authorized")
 
-	if err := e.store.Disable(t.Context(), "empresa_01"); err != nil {
-		t.Fatal(err)
-	}
+	must(t, e.store.Disable(t.Context(), "empresa_01"))
 	e.assertError(g.get("empresa_01", "/pedidos"), http.StatusConflict, "account_not_authorized")
 	if got := len(e.olist.callsOf("empresa_02")); got != 0 {
 		t.Errorf("upstream calls of an account with no authorization = %d", got)
@@ -128,21 +126,14 @@ func TestStoredCredentialsAreSealed(t *testing.T) {
 	e := newEnv(t, nil)
 	e.start().authorize(companies...)
 	for _, table := range []string{"accounts", "client_credentials", "oauth_tokens", "oauth_authorization_states"} {
-		rows, err := e.pool.Query(t.Context(), "SELECT row_to_json(t)::text || ' ' || t::text FROM "+table+" t")
-		if err != nil {
-			t.Fatal(err)
-		}
+		rows := must1(e.pool.Query(t.Context(), "SELECT row_to_json(t)::text || ' ' || t::text FROM "+table+" t"))(t)
 		var dump string
 		for rows.Next() {
 			var row string
-			if err := rows.Scan(&row); err != nil {
-				t.Fatal(err)
-			}
+			must(t, rows.Scan(&row))
 			dump += fmt.Sprintln(row)
 		}
-		if err := rows.Err(); err != nil {
-			t.Fatal(err)
-		}
+		must(t, rows.Err())
 		for _, secret := range e.provider.knownSecrets() {
 			// A bytea shows as hex.
 			if contains(dump, secret) {

@@ -94,14 +94,8 @@ func openMigratedPool(t *testing.T, ctx context.Context) *pgxpool.Pool {
 
 func migrationNames(t *testing.T, ctx context.Context, pool *pgxpool.Pool) []string {
 	t.Helper()
-	rows, err := pool.Query(ctx, "SELECT name FROM schema_migrations ORDER BY name")
-	if err != nil {
-		t.Fatal(err)
-	}
-	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		t.Fatal(err)
-	}
+	rows := must1(pool.Query(ctx, "SELECT name FROM schema_migrations ORDER BY name"))(t)
+	names := must1(pgx.CollectRows(rows, pgx.RowTo[string]))(t)
 	return names
 }
 
@@ -113,22 +107,16 @@ func TestMigrateFreshDatabase(t *testing.T) {
 		t.Skip("GATEWAY_TEST_DSN is not set")
 	}
 	ctx := t.Context()
-	pool, err := pgxpool.New(ctx, createDatabase(t, ctx, dsn))
-	if err != nil {
-		t.Fatal(err)
-	}
+	pool := must1(pgxpool.New(ctx, createDatabase(t, ctx, dsn)))(t)
 	t.Cleanup(pool.Close)
 	for range 2 {
-		if err := storage.Migrate(ctx, pool); err != nil {
-			t.Fatal(err)
-		}
+		must(t, storage.Migrate(ctx, pool))
 	}
 	if names := migrationNames(t, ctx, pool); !slices.Equal(names[:1], []string{"001_initial_schema.sql"}) {
 		t.Fatalf("migrations = %v, want 001_initial_schema.sql first", names)
 	}
-	var orders bool
-	if err := pool.QueryRow(ctx, "SELECT to_regclass('replica.orders') IS NOT NULL").Scan(&orders); err != nil || !orders {
-		t.Fatalf("replica.orders exists = %v, err = %v", orders, err)
+	if orders := queryValue[bool](t, pool, "SELECT to_regclass('replica.orders') IS NOT NULL"); !orders {
+		t.Fatalf("replica.orders exists = %v", orders)
 	}
 }
 
@@ -137,26 +125,19 @@ func TestMigrateFreshDatabase(t *testing.T) {
 // without running it again, and that older databases are refused unchanged.
 func TestMigrateAdoptsPilotDatabase(t *testing.T) {
 	ctx := t.Context()
-	pool, err := pgxpool.New(ctx, createMigratedDatabase(t, ctx))
-	if err != nil {
-		t.Fatal(err)
-	}
+	pool := must1(pgxpool.New(ctx, createMigratedDatabase(t, ctx)))(t)
 	t.Cleanup(pool.Close)
 	// A pilot history ends at 085 and has no name of the initial migration.
 	history := func(names ...string) {
 		t.Helper()
-		if _, err := pool.Exec(ctx, "TRUNCATE schema_migrations"); err != nil {
-			t.Fatal(err)
-		}
+		execSQL(t, pool, "TRUNCATE schema_migrations")
 		for _, name := range names {
-			if _, err := pool.Exec(ctx, "INSERT INTO schema_migrations(name) VALUES($1)", name); err != nil {
-				t.Fatal(err)
-			}
+			execSQL(t, pool, "INSERT INTO schema_migrations(name) VALUES($1)", name)
 		}
 	}
 
 	history("001_initial.sql", "084_replica_dependency_probes.sql")
-	err = storage.Migrate(ctx, pool)
+	err := storage.Migrate(ctx, pool)
 	if !errors.Is(err, storage.ErrUnsupportedSchema) {
 		t.Fatalf("pre-085 database: err = %v, want ErrUnsupportedSchema", err)
 	}
@@ -166,9 +147,7 @@ func TestMigrateAdoptsPilotDatabase(t *testing.T) {
 
 	history("001_initial.sql", "085_clean_code_lookup_placeholders.sql")
 	// Running the initial DDL on this database fails: replica already exists.
-	if err := storage.Migrate(ctx, pool); err != nil {
-		t.Fatal(err)
-	}
+	must(t, storage.Migrate(ctx, pool))
 	names := migrationNames(t, ctx, pool)
 	if !slices.Contains(names, "001_initial_schema.sql") || !slices.Contains(names, "085_clean_code_lookup_placeholders.sql") {
 		t.Fatalf("migrations = %v, want the pilot history and 001_initial_schema.sql", names)

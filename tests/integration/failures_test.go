@@ -3,11 +3,16 @@
 package integration
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/Su3h7aM/olist-mcp/internal/olist"
 )
 
 func TestUpstreamFailures(t *testing.T) {
@@ -66,6 +71,38 @@ func TestUpstreamFailures(t *testing.T) {
 
 		`gateway_requests_total{route="/pedidos",account="empresa_01",credential="partner",status="403",code="permission_denied"} 1`,
 	)
+}
+
+// A failed request is classified, and its error holds no token and no query.
+func TestOlistClientFailures(t *testing.T) {
+	hang := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
+	t.Cleanup(hang.Close)
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	const token = "fake-client-failure-token"
+	for name, tc := range map[string]struct {
+		ctx     context.Context
+		baseURL string
+		want    error
+	}{
+		"timeout":  {t.Context(), hang.URL, olist.ErrTimeout},
+		"refused":  {t.Context(), closed.URL, olist.ErrTransport},
+		"canceled": {canceled, hang.URL, context.Canceled},
+	} {
+		c := must1(olist.New(olist.Config{BaseURL: tc.baseURL, Timeout: 50 * time.Millisecond, MaxResponseBytes: 1 << 10}))(t)
+		_, err := c.Get(tc.ctx, olist.Request{Path: "/info", RawQuery: "cpfCnpj=00000000000", Token: token})
+		if !errors.Is(err, tc.want) {
+			t.Errorf("%s: error = %v, want %v", name, err, tc.want)
+			continue
+		}
+		for _, secret := range []string{token, "cpfCnpj", "00000000000"} {
+			if strings.Contains(err.Error(), secret) {
+				t.Errorf("%s: error %q contains %q", name, err, secret)
+			}
+		}
+	}
 }
 
 func assertERPError(t *testing.T, res response, status int) {

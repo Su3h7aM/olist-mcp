@@ -116,13 +116,7 @@ func newEnv(t *testing.T, settings map[string]string) *env {
 	e.olist = newFakeOlist(t, e.provider)
 
 	dir := t.TempDir()
-	file := func(name, content string) string {
-		path := filepath.Join(dir, name)
-		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
-			t.Fatal(err)
-		}
-		return path
-	}
+	file := func(name, content string) string { return writeFile(t, dir, name, content) }
 	key := make([]byte, 32)
 	rand.Read(key)
 	encodedKey := base64.StdEncoding.EncodeToString(key)
@@ -147,24 +141,14 @@ func newEnv(t *testing.T, settings map[string]string) *env {
 	for name, value := range settings {
 		values[name] = value
 	}
-	// No setting of the machine that runs the test can change the gateway.
-	for _, entry := range os.Environ() {
-		if name, _, _ := strings.Cut(entry, "="); strings.HasPrefix(name, "GATEWAY_") && name != "GATEWAY_TEST_DSN" {
-			t.Setenv(name, "")
-			if err := os.Unsetenv(name); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
+	unsetGatewayEnv(t)
 	for name, value := range values {
 		if value != "" {
 			t.Setenv(name, value)
 		}
 	}
 	var err error
-	if e.config, err = config.Load(); err != nil {
-		t.Fatal(err)
-	}
+	e.config = must1(config.Load())(t)
 	if e.database, err = pgxpool.ParseConfig(e.config.DatabaseURL); err != nil {
 		t.Fatal("invalid test database URL")
 	}
@@ -172,35 +156,74 @@ func newEnv(t *testing.T, settings map[string]string) *env {
 	e.store = storage.New(e.pool, e.config.EncryptionKeys)
 	e.creds = admin.NewCredentials(e.store)
 	for _, company := range companies {
-		a, err := e.store.Add(ctx, company, "Fictional "+company, clientID(company), []byte(clientSecret(company)))
-		if err != nil {
-			t.Fatal(err)
-		}
+		a := must1(e.store.Add(ctx, company, "Fictional "+company, clientID(company), []byte(clientSecret(company))))(t)
 		e.ids[company] = a.ID
-	}
-	created, err := e.creds.Create(ctx, admin.Actor{}, "partner")
-	if err != nil {
-		t.Fatal(err)
 	}
 	var grants []storage.ModuleGrant
 	for _, level := range admin.EveryModule(admin.LevelRead) {
 		scope := catalog.ParseScope(level)
 		grants = append(grants, storage.ModuleGrant{Module: scope.Module, Level: scope.Capability})
 	}
-	if err := e.creds.SetPermissions(ctx, admin.Actor{}, created.Credential.ID, companies, grants); err != nil {
-		t.Fatal(err)
-	}
+	created := e.credential("partner", companies, grants...)
 	// The audit trail of a test starts empty: the setup is not what it checks.
-	if _, err := e.pool.Exec(ctx, "DELETE FROM admin_audit"); err != nil {
-		t.Fatal(err)
-	}
+	execSQL(t, e.pool, "DELETE FROM admin_audit")
 	e.serviceToken = created.Token
-	e.tokens = append(e.tokens, created.Token)
 
 	e.captureDefaultLogs()
 	// Registered last, so it runs first, after the test and its gateways.
 	t.Cleanup(func() { e.assertNoSecretsIn("the log", e.logs.String(), encodedKey) })
 	return e
+}
+
+// unsetGatewayEnv keeps the settings of the machine that runs the test away from
+// the gateway.
+func unsetGatewayEnv(t *testing.T) {
+	t.Helper()
+	for _, entry := range os.Environ() {
+		if name, _, _ := strings.Cut(entry, "="); strings.HasPrefix(name, "GATEWAY_") && name != "GATEWAY_TEST_DSN" {
+			t.Setenv(name, "")
+			must(t, os.Unsetenv(name))
+		}
+	}
+}
+
+// TestGatewayEnvironmentContract checks how config.Load reads a secret from its
+// variable or from the file that the _FILE variable names.
+func TestGatewayEnvironmentContract(t *testing.T) {
+	const name, fileName, secret = "GATEWAY_METRICS_TOKEN", "GATEWAY_METRICS_TOKEN_FILE", "fake-environment-secret"
+	dir := t.TempDir()
+	path := writeFile(t, dir, "secret", "  "+secret+"\r\n")
+	unsetGatewayEnv(t)
+	t.Setenv("GATEWAY_DATABASE_URL", "postgres://127.0.0.1/fake")
+	for _, test := range []struct {
+		label string
+		env   map[string]string
+		want  string
+		fail  bool
+	}{
+		{label: "unset"},
+		{label: "direct", env: map[string]string{name: secret}, want: secret},
+		{label: "file", env: map[string]string{fileName: path}, want: secret},
+		{label: "both", env: map[string]string{name: secret, fileName: path}, fail: true},
+		{label: "both with an empty value", env: map[string]string{name: "", fileName: path}, fail: true},
+		{label: "empty direct", env: map[string]string{name: " "}, fail: true},
+		{label: "empty file", env: map[string]string{fileName: writeFile(t, dir, "empty", " \n")}, fail: true},
+		{label: "missing file", env: map[string]string{fileName: filepath.Join(dir, "missing")}, fail: true},
+		{label: "empty file name", env: map[string]string{fileName: ""}, fail: true},
+	} {
+		t.Run(test.label, func(t *testing.T) {
+			for variable, value := range test.env {
+				t.Setenv(variable, value)
+			}
+			loaded, err := config.Load()
+			if (err != nil) != test.fail || loaded.MetricsToken != test.want {
+				t.Fatal("unexpected secret or error")
+			}
+			if err != nil && (!strings.Contains(err.Error(), name) || strings.Contains(err.Error(), secret)) {
+				t.Fatal("error must name the variable and omit the secret")
+			}
+		})
+	}
 }
 
 // createDatabase creates an empty database for one test and returns the
@@ -215,10 +238,7 @@ func createDatabase(t *testing.T, ctx context.Context, dsn string) string {
 
 func (e *env) openPool() *pgxpool.Pool {
 	e.t.Helper()
-	pool, err := pgxpool.NewWithConfig(context.Background(), e.database.Copy())
-	if err != nil {
-		e.t.Fatal(err)
-	}
+	pool := must1(pgxpool.NewWithConfig(context.Background(), e.database.Copy()))(e.t)
 	e.t.Cleanup(pool.Close)
 	return pool
 }
@@ -228,10 +248,7 @@ func (e *env) listenForChange(trigger string) func() {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), wait)
 	t.Cleanup(cancel)
-	conn, err := e.pool.Acquire(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	conn := must1(e.pool.Acquire(ctx))(t)
 	t.Cleanup(func() {
 		closeCtx, stop := context.WithTimeout(context.Background(), wait)
 		defer stop()
@@ -309,10 +326,7 @@ func (e *env) start() *instance {
 	e.t.Helper()
 	pool := e.openPool()
 	store := storage.New(pool, e.config.EncryptionKeys)
-	g, err := gateway.New(e.config, gateway.Dependencies{Pool: pool, Store: store, Logger: e.logger()})
-	if err != nil {
-		e.t.Fatal(err)
-	}
+	g := must1(gateway.New(e.config, gateway.Dependencies{Pool: pool, Store: store, Logger: e.logger()}))(e.t)
 	ctx, cancel := context.WithCancel(context.Background())
 	i := &instance{
 		env: e, pool: pool, manager: g.Manager(), cancel: cancel, stopped: make(chan struct{}),
@@ -354,17 +368,9 @@ func (e *env) operator() (admin.Actor, string) {
 	if e.operatorSession == "" {
 		users := admin.NewUsers(e.store)
 		const pass = "fake integration passphrase"
-		if err := users.Create(context.Background(), "integration_op", []byte(pass)); err != nil {
-			e.t.Fatal(err)
-		}
-		token, err := users.Login(context.Background(), "integration_op", []byte(pass), "", netip.MustParseAddr("127.0.0.1"))
-		if err != nil {
-			e.t.Fatal(err)
-		}
-		id, err := users.Authenticate(context.Background(), token)
-		if err != nil {
-			e.t.Fatal(err)
-		}
+		must(e.t, users.Create(context.Background(), "integration_op", []byte(pass)))
+		token := must1(users.Login(context.Background(), "integration_op", []byte(pass), "", netip.MustParseAddr("127.0.0.1")))(e.t)
+		id := must1(users.Authenticate(context.Background(), token))(e.t)
 		e.operatorID, e.operatorSession = id, token
 	}
 	return admin.Actor{ID: e.operatorID, ClientIP: netip.MustParseAddr("127.0.0.1")}, e.operatorSession
@@ -379,10 +385,7 @@ func (i *instance) consentURL(company string) (state, cookie string) {
 	if err != nil {
 		i.env.t.Fatal(err)
 	}
-	u, err := url.Parse(raw)
-	if err != nil {
-		i.env.t.Fatal(err)
-	}
+	u := must1(url.Parse(raw))(i.env.t)
 	state = u.Query().Get("state")
 	i.env.states = append(i.env.states, state)
 	return state, "gateway_oauth=" + nonce
@@ -540,11 +543,7 @@ func (e *env) assertError(res response, status int, code string) {
 // status returns the stored status of an account.
 func (e *env) status(company string) string {
 	e.t.Helper()
-	var status string
-	if err := e.pool.QueryRow(context.Background(), "SELECT status FROM accounts WHERE slug=$1", company).Scan(&status); err != nil {
-		e.t.Fatal(err)
-	}
-	return status
+	return queryValue[string](e.t, e.pool, "SELECT status FROM accounts WHERE slug=$1", company)
 }
 
 // contains reports whether a database dump holds a value, as text or as the hex

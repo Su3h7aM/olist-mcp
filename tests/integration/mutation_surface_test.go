@@ -3,11 +3,8 @@
 package integration
 
 import (
-	"bytes"
-	"errors"
 	"fmt"
 	"io"
-	"mime/multipart"
 	"net/http"
 	"strings"
 	"testing"
@@ -96,20 +93,9 @@ func TestMirrorMultipartMutationReplay(t *testing.T) {
 		}
 	}})
 	e.olist.reply("/extratos-bancarios/17", `{"id":17}`)
-	var body bytes.Buffer
-	form := multipart.NewWriter(&body)
-	file, err := form.CreateFormFile("extratoBancario", "extratoBancario")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := io.WriteString(file, fixture); err != nil {
-		t.Fatal(err)
-	}
-	if err := errors.Join(form.WriteField("idConta", "4"), form.Close()); err != nil {
-		t.Fatal(err)
-	}
-	request := g.writeRequest(token, account, http.MethodPost, "/extratos-bancarios", "multipart-fixture", body.String())
-	request.header["Content-Type"] = form.FormDataContentType()
+	body, contentType := multipartForm(t, "extratoBancario", fixture, map[string]string{"idConta": "4"})
+	request := g.writeRequest(token, account, http.MethodPost, "/extratos-bancarios", "multipart-fixture", body)
+	request.header["Content-Type"] = contentType
 	for range 2 {
 		if res := g.send(request); res.status != http.StatusOK {
 			t.Fatalf("upload = %d %s", res.status, res.body)

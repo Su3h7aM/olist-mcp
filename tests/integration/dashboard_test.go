@@ -7,10 +7,12 @@ import (
 	"crypto/sha256"
 	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
 )
@@ -23,32 +25,19 @@ func TestDashboardAccountWorkflow(t *testing.T) {
 		passphrase = "fake dashboard passphrase"
 		company    = "empresa_07"
 	)
-	if err := admin.NewUsers(e.store).Create(t.Context(), username, []byte(passphrase)); err != nil {
-		t.Fatal(err)
-	}
+	must(t, admin.NewUsers(e.store).Create(t.Context(), username, []byte(passphrase)))
 
 	var session *http.Cookie
 	var csrf string
 	var sessionSecret string
 	send := func(method, path string, form url.Values, cookies ...*http.Cookie) *http.Response {
 		t.Helper()
-		req, err := http.NewRequestWithContext(t.Context(), method, g.callback+path, strings.NewReader(form.Encode()))
-		if err != nil {
-			t.Fatal(err)
-		}
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req := g.dashboardFormRequest(t.Context(), method, path, "", form)
 		req.Header.Set("CF-Connecting-IP", "192.0.2.7")
-		if path == "/refresh" {
-			req.Header.Set("Datastar-Request", "true")
-		}
 		for _, cookie := range cookies {
 			req.AddCookie(cookie)
 		}
-		res, err := client.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return res
+		return must1(client.Do(req))(t)
 	}
 	check := func(res *http.Response, status int, fragments ...string) string {
 		t.Helper()
@@ -77,11 +66,7 @@ func TestDashboardAccountWorkflow(t *testing.T) {
 		form := url.Values{"csrf": {loginCookie.Value}, "username": {username}, "password": {passphrase}}
 		res := send(http.MethodPost, "/login", form, loginCookie)
 		check(res, http.StatusSeeOther)
-		for _, cookie := range res.Cookies() {
-			if cookie.Name == "gateway_session" {
-				session = cookie
-			}
-		}
+		session = setCookie(res, "gateway_session")
 		if session == nil || !session.HttpOnly || session.SameSite != http.SameSiteStrictMode {
 			t.Fatal("missing strict session cookie")
 		}
@@ -109,12 +94,7 @@ func TestDashboardAccountWorkflow(t *testing.T) {
 		if state == "" {
 			t.Fatal("missing OAuth state")
 		}
-		var oauthCookie *http.Cookie
-		for _, cookie := range res.Cookies() {
-			if cookie.Name == "gateway_oauth" && cookie.MaxAge > 0 {
-				oauthCookie = cookie
-			}
-		}
+		oauthCookie := setCookie(res, "gateway_oauth")
 		if oauthCookie == nil || !oauthCookie.HttpOnly || oauthCookie.SameSite != http.SameSiteLaxMode || oauthCookie.Path != "/oauth/callback" {
 			t.Fatalf("missing or unsafe oauth browser cookie: %+v", oauthCookie)
 		}
@@ -128,10 +108,7 @@ func TestDashboardAccountWorkflow(t *testing.T) {
 
 	check(send(http.MethodGet, "/", nil), http.StatusSeeOther)
 	login()
-	var storedSession []byte
-	if err := e.pool.QueryRow(t.Context(), `SELECT session_hash FROM dashboard_sessions`).Scan(&storedSession); err != nil {
-		t.Fatal(err)
-	}
+	storedSession := queryValue[[]byte](t, e.pool, `SELECT session_hash FROM dashboard_sessions`)
 	hash := sha256.Sum256([]byte(session.Value))
 	if !bytes.Equal(storedSession, hash[:]) {
 		t.Fatal("session ID was not stored as a SHA-256 hash")
@@ -139,13 +116,11 @@ func TestDashboardAccountWorkflow(t *testing.T) {
 	// notice opens the account page with the one-time notice that res set.
 	notice := func(res *http.Response, fragments ...string) {
 		t.Helper()
-		for _, cookie := range res.Cookies() {
-			if cookie.Name == "gateway_notice" && cookie.MaxAge > 0 {
-				check(send(http.MethodGet, path, nil, session, cookie), http.StatusOK, fragments...)
-				return
-			}
+		cookie := setCookie(res, "gateway_notice")
+		if cookie == nil {
+			t.Fatal("missing notice cookie")
 		}
-		t.Fatal("missing notice cookie")
+		check(send(http.MethodGet, path, nil, session, cookie), http.StatusOK, fragments...)
 	}
 	// The home page lists the accounts; with none it opens the add form.
 	check(send(http.MethodGet, "/", nil, session), http.StatusOK, `id="accounts-title"`)
@@ -185,10 +160,8 @@ func TestDashboardAccountWorkflow(t *testing.T) {
 	denied := callback(url.Values{"state": {deniedState}, "error": {"access_denied"}}, deniedCookie)
 	check(denied, http.StatusOK, `http-equiv="refresh"`)
 	// A failed attempt sets no toast; the card shows it and the status stays.
-	for _, cookie := range denied.Cookies() {
-		if cookie.Name == "gateway_notice" && cookie.MaxAge > 0 {
-			t.Error("a denied authorization set a notice")
-		}
+	if setCookie(denied, "gateway_notice") != nil {
+		t.Error("a denied authorization set a notice")
 	}
 	check(send(http.MethodGet, path, nil, session), http.StatusOK, "Last authorization attempt failed", "Access was refused", "Active")
 	// A failed token exchange also answers 200, so that a proxy keeps the way
@@ -208,34 +181,22 @@ func TestDashboardAccountWorkflow(t *testing.T) {
 		check(send(http.MethodGet, apiPath, nil, session), http.StatusNotFound)
 	}
 	for _, webPath := range []string{"/", "/login", "/add", path, "/oauth/callback"} {
-		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, g.api+webPath, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		res, err := client.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		check(res, http.StatusNotFound)
+		req := must1(http.NewRequestWithContext(t.Context(), http.MethodGet, g.api+webPath, nil))(t)
+		check(must1(client.Do(req))(t), http.StatusNotFound)
 	}
 
 	check(post("/logout", nil), http.StatusSeeOther)
 	check(send(http.MethodGet, "/", nil, session), http.StatusSeeOther)
 
-	var ciphertext []byte
-	if err := e.pool.QueryRow(t.Context(), `SELECT secret_ciphertext FROM client_credentials c JOIN accounts a ON a.id=c.account_id WHERE a.slug=$1`, company).Scan(&ciphertext); err != nil {
-		t.Fatal(err)
-	}
+	ciphertext := queryValue[[]byte](t, e.pool, `SELECT secret_ciphertext FROM client_credentials c JOIN accounts a ON a.id=c.account_id WHERE a.slug=$1`, company)
 	if len(ciphertext) == 0 || bytes.Contains(ciphertext, []byte(clientSecret(company))) {
 		t.Fatal("client secret was not sealed")
 	}
 	var actions []string
 	var missingActors int
 	var badIPs int
-	if err := e.pool.QueryRow(t.Context(), `SELECT array_agg(action ORDER BY id), count(*) FILTER (WHERE actor_id IS NULL AND action <> 'user.create'),
- count(*) FILTER (WHERE action <> 'user.create' AND client_ip IS DISTINCT FROM '192.0.2.7'::inet) FROM admin_audit`).Scan(&actions, &missingActors, &badIPs); err != nil {
-		t.Fatal(err)
-	}
+	must(t, e.pool.QueryRow(t.Context(), `SELECT array_agg(action ORDER BY id), count(*) FILTER (WHERE actor_id IS NULL AND action <> 'user.create'),
+ count(*) FILTER (WHERE action <> 'user.create' AND client_ip IS DISTINCT FROM '192.0.2.7'::inet) FROM admin_audit`).Scan(&actions, &missingActors, &badIPs))
 	const expected = "user.create,user.login,account.add,account.rename,account.authorize_start,account.authorize,account.authorize_start,account.authorize,account.authorize_start,account.authorize_failed,account.authorize_start,account.authorize_failed,account.disable,account.enable,user.logout"
 	if strings.Join(actions, ",") != expected || missingActors != 0 || badIPs != 0 {
 		t.Errorf("audit actions %v, missing actors %d, incorrect client IPs %d", actions, missingActors, badIPs)
@@ -252,4 +213,76 @@ func TestDashboardAccountWorkflow(t *testing.T) {
 		t.Errorf("logged authorization failures = %v", stages)
 	}
 	e.assertNoSecretsIn("dashboard logs", e.logs.String(), passphrase, clientSecret(company), sessionSecret, "fake-unknown-code")
+}
+
+// The test moves the stored times back instead of waiting.
+func TestDashboardSessionExpiry(t *testing.T) {
+	e := newEnv(t, nil)
+	g := e.start()
+	users := admin.NewUsers(e.store)
+	const username, passphrase = "expiry_op", "fake expiry passphrase"
+	must(t, users.Create(t.Context(), username, []byte(passphrase)))
+	login := func() string {
+		t.Helper()
+		session := must1(users.Login(t.Context(), username, []byte(passphrase), "", netip.MustParseAddr("192.0.2.7")))(t)
+		if !queryValue[bool](t, e.pool, `SELECT expires_at-idle_expires_at = interval '7 hours 30 minutes'
+ AND expires_at BETWEEN now()+interval '7 hours 59 minutes' AND now()+interval '8 hours 1 minute' FROM dashboard_sessions`) {
+			t.Fatal("a new session does not have a 30 minute idle time and an 8 hour limit")
+		}
+		return session
+	}
+	session := login()
+	signedIn := func() bool {
+		t.Helper()
+		res := g.submit(http.MethodGet, "/", session, nil)
+		if res.status != http.StatusOK && res.status != http.StatusSeeOther {
+			t.Fatalf("dashboard = %d", res.status)
+		}
+		return res.status == http.StatusOK
+	}
+	age := func(d time.Duration) {
+		t.Helper()
+		execSQL(t, e.pool, `UPDATE dashboard_sessions SET expires_at=expires_at-$1::interval, idle_expires_at=idle_expires_at-$1::interval`, d)
+	}
+	idle := func() time.Time {
+		t.Helper()
+		return queryValue[time.Time](t, e.pool, `SELECT idle_expires_at FROM dashboard_sessions`)
+	}
+
+	// Activity within the touch interval writes nothing.
+	age(30 * time.Second)
+	stored := idle()
+	if !signedIn() || !idle().Equal(stored) {
+		t.Fatal("activity within the touch interval changed the idle expiry")
+	}
+	// Later activity slides the idle expiry to 30 minutes from now.
+	age(19*time.Minute + 30*time.Second)
+	if !signedIn() || !queryValue[bool](t, e.pool, `SELECT idle_expires_at BETWEEN now()+interval '29 minutes'
+ AND now()+interval '31 minutes' FROM dashboard_sessions`) {
+		t.Fatal("activity did not slide the idle expiry")
+	}
+	age(admin.SessionIdleTimeout + time.Second)
+	if signedIn() {
+		t.Fatal("an idle session stays open")
+	}
+
+	// Repeated activity slides up to the absolute limit, never past it.
+	session = login()
+	const step = 15 * time.Minute
+	for elapsed := step; elapsed < admin.SessionLifetime; elapsed += step {
+		age(step)
+		if !signedIn() || !queryValue[bool](t, e.pool, `SELECT idle_expires_at <= expires_at FROM dashboard_sessions`) {
+			t.Fatalf("active session at %v is closed or passes its limit", elapsed)
+		}
+	}
+	// A move to the limit also happens when it is shorter than the touch interval.
+	execSQL(t, e.pool, `UPDATE dashboard_sessions SET idle_expires_at=expires_at-interval '30 seconds'`)
+	if !signedIn() || !queryValue[bool](t, e.pool, `SELECT idle_expires_at = expires_at FROM dashboard_sessions`) {
+		t.Fatal("the idle expiry did not reach the limit")
+	}
+	// The limit alone closes a session that is not idle.
+	execSQL(t, e.pool, `UPDATE dashboard_sessions SET expires_at=now()-interval '1 second', idle_expires_at=now()+interval '5 minutes'`)
+	if signedIn() {
+		t.Fatal("a session passed its absolute limit")
+	}
 }

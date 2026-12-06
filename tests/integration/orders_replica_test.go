@@ -12,8 +12,6 @@ func newOrderReplicaPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	ctx := t.Context()
 	pool := openMigratedPool(t, ctx)
-	if _, err := pool.Exec(ctx, `INSERT INTO accounts (id,slug,name) VALUES ($1,'first','First'),($2,'second','Second')`, firstReplicaAccount, secondReplicaAccount); err != nil {
-		t.Fatal(err)
-	}
+	execSQL(t, pool, `INSERT INTO accounts (id,slug,name) VALUES ($1,'first','First'),($2,'second','Second')`, firstReplicaAccount, secondReplicaAccount)
 	return pool
 }

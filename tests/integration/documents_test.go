@@ -19,28 +19,18 @@ import (
 )
 
 func TestLiveDocuments(t *testing.T) {
-	contract, err := olistfake.LoadContract(testsupport.ContractPath(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	contract := must1(olistfake.LoadContract(testsupport.ContractPath(t)))(t)
 	e := newEnv(t, nil)
 	account := companies[0]
 	seed := olistfake.Seed{Access: rand.Text(), Refresh: rand.Text()}
-	if err := json.Unmarshal([]byte(`{"Records":{"/notas/8":{"id":8},"/expedicao/3":{"id":3},"/expedicao/3/expedicao/9":{"id":9}},"Lists":{}}`), &seed); err != nil {
-		t.Fatal(err)
-	}
+	must(t, json.Unmarshal([]byte(`{"Records":{"/notas/8":{"id":8},"/expedicao/3":{"id":3},"/expedicao/3/expedicao/9":{"id":9}},"Lists":{}}`), &seed))
 	e.tokens = append(e.tokens, seed.Access, seed.Refresh)
 	now := time.Now()
 	expiry := now.Add(24 * time.Hour)
-	if err := e.store.SaveTokens(t.Context(), e.ids[account], []byte("00000000000000"), storage.Tokens{
+	must(t, e.store.SaveTokens(t.Context(), e.ids[account], []byte("00000000000000"), storage.Tokens{
 		Access: seed.Access, Refresh: seed.Refresh, AccessExpiry: now.Add(4 * time.Hour), RefreshExpiry: &expiry, ObtainedAt: now,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	fake, err := olistfake.NewServer(contract, seed)
-	if err != nil {
-		t.Fatal(err)
-	}
+	}))
+	fake := must1(olistfake.NewServer(contract, seed))(t)
 	var mu sync.Mutex
 	var calls []string
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

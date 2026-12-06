@@ -3,7 +3,6 @@
 package integration
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -11,24 +10,13 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 )
 
 func (e *env) writer(accounts []string, grants ...storage.ModuleGrant) string {
 	e.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), wait)
-	defer cancel()
-	credential, err := e.creds.Create(ctx, admin.Actor{}, "write fixture")
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	if err := e.creds.SetPermissions(ctx, admin.Actor{}, credential.Credential.ID, accounts, mergeGrants(grants)); err != nil {
-		e.t.Fatal(err)
-	}
-	e.tokens = append(e.tokens, credential.Token)
-	return credential.Token
+	return e.credential("write fixture", accounts, mergeGrants(grants)...).Token
 }
 
 // mergeGrants keeps one grant for each account and module, at the highest of
@@ -120,10 +108,9 @@ func TestMirrorWriteReplayAndAccountScope(t *testing.T) {
 		if len(all) != 2 || all[1].method != http.MethodGet || all[1].path != fmt.Sprintf("/pedidos/%d", order.ID) {
 			t.Fatalf("%s: expected one write and its read-back", account)
 		}
-		var items int
-		if err := e.pool.QueryRow(context.Background(), `SELECT count(*) FROM replica.order_items i JOIN replica.orders p ON i.order_id=p.id
-   WHERE p.account_id=$1 AND p.olist_id=$2 AND p.detail IS NOT NULL AND p.revision=p.write_revision`, e.ids[account], order.ID).Scan(&items); err != nil || items != 1 {
-			t.Fatalf("%s: committed order items = %d, %v", account, items, err)
+		if items := queryValue[int](t, e.pool, `SELECT count(*) FROM replica.order_items i JOIN replica.orders p ON i.order_id=p.id
+   WHERE p.account_id=$1 AND p.olist_id=$2 AND p.detail IS NOT NULL AND p.revision=p.write_revision`, e.ids[account], order.ID); items != 1 {
+			t.Fatalf("%s: committed order items = %d", account, items)
 		}
 	}
 	e.assertNoSecretsIn("the log", e.logs.String(), key, "fake-private-write-body")
@@ -157,9 +144,8 @@ func TestMirrorWriteUncertainAcrossRestart(t *testing.T) {
 	if arrived.method != http.MethodPost {
 		t.Fatalf("upstream method = %s", arrived.method)
 	}
-	var n int
-	if err := e.pool.QueryRow(context.Background(), `SELECT count(*) FROM write_log WHERE account_id=$1 AND operation_id='CriarPedidoAction'`, e.ids[account]).Scan(&n); err != nil || n != 1 {
-		t.Fatalf("durable intent count when Olist received the request = %d, %v", n, err)
+	if n := queryValue[int](t, e.pool, `SELECT count(*) FROM write_log WHERE account_id=$1 AND operation_id='CriarPedidoAction'`, e.ids[account]); n != 1 {
+		t.Fatalf("durable intent count when Olist received the request = %d", n)
 	}
 	// The second caller can see uncertainty even while the first call is pending.
 	e.assertError(g.send(r), http.StatusConflict, "write_uncertain")
@@ -171,5 +157,96 @@ func TestMirrorWriteUncertainAcrossRestart(t *testing.T) {
 	e.assertError(g.send(r), http.StatusConflict, "write_uncertain")
 	if n := len(e.olist.writesOf(account)); n != 1 {
 		t.Fatalf("Olist writes = %d, want one after retry and restart", n)
+	}
+}
+
+// An XML cancellation names an invoice by number and series. The gateway reads it
+// back only when the list proves exactly one such invoice.
+func TestCancelledInvoiceReadBack(t *testing.T) {
+	e := newEnv(t, nil)
+	account := companies[0]
+	const path = "/notas/xml/cancelar"
+	token := e.writer([]string{account}, writeGrant(http.MethodPost, path, account))
+	g := e.start()
+	g.authorize(account)
+	e.olist.replyToWrite(http.MethodPost, path, writeReply{status: http.StatusOK, body: `{"numeroNota":"12","serieNota":"2"}`})
+	e.olist.reply("/notas/5", `{"id":5}`)
+	body, contentType := multipartForm(t, "xml", "<fictional/>", nil)
+	page := func(total int, rows string) string {
+		return fmt.Sprintf(`{"itens":[%s],"paginacao":{"limit":100,"offset":0,"total":%d}}`, rows, total)
+	}
+	const match = `{"id":5,"numero":"12","serie":"2"}`
+	for i, test := range []struct {
+		name, page string
+		detail     bool
+	}{
+		{"match by series", page(2, `{"id":4,"numero":"012","serie":"1"},`+match), true},
+		{"skip malformed rows", page(3, `{"id":"bad","numero":"12","serie":"2"},{"id":0,"numero":"12","serie":"2"},`+match), true},
+		{"ambiguous", page(2, `{"id":4,"numero":"12","serie":"2"},`+match), false},
+		{"truncated", page(2, match), false},
+		{"different number", page(1, `{"id":5,"numero":"13","serie":"2"}`), false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			e.olist.reply("/notas", test.page)
+			before := len(e.olist.callsOf(account))
+			request := g.writeRequest(token, account, http.MethodPost, path, fmt.Sprintf("cancel-%d", i), body)
+			request.header["Content-Type"] = contentType
+			if res := g.send(request); res.status != http.StatusOK {
+				t.Fatalf("cancel = %d %s", res.status, res.body)
+			}
+			calls := e.olist.callsOf(account)[before:]
+			want := []string{"POST " + path + "?", "GET /notas?limit=100&numero=12&offset=0"}
+			if test.detail {
+				want = append(want, "GET /notas/5?")
+			}
+			if got := requestLines(calls); !slices.Equal(got, want) {
+				t.Fatalf("upstream requests = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+func requestLines(calls []call) []string {
+	lines := make([]string, len(calls))
+	for i, c := range calls {
+		lines[i] = c.method + " " + c.path + "?" + c.query
+	}
+	return lines
+}
+
+// A cost write of a variation also reads back the product of the variation.
+func TestVariantCostReadBack(t *testing.T) {
+	e := newEnv(t, nil)
+	account := companies[0]
+	const single, batch = "/produtos/7/variacoes/8/custos/1", "/produtos/7/variacoes/custos"
+	token := e.writer([]string{account}, writeGrant(http.MethodDelete, single, account), writeGrant(http.MethodPost, batch, account))
+	g := e.start()
+	g.authorize(account)
+	e.olist.replyToWrite(http.MethodDelete, single, writeReply{status: http.StatusNoContent})
+	e.olist.replyToWrite(http.MethodPost, batch, writeReply{status: http.StatusOK, body: `[{"idVariacao":8},{"idVariacao":9}]`})
+	for _, id := range []int{7, 8, 9} {
+		e.olist.reply(fmt.Sprintf("/produtos/%d", id), fmt.Sprintf(`{"id":%d}`, id))
+		e.olist.reply(fmt.Sprintf("/produtos/%d/custos", id), `{"itens":[],"paginacao":{"limit":100,"offset":0,"total":0}}`)
+	}
+	for _, test := range []struct {
+		method, path, body string
+		status             int
+		reads              []string
+	}{
+		{http.MethodDelete, single, "", http.StatusNoContent, []string{"/produtos/7", "/produtos/8", "/produtos/8/custos"}},
+		{http.MethodPost, batch, `{}`, http.StatusOK,
+			[]string{"/produtos/7", "/produtos/8", "/produtos/8/custos", "/produtos/9", "/produtos/9/custos"}},
+	} {
+		before := len(e.olist.callsOf(account))
+		if res := g.send(g.writeRequest(token, account, test.method, test.path, "variant-"+test.method, test.body)); res.status != test.status {
+			t.Fatalf("%s %s = %d %s", test.method, test.path, res.status, res.body)
+		}
+		var reads []string
+		for _, c := range e.olist.callsOf(account)[before+1:] {
+			reads = append(reads, c.path)
+		}
+		if !slices.Equal(reads, test.reads) {
+			t.Errorf("%s %s reads %v, want %v", test.method, test.path, reads, test.reads)
+		}
 	}
 }

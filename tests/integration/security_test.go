@@ -12,6 +12,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Su3h7aM/olist-mcp/internal/catalog"
+	"github.com/Su3h7aM/olist-mcp/internal/storage"
 )
 
 // raw sends a request line and headers as they are: an HTTP client would clean
@@ -19,14 +22,9 @@ import (
 func (i *instance) raw(target string, headers ...string) response {
 	i.env.t.Helper()
 	address := strings.TrimPrefix(i.api, "http://")
-	conn, err := net.DialTimeout("tcp", address, wait)
-	if err != nil {
-		i.env.t.Fatal(err)
-	}
+	conn := must1(net.DialTimeout("tcp", address, wait))(i.env.t)
 	defer conn.Close()
-	if err := conn.SetDeadline(time.Now().Add(wait)); err != nil {
-		i.env.t.Fatal(err)
-	}
+	must(i.env.t, conn.SetDeadline(time.Now().Add(wait)))
 	if !slices.ContainsFunc(headers, func(h string) bool { return strings.HasPrefix(h, "Host:") }) {
 		headers = append(headers, "Host: "+address)
 	}
@@ -36,10 +34,7 @@ func (i *instance) raw(target string, headers ...string) response {
 		i.env.t.Fatalf("GET %s: %v", target, err)
 	}
 	defer res.Body.Close()
-	body, err := io.ReadAll(res.Body)
-	if err != nil {
-		i.env.t.Fatal(err)
-	}
+	body := must1(io.ReadAll(res.Body))(i.env.t)
 	return response{status: res.StatusCode, header: res.Header, body: string(body)}
 }
 
@@ -168,5 +163,32 @@ func TestEachListenerServesItsRoutesOnly(t *testing.T) {
 		if res := g.send(request{url: url, header: both}); res.status != http.StatusNotFound {
 			t.Errorf("%s = %d", strings.Split(url, "?")[0], res.status)
 		}
+	}
+}
+
+// A denied route is refused before the gateway reads its query values, so a
+// malformed or repeated value changes nothing and reaches no upstream.
+func TestDeniedRequestsIgnoreQueryValues(t *testing.T) {
+	e := newEnv(t, nil)
+	g := e.start()
+	g.authorize("empresa_01")
+	token := e.writer([]string{"empresa_01"}, storage.ModuleGrant{Module: "receivables", Level: catalog.Read})
+	for _, tc := range []struct {
+		path    string
+		queries []string
+		status  int
+		code    string
+	}{
+		{"/v1/pedidos?contas=empresa_01", []string{"limit=2", "limit=bad", "limit=%zz", "limit=1&limit=2"},
+			http.StatusForbidden, "operation_not_allowed"},
+		{"/v1/notas/1/comprovante?contas=empresa_01", []string{"format=pdf", "format=zip", "format=%zz", "format=pdf&format=zip"},
+			http.StatusNotFound, "route_not_allowed"},
+	} {
+		for _, query := range tc.queries {
+			e.assertError(g.raw(tc.path+"&"+query, "Authorization: Bearer "+token), tc.status, tc.code)
+		}
+	}
+	if got := e.olist.callCount(); got != 0 {
+		t.Fatalf("upstream calls of denied requests = %d", got)
 	}
 }

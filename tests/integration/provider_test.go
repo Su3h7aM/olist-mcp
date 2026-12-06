@@ -25,6 +25,8 @@ type fakeProvider struct {
 	access, refresh map[string]string
 	issued          int
 	refreshCalls    int
+	// down makes the token endpoint fail for the moment.
+	down bool
 	// secrets are all values that a log must never hold.
 	secrets []string
 }
@@ -67,6 +69,19 @@ func (p *fakeProvider) revokeAccess(company string) {
 	remove(p.access, company)
 }
 
+// revokeRefresh makes the refresh token of a company invalid.
+func (p *fakeProvider) revokeRefresh(company string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	remove(p.refresh, company)
+}
+
+func (p *fakeProvider) setDown(down bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.down = down
+}
+
 func remove(tokens map[string]string, company string) {
 	for token, owner := range tokens {
 		if owner == company {
@@ -90,6 +105,11 @@ func (p *fakeProvider) token(w http.ResponseWriter, r *http.Request) {
 	defer p.mu.Unlock()
 	if verifier := r.PostForm.Get("code_verifier"); verifier != "" {
 		p.secrets = append(p.secrets, verifier)
+	}
+
+	if p.down {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "temporarily_unavailable"})
+		return
 	}
 
 	var company string

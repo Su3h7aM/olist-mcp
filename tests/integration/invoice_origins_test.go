@@ -20,13 +20,7 @@ func TestInvoiceOrigins(t *testing.T) {
 	invoice, _ := replica.ResourceByName("invoices")
 	record := func(resource replica.ResourceSpec, id int64, body string) {
 		t.Helper()
-		rev, err := reader.Reserve(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := reader.Record(ctx, firstReplicaAccount, resource.Detail.Operation, id, rev, nil, []byte(body)); err != nil {
-			t.Fatal(err)
-		}
+		recordDetail(t, pool, firstReplicaAccount, resource.Detail.Operation, id, body)
 	}
 	for i, test := range []struct{ kind, table, column, resource string }{
 		{"venda", "orders", "origin_order_id", "orders"},
@@ -51,35 +45,22 @@ func TestInvoiceOrigins(t *testing.T) {
 			}
 		})
 	}
-	staleList, err := reader.Reserve(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	staleDetail, err := reader.Reserve(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	staleList := must1(reader.Reserve(ctx))(t)
+	staleDetail := must1(reader.Reserve(ctx))(t)
 	record(invoice, 500, `{"id":500,"origem":{"tipo":"venda","id":"501"}}`)
-	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+	must(t, pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		return invoice.StorePage(ctx, tx, firstReplicaAccount, replica.ListPage{Items: []json.RawMessage{json.RawMessage(`{"id":500,"origem":{"tipo":"pedido_compra","id":"502"}}`)}}, staleList, 0, false)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := reader.Record(ctx, firstReplicaAccount, invoice.Detail.Operation, 500, staleDetail, nil, []byte(`{"id":500,"origem":{"tipo":"pedido_compra","id":"503"}}`)); err != nil {
-		t.Fatal(err)
-	}
-	var originStillCurrent bool
-	if err := pool.QueryRow(ctx, `SELECT origin_type='venda' AND origin_id='501' AND origin_order_id IS NOT NULL AND origin_purchase_order_id IS NULL FROM replica.invoices WHERE account_id=$1 AND olist_id=500`, firstReplicaAccount).Scan(&originStillCurrent); err != nil || !originStillCurrent {
-		t.Fatalf("stale invoice changed origin: %t %v", originStillCurrent, err)
+	}))
+	must(t, reader.Record(ctx, firstReplicaAccount, invoice.Detail.Operation, 500, staleDetail, nil, []byte(`{"id":500,"origem":{"tipo":"pedido_compra","id":"503"}}`)))
+	if originStillCurrent := queryValue[bool](t, pool, `SELECT origin_type='venda' AND origin_id='501' AND origin_order_id IS NOT NULL AND origin_purchase_order_id IS NULL FROM replica.invoices WHERE account_id=$1 AND olist_id=500`, firstReplicaAccount); !originStillCurrent {
+		t.Fatalf("stale invoice changed origin: %t", originStillCurrent)
 	}
 	record(invoice, 100, `{"id":100}`)
 	var rawType, rawID string
 	var linked bool
 	check := func() {
 		t.Helper()
-		if err := pool.QueryRow(ctx, `SELECT origin_type,origin_id,origin_order_id IS NOT NULL FROM replica.invoices WHERE account_id=$1 AND olist_id=100`, firstReplicaAccount).Scan(&rawType, &rawID, &linked); err != nil {
-			t.Fatal(err)
-		}
+		must(t, pool.QueryRow(ctx, `SELECT origin_type,origin_id,origin_order_id IS NOT NULL FROM replica.invoices WHERE account_id=$1 AND olist_id=100`, firstReplicaAccount).Scan(&rawType, &rawID, &linked))
 	}
 	check()
 	if rawType != "venda" || rawID != "200" || !linked {
@@ -91,15 +72,12 @@ func TestInvoiceOrigins(t *testing.T) {
 		t.Fatalf("unknown: %q %q %t", rawType, rawID, linked)
 	}
 	record(invoice, 100, `{"id":100,"origem":null}`)
-	var cleared bool
-	if err := pool.QueryRow(ctx, `SELECT origin_type IS NULL AND origin_id IS NULL AND num_nonnulls(origin_order_id,origin_purchase_order_id,origin_invoice_id,origin_service_order_id)=0 FROM replica.invoices WHERE account_id=$1 AND olist_id=100`, firstReplicaAccount).Scan(&cleared); err != nil || !cleared {
-		t.Fatalf("clear %t: %v", cleared, err)
+	if cleared := queryValue[bool](t, pool, `SELECT origin_type IS NULL AND origin_id IS NULL AND num_nonnulls(origin_order_id,origin_purchase_order_id,origin_invoice_id,origin_service_order_id)=0 FROM replica.invoices WHERE account_id=$1 AND olist_id=100`, firstReplicaAccount); !cleared {
+		t.Fatalf("clear %t", cleared)
 	}
 	// The database enforces account isolation and one target independently of writers.
-	if _, err := pool.Exec(ctx, `INSERT INTO replica.orders (account_id,olist_id,revision) VALUES ($1,999,1)`, secondReplicaAccount); err != nil {
-		t.Fatal(err)
-	}
-	_, err = pool.Exec(ctx, `UPDATE replica.invoices SET origin_order_id=(SELECT id FROM replica.orders WHERE account_id=$2 AND olist_id=999) WHERE account_id=$1 AND olist_id=100`, firstReplicaAccount, secondReplicaAccount)
+	execSQL(t, pool, `INSERT INTO replica.orders (account_id,olist_id,revision) VALUES ($1,999,1)`, secondReplicaAccount)
+	_, err := pool.Exec(ctx, `UPDATE replica.invoices SET origin_order_id=(SELECT id FROM replica.orders WHERE account_id=$2 AND olist_id=999) WHERE account_id=$1 AND olist_id=100`, firstReplicaAccount, secondReplicaAccount)
 	requireReplicaSQLState(t, err, "23503")
 	_, err = pool.Exec(ctx, `UPDATE replica.invoices SET origin_order_id=(SELECT id FROM replica.orders WHERE account_id=$1 AND olist_id=200),origin_purchase_order_id=(SELECT id FROM replica.purchase_orders WHERE account_id=$1 AND olist_id=201) WHERE account_id=$1 AND olist_id=100`, firstReplicaAccount)
 	requireReplicaSQLState(t, err, "23514")

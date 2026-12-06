@@ -3,6 +3,8 @@
 package integration
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -39,10 +41,7 @@ func TestStockMovementWindowRetirement(t *testing.T) {
 	day := func(offset int) time.Time { return today.AddDate(0, 0, offset) }
 	addDays := func(date string, days int) string {
 		t.Helper()
-		parsed, err := time.Parse(time.DateOnly, date)
-		if err != nil {
-			t.Fatal(err)
-		}
+		parsed := must1(time.Parse(time.DateOnly, date))(t)
 		return parsed.AddDate(0, 0, days).Format(time.DateOnly)
 	}
 	requestFrom, _ := window.Request(day(0), true)
@@ -70,18 +69,14 @@ func TestStockMovementWindowRetirement(t *testing.T) {
 		retireFrom, retireTo := window.Range(now, true)
 		revision++
 		bounds := replica.WindowRange{From: from, To: to, RetireFrom: retireFrom, RetireTo: retireTo}
-		if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		must(t, pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 			return window.Store(ctx, tx, account, 800, 0, revision, bounds, page(bodies...))
-		}); err != nil {
-			t.Fatal(err)
-		}
+		}))
 	}
 	state := func(id int64) (missed int, deleted bool) {
 		t.Helper()
-		if err := pool.QueryRow(ctx, `SELECT missed_scans,deleted_at IS NOT NULL FROM replica.stock_movement_logs
- WHERE account_id=$1 AND olist_id=$2`, account, id).Scan(&missed, &deleted); err != nil {
-			t.Fatal(err)
-		}
+		must(t, pool.QueryRow(ctx, `SELECT missed_scans,deleted_at IS NOT NULL FROM replica.stock_movement_logs
+ WHERE account_id=$1 AND olist_id=$2`, account, id).Scan(&missed, &deleted))
 		return missed, deleted
 	}
 	present := day(-1).Format(time.DateOnly)
@@ -121,12 +116,52 @@ func TestStockMovementWindowRetirement(t *testing.T) {
 	}
 }
 
+// A detail names the whole embedded collection, so an omitted row is deleted at
+// once. A list item does not, so a row needs two observations without it.
+func TestEmbeddedCollectionDeletionFollowsItsSource(t *testing.T) {
+	pool := newOrderReplicaPool(t)
+	invoices, ok := replica.ResourceByName("invoices")
+	if !ok || invoices.StorePage == nil {
+		t.Fatal("invoices have no list store")
+	}
+	const both, one = `{"id":1,"marcadores":[{"descricao":"A"},{"descricao":"B"}]}`, `{"id":1,"marcadores":[{"descricao":"A"}]}`
+	detail := func(body string) {
+		t.Helper()
+		observe(t, pool, func(ctx context.Context, tx pgx.Tx, revision int64) error {
+			return invoices.Detail.Store(ctx, tx, firstReplicaAccount, 1, revision, []byte(body))
+		})
+	}
+	list := func() {
+		t.Helper()
+		observe(t, pool, func(ctx context.Context, tx pgx.Tx, revision int64) error {
+			return invoices.StorePage(ctx, tx, firstReplicaAccount, replica.ListPage{Items: []json.RawMessage{json.RawMessage(one)}}, revision, 0, false)
+		})
+	}
+	assertSecond := func(step string, missed int, deleted bool) {
+		t.Helper()
+		var gotMissed int
+		var gotDeleted bool
+		must(t, pool.QueryRow(t.Context(), `SELECT missed_scans,deleted_at IS NOT NULL FROM replica.invoice_markers
+ WHERE account_id=$1 AND ordinal=1`, firstReplicaAccount).Scan(&gotMissed, &gotDeleted))
+		if gotMissed != missed || gotDeleted != deleted {
+			t.Fatalf("%s: missed %d, deleted %t, want %d, %t", step, gotMissed, gotDeleted, missed, deleted)
+		}
+	}
+	detail(both)
+	list()
+	assertSecond("first list without the row", 1, false)
+	list()
+	assertSecond("second list without the row", 2, true)
+	detail(both)
+	assertSecond("restored", 0, false)
+	detail(one)
+	assertSecond("detail without the row", 1, true)
+}
+
 func insertStockItem(t *testing.T, pool *pgxpool.Pool, account string, id int64) {
 	t.Helper()
-	if _, err := pool.Exec(t.Context(), `WITH product AS (
+	execSQL(t, pool, `WITH product AS (
  INSERT INTO replica.products (account_id,olist_id,revision) VALUES ($1,$2,1) RETURNING id)
  INSERT INTO replica.stock_items (account_id,olist_id,product_id,revision) SELECT $1,$2,id,1 FROM product`,
-		account, id); err != nil {
-		t.Fatal(err)
-	}
+		account, id)
 }

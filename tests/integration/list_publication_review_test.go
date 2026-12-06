@@ -5,7 +5,6 @@ package integration
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"net/url"
 	"testing"
 	"time"
@@ -27,7 +26,7 @@ func TestPublishedListStaysReadableDuringSweep(t *testing.T) {
 		calls++
 		switch calls {
 		case 1:
-			return &olist.Response{Status: http.StatusOK, Body: []byte(splitOrderListBody(42, 801))}, nil
+			return answer(splitOrderListBody(42, 801)), nil
 		case 2:
 			return growingOrderPage(t, 0, 101), nil
 		case 3:
@@ -36,32 +35,23 @@ func TestPublishedListStaysReadableDuringSweep(t *testing.T) {
 			return nil, fmt.Errorf("unexpected list request %s %s", req.Path, req.RawQuery)
 		}
 	})
-	if _, err := queue.Enqueue(ctx, jobs.Request{Kind: kind, AccountID: firstReplicaAccount, IdempotencyKey: kind}); err != nil {
-		t.Fatal(err)
-	}
+	enqueueSync(t, pool, replica.Orders, firstReplicaAccount)
 	list := map[string]jobs.Handler{kind: handlers[kind]}
 	driveMap(t, ctx, queue, list, 2, nil)
 	before, _ := splitCoverage(t, ctx, pool, firstReplicaAccount, replica.Orders.Name)
 	// Make a second full sweep due. Its start and first page must leave the
 	// published rows and their filters unchanged.
-	if _, err := pool.Exec(ctx, `UPDATE jobs SET checkpoint=checkpoint-'LastFull',next_run_at=statement_timestamp()
- WHERE account_id=$1 AND kind=$2`, firstReplicaAccount, kind); err != nil {
-		t.Fatal(err)
-	}
+	execSQL(t, pool, `UPDATE jobs SET checkpoint=checkpoint-'LastFull',next_run_at=statement_timestamp()
+ WHERE account_id=$1 AND kind=$2`, firstReplicaAccount, kind)
 	driveMap(t, ctx, queue, list, 2, nil)
 	read := query.NewOrders(pool)
 	assertPublishedOrders(t, read, 2, nil, []int{42, 801})
 	assertPublishedOrders(t, read, 2, url.Values{"situacao": {"3"}}, []int{42, 801})
 
 	observe := replicasync.NewReadThrough(pool)
-	rev, err := observe.Reserve(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	rev := must1(observe.Reserve(ctx))(t)
 	params := url.Values{"situacao": {"3"}}
-	if err := observe.Record(ctx, firstReplicaAccount, replica.ListOrders, 0, rev, params, []byte(splitOrderListBody(802, 42))); err != nil {
-		t.Fatal(err)
-	}
+	must(t, observe.Record(ctx, firstReplicaAccount, replica.ListOrders, 0, rev, params, []byte(splitOrderListBody(802, 42))))
 	assertPublishedOrders(t, read, 3, nil, []int{42, 801, 802})
 	still, _ := splitCoverage(t, ctx, pool, firstReplicaAccount, replica.Orders.Name)
 	if !still.Equal(before) {
@@ -69,11 +59,8 @@ func TestPublishedListStaysReadableDuringSweep(t *testing.T) {
 	}
 	// Age the active sweep's start on the database clock. A sweep can take
 	// longer than the freshness interval and still publish a fresh list.
-	var lastPageAfter time.Time
-	if err := pool.QueryRow(ctx, `UPDATE jobs SET checkpoint=jsonb_set(checkpoint,'{Started}',to_jsonb(statement_timestamp()-interval '1 hour'))
- WHERE account_id=$1 AND kind=$2 RETURNING statement_timestamp()`, firstReplicaAccount, kind).Scan(&lastPageAfter); err != nil {
-		t.Fatal(err)
-	}
+	lastPageAfter := queryValue[time.Time](t, pool, `UPDATE jobs SET checkpoint=jsonb_set(checkpoint,'{Started}',to_jsonb(statement_timestamp()-interval '1 hour'))
+ WHERE account_id=$1 AND kind=$2 RETURNING statement_timestamp()`, firstReplicaAccount, kind)
 	driveMap(t, ctx, queue, list, 1, nil)
 	completed, _ := splitCoverage(t, ctx, pool, firstReplicaAccount, replica.Orders.Name)
 	if completed.Before(lastPageAfter) {

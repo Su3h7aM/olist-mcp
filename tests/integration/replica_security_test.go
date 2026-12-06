@@ -27,58 +27,41 @@ func TestReplicaSecurityCatalog(t *testing.T) {
 		t.Skip("GATEWAY_TEST_DSN is not set")
 	}
 	ctx := t.Context()
-	pool, err := pgxpool.New(ctx, createDatabase(t, ctx, dsn))
-	if err != nil {
-		t.Fatal(err)
-	}
+	pool := must1(pgxpool.New(ctx, createDatabase(t, ctx, dsn)))(t)
 	t.Cleanup(pool.Close)
-	if err := storage.Migrate(ctx, pool); err != nil {
-		t.Fatal(err)
-	}
+	must(t, storage.Migrate(ctx, pool))
 
-	var unsafeRole int
-	if err := pool.QueryRow(ctx, `
+	unsafeRole := queryValue[int](t, pool, `
 SELECT count(*)
   FROM pg_roles
  WHERE rolname = 'gateway_replica_reader'
-   AND (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication OR rolcanlogin)`).Scan(&unsafeRole); err != nil {
-		t.Fatal(err)
-	}
+   AND (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication OR rolcanlogin)`)
 	if unsafeRole != 0 {
 		t.Fatal("gateway_replica_reader has unsafe role attributes")
 	}
 
 	// Zero table privileges outside the replica schema.
-	var nonReplicaPrivs int
-	if err := pool.QueryRow(ctx, `
+	nonReplicaPrivs := queryValue[int](t, pool, `
 SELECT count(*)
   FROM information_schema.table_privileges
  WHERE grantee = 'gateway_replica_reader'
-   AND table_schema <> 'replica'`).Scan(&nonReplicaPrivs); err != nil {
-		t.Fatal(err)
-	}
+   AND table_schema <> 'replica'`)
 	if nonReplicaPrivs != 0 {
 		t.Errorf("gateway_replica_reader holds %d unexpected table privileges outside replica schema", nonReplicaPrivs)
 	}
 	// Zero write privileges anywhere and zero SELECT on any replica.*.raw column.
-	var writePrivs int
-	if err := pool.QueryRow(ctx, `
+	writePrivs := queryValue[int](t, pool, `
 SELECT count(*)
   FROM information_schema.table_privileges
- WHERE grantee = 'gateway_replica_reader' AND privilege_type <> 'SELECT'`).Scan(&writePrivs); err != nil {
-		t.Fatal(err)
-	}
+ WHERE grantee = 'gateway_replica_reader' AND privilege_type <> 'SELECT'`)
 	if writePrivs != 0 {
 		t.Errorf("gateway_replica_reader holds %d non-SELECT table privileges", writePrivs)
 	}
 
-	var rawPrivs int
-	if err := pool.QueryRow(ctx, `
+	rawPrivs := queryValue[int](t, pool, `
 SELECT count(*)
   FROM information_schema.column_privileges
- WHERE grantee = 'gateway_replica_reader' AND table_schema = 'replica' AND column_name = 'raw'`).Scan(&rawPrivs); err != nil {
-		t.Fatal(err)
-	}
+ WHERE grantee = 'gateway_replica_reader' AND table_schema = 'replica' AND column_name = 'raw'`)
 	if rawPrivs != 0 {
 		t.Errorf("gateway_replica_reader holds %d privileges on replica.*.raw columns", rawPrivs)
 	}
@@ -86,41 +69,33 @@ SELECT count(*)
 	// The global code lookups are the only tables without account data. The list
 	// comes from the registry, so no other table can skip the account checks.
 	lookups := codeLookupTables()
-	var safeLookups int
-	if err := pool.QueryRow(ctx, `
+	safeLookups := queryValue[int](t, pool, `
 SELECT count(*)
   FROM pg_class c
  WHERE c.relnamespace = 'replica'::regnamespace AND c.relname = ANY($1) AND c.relrowsecurity
    AND NOT EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'account_id' AND NOT a.attisdropped)
    AND ARRAY(SELECT p.policyname || ':' || p.cmd || ':' || array_to_string(p.roles, ',') FROM pg_policies p
-              WHERE p.schemaname = 'replica' AND p.tablename = c.relname) = ARRAY['global_read:SELECT:gateway_replica_reader']`, lookups).Scan(&safeLookups); err != nil {
-		t.Fatal(err)
-	}
+              WHERE p.schemaname = 'replica' AND p.tablename = c.relname) = ARRAY['global_read:SELECT:gateway_replica_reader']`, lookups)
 	if safeLookups != len(lookups) {
 		t.Errorf("safe code lookups = %d, want %d", safeLookups, len(lookups))
 	}
 
 	// Every base table in replica must have RLS enabled. Account tables also need
 	// the account_isolation policy and keep_account trigger.
-	rows, err := pool.Query(ctx, `
+	rows := must1(pool.Query(ctx, `
 SELECT c.relname,
        c.relrowsecurity,
        EXISTS (SELECT 1 FROM pg_policies p WHERE p.schemaname = 'replica' AND p.tablename = c.relname AND p.policyname = 'account_isolation'),
        EXISTS (SELECT 1 FROM pg_trigger tg WHERE tg.tgrelid = c.oid AND NOT tg.tgisinternal AND tg.tgname = 'keep_account')
   FROM pg_class c
  WHERE c.relnamespace = 'replica'::regnamespace AND c.relkind = 'r' AND NOT c.relname = ANY($1)
- ORDER BY c.relname`, lookups)
-	if err != nil {
-		t.Fatal(err)
-	}
+ ORDER BY c.relname`, lookups))(t)
 	defer rows.Close()
 	tableCount := 0
 	for rows.Next() {
 		var name string
 		var rls, policy, keepAccount bool
-		if err := rows.Scan(&name, &rls, &policy, &keepAccount); err != nil {
-			t.Fatal(err)
-		}
+		must(t, rows.Scan(&name, &rls, &policy, &keepAccount))
 		tableCount++
 		if !rls {
 			t.Errorf("replica.%s does not have ROW LEVEL SECURITY enabled", name)
@@ -132,19 +107,14 @@ SELECT c.relname,
 			t.Errorf("replica.%s is missing keep_account trigger", name)
 		}
 	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
-	}
+	must(t, rows.Err())
 	if tableCount == 0 {
 		t.Fatal("no tables found in replica schema")
 	}
 
 	checkDeclaredRelations(t, pool)
-	var legacyFunctionsRemoved bool
-	if err := pool.QueryRow(ctx, `SELECT to_regprocedure('replica.check_same_account()') IS NULL
- AND to_regprocedure('replica.protect_reference(regclass, name)') IS NULL`).Scan(&legacyFunctionsRemoved); err != nil {
-		t.Fatal(err)
-	}
+	legacyFunctionsRemoved := queryValue[bool](t, pool, `SELECT to_regprocedure('replica.check_same_account()') IS NULL
+ AND to_regprocedure('replica.protect_reference(regclass, name)') IS NULL`)
 	if !legacyFunctionsRemoved {
 		t.Error("replica still has legacy reference trigger functions")
 	}
@@ -185,9 +155,7 @@ ORDER BY child.relname, a.attname`, codeLookupTables())
 	for rows.Next() {
 		var child, column, parent string
 		var enforced, indexed bool
-		if err := rows.Scan(&child, &column, &parent, &enforced, &indexed); err != nil {
-			t.Fatal(err)
-		}
+		must(t, rows.Scan(&child, &column, &parent, &enforced, &indexed))
 		name := child + "." + column + " -> " + parent
 		found[name] = true
 		if !declared[name] {
@@ -200,9 +168,7 @@ ORDER BY child.relname, a.attname`, codeLookupTables())
 			t.Errorf("foreign key %s has no btree index on (account_id, %s)", name, column)
 		}
 	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
-	}
+	must(t, rows.Err())
 	if len(found) == 0 {
 		t.Fatal("no business foreign keys found in replica schema")
 	}
@@ -222,30 +188,18 @@ func TestReplicaCodeLookupsHoldContractCodes(t *testing.T) {
 		t.Skip("GATEWAY_TEST_DSN is not set")
 	}
 	ctx := t.Context()
-	pool, err := pgxpool.New(ctx, createDatabase(t, ctx, dsn))
-	if err != nil {
-		t.Fatal(err)
-	}
+	pool := must1(pgxpool.New(ctx, createDatabase(t, ctx, dsn)))(t)
 	t.Cleanup(pool.Close)
-	if err := storage.Migrate(ctx, pool); err != nil {
-		t.Fatal(err)
-	}
+	must(t, storage.Migrate(ctx, pool))
 	for table, scopes := range replica.CodeLookupScopes() {
-		rows, err := pool.Query(ctx, `SELECT code::text FROM replica.`+pgx.Identifier{table}.Sanitize())
-		if err != nil {
-			t.Fatal(err)
-		}
+		rows := must1(pool.Query(ctx, `SELECT code::text FROM replica.`+pgx.Identifier{table}.Sanitize()))(t)
 		held := make(map[string]bool)
 		for rows.Next() {
 			var code string
-			if err := rows.Scan(&code); err != nil {
-				t.Fatal(err)
-			}
+			must(t, rows.Scan(&code))
 			held[code] = true
 		}
-		if err := rows.Err(); err != nil {
-			t.Fatal(err)
-		}
+		must(t, rows.Err())
 		for _, scope := range scopes {
 			values := catalog.EnumValues(scope)
 			if len(values) == 0 {

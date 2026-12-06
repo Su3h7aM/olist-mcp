@@ -48,10 +48,8 @@ type outageJob struct {
 
 func readOutageJob(t *testing.T, pool *pgxpool.Pool, kind string) (job outageJob) {
 	t.Helper()
-	if err := pool.QueryRow(t.Context(), `SELECT state,attempts,ready_at-statement_timestamp() FROM jobs WHERE kind=$1`, kind).
-		Scan(&job.state, &job.attempts, &job.wait); err != nil {
-		t.Fatal(err)
-	}
+	must(t, pool.QueryRow(t.Context(), `SELECT state,attempts,ready_at-statement_timestamp() FROM jobs WHERE kind=$1`, kind).
+		Scan(&job.state, &job.attempts, &job.wait))
 	return job
 }
 
@@ -67,41 +65,25 @@ func assertOutageWait(t *testing.T, pool *pgxpool.Pool, kind string, limit time.
 
 func rowFailures(t *testing.T, pool *pgxpool.Pool) (rows, highest int) {
 	t.Helper()
-	if err := pool.QueryRow(t.Context(), `SELECT count(*),COALESCE(max(failure_count),0) FROM replica_row_failures`).
-		Scan(&rows, &highest); err != nil {
-		t.Fatal(err)
-	}
+	must(t, pool.QueryRow(t.Context(), `SELECT count(*),COALESCE(max(failure_count),0) FROM replica_row_failures`).Scan(&rows, &highest))
 	return rows, highest
-}
-
-func pendingOrders(t *testing.T, pool *pgxpool.Pool) (pending int) {
-	t.Helper()
-	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM replica.orders WHERE detail_pending`).Scan(&pending); err != nil {
-		t.Fatal(err)
-	}
-	return pending
-}
-
-func enqueueOrderList(t *testing.T, pool *pgxpool.Pool) (list, detail string) {
-	t.Helper()
-	list, detail = replicasync.JobKind(replica.Orders), replicasync.DetailJobKind(replica.Orders)
-	if _, err := jobs.NewQueue(pool).Enqueue(t.Context(), jobs.Request{Kind: list, AccountID: firstReplicaAccount, IdempotencyKey: list}); err != nil {
-		t.Fatal(err)
-	}
-	return list, detail
 }
 
 func TestOutageBacksOffTheDetailJob(t *testing.T) {
 	pool := newOrderReplicaPool(t)
-	down := true
+	down, limited := true, false
 	upstream := &outageOlist{status: func(path string) int {
+		if limited && strings.HasPrefix(path, "/pedidos/") {
+			return http.StatusTooManyRequests
+		}
 		if down && strings.HasPrefix(path, "/pedidos/") {
 			return http.StatusInternalServerError
 		}
 		return 0
 	}}
 	handlers := upstream.handlers(pool)
-	list, detail := enqueueOrderList(t, pool)
+	list, detail := replicasync.JobKind(replica.Orders), replicasync.DetailJobKind(replica.Orders)
+	enqueueSync(t, pool, replica.Orders, firstReplicaAccount)
 	runBackoffSteps(t, pool, handlers, list, 2)
 	upstream.calls = nil
 
@@ -110,6 +92,15 @@ func TestOutageBacksOffTheDetailJob(t *testing.T) {
 	assertOutageWait(t, pool, detail, time.Minute)
 	if rows, highest := rowFailures(t, pool); len(upstream.calls) != 3 || rows != 3 || highest != 1 {
 		t.Fatalf("outage start: calls %v, %d row failures up to %d", upstream.calls, rows, highest)
+	}
+
+	// A rate limit says nothing about Olist: it neither resets nor advances the
+	// outage, and it is a failure of the job, not of the row.
+	limited = true
+	runBackoffSteps(t, pool, handlers, detail, 1)
+	limited = false
+	if rows, highest := rowFailures(t, pool); rows != 3 || highest != 1 || pendingOrders(t, pool) != 6 {
+		t.Fatalf("rate limit: %d row failures up to %d", rows, highest)
 	}
 
 	// Each failed read records a row failure and doubles the job wait.
@@ -121,10 +112,9 @@ func TestOutageBacksOffTheDetailJob(t *testing.T) {
 			t.Fatalf("outage retry: calls %v, %d row failures up to %d", upstream.calls, rows, highest)
 		}
 	}
-	var lastError string
-	if err := pool.QueryRow(t.Context(), `SELECT last_error FROM replica_coverage WHERE account_id=$1 AND resource='orders'`,
-		firstReplicaAccount).Scan(&lastError); err != nil || lastError == "" {
-		t.Fatalf("coverage does not report the outage: %q %v", lastError, err)
+	if lastError := queryValue[string](t, pool, `SELECT last_error FROM replica_coverage WHERE account_id=$1 AND resource='orders'`,
+		firstReplicaAccount); lastError == "" {
+		t.Fatalf("coverage does not report the outage: %q", lastError)
 	}
 
 	down = false
@@ -136,9 +126,7 @@ func TestOutageBacksOffTheDetailJob(t *testing.T) {
 
 	// A served request resets the outage: the next failure is a row failure.
 	down = true
-	if _, err := pool.Exec(t.Context(), `UPDATE replica.orders SET detail_pending=true WHERE olist_id=1`); err != nil {
-		t.Fatal(err)
-	}
+	execSQL(t, pool, `UPDATE replica.orders SET detail_pending=true WHERE olist_id=1`)
 	runBackoffSteps(t, pool, handlers, detail, 1)
 	if rows, _ := rowFailures(t, pool); rows != 1 || readOutageJob(t, pool, detail).wait > 0 {
 		t.Fatalf("the count did not reset: %d row failures, job %+v", rows, readOutageJob(t, pool, detail))

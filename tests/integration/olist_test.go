@@ -64,14 +64,8 @@ type fakeOlist struct {
 }
 
 func newFakeOlist(t *testing.T, provider *fakeProvider) *fakeOlist {
-	contract, err := olistfake.LoadContract(testsupport.ContractPath(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	fake, err := olistfake.NewServer(contract)
-	if err != nil {
-		t.Fatal(err)
-	}
+	contract := must1(olistfake.LoadContract(testsupport.ContractPath(t)))(t)
+	fake := must1(olistfake.NewServer(contract))(t)
 	o := &fakeOlist{
 		provider: provider, fake: fake, registered: map[string]bool{},
 		faults:  map[string][]fault{},
@@ -277,7 +271,7 @@ func (o *fakeOlist) serve(w http.ResponseWriter, r *http.Request, stop <-chan st
 		if base != 0 {
 			id += base
 		}
-		items = append(items, map[string]any{"id": id, "caminho": path, "dados": privateData})
+		items = append(items, map[string]any{"id": id, "caminho": path, "dados": privateData, "descrição": "ação", "valor": 12.5})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"itens": items, "paginacao": map[string]int{"limit": limit, "offset": offset, "total": total}})
 }

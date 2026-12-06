@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"net/url"
 	"strings"
 	"testing"
@@ -70,10 +69,7 @@ func driveMap(t *testing.T, ctx context.Context, queue *jobs.Queue, handlers map
 			return err
 		}
 	}
-	runner, err := jobs.NewRunner(queue, config, wrapped)
-	if err != nil {
-		t.Fatal(err)
-	}
+	runner := must1(jobs.NewRunner(queue, config, wrapped))(t)
 	if err := runner.Run(runCtx); err != nil || count != 0 {
 		t.Fatalf("runner stopped with %d leases left: %v", count, err)
 	}
@@ -87,10 +83,10 @@ func splitOrderListBody(ids ...int) string {
 	return fmt.Sprintf(`{"itens":[%s],"paginacao":{"limit":100,"offset":0,"total":%d}}`, strings.Join(items, ","), len(ids))
 }
 
-const splitEmptyOrderListBody = `{"itens":[],"paginacao":{"limit":100,"offset":0,"total":0}}`
+const emptyPage = `{"itens":[],"paginacao":{"limit":100,"offset":0,"total":0}}`
 
-func splitOrderDetailBody(id int) []byte {
-	return []byte(fmt.Sprintf(`{"id":%d,"numeroPedido":%d}`, id, id))
+func splitOrderDetailBody(id string) string {
+	return fmt.Sprintf(`{"id":%s,"numeroPedido":%s}`, id, id)
 }
 
 // splitOrderFetch answers list pages from bodies with an incremental query
@@ -103,7 +99,7 @@ func splitOrderFetch(lists *[]string, bodies map[string]string) func(context.Con
 				return nil, err
 			}
 			if params.Get("dataAtualizacao") != "" {
-				return &olist.Response{Status: http.StatusOK, Body: []byte(splitEmptyOrderListBody)}, nil
+				return answer(emptyPage), nil
 			}
 			body := bodies[req.RawQuery]
 			if body == "" {
@@ -112,61 +108,32 @@ func splitOrderFetch(lists *[]string, bodies map[string]string) func(context.Con
 			if lists != nil {
 				*lists = append(*lists, req.RawQuery)
 			}
-			return &olist.Response{Status: http.StatusOK, Body: []byte(body)}, nil
+			return answer(body), nil
 		}
-		id := strings.TrimPrefix(req.Path, "/pedidos/")
-		return &olist.Response{Status: http.StatusOK, Body: splitOrderDetailBody(mustAtoi(id))}, nil
+		return answer(splitOrderDetailBody(strings.TrimPrefix(req.Path, "/pedidos/"))), nil
 	}
 }
 
-func mustAtoi(s string) int {
-	var n int
-	if _, err := fmt.Sscanf(s, "%d", &n); err != nil {
-		panic(err)
-	}
-	return n
-}
-
-func splitDetailPending(t *testing.T, ctx context.Context, pool *pgxpool.Pool, account string) int {
+// pendingOrders counts the orders of the first account that wait for a detail.
+func pendingOrders(t *testing.T, pool *pgxpool.Pool) int {
 	t.Helper()
-	var pending int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM replica.orders WHERE account_id=$1 AND detail_pending`, account).Scan(&pending); err != nil {
-		t.Fatal(err)
-	}
-	return pending
+	return queryValue[int](t, pool, `SELECT count(*) FROM replica.orders WHERE account_id=$1 AND detail_pending`, firstReplicaAccount)
 }
 
 func splitCoverage(t *testing.T, ctx context.Context, pool *pgxpool.Pool, account, resource string) (observed time.Time, done bool) {
 	t.Helper()
-	if err := pool.QueryRow(ctx, `SELECT COALESCE(list_observed_at, '0001-01-01'), COALESCE(initial_load_done, false)
- FROM replica_coverage WHERE account_id=$1 AND resource=$2`, account, resource).Scan(&observed, &done); err != nil {
-		t.Fatal(err)
-	}
+	must(t, pool.QueryRow(ctx, `SELECT COALESCE(list_observed_at, '0001-01-01'), COALESCE(initial_load_done, false)
+ FROM replica_coverage WHERE account_id=$1 AND resource=$2`, account, resource).Scan(&observed, &done))
 	return observed, done
 }
 
-func splitCheckpoint(t *testing.T, ctx context.Context, pool *pgxpool.Pool, account, kind string) replicasync.Checkpoint {
+func splitCheckpoint(t *testing.T, pool *pgxpool.Pool, account, kind string) replicasync.Checkpoint {
 	t.Helper()
-	var text string
-	if err := pool.QueryRow(ctx, `SELECT COALESCE(checkpoint::text,'{}') FROM jobs
- WHERE account_id=$1 AND kind=$2 AND idempotency_key=$2`, account, kind).Scan(&text); err != nil {
-		t.Fatal(err)
-	}
+	text := queryValue[string](t, pool, `SELECT COALESCE(checkpoint::text,'{}') FROM jobs
+ WHERE account_id=$1 AND kind=$2 AND idempotency_key=$2`, account, kind)
 	var saved replicasync.Checkpoint
-	if err := json.Unmarshal([]byte(text), &saved); err != nil {
-		t.Fatal(err)
-	}
+	must(t, json.Unmarshal([]byte(text), &saved))
 	return saved
-}
-
-func splitNextRun(t *testing.T, ctx context.Context, pool *pgxpool.Pool, account, kind string) time.Time {
-	t.Helper()
-	var next time.Time
-	if err := pool.QueryRow(ctx, `SELECT next_run_at FROM jobs
- WHERE account_id=$1 AND kind=$2 AND idempotency_key=$2`, account, kind).Scan(&next); err != nil {
-		t.Fatal(err)
-	}
-	return next
 }
 
 func TestSplitJobsSurviveRestart(t *testing.T) {
@@ -175,31 +142,25 @@ func TestSplitJobsSurviveRestart(t *testing.T) {
 	clock := &testClock{now: time.Now().UTC().Truncate(time.Microsecond)}
 	queue := jobs.NewQueue(pool)
 	var lists, details int
-	handlers := syncTestHandlers(pool, func(_ context.Context, _ string, req olist.Request) (*olist.Response, error) {
+	fetch := splitOrderFetch(nil, map[string]string{"limit=100&offset=0": splitOrderListBody(11, 22, 33)})
+	handlers := syncTestHandlers(pool, func(ctx context.Context, account string, req olist.Request) (*olist.Response, error) {
 		if req.Path == "/pedidos" {
 			lists++
-			params, _ := url.ParseQuery(req.RawQuery)
-			if params.Get("dataAtualizacao") != "" {
-				return &olist.Response{Status: http.StatusOK, Body: []byte(splitEmptyOrderListBody)}, nil
-			}
-			return &olist.Response{Status: http.StatusOK, Body: []byte(splitOrderListBody(11, 22, 33))}, nil
+		} else {
+			details++
 		}
-		details++
-		id := strings.TrimPrefix(req.Path, "/pedidos/")
-		return &olist.Response{Status: http.StatusOK, Body: splitOrderDetailBody(mustAtoi(id))}, nil
+		return fetch(ctx, account, req)
 	}, clock.Now)
 	listKind := replicasync.JobKind(replica.Orders)
 	detailKind := replicasync.DetailJobKind(replica.Orders)
-	if _, err := queue.Enqueue(ctx, jobs.Request{Kind: listKind, AccountID: firstReplicaAccount, IdempotencyKey: listKind}); err != nil {
-		t.Fatal(err)
-	}
+	enqueueSync(t, pool, replica.Orders, firstReplicaAccount)
 	// First runner: the list completes, then the detail job drains.
 	driveMap(t, ctx, queue, map[string]jobs.Handler{listKind: handlers[listKind]}, 2, nil)
-	if lists != 1 || splitDetailPending(t, ctx, pool, firstReplicaAccount) != 3 {
-		t.Fatalf("after list: lists %d, pending %d", lists, splitDetailPending(t, ctx, pool, firstReplicaAccount))
+	if lists != 1 || pendingOrders(t, pool) != 3 {
+		t.Fatalf("after list: lists %d, pending %d", lists, pendingOrders(t, pool))
 	}
 	driveMap(t, ctx, queue, map[string]jobs.Handler{detailKind: handlers[detailKind]}, 4, nil)
-	if details != 3 || splitDetailPending(t, ctx, pool, firstReplicaAccount) != 0 {
+	if details != 3 || pendingOrders(t, pool) != 0 {
 		t.Fatalf("after details: details %d", details)
 	}
 	// Restart with both jobs scheduled: time passes so the test can run
@@ -228,18 +189,17 @@ func TestSplitFullSweepSchedulesIncrementalNextRun(t *testing.T) {
 		"limit=100&offset=0": splitOrderListBody(11, 22, 33),
 	}), clock.Now)
 	listKind := replicasync.JobKind(replica.Orders)
-	if _, err := queue.Enqueue(ctx, jobs.Request{Kind: listKind, AccountID: firstReplicaAccount, IdempotencyKey: listKind}); err != nil {
-		t.Fatal(err)
-	}
+	enqueueSync(t, pool, replica.Orders, firstReplicaAccount)
 	driveMap(t, ctx, queue, map[string]jobs.Handler{listKind: handlers[listKind]}, 2, nil)
-	next := splitNextRun(t, ctx, pool, firstReplicaAccount, listKind)
+	next := queryValue[time.Time](t, pool, `SELECT next_run_at FROM jobs
+ WHERE account_id=$1 AND kind=$2 AND idempotency_key=$2`, firstReplicaAccount, listKind)
 	if want := clock.Now().Add(replica.Orders.Cadence.List); !next.Equal(want) {
 		t.Fatalf("full sweep scheduled its next run at %v, want %v", next, want)
 	}
 	// Time passes so the test can run the stale list again.
 	wakeStaleList(t, ctx, pool, clock, replica.Orders, 16*time.Minute)
 	driveMap(t, ctx, queue, map[string]jobs.Handler{listKind: handlers[listKind]}, 1, nil)
-	if sweep := splitCheckpoint(t, ctx, pool, firstReplicaAccount, listKind).Sweep; sweep != 0 {
+	if sweep := splitCheckpoint(t, pool, firstReplicaAccount, listKind).Sweep; sweep != 0 {
 		t.Fatalf("next orders run is not incremental: sweep %d", sweep)
 	}
 }

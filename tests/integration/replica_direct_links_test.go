@@ -32,9 +32,8 @@ func TestProductDetailDuplicateReferences(t *testing.T) {
 			observe(t, pool, func(ctx context.Context, tx pgx.Tx, rev int64) error {
 				return store(ctx, tx, account, 1, rev, []byte(test.body))
 			})
-			var n int
-			if err := pool.QueryRow(t.Context(), test.query, account).Scan(&n); err != nil || n != 1 {
-				t.Fatalf("live links with both references in the payload: %d, error: %v", n, err)
+			if n := queryValue[int](t, pool, test.query, account); n != 1 {
+				t.Fatalf("live links with both references in the payload: %d", n)
 			}
 		})
 	}
@@ -50,10 +49,7 @@ func TestContactDetailOlderTimestamp(t *testing.T) {
 			json.RawMessage(`{"id":1,"dataAtualizacao":"2026-05-19T00:00:00Z"}`),
 		}}, rev, 0, false)
 	})
-	olderRevision, err := replica.ReserveRevision(ctx, pool)
-	if err != nil {
-		t.Fatal(err)
-	}
+	olderRevision := must1(replica.ReserveRevision(ctx, pool))(t)
 	store := storeDetail(t, spec.Name)
 	const body = `{"id":1,"dataAtualizacao":"2026-05-16T00:00:00Z"}`
 	detailRevision := observe(t, pool, func(ctx context.Context, tx pgx.Tx, rev int64) error {
@@ -73,10 +69,8 @@ func TestContactDetailOlderTimestamp(t *testing.T) {
 		}
 	}
 	assertDetail()
-	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+	must(t, pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		return store(ctx, tx, account, 1, olderRevision, []byte(`{"id":1,"dataAtualizacao":"2026-05-20T00:00:00Z"}`))
-	}); err != nil {
-		t.Fatal(err)
-	}
+	}))
 	assertDetail()
 }

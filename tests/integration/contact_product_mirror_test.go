@@ -16,9 +16,7 @@ func TestMirrorLogsReplicaReadFailureBeforeFallback(t *testing.T) {
 	company := companies[0]
 	g.authorize(company)
 	g.get(company, "/contatos")
-	if _, err := e.pool.Exec(t.Context(), `ALTER TABLE replica.list_items RENAME TO fake_private_database_error`); err != nil {
-		t.Fatal(err)
-	}
+	execSQL(t, e.pool, `ALTER TABLE replica.list_items RENAME TO fake_private_database_error`)
 	// Hold up Olist so that the warning must be observable before the answer.
 	for len(e.olist.arrived) > 0 {
 		<-e.olist.arrived

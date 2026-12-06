@@ -10,23 +10,26 @@ const (
 	oldKey = "old:AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
 )
 
+// sealed parses a key list and seals a fictional value with it.
+func sealed(t *testing.T, list, account, field string) (*Keyring, Sealed) {
+	t.Helper()
+	k, err := Parse(list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, err := k.Seal(account, field, []byte("fictional"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k, value
+}
+
 func TestSealAndOpen(t *testing.T) {
-	k, err := Parse(newKey + "," + oldKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	a, err := k.Seal("account1", "client_secret", []byte("fictional"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	k, a := sealed(t, newKey+","+oldKey, "account1", "client_secret")
 	if a.KeyID != "new" {
 		t.Fatal("the first key must seal new values")
 	}
-	b, err := k.Seal("account1", "client_secret", []byte("fictional"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(a.Nonce) == string(b.Nonce) {
+	if _, b := sealed(t, newKey, "account1", "client_secret"); string(a.Nonce) == string(b.Nonce) {
 		t.Fatal("nonce repeated")
 	}
 	p, err := k.Open("account1", "client_secret", a)
@@ -41,24 +44,14 @@ func TestSealAndOpen(t *testing.T) {
 }
 
 func TestOldAndUnknownKeys(t *testing.T) {
-	old, err := Parse(oldKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sealed, err := old.Seal("account", "field", []byte("fictional"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	keys, err := Parse(newKey + "," + oldKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	plain, err := keys.Open("account", "field", sealed)
+	_, value := sealed(t, oldKey, "account", "field")
+	keys, _ := sealed(t, newKey+","+oldKey, "account", "field")
+	plain, err := keys.Open("account", "field", value)
 	if err != nil || string(plain) != "fictional" {
 		t.Fatalf("open old key: %v", err)
 	}
-	sealed.KeyID = "unknown"
-	if _, err := keys.Open("account", "field", sealed); err == nil {
+	value.KeyID = "unknown"
+	if _, err := keys.Open("account", "field", value); err == nil {
 		t.Fatal("unknown key accepted")
 	}
 }

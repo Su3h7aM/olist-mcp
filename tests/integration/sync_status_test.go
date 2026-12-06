@@ -5,7 +5,6 @@ package integration
 import (
 	"context"
 	"errors"
-	"net/http"
 	"testing"
 	"time"
 
@@ -24,9 +23,7 @@ func TestSyncStatusFollowsOrderSync(t *testing.T) {
 	ctx := t.Context()
 	queue := jobs.NewQueue(pool)
 	for _, account := range []string{firstReplicaAccount, secondReplicaAccount} {
-		if _, err := queue.Enqueue(ctx, jobs.Request{Kind: ordersync.JobKind(replica.Orders), AccountID: account, IdempotencyKey: "orders"}); err != nil {
-			t.Fatal(err)
-		}
+		enqueueSync(t, pool, replica.Orders, account)
 	}
 	var recovered bool
 	handlers := syncTestHandlers(pool, func(_ context.Context, account string, _ olist.Request) (*olist.Response, error) {
@@ -36,7 +33,7 @@ func TestSyncStatusFollowsOrderSync(t *testing.T) {
 		case !recovered:
 			return nil, errors.New("fictional upstream failure")
 		}
-		return &olist.Response{Status: http.StatusOK, Body: []byte(`{"itens":[],"paginacao":{"limit":100,"offset":0,"total":0}}`)}, nil
+		return answer(emptyPage), nil
 	})
 	kind := ordersync.JobKind(replica.Orders)
 	list := map[string]jobs.Handler{kind: handlers[kind]}

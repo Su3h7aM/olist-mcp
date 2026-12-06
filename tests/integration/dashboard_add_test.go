@@ -17,28 +17,16 @@ func TestDashboardAddDialogs(t *testing.T) {
 	e := newEnv(t, nil)
 	g := e.start()
 	_, session := e.operator()
-	csrf := admin.SessionCSRF(session)
 	request := func(method, path string, form url.Values, mode string, fragments ...string) string {
 		t.Helper()
-		if form != nil {
-			form.Set("csrf", csrf)
-		}
-		req, err := http.NewRequestWithContext(t.Context(), method, g.callback+path, strings.NewReader(form.Encode()))
-		if err != nil {
-			t.Fatal(err)
-		}
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req := g.dashboardFormRequest(t.Context(), method, path, session, form)
 		if mode != "" {
 			req.Header.Set("Datastar-Request", "true")
 			if mode == "inside" {
 				req.Header.Set("X-Detail-Dialog", "1")
 			}
 		}
-		req.AddCookie(&http.Cookie{Name: "gateway_session", Value: session})
-		res, err := client.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
+		res := must1(client.Do(req))(t)
 		defer res.Body.Close()
 		body, err := io.ReadAll(res.Body)
 		if err != nil || res.StatusCode != http.StatusOK {
@@ -89,12 +77,11 @@ func TestDashboardAddDialogs(t *testing.T) {
 	}
 	created := request(http.MethodPost, "/credentials", url.Values{"name": {"Fictional dialog client"}}, "inside",
 		`id="detail-body"`, `id="new-token"`, "Continue", `id="credential-rows"`)
-	token := regexp.MustCompile(`>(olgw_[A-Za-z0-9_-]+)</code>`).FindStringSubmatch(created)
+	e.shownToken(created)
 	credential := regexp.MustCompile(`href="(/credentials/[a-f0-9-]+)"[^>]*>Continue`).FindStringSubmatch(created)
-	if token == nil || credential == nil {
-		t.Fatal("the result lacks the token or the link to the credential")
+	if credential == nil {
+		t.Fatal("the result lacks the link to the credential")
 	}
-	e.tokens = append(e.tokens, token[1])
 	detail := request(http.MethodGet, credential[1], nil, "inside", `id="detail-body"`, "Add access")
 	e.assertNoSecretsIn("credential detail", detail, session)
 	g.stop()

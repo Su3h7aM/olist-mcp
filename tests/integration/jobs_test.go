@@ -29,9 +29,7 @@ func newJobsDB(t *testing.T) *jobsDB {
 	pool := openMigratedPool(t, ctx)
 	db := &jobsDB{ctx: ctx, pool: pool, queue: jobs.NewQueue(pool)}
 	for index, slug := range companies[:len(db.accounts)] {
-		if err := pool.QueryRow(ctx, `INSERT INTO accounts (slug, name) VALUES ($1, $1) RETURNING id::text`, slug).Scan(&db.accounts[index]); err != nil {
-			t.Fatal(err)
-		}
+		must(t, pool.QueryRow(ctx, `INSERT INTO accounts (slug, name) VALUES ($1, $1) RETURNING id::text`, slug).Scan(&db.accounts[index]))
 	}
 	return db
 }
@@ -40,10 +38,7 @@ const testJobKind = "test-job"
 
 func (db *jobsDB) enqueue(t *testing.T, account int, key string) int64 {
 	t.Helper()
-	id, err := db.queue.Enqueue(db.ctx, jobs.Request{Kind: testJobKind, AccountID: db.accounts[account], IdempotencyKey: key})
-	if err != nil {
-		t.Fatal(err)
-	}
+	id := must1(db.queue.Enqueue(db.ctx, jobs.Request{Kind: testJobKind, AccountID: db.accounts[account], IdempotencyKey: key}))(t)
 	return id
 }
 
@@ -93,10 +88,7 @@ type testWorker struct {
 
 func (db *jobsDB) start(t *testing.T, config jobs.Config, handler jobs.Handler) *testWorker {
 	t.Helper()
-	runner, err := jobs.NewRunner(db.queue, config, map[string]jobs.Handler{testJobKind: handler})
-	if err != nil {
-		t.Fatal(err)
-	}
+	runner := must1(jobs.NewRunner(db.queue, config, map[string]jobs.Handler{testJobKind: handler}))(t)
 	ctx, stop := context.WithCancel(db.ctx)
 	worker := &testWorker{stop: stop, done: make(chan struct{})}
 	go func() {
@@ -137,9 +129,7 @@ func TestJobsRecoverAfterLostSession(t *testing.T) {
 		<-ctx.Done()
 		return ctx.Err()
 	})
-	if err := awaitJobValue(t, db.ctx, started); err != nil {
-		t.Fatal(err)
-	}
+	must(t, awaitJobValue(t, db.ctx, started))
 	var terminated bool
 	// The session of a lease holds the two-key advisory lock of its account.
 	err := db.pool.QueryRow(db.ctx, `SELECT pg_terminate_backend(pid, 1000) FROM pg_locks
@@ -155,14 +145,11 @@ func TestJobsRecoverAfterLostSession(t *testing.T) {
 	resumed := make(chan jobs.Job, 1)
 	resumeCtx, stop := context.WithCancel(db.ctx)
 	defer stop()
-	runner, err := jobs.NewRunner(db.queue, config, map[string]jobs.Handler{testJobKind: func(_ context.Context, work *jobs.Work) error {
+	runner := must1(jobs.NewRunner(db.queue, config, map[string]jobs.Handler{testJobKind: func(_ context.Context, work *jobs.Work) error {
 		resumed <- work.Job
 		stop()
 		return nil
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	}}))(t)
 	finished := make(chan error, 1)
 	go func() { finished <- runner.Run(resumeCtx) }()
 	if err := first.wait(t, db.ctx); err == nil {
@@ -178,9 +165,7 @@ func TestJobsRecoverAfterLostSession(t *testing.T) {
 	if job := awaitJobValue(t, db.ctx, resumed); job.ID != id || string(job.Checkpoint) != "7" || job.Attempts != 0 {
 		t.Fatalf("wrong job or checkpoint after restart: %+v", job)
 	}
-	if err := awaitJobValue(t, db.ctx, finished); err != nil {
-		t.Fatal(err)
-	}
+	must(t, awaitJobValue(t, db.ctx, finished))
 	if row := db.row(t, id); row.state != "done" {
 		t.Fatalf("recovered job did not finish: %+v", row)
 	}

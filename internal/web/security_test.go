@@ -28,48 +28,46 @@ func (s *securityAccountStore) AccountSummaries(context.Context) ([]storage.Acco
 	return s.list, nil
 }
 
-func (s *securityAccountStore) AddAccount(_ context.Context, slug, name, _ string, _ []byte, _ storage.AuditEvent) (accounts.Account, error) {
-	s.mutations++
-	return accounts.Account{ID: "acc-new", Slug: slug, Name: name, Status: accounts.StatusPendingAuthorization}, nil
-}
-
-func (s *securityAccountStore) RenameAccount(_ context.Context, _, _ string, _ storage.AuditEvent) error {
+func (s *securityAccountStore) mutate() error {
 	s.mutations++
 	return nil
+}
+
+func (s *securityAccountStore) AddAccount(_ context.Context, slug, name, _ string, _ []byte, _ storage.AuditEvent) (accounts.Account, error) {
+	return accounts.Account{ID: "acc-new", Slug: slug, Name: name, Status: accounts.StatusPendingAuthorization}, s.mutate()
+}
+
+func (s *securityAccountStore) RenameAccount(context.Context, string, string, storage.AuditEvent) error {
+	return s.mutate()
 }
 
 func (s *securityAccountStore) UpdateBudgetSchedule(_ context.Context, slug string, schedule *accounts.Schedule, _ storage.AuditEvent) (string, error) {
 	for i := range s.list {
 		if s.list[i].Slug == slug {
-			s.mutations++
 			s.list[i].Budget = schedule
-			return s.list[i].ID, nil
+			return s.list[i].ID, s.mutate()
 		}
 	}
 	return "", storage.ErrNotFound
 }
 
-func (s *securityAccountStore) DisableAccount(_ context.Context, _ string, _ storage.AuditEvent) error {
-	s.mutations++
-	return nil
+func (s *securityAccountStore) DisableAccount(context.Context, string, storage.AuditEvent) error {
+	return s.mutate()
 }
 
-func (s *securityAccountStore) EnableAccount(_ context.Context, _ string, _ storage.AuditEvent) error {
-	s.mutations++
-	return nil
+func (s *securityAccountStore) EnableAccount(context.Context, string, storage.AuditEvent) error {
+	return s.mutate()
 }
 
-func (s *securityAccountStore) UpdateClientCredentials(_ context.Context, _, _ string, _ []byte, _ storage.AuditEvent) error {
-	s.mutations++
-	return nil
+func (s *securityAccountStore) UpdateClientCredentials(context.Context, string, string, []byte, storage.AuditEvent) error {
+	return s.mutate()
 }
 
 func (s *securityAccountStore) DeleteAccount(_ context.Context, slug string, _ storage.AuditEvent) error {
 	if account, ok := findAccount(s.list, slug); ok && account.Authorized {
 		return storage.ErrAccountAuthorized
 	}
-	s.mutations++
-	return nil
+	return s.mutate()
 }
 
 type browserBoundAuth struct {
@@ -89,27 +87,6 @@ func (a *browserBoundAuth) CompleteAuthorization(_ context.Context, q url.Values
 	}
 	a.consumed = true
 	return oauth.AuthorizationResult{Status: http.StatusOK, AccountID: "acc-1", ActorID: "user-id", Message: "Account empresa_01 is authorized."}
-}
-
-func signInSession(t *testing.T, handler http.Handler, base string) (*http.Cookie, string) {
-	t.Helper()
-	page := sendForm(handler, http.MethodGet, base+"/login", nil)
-	loginCookie := page.Result().Cookies()[0]
-	res := sendForm(handler, http.MethodPost, base+"/login", url.Values{
-		"csrf":     {loginCookie.Value},
-		"username": {"operator"},
-		"password": {examplePassword},
-	}, loginCookie)
-	if res.Code != http.StatusSeeOther {
-		t.Fatalf("login = %d", res.Code)
-	}
-	for _, c := range res.Result().Cookies() {
-		if strings.HasSuffix(c.Name, "gateway_session") && c.MaxAge > 0 {
-			return c, admin.SessionCSRF(c.Value)
-		}
-	}
-	t.Fatal("missing session cookie")
-	return nil, ""
 }
 
 func assertSecurityHeaders(t *testing.T, path string, h http.Header) {
@@ -132,28 +109,26 @@ func assertSecurityHeaders(t *testing.T, path string, h http.Header) {
 	}
 }
 
-func TestSecurityHeadersAndHostileNameEscaping(t *testing.T) {
-	baseStore, users := testUsers(t)
-	const hostileName = `Acme <script>alert("xss")</script> 'quoted' & co`
-	store := &securityAccountStore{
-		loginStore: baseStore,
-		list: []storage.AccountSummary{{
-			Account: accounts.Account{
-				ID:     "acc-1",
-				Slug:   "empresa_01",
-				Name:   hostileName,
-				Status: accounts.StatusPendingAuthorization,
-			},
-		}},
-	}
-	handler := New(Options{
+// securityDashboard is a dashboard under /operator with one account.
+func securityDashboard(t *testing.T, name string, status accounts.Status, auth *browserBoundAuth) (http.Handler, *securityAccountStore) {
+	t.Helper()
+	base, users := testUsers(t)
+	store := &securityAccountStore{loginStore: base, list: []storage.AccountSummary{{
+		Account: accounts.Account{ID: "acc-1", Slug: "empresa_01", Name: name, Status: status},
+	}}}
+	return New(Options{
 		Base:          "/operator",
 		ConsentOrigin: "https://consent.example",
 		Secure:        true,
 		StateTTL:      5 * time.Minute,
 		Users:         users,
-		Accounts:      admin.NewAccounts(store, &browserBoundAuth{}),
-	})
+		Accounts:      admin.NewAccounts(store, auth),
+	}), store
+}
+
+func TestSecurityHeadersAndHostileNameEscaping(t *testing.T) {
+	const hostileName = `Acme <script>alert("xss")</script> 'quoted' & co`
+	handler, _ := securityDashboard(t, hostileName, accounts.StatusPendingAuthorization, &browserBoundAuth{})
 	sessionCookie, _ := signInSession(t, handler, "/operator")
 
 	for _, path := range []string{"/operator/login", "/operator/add", "/operator/accounts/empresa_01", "/operator/oauth/callback", "/operator/missing"} {
@@ -175,19 +150,7 @@ func TestSecurityHeadersAndHostileNameEscaping(t *testing.T) {
 }
 
 func TestUnauthenticatedRefusalOnAllProtectedRoutes(t *testing.T) {
-	baseStore, users := testUsers(t)
-	store := &securityAccountStore{
-		loginStore: baseStore,
-		list: []storage.AccountSummary{{
-			Account: accounts.Account{ID: "acc-1", Slug: "empresa_01", Name: "Empresa", Status: accounts.StatusActive},
-		}},
-	}
-	handler := New(Options{
-		Base:     "/operator",
-		Secure:   true,
-		Users:    users,
-		Accounts: admin.NewAccounts(store, &browserBoundAuth{}),
-	})
+	handler, store := securityDashboard(t, "Empresa", accounts.StatusActive, &browserBoundAuth{})
 
 	routes := []struct {
 		method string
@@ -251,21 +214,8 @@ func TestUnauthenticatedRefusalOnAllProtectedRoutes(t *testing.T) {
 }
 
 func TestOAuthCallbackRequiresBrowserCookie(t *testing.T) {
-	baseStore, users := testUsers(t)
-	store := &securityAccountStore{
-		loginStore: baseStore,
-		list: []storage.AccountSummary{{
-			Account: accounts.Account{ID: "acc-1", Slug: "empresa_01", Name: "Empresa", Status: accounts.StatusPendingAuthorization},
-		}},
-	}
 	auth := &browserBoundAuth{}
-	handler := New(Options{
-		Base:     "/operator",
-		Secure:   true,
-		StateTTL: 5 * time.Minute,
-		Users:    users,
-		Accounts: admin.NewAccounts(store, auth),
-	})
+	handler, _ := securityDashboard(t, "Empresa", accounts.StatusPendingAuthorization, auth)
 	sessionCookie, csrf := signInSession(t, handler, "/operator")
 
 	start := sendForm(handler, http.MethodPost, "/operator/accounts/empresa_01/authorize", url.Values{"csrf": {csrf}}, sessionCookie)

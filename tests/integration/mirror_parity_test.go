@@ -22,9 +22,7 @@ func mirrorParity(t *testing.T, e *env, g *instance, listPath string) func(strin
 			return reply.Code, reply.Body.String()
 		}
 		var body any
-		if err := json.Unmarshal(reply.Body.Bytes(), &body); err != nil {
-			t.Fatal(err)
-		}
+		must(t, json.Unmarshal(reply.Body.Bytes(), &body))
 		switch result := body.(type) {
 		case []any:
 			for _, item := range result {

@@ -4,7 +4,7 @@ package integration
 
 import (
 	"context"
-	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -27,45 +27,26 @@ func TestRowBackoffAllowsOtherDetails(t *testing.T) {
 	handlers := syncTestHandlers(pool, func(_ context.Context, _ string, req olist.Request) (*olist.Response, error) {
 		calls = append(calls, req.Path)
 		if req.Path == "/pedidos" {
-			return &olist.Response{Status: 200, Body: []byte(`{"itens":[{"id":1,"numeroPedido":1},{"id":2,"numeroPedido":2},{"id":3,"numeroPedido":3}],"paginacao":{"limit":100,"offset":0,"total":3}}`)}, nil
+			return answer(splitOrderListBody(1, 2, 3)), nil
 		}
 		if req.Path == "/pedidos/3" && fail {
 			return &olist.Response{Status: 500}, nil
 		}
 		id := strings.TrimPrefix(req.Path, "/pedidos/")
-		return &olist.Response{Status: 200, Body: []byte(fmt.Sprintf(`{"id":%s,"numeroPedido":%s}`, id, id))}, nil
+		return answer(splitOrderDetailBody(id)), nil
 	})
 	kind := replicasync.JobKind(replica.Orders)
 	detail := replicasync.DetailJobKind(replica.Orders)
-	if _, err := jobs.NewQueue(pool).Enqueue(ctx, jobs.Request{Kind: kind, AccountID: firstReplicaAccount, IdempotencyKey: kind}); err != nil {
-		t.Fatal(err)
-	}
-	for _, job := range []struct {
-		kind string
-		n    int
-	}{{kind, 2}, {detail, 7}} {
-		for range job.n {
-			if _, err := pool.Exec(ctx, `UPDATE jobs SET next_run_at=statement_timestamp()-interval '1 second',state='pending',attempts=0 WHERE kind=$1 AND state<>'running'`, job.kind); err != nil {
-				t.Fatal(err)
-			}
-			driveMap(t, ctx, jobs.NewQueue(pool), map[string]jobs.Handler{job.kind: handlers[job.kind]}, 1, nil)
-		}
-	}
-	var pending int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM replica.orders WHERE detail_pending`).Scan(&pending); err != nil {
-		t.Fatal(err)
-	}
-	if pending != 1 {
+	enqueueSync(t, pool, replica.Orders, firstReplicaAccount)
+	runBackoffSteps(t, pool, handlers, kind, 2)
+	runBackoffSteps(t, pool, handlers, detail, 7)
+	if pending := pendingOrders(t, pool); pending != 1 {
 		t.Fatalf("want one pending detail, got %d; calls %v", pending, calls)
 	}
-	var done bool
-	if err := pool.QueryRow(ctx, `SELECT initial_load_done FROM replica_coverage WHERE account_id=$1 AND resource='orders'`, firstReplicaAccount).Scan(&done); err != nil || !done {
-		t.Fatalf("initial load: %v %v", done, err)
+	if !queryValue[bool](t, pool, `SELECT initial_load_done FROM replica_coverage WHERE account_id=$1 AND resource='orders'`, firstReplicaAccount) {
+		t.Fatal("initial load is not done")
 	}
-	counts, err := storage.New(pool, nil).ReplicaCounts(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	counts := must1(storage.New(pool, nil).ReplicaCounts(ctx))(t)
 	found := false
 	for _, count := range counts {
 		if count.AccountID == firstReplicaAccount && count.Resource == "orders" {
@@ -75,50 +56,94 @@ func TestRowBackoffAllowsOtherDetails(t *testing.T) {
 	if !found {
 		t.Fatalf("backoff count missing: %+v", counts)
 	}
-	var count int
-	var firstDelay time.Duration
-	if err := pool.QueryRow(ctx, `SELECT failure_count, retry_at-statement_timestamp() FROM replica_row_failures WHERE resource='orders' AND olist_id=3`).Scan(&count, &firstDelay); err != nil {
-		t.Fatal(err)
+	backoff := func() (count int, delay time.Duration) {
+		t.Helper()
+		must(t, pool.QueryRow(ctx, `SELECT failure_count, retry_at-statement_timestamp() FROM replica_row_failures
+ WHERE resource='orders' AND olist_id=3`).Scan(&count, &delay))
+		return count, delay
 	}
+	count, firstDelay := backoff()
 	if count != 1 || firstDelay <= 0 {
 		t.Fatalf("first backoff: %d %v", count, firstDelay)
 	}
 	expireRowBackoff(t, pool, detail)
 	runBackoffSteps(t, pool, handlers, detail, 1)
-	var secondDelay time.Duration
-	if err := pool.QueryRow(ctx, `SELECT failure_count, retry_at-statement_timestamp() FROM replica_row_failures WHERE resource='orders' AND olist_id=3`).Scan(&count, &secondDelay); err != nil {
-		t.Fatal(err)
-	}
-	if count != 2 || secondDelay <= firstDelay {
+	if count, secondDelay := backoff(); count != 2 || secondDelay <= firstDelay {
 		t.Fatalf("second backoff: %d %v, first %v", count, secondDelay, firstDelay)
 	}
 	fail = false
 	expireRowBackoff(t, pool, detail)
 	runBackoffSteps(t, pool, handlers, detail, 1)
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM replica_row_failures WHERE resource='orders'`).Scan(&count); err != nil || count != 0 {
-		t.Fatalf("failure state after success: %d %v", count, err)
+	if left := queryValue[int](t, pool, `SELECT count(*) FROM replica_row_failures WHERE resource='orders'`); left != 0 {
+		t.Fatalf("failure state after success: %d", left)
 	}
+}
 
+// Only a failure that belongs to the row puts it in backoff. A refusal, a wait
+// for the budget and a database failure stay with the job.
+func TestDetailFailureClasses(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, setup, reason string
+		status, attempts          int
+		err                       error
+		jobError                  string
+		// The job runs again after waits, within -10s and +1m.
+		waits time.Duration
+	}{
+		{name: "invalid detail", body: `[]`, reason: "invalid detail"},
+		{name: "value the database refuses", body: `{"id":1,"numeroPedido":1,"valorTotalPedido":"fictional"}`, reason: "store rejection"},
+		{name: "database failure", body: splitOrderDetailBody("1"), attempts: 1, jobError: "handler failed", setup: `CREATE FUNCTION refuse_detail() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN RAISE EXCEPTION 'fictional database failure'; END $$;
+ CREATE TRIGGER refuse_detail BEFORE UPDATE ON replica.orders FOR EACH ROW EXECUTE FUNCTION refuse_detail()`},
+		{name: "refused resource", status: http.StatusForbidden, attempts: 1, jobError: "Olist resource not available for account",
+			waits: jobs.ResourceProbeInterval},
+		{name: "budget wait", err: &jobs.Deferral{}, waits: 15 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pool := newOrderReplicaPool(t)
+			handlers := syncTestHandlers(pool, func(_ context.Context, _ string, req olist.Request) (*olist.Response, error) {
+				switch {
+				case req.Path == "/pedidos":
+					return answer(splitOrderListBody(1)), nil
+				case tc.status != 0:
+					return &olist.Response{Status: tc.status}, nil
+				}
+				return answer(tc.body), tc.err
+			})
+			enqueueSync(t, pool, replica.Orders, firstReplicaAccount)
+			runBackoffSteps(t, pool, handlers, replicasync.JobKind(replica.Orders), 2)
+			if tc.setup != "" {
+				execSQL(t, pool, tc.setup)
+			}
+			runBackoffSteps(t, pool, handlers, replicasync.DetailJobKind(replica.Orders), 1)
+			reason := queryValue[string](t, pool, `SELECT COALESCE(string_agg(reason,','),'') FROM replica_row_failures`)
+			if reason != tc.reason || pendingOrders(t, pool) != 1 {
+				t.Fatalf("row failure %q, want %q; pending %d", reason, tc.reason, pendingOrders(t, pool))
+			}
+			var attempts int
+			var jobError string
+			var wait time.Duration
+			must(t, pool.QueryRow(t.Context(), `SELECT attempts,last_error,next_run_at-statement_timestamp() FROM jobs WHERE kind=$1`,
+				replicasync.DetailJobKind(replica.Orders)).Scan(&attempts, &jobError, &wait))
+			if attempts != tc.attempts || jobError != tc.jobError || wait < tc.waits-10*time.Second || wait > tc.waits+time.Minute {
+				t.Fatalf("job: %d attempts, error %q, waits %v", attempts, jobError, wait)
+			}
+		})
+	}
 }
 
 // expireRowBackoff makes every row that waits in backoff due again, and wakes
 // the detail job that sleeps until then.
 func expireRowBackoff(t *testing.T, pool *pgxpool.Pool, detailKind string) {
 	t.Helper()
-	if _, err := pool.Exec(t.Context(), `UPDATE replica_row_failures SET retry_at=statement_timestamp()-interval '1 second'`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := pool.Exec(t.Context(), `UPDATE jobs SET next_run_at=statement_timestamp() WHERE kind=$1`, detailKind); err != nil {
-		t.Fatal(err)
-	}
+	execSQL(t, pool, `UPDATE replica_row_failures SET retry_at=statement_timestamp()-interval '1 second'`)
+	execSQL(t, pool, `UPDATE jobs SET next_run_at=statement_timestamp() WHERE kind=$1`, detailKind)
 }
 
 func runBackoffSteps(t *testing.T, pool *pgxpool.Pool, handlers map[string]jobs.Handler, kind string, n int) {
 	t.Helper()
 	for range n {
-		if _, err := pool.Exec(t.Context(), `UPDATE jobs SET next_run_at=statement_timestamp()-interval '1 second',state='pending',attempts=0 WHERE kind=$1 AND state<>'running'`, kind); err != nil {
-			t.Fatal(err)
-		}
+		execSQL(t, pool, `UPDATE jobs SET next_run_at=statement_timestamp()-interval '1 second',state='pending',attempts=0 WHERE kind=$1 AND state<>'running'`, kind)
 		driveMap(t, t.Context(), jobs.NewQueue(pool), map[string]jobs.Handler{kind: handlers[kind]}, 1, nil)
 	}
 }

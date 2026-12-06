@@ -17,22 +17,18 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 )
 
+// overdueCredential reads the receivables of the accounts with a fixed filter.
+func (e *env) overdueCredential(name string, accounts ...string) admin.CreatedCredential {
+	e.t.Helper()
+	return e.credential(name, accounts, storage.ModuleGrant{Module: "receivables", Level: catalog.Read,
+		FixedFilters: map[string]map[string][]string{"ListarContasReceberAction": {"situacao": {"atrasadas"}}}})
+}
+
 func TestPartnerCredentialPermissionsAndFixedFilters(t *testing.T) {
 	e := newEnv(t, nil)
 	ctx := context.Background()
 
-	partner, err := e.creds.Create(ctx, admin.Actor{}, "partner-collection")
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.tokens = append(e.tokens, partner.Token)
-	if err := e.creds.SetPermissions(ctx, admin.Actor{}, partner.Credential.ID,
-		[]string{"empresa_01", "empresa_02"},
-		[]storage.ModuleGrant{{
-			Module: "receivables", Level: catalog.Read, FixedFilters: map[string]map[string][]string{"ListarContasReceberAction": {"situacao": {"atrasadas"}}}}},
-	); err != nil {
-		t.Fatal(err)
-	}
+	partner := e.overdueCredential("partner-collection", "empresa_01", "empresa_02")
 
 	g := e.start()
 	g.authorize("empresa_01", "empresa_02", "empresa_03")
@@ -45,10 +41,7 @@ func TestPartnerCredentialPermissionsAndFixedFilters(t *testing.T) {
 		if len(calls) != 1 {
 			t.Fatalf("%s: calls = %d, want 1", company, len(calls))
 		}
-		q, err := url.ParseQuery(calls[0].query)
-		if err != nil {
-			t.Fatal(err)
-		}
+		q := must1(url.ParseQuery(calls[0].query))(t)
 		if q.Get("situacao") != "atrasadas" || q.Get("limit") != "10" {
 			t.Errorf("%s: upstream query = %q, want situacao=atrasadas&limit=10", company, calls[0].query)
 		}
@@ -83,9 +76,7 @@ func TestPartnerCredentialPermissionsAndFixedFilters(t *testing.T) {
 	e.assertError(g.send(postReq), http.StatusForbidden, "operation_not_allowed")
 
 	// Revoking the credential immediately causes 401.
-	if err := e.creds.Revoke(ctx, admin.Actor{}, partner.Credential.ID); err != nil {
-		t.Fatal(err)
-	}
+	must(t, e.creds.Revoke(ctx, admin.Actor{}, partner.Credential.ID))
 	e.assertError(g.getAs(partner.Token, "empresa_01", "/contas-receber"), http.StatusUnauthorized, "unauthorized")
 
 	if got := e.olist.callCount(); got != beforeDenied {
@@ -97,18 +88,7 @@ func TestAccessLogWrittenPurgedAndSecretFree(t *testing.T) {
 	e := newEnv(t, map[string]string{"GATEWAY_ACCESS_LOG_RETENTION": "1h"})
 	ctx := context.Background()
 
-	partner, err := e.creds.Create(ctx, admin.Actor{}, "partner-log")
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.tokens = append(e.tokens, partner.Token)
-	if err := e.creds.SetPermissions(ctx, admin.Actor{}, partner.Credential.ID,
-		[]string{"empresa_01"},
-		[]storage.ModuleGrant{{
-			Module: "receivables", Level: catalog.Read, FixedFilters: map[string]map[string][]string{"ListarContasReceberAction": {"situacao": {"atrasadas"}}}}},
-	); err != nil {
-		t.Fatal(err)
-	}
+	partner := e.overdueCredential("partner-log", "empresa_01")
 
 	g := e.start()
 	g.authorize("empresa_01")
@@ -129,9 +109,7 @@ func TestAccessLogWrittenPurgedAndSecretFree(t *testing.T) {
 	e.assertError(deniedRes, http.StatusForbidden, "filter_not_allowed")
 
 	// 3. Revoke and send failed-auth request.
-	if err := e.creds.Revoke(ctx, admin.Actor{}, partner.Credential.ID); err != nil {
-		t.Fatal(err)
-	}
+	must(t, e.creds.Revoke(ctx, admin.Actor{}, partner.Credential.ID))
 	revokedReq := g.readAs(partner.Token, "empresa_01", "/contas-receber")
 	revokedReq.header["CF-Connecting-IP"] = "198.51.100.7"
 	revokedRes := g.send(revokedReq)
@@ -140,10 +118,7 @@ func TestAccessLogWrittenPurgedAndSecretFree(t *testing.T) {
 	// Stop flushes all buffered access log rows to PostgreSQL.
 	g.stop()
 
-	rows, err := e.store.ListAccessLogs(ctx, storage.AccessLogFilter{Limit: 20})
-	if err != nil {
-		t.Fatal(err)
-	}
+	rows := must1(e.store.ListAccessLogs(ctx, storage.AccessLogFilter{Limit: 20}))(t)
 	if len(rows) != 3 {
 		t.Fatalf("access_log rows = %d, want 3", len(rows))
 	}
@@ -151,10 +126,7 @@ func TestAccessLogWrittenPurgedAndSecretFree(t *testing.T) {
 	byReqID := make(map[string]storage.AccessLogEntry, len(rows))
 	for _, row := range rows {
 		byReqID[row.RequestID] = row
-		encoded, err := json.Marshal(row)
-		if err != nil {
-			t.Fatal(err)
-		}
+		encoded := must1(json.Marshal(row))(t)
 		text := string(encoded)
 		// Never store any credential token, Olist token, or response body.
 		for _, secret := range append(e.provider.knownSecrets(), partner.Token, e.serviceToken, metricsToken, privateData) {
@@ -187,18 +159,13 @@ func TestAccessLogWrittenPurgedAndSecretFree(t *testing.T) {
 	}
 
 	// Backdate the okRow past retention (1h) and restart gateway so startup purge deletes it.
-	if _, err := e.pool.Exec(ctx, "UPDATE access_log SET occurred_at = $1 WHERE request_id = $2",
-		time.Now().UTC().Add(-2*time.Hour), okRow.RequestID); err != nil {
-		t.Fatal(err)
-	}
+	execSQL(t, e.pool, "UPDATE access_log SET occurred_at = $1 WHERE request_id = $2",
+		time.Now().UTC().Add(-2*time.Hour), okRow.RequestID)
 	waitForPurge := e.listenForChange(`AFTER DELETE ON access_log FOR EACH ROW`)
 	g2 := e.start()
 	waitForPurge()
 	g2.stop()
-	remaining, err := e.store.ListAccessLogs(ctx, storage.AccessLogFilter{Limit: 20})
-	if err != nil {
-		t.Fatal(err)
-	}
+	remaining := must1(e.store.ListAccessLogs(ctx, storage.AccessLogFilter{Limit: 20}))(t)
 
 	if len(remaining) != 2 {
 		t.Fatalf("after purge access_log rows = %d, want 2", len(remaining))

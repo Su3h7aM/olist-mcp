@@ -39,25 +39,20 @@ func TestGrowingListSweepPublishes(t *testing.T) {
 	}
 	kind := replicasync.JobKind(replica.Orders)
 	handlers := syncTestHandlers(pool, fetch, time.Now)
-	if _, err := queue.Enqueue(ctx, jobs.Request{Kind: kind, AccountID: firstReplicaAccount, IdempotencyKey: kind}); err != nil {
-		t.Fatal(err)
-	}
+	enqueueSync(t, pool, replica.Orders, firstReplicaAccount)
 	for range 4 {
 		wakeTestJob(t, ctx, pool, kind)
 		driveMap(t, ctx, queue, map[string]jobs.Handler{kind: handlers[kind]}, 1, nil)
 	}
-	var completedAt *time.Time
-	if err := pool.QueryRow(ctx, `SELECT list_observed_at FROM replica_coverage WHERE account_id=$1 AND resource=$2`,
-		firstReplicaAccount, replica.Orders.Name).Scan(&completedAt); err != nil {
-		t.Fatal(err)
-	}
+	completedAt := queryValue[*time.Time](t, pool, `SELECT list_observed_at FROM replica_coverage WHERE account_id=$1 AND resource=$2`,
+		firstReplicaAccount, replica.Orders.Name)
 	if completedAt == nil {
 		t.Fatalf("growing list has no completed observation after offsets %v", offsets)
 	}
 	if len(offsets) != 3 || offsets[0] != 0 || offsets[1] != 100 || offsets[2] != 198 {
 		t.Fatalf("growing list offsets = %v, want [0 100 198]", offsets)
 	}
-	if finished := splitCheckpoint(t, ctx, pool, firstReplicaAccount, kind); finished.Stage != "" || finished.Total != 298 {
+	if finished := splitCheckpoint(t, pool, firstReplicaAccount, kind); finished.Stage != "" || finished.Total != 298 {
 		t.Fatalf("growing list ended at stage %q with %d distinct rows", finished.Stage, finished.Total)
 	}
 }
@@ -70,19 +65,13 @@ func growingOrderPage(t *testing.T, offset, total int) *olist.Response {
 	for i := offset; i < min(total, offset+limit); i++ {
 		page.Items = append(page.Items, json.RawMessage(fmt.Sprintf(`{"id":%d,"numeroPedido":%d}`, i+1, i+1)))
 	}
-	body, err := json.Marshal(page)
-	if err != nil {
-		t.Fatal(err)
-	}
+	body := must1(json.Marshal(page))(t)
 	return &olist.Response{Status: http.StatusOK, Body: body}
 }
 
 func assertPublishedOrders(t *testing.T, read *query.Orders, total int64, params url.Values, ids []int) {
 	t.Helper()
-	body, err := read.Read(t.Context(), firstReplicaAccount, replica.ListOrders, 0, params)
-	if err != nil {
-		t.Fatal(err)
-	}
+	body := must1(read.Read(t.Context(), firstReplicaAccount, replica.ListOrders, 0, params))(t)
 	var page struct {
 		Items     []struct{ ID int } `json:"itens"`
 		Paginacao struct{ Total int64 }

@@ -13,17 +13,8 @@ import (
 
 const modulePrefix = "github.com/Su3h7aM/olist-mcp/"
 
-func repoRoot(t *testing.T) string {
-	t.Helper()
-	root, err := filepath.Abs("../..")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(root, "go.mod")); err != nil {
-		t.Fatalf("repo root %s missing go.mod: %v", root, err)
-	}
-	return root
-}
+// repoRoot is relative to this package. A wrong value fails every read and walk.
+const repoRoot = "../.."
 
 // TestPackageImportBoundaries enforces the component boundaries of the HTTP
 // Gateway and the PostgreSQL replica:
@@ -32,7 +23,7 @@ func repoRoot(t *testing.T) string {
 // - Pure domain/storage packages stay decoupled from Olist, HTTP, and web.
 // - internal/web talks through internal/admin, never directly to Olist or OAuth.
 func TestPackageImportBoundaries(t *testing.T) {
-	root := repoRoot(t)
+	root := repoRoot
 	fset := token.NewFileSet()
 
 	mcpForbidden := []string{
@@ -128,7 +119,7 @@ func TestReviewedDirectDependencies(t *testing.T) {
 		"golang.org/x/term":                     "D0045 (CLI password prompt)",
 		"golang.org/x/time":                     "D0032 (rate limiter)",
 	}
-	data, err := os.ReadFile(filepath.Join(repoRoot(t), "go.mod"))
+	data, err := os.ReadFile(filepath.Join(repoRoot, "go.mod"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,22 +161,17 @@ func TestReviewedDirectDependencies(t *testing.T) {
 
 // TestNoRealOlistHostsInTests ensures test files do not target real Olist endpoints.
 func TestNoRealOlistHostsInTests(t *testing.T) {
-	allowed := map[string]bool{
-		"internal/config/config_test.go": true, // validates default Olist URLs
-		"internal/proxy/request_test.go": true, // validates host/header stripping
-	}
-	root := repoRoot(t)
 	for _, top := range []string{"internal", "cmd", "tests"} {
-		err := filepath.WalkDir(filepath.Join(root, top), func(path string, entry fs.DirEntry, err error) error {
+		err := filepath.WalkDir(filepath.Join(repoRoot, top), func(path string, entry fs.DirEntry, err error) error {
 			if err != nil || entry.IsDir() || !strings.HasSuffix(path, "_test.go") {
 				return err
 			}
-			rel, err := filepath.Rel(root, path)
+			rel, err := filepath.Rel(repoRoot, path)
 			if err != nil {
 				return err
 			}
 			rel = filepath.ToSlash(rel)
-			if allowed[rel] || rel == "internal/gateway/arch_test.go" {
+			if rel == "internal/gateway/arch_test.go" {
 				return nil
 			}
 			src, err := os.ReadFile(path)

@@ -38,9 +38,9 @@ func TestRefusedDependencyKeepsParent(t *testing.T) {
 			handlers := syncTestHandlers(pool, func(_ context.Context, _ string, req olist.Request) (*olist.Response, error) {
 				switch req.Path {
 				case tc.list:
-					return &olist.Response{Status: 200, Body: []byte(`{"itens":[{"id":1,"numeroPedido":1}],"paginacao":{"limit":100,"offset":0,"total":1}}`)}, nil
+					return answer(`{"itens":[{"id":1,"numeroPedido":1}],"paginacao":{"limit":100,"offset":0,"total":1}}`), nil
 				case tc.detail:
-					return &olist.Response{Status: 200, Body: []byte(tc.body)}, nil
+					return answer(tc.body), nil
 				case tc.refused:
 					refusals++
 					return &olist.Response{Status: 403}, nil
@@ -49,44 +49,34 @@ func TestRefusedDependencyKeepsParent(t *testing.T) {
 				return &olist.Response{Status: 404}, nil
 			})
 			list, detail := replicasync.JobKind(tc.parent), replicasync.DetailJobKind(tc.parent)
-			if _, err := jobs.NewQueue(pool).Enqueue(ctx, jobs.Request{Kind: list, AccountID: firstReplicaAccount, IdempotencyKey: list}); err != nil {
-				t.Fatal(err)
-			}
+			enqueueSync(t, pool, tc.parent, firstReplicaAccount)
 			runBackoffSteps(t, pool, handlers, list, 2)
 			runBackoffSteps(t, pool, handlers, detail, 1)
 			var pending bool
 			var failures int
 			var retryAt time.Time
 			var jobError string
-			if err := pool.QueryRow(ctx, `SELECT detail_pending,
+			must(t, pool.QueryRow(ctx, `SELECT detail_pending,
  (SELECT count(*) FROM replica_row_failures WHERE account_id=$1),
  (SELECT retry_at FROM replica_dependency_probes WHERE account_id=$1 AND resource=$2),
  (SELECT last_error FROM jobs WHERE account_id=$1 AND kind=$3)
- FROM `+tc.parent.Table()+` WHERE account_id=$1 AND olist_id=1`, firstReplicaAccount, tc.dependent, detail).Scan(&pending, &failures, &retryAt, &jobError); err != nil {
-				t.Fatal(err)
-			}
+ FROM `+tc.parent.Table()+` WHERE account_id=$1 AND olist_id=1`, firstReplicaAccount, tc.dependent, detail).Scan(&pending, &failures, &retryAt, &jobError))
 			if refusals != 1 || pending || failures != 0 || jobError != "" || time.Until(retryAt) < jobs.ResourceProbeInterval-time.Minute {
 				t.Fatalf("refusals %d, parent pending %t, row failures %d, job error %q, %s retry at %v",
 					refusals, pending, failures, jobError, tc.dependent, retryAt)
 			}
 			recheck := func() {
 				t.Helper()
-				if _, err := pool.Exec(ctx, `UPDATE `+tc.parent.Table()+` SET detail_pending=true WHERE account_id=$1 AND olist_id=1`, firstReplicaAccount); err != nil {
-					t.Fatal(err)
-				}
+				execSQL(t, pool, `UPDATE `+tc.parent.Table()+` SET detail_pending=true WHERE account_id=$1 AND olist_id=1`, firstReplicaAccount)
 				runBackoffSteps(t, pool, handlers, detail, 1)
 			}
 			recheck()
 			if refusals != 1 {
 				t.Fatalf("refused dependency called again during backoff: %d calls", refusals)
 			}
-			if _, err := pool.Exec(ctx, `UPDATE accounts SET status='active' WHERE id=$1`, firstReplicaAccount); err != nil {
-				t.Fatal(err)
-			}
+			execSQL(t, pool, `UPDATE accounts SET status='active' WHERE id=$1`, firstReplicaAccount)
 			status := admin.NewSync(storage.New(pool, nil))
-			if err := status.RetryUnavailableResource(ctx, admin.Actor{}, "first", tc.dependent); err != nil {
-				t.Fatal(err)
-			}
+			must(t, status.RetryUnavailableResource(ctx, admin.Actor{}, "first", tc.dependent))
 			recheck()
 			if refusals != 2 {
 				t.Fatalf("expected another probe after retry or expiry: %d calls", refusals)
