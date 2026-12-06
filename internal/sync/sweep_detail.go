@@ -2,7 +2,6 @@ package sync
 
 import (
 	"context"
-	"encoding/json"
 	"slices"
 	"time"
 
@@ -50,7 +49,9 @@ func (s *cycle) confirmSweepMisses(ctx context.Context, work *jobs.Work, state *
 			return s.publishList(ctx, work, *state, now, readSucceeded, nil)
 		}
 		if checked > 0 && s.now().Sub(started) >= confirmBatchTime {
-			return work.Save(jobs.Progress{NextRun: now}, nil)
+			return work.Save(func(context.Context, jobs.Tx) (jobs.Progress, error) {
+				return jobs.Progress{NextRun: now}, nil
+			})
 		}
 		// Only a commit that returns the job to the queue clears its attempts.
 		// After a failed run the batch is one check, so that failures between
@@ -110,30 +111,31 @@ func (s *cycle) confirmSweepMiss(ctx context.Context, work *jobs.Work, state *Ch
 	if last && !outage {
 		next = now
 	}
-	err = work.SaveCheckpoint(next, func(ctx context.Context, tx jobs.Tx) (json.RawMessage, error) {
+	err = work.Save(func(ctx context.Context, tx jobs.Tx) (jobs.Progress, error) {
 		if err := s.spec.Resource.CheckSweep(ctx, tx, work.AccountID, state.Sweep); err != nil {
-			return nil, err
+			return jobs.Progress{}, err
 		}
 		switch {
 		case failure != nil:
 			if err := s.saveRowFailure(ctx, tx, work.AccountID, id, reason, failure); err != nil {
-				return nil, err
+				return jobs.Progress{}, err
 			}
 		case answer == dependencyMissing:
 			if err := clearRowFailure(ctx, tx, work.AccountID, s.spec.Name, id); err != nil {
-				return nil, err
+				return jobs.Progress{}, err
 			}
 			confirm.Missing = append(slices.Clip(confirm.Missing), id)
 		case answer == dependencyLoaded:
 			if err := s.storeSweepDetail(ctx, tx, work.AccountID, id, revision, response.Body); err != nil {
-				return nil, err
+				return jobs.Progress{}, err
 			}
 			// Olist returned the record, so it exists also without a stored detail.
 			confirm.Retained = append(slices.Clip(confirm.Retained), id)
 		}
 		progress := *state
 		progress.Confirm = &confirm
-		return s.encodeProgress(progress)
+		body, err := s.encodeProgress(progress)
+		return jobs.Progress{Checkpoint: body, NextRun: next}, err
 	})
 	if err != nil {
 		return false, err

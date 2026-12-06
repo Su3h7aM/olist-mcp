@@ -89,8 +89,8 @@ func New(c config.Config, d Dependencies) (*Gateway, error) {
 	})
 	observer := server.NewObserver(d.Logger, metrics)
 	reads, err := proxy.New(proxy.Options{
-		Accounts:          accountLookup{d.Store},
-		Tokens:            tokenSource{manager},
+		Accounts:          d.Store,
+		Tokens:            manager,
 		Client:            client,
 		Budgets:           budgets,
 		CredentialLimits:  ratelimit.NewCredentialLimiter(nil),
@@ -106,7 +106,7 @@ func New(c config.Config, d Dependencies) (*Gateway, error) {
 		return nil, err
 	}
 
-	accessLog := server.NewAccessLogger(accessLogStore{d.Store}, metrics, d.Logger, server.AccessLogConfig{
+	accessLog := server.NewAccessLogger(d.Store, metrics, d.Logger, server.AccessLogConfig{
 		Retention: c.AccessLogRetention,
 	})
 	metrics.Register(server.AccountMetrics(d.Logger, d.Store.List,
@@ -115,7 +115,7 @@ func New(c config.Config, d Dependencies) (*Gateway, error) {
 	metrics.Register(server.SyncMetrics(d.Logger, syncStatus.Status))
 	api, err := server.NewAPI(observer, server.API{
 		Proxy:       reads,
-		Credentials: credentialAuth{d.Store},
+		Credentials: d.Store,
 		Scrape:      scrape,
 		Metrics:     metrics,
 		Ready:       d.Pool.Ping,

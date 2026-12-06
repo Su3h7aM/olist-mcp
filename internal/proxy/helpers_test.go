@@ -17,6 +17,7 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
 	"github.com/Su3h7aM/olist-mcp/internal/policy"
 	"github.com/Su3h7aM/olist-mcp/internal/ratelimit"
+	"github.com/Su3h7aM/olist-mcp/internal/retry"
 )
 
 // defaultTestCredential grants all catalog GET JSON operations on the test
@@ -49,7 +50,7 @@ const ordersURL = "/v1/pedidos?contas=empresa_01"
 
 type fakeAccounts struct{ err error }
 
-func (f fakeAccounts) BySlug(_ context.Context, slug string) (accounts.Account, error) {
+func (f fakeAccounts) AccountBySlug(_ context.Context, slug string) (accounts.Account, error) {
 	if f.err != nil {
 		return accounts.Account{}, f.err
 	}
@@ -63,7 +64,7 @@ func (f fakeAccounts) BySlug(_ context.Context, slug string) (accounts.Account, 
 			return accounts.Account{ID: "id-" + slug, Slug: slug, Status: status}, nil
 		}
 	}
-	return accounts.Account{}, fmt.Errorf("slug %s: %w", slug, ErrAccountNotFound)
+	return accounts.Account{}, fmt.Errorf("slug %s: %w", slug, accounts.ErrNotFound)
 }
 
 // fakeTokens gives a new token after each rejection.
@@ -168,7 +169,7 @@ func newHarness(replies ...reply) *harness {
 			DefaultPercent: 100, Burst: 4, MaxConcurrent: 4, MaxBlock: 2 * time.Minute,
 		},
 		options: Options{
-			Retry:   RetryPolicy{Attempts: 3, BaseDelay: time.Second, MaxDelay: 10 * time.Second},
+			Retry:   retry.Policy{Attempts: 3, BaseDelay: time.Second, MaxDelay: 10 * time.Second},
 			Timeout: time.Minute,
 			Jitter:  func(time.Duration) time.Duration { return 0 },
 		},

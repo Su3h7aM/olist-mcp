@@ -2,13 +2,13 @@ package proxy
 
 import (
 	"context"
+	"mime"
 	"net/http"
 	"net/url"
 
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
 	"github.com/Su3h7aM/olist-mcp/internal/policy"
 	"github.com/Su3h7aM/olist-mcp/internal/ratelimit"
-	"github.com/Su3h7aM/olist-mcp/internal/readthrough"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
 )
 
@@ -18,7 +18,7 @@ type ReplicaReader interface {
 }
 
 // ReplicaRecorder records an upstream response before the mirror tags it.
-type ReplicaRecorder = readthrough.Recorder
+type ReplicaRecorder = replica.Recorder
 
 func (h *Handler) readAccount(ctx context.Context, cred *policy.Credential, accountID string, target target, params url.Values, report *Report) (*olist.Response, *failure) {
 	request := target.read
@@ -45,23 +45,27 @@ func (h *Handler) readAccount(ctx context.Context, cred *policy.Credential, acco
 
 func (h *Handler) readThrough(ctx context.Context, cred *policy.Credential, accountID, operation string, id int64, params url.Values, request olist.Request, record bool, report *Report) (*olist.Response, *failure) {
 	report.RecordRead(SourceReadThrough)
-	var recorder readthrough.Recorder
+	var recorder replica.Recorder
 	if record {
 		recorder = h.replicaRecorder
 	}
-	res, err, recordErr := readthrough.Read(ctx, recorder, accountID, operation, id, params, func() (*olist.Response, error) {
-		res, f := h.fetch(ctx, cred, accountID, request, ratelimit.LaneReadThrough, report)
-		if f != nil {
-			return nil, f
+	var revision int64
+	var recordErr error
+	if recorder != nil {
+		revision, recordErr = recorder.Reserve(ctx)
+	}
+	res, failure := h.fetch(ctx, cred, accountID, request, ratelimit.LaneReadThrough, report)
+	if failure == nil && revision > 0 && res.Status == http.StatusOK {
+		media, _, _ := mime.ParseMediaType(res.Header.Get("Content-Type"))
+		if media == "application/json" {
+			recordErr = recorder.Record(ctx, accountID, operation, id, revision, params, res.Body)
 		}
-		return res, nil
-	})
+	}
 	if recordErr != nil {
 		report.Cause = recordErr
 		h.replicaReadFailed(ctx)
 	}
-	f, _ := err.(*failure)
-	return res, f
+	return res, failure
 }
 
 func replicaID(operation, path string) (int64, bool) {

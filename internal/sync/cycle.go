@@ -107,8 +107,9 @@ func (s cycle) runList(ctx context.Context, work *jobs.Work) (err error) {
 		state.Calls.add(s.calls)
 		state.Outage = s.requests.after(state.Outage)
 		delay := state.sweepRestartDelay()
-		if restartErr := work.SaveCheckpoint(now.Add(delay), func(context.Context, jobs.Tx) (json.RawMessage, error) {
-			return encodeCheckpoint(state)
+		if restartErr := work.Save(func(context.Context, jobs.Tx) (jobs.Progress, error) {
+			body, err := encodeCheckpoint(state)
+			return jobs.Progress{Checkpoint: body, NextRun: now.Add(delay)}, err
 		}); restartErr != nil {
 			return stageFailure(stageCheckpoint, telemetry.WrapCause("restart changed list sweep", restartErr))
 		}
@@ -179,15 +180,15 @@ func (s *cycle) save(work *jobs.Work, state Checkpoint, next time.Time, readSucc
 }
 
 func (s *cycle) saveCheckpoint(work *jobs.Work, next time.Time, readSucceeded bool, write func(context.Context, jobs.Tx) (json.RawMessage, error)) error {
-	return work.SaveCheckpoint(next, func(ctx context.Context, tx jobs.Tx) (json.RawMessage, error) {
+	return work.Save(func(ctx context.Context, tx jobs.Tx) (jobs.Progress, error) {
 		body, err := write(ctx, tx)
 		if err != nil {
-			return nil, err
+			return jobs.Progress{}, err
 		}
 		if err := s.clearCoverageError(ctx, tx, work, readSucceeded); err != nil {
-			return nil, err
+			return jobs.Progress{}, err
 		}
-		return body, nil
+		return jobs.Progress{Checkpoint: body, NextRun: next}, nil
 	})
 }
 
@@ -195,7 +196,7 @@ func (s *cycle) saveCheckpoint(work *jobs.Work, next time.Time, readSucceeded bo
 // next run after its writes, so one transaction can persist what it observed
 // and schedule the consequence together.
 func (s *cycle) saveDynamic(work *jobs.Work, state *Checkpoint, readSucceeded bool, write func(context.Context, jobs.Tx) (time.Time, error)) error {
-	return work.SaveDynamic(func(ctx context.Context, tx jobs.Tx) (jobs.Progress, error) {
+	return work.Save(func(ctx context.Context, tx jobs.Tx) (jobs.Progress, error) {
 		next, err := write(ctx, tx)
 		if err != nil {
 			return jobs.Progress{}, err

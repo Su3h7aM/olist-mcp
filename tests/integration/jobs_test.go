@@ -131,7 +131,9 @@ func TestJobsRecoverAfterLostSession(t *testing.T) {
 	config.OnFailure = func(job jobs.Job, err error) { failures <- failureReport{job, err} }
 	started := make(chan error, 1)
 	first := db.start(t, config, func(ctx context.Context, work *jobs.Work) error {
-		started <- work.Save(jobs.Progress{Checkpoint: json.RawMessage(`7`)}, nil)
+		started <- work.Save(func(context.Context, jobs.Tx) (jobs.Progress, error) {
+			return jobs.Progress{Checkpoint: json.RawMessage(`7`)}, nil
+		})
 		<-ctx.Done()
 		return ctx.Err()
 	})

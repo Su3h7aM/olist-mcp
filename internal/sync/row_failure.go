@@ -2,7 +2,6 @@ package sync
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -103,16 +102,17 @@ func (s *cycle) deferRow(work *jobs.Work, state Checkpoint, now time.Time, id in
 		next = now
 	}
 	// Not through save: this commit must keep the failure on the coverage.
-	err := work.SaveCheckpoint(next, func(ctx context.Context, tx jobs.Tx) (json.RawMessage, error) {
+	err := work.Save(func(ctx context.Context, tx jobs.Tx) (jobs.Progress, error) {
 		if related {
 			if _, err := tx.Exec(ctx, `UPDATE `+s.spec.Table()+` SET detail_pending=true WHERE account_id=$1 AND olist_id=$2 AND deleted_at IS NULL`, work.AccountID, id); err != nil {
-				return nil, err
+				return jobs.Progress{}, err
 			}
 		}
 		if err := s.saveRowFailure(ctx, tx, work.AccountID, id, reason, failure); err != nil {
-			return nil, err
+			return jobs.Progress{}, err
 		}
-		return s.encodeProgress(state)
+		body, err := s.encodeProgress(state)
+		return jobs.Progress{Checkpoint: body, NextRun: next}, err
 	})
 	if err != nil {
 		return errors.Join(stageFailure(stageCheckpoint, telemetry.WrapCause("record sync row failure", err)), failure)

@@ -14,7 +14,7 @@ import (
 
 // ErrCredentialNotFound is returned by Authenticator when a bearer token is
 // unknown or revoked.
-var ErrCredentialNotFound = errors.New("server: credential not found")
+var ErrCredentialNotFound = policy.ErrCredentialNotFound
 
 // Authenticator resolves a SHA-256 bearer token digest to an active caller
 // credential. It returns ErrCredentialNotFound for unknown or revoked tokens.

@@ -16,7 +16,6 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
 	"github.com/Su3h7aM/olist-mcp/internal/policy"
 	"github.com/Su3h7aM/olist-mcp/internal/ratelimit"
-	"github.com/Su3h7aM/olist-mcp/internal/readthrough"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
 )
 
@@ -27,12 +26,12 @@ type Service struct {
 	budgets  *ratelimit.Registry
 	limits   *ratelimit.CredentialLimiter
 	fetch    func(context.Context, string, olist.Request, *int) *olist.Response
-	recorder readthrough.Recorder
+	recorder replica.Recorder
 	routes   map[string]refreshRoute
 	specs    []replica.ResourceSpec
 }
 
-func NewService(log *Log, token func(context.Context, string) (string, error), client *olist.Client, budgets *ratelimit.Registry, limits *ratelimit.CredentialLimiter, fetch func(context.Context, string, olist.Request, *int) *olist.Response, recorder readthrough.Recorder) *Service {
+func NewService(log *Log, token func(context.Context, string) (string, error), client *olist.Client, budgets *ratelimit.Registry, limits *ratelimit.CredentialLimiter, fetch func(context.Context, string, olist.Request, *int) *olist.Response, recorder replica.Recorder) *Service {
 	specs := replica.Registry()
 	return &Service{log: log, token: token, client: client, budgets: budgets, limits: limits, fetch: fetch, recorder: recorder, routes: replicaRefreshRoutes(specs), specs: specs}
 }

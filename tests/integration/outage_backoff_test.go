@@ -28,7 +28,7 @@ func (o *outageOlist) handlers(pool *pgxpool.Pool) map[string]jobs.Handler {
 	const query = "limit=100&offset=0"
 	bodies := map[string]string{query: splitOrderListBody(1, 2, 3, 4, 5, 6)}
 	upstream := splitOrderFetch(nil, bodies)
-	return replicasync.Handlers(pool, func(ctx context.Context, account string, req olist.Request) (*olist.Response, error) {
+	return syncTestHandlers(pool, func(ctx context.Context, account string, req olist.Request) (*olist.Response, error) {
 		o.calls = append(o.calls, req.Path)
 		switch status := o.status(req.Path); {
 		case status >= http.StatusInternalServerError:

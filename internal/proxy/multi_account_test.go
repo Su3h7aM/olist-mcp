@@ -20,7 +20,7 @@ import (
 
 type multiAccounts struct{}
 
-func (multiAccounts) BySlug(_ context.Context, slug string) (accounts.Account, error) {
+func (multiAccounts) AccountBySlug(_ context.Context, slug string) (accounts.Account, error) {
 	return accounts.Account{ID: slug, Slug: slug, Status: accounts.StatusActive}, nil
 }
 

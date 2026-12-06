@@ -23,7 +23,7 @@ func TestPublishedListStaysReadableDuringSweep(t *testing.T) {
 	queue := jobs.NewQueue(pool)
 	kind := replicasync.JobKind(replica.Orders)
 	var calls int
-	handlers := replicasync.Handlers(pool, func(_ context.Context, _ string, req olist.Request) (*olist.Response, error) {
+	handlers := syncTestHandlers(pool, func(_ context.Context, _ string, req olist.Request) (*olist.Response, error) {
 		calls++
 		switch calls {
 		case 1:

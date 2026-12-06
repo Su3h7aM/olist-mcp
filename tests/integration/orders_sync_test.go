@@ -27,7 +27,7 @@ func TestOrderSync(t *testing.T) {
 	}
 	var calls []string
 	var window string
-	handlers := ordersync.Handlers(pool, func(_ context.Context, account string, req olist.Request) (*olist.Response, error) {
+	handlers := syncTestHandlers(pool, func(_ context.Context, account string, req olist.Request) (*olist.Response, error) {
 		if account != firstReplicaAccount {
 			return nil, errors.New("wrong account")
 		}

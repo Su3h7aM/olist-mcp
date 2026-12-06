@@ -171,9 +171,8 @@ func TestReviewedDirectDependencies(t *testing.T) {
 // TestNoRealOlistHostsInTests ensures test files do not target real Olist endpoints.
 func TestNoRealOlistHostsInTests(t *testing.T) {
 	allowed := map[string]bool{
-		"internal/config/config_test.go":        true, // validates default Olist URLs
-		"internal/proxy/request_test.go":        true, // validates host/header stripping
-		"internal/tooling/outdated/pin_test.go": true, // validates pinned OpenAPI URL parsing
+		"internal/config/config_test.go": true, // validates default Olist URLs
+		"internal/proxy/request_test.go": true, // validates host/header stripping
 	}
 	root := repoRoot(t)
 	for _, top := range []string{"internal", "cmd", "tests"} {

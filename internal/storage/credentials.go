@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/catalog"
+	"github.com/Su3h7aM/olist-mcp/internal/policy"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -38,16 +40,16 @@ func (g ModuleGrant) Scope() catalog.Scope {
 // Credential is a caller credential with its granted accounts and modules.
 // It never holds a plaintext token.
 type Credential struct {
-	ID            string
-	Name          string
-	TokenPrefix   string
-	Status        string
-	RatePerMinute *int
-	Accounts      []string
-	Grants        []ModuleGrant
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
-	RevokedAt     *time.Time
+	ID            string        `db:"id"`
+	Name          string        `db:"name"`
+	TokenPrefix   string        `db:"token_prefix"`
+	Status        string        `db:"status"`
+	RatePerMinute *int          `db:"rate_per_minute"`
+	Accounts      []string      `db:"accounts"`
+	Grants        []ModuleGrant `db:"grants"`
+	CreatedAt     time.Time     `db:"created_at"`
+	UpdatedAt     time.Time     `db:"updated_at"`
+	RevokedAt     *time.Time    `db:"revoked_at"`
 }
 
 // AuthenticatedCredential holds a credential and its stored SHA-256 digest for
@@ -55,6 +57,36 @@ type Credential struct {
 type AuthenticatedCredential struct {
 	Credential
 	TokenHash [sha256.Size]byte
+}
+
+func (s *Store) Authenticate(ctx context.Context, tokenHash [sha256.Size]byte) (*policy.Credential, error) {
+	stored, err := s.CredentialByTokenHash(ctx, tokenHash)
+	if errors.Is(err, ErrNotFound) {
+		return nil, policy.ErrCredentialNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if subtle.ConstantTimeCompare(stored.TokenHash[:], tokenHash[:]) != 1 || stored.Status != CredentialStatusActive {
+		return nil, policy.ErrCredentialNotFound
+	}
+	accs := make(map[string]map[string]policy.ModuleGrant, len(stored.Accounts))
+	for _, slug := range stored.Accounts {
+		accs[slug] = make(map[string]policy.ModuleGrant)
+	}
+	for _, grant := range stored.Grants {
+		if grants := accs[grant.AccountSlug]; grants != nil {
+			grants[grant.Module] = policy.ModuleGrant{Level: grant.Level, Filters: grant.FixedFilters}
+		}
+	}
+	var ratePerMinute int
+	if stored.RatePerMinute != nil {
+		ratePerMinute = *stored.RatePerMinute
+	}
+	return &policy.Credential{
+		ID: stored.ID, Name: stored.Name, TokenPrefix: stored.TokenPrefix,
+		RatePerMinute: ratePerMinute, Accounts: accs,
+	}, nil
 }
 
 // ErrCredentialRevoked refuses a change of a revoked credential.
@@ -133,17 +165,19 @@ func (s *Store) ListCredentials(ctx context.Context) ([]Credential, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list credentials: %w", err)
 	}
-	defer rows.Close()
-
-	var result []Credential
-	for rows.Next() {
-		var c Credential
-		if err := scanCredential(rows, &c); err != nil {
-			return nil, fmt.Errorf("scan credential: %w", err)
+	scanFailed := false
+	result, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Credential, error) {
+		credential, err := pgx.RowToStructByName[Credential](row)
+		if err != nil {
+			scanFailed = true
+			return Credential{}, fmt.Errorf("scan credential: %w", err)
 		}
-		result = append(result, c)
+		return credential, nil
+	})
+	if err != nil && scanFailed {
+		return nil, err
 	}
-	if err := rows.Err(); err != nil {
+	if err != nil {
 		return nil, fmt.Errorf("iterate credentials: %w", err)
 	}
 	return result, nil
@@ -152,13 +186,13 @@ func (s *Store) ListCredentials(ctx context.Context) ([]Credential, error) {
 const credentialColumns = `c.id::text, c.name, c.token_prefix, c.status, c.rate_per_minute, c.created_at, c.updated_at, c.revoked_at,
  (SELECT array_agg(a.slug ORDER BY a.slug)
   FROM credential_accounts ca JOIN accounts a ON a.id = ca.account_id
-  WHERE ca.credential_id = c.id),
+  WHERE ca.credential_id = c.id) AS accounts,
  (SELECT jsonb_agg(jsonb_build_object(
    'AccountSlug', a.slug, 'Module', g.module, 'Level', g.level,
    'FixedFilters', NULLIF(g.fixed_filters, '{}'::jsonb)
   ) ORDER BY a.slug, g.module)
   FROM credential_module_grants g JOIN accounts a ON a.id = g.account_id
-  WHERE g.credential_id = c.id)`
+  WHERE g.credential_id = c.id) AS grants`
 
 func scanCredential(row pgx.Row, credential *Credential, extra ...any) error {
 	columns := []any{

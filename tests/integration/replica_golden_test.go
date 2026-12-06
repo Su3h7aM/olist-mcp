@@ -47,7 +47,7 @@ func TestReplicaSnapshotGolden(t *testing.T) {
 	if _, err := queue.Enqueue(t.Context(), jobs.Request{Kind: replicasync.JobKind(replica.Orders), AccountID: firstReplicaAccount, IdempotencyKey: "golden-orders"}); err != nil {
 		t.Fatal(err)
 	}
-	handlers := replicasync.Handlers(pool, func(ctx context.Context, account string, request olist.Request) (*olist.Response, error) {
+	handlers := syncTestHandlers(pool, func(ctx context.Context, account string, request olist.Request) (*olist.Response, error) {
 		request.Token = seed.Access
 		return client.Get(ctx, request)
 	})

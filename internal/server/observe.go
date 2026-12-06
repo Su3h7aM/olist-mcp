@@ -198,7 +198,7 @@ func (o *Observer) record(ctx context.Context, rt route, id string, status int, 
 	o.logger.LogAttrs(context.WithoutCancel(ctx), level, "request", attrs...)
 }
 
-func buildAccessLogEntry(occurredAt time.Time, id string, r *http.Request, status int, responseBytes int64, elapsed time.Duration, state *obsState) AccessLogEntry {
+func buildAccessLogEntry(occurredAt time.Time, id string, r *http.Request, status int, responseBytes int64, elapsed time.Duration, state *obsState) policy.AccessLogEntry {
 	var credID *string
 	if state.credID != "" {
 		v := state.credID
@@ -206,7 +206,7 @@ func buildAccessLogEntry(occurredAt time.Time, id string, r *http.Request, statu
 	}
 	accountSlug := cmp.Or(state.report.Account, state.report.RequestedAccount)
 	path := r.URL.EscapedPath()
-	return AccessLogEntry{
+	return policy.AccessLogEntry{
 		OccurredAt:     occurredAt.UTC(),
 		RequestID:      id,
 		CredentialID:   credID,

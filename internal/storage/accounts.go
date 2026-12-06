@@ -206,7 +206,7 @@ func (s *Store) AccountBySlug(ctx context.Context, slug string) (accounts.Accoun
 	var a accounts.Account
 	err := s.pool.QueryRow(ctx, "SELECT id::text,slug,name,status FROM accounts WHERE slug=$1", slug).Scan(&a.ID, &a.Slug, &a.Name, &a.Status)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return accounts.Account{}, ErrNotFound
+		return accounts.Account{}, fmt.Errorf("%w: %w", accounts.ErrNotFound, ErrNotFound)
 	}
 	if err != nil {
 		return accounts.Account{}, fmt.Errorf("read account: %w", err)

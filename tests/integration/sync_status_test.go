@@ -29,7 +29,7 @@ func TestSyncStatusFollowsOrderSync(t *testing.T) {
 		}
 	}
 	var recovered bool
-	handlers := ordersync.Handlers(pool, func(_ context.Context, account string, _ olist.Request) (*olist.Response, error) {
+	handlers := syncTestHandlers(pool, func(_ context.Context, account string, _ olist.Request) (*olist.Response, error) {
 		switch {
 		case account == firstReplicaAccount:
 			return nil, jobs.ErrPauseAccount

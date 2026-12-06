@@ -175,7 +175,7 @@ func TestSplitJobsSurviveRestart(t *testing.T) {
 	clock := &testClock{now: time.Now().UTC().Truncate(time.Microsecond)}
 	queue := jobs.NewQueue(pool)
 	var lists, details int
-	handlers := replicasync.HandlersWithClock(pool, func(_ context.Context, _ string, req olist.Request) (*olist.Response, error) {
+	handlers := syncTestHandlers(pool, func(_ context.Context, _ string, req olist.Request) (*olist.Response, error) {
 		if req.Path == "/pedidos" {
 			lists++
 			params, _ := url.ParseQuery(req.RawQuery)
@@ -224,7 +224,7 @@ func TestSplitFullSweepSchedulesIncrementalNextRun(t *testing.T) {
 	ctx := t.Context()
 	clock := &testClock{now: time.Now().UTC().Truncate(time.Microsecond)}
 	queue := jobs.NewQueue(pool)
-	handlers := replicasync.HandlersWithClock(pool, splitOrderFetch(nil, map[string]string{
+	handlers := syncTestHandlers(pool, splitOrderFetch(nil, map[string]string{
 		"limit=100&offset=0": splitOrderListBody(11, 22, 33),
 	}), clock.Now)
 	listKind := replicasync.JobKind(replica.Orders)

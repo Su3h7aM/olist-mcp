@@ -51,7 +51,7 @@ func newReplicaWorker(pool *pgxpool.Pool, store *storage.Store, logger *slog.Log
 		return nil, nil
 	}
 	queue := jobs.NewQueue(pool)
-	handlers := replicasync.HandlersWithLogger(pool, fetch, logger)
+	handlers := replicasync.Handlers(pool, fetch, replicasync.Options{Logger: logger})
 	config := jobs.DefaultConfig()
 	config.OnFailure = func(job jobs.Job, err error) {
 		if errors.Is(err, jobs.ErrResourceUnavailable) {

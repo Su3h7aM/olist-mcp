@@ -35,7 +35,7 @@ func TestRefusedDependencyKeepsParent(t *testing.T) {
 			pool := newOrderReplicaPool(t)
 			ctx := t.Context()
 			var refusals int
-			handlers := replicasync.Handlers(pool, func(_ context.Context, _ string, req olist.Request) (*olist.Response, error) {
+			handlers := syncTestHandlers(pool, func(_ context.Context, _ string, req olist.Request) (*olist.Response, error) {
 				switch req.Path {
 				case tc.list:
 					return &olist.Response{Status: 200, Body: []byte(`{"itens":[{"id":1,"numeroPedido":1}],"paginacao":{"limit":100,"offset":0,"total":1}}`)}, nil

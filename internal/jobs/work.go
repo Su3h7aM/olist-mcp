@@ -35,42 +35,8 @@ type Progress struct {
 	NextRun time.Time
 }
 
-// Save commits data and progress together. The write callback can be nil. Use
-// it for short database operations and make external calls before Save.
-func (w *Work) Save(progress Progress, write func(context.Context, Tx) error) error {
-	if progress.Done && !progress.NextRun.IsZero() {
-		return telemetry.NewCause("job cannot complete and reschedule together")
-	}
-	return w.save(progress, func(ctx context.Context, tx Tx) (json.RawMessage, error) {
-		if write != nil {
-			if err := write(ctx, tx); err != nil {
-				return nil, err
-			}
-		}
-		return progress.Checkpoint, nil
-	})
-}
-
-// SaveCheckpoint commits a checkpoint derived from the writes in the transaction.
-func (w *Work) SaveCheckpoint(next time.Time, write func(context.Context, Tx) (json.RawMessage, error)) error {
-	return w.save(Progress{NextRun: next}, write)
-}
-
-func (w *Work) save(progress Progress, write func(context.Context, Tx) (json.RawMessage, error)) error {
-	return w.SaveDynamic(func(ctx context.Context, tx Tx) (Progress, error) {
-		checkpoint, err := write(ctx, tx)
-		if err != nil {
-			return Progress{}, err
-		}
-		progress.Checkpoint = checkpoint
-		return progress, nil
-	})
-}
-
-// SaveDynamic commits like Save, but the write callback decides the whole
-// progress after its writes, so a handler can set the checkpoint and the
-// next run from what the transaction observed.
-func (w *Work) SaveDynamic(write func(context.Context, Tx) (Progress, error)) error {
+// Save commits data and progress together.
+func (w *Work) Save(write func(context.Context, Tx) (Progress, error)) error {
 	l := w.lease
 	if err := l.lock(w.ctx); err != nil {
 		return err
@@ -89,6 +55,9 @@ func (w *Work) SaveDynamic(write func(context.Context, Tx) (Progress, error)) er
 	progress, err := write(ctx, writeTx{tx})
 	if err != nil {
 		return err
+	}
+	if progress.Done && !progress.NextRun.IsZero() {
+		return telemetry.NewCause("job cannot complete and reschedule together")
 	}
 	if err := l.record(ctx, tx, progress); err != nil {
 		return err

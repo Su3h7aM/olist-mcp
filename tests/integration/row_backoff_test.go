@@ -24,7 +24,7 @@ func TestRowBackoffAllowsOtherDetails(t *testing.T) {
 	ctx := t.Context()
 	var calls []string
 	fail := true
-	handlers := replicasync.Handlers(pool, func(_ context.Context, _ string, req olist.Request) (*olist.Response, error) {
+	handlers := syncTestHandlers(pool, func(_ context.Context, _ string, req olist.Request) (*olist.Response, error) {
 		calls = append(calls, req.Path)
 		if req.Path == "/pedidos" {
 			return &olist.Response{Status: 200, Body: []byte(`{"itens":[{"id":1,"numeroPedido":1},{"id":2,"numeroPedido":2},{"id":3,"numeroPedido":3}],"paginacao":{"limit":100,"offset":0,"total":3}}`)}, nil

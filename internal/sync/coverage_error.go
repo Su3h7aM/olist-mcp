@@ -2,7 +2,6 @@ package sync
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 
 	"github.com/Su3h7aM/olist-mcp/internal/jobs"
@@ -22,14 +21,16 @@ func (s *cycle) saveFailure(ctx context.Context, work *jobs.Work, state Checkpoi
 	if _, deferred := errors.AsType[*deferredRow](failure); deferred || !recordsFailure(ctx, failure) {
 		return failure
 	}
-	saveErr := work.SaveCheckpoint(s.outageRetry(state, failure), func(ctx context.Context, tx jobs.Tx) (json.RawMessage, error) {
+	next := s.outageRetry(state, failure)
+	saveErr := work.Save(func(ctx context.Context, tx jobs.Tx) (jobs.Progress, error) {
 		if err := recordCoverageError(ctx, tx, work.AccountID, s.spec.Name, s.coverageMessage(failure)); err != nil {
-			return nil, err
+			return jobs.Progress{}, err
 		}
 		if state.Outage == (outageState{}) && s.calls == (callTotals{}) && !s.requests.seen {
-			return nil, nil
+			return jobs.Progress{NextRun: next}, nil
 		}
-		return s.encodeProgress(state)
+		body, err := s.encodeProgress(state)
+		return jobs.Progress{Checkpoint: body, NextRun: next}, err
 	})
 	if saveErr != nil {
 		return errors.Join(stageFailure(stageCheckpoint, telemetry.WrapCause("record sync coverage failure", saveErr)), failure)

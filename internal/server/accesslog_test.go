@@ -10,22 +10,23 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Su3h7aM/olist-mcp/internal/policy"
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
 type fakeAccessLogStore struct {
 	mu        sync.Mutex
-	batches   [][]AccessLogEntry
+	batches   [][]policy.AccessLogEntry
 	insertErr error
 }
 
-func (f *fakeAccessLogStore) InsertAccessLogs(_ context.Context, entries []AccessLogEntry) error {
+func (f *fakeAccessLogStore) InsertAccessLogs(_ context.Context, entries []policy.AccessLogEntry) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.insertErr != nil {
 		return f.insertErr
 	}
-	copied := make([]AccessLogEntry, len(entries))
+	copied := make([]policy.AccessLogEntry, len(entries))
 	copy(copied, entries)
 	f.batches = append(f.batches, copied)
 	return nil
@@ -45,8 +46,8 @@ func TestAccessLoggerDropsWhenFullOrWriteFails(t *testing.T) {
 	})
 
 	// Before Run starts, buffer holds 1 item; the 2nd drops without blocking.
-	al.Record(AccessLogEntry{RequestID: "r1"})
-	al.Record(AccessLogEntry{RequestID: "r2"})
+	al.Record(policy.AccessLogEntry{RequestID: "r1"})
+	al.Record(policy.AccessLogEntry{RequestID: "r2"})
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})

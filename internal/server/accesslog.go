@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Su3h7aM/olist-mcp/internal/policy"
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
@@ -18,32 +19,9 @@ const (
 	accessLogWriteTimeout         = 5 * time.Second
 )
 
-// AccessLogEntry is one API request recorded for the access_log table (D0046).
-type AccessLogEntry struct {
-	OccurredAt     time.Time
-	RequestID      string
-	CredentialID   *string
-	CredentialName string
-	TokenPrefix    string
-	ClientIP       string
-	AccountSlug    string
-	OperationID    string
-	Method         string
-	Path           string
-	QueryString    string
-	FixedFilters   map[string][]string
-	Status         int
-	ErrorCode      string
-	Attempts       int
-	ReadSource     string
-	ReadThroughs   int
-	DurationMs     float64
-	ResponseBytes  int64
-}
-
 // AccessLogStore persists batched access-log rows and purges expired rows.
 type AccessLogStore interface {
-	InsertAccessLogs(ctx context.Context, entries []AccessLogEntry) error
+	InsertAccessLogs(ctx context.Context, entries []policy.AccessLogEntry) error
 	PurgeAccessLogs(ctx context.Context, before time.Time) (int64, error)
 }
 
@@ -73,7 +51,7 @@ type AccessLogger struct {
 
 	mu     sync.RWMutex
 	closed bool
-	ch     chan AccessLogEntry
+	ch     chan policy.AccessLogEntry
 }
 
 // NewAccessLogger creates an AccessLogger and registers its drop counter
@@ -111,13 +89,13 @@ func NewAccessLogger(store AccessLogStore, metrics *telemetry.Registry, logger *
 		retention:     cfg.Retention,
 		purgeInterval: cfg.PurgeInterval,
 		now:           cfg.Now,
-		ch:            make(chan AccessLogEntry, cfg.BufferSize),
+		ch:            make(chan policy.AccessLogEntry, cfg.BufferSize),
 	}
 }
 
 // Record enqueues one access-log entry without blocking. If the buffer is full
 // or the logger has stopped, the row is dropped and counted.
-func (a *AccessLogger) Record(entry AccessLogEntry) {
+func (a *AccessLogger) Record(entry policy.AccessLogEntry) {
 	if a == nil {
 		return
 	}
@@ -147,7 +125,7 @@ func (a *AccessLogger) Run(ctx context.Context) {
 
 	a.purge(ctx)
 
-	batch := make([]AccessLogEntry, 0, a.batchSize)
+	batch := make([]policy.AccessLogEntry, 0, a.batchSize)
 	flush := func() {
 		if len(batch) == 0 {
 			return

@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
-	"github.com/Su3h7aM/olist-mcp/internal/proxy"
 	"github.com/Su3h7aM/olist-mcp/internal/ratelimit"
+	"github.com/Su3h7aM/olist-mcp/internal/retry"
 )
 
 // Proxy holds the settings of the read proxy and of its upstream requests. The
@@ -19,7 +19,7 @@ type Proxy struct {
 	// Budget is the request budget of each account (D0032).
 	Budget ratelimit.Config
 	// Retry bounds the retries of one caller request.
-	Retry proxy.RetryPolicy
+	Retry retry.Policy
 	// RequestTimeout limits one caller request, with all waits and attempts.
 	RequestTimeout time.Duration
 	// UpstreamTimeout limits one upstream attempt.
@@ -50,7 +50,7 @@ func defaultBudget() ratelimit.Config {
 func defaultProxy() Proxy {
 	return Proxy{
 		Budget: defaultBudget(),
-		Retry: proxy.RetryPolicy{
+		Retry: retry.Policy{
 			Attempts:  3,
 			BaseDelay: 500 * time.Millisecond,
 			MaxDelay:  10 * time.Second,

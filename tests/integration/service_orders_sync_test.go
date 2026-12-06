@@ -25,7 +25,7 @@ func TestServiceOrderSync(t *testing.T) {
 	operation, _ := catalog.ByID(replica.ListServiceOrders)
 	partition, _ := operation.QueryParameter("situacao")
 	var requested []string
-	handlers := replicasync.Handlers(pool, func(_ context.Context, account string, req olist.Request) (*olist.Response, error) {
+	handlers := syncTestHandlers(pool, func(_ context.Context, account string, req olist.Request) (*olist.Response, error) {
 		query, err := url.ParseQuery(req.RawQuery)
 		status := query.Get("situacao")
 		if account != firstReplicaAccount || req.Path != "/ordem-servico" || err != nil ||

@@ -53,7 +53,7 @@ func TestSyncPendingDetailsResumeNewestFirst(t *testing.T) {
 		t.Helper()
 		runCtx, stop := context.WithTimeout(ctx, 5*time.Second)
 		defer stop()
-		handler := replicasync.HandlersWithLogger(pool, fetch, logger)[kind]
+		handler := replicasync.Handlers(pool, fetch, replicasync.Options{Logger: logger})[kind]
 		config := jobs.DefaultConfig()
 		config.PollInterval, config.RetryBase = 5*time.Millisecond, time.Millisecond
 		config.OnFailure = func(_ jobs.Job, err error) {

@@ -20,32 +20,22 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/policy"
 	"github.com/Su3h7aM/olist-mcp/internal/ratelimit"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
+	"github.com/Su3h7aM/olist-mcp/internal/retry"
 	"github.com/Su3h7aM/olist-mcp/internal/writes"
-)
-
-var (
-	// ErrAccountNotFound is the error of Accounts for an unknown slug.
-	ErrAccountNotFound = errors.New("proxy: account not found")
-	// ErrNotAuthorized is the error of TokenSource for an account that needs a
-	// new authorization.
-	ErrNotAuthorized = errors.New("proxy: account is not authorized")
-	// ErrTemporary is the error of TokenSource when the provider cannot give a
-	// token now and a later request can work (D0039).
-	ErrTemporary = errors.New("proxy: no token can be obtained now")
 )
 
 // Accounts finds the registered accounts.
 type Accounts interface {
-	// BySlug returns the account with the slug, in any status. The error
-	// matches ErrAccountNotFound when no account has the slug.
-	BySlug(ctx context.Context, slug string) (accounts.Account, error)
+	// AccountBySlug returns the account with the slug, in any status. The error
+	// matches accounts.ErrNotFound when no account has the slug.
+	AccountBySlug(ctx context.Context, slug string) (accounts.Account, error)
 }
 
 // TokenSource gives the access tokens of the accounts (D0037).
 type TokenSource interface {
-	// Token returns a valid access token. The error matches ErrNotAuthorized
+	// Token returns a valid access token. The error matches accounts.ErrNotAuthorized
 	// when only a new authorization of the account can give one, and
-	// ErrTemporary when the provider fails for the moment.
+	// accounts.ErrTemporary when the provider fails for the moment.
 	Token(ctx context.Context, accountID string) (string, error)
 	// Rejected reports that Olist answered 401 to the token. The next call to
 	// Token must not return it again if a different token can be obtained.
@@ -64,7 +54,7 @@ type Options struct {
 	// ReplicaReadFailed reports a replica read error before the live fallback.
 	ReplicaReadFailed func(context.Context)
 	WriteLog          *writes.Log
-	Retry             RetryPolicy
+	Retry             retry.Policy
 	// Timeout limits one caller request, with all its waits and attempts.
 	Timeout time.Duration
 	// Jitter returns a random duration from zero up to, but not including, its
@@ -89,7 +79,7 @@ type Handler struct {
 	replicaRecorder   ReplicaRecorder
 	replicaReadFailed func(context.Context)
 	writer            *writes.Service
-	retry             RetryPolicy
+	retry             retry.Policy
 	timeout           time.Duration
 	jitter            func(time.Duration) time.Duration
 	now               func() time.Time
@@ -273,13 +263,13 @@ func policyFailure(err error) *failure {
 // activeAccount resolves a slug to an account that can read from Olist. It also
 // returns an account that exists but cannot read.
 func (h *Handler) activeAccount(ctx context.Context, slug string) (accounts.Account, *failure) {
-	account, err := h.accounts.BySlug(ctx, slug)
+	account, err := h.accounts.AccountBySlug(ctx, slug)
 	switch {
 	case err == nil && account.Status == accounts.StatusActive:
 		return account, nil
 	case err == nil:
 		return account, errAccountInactive.because(nil)
-	case errors.Is(err, ErrAccountNotFound):
+	case errors.Is(err, accounts.ErrNotFound):
 		return accounts.Account{}, errNoAccount.because(nil)
 	case ctx.Err() != nil:
 		return accounts.Account{}, contextFailure(ctx).because(err)

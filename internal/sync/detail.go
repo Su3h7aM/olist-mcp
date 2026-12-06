@@ -44,8 +44,9 @@ func (s cycle) runDetail(ctx context.Context, work *jobs.Work) (err error) {
 		// A list published a newer generation under this run. The rows it
 		// stored are still pending, so picking the next one retries cleanly.
 		state.Outage = s.requests.after(state.Outage)
-		if restartErr := work.SaveCheckpoint(now.Add(sweepRetry), func(context.Context, jobs.Tx) (json.RawMessage, error) {
-			return encodeCheckpoint(state)
+		if restartErr := work.Save(func(context.Context, jobs.Tx) (jobs.Progress, error) {
+			body, err := encodeCheckpoint(state)
+			return jobs.Progress{Checkpoint: body, NextRun: now.Add(sweepRetry)}, err
 		}); restartErr != nil {
 			return stageFailure(stageCheckpoint, telemetry.WrapCause("record sync detail retry", restartErr))
 		}

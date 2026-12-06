@@ -3,6 +3,7 @@ package oauth
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
@@ -14,7 +15,8 @@ import (
 // The error matches ErrNotAuthorized or ErrReauthorizationRequired when only a
 // new consent can give a token, and ErrRefreshUnavailable when a later call can
 // succeed.
-func (m *Manager) Token(ctx context.Context, accountID string) (string, error) {
+func (m *Manager) Token(ctx context.Context, accountID string) (_ string, resultErr error) {
+	defer func() { resultErr = accountError(resultErr) }()
 	state, err := m.activeState(ctx, accountID)
 	if err != nil {
 		return "", err
@@ -49,7 +51,8 @@ func (m *Manager) Token(ctx context.Context, accountID string) (string, error) {
 // Rejected reports that Olist answered 401 to an access token. It refreshes the
 // pair only while that token is still the stored one, so that many rejections
 // of one token cause one refresh.
-func (m *Manager) Rejected(ctx context.Context, accountID, rejectedToken string) error {
+func (m *Manager) Rejected(ctx context.Context, accountID, rejectedToken string) (resultErr error) {
+	defer func() { resultErr = accountError(resultErr) }()
 	state, err := m.activeState(ctx, accountID)
 	if err != nil {
 		return err
@@ -58,6 +61,17 @@ func (m *Manager) Rejected(ctx context.Context, accountID, rejectedToken string)
 		return nil
 	}
 	return m.refresh(ctx, tokenRef(accountID, state))
+}
+
+func accountError(err error) error {
+	switch {
+	case errors.Is(err, ErrNotAuthorized), errors.Is(err, ErrReauthorizationRequired):
+		return fmt.Errorf("%w: %w", accounts.ErrNotAuthorized, err)
+	case errors.Is(err, ErrRefreshUnavailable):
+		return fmt.Errorf("%w: %w", accounts.ErrTemporary, err)
+	default:
+		return err
+	}
 }
 
 // activeState returns the token state of an account that can use its tokens.

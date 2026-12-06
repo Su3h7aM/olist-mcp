@@ -38,7 +38,7 @@ func TestGrowingListSweepPublishes(t *testing.T) {
 		return growingOrderPage(t, offset, 295+len(offsets)), nil
 	}
 	kind := replicasync.JobKind(replica.Orders)
-	handlers := replicasync.HandlersWithClock(pool, fetch, time.Now)
+	handlers := syncTestHandlers(pool, fetch, time.Now)
 	if _, err := queue.Enqueue(ctx, jobs.Request{Kind: kind, AccountID: firstReplicaAccount, IdempotencyKey: kind}); err != nil {
 		t.Fatal(err)
 	}

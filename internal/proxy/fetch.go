@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 	"github.com/Su3h7aM/olist-mcp/internal/jobs"
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
 	"github.com/Su3h7aM/olist-mcp/internal/policy"
@@ -240,9 +241,9 @@ func tokenFailure(ctx context.Context, err error) *failure {
 	switch {
 	case ctx.Err() != nil:
 		return contextFailure(ctx).because(err)
-	case errors.Is(err, ErrNotAuthorized):
+	case errors.Is(err, accounts.ErrNotAuthorized):
 		return errAccountInactive.because(err)
-	case errors.Is(err, ErrTemporary):
+	case errors.Is(err, accounts.ErrTemporary):
 		return errUnavailable.because(err)
 	}
 	return errTokenUnavailable.because(err)
