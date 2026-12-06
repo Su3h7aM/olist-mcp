@@ -8,15 +8,17 @@ import (
 	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
+	"github.com/Su3h7aM/olist-mcp/internal/jobs"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 	replicasync "github.com/Su3h7aM/olist-mcp/internal/sync"
 )
 
-// SyncStore reads the accounts and what the sync recorded about them.
+// SyncStore reads and manages the recorded sync state.
 type SyncStore interface {
 	AccountSummaries(context.Context) ([]storage.AccountSummary, error)
 	ReplicaCoverage(context.Context) ([]storage.Coverage, error)
+	RetryUnavailableResource(context.Context, string, string, []string, storage.AuditEvent) error
 	PausedAccounts(context.Context) ([]string, error)
 	SyncJobs(context.Context) ([]storage.SyncJob, error)
 	ReplicaCounts(context.Context) ([]storage.ReplicaCount, error)
@@ -30,12 +32,27 @@ const (
 	minRateWindow = time.Minute
 )
 
-// Sync tells how complete and current the replica is (ARCH.md, Replica:
-// coverage). It changes nothing.
+// Sync reports replica coverage and lets an operator retry refused resources.
 type Sync struct{ store SyncStore }
 
 // NewSync creates a sync status service backed by store.
 func NewSync(store SyncStore) *Sync { return &Sync{store: store} }
+
+// RetryUnavailableResource schedules an immediate retry for a refused resource.
+func (s *Sync) RetryUnavailableResource(ctx context.Context, actor Actor, slug, resource string) error {
+	if err := validateSlug(slug); err != nil {
+		return err
+	}
+	spec, ok := replica.ResourceByName(resource)
+	if !ok {
+		return FormError{"resource", "Select a sync resource."}
+	}
+	kinds := []string{}
+	if list := replicasync.JobKind(spec.Resource); list != "" {
+		kinds = append(kinds, list, replicasync.DetailJobKind(spec.Resource))
+	}
+	return s.store.RetryUnavailableResource(ctx, slug, resource, kinds, actor.audit("account.sync_retry"))
+}
 
 // SyncState is how complete and current one resource of one account is.
 type SyncState string
@@ -59,6 +76,7 @@ type SyncFailure string
 const (
 	SyncNoFailure             SyncFailure = ""
 	SyncFailed                SyncFailure = "failed"
+	SyncUnavailable           SyncFailure = "unavailable"
 	SyncAuthorizationRequired SyncFailure = "authorization"
 )
 
@@ -75,6 +93,8 @@ type ResourceSync struct {
 	// DetailAge is the age of the oldest check for a listed record.
 	DetailAge *time.Duration
 	Failure   SyncFailure
+	// DependencyUnavailable records a refused related read of a scheduled resource.
+	DependencyUnavailable bool
 	// Records is the number of records in the replica.
 	Records int64
 	// Backoff is the number of records that wait to retry after a failure.
@@ -161,19 +181,24 @@ func (a AccountSync) Health() SyncHealth {
 	if slices.ContainsFunc(a.Resources, ResourceSync.Failing) {
 		return HealthFailing
 	}
-	count := func(state SyncState) (n int) {
-		for _, resource := range a.Resources {
-			if resource.State == state {
-				n++
-			}
+	current, notStarted, available := 0, 0, 0
+	for _, resource := range a.Resources {
+		if resource.Failure == SyncUnavailable {
+			continue
 		}
-		return n
+		available++
+		switch resource.State {
+		case SyncCurrent:
+			current++
+		case SyncNotStarted:
+			notStarted++
+		}
 	}
 	switch {
-	case count(SyncCurrent) == len(a.Resources):
-		return HealthCurrent
-	case count(SyncNotStarted) == len(a.Resources):
+	case notStarted == available:
 		return HealthNotStarted
+	case current == available:
+		return HealthCurrent
 	}
 	return HealthLoading
 }
@@ -187,12 +212,14 @@ func (a AccountSync) NeedsAttention() bool {
 }
 
 // Failing reports a failed sync or old data.
-func (r ResourceSync) Failing() bool { return r.Failure == SyncFailed || r.State == SyncBehind }
+func (r ResourceSync) Failing() bool {
+	return r.Failure != SyncUnavailable && (r.Failure == SyncFailed || r.State == SyncBehind)
+}
 
 // DataAge is the age of the oldest behind resource; ok is false when none is behind.
 func (a AccountSync) DataAge() (age time.Duration, ok bool) {
 	for _, resource := range a.Resources {
-		if resource.State == SyncBehind && resource.LastSync != nil {
+		if resource.Failure != SyncUnavailable && resource.State == SyncBehind && resource.LastSync != nil {
 			age, ok = max(age, resource.Lag), true
 		}
 	}
@@ -222,8 +249,13 @@ func (s *Sync) Status(ctx context.Context, now time.Time) ([]AccountSync, error)
 		return nil, err
 	}
 	rows := make(map[syncKey]storage.Coverage, len(coverage))
+	dependents := make(map[string][]ResourceSync)
 	for _, row := range coverage {
 		rows[syncKey{row.AccountID, row.Resource}] = row
+		if spec, ok := replica.ResourceByName(row.Resource); ok && spec.ListOperation == "" &&
+			(row.DependencyUnavailable || row.LastError == jobs.ResourceUnavailableReason) {
+			dependents[row.AccountID] = append(dependents[row.AccountID], ResourceSync{Resource: row.Resource, Failure: SyncUnavailable})
+		}
 	}
 	records := make(map[syncKey]storage.ReplicaCount, len(counts))
 	for _, count := range counts {
@@ -247,7 +279,17 @@ func (s *Sync) Status(ctx context.Context, now time.Time) ([]AccountSync, error)
 				age := max(now.Sub(*count.OldestPending), 0)
 				status.PendingAge = &age
 			}
-			status.Jobs = failures[at]
+			for _, failure := range failures[at] {
+				if failure.Error != jobs.ResourceUnavailableReason {
+					status.Jobs = append(status.Jobs, failure)
+				} else if status.Failure == SyncNoFailure {
+					status.Failure = SyncUnavailable
+				}
+			}
+			if status.Failure == SyncUnavailable {
+				result[i].Resources = append(result[i].Resources, status)
+				continue
+			}
 			if checkpoint, ok := checkpoints[at]; ok {
 				if total, known := checkpoint.ReportedTotal(); known {
 					status.OlistTotal = &total
@@ -269,6 +311,7 @@ func (s *Sync) Status(ctx context.Context, now time.Time) ([]AccountSync, error)
 			}
 			result[i].Resources = append(result[i].Resources, status)
 		}
+		result[i].Resources = append(result[i].Resources, dependents[account.ID]...)
 	}
 	return result, nil
 }
@@ -344,6 +387,7 @@ func (s *Sync) estimate(ctx context.Context, load *Load, accountID string, resou
 
 func resourceSync(resource replica.Resource, row storage.Coverage, count storage.ReplicaCount, now time.Time) ResourceSync {
 	status := ResourceSync{Resource: resource.Name, State: SyncIncomplete, LastSync: row.ListObservedAt, Failure: syncFailure(row.LastError)}
+	status.DependencyUnavailable = row.DependencyUnavailable
 	status.ListComplete = row.ListReady && row.ListObservedAt != nil
 	status.DetailsComplete = status.ListComplete && count.Pending == 0
 	if count.OldestDetailCheck != nil {
@@ -368,6 +412,8 @@ func syncFailure(recorded string) SyncFailure {
 	switch recorded {
 	case "":
 		return SyncNoFailure
+	case jobs.ResourceUnavailableReason:
+		return SyncUnavailable
 	case replica.CoverageAuthorizationRequired:
 		return SyncAuthorizationRequired
 	}

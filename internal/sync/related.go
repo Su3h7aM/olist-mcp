@@ -36,43 +36,51 @@ func (s *cycle) loadRelated(ctx context.Context, work *jobs.Work, state Checkpoi
 		state.Related = nil
 		return s.save(work, state, now, false, nil)
 	}
-	ids, err := relatedPathIDs(request)
+	resource := request.Resource
+	if resource == "" {
+		// A checkpoint that was saved before reads named their resource.
+		resource = s.spec.Name
+	}
+	blocked, err := s.dependencyBlocked(ctx, work.AccountID, resource, request.Operation)
 	if err != nil {
 		return err
 	}
-	revision, err := replica.ReserveRevision(ctx, s.pool)
-	if err != nil {
-		return err
-	}
-	body, status, err := s.collection(ctx, work.AccountID, request.Operation, ids, false, nil)
-	res = &olist.Response{Status: status, Body: body}
-	if err != nil {
-		return err
+	var revision int64
+	var body []byte
+	answer := dependencyMissing
+	if !blocked {
+		ids, err := relatedPathIDs(request)
+		if err != nil {
+			return err
+		}
+		revision, err = replica.ReserveRevision(ctx, s.pool)
+		if err != nil {
+			return err
+		}
+		var status int
+		body, status, err = s.collection(ctx, work.AccountID, request.Operation, ids, false, nil)
+		res = &olist.Response{Status: status, Body: body}
+		if err != nil {
+			return err
+		}
+		answer = classifyDependency(status)
+		if answer == dependencyFailed {
+			return errUpstreamStatus
+		}
+		if err := s.recordDependencyAccess(ctx, work.AccountID, resource, request.Operation, answer); err != nil {
+			return err
+		}
 	}
 	pending.Reads = pending.Reads[1:]
 	state.Related = &pending
 	if len(pending.Reads) == 0 {
 		state.Related = nil
 	}
-	answer := classifyDependency(status)
-	if answer == dependencyFailed {
-		return errUpstreamStatus
-	}
 	// A missing or refused record keeps what the parent embeds.
 	loaded := answer == dependencyLoaded
-	resource := request.Resource
-	if resource == "" {
-		// A checkpoint that was saved before reads named their resource.
-		resource = s.spec.Name
-	}
 	return s.save(work, state, now, loaded, func(ctx context.Context, tx jobs.Tx) error {
 		if loaded {
 			if err := s.spec.Detail.StoreRelated(ctx, tx, work.AccountID, pending.ID, pending.Revision, request, revision, body); err != nil {
-				return err
-			}
-		}
-		if answer != dependencyMissing {
-			if err := recordDependencyAccess(ctx, tx, work.AccountID, resource, answer == dependencyRefused); err != nil {
 				return err
 			}
 		}

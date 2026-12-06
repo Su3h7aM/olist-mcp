@@ -2,12 +2,16 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/Su3h7aM/olist-mcp/internal/accounts"
+	"github.com/Su3h7aM/olist-mcp/internal/advisory"
+	"github.com/Su3h7aM/olist-mcp/internal/jobs"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
 )
 
@@ -22,22 +26,78 @@ type Coverage struct {
 	Lag *time.Duration
 	// LastError is the failure recorded since that cycle; empty when none.
 	LastError string
+	// DependencyUnavailable is true if a separate read recorded a refusal.
+	DependencyUnavailable bool
 }
 
 // ReplicaCoverage lists the coverage of every account and resource that the
 // sync started.
 func (s *Store) ReplicaCoverage(ctx context.Context) ([]Coverage, error) {
-	rows, err := s.pool.Query(ctx, `SELECT account_id::text,resource,initial_load_done,list_observed_at,lag,
- coalesce(last_error,''),list_revision IS NOT NULL
- FROM replica_coverage ORDER BY account_id,resource`)
+	rows, err := s.pool.Query(ctx, `SELECT account_id::text,resource,coalesce(initial_load_done,false),list_observed_at,lag,
+ coalesce(last_error,''),list_revision IS NOT NULL,probes.account_id IS NOT NULL
+ FROM replica_coverage FULL JOIN (SELECT DISTINCT account_id,resource FROM replica_dependency_probes) probes USING (account_id,resource)
+ ORDER BY account_id,resource`)
 	if err != nil {
 		return nil, fmt.Errorf("list replica coverage: %w", err)
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Coverage, error) {
 		var coverage Coverage
 		err := row.Scan(&coverage.AccountID, &coverage.Resource, &coverage.InitialLoadDone,
-			&coverage.ListObservedAt, &coverage.Lag, &coverage.LastError, &coverage.ListReady)
+			&coverage.ListObservedAt, &coverage.Lag, &coverage.LastError, &coverage.ListReady, &coverage.DependencyUnavailable)
 		return coverage, err
+	})
+}
+
+// ErrSyncNotUnavailable means the resource cannot be retried in its current state.
+var ErrSyncNotUnavailable = errors.New("sync resource is no longer available for retry")
+
+// RetryUnavailableResource clears the refusal and brings scheduled jobs forward.
+func (s *Store) RetryUnavailableResource(ctx context.Context, slug, resource string, kinds []string, event AuditEvent) error {
+	return s.audited(ctx, event, func(tx pgx.Tx, event *AuditEvent) error {
+		var account string
+		err := tx.QueryRow(ctx, `SELECT id::text FROM accounts WHERE slug=$1`, slug).Scan(&account)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		// A worker must finish recording its response before the retry can clear it.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1,hashtext($2))`, advisory.JobAccount, account); err != nil {
+			return err
+		}
+		var status accounts.Status
+		var paused bool
+		if err := tx.QueryRow(ctx, `SELECT status, EXISTS (SELECT FROM job_pauses WHERE account_id=$1) FROM accounts WHERE id=$1 FOR UPDATE`, account).Scan(&status, &paused); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrNotFound
+			}
+			return err
+		}
+		if status != accounts.StatusActive || paused {
+			return ErrSyncNotUnavailable
+		}
+		coverage, err := tx.Exec(ctx, `UPDATE replica_coverage SET last_error=NULL
+ WHERE account_id=$1 AND resource=$2 AND last_error=$3`, account, resource, jobs.ResourceUnavailableReason)
+		if err != nil {
+			return err
+		}
+		probes, err := tx.Exec(ctx, `DELETE FROM replica_dependency_probes WHERE account_id=$1 AND resource=$2`, account, resource)
+		if err != nil {
+			return err
+		}
+		reset, err := tx.Exec(ctx, `UPDATE jobs SET state='pending',next_run_at=statement_timestamp(),attempts=0,last_error='',
+ lease_owner=NULL,lease_expires_at=NULL WHERE account_id=$1 AND kind=ANY($2) AND idempotency_key=kind
+ AND ($3 OR EXISTS (SELECT FROM jobs refused WHERE refused.account_id=$1 AND refused.kind=ANY($2)
+ AND refused.idempotency_key=refused.kind AND refused.last_error=$4))`, account, kinds, coverage.RowsAffected()+probes.RowsAffected() > 0, jobs.ResourceUnavailableReason)
+		if err != nil {
+			return err
+		}
+		if coverage.RowsAffected()+probes.RowsAffected()+reset.RowsAffected() == 0 {
+			return ErrSyncNotUnavailable
+		}
+		event.Target = account
+		return nil
 	})
 }
 

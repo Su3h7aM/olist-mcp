@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
+	"github.com/Su3h7aM/olist-mcp/internal/jobs"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 	replicasync "github.com/Su3h7aM/olist-mcp/internal/sync"
@@ -34,6 +35,10 @@ func (s syncStore) AccountSummaries(context.Context) ([]storage.AccountSummary, 
 
 func (s syncStore) ReplicaCoverage(context.Context) ([]storage.Coverage, error) {
 	return s.coverage, nil
+}
+
+func (s syncStore) RetryUnavailableResource(context.Context, string, string, []string, storage.AuditEvent) error {
+	return s.err
 }
 
 func (s syncStore) PausedAccounts(context.Context) ([]string, error) { return s.paused, s.err }
@@ -68,6 +73,7 @@ func TestSyncStatusStates(t *testing.T) {
 		"no row":         {state: SyncNotStarted},
 		"first load":     {row: &storage.Coverage{}, state: SyncIncomplete},
 		"failed load":    {row: &storage.Coverage{LastError: replica.CoverageSyncFailed}, state: SyncIncomplete, failure: SyncFailed},
+		"unavailable":    {row: &storage.Coverage{LastError: jobs.ResourceUnavailableReason}, state: SyncIncomplete, failure: SyncUnavailable},
 		"current":        {row: &storage.Coverage{InitialLoadDone: true, ListObservedAt: ago(time.Minute), Lag: took(time.Second)}, state: SyncCurrent, lag: time.Minute},
 		"at the limit":   {row: &storage.Coverage{InitialLoadDone: true, ListObservedAt: ago(limit), Lag: took(time.Second)}, state: SyncCurrent, lag: limit},
 		"old sync":       {row: &storage.Coverage{InitialLoadDone: true, ListObservedAt: ago(limit + time.Second)}, state: SyncBehind, lag: limit + time.Second},
@@ -309,5 +315,13 @@ func TestSyncStatusPendingBackoffAndJobFailures(t *testing.T) {
 	}
 	if other := status[0].Resources[1]; other.PendingAge != nil || other.Jobs != nil {
 		t.Errorf("another resource = %+v", other)
+	}
+}
+
+func TestRefusedRelatedReadKeepsScheduledResourceCurrent(t *testing.T) {
+	now := time.Now()
+	status := resourceSync(replica.Orders, storage.Coverage{ListReady: true, ListObservedAt: &now, DependencyUnavailable: true}, storage.ReplicaCount{}, now)
+	if status.State != SyncCurrent || status.Failure != SyncNoFailure || !status.DependencyUnavailable || status.Failing() {
+		t.Fatalf("sync status = %+v", status)
 	}
 }

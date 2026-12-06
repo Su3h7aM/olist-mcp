@@ -23,8 +23,9 @@ const (
 type demoSync struct {
 	// age is the time since the last complete sync; zero when the initial load
 	// did not finish.
-	age    time.Duration
-	failed bool
+	age         time.Duration
+	failed      bool
+	unavailable bool
 	// reauthorize records that Olist asked for a new authorization.
 	reauthorize bool
 	// records is the number of listed records in the replica.
@@ -63,11 +64,13 @@ func seedSync(ctx context.Context, pool *pgxpool.Pool, ids map[string]string) er
 		}
 	}
 	mixed := map[replica.Resource]demoSync{
-		replica.Orders:      {age: 5 * time.Hour, failed: true, records: 4210},
-		replica.Receivables: {age: 7 * time.Minute, records: 980},
-		replica.Contacts:    {stage: ordersync.StageDetail, records: 655, total: 655, loaded: 270, recent: 55},
-		replica.Products:    {age: 9 * time.Minute, records: 312},
-		replica.Payables:    {age: 12 * time.Hour, records: 90},
+		replica.Orders:                           {age: 5 * time.Hour, failed: true, records: 4210},
+		replica.Receivables:                      {age: 7 * time.Minute, records: 980},
+		replica.Contacts:                         {stage: ordersync.StageDetail, records: 655, total: 655, loaded: 270, recent: 55},
+		replica.Products:                         {age: 9 * time.Minute, records: 312},
+		replica.Payables:                         {age: 12 * time.Hour, records: 90},
+		replica.SyncedResource("services"):       {unavailable: true},
+		replica.SyncedResource("service_orders"): {unavailable: true},
 	}
 	resources := replica.SyncedResources()
 	for i, resource := range resources[:min(30, len(resources))] {
@@ -172,6 +175,8 @@ func seedResource(ctx context.Context, pool *pgxpool.Pool, account string, resou
 	switch {
 	case state.reauthorize:
 		lastError = replica.CoverageAuthorizationRequired
+	case state.unavailable:
+		lastError = jobs.ResourceUnavailableReason
 	case state.failed:
 		lastError = resource.SyncFailure()
 	}

@@ -18,7 +18,11 @@ import (
 
 const cleanupTimeout = 5 * time.Second
 
-const unavailableBackoff = 6 * time.Hour
+// ResourceProbeInterval is the wait before probing a refused Olist resource.
+const ResourceProbeInterval = 7 * 24 * time.Hour
+
+// ResourceUnavailableReason is the fixed reason stored for an Olist refusal.
+const ResourceUnavailableReason = "Olist resource not available for account"
 
 // ErrLeaseLost means the worker can no longer commit work for this job.
 var ErrLeaseLost = telemetry.NewCause("job lease lost")
@@ -27,7 +31,7 @@ var ErrLeaseLost = telemetry.NewCause("job lease lost")
 var ErrPauseAccount = telemetry.NewCause("pause job account")
 
 // ErrResourceUnavailable means the account cannot access a sync resource.
-var ErrResourceUnavailable = telemetry.NewCause("Olist resource not available for account")
+var ErrResourceUnavailable = telemetry.NewCause(ResourceUnavailableReason)
 
 // Request describes a job. A zero NextRun makes the job ready now.
 type Request struct {
@@ -319,10 +323,7 @@ func (l *lease) finish(ctx context.Context, result error, config Config) error {
 	defer rollback(tx)
 	pause := errors.Is(result, ErrPauseAccount)
 	unavailable := errors.Is(result, ErrResourceUnavailable)
-	delay := config.backoff(l.job.Attempts)
-	if unavailable {
-		delay = unavailableBackoff
-	}
+	delay := config.failureBackoff(l.job.Attempts, unavailable)
 	if pause {
 		if err := setPaused(ctx, tx, l.job.AccountID, true); err != nil {
 			return err
@@ -364,4 +365,11 @@ func failureReason(err error) string {
 	default:
 		return "handler failed"
 	}
+}
+
+func (c Config) failureBackoff(attempts int, unavailable bool) time.Duration {
+	if unavailable {
+		return ResourceProbeInterval
+	}
+	return c.backoff(attempts)
 }

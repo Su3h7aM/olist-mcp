@@ -1,6 +1,7 @@
 package web
 
 import (
+	"errors"
 	"net/http"
 	"slices"
 	"strconv"
@@ -26,6 +27,29 @@ func (d dashboard) syncPage(w http.ResponseWriter, r *http.Request, current sess
 
 // syncDetailPage is the sync of one account, in a dialog over the Sync list.
 func (d dashboard) syncDetailPage(w http.ResponseWriter, r *http.Request, current session) {
+	d.showSyncDetail(w, r, current, http.StatusOK, "")
+}
+
+func (d dashboard) retryUnavailableResource(w http.ResponseWriter, r *http.Request, current session) {
+	slug := r.PathValue("slug")
+	err := d.sync.RetryUnavailableResource(r.Context(), current.operator(r), slug, r.PostForm.Get("resource"))
+	var invalid admin.FormError
+	switch {
+	case err == nil:
+		d.setNotice(w, noticeSyncRetry, slug)
+		goTo(w, r, d.base+"/sync/"+slug)
+	case errors.Is(err, storage.ErrNotFound):
+		d.notFound(w, r)
+	case errors.As(err, &invalid):
+		d.showSyncDetail(w, r, current, http.StatusBadRequest, invalid.Message)
+	case errors.Is(err, storage.ErrSyncNotUnavailable):
+		d.showSyncDetail(w, r, current, http.StatusConflict, "This resource cannot be retried now.")
+	default:
+		serverError(w)
+	}
+}
+
+func (d dashboard) showSyncDetail(w http.ResponseWriter, r *http.Request, current session, status int, problem string) {
 	list, now, ok := d.loadSync(w, r)
 	if !ok {
 		return
@@ -36,15 +60,17 @@ func (d dashboard) syncDetailPage(w http.ResponseWriter, r *http.Request, curren
 		d.notFound(w, r)
 		return
 	}
+	account := list[at]
+	note := d.takeNotice(w, r, accountNames([]storage.AccountSummary{account.Account}))
 	view := rowDetail{
-		title: list[at].Account.Name,
+		title: account.Account.Name,
 		url:   d.base + "/sync/" + slug,
 		back:  d.base + "/sync",
 		width: components.SyncDetailDialog,
-		body:  syncDetail(d.base, current.csrf, list[at], now),
+		body:  syncDetail(d.base, current.csrf, account, now, note, problem),
 	}
 	d.showDetail(w, r, view, func(dialog templ.Component) {
-		render(w, r, http.StatusOK, syncView(d.base, current.csrf, view.title, list, now, dialog))
+		render(w, r, status, syncView(d.base, current.csrf, view.title, list, now, dialog))
 	})
 }
 
@@ -69,7 +95,7 @@ func (d dashboard) syncDetailLive(w http.ResponseWriter, r *http.Request, curren
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	patchLive(w, r, syncDetail(d.base, current.csrf, list[at], now))
+	patchLive(w, r, syncDetailContent(d.base, current.csrf, list[at], now))
 }
 
 // findSync is the index of the account in list, or -1.
@@ -128,8 +154,12 @@ type syncProgress struct {
 }
 
 func initialSyncProgress(account admin.AccountSync) syncProgress {
-	progress := syncProgress{total: int64(len(account.Resources))}
+	var progress syncProgress
 	for _, resource := range account.Resources {
+		if resource.Failure == admin.SyncUnavailable {
+			continue
+		}
+		progress.total++
 		switch resource.State {
 		case admin.SyncCurrent:
 			progress.current++
@@ -161,7 +191,10 @@ func (p syncProgress) attention() string {
 }
 
 // resourceLabel names a replica resource in words.
-func resourceLabel(resource string) string { return replica.SyncedResource(resource).Label }
+func resourceLabel(resource string) string {
+	spec, _ := replica.ResourceByName(resource)
+	return spec.Label
+}
 
 func syncRowStop(account admin.AccountSync) string {
 	if needsNewCredentials(account.Account) {
@@ -327,6 +360,22 @@ func syncNotices(account admin.AccountSync) []syncNotice {
 	return notices
 }
 
+func hasUnavailable(account admin.AccountSync) bool {
+	return slices.ContainsFunc(account.Resources, unavailableResource)
+}
+
+func unavailableResource(resource admin.ResourceSync) bool {
+	return resource.Failure == admin.SyncUnavailable || resource.DependencyUnavailable
+}
+
+func unavailableLabel(resource admin.ResourceSync) string {
+	label := resourceLabel(resource.Resource)
+	if resource.Failure != admin.SyncUnavailable {
+		return label + " (related data)"
+	}
+	return label
+}
+
 func syncStateLabel(state admin.SyncState) string {
 	switch state {
 	case admin.SyncCurrent:
@@ -355,7 +404,7 @@ func syncStateTone(state admin.SyncState) string {
 func syncFailureHelp(failure admin.SyncFailure, status accounts.Status) string {
 	const clearsOnRecovery = "This message clears when the sync works again."
 	switch {
-	case failure == admin.SyncNoFailure:
+	case failure == admin.SyncNoFailure || failure == admin.SyncUnavailable:
 	case status != accounts.StatusActive:
 		if failure != admin.SyncAuthorizationRequired {
 			return clearsOnRecovery

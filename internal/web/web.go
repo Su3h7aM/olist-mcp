@@ -88,6 +88,7 @@ func New(options Options) http.Handler {
 	mux.HandleFunc("GET /sync", d.authenticated(d.syncPage))
 	mux.HandleFunc("GET /sync/live", d.passive(d.syncLive))
 	mux.HandleFunc("GET /sync/{slug}", d.authenticated(d.syncDetailPage))
+	mux.HandleFunc("POST /sync/{slug}/retry", d.authenticated(d.retryUnavailableResource))
 	mux.HandleFunc("GET /sync/{slug}/live", d.passive(d.syncDetailLive))
 	mux.HandleFunc("GET /credentials", d.authenticated(d.credentialsHome))
 	mux.HandleFunc("GET /credentials/add", d.authenticated(d.addCredentialPage))

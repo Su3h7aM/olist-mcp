@@ -36,7 +36,7 @@ var (
 	// stock position. The names are exported for the tests that cross the window
 	// days, as StockItems is.
 	StockItemDeposits = Resource{Name: "stock_item_deposits"}
-	StockMovementLogs = Resource{Name: "stock_movement_logs"}
+	StockMovementLogs = Resource{Name: "stock_movement_logs", Label: "Stock movement logs"}
 )
 
 var (

@@ -88,6 +88,9 @@ func TestSyncStatusFollowsOrderSync(t *testing.T) {
 func TestForbiddenListBackoffAndRecovery(t *testing.T) {
 	pool := newOrderReplicaPool(t)
 	ctx := t.Context()
+	if _, err := pool.Exec(ctx, `UPDATE accounts SET status='active' WHERE id=$1`, firstReplicaAccount); err != nil {
+		t.Fatal(err)
+	}
 	queue := jobs.NewQueue(pool)
 	kind := ordersync.JobKind(replica.Orders)
 	if _, err := queue.Enqueue(ctx, jobs.Request{Kind: kind, AccountID: firstReplicaAccount, IdempotencyKey: kind}); err != nil {
@@ -128,7 +131,7 @@ func TestForbiddenListBackoffAndRecovery(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	want := telemetry.CauseText(jobs.ErrResourceUnavailable)
-	if err != nil || state != "pending" || attempts != 1 || next.Before(time.Now().Add(5*time.Hour)) || reason != want || coverage != want {
+	if err != nil || state != "pending" || attempts != 1 || time.Until(next) < jobs.ResourceProbeInterval-time.Minute || time.Until(next) > jobs.ResourceProbeInterval || reason != want || coverage != want {
 		t.Fatalf("state=%s attempts=%d next=%v reason=%q coverage=%q error=%v", state, attempts, next, reason, coverage, err)
 	}
 	if err := ordersync.TickSchedule(ctx, queue, firstReplicaAccount, []string{kind}, time.Now()); err != nil {
@@ -139,11 +142,11 @@ func TestForbiddenListBackoffAndRecovery(t *testing.T) {
 		t.Fatalf("tick changed backoff: %v %v", scheduled, err)
 	}
 	accounts, err := status.Status(ctx, time.Now())
-	if err != nil || accounts[0].Resources[0].Failure != admin.SyncFailed {
+	if err != nil || accounts[0].Resources[0].Failure != admin.SyncUnavailable {
 		t.Fatalf("status = %+v, error = %v", accounts, err)
 	}
 	recovered.Store(true)
-	if _, err := pool.Exec(ctx, `UPDATE jobs SET next_run_at=statement_timestamp() WHERE kind=$1 AND account_id=$2`, kind, firstReplicaAccount); err != nil {
+	if err := status.RetryUnavailableResource(ctx, admin.Actor{}, "first", replica.Orders.Name); err != nil {
 		t.Fatal(err)
 	}
 	for time.Now().Before(deadline) {

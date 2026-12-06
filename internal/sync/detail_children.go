@@ -21,6 +21,13 @@ func (s *cycle) loadChildren(ctx context.Context, account string, parentID, pare
 			(spec.Detail.StoreChild == nil && !windowed) {
 			return nil, telemetry.NewCause("invalid child collection")
 		}
+		blocked, err := s.dependencyBlocked(ctx, account, name, spec.Detail.Operation)
+		if err != nil {
+			return nil, err
+		}
+		if blocked {
+			continue
+		}
 		revision, err := replica.ReserveRevision(ctx, s.pool)
 		if err != nil {
 			return nil, err
@@ -33,7 +40,14 @@ func (s *cycle) loadChildren(ctx context.Context, account string, parentID, pare
 		if err != nil {
 			return nil, observationFailure(err, spec.Detail.Operation, nil, parentID, nil)
 		}
-		if answer := classifyDependency(status); answer != dependencyLoaded && answer != dependencyRefused {
+		answer := classifyDependency(status)
+		if err := s.recordDependencyAccess(ctx, account, name, spec.Detail.Operation, answer); err != nil {
+			return nil, err
+		}
+		if answer == dependencyRefused {
+			continue
+		}
+		if answer != dependencyLoaded {
 			return nil, observationFailure(errUpstreamStatus, spec.Detail.Operation, &olist.Response{Status: status}, parentID, nil)
 		}
 		children = append(children, observation{

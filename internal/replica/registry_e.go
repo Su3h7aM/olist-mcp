@@ -24,14 +24,14 @@ const (
 )
 
 var (
-	productCosts               = Resource{Name: "product_costs"}
+	productCosts               = Resource{Name: "product_costs", Label: "Product costs"}
 	productTags                = Resource{Name: "product_tags"}
 	productKitItems            = Resource{Name: "product_kit_items"}
 	productManufacturing       = Resource{Name: "product_manufacturing_items"}
 	productSuppliers           = Resource{Name: "product_suppliers"}
 	productManufacturingStages = Resource{Name: "product_manufacturing_stages"}
 	productAttachments         = Resource{Name: "product_attachments"}
-	productChangeLogs          = Resource{Name: "product_change_logs"}
+	productChangeLogs          = Resource{Name: "product_change_logs", Label: "Product change logs"}
 
 	// productQuantity is the numeric quantity of a kit line and of a production
 	// line. The row writers below use the same field as the read model, so the

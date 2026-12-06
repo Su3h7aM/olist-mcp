@@ -22,9 +22,6 @@ type observation struct {
 	bounds replica.WindowRange
 }
 
-// refused reports whether Olist refused the read. It has nothing to store.
-func (o observation) refused() bool { return classifyDependency(o.status) == dependencyRefused }
-
 func (o observation) failure(err error) error {
 	return observationFailure(err, o.operation, &olist.Response{Status: o.status}, o.id, nil)
 }
@@ -55,6 +52,10 @@ func (s *cycle) loadDependencies(ctx context.Context, account string, dependenci
 }
 
 func (s *cycle) reference(ctx context.Context, account string, dep replica.Dependency, spec replica.ResourceSpec) (_ *observation, failure error) {
+	blocked, err := s.dependencyBlocked(ctx, account, dep.Resource, spec.Detail.Operation)
+	if err != nil || blocked {
+		return nil, err
+	}
 	var res *olist.Response
 	operation := spec.Detail.Operation
 	defer func() { failure = observationFailure(failure, operation, res, dep.ID, nil) }()
@@ -68,13 +69,15 @@ func (s *cycle) reference(ctx context.Context, account string, dep replica.Depen
 		return nil, err
 	}
 	record := &observation{resource: dep.Resource, operation: operation, id: dep.ID, revision: revision, body: res.Body, status: res.Status}
-	switch classifyDependency(res.Status) {
-	case dependencyMissing:
-		return nil, nil
-	case dependencyRefused:
+	answer := classifyDependency(res.Status)
+	if err := s.recordDependencyAccess(ctx, account, dep.Resource, spec.Detail.Operation, answer); err != nil {
+		return nil, err
+	}
+	switch answer {
+	case dependencyMissing, dependencyRefused:
 		// An order grant from Olist can expose an embedded ref without letting the
 		// Gateway open the referenced resource on its own.
-		return record, nil
+		return nil, nil
 	case dependencyLoaded:
 		if replica.ReferenceID(res.Body) != dep.ID {
 			return nil, telemetry.NewCause("reference detail identity does not match the request")

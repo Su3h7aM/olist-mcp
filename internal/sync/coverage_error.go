@@ -55,19 +55,30 @@ func recordCoverageError(ctx context.Context, tx jobs.Tx, account, resource, mes
 	return err
 }
 
-// recordDependencyAccess keeps the answer of a dependency read on the coverage
-// of the resource that the route reads. A refusal records its reason. A
-// resource with a job of its own clears that reason with its own reads. For any
-// other resource, the next accepted read clears it.
-func recordDependencyAccess(ctx context.Context, tx jobs.Tx, account, resource string, refused bool) error {
-	reason := telemetry.CauseText(jobs.ErrResourceUnavailable)
-	if refused {
-		return recordCoverageError(ctx, tx, account, resource, reason)
-	}
-	if replica.SyncedResource(resource).Name != "" {
+// dependencyBlocked leaves stored children in place until this route can be probed.
+func (s *cycle) dependencyBlocked(ctx context.Context, account, resource, operation string) (bool, error) {
+	var blocked bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM replica_dependency_probes
+ WHERE account_id=$1 AND resource=$2 AND operation=$3 AND retry_at>statement_timestamp())`, account, resource, operation).Scan(&blocked)
+	return blocked, err
+}
+
+// recordDependencyAccess saves the refusal as soon as Olist answers. It must
+// survive a later failure in another read or in the parent store.
+func (s *cycle) recordDependencyAccess(ctx context.Context, account, resource, operation string, answer dependencyAnswer) error {
+	switch answer {
+	case dependencyRefused:
+		_, err := s.pool.Exec(ctx, `INSERT INTO replica_dependency_probes (account_id,resource,operation,retry_at)
+ VALUES ($1,$2,$3,statement_timestamp()+$4::interval)
+ ON CONFLICT (account_id,resource,operation) DO UPDATE SET retry_at=excluded.retry_at`, account, resource, operation, jobs.ResourceProbeInterval)
+		return err
+	case dependencyLoaded, dependencyMissing:
+		_, err := s.pool.Exec(ctx, `WITH cleared AS (
+ DELETE FROM replica_dependency_probes WHERE account_id=$1 AND resource=$2 AND operation=$3
+ ) UPDATE replica_coverage SET last_error=NULL WHERE account_id=$1 AND resource=$2 AND last_error=$4 AND $5`,
+			account, resource, operation, jobs.ResourceUnavailableReason, replica.SyncedResource(resource).Name == "")
+		return err
+	default:
 		return nil
 	}
-	_, err := tx.Exec(ctx, `UPDATE replica_coverage SET last_error=NULL
- WHERE account_id=$1 AND resource=$2 AND last_error=$3`, account, resource, reason)
-	return err
 }

@@ -151,7 +151,7 @@ func ensureDetailJobTx(ctx context.Context, tx jobs.Tx, account, kind string) er
 // checkpoint. Child pages and completed lists call it in their transaction.
 func wakeDetailJob(ctx context.Context, tx jobs.Tx, account, kind string, now time.Time) error {
 	_, err := tx.Exec(ctx, `UPDATE jobs SET next_run_at=$3
- WHERE account_id=$1 AND kind=$2 AND idempotency_key=$2 AND next_run_at>$3`, account, kind, now)
+ WHERE account_id=$1 AND kind=$2 AND idempotency_key=$2 AND next_run_at>$3 AND last_error<>$4`, account, kind, now, jobs.ResourceUnavailableReason)
 	return err
 }
 
@@ -217,7 +217,7 @@ func (s *cycle) clearCoverageError(ctx context.Context, tx jobs.Tx, work *jobs.W
 	_, err := tx.Exec(ctx, `UPDATE replica_coverage SET last_error=NULL
  WHERE account_id=$1 AND resource=$2 AND last_error IS NOT NULL AND ($3 OR (last_error NOT IN ($4,$5)
  AND NOT EXISTS (SELECT FROM replica_row_failures f WHERE f.account_id=$1 AND f.resource=$2)))`,
-		work.AccountID, s.spec.Resource.Name, readSucceeded, replica.CoverageAuthorizationRequired, telemetry.CauseText(jobs.ErrResourceUnavailable))
+		work.AccountID, s.spec.Resource.Name, readSucceeded, replica.CoverageAuthorizationRequired, jobs.ResourceUnavailableReason)
 	return err
 }
 

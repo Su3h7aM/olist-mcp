@@ -72,6 +72,11 @@ func handleReads(mux *http.ServeMux) {
 		mux.HandleFunc("GET "+path+"/{id}/recebimentos", handler)
 	}
 	mux.HandleFunc("GET /estoque/{id}", authorized(detail(stock)))
+	for _, path := range []string{"/servicos", "/ordem-servico"} {
+		mux.HandleFunc("GET "+path, authorized(func(w http.ResponseWriter, _ *http.Request, _ string, _ int) {
+			w.WriteHeader(http.StatusForbidden)
+		}))
+	}
 }
 
 func authorized(next func(w http.ResponseWriter, r *http.Request, client string, seed int)) http.HandlerFunc {

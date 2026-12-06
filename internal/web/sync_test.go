@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
+	"github.com/Su3h7aM/olist-mcp/internal/jobs"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 	replicasync "github.com/Su3h7aM/olist-mcp/internal/sync"
@@ -29,6 +31,7 @@ type syncStore struct {
 	counts []storage.ReplicaCount
 	// loaded is what each load saved recently.
 	loaded int64
+	retry  func(string, string, []string, storage.AuditEvent) error
 }
 
 func (s *syncStore) AccountSummaries(context.Context) ([]storage.AccountSummary, error) {
@@ -37,6 +40,10 @@ func (s *syncStore) AccountSummaries(context.Context) ([]storage.AccountSummary,
 
 func (s *syncStore) ReplicaCoverage(context.Context) ([]storage.Coverage, error) {
 	return s.coverage, nil
+}
+
+func (s *syncStore) RetryUnavailableResource(_ context.Context, slug, resource string, kinds []string, event storage.AuditEvent) error {
+	return s.retry(slug, resource, kinds, event)
 }
 
 func (s *syncStore) PausedAccounts(context.Context) ([]string, error) { return s.paused, nil }
@@ -363,5 +370,45 @@ func TestGroupedCounts(t *testing.T) {
 		if got := grouped(n); got != want {
 			t.Errorf("grouped(%d) = %q, want %q", n, got, want)
 		}
+	}
+}
+
+func TestSyncUnavailableRetry(t *testing.T) {
+	f, store := newSyncFixture(t)
+	account := summary("first", "First Store", accounts.StatusActive)
+	store.add(account, synced(time.Minute, ""))
+	services := replica.SyncedResource("services")
+	store.cover(account, services, synced(72*time.Hour, jobs.ResourceUnavailableReason))
+	store.cover(account, replica.StockMovementLogs, &storage.Coverage{DependencyUnavailable: true})
+	store.jobs = []storage.SyncJob{{AccountID: account.ID, Kind: replicasync.JobKind(services), LastError: jobs.ResourceUnavailableReason}}
+
+	body := f.detail(account.Slug)
+	mustContain(t, "unavailable resources", body, "Unavailable in Olist", "once a week", "Retry now", "Services", "Stock movement logs", `/operator/sync/first/retry`)
+	mustNotContain(t, "unavailable resources", body, "A sync attempt failed", "Attempt failed", jobs.ResourceUnavailableReason, "data is behind")
+
+	var calls int
+	store.retry = func(slug, resource string, kinds []string, event storage.AuditEvent) error {
+		calls++
+		if slug != account.Slug || resource != services.Name || !slices.Equal(kinds, []string{replicasync.JobKind(services), replicasync.DetailJobKind(services)}) || event.Action != "account.sync_retry" || event.ActorID == "" {
+			t.Errorf("retry = %q, %q, %v, %+v", slug, resource, kinds, event)
+		}
+		return nil
+	}
+	const path = "/sync/first/retry"
+	values := url.Values{"resource": {services.Name}}
+	if res := sendForm(f.handler, http.MethodPost, "/operator"+path, values, f.session); res.Code != http.StatusForbidden {
+		t.Errorf("missing CSRF token returned %d", res.Code)
+	}
+	if res := sendForm(f.handler, http.MethodPost, "/operator"+path, values); res.Code != http.StatusSeeOther || !strings.Contains(res.Header().Get("Location"), "/login") {
+		t.Errorf("missing session returned %d and %q", res.Code, res.Header().Get("Location"))
+	}
+	if code, _, _ := f.post(path, url.Values{"resource": {"invalid"}}); code != http.StatusBadRequest {
+		t.Errorf("invalid resource returned %d", code)
+	}
+	if calls != 0 {
+		t.Fatalf("invalid submissions called retry %d times", calls)
+	}
+	if code, target, _ := f.post(path, values); code != http.StatusSeeOther || target != "/operator/sync/first" || calls != 1 {
+		t.Errorf("retry returned %d, %q, with %d calls", code, target, calls)
 	}
 }

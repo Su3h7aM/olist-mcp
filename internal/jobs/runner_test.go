@@ -29,3 +29,12 @@ func TestFailureReasonOmitsErrorText(t *testing.T) {
 		t.Fatalf("unexpected deadline reason %q", got)
 	}
 }
+
+func TestUnavailableBackoffStartsOnFirstFailure(t *testing.T) {
+	config := DefaultConfig()
+	for _, attempts := range []int{0, 1, config.MaxAttempts - 1} {
+		if got := config.failureBackoff(attempts, true); got != 7*24*time.Hour {
+			t.Errorf("at attempt %d, probe delay = %s, want seven days", attempts+1, got)
+		}
+	}
+}

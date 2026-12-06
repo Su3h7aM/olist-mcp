@@ -127,7 +127,17 @@ templ syncBadge(account admin.AccountSync) {
 
 // syncDetail is everything about the sync of one account: why it does not run
 // with the next action, each resource, and the failed attempts.
-templ syncDetail(base, csrf string, account admin.AccountSync, now time.Time) {
+templ syncDetail(base, csrf string, account admin.AccountSync, now time.Time, note notice, problem string) {
+ @toasts(note)
+ if problem != "" {
+   <div class={ components.Section }>
+     @errorPanel("") { { problem } }
+   </div>
+ }
+ @syncDetailContent(base, csrf, account, now)
+}
+
+templ syncDetailContent(base, csrf string, account admin.AccountSync, now time.Time) {
 	{{
 		summary := account.Account
 		path := base + "/accounts/" + summary.Slug
@@ -171,9 +181,12 @@ templ syncDetail(base, csrf string, account admin.AccountSync, now time.Time) {
 				}
 			</div>
 		}
-		<ul class={ components.Separated, "divide-y" }>
+    @syncUnavailable(base, csrf, account)
+		<ul class={ components.Separated, "divide-y empty:hidden" }>
 			for _, resource := range account.Resources {
-				@syncResource(resource, now)
+        if resource.Failure != admin.SyncUnavailable {
+				  @syncResource(resource, now)
+        }
 			}
 		</ul>
 		<div class={ components.Section, components.Separated, components.ActionRow }>
@@ -184,6 +197,33 @@ templ syncDetail(base, csrf string, account admin.AccountSync, now time.Time) {
 			}
 		</div>
 	</div>
+}
+
+templ syncUnavailable(base, csrf string, account admin.AccountSync) {
+ if hasUnavailable(account) {
+   {{ path := base + "/sync/" + account.Account.Slug + "/retry" }}
+   <section aria-labelledby="sync-unavailable-title" class={ components.Section, components.Separated, "grid gap-2" }>
+     <h3 id="sync-unavailable-title" class="text-sm font-medium">Unavailable in Olist</h3>
+     <p class={ components.Hint }>The sync checks these resources once a week while the account is active.</p>
+     <ul class="divide-y">
+       for _, resource := range account.Resources {
+         if unavailableResource(resource) {
+           {{ label := unavailableLabel(resource) }}
+           <li class={ components.ActionRow, "py-2" }>
+             <span class="min-w-0 break-words text-sm">{ label }</span>
+             if account.Account.Status == accounts.StatusActive && !account.Paused {
+               <form method="post" action={ templ.SafeURL(path) } data-on:submit__prevent={ dialogPost(path) }>
+                 @formToken(csrf)
+                 <input type="hidden" name="resource" value={ resource.Resource }/>
+                 @components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: components.Action, Attributes: templ.Attributes{"aria-label": "Retry " + label + " now"}}) { Retry now }
+               </form>
+             }
+           </li>
+         }
+       }
+     </ul>
+   </section>
+ }
 }
 
 // syncResource is one resource of an account: what the replica holds, and

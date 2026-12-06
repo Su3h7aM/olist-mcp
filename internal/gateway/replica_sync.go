@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"maps"
 	"slices"
@@ -53,6 +54,9 @@ func newReplicaWorker(pool *pgxpool.Pool, store *storage.Store, logger *slog.Log
 	handlers := replicasync.HandlersWithLogger(pool, fetch, logger)
 	config := jobs.DefaultConfig()
 	config.OnFailure = func(job jobs.Job, err error) {
+		if errors.Is(err, jobs.ErrResourceUnavailable) {
+			return
+		}
 		// One line for each attempt that failed. Describe keeps the text of the
 		// error out, so this line holds no response body, value or token.
 		attrs := []slog.Attr{slog.String("kind", job.Kind), slog.String("account_id", job.AccountID),

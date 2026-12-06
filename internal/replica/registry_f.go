@@ -15,7 +15,7 @@ const (
 
 var (
 	invoices     = Resource{Name: "invoices", Label: "Invoices", Cadence: cadenceDocuments}
-	invoiceItems = Resource{Name: "invoice_items"}
+	invoiceItems = Resource{Name: "invoice_items", Label: "Invoice items"}
 )
 
 type invoiceReference struct {

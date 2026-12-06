@@ -6,12 +6,14 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/jobs"
 	"github.com/Su3h7aM/olist-mcp/internal/olist"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
+	"github.com/Su3h7aM/olist-mcp/internal/storage"
 	replicasync "github.com/Su3h7aM/olist-mcp/internal/sync"
-	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
 )
 
 // A 403 on a separate endpoint of a parent skips only that read: the parent
@@ -68,18 +70,46 @@ func TestRefusedDependencyKeepsParent(t *testing.T) {
 			runBackoffSteps(t, pool, handlers, detail, steps)
 			var pending bool
 			var failures int
-			var reason, jobError string
+			var retryAt time.Time
+			var jobError string
 			if err := pool.QueryRow(ctx, `SELECT detail_pending,
  (SELECT count(*) FROM replica_row_failures WHERE account_id=$1),
- (SELECT COALESCE(last_error,'') FROM replica_coverage WHERE account_id=$1 AND resource=$2),
+ (SELECT retry_at FROM replica_dependency_probes WHERE account_id=$1 AND resource=$2),
  (SELECT last_error FROM jobs WHERE account_id=$1 AND kind=$3)
- FROM `+tc.parent.Table()+` WHERE account_id=$1 AND olist_id=1`, firstReplicaAccount, tc.dependent, detail).Scan(&pending, &failures, &reason, &jobError); err != nil {
+ FROM `+tc.parent.Table()+` WHERE account_id=$1 AND olist_id=1`, firstReplicaAccount, tc.dependent, detail).Scan(&pending, &failures, &retryAt, &jobError); err != nil {
 				t.Fatal(err)
 			}
-			if refusals != 1 || pending || failures != 0 || jobError != "" || reason != telemetry.CauseText(jobs.ErrResourceUnavailable) {
-				t.Fatalf("refusals %d, parent pending %t, row failures %d, job error %q, %s coverage %q",
-					refusals, pending, failures, jobError, tc.dependent, reason)
+			if refusals != 1 || pending || failures != 0 || jobError != "" || time.Until(retryAt) < jobs.ResourceProbeInterval-time.Minute {
+				t.Fatalf("refusals %d, parent pending %t, row failures %d, job error %q, %s retry at %v",
+					refusals, pending, failures, jobError, tc.dependent, retryAt)
 			}
+			recheck := func() {
+				t.Helper()
+				if _, err := pool.Exec(ctx, `UPDATE `+tc.parent.Table()+` SET detail_pending=true WHERE account_id=$1 AND olist_id=1`, firstReplicaAccount); err != nil {
+					t.Fatal(err)
+				}
+				runBackoffSteps(t, pool, handlers, detail, steps)
+			}
+			recheck()
+			if refusals != 1 {
+				t.Fatalf("refused dependency called again during backoff: %d calls", refusals)
+			}
+			if tc.dependent == "receivable_receipts" {
+				if _, err := pool.Exec(ctx, `UPDATE accounts SET status='active' WHERE id=$1`, firstReplicaAccount); err != nil {
+					t.Fatal(err)
+				}
+				status := admin.NewSync(storage.New(pool, nil))
+				if err := status.RetryUnavailableResource(ctx, admin.Actor{}, "first", tc.dependent); err != nil {
+					t.Fatal(err)
+				}
+			} else if _, err := pool.Exec(ctx, `UPDATE replica_dependency_probes SET retry_at=statement_timestamp() WHERE account_id=$1`, firstReplicaAccount); err != nil {
+				t.Fatal(err)
+			}
+			recheck()
+			if refusals != 2 {
+				t.Fatalf("expected another probe after retry or expiry: %d calls", refusals)
+			}
+
 		})
 	}
 }

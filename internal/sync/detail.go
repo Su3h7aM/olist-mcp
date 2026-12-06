@@ -6,7 +6,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -174,9 +173,6 @@ func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoin
 	}
 	return s.save(work, state, now, true, func(ctx context.Context, tx jobs.Tx) error {
 		for _, dep := range deps {
-			if dep.refused() {
-				continue
-			}
 			if _, err := replica.StoreRecord(ctx, tx, work.AccountID, dep.resource, dep.revision, dep.body, true); err != nil {
 				return dep.failure(err)
 			}
@@ -197,10 +193,6 @@ func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoin
 			return errDetailNotApplied
 		}
 		for _, child := range children {
-			// A refused collection keeps the rows that are stored.
-			if child.refused() {
-				continue
-			}
 			spec, ok := replica.ResourceByName(child.resource)
 			if !ok {
 				return telemetry.NewCause("unknown child observation")
@@ -217,12 +209,6 @@ func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoin
 			}
 			if err != nil {
 				return child.failure(err)
-			}
-		}
-		// After the stores, which take the account lock before any coverage row.
-		for _, read := range slices.Concat(deps, children) {
-			if err := recordDependencyAccess(ctx, tx, work.AccountID, read.resource, read.refused()); err != nil {
-				return err
 			}
 		}
 		if state.Related == nil {

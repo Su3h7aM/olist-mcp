@@ -141,6 +141,7 @@ var auditActions = map[string]string{
 	"account.credentials":       "Changed client credentials",
 	"account.delete":            "Deleted account",
 	"account.disable":           "Disabled account",
+	"account.sync_retry":        "Requested sync retry",
 	"account.enable":            "Enabled account",
 	"account.authorize_start":   "Started authorization",
 	"account.authorize":         "Authorized account",

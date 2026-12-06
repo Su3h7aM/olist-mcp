@@ -30,6 +30,7 @@ const (
 	noticeAuthorized     noticeKind = "authorized"
 	noticeCredentials    noticeKind = "credentials"
 	noticeBudget         noticeKind = "budget"
+	noticeSyncRetry      noticeKind = "syncretry"
 	noticeDeleted        noticeKind = "deleted"
 	noticeAuthorizedOnce noticeKind = "authorizedonce"
 	noticeSignedOut      noticeKind = "signedout"
@@ -84,6 +85,8 @@ func noticeFor(kind noticeKind, name string) notice {
 		return notice{"success", "Credentials saved.", "", ""}
 	case noticeBudget:
 		return notice{"success", "Saved the Olist budget for ", name, "."}
+	case noticeSyncRetry:
+		return notice{"success", "Requested a sync retry for ", name, "."}
 	case noticeDeleted:
 		return notice{"success", "Account deleted.", "", ""}
 	case noticeAuthorizedOnce:

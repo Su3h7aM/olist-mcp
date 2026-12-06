@@ -22,3 +22,12 @@ func TestObservationFailureClassifiesForbidden(t *testing.T) {
 		}
 	}
 }
+
+func TestForbiddenDependencyHasNoRowsToStore(t *testing.T) {
+	if got := classifyDependency(http.StatusForbidden); got != dependencyRefused {
+		t.Errorf("403 dependency answer = %v, want refusal", got)
+	}
+	if got := classifyDependency(http.StatusOK); got != dependencyLoaded {
+		t.Errorf("200 dependency answer = %v, want loaded", got)
+	}
+}
