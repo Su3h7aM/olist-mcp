@@ -9,15 +9,7 @@ templ Select(args InputArgs) {
 		class={ cn(inputBase, "pr-2", args.Class) }
 		id={ args.ID }
 		name={ args.Name }
-		if args.DescribedBy != "" {
-			aria-describedby={ args.DescribedBy }
-		}
-		if args.Invalid {
-			aria-invalid="true"
-		}
-		if args.Focus {
-			data-init="el.focus()"
-		}
+		{ args.state()... }
 		{ args.Attributes... }
 	>
 		{ children... }

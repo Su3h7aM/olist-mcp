@@ -18,18 +18,6 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 )
 
-// CredentialStore is the persistence contract used by Credentials.
-type CredentialStore interface {
-	CreateCredential(ctx context.Context, name, tokenPrefix string, tokenHash [sha256.Size]byte, event storage.AuditEvent) (storage.Credential, error)
-	GetCredential(ctx context.Context, id string) (storage.Credential, error)
-	ListCredentials(ctx context.Context) ([]storage.Credential, error)
-	RevokeCredential(ctx context.Context, id string, event storage.AuditEvent) error
-	SetCredentialPermissions(ctx context.Context, id string, accountSlugs []string, moduleGrants []storage.ModuleGrant, event storage.AuditEvent) error
-	SetCredentialAccountPermissions(ctx context.Context, id string, accountSlugs []string, moduleGrants []storage.ModuleGrant, reviewed []string, event storage.AuditEvent) error
-	RemoveCredentialAccount(ctx context.Context, id, accountSlug string, event storage.AuditEvent) error
-	SetCredentialRate(ctx context.Context, id string, ratePerMinute *int, event storage.AuditEvent) error
-}
-
 // ErrCredentialRevoked refuses a change of a revoked credential.
 var ErrCredentialRevoked = storage.ErrCredentialRevoked
 
@@ -51,11 +39,11 @@ type CreatedCredential struct {
 
 // Credentials implements credential management use cases (D0041, D0045).
 type Credentials struct {
-	store CredentialStore
+	store *storage.Store
 }
 
 // NewCredentials creates a credential service backed by store.
-func NewCredentials(store CredentialStore) *Credentials {
+func NewCredentials(store *storage.Store) *Credentials {
 	return &Credentials{store: store}
 }
 
@@ -74,10 +62,7 @@ func (c *Credentials) Create(ctx context.Context, actor Actor, name string) (Cre
 	if err != nil {
 		return CreatedCredential{}, err
 	}
-	return CreatedCredential{
-		Credential: cred,
-		Token:      token,
-	}, nil
+	return CreatedCredential{Credential: cred, Token: token}, nil
 }
 
 // List returns all credentials with their grants, without token hashes.
@@ -241,31 +226,17 @@ func generateToken() (token, prefix string, hash [sha256.Size]byte, err error) {
 	if _, err := rand.Read(raw); err != nil {
 		return "", "", [sha256.Size]byte{}, fmt.Errorf("admin: generate token: %w", err)
 	}
-	encoded := base64.RawURLEncoding.EncodeToString(raw)
-	token = policy.TokenPrefix + encoded
-	prefix = policy.ExtractTokenPrefix(token)
-	hash = policy.HashToken(token)
-	return token, prefix, hash, nil
+	token = policy.TokenPrefix + base64.RawURLEncoding.EncodeToString(raw)
+	return token, policy.ExtractTokenPrefix(token), policy.HashToken(token), nil
 }
 
 func normalizeSlugs(slugs []string) ([]string, error) {
-	if len(slugs) == 0 {
-		return nil, nil
-	}
-	seen := make(map[string]struct{}, len(slugs))
-	out := make([]string, 0, len(slugs))
 	for _, slug := range slugs {
 		if err := accounts.ValidateSlug(slug); err != nil {
 			return nil, fmt.Errorf("admin: invalid account slug %q: %w", slug, err)
 		}
-		if _, dup := seen[slug]; dup {
-			continue
-		}
-		seen[slug] = struct{}{}
-		out = append(out, slug)
 	}
-	slices.Sort(out)
-	return out, nil
+	return slices.Compact(slices.Sorted(slices.Values(slugs))), nil
 }
 
 func assignGrants(accounts []string, grants []storage.ModuleGrant) ([]storage.ModuleGrant, error) {

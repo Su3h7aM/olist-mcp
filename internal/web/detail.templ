@@ -7,8 +7,24 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/web/components"
 )
 
-// listHeader is the title of a list, with its main action as the children.
-templ listHeader(titleID, title, text string) {
+// listCard is the card of a list: its header, then its filters and rows. id is
+// set for a list that a change of its filters replaces.
+templ listCard(id, titleID, title, text string, action templ.Component) {
+	<section
+		if id != "" {
+			id={ id }
+		}
+		aria-labelledby={ titleID }
+		class="rounded-xl border bg-card shadow-sm"
+	>
+		@listHeader(titleID, title, text, action, nil)
+		{ children... }
+	</section>
+}
+
+// listHeader is the title of a list, with its main action and what stands under
+// the two.
+templ listHeader(titleID, title, text string, action, below templ.Component) {
 	<div class={ components.Section }>
 		<div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
 			<div class="min-w-0">
@@ -17,13 +33,43 @@ templ listHeader(titleID, title, text string) {
 					@listDescription(titleID, text)
 				}
 			</div>
-			{ children... }
+			if action != nil {
+				@action
+			}
 		</div>
+		if below != nil {
+			@below
+		}
 	</div>
 }
 
 templ listDescription(titleID, text string) {
 	<p id={ titleID + "-description" } class="mt-2 text-sm text-muted-foreground">{ text }</p>
+}
+
+// objectRow is the row of an account or a credential: its name and status, then
+// the facts, which are the children. columns places them on a wide screen.
+templ objectRow(id string, filter templ.Attributes, href, columns, name string, status templ.Component) {
+	<li id={ id } { filter... }>
+		@rowLink(href, "grid gap-1.5 lg:items-center lg:gap-x-6 "+columns) {
+			<span class="flex items-start justify-between gap-3 lg:contents">
+				<span class="min-w-0 text-sm font-medium break-words">{ name }</span>
+				<span class="justify-self-start">
+					@status
+				</span>
+			</span>
+			<span class="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground lg:contents">
+				{ children... }
+			</span>
+		}
+	</li>
+}
+
+// newestLink returns from an older page of a list to its first one.
+templ newestLink(label, href string) {
+	<div class={ components.Section, "border-b" }>
+		@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(href), Variant: "outline", Class: components.Action, Label: label})
+	</div>
 }
 
 // rowLink is a whole list row that opens its detail over the list. Without
@@ -43,10 +89,10 @@ templ detailLink(href, class string) {
 
 // detailOutlet is where the dialog of a row goes. It is always in the page, so
 // a Datastar patch finds it.
-templ detailOutlet(content templ.Component) {
+templ detailOutlet(view *Detail, loaded bool) {
 	<div id="detail">
-		if content != nil {
-			@content
+		if view != nil {
+			@detailDialog(*view, loaded)
 		}
 	</div>
 }
@@ -57,14 +103,14 @@ templ detailOutlet(content templ.Component) {
 // arrived with the dialog, so the browser has no earlier address to return to.
 // A detail that opens from another one replaces its content and keeps the
 // address of the list, which the patch must not remove.
-templ detailDialog(view rowDetail, loaded bool) {
+templ detailDialog(view Detail, loaded bool) {
 	{{
 		attributes := templ.Attributes{
 			"data-on:close":      "history.replaceState(null, '', el.dataset.back); " + listTitle + "; el.remove()",
 			"data-preserve-attr": "data-back",
 		}
 		if loaded {
-			attributes["data-back"] = view.back
+			attributes["data-back"] = view.Back
 		}
 	}}
 	if part, _ := fragmentOf(ctx); part.part == partDialog {
@@ -73,16 +119,16 @@ templ detailDialog(view rowDetail, loaded bool) {
 		@components.Modal(components.ModalArgs{
 			ID:         "detail-dialog",
 			LabelledBy: "detail-title",
-			Class:      cmp.Or(view.width, "max-w-2xl"),
+			Class:      cmp.Or(view.Width, "max-w-2xl"),
 			Open:       true,
-			OnShow:     "el.dataset.back = el.dataset.back || location.pathname + location.search; history.replaceState(null, '', " + jsString(view.url) + ")",
+			OnShow:     "el.dataset.back = el.dataset.back || location.pathname + location.search; history.replaceState(null, '', " + jsString(view.Address) + ")",
 			Attributes: attributes,
 		}) {
 			<div>
 				<div class="sticky top-0 z-20 flex items-start gap-3 border-b bg-card py-2 pr-2 pl-4 sm:pl-6">
-					@detailTitle(view.title)
+					@detailTitle(view.Title)
 					<a
-						href={ templ.SafeURL(view.back) }
+						href={ templ.SafeURL(view.Back) }
 						aria-label="Close"
 						title="Close"
 						data-leaves
@@ -110,8 +156,7 @@ templ dangerRow(text, label, dialog string) {
 // confirmDialog asks before a destructive change. Cancel has the focus.
 templ confirmDialog(id, title, text, action, submit, csrf, label string) {
 	@components.Dialog(id, id+"-title", id+"-text", false) {
-		@components.DialogTitle(id + "-title", title)
-		@components.DialogDescription(id + "-text", text)
+		@components.DialogHeader(id, title, text)
 		@components.DialogFooter() {
 			@components.Button(components.ButtonArgs{Variant: "outline", Attributes: templ.Attributes{"data-on:click": components.DialogClose, "autofocus": true}, Label: "Cancel"})
 			<form method="post" action={ templ.SafeURL(action) } data-on:submit__prevent={ submit }>
@@ -123,9 +168,9 @@ templ confirmDialog(id, title, text, action, submit, csrf, label string) {
 }
 
 // detailBody is what the dialog shows under its title.
-templ detailBody(view rowDetail) {
+templ detailBody(view Detail) {
 	<div id="detail-body">
-		@view.body
+		@view.Body
 	</div>
 }
 
@@ -136,10 +181,10 @@ templ detailTitle(title string) {
 
 // detailSwap is the new content of an open dialog: its title and body replace
 // the ones there. The address and the focus follow it.
-templ detailSwap(view rowDetail) {
-	@detailTitle(view.title)
-	<div id="detail-body" data-init={ "history.replaceState(null, '', " + jsString(view.url) + "); el.closest('dialog').scrollTop = 0; document.getElementById('detail-title').focus()" }>
-		@view.body
+templ detailSwap(view Detail) {
+	@detailTitle(view.Title)
+	<div id="detail-body" data-init={ "history.replaceState(null, '', " + jsString(view.Address) + "); el.closest('dialog').scrollTop = 0; document.getElementById('detail-title').focus()" }>
+		@view.Body
 	</div>
 }
 
@@ -212,4 +257,21 @@ templ moreRows(id, label, href string) {
 			@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(href), Variant: "outline", Class: components.Action + " sm:mx-auto", Attributes: templ.Attributes{"data-on-intersect": "@get(" + jsString(href) + ", {requestCancellation: 'cleanup'})"}, Label: label})
 		</div>
 	}
+}
+
+// addActions ends an add form: Cancel, when there is a list to go back to, and
+// the submit button, disabled while signal says that the request runs.
+templ addActions(target addFormTarget, signal, label string) {
+	<div class="flex flex-col gap-3 sm:flex-row sm:justify-end">
+		if target.back != "" {
+			{{
+				var leave templ.Attributes
+				if target.dialog {
+					leave = templ.Attributes{"data-leaves": true, "data-on:click__prevent": components.DialogClose}
+				}
+			}}
+			@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(target.back), Variant: "outline", Class: components.Action, Attributes: leave, Label: "Cancel"})
+		}
+		@components.Button(components.ButtonArgs{Type: "submit", Class: components.Action, Attributes: templ.Attributes{"data-indicator:" + signal: true, "data-attr:disabled": "$" + signal}, Label: label})
+	</div>
 }

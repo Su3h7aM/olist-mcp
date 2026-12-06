@@ -23,7 +23,7 @@ func (d dashboard) usagePage(w http.ResponseWriter, r *http.Request, current ses
 	if err != nil {
 		return err
 	}
-	return render(w, r, http.StatusOK, usageView(d.base, current.csrf, chosen, usage))
+	return d.show(w, r, current, http.StatusOK, Page{Title: "Usage", Section: sectionUsage, Content: usageContent(d.base, chosen, usage)})
 }
 
 // usageLive is the poll of the counts and budgets of the period.
@@ -93,10 +93,10 @@ func (d dashboard) auditPage(w http.ResponseWriter, r *http.Request, current ses
 	if err != nil {
 		return err
 	}
-	view.patched = datastarRequest(r) && navigation(r) == ""
+	view.patched = opensDetail(r)
 	switch {
 	case !view.patched:
-		return render(w, r, http.StatusOK, auditPageView(d.base, current.csrf, view))
+		return d.show(w, r, current, http.StatusOK, Page{Title: "Audit", Section: sectionAudit, Content: auditSection(d.base, view)})
 	case filter.OlderThanID > 0:
 		appendRows(w, r, "#audit-rows", auditRows(d.base, view.entries, view.now), auditMore(d.base+"/audit", view))
 	default:
@@ -236,20 +236,15 @@ func usageQuery(chosen period, row storage.Usage, byAccount bool) logQuery {
 	return query
 }
 
-func withStatus(query logQuery, status string) logQuery {
-	query.status = status
-	return query
+func (q logQuery) withStatus(status string) logQuery {
+	q.status = status
+	return q
 }
 
-type usageSection struct {
-	title, column string
-	rows          []storage.Usage
-	byAccount     bool
-}
-
-func usageSections(usage admin.Usage) []usageSection {
-	return []usageSection{
-		{title: "By credential", column: "Credential", rows: usage.Credentials},
-		{title: "By account", column: "Account", rows: usage.Accounts, byAccount: true},
+func auditMore(path string, view auditView) templ.Component {
+	href := ""
+	if view.older && len(view.entries) > 0 {
+		href = auditAddress(path, view.filter, view.entries[len(view.entries)-1].ID)
 	}
+	return moreRows("audit-more", "Older actions", href)
 }

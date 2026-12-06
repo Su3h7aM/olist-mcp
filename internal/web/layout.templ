@@ -2,26 +2,6 @@ package web
 
 import "github.com/Su3h7aM/olist-mcp/internal/web/components"
 
-// page holds what every page layout needs. csrf is set only for a signed-in
-// operator, and then the header shows Sign out and the dashboard navigates in
-// place. refresh, when set, sends the browser to that URL from the same site
-// (see callbackRedirect). interactive loads Datastar and the dialog behavior.
-// The body of a signed-in page has the goto signal: a Datastar form that
-// succeeded sets it to the next URL, because a redirect from an event stream
-// needs an inline script, which the CSP blocks (see navigationAttributes).
-type page struct {
-	base      string
-	title     string
-	csrf      string
-	themeForm themeForm
-	// section marks the current entry of the main navigation.
-	section     section
-	refresh     string
-	interactive bool
-	// detail is the dialog that the page arrives with, over its list.
-	detail templ.Component
-}
-
 // section is an entry of the main navigation.
 type section struct{ path, label string }
 
@@ -37,26 +17,22 @@ var (
 
 // layout writes the document of a page, or only the part that a navigation
 // replaces.
-templ layout(p page) {
+templ layout(p Page) {
 	if part, partial := fragmentOf(ctx); !partial {
-		@document(p) {
-			{ children... }
-		}
+		@document(p)
 	} else if part.part == partHead {
-		@pageTitle(p)
+		@pageTitle(p.Title)
 		if p.csrf != "" {
 			@mainNav(p)
 		}
 	} else if part.part == partContent {
-		@pageContent(p, part.arrival) {
-			{ children... }
-		}
-	} else if p.detail != nil {
-		@p.detail
+		@pageContent(p, part.arrival)
+	} else if p.Detail != nil {
+		@detailDialog(*p.Detail, true)
 	}
 }
 
-templ document(p page) {
+templ document(p Page) {
 	{{
 		theme := themeOf(ctx)
 		inPlace := p.interactive && p.csrf != ""
@@ -70,7 +46,7 @@ templ document(p page) {
 			if p.refresh != "" {
 				<meta http-equiv="refresh" content={ "0; url=" + p.refresh }/>
 			}
-			@pageTitle(p)
+			@pageTitle(p.Title)
 			<link rel="stylesheet" href={ assetURL(p.base, "dashboard.css") }/>
 			<link rel="icon" type="image/svg+xml" href={ assetURL(p.base, "favicon.svg") }/>
 			if p.interactive {
@@ -111,9 +87,7 @@ templ document(p page) {
 				}
 			</header>
 			<main class={ components.Gutter, "py-8" }>
-				@pageContent(p, "") {
-					{ children... }
-				}
+				@pageContent(p, "")
 			</main>
 			<footer class={ components.Gutter, "pb-4 text-xs text-muted-foreground" }>
 				<p class={ components.Column }>
@@ -128,13 +102,13 @@ templ document(p page) {
 	</html>
 }
 
-templ pageTitle(p page) {
-	<title id="page-title">{ p.title } · Olist Gateway</title>
+templ pageTitle(title string) {
+	<title id="page-title">{ title } · Olist Gateway</title>
 }
 
 // pageContent is the region of a page under the header. arrival is the address
 // of a page that a navigation brings.
-templ pageContent(p page, arrival string) {
+templ pageContent(p Page, arrival string) {
 	<div
 		id="page"
 		class={ components.Column }
@@ -143,9 +117,9 @@ templ pageContent(p page, arrival string) {
 		}
 	>
 		if p.interactive {
-			@detailOutlet(p.detail)
+			@detailOutlet(p.Detail, true)
 		}
-		{ children... }
+		@p.Content
 	</div>
 }
 
@@ -153,8 +127,7 @@ templ pageContent(p page, arrival string) {
 // dialog, so it also shows over the dialog of a row.
 templ problemDialog() {
 	@components.Dialog("problem", "problem-title", "problem-text", false) {
-		@components.DialogTitle("problem-title", "The dashboard did not answer")
-		@components.DialogDescription("problem-text", "Reload the page. If you made a change, check that it is saved.")
+		@components.DialogHeader("problem", "The dashboard did not answer", "Reload the page. If you made a change, check that it is saved.")
 		@components.DialogFooter() {
 			@components.Button(components.ButtonArgs{Variant: "outline", Attributes: templ.Attributes{"data-on:click": components.DialogClose}, Label: "Close"})
 			@components.Button(components.ButtonArgs{Attributes: templ.Attributes{"data-on:click": "window.location.reload()", "autofocus": true}, Label: "Reload"})
@@ -168,8 +141,7 @@ templ discardDialog() {
 		Attributes: templ.Attributes{"data-on:close": keepChanges},
 	}) {
 		<div class="p-6">
-			@components.DialogTitle(discardDialogID + "-title", "Discard changes?")
-			@components.DialogDescription(discardDialogID + "-text", "Your changes will be lost.")
+			@components.DialogHeader(discardDialogID, "Discard changes?", "Your changes will be lost.")
 			@components.DialogFooter() {
 				@components.Button(components.ButtonArgs{Variant: "outline", Class: "border-input", Attributes: templ.Attributes{"data-on:click": components.DialogClose, "autofocus": true}, Label: "Keep editing"})
 				@components.Button(components.ButtonArgs{Variant: "destructive", Attributes: templ.Attributes{"data-on:click": discardChanges}, Label: "Discard changes"})
@@ -178,7 +150,7 @@ templ discardDialog() {
 	}
 }
 
-templ mainNav(p page) {
+templ mainNav(p Page) {
 	<nav id="main-nav" aria-label="Main" class={ components.Column }>
 		<div class="main-tabs justify-center gap-x-3">
 			@mainNavLinks(p, "-mb-px rounded-t-sm border-b-2 border-transparent aria-[current=page]:border-primary")
@@ -186,8 +158,8 @@ templ mainNav(p page) {
 		<details class="main-menu">
 			<summary class={ components.NavigationControl, "flex cursor-pointer list-none items-center justify-between gap-2 rounded-md px-3 text-sm font-medium outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset [&::-webkit-details-marker]:hidden" }>
 				<span class="sr-only">Main navigation: </span>
-				if p.section.label != "" {
-					<span>{ p.section.label }</span>
+				if p.Section.label != "" {
+					<span>{ p.Section.label }</span>
 				} else {
 					<span>Pages</span>
 				}
@@ -200,11 +172,11 @@ templ mainNav(p page) {
 	</nav>
 }
 
-templ mainNavLinks(p page, class string) {
+templ mainNavLinks(p Page, class string) {
 	for _, entry := range sections {
 		<a
 			href={ templ.SafeURL(p.base + entry.path) }
-			if entry == p.section {
+			if entry == p.Section {
 				aria-current="page"
 			}
 			class={ components.NavigationControl, "inline-flex items-center whitespace-nowrap text-sm font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-[current=page]:text-foreground", class }
@@ -216,15 +188,13 @@ templ formToken(csrf string) {
 	<input type="hidden" name="csrf" value={ csrf }/>
 }
 
-templ notFound(base, csrf string, theme themeForm) {
-	@layout(page{base: base, title: "Page not found", csrf: csrf, interactive: csrf != "", themeForm: theme}) {
-		<div class="grid min-h-[60vh] place-items-center text-center">
-			<div class="space-y-3">
-				<p class="font-mono text-sm text-muted-foreground">404</p>
-				<h1 tabindex="-1" class="text-2xl font-semibold tracking-tight outline-none">Page not found</h1>
-				<p class="text-sm text-muted-foreground">This page does not exist.</p>
-				@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(base + "/"), Variant: "outline", Class: "mt-2", Label: "Back to accounts"})
-			</div>
+templ notFound(base string) {
+	<div class="grid min-h-[60vh] place-items-center text-center">
+		<div class="space-y-3">
+			<p class="font-mono text-sm text-muted-foreground">404</p>
+			<h1 tabindex="-1" class="text-2xl font-semibold tracking-tight outline-none">Page not found</h1>
+			<p class="text-sm text-muted-foreground">This page does not exist.</p>
+			@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(base + "/"), Variant: "outline", Class: "mt-2", Label: "Back to accounts"})
 		</div>
-	}
+	</div>
 }

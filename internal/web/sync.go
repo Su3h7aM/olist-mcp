@@ -18,11 +18,15 @@ import (
 )
 
 func (d dashboard) syncPage(w http.ResponseWriter, r *http.Request, current session) error {
-	list, now, err := d.loadSync(r)
+	list, _, err := d.loadSync(r)
 	if err != nil {
 		return err
 	}
-	return render(w, r, http.StatusOK, syncView(d.base, current.csrf, "Sync", list, now, nil))
+	return d.show(w, r, current, http.StatusOK, d.syncListPage("Sync", list))
+}
+
+func (d dashboard) syncListPage(title string, list []syncRow) Page {
+	return Page{Title: title, Section: sectionSync, Content: syncView(d.base, list)}
 }
 
 // syncDetailPage is the sync of one account, in a dialog over the Sync list.
@@ -44,7 +48,7 @@ func (d dashboard) retryUnavailableResource(w http.ResponseWriter, r *http.Reque
 	case errors.Is(err, storage.ErrSyncNotUnavailable):
 		return d.showSyncDetail(w, r, current, http.StatusConflict, "This resource cannot be retried now.")
 	}
-	return err
+	return routeMiss(err)
 }
 
 func (d dashboard) showSyncDetail(w http.ResponseWriter, r *http.Request, current session, status int, problem string) error {
@@ -55,20 +59,18 @@ func (d dashboard) showSyncDetail(w http.ResponseWriter, r *http.Request, curren
 	slug := r.PathValue("slug")
 	at := findSync(list, slug)
 	if at < 0 {
-		return storage.ErrNotFound
+		return errNoPage
 	}
-	account := list[at]
-	note := d.takeNotice(w, r, accountNames([]storage.AccountSummary{account.Account}))
-	view := rowDetail{
-		title: account.Account.Name,
-		url:   d.base + "/sync/" + slug,
-		back:  d.base + "/sync",
-		width: components.SyncDetailDialog,
-		body:  syncDetail(d.base, current.csrf, account, now, note, problem),
+	row := list[at]
+	note := d.takeNotice(w, r, accountNames([]storage.AccountSummary{row.Account}))
+	view := Detail{
+		Title:   row.Account.Name,
+		Address: d.base + "/sync/" + slug,
+		Back:    d.base + "/sync",
+		Width:   components.SyncDetailDialog,
+		Body:    syncDetail(d.base, current.csrf, row, now, note, problem),
 	}
-	return d.showDetail(w, r, view, func(dialog templ.Component) error {
-		return render(w, r, status, syncView(d.base, current.csrf, view.title, list, now, dialog))
-	})
+	return d.showDetail(w, r, current, status, view, d.syncListPage(view.Title, list))
 }
 
 // syncLive is the poll of the summary and the rows of the Sync list.
@@ -91,38 +93,71 @@ func (d dashboard) syncDetailLive(r *http.Request, current session) ([]templ.Com
 	return []templ.Component{syncDetailContent(d.base, current.csrf, list[at], now)}, nil
 }
 
+// syncRow is what the list, the dialog and the polls show of the sync of one
+// account.
+type syncRow struct {
+	admin.AccountSync
+	badge    badge
+	progress syncProgress
+	// stopTitle and stopText say why the sync does not run; see syncStop.
+	stopTitle, stopText string
+}
+
+func newSyncRow(account admin.AccountSync) syncRow {
+	row := syncRow{AccountSync: account, progress: initialSyncProgress(account)}
+	row.stopTitle, row.stopText = syncStop(account)
+	switch health := account.Health(); health {
+	case admin.HealthBlocked, admin.HealthDisabled:
+		row.badge = accountBadge(account.Account.Status)
+	default:
+		row.badge = syncHealth(health)
+	}
+	return row
+}
+
+// listStop is the reason of a stopped sync, as the list says it.
+func (row syncRow) listStop() string {
+	if needsNewCredentials(row.Account) {
+		return "Olist rejected the client ID or secret"
+	}
+	return row.stopTitle
+}
+
 // findSync is the index of the account in list, or -1.
-func findSync(list []admin.AccountSync, slug string) int {
-	return slices.IndexFunc(list, func(account admin.AccountSync) bool { return account.Account.Slug == slug })
+func findSync(list []syncRow, slug string) int {
+	return slices.IndexFunc(list, func(row syncRow) bool { return row.Account.Slug == slug })
 }
 
 // loadSync reads the sync of every account, in the order of account lists.
-func (d dashboard) loadSync(r *http.Request) ([]admin.AccountSync, time.Time, error) {
+func (d dashboard) loadSync(r *http.Request) ([]syncRow, time.Time, error) {
 	now := time.Now()
 	list, err := d.sync.Status(r.Context(), now)
 	slices.SortStableFunc(list, func(a, b admin.AccountSync) int { return compareAccounts(a.Account, b.Account) })
-	return list, now, err
+	rows := make([]syncRow, len(list))
+	for i, account := range list {
+		rows[i] = newSyncRow(account)
+	}
+	return rows, now, err
 }
 
-func syncAccountName(account admin.AccountSync) string { return account.Account.Name }
+func syncAccountName(row syncRow) string { return row.Account.Name }
 
-func syncSummary(list []admin.AccountSync) string {
+func syncSummary(list []syncRow) string {
 	if len(list) == 0 {
 		return "No accounts yet. Add one to start the sync."
 	}
 	current, loading, attention := 0, 0, 0
-	for _, account := range list {
-		if account.NeedsAttention() {
+	for _, row := range list {
+		if row.NeedsAttention() {
 			attention++
 		}
-		if account.Account.Status != accounts.StatusActive {
+		if row.Account.Status != accounts.StatusActive {
 			continue
 		}
-		progress := initialSyncProgress(account)
 		switch {
-		case progress.total > 0 && progress.current == progress.total:
+		case row.progress.total > 0 && row.progress.current == row.progress.total:
 			current++
-		case progress.loading:
+		case row.progress.loading:
 			loading++
 		}
 	}
@@ -183,14 +218,6 @@ func (p syncProgress) attention() string {
 func resourceLabel(resource string) string {
 	spec, _ := replica.ResourceByName(resource)
 	return spec.Label
-}
-
-func syncRowStop(account admin.AccountSync) string {
-	if needsNewCredentials(account.Account) {
-		return "Olist rejected the client ID or secret"
-	}
-	title, _ := syncStop(account)
-	return title
 }
 
 type accountLoad struct {
@@ -317,6 +344,15 @@ var syncStates = map[admin.SyncState]badge{
 	admin.SyncCurrent:    {"Current", "success"},
 	admin.SyncBehind:     {"Behind", "warning"},
 	admin.SyncIncomplete: {"Incomplete", "warning"},
+}
+
+// completionBar shows how many resources are up to date; none for an account
+// without resources.
+func (p syncProgress) completionBar() templ.Component {
+	if p.total == 0 {
+		return templ.NopComponent
+	}
+	return components.Progress(p.current, p.total, "Resources up to date")
 }
 
 func syncStateBadge(state admin.SyncState) badge {

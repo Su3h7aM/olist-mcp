@@ -11,24 +11,19 @@ import (
 
 // syncView lists every account with its one status, so that one look tells
 // which account needs the operator. The rest is in the dialog of the account.
-templ syncView(base, csrf, title string, list []admin.AccountSync, now time.Time, detail templ.Component) {
-	@layout(page{base: base, title: title, csrf: csrf, section: sectionSync, interactive: true, detail: detail}) {
-		<section aria-labelledby="sync-title" class="rounded-xl border bg-card shadow-sm">
-			@listHeader("sync-title", "Sync", syncSummary(list)) {
-				@addAccountLink(base+"/add", syncAddQuery)
-			}
-			@syncList(base, list)
-			<div id="sync-live" { livePoll(base+"/sync/live", fastPoll)... }></div>
-		</section>
+templ syncView(base string, list []syncRow) {
+	@listCard("", "sync-title", "Sync", syncSummary(list), addAccountLink(base+"/add", syncAddQuery)) {
+		@syncList(base, list)
+		<div id="sync-live" { livePoll(base+"/sync/live", fastPoll)... }></div>
 	}
 }
 
-templ syncListUpdate(base string, list []admin.AccountSync) {
+templ syncListUpdate(base string, list []syncRow) {
 	@listDescription("sync-title", syncSummary(list))
 	@syncList(base, list)
 }
 
-templ syncList(base string, list []admin.AccountSync) {
+templ syncList(base string, list []syncRow) {
 	<div id="sync-list">
 		if len(list) > 0 {
 			@listFilter("Filter accounts", "No account matches.")
@@ -38,24 +33,21 @@ templ syncList(base string, list []admin.AccountSync) {
 }
 
 // syncRows is in the page also without accounts, so that a poll finds it.
-templ syncRows(base string, list []admin.AccountSync) {
+templ syncRows(base string, list []syncRow) {
 	{{ shared := sharedNames(list, syncAccountName) }}
 	<ul id="sync-rows" class={ components.Separated, "divide-y empty:hidden" }>
-		for _, account := range list {
-			@syncRow(base, account, shared)
+		for _, row := range list {
+			@syncListRow(base, row, shared)
 		}
 	</ul>
 }
 
-templ syncRow(base string, account admin.AccountSync, shared map[string]bool) {
+templ syncListRow(base string, row syncRow, shared map[string]bool) {
 	{{
-		summary := account.Account
-		stop := syncRowStop(account)
+		summary, progress, stop := row.Account, row.progress, row.listStop()
 		active := summary.Status == accounts.StatusActive
-		var progress syncProgress
 		rowClass := "grid grid-cols-[minmax(0,1fr)_auto] content-center items-center gap-x-3 gap-y-1 lg:grid-cols-[minmax(0,2fr)_10rem_minmax(0,3fr)_8rem_5rem] lg:gap-x-6"
 		if active {
-			progress = initialSyncProgress(account)
 			rowClass += " min-h-36 lg:min-h-24"
 		} else {
 			rowClass += " min-h-14"
@@ -70,19 +62,19 @@ templ syncRow(base string, account admin.AccountSync, shared map[string]bool) {
 				}
 			</span>
 			<span class="justify-self-end lg:justify-self-start">
-				@syncBadge(account)
+				@row.badge.component()
 			</span>
 			<span class={ "grid min-w-0 gap-1.5 text-sm break-words text-muted-foreground", templ.KV("col-span-2 lg:col-span-1", active) }>
 				if active {
 					<span class="text-foreground">{ progress.text() }</span>
-					{{ row, loading := rowLoad(account) }}
+					{{ slowest, loading := rowLoad(row.AccountSync) }}
 					if loading {
-						<span class="text-xs">{ row.text() }</span>
+						<span class="text-xs">{ slowest.text() }</span>
 					}
-					if row.load.Of > 0 {
-						@components.Progress(row.load.Done, row.load.Of, row.resource+" initial load")
+					if slowest.load.Of > 0 {
+						@components.Progress(slowest.load.Done, slowest.load.Of, slowest.resource+" initial load")
 					} else {
-						@syncCompletionBar(progress)
+						@progress.completionBar()
 					}
 				} else {
 					<span>{ stop }</span>
@@ -99,7 +91,7 @@ templ syncRow(base string, account admin.AccountSync, shared map[string]bool) {
 				}
 			</span>
 			<span class={ "col-start-2 justify-self-end text-xs whitespace-nowrap text-muted-foreground tabular-nums empty:hidden lg:col-start-5", templ.KV("row-start-3 lg:row-start-1", active) }>
-				if age, ok := account.DataAge(); ok {
+				if age, ok := row.DataAge(); ok {
 					{ span(age) } old
 				}
 			</span>
@@ -107,24 +99,9 @@ templ syncRow(base string, account admin.AccountSync, shared map[string]bool) {
 	</li>
 }
 
-templ syncCompletionBar(progress syncProgress) {
-	if progress.total > 0 {
-		@components.Progress(progress.current, progress.total, "Resources up to date")
-	}
-}
-
-templ syncBadge(account admin.AccountSync) {
-	switch account.Health() {
-		case admin.HealthBlocked, admin.HealthDisabled:
-			@statusBadge(account.Account.Status)
-		default:
-			@components.Badge(syncHealth(account.Health()).tone, syncHealth(account.Health()).label)
-	}
-}
-
 // syncDetail is everything about the sync of one account: why it does not run
 // with the next action, each resource, and the failed attempts.
-templ syncDetail(base, csrf string, account admin.AccountSync, now time.Time, note notice, problem string) {
+templ syncDetail(base, csrf string, account syncRow, now time.Time, note notice, problem string) {
 	@toasts(note)
 	if problem != "" {
 		<div class={ components.Section }>
@@ -136,23 +113,22 @@ templ syncDetail(base, csrf string, account admin.AccountSync, now time.Time, no
 	@syncDetailContent(base, csrf, account, now)
 }
 
-templ syncDetailContent(base, csrf string, account admin.AccountSync, now time.Time) {
+templ syncDetailContent(base, csrf string, account syncRow, now time.Time) {
 	{{
 		summary := account.Account
 		path := base + "/accounts/" + summary.Slug
-		title, text := syncStop(account)
+		title, text := account.stopTitle, account.stopText
 	}}
 	<div id="sync-detail-live" { livePoll(base+"/sync/"+summary.Slug+"/live", fastPoll)... }>
 		<div class={ components.Section, "flex flex-wrap items-start justify-between gap-3" }>
 			<div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-				@syncBadge(account)
+				@account.badge.component()
 				<code class="font-mono text-xs break-all text-muted-foreground">{ summary.Slug }</code>
 			</div>
 			if summary.Status == accounts.StatusActive {
-				{{ progress := initialSyncProgress(account) }}
 				<div class="grid w-full gap-1.5 text-sm sm:max-w-xs">
-					<span>{ progress.text() }</span>
-					@syncCompletionBar(progress)
+					<span>{ account.progress.text() }</span>
+					@account.progress.completionBar()
 				</div>
 			}
 		</div>
@@ -171,7 +147,7 @@ templ syncDetailContent(base, csrf string, account admin.AccountSync, now time.T
 				}
 			</div>
 		}
-		if notices := syncNotices(account); len(notices) > 0 {
+		if notices := syncNotices(account.AccountSync); len(notices) > 0 {
 			<div class={ components.Section, components.Separated, "*:first:mt-0" }>
 				for _, notice := range notices {
 					@errorPanel(notice.help) {
@@ -180,7 +156,7 @@ templ syncDetailContent(base, csrf string, account admin.AccountSync, now time.T
 				}
 			</div>
 		}
-		@syncUnavailable(base, csrf, account)
+		@syncUnavailable(base, csrf, account.AccountSync)
 		<ul class={ components.Separated, "divide-y empty:hidden" }>
 			for _, resource := range account.Resources {
 				if resource.Failure != admin.SyncUnavailable {
@@ -231,7 +207,7 @@ templ syncResource(resource admin.ResourceSync, now time.Time) {
 	<li id={ "sync-resource-" + resource.Resource } class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 px-4 py-3 sm:grid-cols-[minmax(7rem,1fr)_7rem_minmax(0,3fr)] sm:px-6">
 		<h3 class="text-sm font-medium">{ resourceLabel(resource.Resource) }</h3>
 		<span class="justify-self-end sm:justify-self-start">
-			@components.Badge(syncStateBadge(resource.State).tone, syncStateBadge(resource.State).label)
+			@syncStateBadge(resource.State).component()
 		</span>
 		<div class="col-span-2 grid min-w-0 gap-1.5 text-sm text-muted-foreground tabular-nums empty:hidden sm:col-span-1">
 			if load := resource.Load; load != nil {

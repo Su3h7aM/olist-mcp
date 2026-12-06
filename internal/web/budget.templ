@@ -45,16 +45,16 @@ templ budgetForm(path, csrf string, budget admin.AccountBudgetUsage, state budge
 		<div class={ components.Field }>
 			@components.Label(form.fieldID(admin.BudgetModeField), "", "Mode")
 			@components.Select(form.input(admin.BudgetModeField, components.InputArgs{})) {
-				for _, option := range budgetModeOptions(budget.DefaultPercent) {
-					@components.Option(option.value, state.input.Mode, option.label)
-				}
+				@components.Option(admin.BudgetModeDefault, state.input.Mode, "Use environment default ("+percentText(budget.DefaultPercent)+")")
+				@components.Option(admin.BudgetModeFixed, state.input.Mode, "Fixed share")
+				@components.Option(admin.BudgetModeSchedule, state.input.Mode, "Schedule")
 			}
 			@fieldNote(form, admin.BudgetModeField)
 			<p class={ components.Hint }>{ budgetNowText(budget) }</p>
 		</div>
 		<div class="hidden gap-3 group-has-[option[value=fixed]:checked]/budget:grid">
 			<div class="grid grid-cols-3 gap-3">
-				@budgetField(form, admin.BudgetShareField, "Share (%)", components.Input(form.budgetFieldInput(admin.BudgetShareField, state.input.Share, budgetPercentAttributes())))
+				@budgetShare(form, admin.BudgetShareField, "Share (%)", state.input.Share)
 			</div>
 			<p class={ components.Hint }>Applies at all times.</p>
 		</div>
@@ -74,7 +74,7 @@ templ budgetForm(path, csrf string, budget admin.AccountBudgetUsage, state budge
 			}
 		>
 			<div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
-				@budgetField(form, admin.BudgetBaseField, "Base share (%)", components.Input(form.budgetFieldInput(admin.BudgetBaseField, state.input.BaseShare, budgetPercentAttributes())))
+				@budgetShare(form, admin.BudgetBaseField, "Base share (%)", state.input.BaseShare)
 			</div>
 			<p class={ components.Hint }>{ budgetScheduleHint }</p>
 			if len(state.input.Rows) > 0 {
@@ -115,7 +115,7 @@ templ budgetRow(form formState, path string, index int, row admin.BudgetRow) {
 	<div class="grid gap-3 p-3">
 		<div class="flex items-center justify-between gap-3">
 			<p class="text-sm font-medium">Exception window { number }</p>
-			@components.Button(components.ButtonArgs{Type: "submit", Variant: "ghost", Size: "icon", Attributes: budgetRemoveButton(path, index, number), Icon: "close"})
+			@components.Button(components.ButtonArgs{Type: "submit", Variant: "ghost", Size: "icon", Attributes: budgetRowsButton(path, index), Icon: "close"})
 		</div>
 		<div class={ components.Field }>
 			<fieldset
@@ -131,7 +131,7 @@ templ budgetRow(form formState, path string, index int, row admin.BudgetRow) {
 					<label class="flex min-h-10 items-center gap-2 text-sm">
 						// A fieldset cannot take the focus, so a day error focuses its first box.
 						@components.Checkbox(admin.BudgetRowField(index, admin.BudgetDayPart(day)), "1", row.Days.Has(day), false, form.first == days && day == accounts.WeekFromMonday[0])
-						{ weekdayLabels[day] }
+						{ weekdayLabel(day) }
 					</label>
 				}
 			</fieldset>
@@ -139,17 +139,16 @@ templ budgetRow(form formState, path string, index int, row admin.BudgetRow) {
 		</div>
 		<div class="grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-3">
 			@budgetTimeRange(form, index, row, clockContext)
-			@budgetField(form, percent, "Share (%)", components.Input(form.budgetFieldInput(percent, row.Percent, budgetPercentAttributes())))
+			@budgetShare(form, percent, "Share (%)", row.Percent)
 		</div>
 	</div>
 }
 
-// budgetField is a labeled budget control with its note. control is the input
-// of the field that form.budgetFieldInput makes.
-templ budgetField(form formState, name, label string, control templ.Component) {
+// budgetShare is a labeled share field with its note.
+templ budgetShare(form formState, name, label, value string) {
 	<div class={ components.Field }>
 		@components.Label(form.fieldID(name), "", label)
-		@control
+		@components.Input(form.budgetFieldInput(name, value, budgetPercentAttributes()))
 		@fieldNote(form, name)
 	</div>
 }
@@ -252,8 +251,8 @@ templ budgetUsageValue(label, value string) {
 	</div>
 }
 
-templ budgetPreview(input budgetInput) {
-	{{ week, incomplete := admin.BudgetForm(input).Preview() }}
+templ budgetPreview(input admin.BudgetForm) {
+	{{ week, incomplete := input.Preview() }}
 	<section id="budget-preview" aria-label="Weekly preview" class={ components.Field, "min-w-0 mt-3" }>
 		if len(week) == 0 {
 			<p class={ components.Hint } role="status">Enter a base share from 1 to 100 to see the preview.</p>
@@ -275,7 +274,7 @@ templ budgetPreview(input budgetInput) {
 				<dl class="contents">
 					for _, day := range budgetPreviewDays(week) {
 						<dt class="font-medium">
-							<span aria-hidden="true">{ weekdayLabels[day.day] }</span><span class="sr-only">{ day.day.String() }</span>
+							<span aria-hidden="true">{ weekdayLabel(day.day) }</span><span class="sr-only">{ day.day.String() }</span>
 						</dt>
 						<dd class="min-w-0">
 							<svg aria-hidden="true" class="budget-preview-bar" width="100%" height="10" viewBox={ "0 0 " + strconv.Itoa(int(accounts.DayEnd)) + " 10" } preserveAspectRatio="none">

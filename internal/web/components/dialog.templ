@@ -30,12 +30,11 @@ templ Dialog(id, labelledBy, describedBy string, open bool) {
 	}
 }
 
-templ DialogTitle(id, text string) {
-	<h2 id={ id } data-slot="dialog-title" class="text-lg leading-none font-semibold break-words">{ text }</h2>
-}
-
-templ DialogDescription(id, text string) {
-	<p id={ id } data-slot="dialog-description" class="mt-2 text-sm text-muted-foreground">{ text }</p>
+// DialogHeader is the title and the description of the dialog with the ID,
+// which names them as "<id>-title" and "<id>-text".
+templ DialogHeader(id, title, text string) {
+	<h2 id={ id + "-title" } data-slot="dialog-title" class="text-lg leading-none font-semibold break-words">{ title }</h2>
+	<p id={ id + "-text" } data-slot="dialog-description" class="mt-2 text-sm text-muted-foreground">{ text }</p>
 }
 
 templ DialogFooter() {

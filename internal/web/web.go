@@ -129,15 +129,27 @@ func isSafeMethod(method string) bool {
 }
 
 // handler is a route of a signed-in operator. The error it returns answers the
-// request: a record that is gone is the page that is not found, and anything
-// else is a failure of the dashboard.
+// request: errNoPage is the page that is not found, and anything else, also a
+// storage miss of an internal write, is a failure of the dashboard.
 type handler func(http.ResponseWriter, *http.Request, session) error
+
+// errNoPage answers a request whose route names a record that does not exist.
+var errNoPage = errors.New("web: no such page")
+
+// routeMiss turns the miss of a lookup of the record that the route names into
+// errNoPage. Only such a lookup may use it.
+func routeMiss(err error) error {
+	if errors.Is(err, storage.ErrNotFound) {
+		return errNoPage
+	}
+	return err
+}
 
 func (d dashboard) answer(w http.ResponseWriter, r *http.Request, err error) {
 	var status statusError
 	switch {
 	case err == nil:
-	case errors.Is(err, storage.ErrNotFound):
+	case errors.Is(err, errNoPage):
 		d.notFound(w, r)
 	case errors.Is(err, admin.ErrCredentialRevoked):
 		d.answer(w, r, d.finishChange(w, r, err, d.credentialEnd("", r.PathValue("id"))))
@@ -232,15 +244,14 @@ func (d dashboard) notFound(w http.ResponseWriter, r *http.Request) {
 		goTo(w, r, d.base+r.URL.EscapedPath())
 		return
 	}
-	csrf := ""
-	var theme themeForm
+	page := Page{Title: "Page not found", Content: notFound(d.base), base: d.base}
 	if current, ok := d.session(r); ok {
-		csrf = current.csrf
+		page.csrf, page.interactive = current.csrf, true
 		d.datastarPolicy(w)
 	} else if isSafeMethod(r.Method) {
-		theme = themeForm{csrf: d.loginFormToken(w, r), next: addressOf(r.Context())}
+		page.themeForm = themeForm{csrf: d.loginFormToken(w, r), next: addressOf(r.Context())}
 	}
-	d.answer(w, r, render(w, r, http.StatusNotFound, notFound(d.base, csrf, theme)))
+	d.answer(w, r, render(w, r, http.StatusNotFound, layout(page)))
 }
 
 // statusClientClosedRequest is the status of a request that its caller left.

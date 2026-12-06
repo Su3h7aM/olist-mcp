@@ -5,20 +5,18 @@ import (
 	"strings"
 
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
+	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/web/components"
 )
 
-templ permissionsView(base, csrf string, form permissionForm) {
-	{{ path := base + "/credentials/" + form.credential.ID }}
-	@layout(page{base: base, title: "Access of " + form.credential.Name, csrf: csrf, section: sectionCredentials, interactive: true}) {
-		<section aria-labelledby="permissions-title" class={ components.WideFormPage, "rounded-xl border bg-card shadow-sm" }>
-			<div class={ components.Section }>
-				<h1 id="permissions-title" tabindex="-1" class="text-xl font-semibold tracking-tight break-words outline-none">{ editorTitle(form.loaded) }</h1>
-				<p class="mt-2 text-sm text-muted-foreground break-words">{ form.credential.Name }</p>
-			</div>
-			@permissionEditor(path, csrf, form)
-		</section>
-	}
+templ permissionsView(path, csrf string, form permissionForm) {
+	<section aria-labelledby="permissions-title" class={ components.WideFormPage, "rounded-xl border bg-card shadow-sm" }>
+		<div class={ components.Section }>
+			<h1 id="permissions-title" tabindex="-1" class="text-xl font-semibold tracking-tight break-words outline-none">{ form.title() }</h1>
+			<p class="mt-2 text-sm text-muted-foreground break-words">{ form.credential.Name }</p>
+		</div>
+		@permissionEditor(path, csrf, form)
+	</section>
 }
 
 // dialogEditor is the editor in the dialog of the credential.
@@ -71,11 +69,11 @@ templ permissionsFields(path, csrf string, form permissionForm) {
 			@moduleMatrix(path, form)
 		</div>
 		@excludedFilters(form)
-		@grantWarnings(form.selection)
+		@grantWarnings(form.exposures)
 		<div class={ components.Section, components.Separated, "flex flex-col gap-3 bg-card sm:sticky sm:bottom-0 sm:z-10 lg:flex-row lg:items-center lg:justify-between lg:gap-6", templ.KV("rounded-b-xl", len(form.loaded) != 1) }>
-			@saveSummary(form.selection)
+			@saveSummary(form)
 			<div class="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end lg:shrink-0">
-				@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(path), Variant: "outline", Class: components.Action, Attributes: cancelAttributes(form, path), Label: "Cancel"})
+				@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(path), Variant: "outline", Class: components.Action, Attributes: form.cancelAttributes(path), Label: "Cancel"})
 				@components.Button(components.ButtonArgs{Type: "submit", Class: components.Action, Attributes: templ.Attributes{"data-indicator:granting": true, "data-attr:disabled": "$granting"}, Label: "Save access"})
 			</div>
 		</div>
@@ -89,8 +87,8 @@ templ accountFields(path string, form permissionForm) {
 		<div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
 			<h2 aria-hidden="true" class="text-sm font-semibold">Accounts</h2>
 			<div class="flex flex-col gap-3 sm:flex-row">
-				@selectAccountsButton(path, form)
-				if sources := copySources(form.accounts); len(sources) > 0 {
+				@form.accountsButton(path)
+				if sources := form.copySources(); len(sources) > 0 {
 					<label for="copy-access" class="sr-only">Copy access from an account</label>
 					@components.Select(components.InputArgs{ID: "copy-access", Name: fieldCopy, Class: "sm:w-64", Attributes: templ.Attributes{"data-on:change__stop": "el.value && " + form.post(copyPath)}}) {
 						@components.Option("", "", "Copy access from…")
@@ -122,7 +120,7 @@ templ accountFields(path string, form permissionForm) {
 }
 
 // accountBox has an ID, so that a bulk change replaces it.
-templ accountBox(account accountChoice) {
+templ accountBox(account accountView) {
 	<span id={ "box-account-" + account.slug } class="inline-flex">
 		@components.Checkbox("account", account.slug, account.checked, false, false)
 	</span>
@@ -140,15 +138,17 @@ templ editorChecks(form permissionForm) {
 // editorStatus is every part of the editor that follows from the chosen
 // values, except the controls that the operator sets.
 templ editorStatus(path string, form permissionForm) {
-	@selectAccountsButton(path, form)
+	@form.accountsButton(path)
 	@modulesStatus(form)
-	for _, button := range form.selection.bulk {
-		@bulkButton(path, form, button)
+	for _, button := range form.bulkButtons(path) {
+		@button
 	}
 	for _, module := range form.modules {
 		@moduleNotes(module)
-		for _, group := range module.groups {
-			@groupHead(module, group)
+		for _, level := range levels {
+			if len(module.at(level)) > 0 {
+				@groupHead(module, level)
+			}
 		}
 		for _, op := range module.operations {
 			if op.deniable {
@@ -157,27 +157,20 @@ templ editorStatus(path string, form permissionForm) {
 		}
 	}
 	@excludedFilters(form)
-	@grantWarnings(form.selection)
-	@saveSummary(form.selection)
-}
-
-templ selectAccountsButton(path string, form permissionForm) {
-	@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: idleChoice, Attributes: idleAttributes(choiceAttributes(form, path, "choose-accounts", choiceAccounts), form.selection.allAccounts), Label: "Select all accounts"})
-}
-
-templ bulkButton(path string, form permissionForm, button bulkChoice) {
-	@components.Button(components.ButtonArgs{Type: "submit", Variant: "outline", Class: button.class(), Attributes: idleAttributes(choiceAttributes(form, path, button.id, button.value), button.idle), Label: button.label})
-}
-
-templ zoneHead(title string, status templ.Component) {
-	<div class="flex min-w-0 flex-wrap items-center gap-2">
-		<h2 class="text-sm font-semibold">{ title }</h2>
-		@status
-	</div>
+	@grantWarnings(form.exposures)
+	@saveSummary(form)
 }
 
 templ modulesStatus(form permissionForm) {
-	<span id="status-modules" class="text-sm text-muted-foreground">{ strconv.Itoa(form.selection.modules) } of { strconv.Itoa(len(form.modules)) } with access</span>
+	<span id="status-modules" class="text-sm text-muted-foreground">{ strconv.Itoa(form.granted) } of { strconv.Itoa(len(form.modules)) } with access</span>
+}
+
+// summary is the line that opens a disclosure; class sets its size and color.
+templ summary(class string) {
+	<summary class={ "flex min-h-10 cursor-pointer list-none items-center gap-2 outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden", class }>
+		@components.Icon("arrow-right", "size-4 shrink-0 text-muted-foreground [details[open]>summary>&]:rotate-90")
+		{ children... }
+	</summary>
 }
 
 // levelCounts writes how many modules have access at each level. Only deletes
@@ -197,14 +190,17 @@ templ moduleMatrix(path string, form permissionForm) {
 		<legend class="sr-only">Module access</legend>
 		<div class={ components.Section, "flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between lg:gap-6" }>
 			<div class="min-w-0">
-				@zoneHead("Modules", modulesStatus(form))
+				<div class="flex min-w-0 flex-wrap items-center gap-2">
+					<h2 class="text-sm font-semibold">Modules</h2>
+					@modulesStatus(form)
+				</div>
 				<p id="levels-hint" class={ "mt-1", components.Hint }>A higher level includes the lower ones: Delete includes insert/edit and read.</p>
 				@groupProblem("levels-note", form.problem, admin.FieldLevels)
 			</div>
 			<div role="group" aria-labelledby="bulk-label" class="grid grid-cols-2 items-center gap-3 sm:flex sm:shrink-0">
 				<span id="bulk-label" class="col-span-2 text-sm text-muted-foreground">Set every module to</span>
-				for _, button := range form.selection.bulk {
-					@bulkButton(path, form, button)
+				for _, button := range form.bulkButtons(path) {
+					@button
 				}
 			</div>
 		</div>
@@ -218,7 +214,7 @@ templ moduleMatrix(path string, form permissionForm) {
 
 // moduleRow is one module of the matrix: its name, its level and, behind a
 // disclosure, its operations with their fixed filters.
-templ moduleRow(module moduleChoice, problem admin.FormError) {
+templ moduleRow(module moduleView, problem admin.FormError) {
 	<li class="min-w-0">
 		<div class="flex flex-col gap-1 px-4 pt-2 sm:flex-row sm:items-center sm:gap-6 sm:px-6">
 			<div class="flex min-h-10 min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
@@ -228,21 +224,22 @@ templ moduleRow(module moduleChoice, problem admin.FormError) {
 			@levelRadios(module)
 		</div>
 		<details open?={ module.open }>
-			<summary class="flex min-h-10 cursor-pointer list-none items-center gap-2 px-4 text-sm text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset sm:px-6 [&::-webkit-details-marker]:hidden">
-				@chevron()
+			@summary("px-4 text-sm text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-inset sm:px-6") {
 				{ count(len(module.operations), "operation") }
 				<span class="sr-only">of { module.name }</span>
-			</summary>
+			}
 			<div class="grid gap-3 border-t bg-background/60 px-4 py-3 sm:px-6">
-				for _, group := range module.groups {
-					<div class="min-w-0">
-						@groupHead(module, group)
-						<ul class="grid lg:grid-cols-2 lg:items-start lg:gap-x-6">
-							for _, op := range group.operations {
-								@operationRow(op, problem)
-							}
-						</ul>
-					</div>
+				for _, level := range levels {
+					if operations := module.at(level); len(operations) > 0 {
+						<div class="min-w-0">
+							@groupHead(module, level)
+							<ul class="grid lg:grid-cols-2 lg:items-start lg:gap-x-6">
+								for _, op := range operations {
+									@operationRow(op, problem)
+								}
+							</ul>
+						</div>
+					}
 				}
 				@unsupportedOperations(module.operations)
 			</div>
@@ -252,14 +249,12 @@ templ moduleRow(module moduleChoice, problem admin.FormError) {
 
 // levelRadios has an ID, so that a bulk change replaces it. A level that the
 // module does not offer leaves its column empty.
-templ levelRadios(module moduleChoice) {
+templ levelRadios(module moduleView) {
 	<div id={ "levels-" + module.id } role="radiogroup" aria-labelledby={ "module-" + module.id } class="grid grid-cols-2 gap-x-1 min-[390px]:grid-cols-[4rem_4rem_6.25rem_4.25rem] min-[390px]:justify-between sm:shrink-0 sm:grid-cols-[5rem_5rem_7rem_5rem] sm:justify-start lg:grid-cols-[8rem_8rem_10rem_8rem]">
-		for _, radio := range module.levels {
-			if radio.offered {
-				<label class={ "flex min-h-10 min-w-0 cursor-pointer items-center gap-1.5 text-sm sm:gap-2", templ.KV("text-destructive", radio.level == admin.LevelDelete) }>
-					<input type="radio" data-slot="radio" name={ admin.LevelField(module.id) } value={ radio.value } checked?={ radio.checked } class={ "size-5 shrink-0 appearance-none rounded-full border border-muted-foreground bg-background shadow-xs outline-none motion-safe:transition-shadow checked:border-[6px] focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/10", templ.KV("checked:border-primary", radio.level != admin.LevelDelete), templ.KV("checked:border-destructive", radio.level == admin.LevelDelete) }/>
-					<span class="min-w-0 break-words">{ radio.label }</span>
-				</label>
+		@levelRadio(module, "")
+		for _, level := range levels {
+			if module.offers(level) {
+				@levelRadio(module, level)
 			} else {
 				<span aria-hidden="true"></span>
 			}
@@ -267,31 +262,50 @@ templ levelRadios(module moduleChoice) {
 	</div>
 }
 
+// levelRadio is the choice of one level; an empty level is no access.
+templ levelRadio(module moduleView, level admin.Level) {
+	{{
+		label, value, color := "None", "", "checked:border-primary"
+		if level != "" {
+			label, value = levelTitle(level), catalog.Scope{Module: module.id, Capability: level}.String()
+		}
+		if level == admin.LevelDelete {
+			color = "checked:border-destructive"
+		}
+	}}
+	<label class={ "flex min-h-10 min-w-0 cursor-pointer items-center gap-1.5 text-sm sm:gap-2", templ.KV("text-destructive", level == admin.LevelDelete) }>
+		<input type="radio" data-slot="radio" name={ admin.LevelField(module.id) } value={ value } checked?={ module.level == level } class={ "size-5 shrink-0 appearance-none rounded-full border border-muted-foreground bg-background shadow-xs outline-none motion-safe:transition-shadow checked:border-[6px] focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/10", color }/>
+		<span class="min-w-0 break-words">{ label }</span>
+	</label>
+}
+
 // groupHead names the level of a group of operations and says whether the
 // chosen level includes it.
-templ groupHead(module moduleChoice, group operationGroup) {
-	<p id={ "group-" + module.id + "-" + string(group.level) } class="text-xs font-medium text-muted-foreground">
-		<span class={ templ.KV("text-destructive", group.included && group.level == admin.LevelDelete), templ.KV("text-foreground", group.included && group.level != admin.LevelDelete) }>{ levelTitle(group.level) }</span>
-		<span class="font-normal">
-			if group.included {
-				· Included
-			} else {
-				· Not included
+templ groupHead(module moduleView, level admin.Level) {
+	{{
+		color, state := "", "· Not included"
+		if module.level.Includes(level) {
+			color, state = "text-foreground", "· Included"
+			if level == admin.LevelDelete {
+				color = "text-destructive"
 			}
-		</span>
+		}
+	}}
+	<p id={ "group-" + module.id + "-" + string(level) } class="text-xs font-medium text-muted-foreground">
+		<span class={ color }>{ levelTitle(level) }</span>
+		<span class="font-normal">{ state }</span>
 	</p>
 }
 
 // unsupportedOperations lists, one step away, the operations of a resource
 // that cannot be granted, with the reason.
-templ unsupportedOperations(operations []operationChoice) {
+templ unsupportedOperations(operations []operationView) {
 	if groups, n := unsupported(operations); n > 0 {
 		<li class="min-w-0">
 			<details>
-				<summary class="flex min-h-10 w-fit cursor-pointer list-none items-center gap-2 rounded-sm text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
-					@chevron()
+				@summary("w-fit rounded-sm text-sm text-muted-foreground hover:text-foreground") {
 					{ strconv.Itoa(n) } not available
-				</summary>
+				}
 				for _, group := range groups {
 					<p class="pb-2 pl-6 text-xs break-words text-muted-foreground"><span class="font-medium">{ group.reason }:</span> { strings.Join(group.names, " · ") }</p>
 				}
@@ -301,7 +315,7 @@ templ unsupportedOperations(operations []operationChoice) {
 }
 
 // moduleNotes stand at the end of the name of a module.
-templ moduleNotes(module moduleChoice) {
+templ moduleNotes(module moduleView) {
 	<span id={ "notes-" + module.id } class="ml-auto inline-flex flex-wrap items-center gap-x-3 text-xs empty:hidden sm:ml-0">
 		if module.filtered {
 			<span class="text-muted-foreground">Filtered</span>
@@ -318,14 +332,10 @@ templ groupProblem(id string, problem admin.FormError, field string) {
 	}
 }
 
-templ chevron() {
-	@components.Icon("arrow-right", "size-4 shrink-0 text-muted-foreground [details[open]>summary>&]:rotate-90")
-}
-
 // operationRow is one operation that can be granted. Its route shows on hover.
-templ operationRow(op operationChoice, problem admin.FormError) {
+templ operationRow(op operationView, problem admin.FormError) {
 	<li class="group/op @container min-w-0">
-		<p class="flex min-h-10 items-center py-1 text-sm break-words" title={ op.route }>{ op.summary }</p>
+		<p class="flex min-h-10 items-center py-1 text-sm break-words" title={ op.Method + " " + op.Path }>{ op.Summary }</p>
 		if op.deniable {
 			@operationDenials(op)
 		}
@@ -338,8 +348,8 @@ templ operationRow(op operationChoice, problem admin.FormError) {
 // operationDenials are the latest refusals by Olist of one operation on the
 // selected accounts. It is in the page while any account has one, so that a
 // change of the accounts can patch it.
-templ operationDenials(op operationChoice) {
-	<div id={ "denials-" + op.id }>
+templ operationDenials(op operationView) {
+	<div id={ "denials-" + op.ID }>
 		for _, refused := range op.denials {
 			<p class="ml-8 pb-2 text-xs text-warning">Olist denied this operation for { refused.account } on <span>@components.Time(components.TimeArgs{At: refused.at, DateOnly: true})</span>. { denialRecovery }</p>
 		}
@@ -348,8 +358,14 @@ templ operationDenials(op operationChoice) {
 
 // filterList holds the fixed filters of an operation. The filters with a value
 // always show; the empty ones are one step away.
-templ filterList(op operationChoice, problem admin.FormError) {
-	{{ set, empty := splitFilters(op.filters, problem) }}
+templ filterList(op operationView, problem admin.FormError) {
+	{{
+		set, empty := splitFilters(op.filters, problem)
+		title := "Fixed filters"
+		if len(set) > 0 {
+			title = "More filters"
+		}
+	}}
 	if len(set) > 0 {
 		<div class="ml-4 grid gap-x-6 gap-y-5 pt-1 pb-3 @sm:grid-cols-2">
 			for _, filter := range set {
@@ -359,15 +375,10 @@ templ filterList(op operationChoice, problem admin.FormError) {
 	}
 	if len(empty) > 0 {
 		<details class="ml-4">
-			<summary class="flex min-h-10 w-fit cursor-pointer list-none items-center gap-2 rounded-sm text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
-				@chevron()
-				if len(set) > 0 {
-					More filters
-				} else {
-					Fixed filters
-				}
-				<span class="sr-only">of { op.summary }</span>
-			</summary>
+			@summary("w-fit rounded-sm text-sm text-muted-foreground hover:text-foreground") {
+				{ title }
+				<span class="sr-only">of { op.Summary }</span>
+			}
 			<div class="grid gap-x-6 gap-y-5 pt-1 pb-4 @sm:grid-cols-2">
 				for _, filter := range empty {
 					@filterInput(filter, problem)
@@ -377,7 +388,7 @@ templ filterList(op operationChoice, problem admin.FormError) {
 	}
 }
 
-templ filterInput(filter filterChoice, problem admin.FormError) {
+templ filterInput(filter filterView, problem admin.FormError) {
 	{{
 		invalid := problem.Field == filter.field
 		args := components.InputArgs{ID: filter.field, Name: filter.field, Value: filter.value, Autocomplete: "off", DescribedBy: filter.field + "-note", Invalid: invalid, Focus: invalid, Class: "font-mono"}
@@ -442,18 +453,17 @@ templ excludedFilters(form permissionForm) {
 
 // grantWarnings are the warnings of what the form would grant, one step away.
 // A patch keeps the disclosure as the operator left it.
-templ grantWarnings(selected selection) {
-	if len(selected.exposures) == 0 {
+templ grantWarnings(exposures []exposureNote) {
+	if len(exposures) == 0 {
 		<div id="grant-warnings" hidden></div>
 	} else {
 		<div id="grant-warnings" class={ components.Separated, "px-4 py-2 sm:px-6" }>
 			<details data-preserve-attr="open">
-				<summary class="flex min-h-10 w-fit cursor-pointer list-none items-center gap-2 rounded-sm text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
-					@chevron()
+				@summary("w-fit rounded-sm text-sm") {
 					@components.Notice("", "A filter leaves routes open")
-				</summary>
+				}
 				<div class="grid gap-3 py-2">
-					@exposureWarnings(selected.exposures)
+					@exposureWarnings(exposures)
 				</div>
 			</details>
 		</div>
@@ -461,18 +471,18 @@ templ grantWarnings(selected selection) {
 }
 
 // saveSummary says what Save access would give each selected account.
-templ saveSummary(selected selection) {
+templ saveSummary(form permissionForm) {
 	<div id="save-summary" role="status" class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-		if selected.accounts == 0 {
+		if form.selected == 0 {
 			<span class="font-semibold">No account selected</span>
 		} else {
-			<span class="font-semibold">On { count(selected.accounts, "account") }:</span>
+			<span class="font-semibold">On { count(form.selected, "account") }:</span>
 		}
-		if chosen := granted(selected.levels...); len(chosen) > 0 {
+		if chosen := grantedLevels(form.levels); len(chosen) > 0 {
 			@levelCounts(chosen)
-			if selected.filters > 0 {
+			if form.filters > 0 {
 				<span aria-hidden="true">·</span>
-				<span>{ count(selected.filters, "fixed filter") }</span>
+				<span>{ count(form.filters, "fixed filter") }</span>
 			}
 		} else {
 			<span class="text-muted-foreground">No module level selected</span>

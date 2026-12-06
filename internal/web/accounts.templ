@@ -24,18 +24,12 @@ templ toasts(note notice) {
 	</div>
 }
 
-// accountsView lists the accounts by name. detail, when set, is the dialog of
-// one of them.
-templ accountsView(base, csrf, title string, list []storage.AccountSummary, now time.Time, note notice, detail templ.Component) {
-	@layout(page{base: base, title: title, csrf: csrf, section: sectionAccounts, interactive: true, detail: detail}) {
-		@toasts(note)
-		<section aria-labelledby="accounts-title" class="rounded-xl border bg-card shadow-sm">
-			@listHeader("accounts-title", "Accounts", "") {
-				@addAccountLink(base+"/add", "")
-			}
-			@listFilter("Filter accounts", "No account matches.")
-			@accountRows(base, list, now)
-		</section>
+// accountsList lists the accounts by name.
+templ accountsList(base string, list []storage.AccountSummary, now time.Time, note notice) {
+	@toasts(note)
+	@listCard("", "accounts-title", "Accounts", "", addAccountLink(base+"/add", "")) {
+		@listFilter("Filter accounts", "No account matches.")
+		@accountRows(base, list, now)
 	}
 }
 
@@ -46,28 +40,14 @@ templ addAccountLink(path, query string) {
 templ accountRows(base string, list []storage.AccountSummary, now time.Time) {
 	<ul id="account-rows" class={ components.Separated, "divide-y" } { livePoll(base+"/accounts/live", slowPoll)... }>
 		for _, account := range sortedAccounts(list) {
-			@accountRow(base, account, now)
-		}
-	</ul>
-}
-
-templ accountRow(base string, account storage.AccountSummary, now time.Time) {
-	<li id={ "account-row-" + account.Slug } { filterRow(account.Name, account.Slug)... }>
-		@rowLink(base+"/accounts/"+account.Slug, "grid gap-1.5 lg:grid-cols-[minmax(0,2fr)_12rem_minmax(0,1fr)_minmax(0,2fr)] lg:items-center lg:gap-x-6") {
-			<span class="flex items-start justify-between gap-3 lg:contents">
-				<span class="min-w-0 text-sm font-medium break-words">{ account.Name }</span>
-				<span class="justify-self-start">
-					@statusBadge(account.Status)
-				</span>
-			</span>
-			<span class="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground lg:contents">
+			@objectRow("account-row-"+account.Slug, filterRow(account.Name, account.Slug), base+"/accounts/"+account.Slug, "lg:grid-cols-[minmax(0,2fr)_12rem_minmax(0,1fr)_minmax(0,2fr)]", account.Name, statusBadge(account.Status)) {
 				<code class="min-w-0 font-mono break-all">{ account.Slug }</code>
 				<span class="min-w-0 break-words">
 					@accountNote(account, now)
 				</span>
-			</span>
+			}
 		}
-	</li>
+	</ul>
 }
 
 // accountNote is what the operator should know about an account before they
@@ -234,20 +214,22 @@ templ valueForm(action, csrf, label, stored, button, buttonClass string, form fo
 
 // addAccountPage is the form of a new account. With no account yet it is the
 // first thing that the operator sees, and there is nothing to cancel to.
-templ addAccountPage(base, csrf string, first bool, content templ.Component) {
-	@layout(page{base: base, title: "Add account", csrf: csrf, section: sectionAccounts, interactive: true}) {
-		<section aria-labelledby="add-account-title" class={ components.FormPage, "rounded-xl border bg-card shadow-sm" }>
-			<div class={ components.Section }>
-				if first {
-					<h1 id="add-account-title" tabindex="-1" class="text-xl font-semibold tracking-tight outline-none">Connect your first Olist company</h1>
-					<p class="mt-2 text-sm text-muted-foreground">Enter the client ID and secret of the app you created in the Olist developer area.</p>
-				} else {
-					<h1 id="add-account-title" tabindex="-1" class="text-xl font-semibold tracking-tight outline-none">Add account</h1>
-				}
-			</div>
-			@content
-		</section>
-	}
+templ addAccountPage(first bool, content templ.Component) {
+	{{
+		title := "Add account"
+		if first {
+			title = "Connect your first Olist company"
+		}
+	}}
+	<section aria-labelledby="add-account-title" class={ components.FormPage, "rounded-xl border bg-card shadow-sm" }>
+		<div class={ components.Section }>
+			<h1 id="add-account-title" tabindex="-1" class="text-xl font-semibold tracking-tight outline-none">{ title }</h1>
+			if first {
+				<p class="mt-2 text-sm text-muted-foreground">Enter the client ID and secret of the app you created in the Olist developer area.</p>
+			}
+		</div>
+		@content
+	</section>
 }
 
 templ addAccountForm(csrf string, form formState, target addFormTarget) {
@@ -279,12 +261,7 @@ templ addAccountForm(csrf string, form formState, target addFormTarget) {
 			}
 		</div>
 		@credentialFields(form, true)
-		<div class="flex flex-col gap-3 sm:flex-row sm:justify-end">
-			if target.back != "" {
-				@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(target.back), Variant: "outline", Class: components.Action, Attributes: target.cancel(), Label: "Cancel"})
-			}
-			@components.Button(components.ButtonArgs{Type: "submit", Class: components.Action, Attributes: templ.Attributes{"data-indicator:adding": true, "data-attr:disabled": "$adding"}, Label: "Add account"})
-		</div>
+		@addActions(target, "adding", "Add account")
 	</form>
 }
 
@@ -353,8 +330,7 @@ templ fieldNote(form formState, name string) {
 
 templ credentialsDialog(path, csrf string, account storage.AccountSummary, form formState) {
 	@components.Dialog(formCredentials, formCredentials+"-title", formCredentials+"-text", form.rejected()) {
-		@components.DialogTitle(formCredentials + "-title", "Edit credentials of "+account.Name)
-		@components.DialogDescription(formCredentials + "-text", "Enter the client ID and secret of the Olist app. Authorize the account in Olist next to check them.")
+		@components.DialogHeader(formCredentials, "Edit credentials of "+account.Name, "Enter the client ID and secret of the Olist app. Authorize the account in Olist next to check them.")
 		@credentialsForm(path, csrf, form)
 	}
 }
@@ -380,10 +356,6 @@ templ credentialsForm(path, csrf string, form formState) {
 	</form>
 }
 
-templ statusBadge(status accounts.Status) {
-	@components.Badge(accountBadge(status).tone, accountBadge(status).label)
-}
-
 templ tokenExpiry(expiry *time.Time, now time.Time) {
 	if expiry == nil {
 		not reported
@@ -398,18 +370,14 @@ templ tokenExpiry(expiry *time.Time, now time.Time) {
 	}
 }
 
-templ callbackRedirect(base, target string) {
-	@layout(page{base: base, title: "Account authorization", refresh: target}) {
-		<p class="text-sm text-muted-foreground">Returning to <a class="underline underline-offset-4" href={ templ.SafeURL(target) }>the account</a>…</p>
-	}
+templ callbackRedirect(target string) {
+	<p class="text-sm text-muted-foreground">Returning to <a class="underline underline-offset-4" href={ templ.SafeURL(target) }>the account</a>…</p>
 }
 
 templ authorizationProblem(base, message string) {
-	@layout(page{base: base, title: "Account authorization"}) {
-		<div class="grid min-h-[60vh] place-items-center">
-			@components.Card("max-w-md", "Authorization failed", message, true) {
-				@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(base + "/"), Variant: "outline", Label: "Back to accounts"})
-			}
-		</div>
-	}
+	<div class="grid min-h-[60vh] place-items-center">
+		@components.Card("max-w-md", "Authorization failed", message, true) {
+			@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(base + "/"), Variant: "outline", Label: "Back to accounts"})
+		}
+	</div>
 }

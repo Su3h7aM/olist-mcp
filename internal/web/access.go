@@ -2,6 +2,7 @@ package web
 
 import (
 	"cmp"
+	"encoding/json"
 	"maps"
 	"net/url"
 	"slices"
@@ -9,15 +10,24 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 	"github.com/a-h/templ"
 )
 
-// namedLimit is the largest number of operations of one level that the
-// confirmation names at once.
-const namedLimit = 4
+// Words of the access views.
+const (
+	// namedLimit is the largest number of operations of one level that the
+	// confirmation names at once.
+	namedLimit = 4
+	// excludedRecovery says what resolves a save with filters that the levels
+	// do not include. The notice above it already names the filters.
+	excludedRecovery = "Not saved. Raise the level, or remove these filters when you save."
+	// denialRecovery says what the operator can do about a denial by Olist.
+	denialRecovery = "Check the application permissions in Olist and authorize the account again."
+)
 
 // levelAccess is the access of one set of operations at one level.
 type levelAccess struct {
@@ -28,14 +38,19 @@ type levelAccess struct {
 	total int
 }
 
-func accessAt(resources []admin.Resource, chosen map[string]bool, level admin.Level) levelAccess {
-	access := levelAccess{level: level, resources: admin.Access(resources, chosen, level)}
-	for _, resource := range resources {
-		if len(resource.Grantable(level)) > 0 {
-			access.total++
+// accessLevels is what the chosen capabilities give at each level, in the
+// order of levels.
+func accessLevels(resources []admin.Resource, chosen map[string]bool) []levelAccess {
+	result := make([]levelAccess, len(levels))
+	for i, level := range levels {
+		result[i] = levelAccess{level: level, resources: admin.Access(resources, chosen, level)}
+		for _, resource := range resources {
+			if len(resource.Grantable(level)) > 0 {
+				result[i].total++
+			}
 		}
 	}
-	return access
+	return result
 }
 
 func (a levelAccess) granted() int { return len(a.resources) }
@@ -79,15 +94,6 @@ func operationNames(operations []catalog.Operation) []string {
 		names[i] = op.Summary
 	}
 	return names
-}
-
-// idSet indexes operation IDs.
-func idSet(ids []string) map[string]bool {
-	set := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		set[id] = true
-	}
-	return set
 }
 
 // operationName is the summary of an operation, or its ID when the catalog no
@@ -135,14 +141,39 @@ func joinNames(names []string) string {
 	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
 }
 
+func levelTitle(level admin.Level) string {
+	switch level {
+	case admin.LevelDelete:
+		return "Delete"
+	case admin.LevelWrite:
+		return "Insert/edit"
+	}
+	return "Read"
+}
+
 var levels = []admin.Level{admin.LevelRead, admin.LevelWrite, admin.LevelDelete}
+
+// denial is the latest refusal by Olist of one operation on one account.
+type denial struct {
+	operation, account string
+	at                 time.Time
+}
+
+// idSet indexes operation IDs.
+func idSet(ids []string) map[string]bool {
+	set := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		set[id] = true
+	}
+	return set
+}
 
 // denialsByAccount holds the latest denial by Olist of each operation of each
 // account.
 type denialsByAccount map[string]map[string]time.Time
 
 // among returns the denials of the operations on the accounts.
-func (d denialsByAccount) among(operations []catalog.Operation, list []accountAccess) []denial {
+func (d denialsByAccount) among(operations []catalog.Operation, list []accountView) []denial {
 	var found []denial
 	for _, op := range operations {
 		for _, account := range list {
@@ -160,10 +191,29 @@ func (d denialsByAccount) of(operation, slug, name string) (denial, bool) {
 	return denial{operation: operation, account: name, at: when}, ok
 }
 
+// accountView is one account as the access of a credential sees it.
+type accountView struct {
+	slug, name string
+	// shared is set when another account has the same name.
+	shared, checked bool
+	status          accounts.Status
+	grants          []storage.ModuleGrant
+}
+
+// accountViews lists every account, by name, with the grants of the credential.
+func accountViews(credential storage.Credential, list []storage.AccountSummary) []accountView {
+	var result []accountView
+	shared := sharedNames(list, accountName)
+	for _, account := range sortedAccounts(list) {
+		result = append(result, accountView{slug: account.Slug, name: account.Name, shared: shared[strings.ToLower(account.Name)], status: account.Status, grants: admin.GrantsOf(credential, account.Slug)})
+	}
+	return result
+}
+
 // accessBlock is the accounts of a credential with equal access, and what that
 // access is.
 type accessBlock struct {
-	accounts []accountAccess
+	accounts []accountView
 	grants   []storage.ModuleGrant
 	levels   []levelAccess
 	// filters are the grants with a fixed filter.
@@ -173,20 +223,20 @@ type accessBlock struct {
 	denials []denial
 }
 
-func (b accessBlock) slugs() []string {
-	slugs := make([]string, len(b.accounts))
+func (b accessBlock) each(of func(accountView) string) []string {
+	result := make([]string, len(b.accounts))
 	for i, account := range b.accounts {
-		slugs[i] = account.slug
+		result[i] = of(account)
 	}
-	return slugs
+	return result
+}
+
+func (b accessBlock) slugs() []string {
+	return b.each(func(account accountView) string { return account.slug })
 }
 
 func (b accessBlock) names() []string {
-	names := make([]string, len(b.accounts))
-	for i, account := range b.accounts {
-		names[i] = account.name
-	}
-	return names
+	return b.each(func(account accountView) string { return account.name })
 }
 
 // attention says in one line what of the block needs the operator: denials by
@@ -220,7 +270,7 @@ func (b accessBlock) attention() string {
 
 // accessBlocks groups the accounts that have equal access, in the order of the
 // accounts.
-func accessBlocks(list []accountAccess, denials denialsByAccount) []accessBlock {
+func accessBlocks(list []accountView, denials denialsByAccount) []accessBlock {
 	var blocks []accessBlock
 	for _, account := range list {
 		at := slices.IndexFunc(blocks, func(block accessBlock) bool { return admin.SameAccess(block.grants, account.grants) })
@@ -239,10 +289,8 @@ func accessBlocks(list []accountAccess, denials denialsByAccount) []accessBlock 
 			}
 		}
 		block.filters = grantLines(block.grants)
-		included := admin.Included(block.grants)
-		for _, level := range levels {
-			access := accessAt(resources, included, level)
-			block.levels = append(block.levels, access)
+		block.levels = accessLevels(resources, admin.Included(block.grants))
+		for _, access := range block.levels {
 			for _, resource := range access.resources {
 				block.denials = append(block.denials, denials.among(resource.Granted, block.accounts)...)
 			}
@@ -356,4 +404,88 @@ func notesOf(exposures []admin.Exposure) []exposureNote {
 // quoted joins names in quotation marks.
 func quoted(names []string) string {
 	return "“" + strings.Join(names, "”, “") + "”"
+}
+
+// confirmation is the dialog that shows what a save changes before it saves.
+type confirmation struct {
+	token, title string
+	// widens is set when the save lets the client do or read more.
+	widens bool
+	groups []changeGroup
+}
+
+// changeGroup is the accounts that a save changes in the same way.
+type changeGroup struct {
+	accounts       []string
+	replaced       bool
+	added, removed []levelAccess
+	filters        []admin.FilterChange
+	invalid        []string
+	exposures      []exposureNote
+}
+
+func buildConfirmation(credential storage.Credential, accountList []storage.AccountSummary, plan admin.SavePlan) *confirmation {
+	view := &confirmation{token: plan.Token, title: "Save these changes to " + credential.Name + "?"}
+	resources := admin.Resources()
+	// Accounts with the same change share one block, in the order of their names.
+	index := map[string]int{}
+	for _, account := range sortedAccounts(accountList) {
+		at := slices.IndexFunc(plan.Accounts, func(change admin.AccountChange) bool { return change.Account == account.Slug })
+		if at < 0 {
+			continue
+		}
+		change := plan.Accounts[at]
+		if change.AddsChanges() {
+			view.title = "Let " + credential.Name + " change data in Olist?"
+		}
+		view.widens = view.widens || change.AddsChanges() || slices.ContainsFunc(change.Filters, admin.FilterChange.Changes)
+		change.Account = ""
+		// Strings, slices and booleans always marshal.
+		key, _ := json.Marshal(change)
+		if group, ok := index[string(key)]; ok {
+			view.groups[group].accounts = append(view.groups[group].accounts, account.Name)
+			continue
+		}
+		group := changeGroup{accounts: []string{account.Name}, replaced: change.Replaced, filters: change.Filters, invalid: change.Invalid, exposures: notesOf(change.Exposures)}
+		// What can change data comes first.
+		added, removed := accessLevels(resources, idSet(change.Added())), accessLevels(resources, idSet(change.Removed()))
+		slices.Reverse(added)
+		slices.Reverse(removed)
+		group.added, group.removed = grantedLevels(added), grantedLevels(removed)
+		index[string(key)] = len(view.groups)
+		view.groups = append(view.groups, group)
+	}
+	return view
+}
+
+// extent says how far an access that is too large to name reaches. The dialog
+// asks about writes and filters; many reads need no list there.
+func (a levelAccess) extent() string {
+	if a.complete() {
+		return "Read access in every module."
+	}
+	return "In " + count(len(a.resources), "module") + "."
+}
+
+// filterValues writes the values of a fixed filter.
+func filterValues(parameter string, values []string) string {
+	return parameter + "=" + strings.Join(values, ", ")
+}
+
+// filterChangeTitle says what happens to a fixed filter.
+func filterChangeTitle(change admin.FilterChange) string {
+	switch {
+	case len(change.Before) == 0:
+		return "Adds a fixed filter"
+	case len(change.After) > 0:
+		return "Changes a fixed filter"
+	case change.Granted:
+		return "Removes a fixed filter"
+	}
+	return "Removes a fixed filter with its operation"
+}
+
+// grantedLevels returns the levels of which something is chosen.
+func grantedLevels(list []levelAccess) []levelAccess {
+	return slices.DeleteFunc(slices.Clone(list), func(access levelAccess) bool { return access.granted() == 0 })
 }

@@ -36,17 +36,9 @@ templ input(args InputArgs) {
 		if args.Autocomplete != "" {
 			autocomplete={ args.Autocomplete }
 		}
-		if args.DescribedBy != "" {
-			aria-describedby={ args.DescribedBy }
-		}
 		required?={ args.Required }
-		if args.Invalid {
-			aria-invalid="true"
-		}
 		autofocus?={ args.Focus }
-		if args.Focus {
-			data-init="el.focus()"
-		}
+		{ args.state()... }
 		{ args.Attributes... }
 	/>
 }

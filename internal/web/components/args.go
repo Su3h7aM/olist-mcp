@@ -27,6 +27,21 @@ type InputArgs struct {
 	Attributes   templ.Attributes
 }
 
+// state is the attributes that Input and Select share.
+func (args InputArgs) state() templ.Attributes {
+	attributes := templ.Attributes{}
+	if args.DescribedBy != "" {
+		attributes["aria-describedby"] = args.DescribedBy
+	}
+	if args.Invalid {
+		attributes["aria-invalid"] = "true"
+	}
+	if args.Focus {
+		attributes["data-init"] = "el.focus()"
+	}
+	return attributes
+}
+
 const inputBase = controlHeight + " file:text-foreground placeholder:text-muted-foreground selection:bg-primary selection:text-primary-foreground dark:bg-input/10 border-input flex w-full min-w-0 rounded-md border bg-background px-3 py-1 text-base text-foreground shadow-xs motion-safe:transition-[color,box-shadow] outline-none disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 md:text-sm focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive"
 
 // ButtonArgs and the variants follow DatastarUI components/button.

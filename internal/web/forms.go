@@ -236,18 +236,30 @@ type addFormTarget struct {
 	dialog       bool
 }
 
+// newAddTarget is the target of an add form. first is set with no item yet:
+// the page of the form then has no list to cancel to.
+func newAddTarget(r *http.Request, action, back string, first bool) addFormTarget {
+	target := addFormTarget{action: action, back: back, dialog: opensDetail(r) || inDialog(r)}
+	if first && !target.dialog {
+		target.back = ""
+	}
+	return target
+}
+
+// showAdd answers an add form: over its list it is a dialog, else its page.
+func (d dashboard) showAdd(w http.ResponseWriter, r *http.Request, current session, status int, view Detail, section section, content templ.Component) error {
+	if opensDetail(r) {
+		openDetailDialog(w, r, view)
+		return nil
+	}
+	return d.show(w, r, current, status, Page{Title: view.Title, Section: section, Content: content})
+}
+
 func (target addFormTarget) submit() string {
 	if target.dialog {
 		return dialogPost(target.action)
 	}
 	return postForm(target.action)
-}
-
-func (target addFormTarget) cancel() templ.Attributes {
-	if target.dialog {
-		return templ.Attributes{"data-leaves": true, "data-on:click__prevent": components.DialogClose}
-	}
-	return nil
 }
 
 func problemID(problem, id string) string {

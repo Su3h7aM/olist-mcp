@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 	"github.com/Su3h7aM/olist-mcp/internal/web/components"
@@ -39,7 +38,11 @@ func (d dashboard) credentialsHome(w http.ResponseWriter, r *http.Request, curre
 		return nil
 	}
 	note := d.takeNotice(w, r, credentialNames(list))
-	return render(w, r, http.StatusOK, credentialsView(d.base, current.csrf, "Credentials", list, time.Now(), note, nil))
+	return d.show(w, r, current, http.StatusOK, d.credentialsPage("Credentials", list, time.Now(), note))
+}
+
+func (d dashboard) credentialsPage(title string, list []storage.Credential, now time.Time, note notice) Page {
+	return Page{Title: title, Section: sectionCredentials, Content: credentialsList(d.base, list, now, note)}
 }
 
 // credentialsLive is the poll of the credential list: its rows.
@@ -57,23 +60,17 @@ func (d dashboard) showAddCredential(w http.ResponseWriter, r *http.Request, cur
 	if err != nil {
 		return err
 	}
-	// With no credential, Cancel has no list to go back to.
-	target := d.addCredentialTarget(r, len(list) == 0)
+	path := d.base + "/credentials"
+	target := newAddTarget(r, path, path, len(list) == 0)
 	body := addCredentialForm(current.csrf, form, target)
-	if opensDetail(r) {
-		openDetailDialog(w, r, rowDetail{title: "Add credential", url: d.base + "/credentials/add", back: target.back, width: components.WideDialog, body: body})
-		return nil
-	}
-	return render(w, r, status, addCredentialPage(d.base, current.csrf, body))
+	view := Detail{Title: "Add credential", Address: path + "/add", Back: target.back, Width: components.WideDialog, Body: body}
+	return d.showAdd(w, r, current, status, view, sectionCredentials, addCredentialPage(body))
 }
 
-func (d dashboard) addCredentialTarget(r *http.Request, first bool) addFormTarget {
-	path := d.base + "/credentials"
-	target := addFormTarget{action: path, back: path, dialog: opensDetail(r) || inDialog(r)}
-	if first && !target.dialog {
-		target.back = ""
-	}
-	return target
+// pastTime says how long ago something happened, with the exact time in the
+// title.
+func pastTime(at, now time.Time) templ.Component {
+	return components.Time(components.TimeArgs{At: at, Relative: true, RelativeText: relativePast(at, now)})
 }
 
 const copyToken = "const source = document.getElementById(el.dataset.copy); if (!source) return; " +
@@ -91,7 +88,7 @@ func (d dashboard) createCredential(w http.ResponseWriter, r *http.Request, curr
 	}
 	path := d.credentialPath(created.Credential.ID)
 	if inDialog(r) {
-		view := rowDetail{title: created.Credential.Name + " created", url: path, body: createdCredential(path, created, true)}
+		view := Detail{Title: created.Credential.Name + " created", Address: path, Body: createdCredential(path, created, true)}
 		stream := datastar.NewSSE(w, r)
 		if replaceDetail(stream, view) == nil {
 			if list, err := d.credentials.List(r.Context()); err == nil {
@@ -102,7 +99,7 @@ func (d dashboard) createCredential(w http.ResponseWriter, r *http.Request, curr
 	}
 	panel := createdCredential(path, created, false)
 	return showAgain(w, r, panel, func() error {
-		return render(w, r, http.StatusOK, addCredentialPage(d.base, current.csrf, panel))
+		return d.show(w, r, current, http.StatusOK, Page{Title: "Add credential", Section: sectionCredentials, Content: addCredentialPage(panel)})
 	})
 }
 
@@ -124,9 +121,7 @@ func (d dashboard) showCredential(w http.ResponseWriter, r *http.Request, curren
 		note = d.takeNotice(w, r, credentialNames(data.list))
 	}
 	now := time.Now()
-	return d.showDetail(w, r, d.credentialView(current, data, rate, now, note), func(dialog templ.Component) error {
-		return render(w, r, status, credentialsView(d.base, current.csrf, data.credential.Name, data.list, now, notice{}, dialog))
-	})
+	return d.showDetail(w, r, current, status, d.credentialView(current, data, rate, now, note), d.credentialsPage(data.credential.Name, data.list, now, notice{}))
 }
 
 // credentialData is what the detail of one credential shows, with the list that
@@ -138,15 +133,15 @@ type credentialData struct {
 	denials    denialsByAccount
 }
 
-// readCredential reads the credential of the path; the error is
-// storage.ErrNotFound when there is none.
+// readCredential reads the credential of the path; the error is errNoPage when
+// there is none.
 func (d dashboard) readCredential(r *http.Request) (data credentialData, err error) {
 	if data.list, err = d.credentials.List(r.Context()); err != nil {
 		return data, err
 	}
 	var found bool
 	if data.credential, found = findCredential(data.list, r.PathValue("id")); !found {
-		return data, storage.ErrNotFound
+		return data, errNoPage
 	}
 	if data.accounts, err = d.accounts.List(r.Context()); err == nil {
 		data.denials, err = d.olistDenials(r, data.credential.Accounts)
@@ -154,10 +149,10 @@ func (d dashboard) readCredential(r *http.Request) (data credentialData, err err
 	return data, err
 }
 
-func (d dashboard) credentialView(current session, data credentialData, rate formState, now time.Time, note notice) rowDetail {
-	return rowDetail{
-		title: data.credential.Name, url: d.credentialPath(data.credential.ID), back: d.base + "/credentials", width: components.WideDialog,
-		body: credentialDetail(d.base, current.csrf, data.credential, data.accounts, data.denials, rate, now, note),
+func (d dashboard) credentialView(current session, data credentialData, rate formState, now time.Time, note notice) Detail {
+	return Detail{
+		Title: data.credential.Name, Address: d.credentialPath(data.credential.ID), Back: d.base + "/credentials", Width: components.WideDialog,
+		Body: credentialDetail(d.base, current.csrf, data, rate, now, note),
 	}
 }
 
@@ -225,6 +220,13 @@ func sortedCredentials(list []storage.Credential) []storage.Credential {
 	return sorted
 }
 
+func credentialBadge(credential storage.Credential) templ.Component {
+	if revoked(credential) {
+		return badge{"Revoked", "muted"}.component()
+	}
+	return badge{"Active", "success"}.component()
+}
+
 func revoked(credential storage.Credential) bool {
 	return credential.Status == storage.CredentialStatusRevoked
 }
@@ -241,13 +243,10 @@ func credentialNames(list []storage.Credential) func(string) string {
 
 // accessSummary says on how many accounts a credential can read.
 func accessSummary(credential storage.Credential) string {
-	switch len(credential.Accounts) {
-	case 0:
+	if len(credential.Accounts) == 0 {
 		return "No access"
-	case 1:
-		return "1 account"
 	}
-	return strconv.Itoa(len(credential.Accounts)) + " accounts"
+	return count(len(credential.Accounts), "account")
 }
 
 func rateText(credential storage.Credential) string {
@@ -257,25 +256,7 @@ func rateText(credential storage.Credential) string {
 	return strconv.Itoa(*credential.RatePerMinute)
 }
 
-// accountAccess is what a credential can read on one account.
-type accountAccess struct {
-	slug, name string
-	// shared is set when another account has the same name.
-	shared bool
-	status accounts.Status
-	grants []storage.ModuleGrant
-}
-
-// credentialAccess lists the granted accounts of a credential, by name, with
-// their grants.
-func credentialAccess(credential storage.Credential, list []storage.AccountSummary) []accountAccess {
-	var result []accountAccess
-	shared := sharedNames(list, accountName)
-	for _, account := range sortedAccounts(list) {
-		if !slices.Contains(credential.Accounts, account.Slug) {
-			continue
-		}
-		result = append(result, accountAccess{slug: account.Slug, name: account.Name, shared: shared[strings.ToLower(account.Name)], status: account.Status, grants: admin.GrantsOf(credential, account.Slug)})
-	}
-	return result
+// credentialAccess lists the granted accounts of a credential, by name.
+func credentialAccess(credential storage.Credential, list []storage.AccountSummary) []accountView {
+	return slices.DeleteFunc(accountViews(credential, list), func(account accountView) bool { return !slices.Contains(credential.Accounts, account.slug) })
 }

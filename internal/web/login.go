@@ -72,7 +72,14 @@ func (d dashboard) loginPage(w http.ResponseWriter, r *http.Request) error {
 	}
 	csrf := d.loginFormToken(w, r)
 	note := d.takeNotice(w, r, nil)
-	return render(w, r, http.StatusOK, signIn(d.base, csrf, next, "", "", note))
+	return d.showSignIn(w, r, http.StatusOK, csrf, next, "", "", note)
+}
+
+func (d dashboard) showSignIn(w http.ResponseWriter, r *http.Request, status int, csrf, next, username, problem string, note notice) error {
+	return render(w, r, status, layout(Page{
+		Title: "Sign in", base: d.base, themeForm: themeForm{csrf: csrf, next: next, login: true},
+		Content: signIn(d.base, csrf, next, username, problem, note),
+	}))
 }
 
 func (d dashboard) loginFormToken(w http.ResponseWriter, r *http.Request) string {
@@ -93,7 +100,7 @@ func (d dashboard) login(w http.ResponseWriter, r *http.Request) error {
 	password := []byte(r.PostForm.Get("password"))
 	defer clear(password)
 	problem := func(status int, text string) error {
-		return render(w, r, status, signIn(d.base, csrf, next, username, text, notice{}))
+		return d.showSignIn(w, r, status, csrf, next, username, text, notice{})
 	}
 	if strings.TrimSpace(username) == "" || len(password) == 0 {
 		// An empty form is not a failed login: say what is missing and

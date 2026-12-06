@@ -1,9 +1,6 @@
 package web
 
 import (
-	"maps"
-	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -13,12 +10,6 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/web/components"
 )
 
-templ accessLogView(base, csrf, title string, view logView, now time.Time, detail templ.Component) {
-	@layout(page{base: base, title: title, csrf: csrf, section: sectionLog, interactive: true, detail: detail}) {
-		@logSection(base, view, now)
-	}
-}
-
 // logSection is the access log: its title, its filters and its requests. A
 // change of a filter replaces it in place.
 templ logSection(base string, view logView, now time.Time) {
@@ -27,34 +18,27 @@ templ logSection(base string, view logView, now time.Time) {
 		query := view.query
 	}}
 	<section id="log" aria-labelledby="log-title" class="rounded-xl border bg-card shadow-sm">
-		<div class={ components.Section }>
-			<div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
-				<div class="min-w-0">
-					<h1 id="log-title" tabindex="-1" class="text-xl font-semibold tracking-tight outline-none">Access log</h1>
-					<p class="mt-2 text-sm text-muted-foreground">Requests to the API, newest first.</p>
-				</div>
-				if query.live {
-					@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(query.address(path)), Variant: "outline", Class: components.Action, Icon: "stop", Label: "Stop live view"})
-				} else if query.canFollow() && view.problem.Field == "" {
-					@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(query.address(path, "live", "1")), Class: components.Action, Icon: "play", Label: "Start live view"})
-				}
-			</div>
-			if query.live {
-				<p role="status" class="mt-4 flex items-center gap-2 text-sm text-muted-foreground" data-signals="{streaming: false}" data-ignore-morph>
-					<span aria-hidden="true" class="size-2 shrink-0 rounded-full bg-muted-foreground" data-class="{'bg-success': $streaming, 'motion-safe:animate-pulse': $streaming}"></span>
-					<span data-text="$streaming ? 'Live. New requests appear at the top.' : 'Live view stopped. Select Stop live view to return to the list that updates by itself.'">Connecting…</span>
-				</p>
-				<div id="log-stream" data-indicator:streaming data-init={ followLog(query.address(path + "/stream")) }></div>
-			}
-			if view.patched {
-				<div id="log-address" data-init={ listAddress(query.here(path)) }></div>
-			}
-		</div>
+		@listHeader("log-title", "Access log", "Requests to the API, newest first.", logLiveButton(path, view), logLiveStatus(path, view))
 		@logFilters(path, view, now)
 		if view.problem.Field == "" {
 			@logResults(base, query, view.entries, view.older)
 		}
 	</section>
+}
+
+// logLiveStatus follows a live view, and gives the browser the address of a
+// list that changed in place.
+templ logLiveStatus(path string, view logView) {
+	if view.query.live {
+		<p role="status" class="mt-4 flex items-center gap-2 text-sm text-muted-foreground" data-signals="{streaming: false}" data-ignore-morph>
+			<span aria-hidden="true" class="size-2 shrink-0 rounded-full bg-muted-foreground" data-class="{'bg-success': $streaming, 'motion-safe:animate-pulse': $streaming}"></span>
+			<span data-text="$streaming ? 'Live. New requests appear at the top.' : 'Live view stopped. Select Stop live view to return to the list that updates by itself.'">Connecting…</span>
+		</p>
+		<div id="log-stream" data-indicator:streaming data-init={ followLog(view.query.address(path + "/stream")) }></div>
+	}
+	if view.patched {
+		<div id="log-address" data-init={ listAddress(view.query.here(path)) }></div>
+	}
 }
 
 // followLog opens the stream of a live view. Datastar must not open it again
@@ -154,9 +138,7 @@ templ customTimeField(path, name, label, value string, view logView, now time.Ti
 templ logResults(base string, query logQuery, entries []storage.AccessLogEntry, older bool) {
 	<div id="log-results" class={ components.Separated }>
 		if query.older != 0 {
-			<div class={ components.Section, "border-b" }>
-				@components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(query.address(base + "/log")), Variant: "outline", Class: components.Action, Label: "Newest requests"})
-			</div>
+			@newestLink("Newest requests", query.address(base+"/log"))
 		}
 		if len(entries) == 0 {
 			<p class={ components.Section, "flex items-center gap-2 text-sm text-muted-foreground" }>
@@ -185,14 +167,6 @@ templ logRows(base string, query logQuery, entries []storage.AccessLogEntry) {
 	}
 }
 
-templ logMore(base string, query logQuery, entries []storage.AccessLogEntry, older bool) {
-	if older {
-		@moreRows("log-more", "Older requests", query.address(base+"/log", "before", strconv.FormatInt(entries[len(entries)-1].ID, 10)))
-	} else {
-		@moreRows("log-more", "", "")
-	}
-}
-
 // logRow is one request: two lines on a phone, one line of columns on a wide
 // screen. The empty cells keep the columns aligned.
 templ logRow(base string, query logQuery, entry storage.AccessLogEntry) {
@@ -214,10 +188,6 @@ templ logRow(base string, query logQuery, entry storage.AccessLogEntry) {
 			</span>
 		}
 	</li>
-}
-
-templ httpStatus(status int) {
-	@components.Badge(statusClass(status), strconv.Itoa(status))
 }
 
 // requestDetail is everything that the log keeps of one request.
@@ -311,20 +281,4 @@ templ parameters(texts []string, none string) {
 	for _, text := range texts {
 		<code class="block font-mono">{ text }</code>
 	}
-}
-
-// queryParameters writes a logged query string one parameter a line; a query
-// that cannot be read shows as it is.
-func queryParameters(raw string) []string {
-	values, err := url.ParseQuery(raw)
-	if err != nil {
-		return []string{raw}
-	}
-	var texts []string
-	for _, name := range slices.Sorted(maps.Keys(values)) {
-		for _, value := range values[name] {
-			texts = append(texts, name+"="+value)
-		}
-	}
-	return texts
 }

@@ -14,17 +14,6 @@ import (
 	replicasync "github.com/Su3h7aM/olist-mcp/internal/sync"
 )
 
-// SyncStore reads and manages the recorded sync state.
-type SyncStore interface {
-	AccountSummaries(context.Context) ([]storage.AccountSummary, error)
-	ReplicaCoverage(context.Context) ([]storage.Coverage, error)
-	RetryUnavailableResource(context.Context, string, string, []string, storage.AuditEvent) error
-	PausedAccounts(context.Context) ([]string, error)
-	SyncJobs(context.Context) ([]storage.SyncJob, error)
-	ReplicaCounts(context.Context) ([]storage.ReplicaCount, error)
-	ReplicaLoadedSince(ctx context.Context, accountID string, resource replica.Resource, detailed bool, since time.Time) (int64, error)
-}
-
 // The rate of a load is what it saved in the last rateWindow, or since its
 // cycle started. A shorter time than minRateWindow says too little.
 const (
@@ -33,10 +22,10 @@ const (
 )
 
 // Sync reports replica coverage and lets an operator retry refused resources.
-type Sync struct{ store SyncStore }
+type Sync struct{ store *storage.Store }
 
 // NewSync creates a sync status service backed by store.
-func NewSync(store SyncStore) *Sync { return &Sync{store: store} }
+func NewSync(store *storage.Store) *Sync { return &Sync{store: store} }
 
 // RetryUnavailableResource schedules an immediate retry for a refused resource.
 func (s *Sync) RetryUnavailableResource(ctx context.Context, actor Actor, slug, resource string) error {

@@ -36,7 +36,11 @@ func (d dashboard) home(w http.ResponseWriter, r *http.Request, current session)
 		return nil
 	}
 	note := d.takeNotice(w, r, accountNames(list))
-	return render(w, r, http.StatusOK, accountsView(d.base, current.csrf, "Accounts", list, time.Now(), note, nil))
+	return d.show(w, r, current, http.StatusOK, d.accountsPage("Accounts", list, time.Now(), note))
+}
+
+func (d dashboard) accountsPage(title string, list []storage.AccountSummary, now time.Time, note notice) Page {
+	return Page{Title: title, Section: sectionAccounts, Content: accountsList(d.base, list, now, note)}
 }
 
 // accountsLive is the poll of the account list: its rows.
@@ -56,20 +60,17 @@ func (d dashboard) showAccount(w http.ResponseWriter, r *http.Request, current s
 	}
 	account, ok := findAccount(list, r.PathValue("slug"))
 	if !ok {
-		return storage.ErrNotFound
+		return errNoPage
 	}
 	note := notice{}
 	if status == http.StatusOK {
 		note = d.takeNotice(w, r, accountNames(list))
 	}
 	now := time.Now()
-	view := d.accountView(current, account, forms, now, note)
-	return d.showDetail(w, r, view, func(dialog templ.Component) error {
-		return render(w, r, status, accountsView(d.base, current.csrf, account.Name, list, now, notice{}, dialog))
-	})
+	return d.showDetail(w, r, current, status, d.accountView(current, account, forms, now, note), d.accountsPage(account.Name, list, now, notice{}))
 }
 
-func (d dashboard) accountView(current session, account storage.AccountSummary, forms accountForms, now time.Time, note notice) rowDetail {
+func (d dashboard) accountView(current session, account storage.AccountSummary, forms accountForms, now time.Time, note notice) Detail {
 	forms.rename.formSpec, forms.credentials.formSpec = renameSpec, credentialsSpec
 	if forms.rename.values == nil {
 		forms.rename.values = map[string]string{"name": account.Name}
@@ -82,9 +83,9 @@ func (d dashboard) accountView(current session, account storage.AccountSummary, 
 		forms.budget.input = budgetInputOf(account.Budget, budget.DefaultPercent)
 		forms.budget.formSpec = budgetSpecFor(len(forms.budget.input.Rows))
 	}
-	return rowDetail{
-		title: account.Name, url: d.accountPath(account.Slug), back: d.base + "/",
-		body: accountDetail(d.base, current.csrf, budget, forms, now, note),
+	return Detail{
+		Title: account.Name, Address: d.accountPath(account.Slug), Back: d.base + "/",
+		Body: accountDetail(d.base, current.csrf, budget, forms, now, note),
 	}
 }
 
@@ -109,27 +110,16 @@ func (d dashboard) showAddPage(w http.ResponseWriter, r *http.Request, current s
 		return err
 	}
 	first := len(list) == 0
-	target := d.addAccountTarget(r, first)
-	body := addAccountForm(current.csrf, form, target)
-	if opensDetail(r) {
-		openDetailDialog(w, r, rowDetail{title: "Add account", url: d.base + "/add", back: target.back, width: components.WideDialog, body: body})
-		return nil
+	target := newAddTarget(r, d.base+"/accounts", d.base+"/", first)
+	if r.URL.Query().Get("from") == "sync" {
+		target = newAddTarget(r, d.base+"/accounts"+syncAddQuery, d.base+"/sync", false)
 	}
-	return render(w, r, status, addAccountPage(d.base, current.csrf, first, body))
+	body := addAccountForm(current.csrf, form, target)
+	view := Detail{Title: "Add account", Address: d.base + "/add", Back: target.back, Width: components.WideDialog, Body: body}
+	return d.showAdd(w, r, current, status, view, sectionAccounts, addAccountPage(first, body))
 }
 
 const syncAddQuery = "?from=sync"
-
-func (d dashboard) addAccountTarget(r *http.Request, first bool) addFormTarget {
-	target := addFormTarget{action: d.base + "/accounts", back: d.base + "/", dialog: opensDetail(r) || inDialog(r)}
-	if r.URL.Query().Get("from") == "sync" {
-		target.action += syncAddQuery
-		target.back = d.base + "/sync"
-	} else if first && !target.dialog {
-		target.back = ""
-	}
-	return target
-}
 
 // datastarPolicy lets a page run Datastar, which evaluates expressions, and
 // send forms to the consent origin.
@@ -161,6 +151,7 @@ func (d dashboard) finishAddAccount(w http.ResponseWriter, r *http.Request, curr
 	}
 	account, ok := findAccount(list, slug)
 	if !ok {
+		// No route names this account: the write that made it is at fault.
 		return storage.ErrNotFound
 	}
 	now := time.Now()
@@ -270,7 +261,7 @@ func (d dashboard) callback(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	if slug == "" {
-		return render(w, r, http.StatusBadRequest, authorizationProblem(d.base, result.Message))
+		return render(w, r, http.StatusBadRequest, layout(Page{Title: "Account authorization", base: d.base, Content: authorizationProblem(d.base, result.Message)}))
 	}
 	// A failed attempt shows only in the account card, from the recorded
 	// failure, so a toast would say it twice.
@@ -279,7 +270,8 @@ func (d dashboard) callback(w http.ResponseWriter, r *http.Request) error {
 	}
 	// The answer is 200 also after a failure: a reverse proxy can replace an
 	// error answer with its own page, and then the way back is lost (D0087).
-	return render(w, r, http.StatusOK, callbackRedirect(d.base, d.accountPath(slug)))
+	target := d.accountPath(slug)
+	return render(w, r, http.StatusOK, layout(Page{Title: "Account authorization", base: d.base, refresh: target, Content: callbackRedirect(target)}))
 }
 
 func (current session) operator(r *http.Request) admin.Actor {
@@ -340,6 +332,12 @@ var accountBadges = map[accounts.Status]badge{
 	accounts.StatusDisabled:                {"Disabled", "muted"},
 	accounts.StatusReauthorizationRequired: {"Reauthorization required", "destructive"},
 }
+
+func statusBadge(status accounts.Status) templ.Component {
+	return accountBadge(status).component()
+}
+
+func (b badge) component() templ.Component { return components.Badge(b.tone, b.label) }
 
 func accountBadge(status accounts.Status) badge {
 	if found, ok := accountBadges[status]; ok {

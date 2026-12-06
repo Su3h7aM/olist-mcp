@@ -149,26 +149,25 @@ func (a *Accounts) EditCredentials(ctx context.Context, actor Actor, slug, clien
 // Delete removes an account that was never authorized. The error is
 // ErrAccountAuthorized for an account that was authorized once.
 func (a *Accounts) Delete(ctx context.Context, actor Actor, slug string) error {
-	if err := validateSlug(slug); err != nil {
-		return err
-	}
-	return a.store.DeleteAccount(ctx, slug, actor.audit("account.delete"))
+	return a.change(ctx, actor, slug, "account.delete", a.store.DeleteAccount)
 }
 
 func (a *Accounts) Disable(ctx context.Context, actor Actor, slug string) error {
-	if err := validateSlug(slug); err != nil {
-		return err
-	}
-	return a.store.DisableAccount(ctx, slug, actor.audit("account.disable"))
+	return a.change(ctx, actor, slug, "account.disable", a.store.DisableAccount)
 }
 
 // Enable takes a disabled account back into use. The error is
 // storage.ErrNotFound when no disabled account has the slug.
 func (a *Accounts) Enable(ctx context.Context, actor Actor, slug string) error {
+	return a.change(ctx, actor, slug, "account.enable", a.store.EnableAccount)
+}
+
+// change writes an audited change of one account that takes no other value.
+func (a *Accounts) change(ctx context.Context, actor Actor, slug, action string, write func(context.Context, string, storage.AuditEvent) error) error {
 	if err := validateSlug(slug); err != nil {
 		return err
 	}
-	return a.store.EnableAccount(ctx, slug, actor.audit("account.enable"))
+	return write(ctx, slug, actor.audit(action))
 }
 
 func (a *Accounts) Authorize(ctx context.Context, actor Actor, sessionToken, slug string) (string, string, error) {
@@ -233,8 +232,7 @@ const MaxNameLength = 256
 const maxClientIDLength = 1024
 
 func accountName(name string) (string, error) {
-	name, err := formText("name", name, MaxNameLength, MissingName)
-	return name, err
+	return formText("name", name, MaxNameLength, MissingName)
 }
 
 func validClientID(clientID string) (string, error) {

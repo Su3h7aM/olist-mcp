@@ -14,6 +14,7 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/proxy"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
+	"github.com/Su3h7aM/olist-mcp/internal/web/components"
 	"github.com/a-h/templ"
 	"github.com/starfederation/datastar-go/datastar"
 )
@@ -216,7 +217,7 @@ type logView struct {
 // the next page of a list, or for the list after a change of its filters.
 func (d dashboard) logPage(w http.ResponseWriter, r *http.Request, current session) error {
 	switch {
-	case !datastarRequest(r) || navigation(r) != "":
+	case !opensDetail(r):
 		return d.renderLog(w, r, current, "Access log", nil)
 	case parseLogQuery(r.URL.Query()).older != 0:
 		return d.moreLog(w, r)
@@ -261,14 +262,14 @@ func (d dashboard) moreLog(w http.ResponseWriter, r *http.Request) error {
 }
 
 // renderLog writes the list of the log page, as the address asks for it, with
-// the dialog of one request when dialog is set.
-func (d dashboard) renderLog(w http.ResponseWriter, r *http.Request, current session, title string, dialog templ.Component) error {
+// the dialog of one request when open is set.
+func (d dashboard) renderLog(w http.ResponseWriter, r *http.Request, current session, title string, open *Detail) error {
 	now := time.Now()
 	view, status, err := d.loadLogView(r, now)
 	if err != nil {
 		return err
 	}
-	return render(w, r, status, accessLogView(d.base, current.csrf, title, view, now, dialog))
+	return d.show(w, r, current, status, Page{Title: title, Section: sectionLog, Content: logSection(d.base, view, now), Detail: open})
 }
 
 // loadLogView is loadLog with the choices of the filters.
@@ -286,26 +287,27 @@ func (d dashboard) loadLogView(r *http.Request, now time.Time) (view logView, st
 func (d dashboard) logEntryPage(w http.ResponseWriter, r *http.Request, current session) error {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
-		return storage.ErrNotFound
+		return errNoPage
 	}
-	entry, err := d.activity.Request(r.Context(), id)
+	entry, err := d.activity.AccessLog(r.Context(), id)
 	if err != nil {
-		return err
+		return routeMiss(err)
 	}
 	list, err := d.accounts.List(r.Context())
 	if err != nil {
 		return err
 	}
 	query := parseLogQuery(r.URL.Query())
-	view := rowDetail{
-		title: operationTitle(entry),
-		url:   query.here(d.base + "/log/" + strconv.FormatInt(id, 10)),
-		back:  query.here(d.base + "/log"),
-		body:  requestDetail(d.base, entry, accountNames(list)),
+	view := Detail{
+		Title:   operationTitle(entry),
+		Address: query.here(d.base + "/log/" + strconv.FormatInt(id, 10)),
+		Back:    query.here(d.base + "/log"),
+		Body:    requestDetail(d.base, entry, accountNames(list)),
 	}
-	return d.showDetail(w, r, view, func(dialog templ.Component) error {
-		return d.renderLog(w, r, current, view.title, dialog)
-	})
+	if sendDetail(w, r, view) {
+		return nil
+	}
+	return d.renderLog(w, r, current, view.Title, &view)
 }
 
 const (
@@ -397,6 +399,46 @@ func followable(r *http.Request) (logQuery, storage.AccessLogFilter, error) {
 		return query, filter, statusError{http.StatusBadRequest, "Invalid filter"}
 	}
 	return query, filter, nil
+}
+
+func logMore(base string, query logQuery, entries []storage.AccessLogEntry, older bool) templ.Component {
+	href := ""
+	if older {
+		href = query.address(base+"/log", "before", strconv.FormatInt(entries[len(entries)-1].ID, 10))
+	}
+	return moreRows("log-more", "Older requests", href)
+}
+
+// logLiveButton starts or stops the live view; a view that cannot follow has
+// none.
+func logLiveButton(path string, view logView) templ.Component {
+	switch query := view.query; {
+	case query.live:
+		return components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(query.address(path)), Variant: "outline", Class: components.Action, Icon: "stop", Label: "Stop live view"})
+	case query.canFollow() && view.problem.Field == "":
+		return components.LinkButton(components.LinkButtonArgs{Href: templ.SafeURL(query.address(path, "live", "1")), Class: components.Action, Icon: "play", Label: "Start live view"})
+	}
+	return nil
+}
+
+func httpStatus(status int) templ.Component {
+	return components.Badge(statusClass(status), strconv.Itoa(status))
+}
+
+// queryParameters writes a logged query string one parameter a line; a query
+// that cannot be read shows as it is.
+func queryParameters(raw string) []string {
+	values, err := url.ParseQuery(raw)
+	if err != nil {
+		return []string{raw}
+	}
+	var texts []string
+	for _, name := range slices.Sorted(maps.Keys(values)) {
+		for _, value := range values[name] {
+			texts = append(texts, name+"="+value)
+		}
+	}
+	return texts
 }
 
 func logOperationGroups() []admin.Resource {
