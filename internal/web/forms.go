@@ -152,7 +152,7 @@ func (d dashboard) finishChange(w http.ResponseWriter, r *http.Request, err erro
 		d.setNotice(w, end.gone, end.subject)
 		goTo(w, r, end.home)
 	default:
-		serverError(w)
+		serverError(w, r, err)
 	}
 }
 

@@ -45,7 +45,7 @@ func (d dashboard) retryUnavailableResource(w http.ResponseWriter, r *http.Reque
 	case errors.Is(err, storage.ErrSyncNotUnavailable):
 		d.showSyncDetail(w, r, current, http.StatusConflict, "This resource cannot be retried now.")
 	default:
-		serverError(w)
+		serverError(w, r, err)
 	}
 }
 
@@ -108,7 +108,7 @@ func (d dashboard) loadSync(w http.ResponseWriter, r *http.Request) ([]admin.Acc
 	now := time.Now()
 	list, err := d.sync.Status(r.Context(), now)
 	if err != nil {
-		serverError(w)
+		serverError(w, r, err)
 		return nil, now, false
 	}
 	slices.SortStableFunc(list, func(a, b admin.AccountSync) int { return compareAccounts(a.Account, b.Account) })

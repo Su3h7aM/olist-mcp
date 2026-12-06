@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
@@ -220,6 +222,8 @@ func TestProductDetailDuplicateReferences(t *testing.T) {
  WHERE pt.account_id=$1 AND p.olist_id=1 AND pt.deleted_at IS NULL AND jsonb_array_length(p.detail->'tags')=2`},
 		{"variations", `{"id":1,"variacoes":[{"id":8,"grade":{"cor":"Blue"}},{"id":8,"grade":{"cor":"Blue"}}]}`, `SELECT count(*) FROM replica.products v JOIN replica.products p ON p.account_id=v.account_id AND p.id=v.parent_product_id
  WHERE v.account_id=$1 AND p.olist_id=1 AND v.olist_id=8 AND v.deleted_at IS NULL AND jsonb_array_length(p.detail->'variacoes')=2`},
+		{"attachments", `{"id":1,"anexos":[{"id":9,"url":"https://example.test/a","externo":true},{"externo":true,"url":"https://example.test/a","id":9}]}`, `SELECT count(*) FROM replica.product_attachments a JOIN replica.products p ON p.account_id=a.account_id AND p.id=a.product_id
+ WHERE a.account_id=$1 AND p.olist_id=1 AND a.olist_id=9 AND a.deleted_at IS NULL AND jsonb_array_length(p.detail->'anexos')=2`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			observe(t, pool, func(ctx context.Context, tx pgx.Tx, rev int64) error {
@@ -228,6 +232,42 @@ func TestProductDetailDuplicateReferences(t *testing.T) {
 			var n int
 			if err := pool.QueryRow(t.Context(), test.query, account).Scan(&n); err != nil || n != 1 {
 				t.Fatalf("live links with both references in the payload: %d, error: %v", n, err)
+			}
+		})
+	}
+}
+
+// A rejected attachment list stores neither the detail nor a part of the list.
+func TestProductDetailRejectsInvalidAttachments(t *testing.T) {
+	pool := newOrderReplicaPool(t)
+	ctx := t.Context()
+	account := firstReplicaAccount
+	store := storeDetail(t, replica.Products.Name)
+	observe(t, pool, func(ctx context.Context, tx pgx.Tx, rev int64) error {
+		return store(ctx, tx, account, 1, rev, []byte(`{"id":1,"anexos":[{"id":9,"url":"https://example.test/a"}]}`))
+	})
+	for _, test := range []struct{ name, attachments, cause string }{
+		{"conflicting duplicate", `[{"id":10},{"id":9,"url":"https://example.test/a"},{"id":9,"url":"https://example.test/b"}]`, "conflicting duplicate reference identity"},
+		{"missing identity", `[{"id":10},{"url":"https://example.test/a"}]`, "invalid or missing reference identity"},
+		{"zero identity", `[{"id":10},{"id":0}]`, "invalid or missing reference identity"},
+		{"negative identity", `[{"id":10},{"id":-1}]`, "invalid or missing reference identity"},
+		{"no record", `[{"id":10},9]`, "invalid child identity"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			revision, err := replica.ReserveRevision(ctx, pool)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+				return store(ctx, tx, account, 1, revision, []byte(`{"id":1,"anexos":`+test.attachments+`}`))
+			})
+			if err == nil || !strings.Contains(err.Error(), test.cause) {
+				t.Fatalf("error = %v, want %q", err, test.cause)
+			}
+			var live []int64
+			if err := pool.QueryRow(ctx, `SELECT array_agg(olist_id) FROM replica.product_attachments WHERE account_id=$1 AND deleted_at IS NULL`,
+				account).Scan(&live); err != nil || !slices.Equal(live, []int64{9}) {
+				t.Fatalf("live attachments %v, error %v", live, err)
 			}
 		})
 	}

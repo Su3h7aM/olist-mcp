@@ -32,7 +32,7 @@ func (d dashboard) credentialPath(id string) string { return d.base + "/credenti
 func (d dashboard) credentialsHome(w http.ResponseWriter, r *http.Request, current session) {
 	list, err := d.credentials.List(r.Context())
 	if err != nil {
-		serverError(w)
+		serverError(w, r, err)
 		return
 	}
 	if len(list) == 0 {
@@ -47,7 +47,7 @@ func (d dashboard) credentialsHome(w http.ResponseWriter, r *http.Request, curre
 func (d dashboard) credentialsLive(w http.ResponseWriter, r *http.Request, _ session) {
 	list, err := d.credentials.List(r.Context())
 	if err != nil {
-		serverError(w)
+		serverError(w, r, err)
 		return
 	}
 	patchLive(w, r, credentialRows(d.base, list, time.Now()))
@@ -60,7 +60,7 @@ func (d dashboard) addCredentialPage(w http.ResponseWriter, r *http.Request, cur
 func (d dashboard) showAddCredential(w http.ResponseWriter, r *http.Request, current session, status int, form formState) {
 	first, err := d.noCredential(r)
 	if err != nil {
-		serverError(w)
+		serverError(w, r, err)
 		return
 	}
 	target := d.addCredentialTarget(r, first)
@@ -160,7 +160,7 @@ func (d dashboard) readCredential(w http.ResponseWriter, r *http.Request) (crede
 	var found bool
 	var err error
 	if data.list, err = d.credentials.List(r.Context()); err != nil {
-		serverError(w)
+		serverError(w, r, err)
 		return data, false
 	}
 	if data.credential, found = findCredential(data.list, r.PathValue("id")); !found {
@@ -171,7 +171,7 @@ func (d dashboard) readCredential(w http.ResponseWriter, r *http.Request) (crede
 		data.denials, err = d.olistDenials(r, data.credential.Accounts)
 	}
 	if err != nil {
-		serverError(w)
+		serverError(w, r, err)
 		return data, false
 	}
 	return data, true

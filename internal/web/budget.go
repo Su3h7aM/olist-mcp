@@ -143,7 +143,7 @@ func (d dashboard) budgetRows(w http.ResponseWriter, r *http.Request, current se
 	}
 	list, err := d.accounts.List(r.Context())
 	if err != nil {
-		serverError(w)
+		serverError(w, r, err)
 		return
 	}
 	account, ok := findAccount(list, r.PathValue("slug"))

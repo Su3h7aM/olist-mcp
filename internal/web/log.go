@@ -247,7 +247,7 @@ func (d dashboard) loadLog(w http.ResponseWriter, r *http.Request, now time.Time
 		return view, http.StatusBadRequest, true
 	}
 	if view.entries, view.older, err = d.activity.Requests(r.Context(), filter); err != nil {
-		serverError(w)
+		serverError(w, r, err)
 		return view, 0, false
 	}
 	return view, http.StatusOK, true
@@ -284,11 +284,11 @@ func (d dashboard) loadLogView(w http.ResponseWriter, r *http.Request, now time.
 	}
 	var err error
 	if view.credentials, err = d.credentials.List(r.Context()); err != nil {
-		serverError(w)
+		serverError(w, r, err)
 		return view, 0, false
 	}
 	if view.accounts, err = d.accounts.List(r.Context()); err != nil {
-		serverError(w)
+		serverError(w, r, err)
 		return view, 0, false
 	}
 	return view, status, true
@@ -306,12 +306,12 @@ func (d dashboard) logEntryPage(w http.ResponseWriter, r *http.Request, current 
 		return
 	}
 	if err != nil {
-		serverError(w)
+		serverError(w, r, err)
 		return
 	}
 	list, err := d.accounts.List(r.Context())
 	if err != nil {
-		serverError(w)
+		serverError(w, r, err)
 		return
 	}
 	query := parseLogQuery(r.URL.Query())
@@ -345,7 +345,7 @@ func (d dashboard) logStream(w http.ResponseWriter, r *http.Request, current ses
 	query.live = true
 	live, err := d.activity.Follow(r.Context(), filter)
 	if err != nil {
-		serverError(w)
+		serverError(w, r, err)
 		return
 	}
 	// The write timeout of the server is for one answer; a stream moves its
@@ -404,7 +404,7 @@ func (d dashboard) logLive(w http.ResponseWriter, r *http.Request, _ session) {
 	}
 	entries, older, err := d.activity.Requests(r.Context(), filter)
 	if err != nil {
-		serverError(w)
+		serverError(w, r, err)
 		return
 	}
 	patchLive(w, r, logResults(d.base, query, entries, older))

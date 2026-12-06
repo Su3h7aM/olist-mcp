@@ -38,7 +38,7 @@ func (d dashboard) passive(next func(http.ResponseWriter, *http.Request, session
 			return
 		}
 		if err != nil {
-			serverError(w)
+			serverError(w, r, err)
 			return
 		}
 		d.datastarPolicy(w)

@@ -29,7 +29,7 @@ type accountForms struct {
 func (d dashboard) home(w http.ResponseWriter, r *http.Request, current session) {
 	list, err := d.accounts.List(r.Context())
 	if err != nil {
-		serverError(w)
+		serverError(w, r, err)
 		return
 	}
 	if len(list) == 0 {
@@ -44,7 +44,7 @@ func (d dashboard) home(w http.ResponseWriter, r *http.Request, current session)
 func (d dashboard) accountsLive(w http.ResponseWriter, r *http.Request, _ session) {
 	list, err := d.accounts.List(r.Context())
 	if err != nil {
-		serverError(w)
+		serverError(w, r, err)
 		return
 	}
 	patchLive(w, r, accountRows(d.base, list, time.Now()))
@@ -57,7 +57,7 @@ func (d dashboard) accountPage(w http.ResponseWriter, r *http.Request, current s
 func (d dashboard) showAccount(w http.ResponseWriter, r *http.Request, current session, status int, forms accountForms) {
 	list, err := d.accounts.List(r.Context())
 	if err != nil {
-		serverError(w)
+		serverError(w, r, err)
 		return
 	}
 	account, ok := findAccount(list, r.PathValue("slug"))
@@ -114,7 +114,7 @@ func (d dashboard) addPage(w http.ResponseWriter, r *http.Request, current sessi
 func (d dashboard) showAddPage(w http.ResponseWriter, r *http.Request, current session, status int, form formState) {
 	list, err := d.accounts.List(r.Context())
 	if err != nil {
-		serverError(w)
+		serverError(w, r, err)
 		return
 	}
 	first := len(list) == 0
@@ -168,7 +168,7 @@ func (d dashboard) addAccount(w http.ResponseWriter, r *http.Request, current se
 func (d dashboard) finishAddAccount(w http.ResponseWriter, r *http.Request, current session, slug string) {
 	list, err := d.accounts.List(r.Context())
 	if err != nil {
-		serverError(w)
+		serverError(w, r, err)
 		return
 	}
 	account, ok := findAccount(list, slug)
@@ -268,14 +268,14 @@ func (d dashboard) callback(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := d.accounts.Complete(r.Context(), r.URL.Query(), nonce, server.WebClientIP(r))
 	if err != nil {
-		serverError(w)
+		serverError(w, r, err)
 		return
 	}
 	slug := ""
 	if result.AccountID != "" {
 		list, err := d.accounts.List(r.Context())
 		if err != nil {
-			serverError(w)
+			serverError(w, r, err)
 			return
 		}
 		for _, account := range list {

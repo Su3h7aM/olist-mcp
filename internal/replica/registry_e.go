@@ -145,7 +145,13 @@ func storeProductDetail(ctx context.Context, tx Tx, account string, id, revision
 		return err
 	}
 	if attachments.Present() {
-		if err := productAttachments.storeChildPage(ctx, tx, account, id, revision, revision, ListPage{Items: attachments.Rows()}, true,
+		// Olist can repeat an attachment unchanged in one detail. The detail
+		// keeps both entries; the child table stores the attachment once.
+		_, rows, err := uniqueReferences(attachments.Rows())
+		if err != nil {
+			return err
+		}
+		if err := productAttachments.storeChildPage(ctx, tx, account, id, revision, revision, ListPage{Items: rows}, true,
 			childCollection{detail: true, source: authoritativeObservation, identify: identifyChild}); err != nil {
 			return err
 		}

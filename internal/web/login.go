@@ -110,7 +110,7 @@ func (d dashboard) login(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Retry-After", "2")
 		render(w, r, http.StatusTooManyRequests, signIn(d.base, csrf, next, r.PostForm.Get("username"), "Too many attempts. Try again in a few seconds.", notice{}))
 	case err != nil:
-		serverError(w)
+		serverError(w, r, err)
 	default:
 		d.writeCookie(w, "login", "", -1)
 		d.writeCookie(w, "session", token, admin.SessionLifetime)
@@ -120,7 +120,7 @@ func (d dashboard) login(w http.ResponseWriter, r *http.Request) {
 
 func (d dashboard) logout(w http.ResponseWriter, r *http.Request, current session) {
 	if err := d.users.Logout(r.Context(), current.actor, current.token, server.WebClientIP(r)); err != nil {
-		serverError(w)
+		serverError(w, r, err)
 		return
 	}
 	d.writeCookie(w, "session", "", -1)

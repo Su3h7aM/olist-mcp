@@ -439,7 +439,7 @@ func (d dashboard) editable(w http.ResponseWriter, r *http.Request) (storage.Cre
 	case errors.Is(err, storage.ErrNotFound):
 		d.notFound(w, r)
 	case err != nil:
-		serverError(w)
+		serverError(w, r, err)
 	case revoked(credential):
 		d.finishChange(w, r, admin.ErrCredentialRevoked, d.credentialEnd("", credential.ID))
 	default:
@@ -493,12 +493,12 @@ func (f permissionForm) post(path string) string {
 func (d dashboard) showPermissions(w http.ResponseWriter, r *http.Request, current session, credential storage.Credential, values url.Values, problem admin.FormError) {
 	list, err := d.accounts.List(r.Context())
 	if err != nil {
-		serverError(w)
+		serverError(w, r, err)
 		return
 	}
 	form, err := d.editorForm(r, credential, list, values, problem)
 	if err != nil {
-		serverError(w)
+		serverError(w, r, err)
 		return
 	}
 	// A POST shows values that are not saved yet.
@@ -534,7 +534,7 @@ func (d dashboard) savePermissions(w http.ResponseWriter, r *http.Request, curre
 		}
 		list, err := d.accounts.List(r.Context())
 		if err != nil {
-			serverError(w)
+			serverError(w, r, err)
 			return
 		}
 		applyChoice(r.PostForm, choice, credential, list)
@@ -563,7 +563,7 @@ func (d dashboard) savePermissions(w http.ResponseWriter, r *http.Request, curre
 func (d dashboard) askConfirmation(w http.ResponseWriter, r *http.Request, current session, credential storage.Credential, plan admin.SavePlan) {
 	list, err := d.accounts.List(r.Context())
 	if err != nil {
-		serverError(w)
+		serverError(w, r, err)
 		return
 	}
 	view := buildConfirmation(credential, list, plan)
@@ -573,7 +573,7 @@ func (d dashboard) askConfirmation(w http.ResponseWriter, r *http.Request, curre
 	}
 	form, err := d.editorForm(r, credential, list, r.PostForm, admin.FormError{})
 	if err != nil {
-		serverError(w)
+		serverError(w, r, err)
 		return
 	}
 	form.confirm, form.dirty = view, true
@@ -593,7 +593,7 @@ func (d dashboard) checkPermissions(w http.ResponseWriter, r *http.Request, curr
 	}
 	list, err := d.accounts.List(r.Context())
 	if err != nil {
-		serverError(w)
+		serverError(w, r, err)
 		return
 	}
 	choice := r.Form.Get(fieldChoice)
@@ -602,7 +602,7 @@ func (d dashboard) checkPermissions(w http.ResponseWriter, r *http.Request, curr
 	}
 	form, err := d.editorForm(r, credential, list, r.PostForm, admin.FormError{})
 	if err != nil {
-		serverError(w)
+		serverError(w, r, err)
 		return
 	}
 	sse := datastar.NewSSE(w, r)

@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"mime"
 	"net/http"
@@ -134,7 +135,7 @@ func (d dashboard) authenticated(next func(http.ResponseWriter, *http.Request, s
 			return
 		}
 		if err != nil {
-			serverError(w)
+			serverError(w, r, err)
 			return
 		}
 		if !isSafeMethod(r.Method) && !validForm(w, r, current.csrf) {
@@ -188,7 +189,7 @@ func render(w http.ResponseWriter, r *http.Request, status int, page templ.Compo
 	}
 	var body bytes.Buffer
 	if err := page.Render(r.Context(), &body); err != nil {
-		serverError(w)
+		serverError(w, r, err)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -214,6 +215,18 @@ func (d dashboard) notFound(w http.ResponseWriter, r *http.Request) {
 	render(w, r, http.StatusNotFound, notFound(d.base, csrf, theme))
 }
 
-func serverError(w http.ResponseWriter) {
+// statusClientClosedRequest is the status of a request that its caller left.
+// HTTP defines none and nobody receives it; the value follows nginx and keeps
+// these requests apart from failures in the log and the metrics.
+const statusClientClosedRequest = 499
+
+// serverError answers a request that err stopped. A request that stopped only
+// because its caller left is no failure of the dashboard. Every other error is
+// one, also when the caller is gone.
+func serverError(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, context.Canceled) && errors.Is(r.Context().Err(), context.Canceled) {
+		w.WriteHeader(statusClientClosedRequest)
+		return
+	}
 	http.Error(w, "The dashboard is unavailable", http.StatusInternalServerError)
 }

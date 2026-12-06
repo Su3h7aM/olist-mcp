@@ -42,7 +42,7 @@ func (d dashboard) loadUsage(w http.ResponseWriter, r *http.Request) (period, ad
 	}
 	usage, err := d.activity.Usage(r.Context(), time.Now().Add(-chosen.length))
 	if err != nil {
-		serverError(w)
+		serverError(w, r, err)
 		return chosen, usage, false
 	}
 	slices.SortStableFunc(usage.Budgets, func(first, second admin.AccountBudgetUsage) int {
@@ -128,7 +128,7 @@ func (d dashboard) loadAudit(w http.ResponseWriter, r *http.Request, filter stor
 	query.Actor = strings.TrimSpace(filter.Actor)
 	entries, older, err := d.activity.Audit(r.Context(), query)
 	if err != nil {
-		serverError(w)
+		serverError(w, r, err)
 		return auditView{}, false
 	}
 	return auditView{filter: filter, entries: entries, older: older, now: time.Now()}, true

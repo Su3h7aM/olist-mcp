@@ -232,3 +232,50 @@ func TestParentWalkSkipsTombstonedCheckpoint(t *testing.T) {
 		t.Fatalf("tombstoned parent not skipped: %v", calls)
 	}
 }
+
+// A product whose attachments conflict waits alone: its job stays healthy and
+// the product that repeats one attachment unchanged loads.
+func TestProductAttachmentConflictBacksOffOneRow(t *testing.T) {
+	pool := newOrderReplicaPool(t)
+	ctx := t.Context()
+	handlers := replicasync.Handlers(pool, func(_ context.Context, _ string, req olist.Request) (*olist.Response, error) {
+		body := `{"itens":[],"paginacao":{"limit":100,"offset":0,"total":0}}`
+		switch req.Path {
+		case "/produtos":
+			body = `{"itens":[{"id":1},{"id":2}],"paginacao":{"limit":100,"offset":0,"total":2}}`
+		case "/produtos/1":
+			body = `{"id":1,"anexos":[{"id":9,"url":"https://example.test/a"},{"id":9,"url":"https://example.test/a"}]}`
+		case "/produtos/2":
+			body = `{"id":2,"anexos":[{"id":10,"url":"https://example.test/a"},{"id":10,"url":"https://example.test/b"}]}`
+		}
+		return &olist.Response{Status: 200, Body: []byte(body)}, nil
+	})
+	kind, detail := replicasync.JobKind(replica.Products), replicasync.DetailJobKind(replica.Products)
+	if _, err := jobs.NewQueue(pool).Enqueue(ctx, jobs.Request{Kind: kind, AccountID: firstReplicaAccount, IdempotencyKey: kind}); err != nil {
+		t.Fatal(err)
+	}
+	runBackoffSteps(t, pool, handlers, kind, 2)
+	// The higher ID goes first, so the failing row is ahead of the other one.
+	runBackoffSteps(t, pool, handlers, detail, 2)
+
+	var failed, loaded, attachments int
+	var reason string
+	if err := pool.QueryRow(ctx, `SELECT olist_id,reason FROM replica_row_failures WHERE resource='products'`).Scan(&failed, &reason); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT (SELECT olist_id FROM replica.products WHERE detail IS NOT NULL),
+ (SELECT count(*) FROM replica.product_attachments WHERE deleted_at IS NULL)`).Scan(&loaded, &attachments); err != nil {
+		t.Fatal(err)
+	}
+	if failed != 2 || reason != "invalid detail" || loaded != 1 || attachments != 1 {
+		t.Fatalf("failed row %d (%s), loaded row %d, attachments %d", failed, reason, loaded, attachments)
+	}
+	var state string
+	var attempts int
+	if err := pool.QueryRow(ctx, `SELECT state,attempts FROM jobs WHERE kind=$1`, detail).Scan(&state, &attempts); err != nil {
+		t.Fatal(err)
+	}
+	if state != "pending" || attempts != 0 {
+		t.Fatalf("detail job: state %s, attempts %d", state, attempts)
+	}
+}
