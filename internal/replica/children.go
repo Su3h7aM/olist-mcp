@@ -94,6 +94,9 @@ func (t *Table) positionSQL() string {
 
 // writeRow is the writer that the declarations of a positional table imply.
 func (t *Table) writeRow(ctx context.Context, tx Tx, account string, parentID, ordinal, revision int64, body []byte) (bool, error) {
+	if err := t.registered(); err != nil {
+		return false, err
+	}
 	var entry fields
 	if t.rows&scalarRows == 0 {
 		var err error
@@ -209,6 +212,9 @@ func (t *Table) childSQL(column string, c childCollection) string {
 // childOf returns the table of a child resource and its parent column.
 func (r Resource) childOf() (*Table, string, error) {
 	t := r.table()
+	if err := t.registered(); err != nil {
+		return nil, "", err
+	}
 	if t.Parent.Name == "" {
 		return nil, "", telemetry.NewCause("child resource has no registered parent")
 	}

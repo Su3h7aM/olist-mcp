@@ -126,6 +126,13 @@ func (t *Table) compiled(key string, build func() string) string {
 	return statement.(string)
 }
 
+func (t *Table) registered() error {
+	if t.statements == nil {
+		return telemetry.NewCause("resource is not registered")
+	}
+	return nil
+}
+
 func (t *Table) invalidRow() error {
 	if t.invalid != nil {
 		return t.invalid

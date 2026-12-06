@@ -64,7 +64,7 @@ The pilot checked the upstream facts on 2026-12-05, on one account.
 
 ## Replica names
 
-Migration 082 uses `contact_id` and `ecommerce_channel_id` for the links on orders. `product_categories.parent_category_id` links to the parent category, and `product_manufacturing_items` holds the components of a manufactured product. `contact_type_memberships` links contacts to the `contact_types` catalogue. The two tables represent the membership and the contact type from `/contatos/tipos`.
+The initial schema uses `contact_id` and `ecommerce_channel_id` for the links on orders. `product_categories.parent_category_id` links to the parent category, and `product_manufacturing_items` holds the components of a manufactured product. `contact_type_memberships` links contacts to the `contact_types` catalogue. The two tables represent the membership and the contact type from `/contatos/tipos`.
 
 Monetary fields use `amount` or an `_amount` suffix. `total_amount` holds a document total. Service orders use `listed_amount` for the value in the list and `total_amount` for the total in the detail. Purchase orders use `freight_amount` for `frete` and `sale_freight_amount` for `pvFrete`. The meaning of `pvFrete` is unconfirmed. The pinned Swagger gives its type only.
 

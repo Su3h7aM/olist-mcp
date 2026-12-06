@@ -112,7 +112,7 @@ func TestMigrateFreshDatabase(t *testing.T) {
 	for range 2 {
 		must(t, storage.Migrate(ctx, pool))
 	}
-	if names := migrationNames(t, ctx, pool); !slices.Equal(names[:1], []string{"001_initial_schema.sql"}) {
+	if names := migrationNames(t, ctx, pool); len(names) == 0 || names[0] != "001_initial_schema.sql" {
 		t.Fatalf("migrations = %v, want 001_initial_schema.sql first", names)
 	}
 	if orders := queryValue[bool](t, pool, "SELECT to_regclass('replica.orders') IS NOT NULL"); !orders {
