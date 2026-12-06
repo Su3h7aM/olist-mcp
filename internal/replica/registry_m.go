@@ -38,7 +38,7 @@ var (
 	financeHistoryFields = []typedField{
 		{column: "history", detailPath: "historico"},
 		{column: "date", cast: "date", detailPath: "data"},
-		{column: "amount", cast: "numeric", detailPath: "valor", money: true},
+		{column: "amount", cast: "numeric", detailPath: "valor"},
 	}
 )
 

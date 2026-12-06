@@ -22,7 +22,7 @@ var invoiceCollections = []invoiceCollection{
 			Relations: []ResourceRelation{{"invoice_id", invoices}}, typedFields: []typedField{
 				{column: "days", detailPath: "dias", cast: "bigint"},
 				{column: "date", detailPath: "data", cast: "date"},
-				{column: "amount", detailPath: "valor", cast: "numeric", money: true},
+				{column: "amount", detailPath: "valor", cast: "numeric"},
 				{column: "notes", detailPath: "observacoes"},
 			}},
 		references: []invoiceReference{

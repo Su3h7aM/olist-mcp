@@ -48,16 +48,14 @@ func TestPackageImportBoundaries(t *testing.T) {
 		modulePrefix + "internal/web",
 	}
 	purePackages := map[string]bool{
-		"internal/accounts":   true,
-		"internal/catalog":    true,
-		"internal/jobs":       true,
-		"internal/keyring":    true,
-		"internal/labels":     true,
-		"internal/policy":     true,
-		"internal/replica":    true,
-		"internal/retry":      true,
-		"internal/storage":    true,
-		"internal/vocabulary": true,
+		"internal/accounts": true,
+		"internal/catalog":  true,
+		"internal/jobs":     true,
+		"internal/keyring":  true,
+		"internal/policy":   true,
+		"internal/replica":  true,
+		"internal/retry":    true,
+		"internal/storage":  true,
 	}
 	pureForbidden := []string{
 		"net/http",

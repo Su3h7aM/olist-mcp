@@ -9,8 +9,8 @@ cd -- "$(dirname -- "$0")/.."
 echo "gate: dashboard assets" >&2
 scripts/generate --check
 
-echo "gate: label catalog" >&2
-scripts/labels --check
+echo "gate: contract catalog" >&2
+scripts/catalog
 
 echo "gate: lint" >&2
 scripts/lint

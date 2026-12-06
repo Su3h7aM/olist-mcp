@@ -47,7 +47,7 @@ var shipmentPackageFields = []typedField{
 	{column: "tracking_code", detailPath: "logistica,codigoRastreio"},
 	{column: "tracking_url", detailPath: "logistica,urlRastreio"},
 	{column: "has_declared_value", cast: "boolean", detailPath: "logistica,possuiValorDeclarado"},
-	{column: "declared_amount", cast: "numeric", detailPath: "logistica,valorDeclarado", money: true},
+	{column: "declared_amount", cast: "numeric", detailPath: "logistica,valorDeclarado"},
 	{column: "has_delivery_receipt", cast: "boolean", detailPath: "logistica,possuiAvisoRecebimento"},
 }
 

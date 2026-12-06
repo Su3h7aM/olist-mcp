@@ -2,11 +2,12 @@
 package catalog
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 )
 
-//go:generate go run ./cataloggen -spec $OLIST_SPEC -out catalog_gen.go
+//go:generate go run ./cataloggen -mode catalog -spec $OLIST_SPEC -out catalog_gen.go
 
 // Parameter describes one query or path parameter. Type is the item type for an array.
 type Parameter struct {
@@ -196,4 +197,11 @@ func DirectVariantCostPath(path string) (string, bool) {
 		}
 	}
 	return "/produtos/" + strings.Join(parts[4:], "/"), true
+}
+
+// EnumValues returns the codes of a contract enum scope, in contract order. The
+// scope is a JSON pointer such as #/components/schemas/X/properties/y, or
+// query/OperationID/name for a query parameter. An unknown scope gives nil.
+func EnumValues(scope string) []string {
+	return slices.Clone(enums[scope])
 }

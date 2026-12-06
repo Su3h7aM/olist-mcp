@@ -3,12 +3,13 @@
 package integration
 
 import (
-	"maps"
 	"os"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 )
@@ -138,13 +139,7 @@ SELECT c.relname,
 		t.Fatal("no tables found in replica schema")
 	}
 
-	relations := replicaRelations(t, pool)
-	if len(relations) == 0 {
-		t.Fatal("no business foreign keys found in replica schema")
-	}
-	if err := replica.CheckRelations(ctx, pool, relations); err != nil {
-		t.Fatal(err)
-	}
+	checkDeclaredRelations(t, pool)
 	var legacyFunctionsRemoved bool
 	if err := pool.QueryRow(ctx, `SELECT to_regprocedure('replica.check_same_account()') IS NULL
  AND to_regprocedure('replica.protect_reference(regclass, name)') IS NULL`).Scan(&legacyFunctionsRemoved); err != nil {
@@ -155,18 +150,26 @@ SELECT c.relname,
 	}
 }
 
-func replicaRelations(t *testing.T, pool *pgxpool.Pool) []replica.Relation {
+// checkDeclaredRelations compares the foreign keys of PostgreSQL with the
+// relations that the registry declares. Each key must be an enforced, validated
+// (account_id, column) -> (account_id, id) key with a btree index on its source.
+func checkDeclaredRelations(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
-	price, total, amount, sortOrder := "price", "total_value", "value", "order"
-	var latest bool
-	if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT FROM schema_migrations WHERE name = $1)`, replicaNamingMigration).Scan(&latest); err != nil {
-		t.Fatal(err)
-	}
-	if latest {
-		price, total, amount, sortOrder = "price_amount", "total_amount", "amount", "sort_order"
+	declared := make(map[string]bool)
+	for _, spec := range replica.Registry() {
+		for _, relation := range spec.Relations {
+			declared[spec.TableName()+"."+relation.Column+" -> "+relation.Target.TableName()] = true
+		}
 	}
 	rows, err := pool.Query(t.Context(), `
-SELECT child.relname, a.attname, parent.relname
+SELECT child.relname, a.attname, parent.relname,
+ cardinality(fk.conkey) = 2 AND fk.convalidated AND fk.conenforced AND NOT fk.condeferrable AND fk.confmatchtype = 's'
+  AND fk.conkey[1] = (SELECT attnum FROM pg_attribute WHERE attrelid = child.oid AND attname = 'account_id')
+  AND fk.confkey[1] = (SELECT attnum FROM pg_attribute WHERE attrelid = parent.oid AND attname = 'account_id')
+  AND fk.confkey[2] = (SELECT attnum FROM pg_attribute WHERE attrelid = parent.oid AND attname = 'id'),
+ EXISTS (SELECT FROM pg_index idx JOIN pg_class ic ON ic.oid = idx.indexrelid JOIN pg_am am ON am.oid = ic.relam
+  WHERE idx.indrelid = child.oid AND am.amname = 'btree' AND idx.indisvalid AND idx.indisready AND idx.indislive
+   AND idx.indpred IS NULL AND idx.indnkeyatts >= 2 AND idx.indkey[0] = fk.conkey[1] AND idx.indkey[1] = a.attnum)
 FROM pg_constraint fk
 JOIN pg_class child ON child.oid = fk.conrelid
 JOIN pg_class parent ON parent.oid = fk.confrelid
@@ -178,46 +181,83 @@ ORDER BY child.relname, a.attname`, codeLookupTables())
 		t.Fatal(err)
 	}
 	defer rows.Close()
-	var relations []replica.Relation
+	found := make(map[string]bool)
 	for rows.Next() {
-		var relation replica.Relation
-		if err := rows.Scan(&relation.SourceTable, &relation.SourceColumn, &relation.TargetTable); err != nil {
+		var child, column, parent string
+		var enforced, indexed bool
+		if err := rows.Scan(&child, &column, &parent, &enforced, &indexed); err != nil {
 			t.Fatal(err)
 		}
-		relation.TargetFields = map[string]string{"id": "bigint", "account_id": "uuid"}
-		switch relation.TargetTable {
-		case "contacts":
-			maps.Copy(relation.TargetFields, map[string]string{"name": "text", "code": "text", "tax_id": "text", "status": "text", "person_type": "text", "email": "text", "phone": "text"})
-		case "products":
-			maps.Copy(relation.TargetFields, map[string]string{"description": "text", "sku": "text", "status": "text", price: "numeric"})
-		case "orders":
-			relation.TargetFields[total] = "numeric"
-		case "shipments":
-			relation.TargetFields["identification"] = "text"
-		case "receivables", "payables":
-			maps.Copy(relation.TargetFields, map[string]string{"status": "text", amount: "numeric"})
-		case "crm_stages":
-			maps.Copy(relation.TargetFields, map[string]string{"description": "text", sortOrder: "bigint"})
-		case "picking_orders":
-			relation.TargetFields["status"] = "bigint"
-		case "stock_items":
-			relation.TargetFields["balance"] = "numeric"
-		case "service_orders":
-			relation.TargetFields["service_order_number"] = "text"
-		case "crm_subjects":
-			relation.TargetFields["subject"] = "text"
-		case "bank_accounts", "deposits", "financial_accounts", "price_lists", "product_categories", "revenue_expense_categories":
-			relation.TargetFields["description"] = "text"
-		case "bank_statements", "cash_entries", "invoices", "purchase_orders", "quotes", "quote_templates":
-		default:
-			relation.TargetFields["name"] = "text"
+		name := child + "." + column + " -> " + parent
+		found[name] = true
+		if !declared[name] {
+			t.Errorf("foreign key %s is not declared in the registry", name)
 		}
-		relations = append(relations, relation)
+		if !enforced {
+			t.Errorf("foreign key %s is not an enforced composite key on (account_id, id)", name)
+		}
+		if !indexed {
+			t.Errorf("foreign key %s has no btree index on (account_id, %s)", name, column)
+		}
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
-	return relations
+	if len(found) == 0 {
+		t.Fatal("no business foreign keys found in replica schema")
+	}
+	for name := range declared {
+		if !found[name] {
+			t.Errorf("declared relation %s has no foreign key", name)
+		}
+	}
+}
+
+// TestReplicaCodeLookupsHoldContractCodes checks that every code of the contract
+// enums that a lookup serves is a row of that lookup, so no projection breaks
+// its foreign key.
+func TestReplicaCodeLookupsHoldContractCodes(t *testing.T) {
+	dsn := os.Getenv("GATEWAY_TEST_DSN")
+	if dsn == "" {
+		t.Skip("GATEWAY_TEST_DSN is not set")
+	}
+	ctx := t.Context()
+	pool, err := pgxpool.New(ctx, createDatabase(t, ctx, dsn))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	if err := storage.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	for table, scopes := range replica.CodeLookupScopes() {
+		rows, err := pool.Query(ctx, `SELECT code::text FROM replica.`+pgx.Identifier{table}.Sanitize())
+		if err != nil {
+			t.Fatal(err)
+		}
+		held := make(map[string]bool)
+		for rows.Next() {
+			var code string
+			if err := rows.Scan(&code); err != nil {
+				t.Fatal(err)
+			}
+			held[code] = true
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		for _, scope := range scopes {
+			values := catalog.EnumValues(scope)
+			if len(values) == 0 {
+				t.Errorf("%s: scope %s has no contract enum", table, scope)
+			}
+			for _, code := range values {
+				if !held[code] {
+					t.Errorf("replica.%s lacks code %q of %s", table, code, scope)
+				}
+			}
+		}
+	}
 }
 
 func codeLookupTables() []string {
@@ -227,5 +267,3 @@ func codeLookupTables() []string {
 	}
 	return tables
 }
-
-const replicaNamingMigration = "082_standardize_replica_naming.sql"

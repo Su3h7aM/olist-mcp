@@ -1,11 +1,6 @@
 package replica
 
-import (
-	"encoding/json"
-	"strings"
-
-	"github.com/Su3h7aM/olist-mcp/internal/vocabulary"
-)
+import "strings"
 
 // typedField maps a scalar to its JSON path in the list and detail responses.
 // An empty list path uses the detail path. The flags limit a field to one response.
@@ -13,10 +8,6 @@ type typedField struct {
 	column, cast, detailPath, listPath string
 	fallbackPath                       string
 	detailOnly, listOnly               bool
-	// money marks a numeric field that carries money in the contract. Every
-	// other numeric field is a quantity, a rate or a dimension, and the read
-	// model publishes it as an exact decimal string.
-	money bool
 	// generated fields are calculated by PostgreSQL from the stored payload.
 	generated      bool
 	enum, listEnum string
@@ -24,7 +15,6 @@ type typedField struct {
 	lookup string
 	// Custom enum writers apply their own observation guards.
 	customEnum bool
-	enumSQL    func(string) string
 	transform  func(string) string
 	// A present list value can clear a key even if normalization returns NULL.
 	clearWhenObserved bool
@@ -126,43 +116,6 @@ func projectInsert(fields []typedField) typedProjection {
 	return p
 }
 
-func enumSlugWithUnknown(field typedField, unknown func(value string) string) typedField {
-	scope := field.enum
-	codes := make(map[string]string)
-	for _, item := range scopeEnums(scope) {
-		codes[item.olist] = item.slug
-	}
-	body, _ := json.Marshal(codes)
-	lookup := "'" + strings.ReplaceAll(string(body), "'", "''") + "'::jsonb"
-	field.enumSQL = func(value string) string {
-		return "CASE WHEN " + value + " IS NOT NULL THEN COALESCE(" + lookup + "->>(" + value + ")," + unknown(value) + ") END"
-	}
-	return field
-}
-
-// scopeEnum is one reviewed member of a contract enum.
-type scopeEnum struct{ olist, slug, label string }
-
-// scopeEnums returns the members of a contract scope. It panics on a scope or a
-// member that the vocabulary does not name, because the registry is static.
-func scopeEnums(scope string) []scopeEnum {
-	var members []scopeEnum
-	for _, item := range vocabulary.Inventory() {
-		if item.Kind != vocabulary.Enum || item.Scope != scope {
-			continue
-		}
-		slug, ok := vocabulary.English(item.Kind, scope, item.Olist)
-		if !ok {
-			panic("unmapped enum: " + item.Key.String())
-		}
-		members = append(members, scopeEnum{item.Olist, slug, item.Label})
-	}
-	if len(members) == 0 {
-		panic("unknown enum scope: " + scope)
-	}
-	return members
-}
-
 // payloadValue reads one scalar of the payload r and casts it to its column type.
 func payloadValue(field typedField, path string) string {
 	value := "r#>>'{" + path + "}'"
@@ -188,9 +141,7 @@ func payloadValue(field typedField, path string) string {
 	default:
 		value = "NULLIF(" + value + ",'')::" + field.cast
 	}
-	if field.enumSQL != nil {
-		value = field.enumSQL(value)
-	} else if field.transform != nil {
+	if field.transform != nil {
 		value = field.transform(value)
 	}
 	if field.lookup == "tax_regime_codes" || field.lookup == "marital_status_codes" {

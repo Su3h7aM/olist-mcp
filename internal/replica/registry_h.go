@@ -56,7 +56,7 @@ var (
 	stockMovementTypedFields = []typedField{
 		stockMovementTypeCodes.textField(typedField{column: "type", detailPath: "tipo", enum: stockMovementTypeScope}),
 		{column: "quantity", cast: "numeric", detailPath: "quantidade"},
-		{column: "price_amount", cast: "numeric", detailPath: "preco", money: true},
+		{column: "price_amount", cast: "numeric", detailPath: "preco"},
 		{column: "occurred_at", detailPath: "data", transform: invoiceTimestamp},
 		{column: "notes", detailPath: "observacao"},
 		{column: "user_name", detailPath: "usuario"},

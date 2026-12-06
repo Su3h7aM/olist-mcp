@@ -59,7 +59,7 @@ func groupCResources() []ResourceSpec {
 	service.typedFields = append(service.typedFields, serviceStatusCodes.field(typedField{
 		column: "status", detailPath: "situacao",
 		transform: func(value string) string { return "replica.service_status_code(" + value + ")" },
-	}), typedField{column: "price_amount", detailPath: "preco", cast: "numeric", money: true, generated: true})
+	}), typedField{column: "price_amount", detailPath: "preco", cast: "numeric", generated: true})
 	subjects := withDetail(crmSubjects, "ListarCrmAssuntosAction", "ObterCrmAssuntoAction", typedField{column: "subject", detailPath: "assunto", preferDetail: true})
 	subjects.typedFields = append(subjects.typedFields, crmNextActionType)
 	subjects.StorePage, subjects.Detail.Store = storeCRMSubjectPage, storeCRMSubjectDetail

@@ -1,4 +1,4 @@
-// Command cataloggen generates the Olist operation and label catalogs from OpenAPI JSON.
+// Command cataloggen generates the Olist operation and enum catalog from OpenAPI JSON.
 package main
 
 import (
@@ -15,25 +15,17 @@ import (
 )
 
 func main() {
-	mode := flag.String("mode", "catalog", "generation mode: catalog, labels, or vocabulary")
+	mode := flag.String("mode", "catalog", "generation mode: catalog")
 	spec := flag.String("spec", "", "OpenAPI JSON document")
-	out := flag.String("out", "catalog_gen.go", "output file")
-	overrides := flag.String("overrides", "internal/labels/overrides.json", "reviewed label overrides JSON (labels mode)")
-	review := flag.String("review", "internal/vocabulary/overrides.tsv", "reviewed vocabulary TSV")
-	listMissing := flag.Bool("list-missing", false, "list pending vocabulary and label review rows")
-	report := flag.String("report", "internal/labels/unlabeled.md", "unlabeled enums report path (labels mode)")
-	docs := flag.String("docs", "docs/olist-api.md", "Olist API docs path for hash check (labels mode)")
-	check := flag.Bool("check", false, "check committed files without writing (labels mode)")
+	out := flag.String("out", "internal/catalog/catalog_gen.go", "output file")
+	docs := flag.String("docs", "docs/olist-api.md", "Olist API docs path for the spec hash check")
+	check := flag.Bool("check", false, "check the committed catalog without writing")
 	flag.Parse()
 
 	var err error
 	switch *mode {
 	case "catalog":
-		err = run(*spec, *out)
-	case "labels":
-		err = runLabels(*spec, *overrides, *out, *report, *docs, *check)
-	case "vocabulary":
-		err = runVocabulary(*spec, *out, *review, *docs, *check, *listMissing)
+		err = run(*spec, *out, *docs, *check)
 	default:
 		err = fmt.Errorf("unknown mode %q", *mode)
 	}
@@ -43,8 +35,8 @@ func main() {
 	}
 }
 
-func run(spec, out string) error {
-	data, _, _, err := loadDocument(spec)
+func run(spec, out, docs string, check bool) error {
+	data, _, hash, err := loadDocument(spec)
 	if err != nil {
 		return err
 	}
@@ -52,7 +44,20 @@ func run(spec, out string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(out, generated, 0o644)
+	if !check {
+		return os.WriteFile(out, generated, 0o644)
+	}
+	if err := checkSpecHash("catalog", hash, docs); err != nil {
+		return err
+	}
+	got, err := os.ReadFile(out)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(got, generated) {
+		return fmt.Errorf("%s is out of date; run scripts/catalog", out)
+	}
+	return nil
 }
 
 var literalSegment = regexp.MustCompile(`^[a-z0-9-]+$`)
@@ -201,5 +206,10 @@ func generate(data []byte) ([]byte, error) {
 		}
 	}
 	fmt.Fprintln(&b, "}")
+	enums, err := collectEnums(doc)
+	if err != nil {
+		return nil, err
+	}
+	renderEnums(&b, enums)
 	return format.Source(b.Bytes())
 }

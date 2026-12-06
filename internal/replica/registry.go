@@ -276,7 +276,7 @@ func init() {
 				{column: "order_number", cast: "bigint", detailPath: "numeroPedido"},
 				{column: "status", cast: "bigint", detailPath: "situacao", enum: schemaProperties + "ObterPedidoModelResponse/properties/situacao", lookup: orderStatusCodes.Table},
 				orderOriginCodes.field(typedField{column: "origin", cast: "bigint", detailPath: orderOriginPath}),
-				{column: "total_amount", cast: "numeric", detailPath: "valorTotalPedido", listPath: "valor", money: true},
+				{column: "total_amount", cast: "numeric", detailPath: "valorTotalPedido", listPath: "valor"},
 				{column: "order_date", detailPath: "data", listPath: "dataCriacao", transform: orderCalendarDate},
 				{column: "ecommerce_order_number", detailPath: "ecommerce,numeroPedidoEcommerce"},
 				freightPayerCodes.textField(typedField{column: "freight_payer", detailPath: "transportador,fretePorConta", enum: schemaProperties + "TransportadorResponseModel/properties/fretePorConta"}),
@@ -319,7 +319,7 @@ func init() {
 				{column: "sku", detailPath: "sku", transform: skuKey},
 				productStatusCodes.letterStatus(),
 				productTypeCodes.textField(typedField{column: "type", detailPath: "tipo", enum: schemaProperties + "ObterProdutoModelResponse/properties/tipo"}),
-				{column: "price_amount", cast: "numeric", detailPath: "precos,preco", money: true},
+				{column: "price_amount", cast: "numeric", detailPath: "precos,preco"},
 				{column: "variant_grid", cast: "jsonb", detailPath: "grade", detailOnly: true},
 			}, Collections: []Collection{
 				{Child: productAttachments, Column: "attachments"},
@@ -345,7 +345,7 @@ func init() {
 			Relations:          []ResourceRelation{financialListContact.ResourceRelation, financeCategory.ResourceRelation},
 			listReferencePaths: payloadListReferencePaths(financialListContact),
 		},
-		{Resource: orderItems, Parent: Orders, typedFields: append(orderItemFields, typedField{column: "total_amount", money: true}), Relations: []ResourceRelation{{"order_id", Orders}, {"product_id", Products}, {"service_id", Services}}},
+		{Resource: orderItems, Parent: Orders, typedFields: append(orderItemFields, typedField{column: "total_amount"}), Relations: []ResourceRelation{{"order_id", Orders}, {"product_id", Products}, {"service_id", Services}}},
 		{Resource: sellers, Reference: true, typedFields: []typedField{{column: "name", detailPath: "nome",
 			transform: func(value string) string { return "COALESCE(" + value + ",r#>>'{contato,nome}')" }},
 			contactStatusCodes.textField(typedField{column: "status", detailPath: "situacao", enum: sellerStatusScope})}, ListOperation: "ListarVendedoresAction",
@@ -400,7 +400,7 @@ var contactsTypedFields = []typedField{
 	{column: "mother_name", detailPath: "nomeMae", detailOnly: true},
 	{column: "father_tax_id", detailPath: "cpfPai", detailOnly: true},
 	{column: "mother_tax_id", detailPath: "cpfMae", detailOnly: true},
-	{column: "credit_limit_amount", cast: "numeric", detailPath: "limiteCredito", detailOnly: true, money: true},
+	{column: "credit_limit_amount", cast: "numeric", detailPath: "limiteCredito", detailOnly: true},
 	{column: "notes", detailPath: "observacoes", detailOnly: true},
 	{column: "contact_notes", detailPath: "observacoesDoContato", detailOnly: true},
 	{column: "created_at", cast: "timestamptz", detailPath: "dataCriacao"},
@@ -414,9 +414,9 @@ func financialTypedFields(statusScope string) []typedField {
 		{column: "due_date", cast: "date", detailPath: "dataVencimento"},
 		{column: "document_number", detailPath: "numeroDocumento"},
 		{column: "document_series", detailPath: "serieDocumento"},
-		{column: "amount", cast: "numeric", detailPath: "valor", money: true},
-		{column: "balance_amount", cast: "numeric", detailPath: "saldo", money: true},
-		{column: "paid_amount", cast: "numeric", detailPath: "valorPago", detailOnly: true, money: true},
+		{column: "amount", cast: "numeric", detailPath: "valor"},
+		{column: "balance_amount", cast: "numeric", detailPath: "saldo"},
+		{column: "paid_amount", cast: "numeric", detailPath: "valorPago", detailOnly: true},
 	}
 }
 

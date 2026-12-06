@@ -43,12 +43,12 @@ var (
 // of one of its variants: ListagemProdutoCustosResponseModel of both routes.
 var productCostFields = []typedField{
 	{column: "date", cast: "date", detailPath: "data"},
-	{column: "current_balance", cast: "numeric", detailPath: "saldoAtual", money: true},
-	{column: "previous_balance", cast: "numeric", detailPath: "saldoAnterior", money: true},
-	{column: "cost_price_amount", cast: "numeric", detailPath: "precoCusto", money: true},
-	{column: "average_cost_amount", cast: "numeric", detailPath: "custoMedio", money: true},
-	{column: "sales_price_amount", cast: "numeric", detailPath: "precoVenda", money: true},
-	{column: "recoverable_tax_amount", cast: "numeric", detailPath: "impostosRecuperaveis", money: true},
+	{column: "current_balance", cast: "numeric", detailPath: "saldoAtual"},
+	{column: "previous_balance", cast: "numeric", detailPath: "saldoAnterior"},
+	{column: "cost_price_amount", cast: "numeric", detailPath: "precoCusto"},
+	{column: "average_cost_amount", cast: "numeric", detailPath: "custoMedio"},
+	{column: "sales_price_amount", cast: "numeric", detailPath: "precoVenda"},
+	{column: "recoverable_tax_amount", cast: "numeric", detailPath: "impostosRecuperaveis"},
 }
 
 func parityGroupE() []ResourceSpec {

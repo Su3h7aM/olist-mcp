@@ -13,11 +13,11 @@ var (
 var receiptTypedFields = []typedField{
 	{column: "date", cast: "date", detailPath: "data"},
 	{column: "type", detailPath: "tipo"},
-	{column: "paid_amount", cast: "numeric", detailPath: "valorPago", money: true},
-	{column: "fee_amount", cast: "numeric", detailPath: "valorTaxa", money: true},
-	{column: "interest_amount", cast: "numeric", detailPath: "valorJuro", money: true},
-	{column: "discount_amount", cast: "numeric", detailPath: "valorDesconto", money: true},
-	{column: "addition_amount", cast: "numeric", detailPath: "valorAcrescimo", money: true},
+	{column: "paid_amount", cast: "numeric", detailPath: "valorPago"},
+	{column: "fee_amount", cast: "numeric", detailPath: "valorTaxa"},
+	{column: "interest_amount", cast: "numeric", detailPath: "valorJuro"},
+	{column: "discount_amount", cast: "numeric", detailPath: "valorDesconto"},
+	{column: "addition_amount", cast: "numeric", detailPath: "valorAcrescimo"},
 }
 
 func registryG() []ResourceSpec {

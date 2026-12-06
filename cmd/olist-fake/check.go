@@ -18,7 +18,6 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 	"github.com/Su3h7aM/olist-mcp/internal/olistfake"
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
-	"github.com/Su3h7aM/olist-mcp/internal/vocabulary"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -289,11 +288,7 @@ func expectedWrites() []expectedWrite {
 		if !op.MirrorWrite() {
 			continue
 		}
-		name, ok := vocabulary.English(vocabulary.Operation, "", op.ID)
-		if !ok {
-			name = op.ID
-		}
-		writes = append(writes, expectedWrite{name, op})
+		writes = append(writes, expectedWrite{op.ID, op})
 	}
 	rank := func(op catalog.Operation) int {
 		switch op.ID {

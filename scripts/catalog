@@ -1,0 +1,10 @@
+#!/bin/sh
+#MISE description="Check the Olist contract catalog against the pinned contract"
+set -eu
+
+cd -- "$(dirname -- "$0")/.."
+. scripts/lib/contract.sh
+contract_prepare "${CI:-}"
+
+# Regenerate with: go generate ./internal/catalog (needs OLIST_SPEC).
+exec timeout 120 go run ./internal/catalog/cataloggen -mode catalog -spec "$OLIST_SPEC" -check "$@"

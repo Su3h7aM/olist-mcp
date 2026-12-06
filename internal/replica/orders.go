@@ -242,7 +242,7 @@ RETURNING id, p.markers_revision IS NOT DISTINCT FROM $4`, args...).Scan(&localI
 // shared numeric cast like every other number (0109 rule 3).
 var orderItemFields = []typedField{
 	{column: "quantity", cast: "numeric", detailPath: "quantidade"},
-	{column: "unit_price_amount", cast: "numeric", detailPath: "valorUnitario", money: true},
+	{column: "unit_price_amount", cast: "numeric", detailPath: "valorUnitario"},
 }
 
 var orderItemProjection = projectInsert(orderItemFields)

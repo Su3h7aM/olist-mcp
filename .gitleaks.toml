@@ -10,12 +10,6 @@ condition = "AND"
 paths = ['^internal/admin/credentials_test\.go$']
 regexes = ['^olgw_1234567890abcdef1234567890abcdef$']
 
-# The label report records the public OpenAPI document digest.
-[[rules.allowlists]]
-condition = "AND"
-paths = ['^internal/labels/unlabeled\.md$']
-regexes = ['^5a2bc5456c4f1965e34c7caf1e5eb16a5ffe7f232fc8a7d3c78f6abd9ebefc66$']
-
 # The authorization test uses a fixed display prefix for a fake partner.
 [[rules.allowlists]]
 condition = "AND"

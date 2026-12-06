@@ -45,8 +45,8 @@ var quoteTypedFields = []typedField{
 	{column: "date", cast: "date", detailPath: "data"},
 	{column: "next_contact_date", cast: "date", detailPath: "dataProximoContato"},
 	{column: "model_name", detailPath: "nomeModelo"},
-	{column: "total_amount", cast: "numeric", detailPath: "valorTotal", money: true},
-	{column: "subtotal_amount", cast: "numeric", detailPath: "valorSubtotal", detailOnly: true, money: true},
+	{column: "total_amount", cast: "numeric", detailPath: "valorTotal"},
+	{column: "subtotal_amount", cast: "numeric", detailPath: "valorSubtotal", detailOnly: true},
 	{column: "notes", detailPath: "observacao", detailOnly: true},
 	{column: "introduction", detailPath: "introducao", detailOnly: true},
 	{column: "signature", cast: "jsonb", detailPath: "assinatura", detailOnly: true},
@@ -54,9 +54,9 @@ var quoteTypedFields = []typedField{
 	{column: "commercial_conditions", cast: "jsonb", detailPath: "condicoesComerciais", detailOnly: true},
 	{column: "general_conditions", cast: "jsonb", detailPath: "condicoesGerais", detailOnly: true},
 	{column: "extras_description", detailPath: "extras,descricao", detailOnly: true},
-	{column: "extras_total_amount", cast: "numeric", detailPath: "extras,total", detailOnly: true, money: true},
-	{column: "discount_amount", cast: "numeric", detailPath: "extras,desconto", detailOnly: true, money: true},
-	{column: "freight_amount", cast: "numeric", detailPath: "extras,frete", detailOnly: true, money: true},
+	{column: "extras_total_amount", cast: "numeric", detailPath: "extras,total", detailOnly: true},
+	{column: "discount_amount", cast: "numeric", detailPath: "extras,desconto", detailOnly: true},
+	{column: "freight_amount", cast: "numeric", detailPath: "extras,frete", detailOnly: true},
 	{column: "net_weight", cast: "numeric", detailPath: "extras,pesoLiq", detailOnly: true},
 	{column: "gross_weight", cast: "numeric", detailPath: "extras,pesoBruto", detailOnly: true},
 }
@@ -64,7 +64,7 @@ var quoteTypedFields = []typedField{
 // An item has no Olist identity: the position in the proposal is its key.
 var quoteItemTypedFields = []typedField{
 	{column: "quantity", cast: "numeric", detailPath: "quantidade"},
-	{column: "unit_price_amount", cast: "numeric", detailPath: "valorUnitario", money: true},
+	{column: "unit_price_amount", cast: "numeric", detailPath: "valorUnitario"},
 	{column: "additional_description", detailPath: "descrComplementarOrc"},
 	{column: "availability_term", cast: "bigint", detailPath: "prazoDisponibilidade"},
 }

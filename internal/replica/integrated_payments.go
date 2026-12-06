@@ -22,7 +22,7 @@ const integratedPaymentsPath = "pagamentosIntegrados"
 // separate Olist codes. The contract documents no value set for them, so they
 // have no foreign key.
 var integratedPaymentFields = []typedField{
-	{column: "amount", detailPath: "valor", cast: "numeric", money: true},
+	{column: "amount", detailPath: "valor", cast: "numeric"},
 	{column: "payment_instrument_code", detailPath: "tipoPagamento", cast: "bigint"},
 	{column: "intermediary_tax_id", detailPath: "cnpjIntermediador"},
 	{column: "authorization_code", detailPath: "codigoAutorizacao"},

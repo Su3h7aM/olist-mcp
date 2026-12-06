@@ -32,21 +32,21 @@ var purchaseOrderTypedFields = []typedField{
 	purchaseOrderStatusCodes.integerField(typedField{column: "status", detailPath: "situacao", enum: purchaseOrderDetailStatusScope, listEnum: purchaseOrderListStatusScope}),
 	{column: "number", detailPath: "numeroPedido", listPath: "numero"},
 	{column: "date", cast: "date", detailPath: "data"},
-	{column: "discount_amount", cast: "numeric", detailPath: "desconto", money: true},
-	{column: "freight_amount", cast: "numeric", detailPath: "frete", money: true},
-	{column: "product_amount", cast: "numeric", detailPath: "totalProdutos", money: true},
-	{column: "total_amount", cast: "numeric", detailPath: "totalPedidoCompra", money: true},
+	{column: "discount_amount", cast: "numeric", detailPath: "desconto"},
+	{column: "freight_amount", cast: "numeric", detailPath: "frete"},
+	{column: "product_amount", cast: "numeric", detailPath: "totalProdutos"},
+	{column: "total_amount", cast: "numeric", detailPath: "totalPedidoCompra"},
 	{column: "expected_date", cast: "date", detailPath: "dataPrevista"},
 	freightPayerCodes.textField(typedField{column: "freight_payer", detailPath: "fretePorConta", enum: purchaseOrderFreightScope}),
 	{column: "notes", detailPath: "observacoes"},
 	{column: "internal_notes", detailPath: "observacoesInternas"},
-	{column: "sale_freight_amount", cast: "numeric", detailPath: "pvFrete", detailOnly: true, money: true},
+	{column: "sale_freight_amount", cast: "numeric", detailPath: "pvFrete", detailOnly: true},
 }
 
 var purchaseOrderItemTypedFields = []typedField{
 	{column: "gtin", detailPath: "gtin"},
 	{column: "quantity", cast: "numeric", detailPath: "quantidade"},
-	{column: "unit_price_amount", cast: "numeric", detailPath: "preco", money: true},
+	{column: "unit_price_amount", cast: "numeric", detailPath: "preco"},
 	{column: "ipi", cast: "numeric", detailPath: "ipi"},
 }
 
@@ -55,7 +55,7 @@ var purchaseOrderInstallmentTypedFields = []typedField{
 	{column: "number", cast: "bigint", detailPath: "numero"},
 	{column: "days", cast: "bigint", detailPath: "dias"},
 	{column: "due_date", cast: "date", detailPath: "dataVencimento"},
-	{column: "amount", cast: "numeric", detailPath: "valor", money: true},
+	{column: "amount", cast: "numeric", detailPath: "valor"},
 	{column: "accounting_account_id", cast: "bigint", detailPath: "contaContabil,id", transform: purchaseOrderZeroUnset},
 	codeSlug(paymentInstrumentCodes, typedField{column: "payment_instrument", detailPath: "meioPagamento"}),
 	{column: "notes", detailPath: "observacoes"},

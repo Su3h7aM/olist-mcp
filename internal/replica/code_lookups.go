@@ -1,23 +1,15 @@
 package replica
 
-import (
-	"slices"
-	"strings"
-)
+import "slices"
 
 // CodeLookup is the global table of one fixed upstream code domain. Each replica
 // column of the domain has a foreign key to it. A migration seeds the table with
-// the vocabulary that the column projections use.
+// codes of the contract enums that the column projections use.
 type CodeLookup struct {
 	// Table is the unqualified table name in the replica schema.
 	Table string
-	// scopes supply the codes and labels for this domain.
+	// scopes name the contract enums whose codes this domain holds.
 	scopes []string
-}
-
-// LookupCode is one reviewed row of a lookup table.
-type LookupCode struct {
-	Code, Slug, Label string
 }
 
 const (
@@ -155,38 +147,6 @@ func CodeLookups() []CodeLookup {
 	}
 }
 
-// Codes returns the reviewed rows of the lookup, ordered by code as text.
-func (l CodeLookup) Codes() []LookupCode {
-	var codes []LookupCode
-	byCode := make(map[string]LookupCode)
-	for _, scope := range l.scopes {
-		for _, item := range scopeEnums(scope) {
-			row := LookupCode{item.olist, item.slug, item.label}
-			if previous, exists := byCode[row.Code]; exists {
-				if previous != row {
-					panic("conflicting lookup code: " + l.Table + " " + row.Code)
-				}
-				continue
-			}
-			byCode[row.Code] = row
-			codes = append(codes, row)
-		}
-	}
-	slices.SortFunc(codes, func(a, b LookupCode) int { return strings.Compare(a.Code, b.Code) })
-	return codes
-}
-
-// CodeColumns maps each column that refers to a lookup table to that table.
-func (r ResourceSpec) CodeColumns() map[string]string {
-	columns := make(map[string]string)
-	for _, field := range r.typedFields {
-		if field.lookup != "" {
-			columns[field.column] = field.lookup
-		}
-	}
-	return columns
-}
-
 const (
 	// unknownCodePrefix starts the slug of an unreviewed code. The database
 	// function replica.record_code reads the same prefix.
@@ -200,8 +160,35 @@ const (
 // integer code gets a slug that replica.record_code adds to the lookup before the
 // row refers to it. Any other unreviewed value becomes NULL, and the stored JSON keeps it.
 func codeSlug(lookup CodeLookup, field typedField) typedField {
-	return enumSlugWithUnknown(lookup.field(field), func(value string) string {
+	field.transform = func(value string) string {
 		// The value is a bare operator chain, which || would otherwise split.
-		return "CASE WHEN (" + value + ") ~ " + olistCodeRule + " THEN '" + unknownCodePrefix + "'||(" + value + ") END"
-	})
+		return "CASE WHEN (" + value + ") ~ " + olistCodeRule + " THEN COALESCE((SELECT slug FROM replica." + lookup.Table +
+			" WHERE code=(" + value + ")::bigint),'" + unknownCodePrefix + "'||(" + value + ")) END"
+	}
+	return lookup.field(field)
+}
+
+// CodeLookupScopes maps each lookup table to the contract enum scopes whose
+// codes it must hold: its own scopes and those of the columns that refer to it.
+func CodeLookupScopes() map[string][]string {
+	scopes := make(map[string][]string)
+	add := func(table, scope string) {
+		if scope != "" && !slices.Contains(scopes[table], scope) {
+			scopes[table] = append(scopes[table], scope)
+		}
+	}
+	for _, lookup := range CodeLookups() {
+		for _, scope := range lookup.scopes {
+			add(lookup.Table, scope)
+		}
+	}
+	for _, spec := range registry {
+		for _, field := range spec.typedFields {
+			if field.lookup != "" {
+				add(field.lookup, field.enum)
+				add(field.lookup, field.listEnum)
+			}
+		}
+	}
+	return scopes
 }
