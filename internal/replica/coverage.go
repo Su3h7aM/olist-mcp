@@ -32,8 +32,7 @@ func SyncedResources() []Resource {
 
 // HasDetailStage reports whether the scheduled list is followed by detail loads.
 func (r Resource) HasDetailStage() bool {
-	spec, ok := ResourceByName(r.Name)
-	return ok && spec.Detail.Store != nil
+	return r.table().Detail.Store != nil
 }
 
 func (r Resource) SyncFailure() string {

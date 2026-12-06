@@ -25,6 +25,23 @@ import (
 //
 // README.md states the same four rules, with the reason of each.
 
+// fields is one record as its keys.
+type fields map[string]json.RawMessage
+
+func (f fields) id(name string) int64 {
+	var id int64
+	if json.Unmarshal(f[name], &id) != nil {
+		return 0
+	}
+	return id
+}
+
+func (f fields) nested(name string) fields {
+	var value fields
+	_ = json.Unmarshal(f[name], &value)
+	return value
+}
+
 // decodeObject reads one record as its keys. A body that is not a JSON object
 // names no record.
 func decodeObject(body []byte, cause error) (fields, error) {
@@ -63,16 +80,6 @@ func olistReferenceOptional(raw json.RawMessage) (decoded.Reference, error) {
 // wholeReference reads a record that a store keeps as it arrives.
 func wholeReference(body []byte) (decoded.Reference, error) {
 	return decoded.Whole(body)
-}
-
-// referenceOf reads one reference key of a record into the form that a store
-// assigns, so the rule of the decoded package holds for every caller.
-func referenceOf(column, resource string, raw json.RawMessage) (reference, error) {
-	value, err := decoded.ReferenceOf(raw)
-	if err != nil {
-		return reference{}, err
-	}
-	return reference{column: column, resource: resource, value: value}, nil
 }
 
 // collection reads one embedded collection of a record (rule 4). A key that the

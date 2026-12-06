@@ -1,6 +1,9 @@
 package replica
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // typedField maps a scalar to its JSON path in the list and detail responses.
 // An empty list path uses the detail path. The flags limit a field to one response.
@@ -13,9 +16,9 @@ type typedField struct {
 	enum, listEnum string
 	// lookup names the global code table that the column refers to.
 	lookup string
-	// Custom enum writers apply their own observation guards.
-	customEnum bool
-	transform  func(string) string
+	// custom fields have their own observation guards, so no projection writes them.
+	custom    customRule
+	transform func(string) string
 	// A present list value can clear a key even if normalization returns NULL.
 	clearWhenObserved bool
 	// A list fills gaps in a description that a detail already supplied.
@@ -25,8 +28,88 @@ type typedField struct {
 	anchor string
 }
 
+// customRule says who writes a column that no projection writes.
+type customRule int
+
+const (
+	projected customRule = iota
+	// customHook is written by a hook of its table.
+	customHook
+	// customAlways takes the value of each observation that holds the row.
+	customAlways
+	// customPresent takes the value when the observation carries the key.
+	customPresent
+)
+
+// typed declares one column for each word, "column" or "column:path", where path
+// is a comma-separated key chain. A word without a path names the column itself.
+func typed(cast, words string) []typedField {
+	var fields []typedField
+	for _, word := range strings.Fields(words) {
+		column, path, found := strings.Cut(word, ":")
+		if !found {
+			path = column
+		}
+		fields = append(fields, typedField{column: column, cast: cast, detailPath: path})
+	}
+	return fields
+}
+
+func text(words string) []typedField     { return typed("", words) }
+func numeric(words string) []typedField  { return typed("numeric", words) }
+func integers(words string) []typedField { return typed("bigint", words) }
+func dates(words string) []typedField    { return typed("date", words) }
+func booleans(words string) []typedField { return typed("boolean", words) }
+func objects(words string) []typedField  { return typed("jsonb", words) }
+
+// timestamps are Olist date-times that can carry their own offset.
+func timestamps(words string) []typedField {
+	fields := typed("", words)
+	for i := range fields {
+		fields[i].transform = olistTimestamp
+	}
+	return fields
+}
+
+func columns(groups ...[]typedField) []typedField { return slices.Concat(groups...) }
+
+func one(field typedField) []typedField { return []typedField{field} }
+
+// cast64 stores a code as a number.
+func (field typedField) cast64() typedField {
+	field.cast = "bigint"
+	return field
+}
+
+// onList limits a field to the list response.
+func (field typedField) onList() typedField {
+	field.listOnly = true
+	return field
+}
+
+func (field typedField) written(rule customRule) typedField {
+	field.custom = rule
+	return field
+}
+
+// detailOnly limits fields to the detail response.
+func detailOnly(groups ...[]typedField) []typedField {
+	fields := columns(groups...)
+	for i := range fields {
+		fields[i].detailOnly = true
+	}
+	return fields
+}
+
+// schemaEnum names the contract enum of a property of a response schema.
+func schemaEnum(schema, property string) string {
+	return schemaProperties + schema + "/properties/" + property
+}
+
 // A catalog record can have a description on its own route and a name in a reference.
 var descriptionWithEmbeddedName = typedField{column: "description", detailPath: "descricao", fallbackPath: "nome", preferDetail: true}
+
+var nameField = text("name:nome")
 
 type typedProjection struct {
 	columns, values, assignments, observedAssignments string
@@ -35,14 +118,11 @@ type typedProjection struct {
 func projectFields(fields []typedField, detail bool, alias, payload string) typedProjection {
 	var p typedProjection
 	for _, field := range fields {
-		if field.generated || field.customEnum || (detail && field.listOnly) {
+		if field.generated || field.custom != projected || (detail && field.listOnly) || (!detail && field.detailOnly) {
 			continue
 		}
 		path := field.detailPath
 		if !detail {
-			if field.detailOnly {
-				continue
-			}
 			path = field.listPayloadPath()
 		}
 		key := "'{" + path + "}'"
@@ -67,7 +147,7 @@ func projectFields(fields []typedField, detail bool, alias, payload string) type
 func selectedAssignments(fields []typedField, alias string) string {
 	var assignments string
 	for _, field := range fields {
-		if field.generated || field.customEnum {
+		if field.generated || field.custom != projected {
 			continue
 		}
 		if field.clearWhenObserved {
@@ -88,16 +168,35 @@ func selectedAssignments(fields []typedField, alias string) string {
 	return assignments
 }
 
+// snapshotAssignments sets every typed column of a snapshot row on conflict. A
+// field with an anchor keeps the value of a live row when the new record omits
+// it and the anchor column does not change.
+func snapshotAssignments(fields []typedField, alias string) string {
+	var assignments strings.Builder
+	for _, field := range fields {
+		if field.generated || field.custom != projected {
+			continue
+		}
+		value := "excluded." + field.column
+		if field.anchor != "" {
+			value = "CASE WHEN excluded.raw#>'{" + field.detailPath + "}' IS NOT NULL THEN " + value +
+				" WHEN " + alias + ".deleted_at IS NULL AND " + alias + "." + field.anchor + " IS NOT DISTINCT FROM excluded." +
+				field.anchor + " THEN " + alias + "." + field.column + " END"
+		}
+		assignments.WriteString("," + field.column + "=" + value)
+	}
+	return assignments.String()
+}
+
 // updateAssignments sets the typed columns of a detail from the payload r of an
 // UPDATE ... FROM (SELECT $n::jsonb r) statement. A value that the observation
 // omits keeps the stored one.
 func updateAssignments(fields []typedField, alias string) string {
 	var assignments string
 	for _, field := range fields {
-		if field.generated {
-			continue
+		if !field.generated && field.custom == projected {
+			assignments += "," + field.column + "=COALESCE(" + payloadValue(field, field.detailPath) + "," + alias + "." + field.column + ")"
 		}
-		assignments += "," + field.column + "=COALESCE(" + payloadValue(field, field.detailPath) + "," + alias + "." + field.column + ")"
 	}
 	return assignments
 }
@@ -107,11 +206,10 @@ func updateAssignments(fields []typedField, alias string) string {
 func projectInsert(fields []typedField) typedProjection {
 	var p typedProjection
 	for _, field := range fields {
-		if field.generated || field.customEnum {
-			continue
+		if !field.generated && field.custom == projected {
+			p.columns += "," + field.column
+			p.values += "," + payloadValue(field, field.detailPath)
 		}
-		p.columns += "," + field.column
-		p.values += "," + payloadValue(field, field.detailPath)
 	}
 	return p
 }
@@ -144,7 +242,7 @@ func payloadValue(field typedField, path string) string {
 	if field.transform != nil {
 		value = field.transform(value)
 	}
-	if field.lookup == "tax_regime_codes" || field.lookup == "marital_status_codes" {
+	if field.lookup == taxRegimeCodes.Table || field.lookup == maritalStatusCodes.Table {
 		return "NULLIF(" + value + ",0)"
 	}
 	return value
@@ -159,8 +257,7 @@ const (
 	olistTemporalRule = "'^0000-00.*$'"
 )
 
-// olistTemporal is NULL for an empty date and for the zero date that Olist
-// writes when a date is not set.
+// olistTemporal is NULL for an empty date and for the zero date.
 func olistTemporal(value string) string {
 	return "NULLIF(regexp_replace(" + value + "," + olistTemporalRule + ",''),'')"
 }
@@ -172,6 +269,13 @@ func olistNumeric(value string) string {
 		" ELSE NULLIF(" + value + ",'') END)"
 }
 
+// olistTimestamp reads a local date-time in the same business time zone as the
+// other Olist observations.
+func olistTimestamp(value string) string {
+	value = olistTemporal(value)
+	return "CASE WHEN " + value + " ~ '(Z|[+-][0-9]{2}:?[0-9]{2})$' THEN " + value + "::timestamptz ELSE " + value + "::timestamp AT TIME ZONE 'America/Sao_Paulo' END"
+}
+
 func (field typedField) listPayloadPath() string {
 	if field.listPath != "" {
 		return field.listPath
@@ -179,21 +283,9 @@ func (field typedField) listPayloadPath() string {
 	return field.detailPath
 }
 
-func orderCalendarDate(value string) string { return "replica.order_date(" + value + ")" }
-func skuKey(value string) string            { return "replica.sku_key(" + value + ")" }
-
-func (r Resource) typedProjection(detail bool, alias, payload string) typedProjection {
-	for _, spec := range registry {
-		if spec.Name == r.Name {
-			return projectFields(spec.typedFields, detail, alias, payload)
-		}
-	}
-	return typedProjection{}
-}
-
 // referenceAssignment keeps a foreign key when the observation omits its field.
-func referenceAssignment(alias, column, payload string, path ...string) string {
-	return observedUpsert(alias, column, payload, "'{"+strings.Join(path, ",")+"}'", "")
+func referenceAssignment(alias, column, payload, path string) string {
+	return observedUpsert(alias, column, payload, "'{"+path+"}'", "")
 }
 
 func observedUpsert(alias, column, payload, path, fallbackPath string) string {

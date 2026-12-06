@@ -126,7 +126,7 @@ func separatesExpressions(text string) bool {
 }
 
 // baredPayloadCasts reports the places where a source casts a payload value
-// itself instead of reading it with the shared cast of typed_fields.go. It joins
+// itself instead of reading it with the shared cast of fields.go. It joins
 // the parts of a string expression and resolves a local string variable first, so
 // both `($5::jsonb->>'q')::numeric` and a cast of a variable are found.
 func baredPayloadCasts(name string, src []byte) ([]string, error) {

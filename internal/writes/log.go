@@ -90,12 +90,8 @@ func (l *Log) Finish(ctx context.Context, k Key, status int, response *olist.Res
 	return finish(ctx, l.pool, k, status, response)
 }
 
-// CompleteOrder commits the result and the order's observation fence together.
+// completeObserved commits the result and the observation fences together.
 // Replays of a committed result can then rely on the replica's freshness checks.
-func (l *Log) CompleteOrder(ctx context.Context, k Key, response *olist.Response, orderID int64) (int64, error) {
-	return l.completeObserved(ctx, k, response, orderID, nil)
-}
-
 func (l *Log) completeObserved(ctx context.Context, k Key, response *olist.Response, orderID int64, targets []refreshTarget) (int64, error) {
 	var revision int64
 	err := pgx.BeginFunc(ctx, l.pool, func(tx pgx.Tx) error {

@@ -99,7 +99,7 @@ func (r Resource) NextSweepMiss(ctx context.Context, db interface {
 // contract that no list returns.
 func (r Resource) sweepMiss() string {
 	condition := `p.account_id=$1 AND p.deleted_at IS NULL AND p.revision < $2`
-	for _, route := range r.spec().ListRoutes() {
+	for _, route := range r.table().ListRoutes() {
 		condition += ` AND p.` + route.scan + ` IS DISTINCT FROM $2 AND COALESCE(p.` + route.revision + `,0) < $2`
 	}
 	return condition + `
@@ -124,7 +124,7 @@ type sweepPublication struct {
 // A refused route is not published.
 func (r Resource) PublishSweep(ctx context.Context, tx Tx, account string, revision int64, missing, retained []int64, refused ...ListRoute) (int64, error) {
 	publication := sweepPublication{withdrawn: refused, reconcile: true, missing: missing, retained: retained}
-	for _, route := range r.spec().ListRoutes() {
+	for _, route := range r.table().ListRoutes() {
 		if !slices.Contains(refused, route) {
 			publication.routes = append(publication.routes, route)
 		}
@@ -155,12 +155,12 @@ func (r Resource) completeSweep(ctx context.Context, tx Tx, account string, revi
 		}
 		// A tombstone also ends observations of owned collections. A restored
 		// row reads them again (D0079).
-		clearPending += r.spec().ClearCollectionsSQL()
+		clearPending += r.table().ClearCollectionsSQL()
 		if _, err := tx.Exec(ctx, `UPDATE `+r.Table()+` p SET missed_scans=LEAST(missed_scans+1,2),
    deleted_at=CASE WHEN missed_scans>=1 THEN statement_timestamp() ELSE NULL END,
    revision=CASE WHEN missed_scans>=1 THEN $2 ELSE revision END`+clearPending+`
    WHERE `+r.sweepMiss()+` AND (missed_scans=0 OR $4 OR olist_id=ANY($5))`,
-			account, revision, r.Name, r.spec().Detail.Operation == "", publication.missing); err != nil {
+			account, revision, r.Name, r.table().Detail.Operation == "", publication.missing); err != nil {
 			return 0, err
 		}
 	}

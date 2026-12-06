@@ -24,18 +24,8 @@ const (
 )
 
 var (
-	crmActions        = Resource{Name: "crm_actions", Label: "CRM actions", Cadence: cadenceWalk}
-	crmAnnotations    = Resource{Name: "crm_annotations", Label: "CRM annotations", Cadence: cadenceWalk}
-	crmAnnotationUser = payloadRelation{ResourceRelation{"user_id", users}, "usuario", true}
-
-	crmActionTypedFields = []typedField{
-		{column: "description", detailPath: "descricao"},
-		{column: "action_completed", cast: "boolean", detailPath: "acaoConcluida"},
-		crmActionDateTypeCodes.textField(typedField{column: "date_type", detailPath: "tipoData", enum: crmActionDetailType, listEnum: crmActionListType}),
-	}
-	crmAnnotationTypedFields = []typedField{
-		{column: "annotation", detailPath: "anotacao"},
-	}
+	crmActions     = Resource{Name: "crm_actions", Label: "CRM actions", Cadence: cadenceWalk}
+	crmAnnotations = Resource{Name: "crm_annotations", Label: "CRM annotations", Cadence: cadenceWalk}
 )
 
 // The two responses document the same action with a different property set: the
@@ -46,112 +36,85 @@ var (
 const (
 	crmActionListType   = schemaProperties + "ListagemCrmAssuntoAcoesResponseModel/properties/tipoData"
 	crmActionDetailType = schemaProperties + "ObterActionModelResponse/properties/tipoData"
+
+	causeCRMDate      = "invalid CRM date"
+	causeCRMTimestamp = "invalid CRM timestamp"
 )
 
-// parityGroupO returns the registry entries of parity group O. The markers are a
-// column of the group C CRM subject, so this group sets that route on the
-// subject entry instead of adding a row of its own.
-func crmSpecs() []ResourceSpec {
-	attachMarkers(crmSubjects.Name, ListCRMMarkers, storeCRMSubjectMarkers)
-	return []ResourceSpec{
+var (
+	crmActionFields     = identifier(telemetry.NewCause("invalid CRM action identity"))
+	crmAnnotationFields = identifier(telemetry.NewCause("invalid CRM annotation identity"))
+)
+
+func crmActionTypedFields() []typedField {
+	dateType := crmActionDateTypeCodes.column("date_type", "tipoData", crmActionDetailType)
+	dateType.listEnum = crmActionListType
+	return columns(text("description:descricao"), booleans("action_completed:acaoConcluida"), one(dateType))
+}
+
+func crmTables() []*Table {
+	subject := rel("crm_subject_id", crmSubjects)
+	return []*Table{
 		{
-			Resource: crmActions, Parent: crmSubjects, typedFields: crmActionTypedFields,
+			Resource: crmActions, Parent: crmSubjects, typedFields: crmActionTypedFields(),
 			ListOperation: ListCRMActions, DecodePage: pageDecoder(crmActionFields), StoreParentPage: storeCRMActionPage,
 			Detail: DetailPolicy{Operation: GetCRMAction, PendingPredicate: detailPending, PendingDate: createdAt,
 				Store: storeCRMActionDetail},
 			Relations: []ResourceRelation{
-				{"crm_subject_id", crmSubjects}, {"contact_id", Contacts},
-				{"user_id", users}, {"responsible_user_id", users},
+				subject, detailRef("contact_id", Contacts, "idContato"),
+				ref("user_id", users, "idUsuario"), ref("responsible_user_id", users, "idUsuarioResponsavel"),
 			},
 		},
 		{
-			Resource: crmAnnotations, Parent: crmSubjects, typedFields: crmAnnotationTypedFields,
+			Resource: crmAnnotations, Parent: crmSubjects, typedFields: text("annotation:anotacao"),
 			ListOperation: ListCRMAnnotations, DecodePage: pageDecoder(crmAnnotationFields), StoreParentPage: storeCRMAnnotationPage,
-			Relations: []ResourceRelation{{"crm_subject_id", crmSubjects}, crmAnnotationUser.ResourceRelation},
+			Relations: []ResourceRelation{subject, ref("user_id", users, "usuario")},
 		},
 	}
-}
-
-// attachMarkers adds a marker route to a registry entry that another group
-// registered.
-func attachMarkers(name, operation string, store func(context.Context, Tx, string, int64, int64, []byte) error) {
-	for i := range registry {
-		if registry[i].Name == name {
-			registry[i].MarkerOperation, registry[i].StoreMarkers = operation, store
-		}
-	}
-}
-
-// crmActionFields reads one CRM action and its identity.
-func crmActionFields(body []byte) (fields, int64, error) {
-	return decodeIdentified(body, telemetry.NewCause("invalid CRM action identity"))
-}
-
-// crmAnnotationFields reads one CRM annotation and its identity.
-func crmAnnotationFields(body []byte) (fields, int64, error) {
-	return decodeIdentified(body, telemetry.NewCause("invalid CRM annotation identity"))
 }
 
 func storeCRMActionPage(ctx context.Context, tx Tx, account string, parentID, revision int64, page ListPage, complete bool) error {
 	return crmActions.storeChildPage(ctx, tx, account, parentID, 0, revision, page, complete, childCollection{
-		listed:  true,
-		pending: true,
-		identify: func(body []byte) (fields, int64, error) {
-			return crmActionFields(body)
+		listed: true, pending: true, identify: crmActionFields,
+		observe: func(ctx context.Context, tx Tx, account string, id, revision int64, item fields) error {
+			return storeCRMActionFields(ctx, tx, record{account: account, row: id, revision: revision, item: item})
 		},
-		observe: storeCRMActionFields,
 	})
 }
 
+// The annotation timestamp has a format that the contract does not fix.
 func storeCRMAnnotationPage(ctx context.Context, tx Tx, account string, parentID, revision int64, page ListPage, complete bool) error {
 	return crmAnnotations.storeChildPage(ctx, tx, account, parentID, 0, revision, page, complete, childCollection{
-		listed: true,
-		identify: func(body []byte) (fields, int64, error) {
-			return crmAnnotationFields(body)
+		listed: true, identify: crmAnnotationFields,
+		observe: func(ctx context.Context, tx Tx, account string, id, revision int64, item fields) error {
+			date, err := crmTime(item["data"])
+			if err != nil {
+				return err
+			}
+			if err := crmAnnotations.table().link(ctx, tx, record{account: account, row: id, revision: revision, item: item}); err != nil {
+				return err
+			}
+			_, err = tx.Exec(ctx, `UPDATE replica.crm_annotations SET occurred_at=$2 WHERE id=$1`, id, date)
+			return err
 		},
-		observe: storeCRMAnnotationFields,
 	})
 }
 
 // storeCRMActionFields stores what the typed projection cannot: the timestamps
-// whose format the contract does not fix and the users the action names. The
-// date type is a typed enum column.
-func storeCRMActionFields(ctx context.Context, tx Tx, account string, id, revision int64, item fields) error {
-	created, err := crmTime(item["dataCriacao"])
-	if err != nil {
+// whose format the contract does not fix and the records the action names.
+func storeCRMActionFields(ctx context.Context, tx Tx, r record) error {
+	var times [3]*time.Time
+	for i, key := range []string{"dataCriacao", "data", "dataConcluida"} {
+		var err error
+		if times[i], err = crmTime(r.item[key]); err != nil {
+			return err
+		}
+	}
+	if err := crmActions.table().link(ctx, tx, r); err != nil {
 		return err
 	}
-	date, err := crmTime(item["data"])
-	if err != nil {
-		return err
-	}
-	completed, err := crmTime(item["dataConcluida"])
-	if err != nil {
-		return err
-	}
-	relations := []payloadRelation{
-		{ResourceRelation{"user_id", users}, "idUsuario", true},
-		{ResourceRelation{"responsible_user_id", users}, "idUsuarioResponsavel", true},
-	}
-	if err := storePayloadLinks(ctx, tx, crmActions, account, id, revision, item, relations); err != nil {
-		return err
-	}
-	_, err = tx.Exec(ctx, `UPDATE replica.crm_actions SET created_at=$2,occurred_at=$3,completed_at=$4 WHERE id=$1`,
-		id, created, date, completed)
-	return err
-}
-
-// storeCRMAnnotationFields stores the annotation timestamp, whose format the
-// contract does not fix.
-func storeCRMAnnotationFields(ctx context.Context, tx Tx, account string, id, revision int64, item fields) error {
-	date, err := crmTime(item["data"])
-	if err != nil {
-		return err
-	}
-	if err := storePayloadLinks(ctx, tx, crmAnnotations, account, id, revision, item, []payloadRelation{crmAnnotationUser}); err != nil {
-		return err
-	}
-	_, err = tx.Exec(ctx, `UPDATE replica.crm_annotations SET occurred_at=$2 WHERE id=$1`, id, date)
+	_, err := tx.Exec(ctx, `UPDATE replica.crm_actions SET created_at=$2,occurred_at=$3,completed_at=$4 WHERE id=$1`,
+		r.row, times[0], times[1], times[2])
 	return err
 }
 
@@ -179,32 +142,13 @@ func storeCRMActionDetail(ctx context.Context, tx Tx, account string, upstreamID
 	if err != nil {
 		return err
 	}
-	contactRef, err := olistReference(item["idContato"])
-	if err != nil {
-		return err
-	}
-	contact, err := StoreReference(ctx, tx, account, Contacts.Name, revision, contactRef, false)
-	if err != nil {
-		return err
-	}
-	// An absent contact keeps the stored one; a present 0 clears it.
-	contactAssignment := "contact_id=COALESCE($3,c.contact_id)"
-	if contactRef.Present() {
-		contactAssignment = "contact_id=$3"
-	}
-	if err := storeCRMActionFields(ctx, tx, account, rowID, revision, item); err != nil {
+	if err := storeCRMActionFields(ctx, tx, record{account: account, row: rowID, revision: revision, item: item, detail: true}); err != nil {
 		return err
 	}
 	_, err = tx.Exec(ctx, `UPDATE replica.crm_actions AS c SET detail=$2,detail_pending=false,
- detail_checked_at=statement_timestamp(),revision=$5,`+contactAssignment+
-		updateAssignments(crmActionTypedFields, "c")+`
- FROM (SELECT $4::jsonb r) item WHERE c.id=$1`, rowID, body, contact, body, revision)
+ detail_checked_at=statement_timestamp(),revision=$3`+updateAssignments(crmActionTypedFields(), "c")+`
+ FROM (SELECT $2::jsonb r) item WHERE c.id=$1`, rowID, body, revision)
 	return err
-}
-
-func storeCRMSubjectMarkers(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
-	return crmSubjects.storeMarkers(ctx, tx, account, id, revision, body,
-		" AND (p.list_revision IS NULL OR p.list_revision < excluded.markers_revision)")
 }
 
 func crmDate(raw json.RawMessage) (*time.Time, error) {
@@ -262,87 +206,46 @@ func crmTime(raw json.RawMessage) (*time.Time, error) {
 	return nil, telemetry.NewCause(causeCRMTimestamp)
 }
 
-var (
-	crmSubjectContact = payloadRelation{ResourceRelation{"contact_id", Contacts}, "cliente", true}
-	crmSubjectStage   = payloadRelation{ResourceRelation{"crm_stage_id", crmStages}, "estagio", true}
-)
-
-func storeCRMSubjectPage(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64, _ bool) error {
-	return crmSubjects.storeReferenceSweep(ctx, tx, account, page, revision, scan, referenceListID, storeCRMSubjectListFields)
-}
-
-func storeCRMSubjectListFields(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
-	var item fields
-	if err := json.Unmarshal(body, &item); err != nil {
-		return err
-	}
-	next := item.nested("proximaAcao")
+// storeCRMSubjectList applies one list item. The next action belongs to the list
+// alone; a loaded detail keeps precedence for the rest.
+func storeCRMSubjectList(ctx context.Context, tx Tx, r record) error {
+	next := r.item.nested("proximaAcao")
 	date, err := crmDate(next["data"])
 	if err != nil {
 		return err
 	}
-	kind, err := crmNextActionType.codeValue(item)
+	kind, err := crmNextActionType().codeValue(r.item)
 	if err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE replica.crm_subjects SET next_action_type=$4,next_action_date=$5
- WHERE account_id=$1 AND olist_id=$2 AND list_revision=$3`, account, id, revision, kind, date); err != nil {
+ WHERE account_id=$1 AND olist_id=$2 AND list_revision=$3`, r.account, r.id, r.revision, kind, date); err != nil {
 		return err
 	}
-	return storeCRMSubjectFields(ctx, tx, account, id, revision, body)
+	err = tx.QueryRow(ctx, `SELECT id FROM replica.crm_subjects
+ WHERE account_id=$1 AND olist_id=$2 AND revision=$3 AND COALESCE(detail,list_item)=$4`, r.account, r.id, r.revision, r.body).Scan(&r.row)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := crmSubjects.table().link(ctx, tx, r); err != nil {
+		return err
+	}
+	return storeCRMSubjectDates(ctx, tx, r)
 }
 
-func storeCRMSubjectDetail(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
-	normalized, err := storeParentObservation(ctx, tx, account, crmSubjects.Name, revision, body)
+func storeCRMSubjectDates(ctx context.Context, tx Tx, r record) error {
+	date, err := crmDate(r.item["data"])
 	if err != nil {
 		return err
 	}
-	return storeCRMSubjectFields(ctx, tx, account, id, revision, normalized)
-}
-
-// storeCRMSubjectFields applies a list or a detail observation that the row
-// holds: a loaded detail keeps precedence over a later list.
-func storeCRMSubjectFields(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
-	var current bool
-	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM replica.crm_subjects
- WHERE account_id=$1 AND olist_id=$2 AND revision=$3 AND COALESCE(detail,list_item)=$4)`, account, id, revision, body).Scan(&current)
-	if err != nil || !current {
-		return err
-	}
-	var item fields
-	if err := json.Unmarshal(body, &item); err != nil {
-		return err
-	}
-	date, err := crmDate(item["data"])
+	updated, err := crmSubjectUpdatedAt(r.item)
 	if err != nil {
 		return err
 	}
-	updated, err := crmSubjectUpdatedAt(item)
-	if err != nil {
-		return err
-	}
-	contactRef, err := olistReference(item[crmSubjectContact.path])
-	if err != nil {
-		return err
-	}
-	contact, err := StoreReference(ctx, tx, account, crmSubjectContact.Target.Name, revision, contactRef, false)
-	if err != nil {
-		return err
-	}
-	stageRef, err := olistReference(item[crmSubjectStage.path])
-	if err != nil {
-		return err
-	}
-	stage, err := StoreReference(ctx, tx, account, crmSubjectStage.Target.Name, revision, stageRef, false)
-	if err != nil {
-		return err
-	}
-	// An absent key keeps the stored contact or stage; a present 0 clears it.
-	_, err = tx.Exec(ctx, `UPDATE replica.crm_subjects SET
- `+crmSubjectContact.Column+`=CASE WHEN $7 THEN $3 ELSE `+crmSubjectContact.Column+` END,
- `+crmSubjectStage.Column+`=CASE WHEN $8 THEN $4 ELSE `+crmSubjectStage.Column+` END,
- date=$5, olist_updated_at=GREATEST(olist_updated_at,$6)
- WHERE account_id=$1 AND olist_id=$2`, account, id, contact, stage, date, updated,
-		contactRef.Present(), stageRef.Present())
+	_, err = tx.Exec(ctx, `UPDATE replica.crm_subjects SET date=$2, olist_updated_at=GREATEST(olist_updated_at,$3) WHERE id=$1`,
+		r.row, date, updated)
 	return err
 }

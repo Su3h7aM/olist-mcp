@@ -4,12 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"strconv"
-	"strings"
 	"time"
-
-	"github.com/jackc/pgx/v5"
 
 	"github.com/Su3h7aM/olist-mcp/internal/replica/decoded"
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
@@ -59,15 +54,6 @@ func moveToService(ctx context.Context, tx Tx, account string, id int64) error {
 	return err
 }
 
-// storeServicePage saves a page of the services list, which establishes that
-// its records are services.
-func storeServicePage(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64, _ bool) error {
-	return Services.storeReferenceSweep(ctx, tx, account, page, revision, scan, referenceListID,
-		func(ctx context.Context, tx Tx, account string, id, _ int64, _ []byte) error {
-			return moveToService(ctx, tx, account, id)
-		})
-}
-
 // storeServiceDetail updates a known service only. The detail route also
 // answers an ordinary product, so a detail cannot add a service.
 func storeServiceDetail(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
@@ -78,7 +64,7 @@ func storeServiceDetail(ctx context.Context, tx Tx, account string, id, revision
 	if err != nil || !known {
 		return err
 	}
-	return Services.StoreReferenceDetail(ctx, tx, account, id, revision, body)
+	return Services.table().StoreReferenceDetail(ctx, tx, account, id, revision, body)
 }
 
 // catalogueColumns are the link columns of a row that names a catalogue record.
@@ -150,18 +136,9 @@ func storeCatalogueReference(ctx context.Context, tx Tx, account string, revisio
 
 // catalogueAssignment keeps both keys when the observation omits its field, and
 // replaces both together when it carries it.
-func catalogueAssignment(alias, payload string, path ...string) string {
-	return referenceAssignment(alias, catalogueColumns[0], payload, path...) + "," +
-		referenceAssignment(alias, catalogueColumns[1], payload, path...)
-}
-
-// catalogueObserved is catalogueAssignment for a writer that passes the
-// presence of the reference as a parameter.
-func catalogueObserved(alias, present string) string {
-	assignment := func(column string) string {
-		return column + "=CASE WHEN " + present + " THEN excluded." + column + " ELSE " + alias + "." + column + " END"
-	}
-	return assignment(catalogueColumns[0]) + "," + assignment(catalogueColumns[1])
+func catalogueAssignment(alias, payload, path string) string {
+	return referenceAssignment(alias, catalogueColumns[0], payload, path) + "," +
+		referenceAssignment(alias, catalogueColumns[1], payload, path)
 }
 
 // catalogueDependency adds the product detail that an item needs. An item of
@@ -233,99 +210,72 @@ func categoryChildren(node fields) (decoded.Collection, error) {
 	return node.collection(categoryChildrenKey)
 }
 
-func (r Resource) storeCataloguePage(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64, incremental bool) error {
-	if r != Brands && r != TagGroups && r != Tags {
-		return telemetry.NewCause("unknown catalogue resource")
-	}
-	if err := r.storeStandaloneReferencePage(ctx, tx, account, page, revision, scan, incremental); err != nil {
-		return err
-	}
-	for _, body := range page.Items {
-		var item fields
-		if json.Unmarshal(body, &item) != nil {
-			return telemetry.NewCause("invalid catalogue item")
-		}
-		switch r {
-		case Brands:
-			if err := storeBrandFields(ctx, tx, account, item.id("id"), revision, body, "list_revision"); err != nil {
-				return err
-			}
-		case Tags:
-			if err := storeTagFields(ctx, tx, account, item.id("id"), revision, body, "list_revision"); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-func storeBrandFields(ctx context.Context, tx Tx, account string, id, revision int64, body []byte, guard string) error {
-	_, err := tx.Exec(ctx, `UPDATE replica.brands SET description=$3::jsonb->>'descricao'
- WHERE account_id=$1 AND olist_id=$2 AND `+guard+`=$4`, account, id, body, revision)
-	return err
-}
-
 const (
-	tagGroupColumn = "tag_group_id"
-	tagGroupKey    = "idGrupoTag"
+	ListBrands       = "ListarMarcasAction"
+	ListCategoryTree = "ListarArvoreCategoriasAction"
+	GetCategory      = "ObterCategoriaAction"
+	ListTagGroups    = "ListarGruposTagsAction"
+	ListTags         = "ListarTagsAction"
 )
 
-func storeTagFields(ctx context.Context, tx Tx, account string, id, revision int64, body []byte, guard string) error {
-	var item fields
-	if json.Unmarshal(body, &item) != nil {
-		return telemetry.NewCause("invalid tag")
+var (
+	Brands            = Resource{Name: "brands", Label: "Brands", Cadence: cadenceReference}
+	ProductCategories = Resource{Name: "product_categories", Label: "Product Categories", Cadence: cadenceReference}
+	TagGroups         = Resource{Name: "tag_groups", Label: "Tag Groups", Cadence: cadenceReference}
+	Tags              = Resource{Name: "tags", Label: "Tags", Cadence: cadenceReference}
+)
+
+const tagGroupKey = "idGrupoTag"
+
+// readTagGroup reads the group of a tag. The tag names its group, so the name
+// stays with the identity and the group row carries it.
+func readTagGroup(item fields) (decoded.Reference, error) {
+	group, err := olistReference(item[tagGroupKey])
+	if err != nil || group.Body() == nil {
+		return group, err
 	}
-	var applied bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM replica.tags
- WHERE account_id=$1 AND olist_id=$2 AND `+guard+`=$3)`, account, id, revision).Scan(&applied); err != nil {
-		return err
-	}
-	if !applied {
-		return nil
-	}
-	groupRef, err := olistReference(item[tagGroupKey])
+	body, err := decodeObject(group.Body(), telemetry.NewCause("invalid tag group"))
 	if err != nil {
-		return err
+		return group, err
 	}
-	groupBody := groupRef.Body()
-	if groupBody != nil {
-		// The tag names its group: keep the name with the identity so that the
-		// group row carries it.
-		record, err := decodeObject(groupBody, telemetry.NewCause("invalid tag group"))
-		if err != nil {
-			return err
-		}
-		name := item["grupo"]
-		if len(name) == 0 {
-			name = item["nomeGrupoTag"]
-		}
-		if len(name) != 0 {
-			record["nome"] = name
-		}
-		if groupBody, err = json.Marshal(record); err != nil {
-			return err
-		}
+	name := item["grupo"]
+	if len(name) == 0 {
+		name = item["nomeGrupoTag"]
 	}
-	groupValue, err := decoded.ReferenceOf(groupBody)
+	if len(name) != 0 {
+		body["nome"] = name
+	}
+	encoded, err := json.Marshal(body)
 	if err != nil {
-		return err
+		return group, err
 	}
-	group, err := StoreReference(ctx, tx, account, TagGroups.Name, revision, groupValue, false)
-	if err != nil {
-		return err
+	return olistReference(encoded)
+}
+
+func catalogueTables() []*Table {
+	// The list of a brand clears a description that it omits.
+	brandDescription := typedField{column: "description", detailPath: "descricao"}
+	tags := &Table{Resource: Tags, Reference: true, typedFields: nameField, ListOperation: ListTags, held: holdList,
+		Relations: []ResourceRelation{ref("tag_group_id", TagGroups, tagGroupKey).readBy(readTagGroup)}}
+	tags.stored = tags.link
+	categories := referenceDetail(GetCategory)
+	categories.MissingFields = ",detail_loaded=false,detail_pending=false"
+	return []*Table{
+		{Resource: Brands, Reference: true, ListOperation: ListBrands, held: holdList,
+			typedFields: columns(nameField, one(brandDescription), one(brandDescription.written(customAlways)))},
+		{Resource: ProductCategories, Reference: true, ListOperation: ListCategoryTree, Unpaginated: true, Detail: categories,
+			typedFields: columns(one(descriptionWithEmbeddedName), text("full_path:caminhoCompleto")),
+			DecodePage:  DecodeCategoryTree, StorePage: storeCategoryTreePage, stored: storeCategoryDetailReferences,
+			Relations: []ResourceRelation{ref(categoryTreeParentColumn, ProductCategories, categoryChildrenKey)}},
+		{Resource: TagGroups, Reference: true, typedFields: nameField, ListOperation: ListTagGroups},
+		tags,
 	}
-	if !groupRef.Present() {
-		return nil
-	}
-	_, err = tx.Exec(ctx, `UPDATE replica.tags SET `+tagGroupColumn+`=$3
- WHERE account_id=$1 AND olist_id=$2 AND `+guard+`=$4`, account, id, group, revision)
-	return err
 }
 
 const categoryTreeParentColumn = "parent_category_id"
 
-func (r Resource) storeCategoryTreePage(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64, incremental bool) error {
-	if r != ProductCategories || page.Page.Offset != 0 || incremental {
+func storeCategoryTreePage(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64, incremental bool) error {
+	if page.Page.Offset != 0 || incremental {
 		return telemetry.NewCause("invalid category tree page")
 	}
 	if err := lockResource(ctx, tx, account); err != nil {
@@ -377,7 +327,7 @@ func (r Resource) storeCategoryTreePage(ctx context.Context, tx Tx, account stri
 			return err
 		}
 		if scan != 0 {
-			if err := r.setPosition(ctx, tx, account, id, scan, position); err != nil {
+			if err := ProductCategories.setPosition(ctx, tx, account, id, scan, position); err != nil {
 				return err
 			}
 		}
@@ -420,83 +370,11 @@ func (r Resource) storeCategoryTreePage(ctx context.Context, tx Tx, account stri
 	return nil
 }
 
-func storeProductCatalogueReferences(ctx context.Context, tx Tx, account string, revision int64, body []byte) error {
-	var product fields
-	if json.Unmarshal(body, &product) != nil {
-		return telemetry.NewCause("invalid product detail")
-	}
-	brandRef, err := olistReference(product["marca"])
-	if err != nil {
-		return err
-	}
-	parentRef, err := olistReference(product["produtoPai"])
-	if err != nil {
-		return err
-	}
-	categoryRef, err := olistReference(product["categoria"])
-	if err != nil {
-		return err
-	}
-	brand, err := StoreReference(ctx, tx, account, Brands.Name, revision, brandRef, false)
-	if err != nil {
-		return err
-	}
-	category, err := StoreReference(ctx, tx, account, ProductCategories.Name, revision, categoryRef, false)
-	if err != nil {
-		return err
-	}
-	// Olist can return the variant itself as produtoPai. The detail keeps that ID.
-	if parentRef.ID() == product.id("id") {
-		parentRef, err = olistReference(json.RawMessage("null"))
-		if err != nil {
-			return err
-		}
-	}
-	parent, err := StoreReference(ctx, tx, account, Products.Name, revision, parentRef, false)
-	if err != nil {
-		return err
-	}
-	tags, err := product.collection("tags")
-	if err != nil {
-		return err
-	}
-	refs, _, err := uniqueReferences(tags.Rows())
-	if err != nil {
-		return err
-	}
-	for _, value := range refs {
-		if _, err := StoreReference(ctx, tx, account, Tags.Name, revision, value, false); err != nil {
-			return err
-		}
-	}
-	// An absent brand or category keeps the stored link; a present 0 clears it.
-	var assignments []string
-	args := []any{account, product.id("id"), revision}
-	if brandRef.Present() {
-		args = append(args, brand)
-		assignments = append(assignments, "brand_id=$"+strconv.Itoa(len(args)))
-	}
-	if categoryRef.Present() {
-		args = append(args, category)
-		assignments = append(assignments, "product_category_id=$"+strconv.Itoa(len(args)))
-	}
-	if parentRef.Present() {
-		args = append(args, parent)
-		assignments = append(assignments, "parent_product_id=$"+strconv.Itoa(len(args)))
-	}
-	if len(assignments) == 0 {
+func storeCategoryDetailReferences(ctx context.Context, tx Tx, r record) error {
+	if !r.detail {
 		return nil
 	}
-	_, err = tx.Exec(ctx, `UPDATE replica.products SET `+strings.Join(assignments, ",")+`
- WHERE account_id=$1 AND olist_id=$2 AND revision=$3`, args...)
-	return err
-}
-
-func storeCategoryDetailReferences(ctx context.Context, tx Tx, account string, upstreamID int64, revision int64, body []byte) error {
-	var category fields
-	if json.Unmarshal(body, &category) != nil {
-		return telemetry.NewCause("invalid category detail")
-	}
+	account, upstreamID, revision, category := r.account, r.id, r.revision, r.item
 	// The parent arrives as a record, with a numeric or a text identity: the
 	// shared decoder normalizes it before the store reads it (0109 review).
 	parent, err := olistReference(category["categoriaPai"])
@@ -567,52 +445,6 @@ func storeCategoryDetailReferences(ctx context.Context, tx Tx, account string, u
 	return walk(children.Rows(), upstreamID)
 }
 
-const (
-	ListBrands       = "ListarMarcasAction"
-	ListCategoryTree = "ListarArvoreCategoriasAction"
-	GetCategory      = "ObterCategoriaAction"
-	ListTagGroups    = "ListarGruposTagsAction"
-	ListTags         = "ListarTagsAction"
-)
-
-var (
-	Brands            = Resource{Name: "brands", Label: "Brands", Cadence: cadenceReference}
-	ProductCategories = Resource{Name: "product_categories", Label: "Product Categories", Cadence: cadenceReference}
-	TagGroups         = Resource{Name: "tag_groups", Label: "Tag Groups", Cadence: cadenceReference}
-	Tags              = Resource{Name: "tags", Label: "Tags", Cadence: cadenceReference}
-)
-
-func brandSpecs() []ResourceSpec {
-	return []ResourceSpec{
-		{
-			Resource: Brands, Reference: true, typedFields: []typedField{{column: "name", detailPath: "nome"}, {column: "description", detailPath: "descricao"}}, ListOperation: ListBrands,
-			DecodePage: decodeReferencePage, StorePage: Brands.storeCataloguePage,
-		},
-		{
-			Resource: ProductCategories, Reference: true, typedFields: []typedField{
-				descriptionWithEmbeddedName,
-				{column: "full_path", detailPath: "caminhoCompleto"},
-			}, ListOperation: ListCategoryTree, Unpaginated: true,
-			DecodePage: DecodeCategoryTree, StorePage: ProductCategories.storeCategoryTreePage,
-			Detail: DetailPolicy{
-				Operation: GetCategory, PendingPredicate: detailPending,
-				MissingFields: ",detail_loaded=false,detail_pending=false", Store: ProductCategories.StoreReferenceDetail,
-			},
-			Relations:          []ResourceRelation{{categoryTreeParentColumn, ProductCategories}},
-			listReferencePaths: map[string]string{categoryTreeParentColumn: categoryChildrenKey},
-		},
-		{
-			Resource: TagGroups, Reference: true, typedFields: []typedField{{column: "name", detailPath: "nome"}}, ListOperation: ListTagGroups,
-			DecodePage: decodeReferencePage, StorePage: TagGroups.storeCataloguePage,
-		},
-		{
-			Resource: Tags, Reference: true, typedFields: []typedField{{column: "name", detailPath: "nome"}}, ListOperation: ListTags,
-			DecodePage: decodeReferencePage, StorePage: Tags.storeCataloguePage,
-			Relations: []ResourceRelation{{tagGroupColumn, TagGroups}}, listReferencePaths: map[string]string{tagGroupColumn: tagGroupKey},
-		},
-	}
-}
-
 // The child routes of a product. The product detail carries five of them; the
 // cost history and the change logs are child collections of the detail stage.
 // A variant uses the same direct cost route as any other product.
@@ -637,241 +469,89 @@ var (
 	productChangeLogs          = Resource{Name: "product_change_logs", Label: "Product change logs"}
 
 	// productQuantity is the numeric quantity of a kit line and of a production
-	// line. The row writers below use the same field as the read model, so the
-	// live decimal comma reaches both (0109 rule 3).
-	productQuantity = typedField{column: "quantity", cast: "numeric", detailPath: "quantidade"}
+	// line. The row writers use the same field as the read model, so the live
+	// decimal comma reaches both (0109 rule 3).
+	productQuantity = numeric("quantity:quantidade")
 )
 
-// ProductCostFields are the money columns of the cost history of a product and
-// of one of its variants: ListagemProdutoCustosResponseModel of both routes.
-var productCostFields = []typedField{
-	{column: "date", cast: "date", detailPath: "data"},
-	{column: "current_balance", cast: "numeric", detailPath: "saldoAtual"},
-	{column: "previous_balance", cast: "numeric", detailPath: "saldoAnterior"},
-	{column: "cost_price_amount", cast: "numeric", detailPath: "precoCusto"},
-	{column: "average_cost_amount", cast: "numeric", detailPath: "custoMedio"},
-	{column: "sales_price_amount", cast: "numeric", detailPath: "precoVenda"},
-	{column: "recoverable_tax_amount", cast: "numeric", detailPath: "impostosRecuperaveis"},
-}
-
-func productChildSpecs() []ResourceSpec {
-	return []ResourceSpec{
-		{
-			Resource: productCosts, Parent: Products, typedFields: productCostFields,
-			ChildOperations: []string{ListProductVariantCosts},
-			Relations:       []ResourceRelation{{"product_id", Products}},
-			Detail:          DetailPolicy{Operation: ListProductCosts, StoreChild: productCosts.storeProductChild},
-		},
-		{
-			Resource: productTags, Parent: Products,
-			Relations:       []ResourceRelation{{"product_id", Products}, {"tag_id", Tags}},
-			ChildOperations: []string{GetProductTags},
-		},
-		{
-			Resource: productKitItems, Parent: Products,
-			typedFields: []typedField{productQuantity},
-			// The parent relation comes first: ParentColumn names it (D0073).
-			Relations:       []ResourceRelation{{"parent_product_id", Products}, {"product_id", Products}, {"service_id", Services}},
-			ChildOperations: []string{GetProductKit},
-		},
-		{
-			Resource: productManufacturing, Parent: Products,
-			typedFields: []typedField{productQuantity},
-			// The parent relation comes first: ParentColumn names it (D0073).
-			Relations:       []ResourceRelation{{"parent_product_id", Products}, {"product_id", Products}, {"service_id", Services}},
-			ChildOperations: []string{GetProductManufacturing},
-		},
-		{Resource: productSuppliers, Parent: Products,
-			Relations:   []ResourceRelation{{"product_id", Products}, {"supplier_contact_id", Contacts}},
-			typedFields: []typedField{{column: "supplier_product_code", detailPath: "codigoProdutoNoFornecedor"}}},
-		{Resource: productManufacturingStages, Parent: Products,
-			Relations:   []ResourceRelation{{"product_id", Products}},
-			typedFields: []typedField{{column: "description"}}},
-		{
-			Resource: productAttachments, Parent: Products, typedFields: []typedField{
-				{column: "url", detailPath: "url"},
-				{column: "external", cast: "boolean", detailPath: "externo"},
-			},
-			Relations:       []ResourceRelation{{"product_id", Products}},
-			ChildOperations: []string{GetProductAttachments},
-		},
-		{
-			Resource: productChangeLogs, Parent: Products, typedFields: []typedField{
-				{column: "user_name", detailPath: "nomeUsuario"},
-				{column: "action", detailPath: "acao"},
-				{column: "origin", detailPath: "origem"},
-				{column: "origin_description", detailPath: "descricaoOrigem"},
-				{column: "occurred_at", cast: "timestamptz", detailPath: "dataHora"},
-			},
-			Relations: []ResourceRelation{{"product_id", Products}},
-			Detail:    DetailPolicy{Operation: ListProductChangeLogs, StoreChild: productChangeLogs.storeProductChild},
-		},
+func productChildTables() []*Table {
+	product := rel("product_id", Products)
+	child := func(r Resource, fields []typedField) *Table {
+		return &Table{Resource: r, Parent: Products, typedFields: fields, Relations: []ResourceRelation{product}}
 	}
+	// The parent relation comes first: ParentColumn names it (D0073).
+	component := func(r Resource, operation string) *Table {
+		return &Table{Resource: r, Key: KeyPosition, Parent: Products, typedFields: productQuantity,
+			Relations:       relations(rel("parent_product_id", Products), catalogueRefs("produto")),
+			ChildOperations: []string{operation}, invalid: telemetry.NewCause("invalid product child")}
+	}
+	costs := child(productCosts, columns(dates("date:data"), numeric("current_balance:saldoAtual previous_balance:saldoAnterior"+
+		" cost_price_amount:precoCusto average_cost_amount:custoMedio sales_price_amount:precoVenda recoverable_tax_amount:impostosRecuperaveis")))
+	costs.ChildOperations = []string{ListProductVariantCosts}
+	costs.Detail = DetailPolicy{Operation: ListProductCosts, StoreChild: productCosts.storeProductChild}
+	tags := child(productTags, nil)
+	tags.Key, tags.Relations, tags.ChildOperations = KeyPosition, append(tags.Relations, rel("tag_id", Tags)), []string{GetProductTags}
+	manufacturing := component(productManufacturing, GetProductManufacturing)
+	manufacturing.rows = snapshotRows
+	suppliers := child(productSuppliers, text("supplier_product_code:codigoProdutoNoFornecedor"))
+	suppliers.Key, suppliers.rows, suppliers.invalid = KeyPosition, snapshotRows, telemetry.NewCause("invalid product supplier")
+	suppliers.Relations = append(suppliers.Relations, rel("supplier_contact_id", Contacts).readBy(readSupplier).asName())
+	stages := child(productManufacturingStages, []typedField{{column: "description"}})
+	stages.Key, stages.rows = KeyPosition, snapshotRows|scalarRows
+	attachments := child(productAttachments, columns(text("url"), booleans("external:externo")))
+	attachments.ChildOperations = []string{GetProductAttachments}
+	logs := child(productChangeLogs, columns(
+		text("user_name:nomeUsuario action:acao origin:origem origin_description:descricaoOrigem"),
+		typed("timestamptz", "occurred_at:dataHora")))
+	logs.Detail = DetailPolicy{Operation: ListProductChangeLogs, StoreChild: productChangeLogs.storeProductChild}
+	return []*Table{costs, tags, component(productKitItems, GetProductKit), manufacturing, suppliers, stages, attachments, logs}
 }
 
 // identifyChild returns the fields and the Olist identity of one child record.
 func identifyChild(body []byte) (fields, int64, error) {
-	var item fields
-	if json.Unmarshal(body, &item) != nil || item.id("id") <= 0 {
-		return nil, 0, errors.New("invalid child identity")
-	}
-	return item, item.id("id"), nil
+	return decodeIdentified(body, telemetry.NewCause("invalid child identity"))
 }
 
-// storeProductDetail writes the product detail and the children it carries. The
-// detail is the whole set of each, so a child that it omits is deleted at once.
-func storeProductDetail(ctx context.Context, tx Tx, account string, id, revision int64, body []byte) error {
-	normalized, err := storeParentObservation(ctx, tx, account, Products.Name, revision, body)
-	if err != nil {
-		return err
-	}
-	var product fields
-	if json.Unmarshal(normalized, &product) != nil || product == nil {
-		return errors.New("invalid product detail")
-	}
-	productSpec, _ := ResourceByName(Products.Name)
-	// An observation that another detail replaced keeps the children it wrote.
-	var productID int64
-	err = tx.QueryRow(ctx, `SELECT id FROM replica.products
- WHERE account_id=$1 AND olist_id=$2 AND revision=$3 AND detail=$4`, account, id, revision, normalized).Scan(&productID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if err := storeProductVariants(ctx, tx, account, id, productID, revision, product); err != nil {
-		return err
-	}
-	attachments, err := product.collection("anexos")
-	if err != nil {
-		return err
-	}
-	if attachments.Present() {
-		// Olist can repeat an attachment unchanged in one detail. The detail
-		// keeps both entries; the child table stores the attachment once.
-		_, rows, err := uniqueReferences(attachments.Rows())
-		if err != nil {
-			return err
-		}
-		if err := productAttachments.storeChildPage(ctx, tx, account, id, revision, revision, ListPage{Items: rows}, true,
-			childCollection{detail: true, source: authoritativeObservation, identify: identifyChild}); err != nil {
-			return err
-		}
-	}
-	for _, linked := range []struct {
-		resource Resource
-		path     string
-		write    childLinkWriter
-	}{
-		{productTags, "tags", storeProductTagRow},
-		{productKitItems, "kit", storeProductKitRow},
-	} {
-		rows, err := product.collection(linked.path)
-		if err != nil {
-			return err
-		}
-		if !rows.Present() {
-			continue
-		}
-		_, ok := productSpec.Collection(linked.resource)
-		if !ok {
-			return errors.New("undeclared product collection")
-		}
-		childRows := rows.Rows()
-		if linked.resource == productTags {
-			_, childRows, err = uniqueReferences(childRows)
-			if err != nil {
-				return err
-			}
-		}
-		if err := linked.resource.replaceChildLinks(ctx, tx, account, id, revision, revision, childRows, authoritativeObservation,
-			linked.write); err != nil {
-			return err
-		}
-	}
-	if rows, observed, err := ownedRows(product["fornecedores"], false); err != nil {
-		return err
-	} else if observed {
-		if err := productSuppliers.replaceOrdinalRows(ctx, tx, account, id, revision, revision, rows, authoritativeObservation, storeProductSupplierRow); err != nil {
-			return err
-		}
-	}
-	production := product.nested("producao")
-	if production == nil {
-		return nil
-	}
-	stages, observed, err := ownedRows(production["etapas"], false)
-	if err != nil {
-		return err
-	}
-	if observed {
-		for _, body := range stages {
-			var description *string
-			if json.Unmarshal(body, &description) != nil || description == nil {
-				return telemetry.NewCause("invalid manufacturing stage")
-			}
-		}
-		if err := productManufacturingStages.replaceOrdinalRows(ctx, tx, account, id, revision, revision, stages,
-			authoritativeObservation, productManufacturingStages.snapshotWriter(scalarRows)); err != nil {
-			return err
-		}
-	}
-	components, err := production.collection("produtos")
-	if err != nil || !components.Present() {
-		return err
-	}
-	return productManufacturing.replaceChildLinks(ctx, tx, account, id, revision, revision, components.Rows(),
-		authoritativeObservation, storeProductManufacturingRow)
+// uniqueRows keeps the first row of each identity. Olist can repeat an entry
+// unchanged in one detail: the detail keeps both, and the child stores it once.
+func uniqueRows(rows []json.RawMessage) ([]json.RawMessage, error) {
+	_, unique, err := uniqueReferences(rows)
+	return unique, err
 }
 
-func storeProductSupplierRow(ctx context.Context, tx Tx, account string, productID, ordinal, revision int64, body []byte) (bool, error) {
-	item, err := decodeObject(body, telemetry.NewCause("invalid product supplier"))
-	if err != nil {
-		return false, err
-	}
-	ref, err := olistReference(item["id"])
-	if err != nil {
-		return false, err
-	}
-	var contact *int64
-	if ref.ID() > 0 {
-		// The product-specific code belongs to this line, not to the contact.
-		identity, err := json.Marshal(fields{"id": item["id"], "nome": item["nome"]})
-		if err != nil {
-			return false, err
-		}
-		ref, err := olistReference(identity)
-		if err != nil {
-			return false, err
-		}
-		contact, err = storeReference(ctx, tx, account, Contacts.Name, revision, ref, false, true)
-		if err != nil {
-			return false, err
+func validStages(rows []json.RawMessage) ([]json.RawMessage, error) {
+	for _, body := range rows {
+		var description *string
+		if json.Unmarshal(body, &description) != nil || description == nil {
+			return nil, telemetry.NewCause("invalid manufacturing stage")
 		}
 	}
-	typed := projectInsert(productSuppliers.spec().typedFields)
-	_, err = tx.Exec(ctx, `INSERT INTO replica.product_suppliers AS s
- (account_id,product_id,ordinal,raw,revision,supplier_contact_id`+typed.columns+`)
- SELECT $1,$2,$3,r,$5,$6`+typed.values+` FROM (SELECT $4::jsonb r) item
- ON CONFLICT (account_id,product_id,ordinal) DO UPDATE SET raw=excluded.raw,revision=excluded.revision,
- synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0,supplier_contact_id=excluded.supplier_contact_id`+
-		snapshotAssignments(productSuppliers.spec().typedFields, "s")+`
- WHERE replica.observation_is_current(s.revision,excluded.revision,NULL,NULL)`, account, productID, ordinal, body, revision, contact)
-	return true, err
+	return rows, nil
 }
 
-// childLinkWriter upserts one row of a child collection without an Olist
-// identity, keyed by (account_id, parent, ordinal). It reports whether it wrote
-// the row of that position.
-type childLinkWriter func(context.Context, Tx, string, int64, int64, int64, []byte) (bool, error)
+// readSupplier reads the contact of a supplier line. The product-specific code
+// belongs to the line, not to the contact, and a line without a contact clears
+// the one that its position held.
+func readSupplier(item fields) (decoded.Reference, error) {
+	contact, err := olistReference(item["id"])
+	if err != nil || contact.ID() <= 0 {
+		if err == nil {
+			contact, err = olistReference(json.RawMessage("null"))
+		}
+		return contact, err
+	}
+	identity, err := json.Marshal(fields{"id": item["id"], "nome": item["nome"]})
+	if err != nil {
+		return contact, err
+	}
+	return olistReference(identity)
+}
 
-// storeProductChild replaces one child collection of a product from its own
-// route. The child route answers one complete collection of the parent.
+// childLinks of a product from its own route: the route answers one complete
+// collection of the parent.
 func (r Resource) storeProductChild(ctx context.Context, tx Tx, account string, productOlistID, parentRevision, revision int64, body []byte) error {
-	spec, ok := ResourceByName(r.Name)
-	if !ok || spec.Parent != Products {
-		return errors.New("product child has no registered parent")
+	if r.table().Parent != Products {
+		return telemetry.NewCause("product child has no registered parent")
 	}
 	page, err := decodeResourceList(r.Name, body, 0, referenceListID)
 	if err != nil {
@@ -883,7 +563,8 @@ func (r Resource) storeProductChild(ctx context.Context, tx Tx, account string, 
 
 // Products own their identity and lifetime. The parent detail can supply a
 // parent link or grid that a variant's own response does not carry.
-func storeProductVariants(ctx context.Context, tx Tx, account string, upstreamID, productID, revision int64, product fields) error {
+func storeProductVariants(ctx context.Context, tx Tx, r record) error {
+	account, upstreamID, productID, revision, product := r.account, r.id, r.row, r.revision, r.item
 	variants, err := product.collection("variacoes")
 	if err != nil || !variants.Present() {
 		return err
@@ -927,7 +608,7 @@ func storeProductTagRow(ctx context.Context, tx Tx, account string, productID, o
 		return false, err
 	}
 	if tag == nil {
-		return false, errors.New("invalid product tag")
+		return false, telemetry.NewCause("invalid product tag")
 	}
 	if _, err := tx.Exec(ctx, `UPDATE replica.product_tags SET deleted_at=statement_timestamp(),revision=$5
  WHERE account_id=$1 AND product_id=$2 AND tag_id=$3 AND ordinal<>$4 AND deleted_at IS NULL AND revision<$5`,
@@ -954,7 +635,7 @@ func storeProductKitRow(ctx context.Context, tx Tx, account string, productID, o
 		// the position writes no row, so the row that held it retires.
 		return false, nil
 	}
-	quantity := projectInsert([]typedField{productQuantity})
+	quantity := projectInsert(productQuantity)
 	// An omitted component is no observation of the key: the row of this position
 	// keeps its component, stores the other fields and resets its miss count. A row
 	// that does not exist yet is not created from an omitted reference.
@@ -970,15 +651,14 @@ func storeProductKitRow(ctx context.Context, tx Tx, account string, productID, o
   WHERE k0.account_id=$1 AND k0.parent_product_id=$2 AND k0.ordinal=$3 AND k0.deleted_at IS NULL)
  ON CONFLICT (account_id,parent_product_id,ordinal) DO UPDATE SET raw=excluded.raw,revision=excluded.revision,
  synced_at=excluded.synced_at,deleted_at=NULL,missed_scans=0,
- `+catalogueObserved("k", "$7")+`,
+ product_id=CASE WHEN $7 THEN excluded.product_id ELSE k.product_id END,
+ service_id=CASE WHEN $7 THEN excluded.service_id ELSE k.service_id END,
  quantity=excluded.quantity
  WHERE replica.observation_is_current(k.revision,excluded.revision,NULL,NULL)
  AND ($7 OR k.deleted_at IS NULL)`,
 		account, productID, ordinal, body, revision, component.product, present, component.service)
 	return true, err
 }
-
-var storeProductManufacturingRow = productManufacturing.ordinalRow(telemetry.NewCause("invalid product child"), snapshotRows, catalogueRow("produto"))
 
 // childProduct reads the component that a kit line or a production line names,
 // and reports whether the line carried the reference at all. An absent
@@ -1007,27 +687,68 @@ func childProduct(ctx context.Context, tx Tx, account string, revision int64, bo
 // Products covers the standalone list and details.
 var Products = Resource{Name: ProductsName, Label: "Products", Cadence: cadenceChanges}
 
-func productSpec() ResourceSpec {
-	return ResourceSpec{
-		Resource: Products, Reference: true, typedFields: []typedField{
-			{column: "description", detailPath: "descricao"},
-			{column: "sku", detailPath: "sku", transform: skuKey},
-			productStatusCodes.letterStatus(),
-			productTypeCodes.textField(typedField{column: "type", detailPath: "tipo", enum: schemaProperties + "ObterProdutoModelResponse/properties/tipo"}),
-			{column: "price_amount", cast: "numeric", detailPath: "precos,preco"},
-			{column: "variant_grid", cast: "jsonb", detailPath: "grade", detailOnly: true},
-		}, Collections: []Collection{
-			{Child: productAttachments, Column: "attachments"},
-			{Child: productTags, Column: "tags"},
-			{Child: productKitItems, Column: "kit_items"},
-			{Child: productManufacturing, Column: "manufacturing_items"},
-			{Child: productSuppliers, Column: "suppliers"},
-			{Child: productManufacturingStages, Column: "manufacturing_stages"},
-		}, ListOperation: ListProducts, UpdateFilter: "dataAlteracao", UpdateLayout: time.DateTime,
-		DecodePage: DecodeContactProductPage, StorePage: Products.StoreReferencePage,
-		Detail: DetailPolicy{Operation: GetProduct, PendingPredicate: detailPending,
-			PendingDate: updatedAt, MissingFields: ",detail_loaded=false", Store: storeProductDetail,
-			Children: []string{productCosts.Name, productChangeLogs.Name}},
-		Relations: []ResourceRelation{{"brand_id", Brands}, {"product_category_id", ProductCategories}, {"parent_product_id", Products}},
+// storeProductReferences keeps the rows that any stored product detail names,
+// also one that a dependency loaded. Its other children belong to the stage.
+func storeProductReferences(ctx context.Context, tx Tx, r record) error {
+	if !r.detail {
+		return nil
 	}
+	tags, err := r.item.collection("tags")
+	if err != nil {
+		return err
+	}
+	values, _, err := uniqueReferences(tags.Rows())
+	if err != nil {
+		return err
+	}
+	for _, value := range values {
+		if _, err := StoreReference(ctx, tx, r.account, Tags.Name, r.revision, value, false); err != nil {
+			return err
+		}
+	}
+	return Products.table().link(ctx, tx, r)
 }
+
+// Olist can return the variant itself as produtoPai. The detail keeps that ID.
+func readParentProduct(item fields) (decoded.Reference, error) {
+	parent, err := olistReference(item["produtoPai"])
+	if err == nil && parent.ID() == item.id("id") {
+		return olistReference(json.RawMessage("null"))
+	}
+	return parent, err
+}
+
+func productTable() *Table {
+	t := &Table{
+		Resource: Products, Reference: true,
+		typedFields: columns(
+			text("description:descricao"),
+			[]typedField{{column: "sku", detailPath: "sku", transform: skuKey}, productStatusCodes.letterStatus(), productTypeCodes.column("type", "tipo")},
+			numeric("price_amount:precos,preco"),
+			detailOnly(objects("variant_grid:grade")),
+		),
+		Collections: []Collection{
+			{Child: productAttachments, Column: "attachments", path: "anexos", prepare: uniqueRows,
+				keyed: &childCollection{detail: true, source: authoritativeObservation, identify: identifyChild}},
+			{Child: productTags, Column: "tags", path: "tags", prepare: uniqueRows, write: storeProductTagRow},
+			{Child: productKitItems, Column: "kit_items", path: "kit", write: storeProductKitRow},
+			{Child: productSuppliers, Column: "suppliers", path: "fornecedores", strict: true, IDIsData: true},
+			{Child: productManufacturingStages, Column: "manufacturing_stages", path: "producao,etapas", strict: true, IDIsData: true, prepare: validStages},
+			{Child: productManufacturing, Column: "manufacturing_items", path: "producao,produtos"},
+		},
+		Relations: []ResourceRelation{
+			detailRef("brand_id", Brands, "marca"),
+			detailRef("product_category_id", ProductCategories, "categoria"),
+			detailRef("parent_product_id", Products, "produtoPai").readBy(readParentProduct),
+		},
+		ListOperation: ListProducts, UpdateFilter: "dataAlteracao", UpdateLayout: time.DateTime,
+		stored: storeProductReferences, hook: storeProductVariants,
+	}
+	t.StorePage = t.storeChangedPage
+	t.Detail = referenceDetail(GetProduct)
+	t.Detail.PendingDate, t.Detail.Store = updatedAt, t.storeStage
+	t.Detail.Children = []string{productCosts.Name, productChangeLogs.Name}
+	return t
+}
+
+func skuKey(value string) string { return "replica.sku_key(" + value + ")" }

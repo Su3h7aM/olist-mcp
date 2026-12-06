@@ -58,19 +58,9 @@ type cycle struct {
 // detail job of the resource.
 func (s cycle) runList(ctx context.Context, work *jobs.Work) (err error) {
 	var state Checkpoint
-	defer func() {
-		if err != nil {
-			err = &jobCallError{error: err, calls: s.calls}
-		} else if s.logger != nil {
-			attrs := []slog.Attr{slog.String("kind", work.Kind), slog.String("resource", s.spec.Name),
-				slog.String("account_id", work.AccountID), slog.String("stage", stageWord(state.Stage)), slog.Int("attempt", work.Attempts+1)}
-			s.logger.LogAttrs(ctx, slog.LevelInfo, "replica sync job completed", append(attrs, s.calls.fields()...)...)
-		}
-	}()
-	if work.Checkpoint != nil {
-		if err := json.Unmarshal(work.Checkpoint, &state); err != nil {
-			return stageFailure(stageCheckpoint, telemetry.WrapCause("read sync checkpoint", err))
-		}
+	defer func() { err = s.finishLease(ctx, work, stageWord(state.Stage), err) }()
+	if err := readCheckpoint(work, &state); err != nil {
+		return err
 	}
 	now := s.now().UTC()
 	switch state.Stage {
@@ -129,6 +119,29 @@ func (s cycle) runList(ctx context.Context, work *jobs.Work) (err error) {
 	return s.saveFailure(ctx, work, state, err)
 }
 
+func readCheckpoint(work *jobs.Work, state *Checkpoint) error {
+	if work.Checkpoint == nil {
+		return nil
+	}
+	if err := json.Unmarshal(work.Checkpoint, state); err != nil {
+		return stageFailure(stageCheckpoint, telemetry.WrapCause("read sync checkpoint", err))
+	}
+	return nil
+}
+
+// finishLease adds the lease counters to a failure, or logs the completed step.
+func (s *cycle) finishLease(ctx context.Context, work *jobs.Work, stage string, err error) error {
+	if err != nil {
+		return &jobCallError{error: err, calls: s.calls}
+	}
+	if s.logger != nil {
+		attrs := []slog.Attr{slog.String("kind", work.Kind), slog.String("resource", s.spec.Name),
+			slog.String("account_id", work.AccountID), slog.String("stage", stage), slog.Int("attempt", work.Attempts+1)}
+		s.logger.LogAttrs(ctx, slog.LevelInfo, "replica sync job completed", append(attrs, s.calls.fields()...)...)
+	}
+	return nil
+}
+
 // stageFailure says which step failed, so that the worker can log it. The step
 // is a fixed word, and the cause keeps every test of the failure working.
 func stageFailure(stage string, err error) error {
@@ -169,32 +182,17 @@ func stageWord(stage string) string {
 }
 
 func (s *cycle) save(work *jobs.Work, state Checkpoint, next time.Time, readSucceeded bool, write func(context.Context, jobs.Tx) error) error {
-	return s.saveCheckpoint(work, next, readSucceeded, func(ctx context.Context, tx jobs.Tx) (json.RawMessage, error) {
-		if write != nil {
-			if err := write(ctx, tx); err != nil {
-				return nil, err
-			}
+	return s.saveDynamic(work, &state, readSucceeded, func(ctx context.Context, tx jobs.Tx) (time.Time, error) {
+		if write == nil {
+			return next, nil
 		}
-		return s.encodeProgress(state)
+		return next, write(ctx, tx)
 	})
 }
 
-func (s *cycle) saveCheckpoint(work *jobs.Work, next time.Time, readSucceeded bool, write func(context.Context, jobs.Tx) (json.RawMessage, error)) error {
-	return work.Save(func(ctx context.Context, tx jobs.Tx) (jobs.Progress, error) {
-		body, err := write(ctx, tx)
-		if err != nil {
-			return jobs.Progress{}, err
-		}
-		if err := s.clearCoverageError(ctx, tx, work, readSucceeded); err != nil {
-			return jobs.Progress{}, err
-		}
-		return jobs.Progress{Checkpoint: body, NextRun: next}, nil
-	})
-}
-
-// saveDynamic commits like saveCheckpoint, but the write callback sets the
-// next run after its writes, so one transaction can persist what it observed
-// and schedule the consequence together.
+// saveDynamic commits the checkpoint after the write callback, which sets the
+// next run, so one transaction can persist what it observed and schedule the
+// consequence together.
 func (s *cycle) saveDynamic(work *jobs.Work, state *Checkpoint, readSucceeded bool, write func(context.Context, jobs.Tx) (time.Time, error)) error {
 	return work.Save(func(ctx context.Context, tx jobs.Tx) (jobs.Progress, error) {
 		next, err := write(ctx, tx)
@@ -370,12 +368,7 @@ func (s *cycle) list(ctx context.Context, work *jobs.Work, state Checkpoint, now
 		if confirm {
 			state.Confirm = &sweepConfirmation{}
 		}
-		return s.saveCheckpoint(work, now, !refused, func(ctx context.Context, tx jobs.Tx) (json.RawMessage, error) {
-			if err := store(ctx, tx); err != nil {
-				return nil, err
-			}
-			return s.encodeProgress(state)
-		})
+		return s.save(work, state, now, !refused, store)
 	}
 	return s.publishList(ctx, work, state, now, !refused, store)
 }

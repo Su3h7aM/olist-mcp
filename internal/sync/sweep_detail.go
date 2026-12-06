@@ -68,13 +68,9 @@ func (s *cycle) confirmSweepMisses(ctx context.Context, work *jobs.Work, state *
 // returns the job to the queue after the last check of the batch, or during an
 // outage. It reports whether it did.
 func (s *cycle) confirmSweepMiss(ctx context.Context, work *jobs.Work, state *Checkpoint, id int64, last bool, now time.Time) (released bool, err error) {
-	path := []int64{id}
-	if column, ok := s.spec.ParentColumn(); ok {
-		parent, err := s.parentID(ctx, s.spec.Table(), column, work.AccountID, id)
-		if err != nil {
-			return false, err
-		}
-		path = []int64{parent, id}
+	path, err := s.detailPath(ctx, work.AccountID, id)
+	if err != nil {
+		return false, err
 	}
 	revision, err := replica.ReserveRevision(ctx, s.pool)
 	if err != nil {

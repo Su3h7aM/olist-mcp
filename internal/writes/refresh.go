@@ -207,6 +207,28 @@ func readID(body []byte, field string) int64 {
 	return id
 }
 
+// jsonBody returns the body of a usable read: a JSON answer with status 200.
+func jsonBody(response *olist.Response) ([]byte, bool) {
+	if response == nil || response.Status != http.StatusOK {
+		return nil, false
+	}
+	media, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
+	return response.Body, media == "application/json"
+}
+
+// completePage reads a list answer that holds every matching record.
+func completePage(body []byte) (replica.ListPage, bool) {
+	page, err := replica.DecodeListPage(body, parentPageLimit, 0)
+	return page, err == nil && page.Page.Total <= parentPageLimit
+}
+
+// refreshRecord reads back one record that a write changed beyond its path.
+func (s *Service) refreshRecord(ctx context.Context, intent Intent, collection string, id int64, deleting bool, result *Result) {
+	if target, ok := exactRefresh(s.routes, collection+strconv.FormatInt(id, 10)); ok {
+		s.refreshReplica(ctx, intent, target, 0, deleting, result)
+	}
+}
+
 func (s *Service) refreshReplica(ctx context.Context, intent Intent, target refreshTarget, revision int64, deleting bool, result *Result) {
 	if revision == 0 {
 		var err error
@@ -217,11 +239,7 @@ func (s *Service) refreshReplica(ctx context.Context, intent Intent, target refr
 		}
 	}
 	response := s.fetch(ctx, intent.AccountID, target.request(), &result.Attempts)
-	if response == nil {
-		result.replicaPending(nil)
-		return
-	}
-	if response.Status == http.StatusNotFound && deleting && target.detail {
+	if response != nil && response.Status == http.StatusNotFound && deleting && target.detail {
 		result.refreshError(pgx.BeginFunc(ctx, s.log.pool, func(tx pgx.Tx) error {
 			if err := replica.LockAccount(ctx, tx, intent.AccountID); err != nil {
 				return err
@@ -230,22 +248,28 @@ func (s *Service) refreshReplica(ctx context.Context, intent Intent, target refr
 		}))
 		return
 	}
-	media, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
-	if response.Status != http.StatusOK || media != "application/json" {
+	body, ok := jsonBody(response)
+	if !ok {
 		result.replicaPending(nil)
 		return
 	}
 	if target.isParentPage() {
-		result.refreshError(s.log.recordParentPage(ctx, intent.AccountID, target, revision, response.Body, deleting))
+		result.refreshError(s.log.recordParentPage(ctx, intent.AccountID, target, revision, body, deleting))
 		return
 	}
-	if err := s.recorder.Record(ctx, intent.AccountID, target.op.ID, target.id, revision, target.params, response.Body); err != nil {
+	if err := s.recorder.Record(ctx, intent.AccountID, target.op.ID, target.id, revision, target.params, body); err != nil {
 		result.replicaPending(err)
 		return
 	}
 	if target.detail {
-		s.refreshChildren(ctx, intent, target, revision, response.Body, result)
-		s.refreshPostedStock(ctx, intent, target, response.Body, result)
+		s.refreshChildren(ctx, intent, target, revision, body, result)
+		s.refreshPostedStock(ctx, intent, target, body, result)
+	}
+}
+
+func (r *Result) replicaPending(err error) {
+	if r.Warning == "" {
+		r.Warning, r.Cause = "write_replica_pending", err
 	}
 }
 

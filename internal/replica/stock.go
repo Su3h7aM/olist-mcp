@@ -39,64 +39,48 @@ var (
 	StockMovementLogs = Resource{Name: "stock_movement_logs", Label: "Stock movement logs"}
 )
 
-var (
-	stockItemTypedFields = []typedField{
-		{column: "balance", cast: "numeric", detailPath: "saldo"},
-		{column: "reserved", cast: "numeric", detailPath: "reservado"},
-		{column: "available", cast: "numeric", detailPath: "disponivel"},
-		{column: "location", detailPath: "localizacao"},
-	}
-	// DepositoModel of the list and of the detail. The name of the deposit is
-	// the one of its reference row.
-	stockItemDepositTypedFields = []typedField{
-		{column: "balance", cast: "numeric", detailPath: "saldo"},
-		{column: "reserved", cast: "numeric", detailPath: "reservado"},
-		{column: "available", cast: "numeric", detailPath: "disponivel"},
-	}
-	stockMovementTypedFields = []typedField{
-		stockMovementTypeCodes.textField(typedField{column: "type", detailPath: "tipo", enum: stockMovementTypeScope}),
-		{column: "quantity", cast: "numeric", detailPath: "quantidade"},
-		{column: "price_amount", cast: "numeric", detailPath: "preco"},
-		{column: "occurred_at", detailPath: "data", transform: invoiceTimestamp},
-		{column: "notes", detailPath: "observacao"},
-		{column: "user_name", detailPath: "usuario"},
-		{column: "origin", detailPath: "origem"},
-		{column: "origin_description", detailPath: "origemDescricao"},
-		// The document that caused the movement is polymorphic, so it is stored
-		// as data with no foreign key (D0069).
-		{column: "origin_type", detailPath: "objOrigem"},
-		{column: "origin_id", cast: "bigint", detailPath: "idOrigem"},
-	}
-)
-
-func stockSpecs() []ResourceSpec {
-	return []ResourceSpec{
-		{
-			Resource: StockItems, typedFields: stockItemTypedFields,
-			ListOperation: ListStockItems, DecodePage: func(body []byte, limit, offset int64) (ListPage, error) {
-				return decodeResourcePage(body, limit, offset, stockItemIdentity)
-			}, StorePage: storeStockItemPage,
-			Detail: DetailPolicy{
-				Operation: GetStockItem, PendingPredicate: detailPending,
-				MissingFields: ",detail_loaded=false", Store: storeStockItemDetail,
-				Children: []string{StockMovementLogs.Name},
-			},
-			Relations: []ResourceRelation{{"product_id", Products}, {"service_id", Services}},
-			// The two owned collections carry their own observation (D0079).
-			Collections: []Collection{
-				{Child: StockItemDeposits, Column: "deposits"},
-				{Child: StockMovementLogs, Column: "movements"},
-			},
+func stockTables() []*Table {
+	items := &Table{
+		Resource:    StockItems,
+		typedFields: columns(numeric("balance:saldo reserved:reservado available:disponivel"), text("location:localizacao")),
+		Relations:   []ResourceRelation{rel("product_id", Products), rel("service_id", Services)},
+		// The two owned collections carry their own observation (D0079). A deposit
+		// balance is keyed by the stock position and the deposit: the same deposit
+		// carries one balance for every product.
+		Collections: []Collection{
+			{Child: StockItemDeposits, Column: "deposits", path: "depositos", keyed: &childCollection{
+				parentKey: true, detail: true, source: authoritativeObservation, identify: identifyChild,
+				identityReference: &ResourceRelation{Column: "deposit_id", Target: deposits}, observe: storeStockDepositAttributes,
+			}},
+			{Child: StockMovementLogs, Column: "movements"},
 		},
-		{
-			Resource: StockItemDeposits, Parent: StockItems, typedFields: stockItemDepositTypedFields,
-			Relations: []ResourceRelation{{"stock_item_id", StockItems}, {"deposit_id", deposits}},
-		},
-		{
-			Resource: StockMovementLogs, Parent: StockItems, typedFields: stockMovementTypedFields,
-			Relations: []ResourceRelation{{"stock_item_id", StockItems}, {"service_id", Services}, {"deposit_id", deposits}},
-			Detail:    DetailPolicy{Operation: ListStockMovementLogs, Window: &stockMovementWindow},
-		},
+		ListOperation: ListStockItems, identify: stockItemIdentity, held: holdNone,
+		required: &requiredLink{catalogueColumns, stockItemRecord}, swept: storeListedDepositAttributes,
+		Detail: referenceDetail(GetStockItem),
+	}
+	items.Detail.Children = []string{StockMovementLogs.Name}
+	// The detail is the whole set of the balances, so a deposit that it omits is
+	// deleted at once.
+	items.Detail.Store = (&document{t: items, identify: identifier(telemetry.NewCause("invalid stock item detail")),
+		badDetail: telemetry.NewCause("invalid stock item detail"), detailSet: ",detail_loaded=true",
+		extra: catalogueColumns, detailValues: stockItemDetailLinks}).storeDetail
+	return []*Table{
+		items,
+		// The name of the deposit is the one of its reference row.
+		{Resource: StockItemDeposits, Parent: StockItems, typedFields: numeric("balance:saldo reserved:reservado available:disponivel"),
+			Relations: []ResourceRelation{rel("stock_item_id", StockItems), rel("deposit_id", deposits)}},
+		{Resource: StockMovementLogs, Parent: StockItems,
+			typedFields: columns(
+				one(stockMovementTypeCodes.column("type", "tipo")),
+				numeric("quantity:quantidade price_amount:preco"),
+				timestamps("occurred_at:data"),
+				text("notes:observacao user_name:usuario origin:origem origin_description:origemDescricao"),
+				// The document that caused the movement is polymorphic, so it is stored
+				// as data with no foreign key (D0069).
+				text("origin_type:objOrigem"), integers("origin_id:idOrigem"),
+			),
+			Relations: []ResourceRelation{rel("stock_item_id", StockItems), rel("service_id", Services), rel("deposit_id", deposits)},
+			Detail:    DetailPolicy{Operation: ListStockMovementLogs, Window: &stockMovementWindow}},
 	}
 }
 
@@ -107,11 +91,6 @@ func stockItemIdentity(body []byte) (int64, error) {
 		return 0, telemetry.NewCause("invalid stock item identity")
 	}
 	return item.id("idProduto"), nil
-}
-
-func storeStockItemPage(ctx context.Context, tx Tx, account string, page ListPage, revision, scan int64, _ bool) error {
-	return StockItems.storeLinkedReferenceSweep(ctx, tx, account, page, revision, scan, stockItemIdentity,
-		&requiredLink{catalogueColumns, stockItemRecord}, storeListedDepositAttributes, PrimaryRoute)
 }
 
 // stockItemRecord resolves the catalogue record of the stock row, which the
@@ -132,59 +111,14 @@ func stockItemRecord(ctx context.Context, tx Tx, account string, revision int64,
 	return link.keys(), nil
 }
 
-// storeStockItemDetail writes the stock detail and the per-deposit balances it
-// carries. The detail is the whole set of the balances, so a deposit that it
-// omits is deleted at once.
-func storeStockItemDetail(ctx context.Context, tx Tx, account string, upstreamID, revision int64, body []byte) error {
-	var item fields
-	if json.Unmarshal(body, &item) != nil || item.id("id") <= 0 || item.id("id") != upstreamID {
-		return telemetry.NewCause("invalid stock item detail")
-	}
-	if err := lockResource(ctx, tx, account); err != nil {
-		return err
-	}
+func stockItemDetailLinks(ctx context.Context, tx Tx, account string, revision int64, item fields) ([]any, bool, error) {
 	link, present, err := stockCatalogueReference(ctx, tx, account, revision, item["id"])
-	if err != nil || !present || link.empty() {
-		return err
-	}
-	typed := StockItems.typedProjection(true, "s", "detail")
-	_, err = tx.Exec(ctx, `INSERT INTO `+StockItems.Table()+` AS s
- (account_id,olist_id,detail,revision,detail_loaded,detail_pending,detail_checked_at,product_id,service_id`+typed.columns+`)
- SELECT $1,$2,$3,$4,true,false,statement_timestamp(),$5,$6`+typed.values+`
- FROM (SELECT $3::jsonb r) item
- ON CONFLICT (account_id,olist_id) DO UPDATE SET
-  detail=excluded.detail,reference_item=NULL,revision=excluded.revision,synced_at=excluded.synced_at,
-  deleted_at=NULL,missed_scans=0,detail_loaded=true,detail_pending=false,
-  detail_checked_at=excluded.detail_checked_at,product_id=excluded.product_id,service_id=excluded.service_id,
-  olist_updated_at=COALESCE(excluded.olist_updated_at,s.olist_updated_at)`+typed.assignments+`
- WHERE replica.observation_is_current(s.revision,excluded.revision,s.olist_updated_at,excluded.olist_updated_at)`,
-		account, upstreamID, body, revision, link.product, link.service)
-	if err != nil {
-		return err
-	}
-	rows, err := item.collection("depositos")
-	if err != nil || !rows.Present() {
-		// An absent array and null are no observation, not an empty collection.
-		return err
-	}
-	// A deposit balance is keyed by the stock position and the deposit: the same
-	// deposit carries one balance for every product. Its rows and the observation
-	// of the collection belong to the parent's detail response (D0079).
-	return StockItemDeposits.storeChildPage(ctx, tx, account, upstreamID, revision, revision,
-		ListPage{Items: rows.Rows()}, true, childCollection{
-			parentKey: true, detail: true, source: authoritativeObservation, identify: identifyChild,
-			identityReference: &ResourceRelation{"deposit_id", deposits},
-			observe:           storeStockDepositAttributes,
-		})
+	return []any{link.product, link.service}, present && !link.empty(), err
 }
 
 // The attributes belong to the deposit even when a stock list is the only observation.
-func storeListedDepositAttributes(ctx context.Context, tx Tx, account string, _ int64, revision int64, body []byte) error {
-	var stock fields
-	if err := json.Unmarshal(body, &stock); err != nil {
-		return err
-	}
-	rows, err := stock.collection("depositos")
+func storeListedDepositAttributes(ctx context.Context, tx Tx, r record) error {
+	rows, err := r.item.collection("depositos")
 	if err != nil {
 		return err
 	}
@@ -197,10 +131,10 @@ func storeListedDepositAttributes(ctx context.Context, tx Tx, account string, _ 
 		if err != nil {
 			return err
 		}
-		if _, err := StoreReference(ctx, tx, account, deposits.Name, revision, ref, false); err != nil {
+		if _, err := StoreReference(ctx, tx, r.account, deposits.Name, r.revision, ref, false); err != nil {
 			return err
 		}
-		if err := storeStockDepositAttributes(ctx, tx, account, 0, revision, item); err != nil {
+		if err := storeStockDepositAttributes(ctx, tx, r.account, 0, r.revision, item); err != nil {
 			return err
 		}
 	}
@@ -312,7 +246,7 @@ func storeStockMovementLinks(ctx context.Context, tx Tx, account string, id, rev
 
 var deposits = Resource{Name: "deposits", Label: "Deposits", Cadence: cadenceReference}
 
-func depositSpec() ResourceSpec {
-	return ResourceSpec{Resource: deposits, Reference: true, typedFields: []typedField{descriptionWithEmbeddedName}, ListOperation: "ListarDepositosAction", Unpaginated: true,
-		DecodePage: deposits.decodeReferenceArray, StorePage: deposits.storeStandaloneReferencePage, Detail: DetailPolicy{Operation: "ObterDepositoAction"}}
+func depositTable() *Table {
+	return &Table{Resource: deposits, Reference: true, typedFields: []typedField{descriptionWithEmbeddedName},
+		ListOperation: "ListarDepositosAction", Unpaginated: true, Detail: DetailPolicy{Operation: "ObterDepositoAction"}}
 }

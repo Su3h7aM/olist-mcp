@@ -2,7 +2,6 @@ package sync
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -21,19 +20,9 @@ import (
 // before its next turn.
 func (s cycle) runDetail(ctx context.Context, work *jobs.Work) (err error) {
 	var state Checkpoint
-	defer func() {
-		if err != nil {
-			err = &jobCallError{error: err, calls: s.calls}
-		} else if s.logger != nil {
-			attrs := []slog.Attr{slog.String("kind", work.Kind), slog.String("resource", s.spec.Name),
-				slog.String("account_id", work.AccountID), slog.String("stage", StageDetail), slog.Int("attempt", work.Attempts+1)}
-			s.logger.LogAttrs(ctx, slog.LevelInfo, "replica sync job completed", append(attrs, s.calls.fields()...)...)
-		}
-	}()
-	if work.Checkpoint != nil {
-		if err := json.Unmarshal(work.Checkpoint, &state); err != nil {
-			return stageFailure(stageCheckpoint, telemetry.WrapCause("read sync checkpoint", err))
-		}
+	defer func() { err = s.finishLease(ctx, work, StageDetail, err) }()
+	if err := readCheckpoint(work, &state); err != nil {
+		return err
 	}
 	now := s.now().UTC()
 	err = s.detail(ctx, work, state, now)
@@ -117,14 +106,9 @@ func (s *cycle) loadDetail(ctx context.Context, work *jobs.Work, state Checkpoin
 	if err != nil {
 		return err
 	}
-	// A child detail route names its parent in its path.
-	pathValues := []int64{id}
-	if column, ok := s.spec.ParentColumn(); ok {
-		parent, err := s.parentID(ctx, table, column, work.AccountID, id)
-		if err != nil {
-			return err
-		}
-		pathValues = []int64{parent, id}
+	pathValues, err := s.detailPath(ctx, work.AccountID, id)
+	if err != nil {
+		return err
 	}
 	answered, err := s.readDetail(ctx, work.AccountID, s.spec, pathValues)
 	res, operation = answered.response, answered.operation
@@ -274,11 +258,16 @@ func firstDetailRow(spec replica.ResourceSpec, rolling bool) string {
  ORDER BY ` + spec.Detail.DetailOrder(rolling) + ` LIMIT 1`
 }
 
-// parentID reads the Olist ID of the parent of one child row.
-func (s *cycle) parentID(ctx context.Context, table, column, account string, id int64) (int64, error) {
+// detailPath returns the path values of the detail route of one row. A child
+// route names its parent before it.
+func (s *cycle) detailPath(ctx context.Context, account string, id int64) ([]int64, error) {
+	column, ok := s.spec.ParentColumn()
+	if !ok {
+		return []int64{id}, nil
+	}
 	var parent int64
 	err := s.pool.QueryRow(ctx, `SELECT parent.olist_id FROM `+s.spec.Parent.Table()+` parent
- JOIN `+table+` child ON child.`+column+`=parent.id
+ JOIN `+s.spec.Table()+` child ON child.`+column+`=parent.id
  WHERE child.account_id=$1 AND child.olist_id=$2`, account, id).Scan(&parent)
-	return parent, err
+	return []int64{parent, id}, err
 }

@@ -24,7 +24,7 @@ var (
 func (route ListRoute) Name() string { return route.name }
 
 // ListRoute returns the route that a list operation of the resource reads.
-func (spec ResourceSpec) ListRoute(operation string) ListRoute {
+func (spec Table) ListRoute(operation string) ListRoute {
 	if operation != "" && operation == spec.AlternateListOperation {
 		return AlternateRoute
 	}
@@ -32,7 +32,7 @@ func (spec ResourceSpec) ListRoute(operation string) ListRoute {
 }
 
 // ListRoutes returns every route that a sweep of the resource reads.
-func (spec ResourceSpec) ListRoutes() []ListRoute {
+func (spec Table) ListRoutes() []ListRoute {
 	if spec.AlternateListOperation == "" {
 		return []ListRoute{PrimaryRoute}
 	}
@@ -40,7 +40,7 @@ func (spec ResourceSpec) ListRoutes() []ListRoute {
 }
 
 // HasAlternateList reports whether two list routes supply the resource.
-func (r Resource) HasAlternateList() bool { return r.spec().AlternateListOperation != "" }
+func (r Resource) HasAlternateList() bool { return r.table().AlternateListOperation != "" }
 
 // publishRoute records the freshness and the learned order of one publication of
 // a resource with two list routes. The coverage of the resource cannot hold them.
