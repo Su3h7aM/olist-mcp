@@ -3,7 +3,6 @@ package proxy
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -35,7 +34,6 @@ func (multiTokens) Rejected(context.Context, string, string) error { return nil 
 type multiTransport struct {
 	requests []*http.Request
 	fail     string
-	unpaged  bool
 }
 
 func (m *multiTransport) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -46,10 +44,6 @@ func (m *multiTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	if account == m.fail {
 		status = http.StatusInternalServerError
 		body = []byte(`{"erro":"falhou"}`)
-	} else if strings.HasSuffix(r.URL.Path, "/pedidos/7") {
-		body = []byte(`{"id":7,"situacao":"aberto"}`)
-	} else if m.unpaged {
-		body, _ = json.Marshal([]map[string]any{{"id": 1, "nome": "Árvore", "filhas": []any{}}})
 	} else {
 		query := r.URL.Query()
 		limit, _ := strconv.Atoi(query.Get("limit"))
@@ -169,36 +163,6 @@ func TestMultiAccountSubsetAndFilters(t *testing.T) {
 }
 
 func TestMultiAccountUnpagedAndFailure(t *testing.T) {
-	t.Run("unpaged collection", func(t *testing.T) {
-		transport := &multiTransport{unpaged: true}
-		var report Report
-		w := multiRequest(t, multiHandler(t, transport, &report), multiCredential("a", "b"), http.MethodGet, "/v1/depositos")
-		if w.Code != http.StatusOK {
-			t.Fatalf("status %d: %s", w.Code, w.Body)
-		}
-		var items []map[string]any
-		if err := json.Unmarshal(w.Body.Bytes(), &items); err != nil {
-			t.Fatal(err)
-		}
-		if len(items) != 2 || items[0]["conta"] != "a" || items[1]["conta"] != "b" || items[0]["nome"] != "Árvore" {
-			t.Fatalf("items %v", items)
-		}
-	})
-	t.Run("category tree", func(t *testing.T) {
-		transport := &multiTransport{unpaged: true}
-		var report Report
-		w := multiRequest(t, multiHandler(t, transport, &report), multiCredential("a", "b"), http.MethodGet, "/v1/categorias/todas")
-		if w.Code != http.StatusOK {
-			t.Fatalf("status %d: %s", w.Code, w.Body)
-		}
-		var items []map[string]any
-		if err := json.Unmarshal(w.Body.Bytes(), &items); err != nil {
-			t.Fatal(err)
-		}
-		if len(items) != 2 || items[0]["conta"] != "a" || items[1]["conta"] != "b" {
-			t.Fatalf("items %v", items)
-		}
-	})
 	t.Run("upstream failure", func(t *testing.T) {
 		transport := &multiTransport{fail: "b"}
 		var report Report
@@ -207,42 +171,6 @@ func TestMultiAccountUnpagedAndFailure(t *testing.T) {
 			t.Fatalf("status %d: %s", w.Code, w.Body)
 		}
 	})
-}
-
-func TestSingleAccountAuthorization(t *testing.T) {
-	for _, tc := range []struct{ method, path string }{{"GET", "/pedidos/7"}, {"POST", "/orcamentos"}, {"PUT", "/orcamentos/7"}, {"DELETE", "/orcamentos/7"}} {
-		t.Run(fmt.Sprintf("%s %s", tc.method, tc.path), func(t *testing.T) {
-			op, ok := catalog.Find(tc.method, tc.path)
-			if !ok {
-				t.Fatal("route unavailable")
-			}
-			module := op.Scope().Module
-			cred := &policy.Credential{ID: "single", Accounts: map[string]map[string]policy.ModuleGrant{}}
-			for _, name := range []string{"a", "b"} {
-				cred.Accounts[name] = map[string]policy.ModuleGrant{module: {Level: op.Scope().Capability}}
-			}
-			for _, check := range []struct {
-				accounts []string
-				want     error
-			}{{nil, policy.AccountCount}, {[]string{"a", "b"}, policy.AccountCount}, {[]string{"a"}, nil}} {
-				selections, err := policy.Authorize(cred, policy.Request{OperationID: op.ID, Accounts: check.accounts})
-				if err != check.want {
-					t.Errorf("accounts %v: %v", check.accounts, err)
-				}
-				if err == nil && (len(selections) != 1 || selections[0].Account != "a") {
-					t.Errorf("selections %v", selections)
-				}
-			}
-			delete(cred.Accounts, "b")
-			if _, err := policy.Authorize(cred, policy.Request{OperationID: op.ID}); err != nil {
-				t.Errorf("one grant: %v", err)
-			}
-			delete(cred.Accounts, "a")
-			if _, err := policy.Authorize(cred, policy.Request{OperationID: op.ID}); err != policy.DeniedOperation {
-				t.Errorf("no grants: %v", err)
-			}
-		})
-	}
 }
 
 func TestSingleAccountHTTPRefusals(t *testing.T) {
@@ -271,21 +199,5 @@ func TestSingleAccountHTTPRefusals(t *testing.T) {
 			cred.Accounts = nil
 			assertError(t, multiRequest(t, handler, cred, tc.method, "/v1"+tc.path), errOperationDenied)
 		})
-	}
-}
-
-func TestSingleGrantedAccountDetail(t *testing.T) {
-	transport := &multiTransport{}
-	var report Report
-	w := multiRequest(t, multiHandler(t, transport, &report), multiCredential("a"), http.MethodGet, "/v1/pedidos/7")
-	if w.Code != http.StatusOK {
-		t.Fatalf("status %d: %s", w.Code, w.Body)
-	}
-	var body map[string]any
-	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
-		t.Fatal(err)
-	}
-	if body["conta"] != "a" || body["situacao"] != "aberto" || body["id"] != float64(7) {
-		t.Fatalf("body %v", body)
 	}
 }

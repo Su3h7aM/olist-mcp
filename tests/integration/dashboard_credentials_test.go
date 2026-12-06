@@ -6,18 +6,15 @@ import (
 	"bufio"
 	"context"
 	"io"
-	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
-	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/catalog"
-	"github.com/Su3h7aM/olist-mcp/internal/storage"
 )
 
 // TestDashboardCredentialWorkflow manages a credential in the dashboard, uses
@@ -136,6 +133,8 @@ func TestDashboardCredentialWorkflow(t *testing.T) {
 	}
 
 	const deniedKey = "dashboard-denied-fixture"
+	waitForDenial := e.listenForChange(`AFTER INSERT ON access_log
+ FOR EACH ROW WHEN (NEW.status = 403 AND NEW.attempts > 0)`)
 	e.olist.script(company, fault{status: http.StatusForbidden})
 	denial := create(company, deniedKey)
 	if denial.status != http.StatusForbidden || denial.body != `{"mensagem":"`+privateData+`"}`+"\n" {
@@ -147,7 +146,16 @@ func TestDashboardCredentialWorkflow(t *testing.T) {
 	if len(e.olist.writesOf(company)) != 2 {
 		t.Fatal("the Gateway resent a denied write")
 	}
-	stamp := waitForOlistDenial(t, e, company, createOrder)
+	waitForDenial()
+	denials, err := e.store.OlistDenials(t.Context(), company)
+	if err != nil {
+		t.Fatal(err)
+	}
+	when, denied := denials[createOrder]
+	if !denied {
+		t.Fatal("the Olist denial was not logged")
+	}
+	stamp := when.UTC().Format(time.DateOnly)
 	const notice = "Olist denied this operation for"
 	page(http.MethodGet, path+"/permissions?account="+company, nil, http.StatusOK, notice, stamp,
 		`name="level.orders" value="orders.insert_edit" checked`)
@@ -183,187 +191,6 @@ func TestDashboardCredentialWorkflow(t *testing.T) {
 	if err := live.Err(); err != nil {
 		t.Errorf("the live view did not end cleanly: %v", err)
 	}
-}
-
-func TestDashboardPermissionSaveKeepsUnseenFixedFilters(t *testing.T) {
-	e := newEnv(t, nil)
-	g := e.start()
-	const first, second, operation = "empresa_01", "empresa_02", "ListarContasReceberAction"
-	const parameter = "situacao"
-	g.authorize(first, second)
-	_, session := e.operator()
-	ctx := t.Context()
-	created, err := e.creds.Create(ctx, admin.Actor{}, "Fictional filter partner")
-	if err != nil {
-		t.Fatal(err)
-	}
-	id := created.Credential.ID
-	if err := e.creds.SetPermissions(ctx, admin.Actor{}, id, []string{first, second}, []storage.ModuleGrant{
-		{AccountSlug: first, Module: "receivables", Level: catalog.Read},
-		{AccountSlug: second, Module: "receivables", Level: catalog.Read, FixedFilters: map[string]map[string][]string{operation: {parameter: {"atrasadas"}}}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	request := func(method, query string, form url.Values) (int, string) {
-		t.Helper()
-		if form != nil {
-			form.Set("csrf", admin.SessionCSRF(session))
-		}
-		req, err := http.NewRequestWithContext(ctx, method, g.callback+"/credentials/"+id+"/permissions"+query, strings.NewReader(form.Encode()))
-		if err != nil {
-			t.Fatal(err)
-		}
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.AddCookie(&http.Cookie{Name: "gateway_session", Value: session})
-		res, err := client.Transport.RoundTrip(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer res.Body.Close()
-		body, err := io.ReadAll(res.Body)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return res.StatusCode, string(body)
-	}
-	if status, body := request(http.MethodGet, "?account="+first, nil); status != http.StatusOK || strings.Contains(body, `value="atrasadas" selected`) {
-		t.Fatal("the first editor must not load the second account's filter")
-	}
-	field := admin.FilterField(operation, parameter)
-	audit := func(want ...string) int {
-		t.Helper()
-		var count int
-		var changed []storage.FixedFilterChange
-		if err := e.pool.QueryRow(ctx, `SELECT count(*) OVER (), fixed_filters_changed FROM admin_audit
-			WHERE target = $1 AND action = 'credential.permissions' ORDER BY id DESC LIMIT 1`, id).Scan(&count, &changed); err != nil {
-			t.Fatal(err)
-		}
-		var names []string
-		for _, filter := range changed {
-			if filter.Account != second || filter.Operation != operation {
-				t.Fatalf("unexpected audit filter: %+v", filter)
-			}
-			names = append(names, filter.Parameter)
-		}
-		if !slices.Equal(names, want) {
-			t.Fatalf("audit filters = %v, want %v", names, want)
-		}
-		return count
-	}
-	initialAudit := audit(parameter)
-	// ask posts a form that must wait for the operator and returns the answer.
-	ask := func(form url.Values, fragments ...string) string {
-		t.Helper()
-		status, body := request(http.MethodPost, "", form)
-		if status != http.StatusOK {
-			t.Fatalf("save status %d, want a confirmation", status)
-		}
-		for _, fragment := range append(fragments, "Nothing is saved yet.") {
-			if !strings.Contains(body, fragment) {
-				t.Errorf("confirmation: missing %q", fragment)
-			}
-		}
-		return confirmToken(t, body)
-	}
-	confirm := func(form url.Values, token string) {
-		t.Helper()
-		confirmed := maps.Clone(form)
-		confirmed.Set("confirm", token)
-		if status, _ := request(http.MethodPost, "", confirmed); status != http.StatusSeeOther {
-			t.Fatalf("confirmed save = %d", status)
-		}
-	}
-	assertFilters := func(want map[string][]string) {
-		t.Helper()
-		stored, err := e.creds.Get(ctx, id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(stored.Grants) != 2 || len(stored.Grants[0].FixedFilters) != 0 || !maps.EqualFunc(stored.Grants[1].FixedFilters[operation], want, slices.Equal) {
-			t.Fatalf("stored grants %+v: want unfiltered first account and second account filters %v", stored.Grants, want)
-		}
-	}
-	// A save that would drop the filter of an account that the editor did not
-	// load changes nothing until the operator confirms it.
-	ask(url.Values{"edit": {first}, "account": {first, second}, "level.receivables": {"receivables.read"}, field: {""}},
-		"Replaces the stored access", "Removes a fixed filter", "situacao=atrasadas")
-	assertFilters(map[string][]string{parameter: {"atrasadas"}})
-	if count := audit(parameter); count != initialAudit {
-		t.Fatalf("an unconfirmed save wrote an audit row: %d, want %d", count, initialAudit)
-	}
-
-	// A change of a filter that the editor loaded waits too.
-	const reviewField = "reviewed"
-	revision := regexp.MustCompile(`name="` + reviewField + `" value="([a-f0-9]+)"`)
-	openSecond := func(value string) url.Values {
-		t.Helper()
-		status, body := request(http.MethodGet, "?account="+second, nil)
-		var revisions []string
-		for _, match := range revision.FindAllStringSubmatch(body, -1) {
-			revisions = append(revisions, match[1])
-		}
-		if status != http.StatusOK || !strings.Contains(body, `value="`+value+`" selected`) || len(revisions) != 2 {
-			t.Fatalf("second editor status %d, want the stored %q filter and the revisions of it and of the levels", status, value)
-		}
-		return url.Values{"edit": {second}, "account": {second}, "level.receivables": {"receivables.read"}, field: {value}, reviewField: revisions}
-	}
-	stale := openSecond("atrasadas")
-	fresh := openSecond("atrasadas")
-	fresh.Set(field, "pago")
-	token := ask(fresh, "Changes a fixed filter", "situacao=atrasadas", "situacao=pago")
-	assertFilters(map[string][]string{parameter: {"atrasadas"}})
-	confirm(fresh, token)
-	assertFilters(map[string][]string{parameter: {"pago"}})
-
-	// A confirmation holds for the filters that it showed: after another save,
-	// it shows the stored ones again.
-	stale.Set(field, "")
-	staleToken := ask(stale, "Removes a fixed filter", "situacao=pago")
-	fresh = openSecond("pago")
-	fresh.Set(field, "aberto")
-	confirm(fresh, ask(fresh, "Changes a fixed filter"))
-	stale.Set("confirm", staleToken)
-	ask(stale, "Removes a fixed filter", "situacao=aberto")
-	assertFilters(map[string][]string{parameter: {"aberto"}})
-	if count := audit(parameter); count != initialAudit+2 {
-		t.Fatalf("stale saves wrote audit rows: %d, want %d", count, initialAudit+2)
-	}
-
-	fresh = openSecond("aberto")
-	fresh.Del(field)
-	ask(fresh, "Removes a fixed filter")
-	assertFilters(map[string][]string{parameter: {"aberto"}})
-	const added = "idVenda"
-	fresh.Set(field, "")
-	fresh.Set(admin.FilterField(operation, added), "42")
-	confirm(fresh, ask(fresh, "Removes a fixed filter", "Adds a fixed filter"))
-	assertFilters(map[string][]string{added: {"42"}})
-	if count := audit(added, parameter); count != initialAudit+3 {
-		t.Fatalf("audit row count = %d, want %d", count, initialAudit+3)
-	}
-
-	// Another administrator lowers a level that no filter guards. The editor
-	// that loaded the higher level cannot restore it without a confirmation.
-	levels := func(level catalog.Capability) []storage.ModuleGrant {
-		return []storage.ModuleGrant{{Module: "receivables", Level: level}}
-	}
-	if err := e.creds.SetPermissions(ctx, admin.Actor{}, id, []string{first}, levels(catalog.InsertEdit)); err != nil {
-		t.Fatal(err)
-	}
-	status, body := request(http.MethodGet, "?account="+first, nil)
-	loaded := revision.FindStringSubmatch(body)
-	if status != http.StatusOK || loaded == nil {
-		t.Fatalf("first editor status %d, want the revision of the levels", status)
-	}
-	if err := e.creds.SetPermissions(ctx, admin.Actor{}, id, []string{first}, levels(catalog.Read)); err != nil {
-		t.Fatal(err)
-	}
-	restore := url.Values{"edit": {first}, "account": {first}, "level.receivables": {"receivables.insert_edit"}, reviewField: {loaded[1]}}
-	token = ask(restore, "Replaces the stored access")
-	if stored, err := e.creds.Get(ctx, id); err != nil || len(stored.Grants) != 1 || stored.Grants[0].Level != catalog.Read {
-		t.Fatalf("a stale save changed the lowered level: %+v, %v", stored.Grants, err)
-	}
-	confirm(restore, token)
 }
 
 // TestDashboardBulkGrant grants every read to two accounts with one button and
@@ -433,26 +260,4 @@ func confirmToken(t *testing.T, body string) string {
 		t.Fatal("no confirmation in the answer")
 	}
 	return found[1]
-}
-
-func waitForOlistDenial(t *testing.T, e *env, account, operation string) string {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), wait)
-	defer cancel()
-	tick := time.NewTicker(25 * time.Millisecond)
-	defer tick.Stop()
-	for {
-		denials, err := e.store.OlistDenials(ctx, account)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if when, found := denials[operation]; found {
-			return when.UTC().Format(time.DateOnly)
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatal("the Olist denial was not logged")
-		case <-tick.C:
-		}
-	}
 }

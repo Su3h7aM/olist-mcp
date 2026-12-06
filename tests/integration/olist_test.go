@@ -27,9 +27,8 @@ const privateData = "fake-private-data"
 
 // fault replaces one data response of the fake Olist.
 type fault struct {
-	status    int
-	headers   map[string]string
-	shortPage bool
+	status  int
+	headers map[string]string
 	// hang holds the response until the caller gives up or release is closed.
 	hang    bool
 	release <-chan struct{}
@@ -47,14 +46,14 @@ type fakeOlist struct {
 	url      string
 	provider *fakeProvider
 
-	mu                                                                              sync.Mutex
-	faults                                                                          map[string][]fault
-	limits                                                                          map[string]string
-	replies                                                                         map[string]string
-	writeReplies                                                                    map[[2]string]writeReply
-	calls                                                                           []call
-	contractOrders, contractReceivables, contractContactsProducts, contractPayables bool
-	writes                                                                          mockolist.Writes
+	mu                                       sync.Mutex
+	faults                                   map[string][]fault
+	limits                                   map[string]string
+	replies                                  map[string]string
+	writeReplies                             map[[2]string]writeReply
+	calls                                    []call
+	contractOrders, contractContactsProducts bool
+	writes                                   mockolist.Writes
 	// arrived gets one value for each data request, when it has room.
 	arrived chan call
 	// ended gets one value when the caller leaves a hanging request.
@@ -156,7 +155,7 @@ func (o *fakeOlist) serve(w http.ResponseWriter, r *http.Request, stop <-chan st
 	o.mu.Lock()
 	c := call{company: company, method: r.Method, path: path, query: r.URL.RawQuery, header: r.Header.Clone()}
 	o.calls = append(o.calls, c)
-	contractOrders, contractReceivables, contractContactsProducts, contractPayables := o.contractOrders, o.contractReceivables, o.contractContactsProducts, o.contractPayables
+	contractOrders, contractContactsProducts := o.contractOrders, o.contractContactsProducts
 	var next *fault
 	if queue := o.faults[company]; len(queue) > 0 {
 		next, o.faults[company] = &queue[0], queue[1:]
@@ -217,12 +216,10 @@ func (o *fakeOlist) serve(w http.ResponseWriter, r *http.Request, stop <-chan st
 		_, _ = io.WriteString(w, reply)
 		return
 	}
-	if contractOrders || contractReceivables || contractContactsProducts || contractPayables {
+	if contractOrders || contractContactsProducts {
 		fixture := r.Clone(r.Context())
 		fixture.URL.Path = path
 		if contractOrders && mockolist.ServeOrders(w, fixture, company) ||
-			contractReceivables && mockolist.ServeReceivables(w, fixture, company) ||
-			contractPayables && mockolist.ServePayables(w, fixture, company) ||
 			contractContactsProducts && mockolist.ServeContactsProducts(w, fixture, company) ||
 			mockolist.ServeOrderDependencies(w, fixture, company) {
 			return
@@ -259,9 +256,6 @@ func (o *fakeOlist) serve(w http.ResponseWriter, r *http.Request, stop <-chan st
 			id += base
 		}
 		items = append(items, map[string]any{"id": id, "caminho": path, "dados": privateData})
-	}
-	if next != nil && next.shortPage && len(items) > 0 {
-		items = items[:len(items)-1]
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"itens": items, "paginacao": map[string]int{"limit": limit, "offset": offset, "total": total}})
 }

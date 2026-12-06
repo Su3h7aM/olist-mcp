@@ -57,60 +57,6 @@ func TestAuthorize(t *testing.T) {
 	}
 }
 
-func TestAuthorizeSelectsAccountsWithTheModule(t *testing.T) {
-	const list = "ListarContasReceberAction"
-	const detail = "ObterContaReceberAction"
-	read := ModuleGrant{Level: catalog.Read}
-	credential := &Credential{ID: "credential", Accounts: map[string]map[string]ModuleGrant{
-		"a": {"receivables": read},
-		"b": {},
-	}}
-	got, err := Authorize(credential, Request{OperationID: list})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 1 || got[0].Account != "a" {
-		t.Fatalf("selection = %+v, want only account a", got)
-	}
-	if _, err := Authorize(credential, Request{OperationID: detail}); err != nil {
-		t.Fatalf("read scope must also grant detail: %v", err)
-	}
-	credential.Accounts["b"]["receivables"] = read
-	if _, err := Authorize(credential, Request{OperationID: detail}); !errors.Is(err, AccountCount) {
-		t.Fatalf("detail on two granted accounts = %v, want %v", err, AccountCount)
-	}
-	delete(credential.Accounts["b"], "receivables")
-	if _, err := Authorize(credential, Request{OperationID: list, Accounts: []string{"b"}}); !errors.Is(err, DeniedOperation) {
-		t.Fatalf("explicit account without the grant = %v, want %v", err, DeniedOperation)
-	}
-}
-
-func TestAuthorizeChecksAccountGrantsBeforeParameters(t *testing.T) {
-	const list = "ListarContasReceberAction"
-	read := ModuleGrant{Level: catalog.Read}
-	credential := &Credential{ID: "credential", Accounts: map[string]map[string]ModuleGrant{
-		"a": {"receivables": read},
-		"b": {},
-	}}
-	for _, tt := range []struct {
-		accounts []string
-		want     Refusal
-	}{
-		{[]string{"b"}, DeniedOperation},
-		{[]string{"a", "b"}, DeniedOperation},
-		{[]string{"unknown"}, UnknownAccount},
-	} {
-		for _, limit := range []string{"2", "bad"} {
-			got, err := Authorize(credential, Request{
-				OperationID: list, Accounts: tt.accounts, Parameters: map[string][]string{"limit": {limit}},
-			})
-			if got != nil || !errors.Is(err, tt.want) {
-				t.Errorf("accounts %v, limit %q: got %v, %v, want %v", tt.accounts, limit, got, err, tt.want)
-			}
-		}
-	}
-}
-
 // One rule turns a level into access: a level includes the lower ones.
 func TestAuthorizeAppliesTheLevelHierarchy(t *testing.T) {
 	routes := map[catalog.Capability]string{

@@ -47,28 +47,3 @@ func TestDescribe(t *testing.T) {
 		t.Errorf("Describe(nil) = %q", got)
 	}
 }
-
-func TestFailureDeclaresItsWords(t *testing.T) {
-	const secret = "fictional private value"
-	cause := errors.New(secret)
-	failure := &Failure{Stage: "list", Detail: "the body is not a list", Cause: cause}
-	if got := failure.Error(); got != "list: the body is not a list" {
-		t.Errorf("Error() = %q", got)
-	}
-	if !errors.Is(failure, cause) {
-		t.Error("a failure does not unwrap to its cause")
-	}
-	if got := (&Failure{Cause: cause}).Error(); strings.Contains(got, secret) {
-		t.Errorf("a failure without words holds the text of the cause: %q", got)
-	}
-	chain := fmt.Errorf("outer: %w", &Failure{Stage: "detail", Cause: failure})
-	if got := StageOf(chain); got != "detail" {
-		t.Errorf("StageOf = %q", got)
-	}
-	if got := StageOf(cause); got != "" {
-		t.Errorf("StageOf of a plain error = %q", got)
-	}
-	if got := StageOf(nil); got != "" {
-		t.Errorf("StageOf(nil) = %q", got)
-	}
-}

@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
-	"sync"
 	"testing"
 	"time"
 
@@ -22,16 +21,13 @@ func TestOrderSync(t *testing.T) {
 	pool := newOrderReplicaPool(t)
 	ctx := t.Context()
 	queue := jobs.NewQueue(pool)
-	jobID, err := queue.Enqueue(ctx, jobs.Request{Kind: ordersync.JobKind(replica.Orders), AccountID: firstReplicaAccount, IdempotencyKey: "orders"})
+	_, err := queue.Enqueue(ctx, jobs.Request{Kind: ordersync.JobKind(replica.Orders), AccountID: firstReplicaAccount, IdempotencyKey: "orders"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var mu sync.Mutex
 	var calls []string
 	var window string
 	handlers := ordersync.Handlers(pool, func(_ context.Context, account string, req olist.Request) (*olist.Response, error) {
-		mu.Lock()
-		defer mu.Unlock()
 		if account != firstReplicaAccount {
 			return nil, errors.New("wrong account")
 		}
@@ -57,50 +53,17 @@ func TestOrderSync(t *testing.T) {
 			return nil, errors.New("unexpected order sync path")
 		}
 	})
-	config := jobs.DefaultConfig()
-	config.PollInterval = 5 * time.Millisecond
-	runner, err := jobs.NewRunner(queue, config, handlers)
-	if err != nil {
-		t.Fatal(err)
-	}
-	runCtx, cancel := context.WithCancel(ctx)
-	stopped := make(chan error, 1)
-	go func() { stopped <- runner.Run(runCtx) }()
-	t.Cleanup(func() {
-		cancel()
-		if err := <-stopped; err != nil {
-			t.Error(err)
-		}
-	})
-	wait := func(after time.Time) time.Time {
-		t.Helper()
-		deadline, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-		for deadline.Err() == nil {
-			var latest time.Time
-			err := pool.QueryRow(deadline, `SELECT list_observed_at FROM replica_coverage WHERE account_id=$1 AND resource=$3 AND initial_load_done AND list_observed_at>$2`, firstReplicaAccount, after, replica.Orders.Name).Scan(&latest)
-			if err == nil {
-				waitDetailDrained(t, ctx, pool, firstReplicaAccount, replica.Orders)
-				return latest
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-		var state string
-		var cp []byte
-		_ = pool.QueryRow(ctx, "SELECT state,checkpoint FROM jobs WHERE id=$1", jobID).Scan(&state, &cp)
-		t.Fatalf("sync did not finish: state %s, checkpoint %s", state, cp)
-		return time.Time{}
-	}
-	initial := wait(time.Unix(0, 0))
+	listKind := ordersync.JobKind(replica.Orders)
+	detailKind := ordersync.DetailJobKind(replica.Orders)
+	runBackoffSteps(t, pool, handlers, listKind, 2)
+	runBackoffSteps(t, pool, handlers, detailKind, 2)
+	initial, _ := splitCoverage(t, ctx, pool, firstReplicaAccount, replica.Orders.Name)
 	var name, sku string
 	if err := pool.QueryRow(ctx, `SELECT c.name,p.sku FROM replica.orders o JOIN replica.contacts c ON c.id=o.contact_id
  JOIN replica.order_items i ON i.order_id=o.id JOIN replica.products p ON p.id=i.product_id WHERE o.olist_id=42`).Scan(&name, &sku); err != nil || name != "Standalone" || sku != "full-sku" {
 		t.Fatalf("resolved dependencies %q %q: %v", name, sku, err)
 	}
-	if _, err := pool.Exec(ctx, "UPDATE jobs SET next_run_at=statement_timestamp() WHERE id=$1", jobID); err != nil {
-		t.Fatal(err)
-	}
-	wait(initial)
+	runBackoffSteps(t, pool, handlers, listKind, 2)
 	if len(calls) != 5 || calls[0] != "/pedidos" || calls[1] != "/pedidos/42" || calls[4] != "/pedidos" {
 		t.Fatalf("sync calls %v", calls)
 	}

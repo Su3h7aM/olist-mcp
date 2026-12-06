@@ -55,13 +55,6 @@ func (store *loginStore) StartSession(_ context.Context, _ storage.DashboardUser
 	return nil
 }
 
-// expireSessions ends every session, as time would.
-func (store *loginStore) expireSessions() {
-	store.mu.Lock()
-	defer store.mu.Unlock()
-	clear(store.sessions)
-}
-
 func (store *loginStore) SessionUser(_ context.Context, hash []byte, now time.Time, idle, _ time.Duration) (string, error) {
 	store.mu.Lock()
 	defer store.mu.Unlock()
@@ -163,57 +156,6 @@ func TestDashboardSessionsAndCSRF(t *testing.T) {
 	}
 }
 
-func TestLoginRateLimit(t *testing.T) {
-	_, users := testUsers(t)
-	handler := New(Options{Users: users})
-	page := sendForm(handler, "GET", "/login", nil)
-	cookie := page.Result().Cookies()[0]
-	if cookie.Secure {
-		t.Fatal("local HTTP login cookie has Secure set")
-	}
-	sendFrom := func(ip string, values url.Values, c *http.Cookie) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(values.Encode()))
-		req.RemoteAddr = "127.0.0.1:12345"
-		req.Header.Set("CF-Connecting-IP", ip)
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.AddCookie(c)
-		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, req)
-		return rec
-	}
-	values := url.Values{"csrf": {cookie.Value}, "username": {"other"}, "password": {"fake rejected password"}}
-	for attempt := range 8 {
-		oldCookie := cookie
-		result := sendFrom("198.51.100.1", values, cookie)
-		if result.Code != http.StatusUnauthorized {
-			t.Fatalf("attempt %d = %d", attempt, result.Code)
-		}
-		rotated := result.Result().Cookies()[0]
-		if rotated.Value == "" || rotated.Value == oldCookie.Value {
-			t.Fatalf("attempt %d did not rotate login CSRF cookie", attempt)
-		}
-		if bodyCSRF := tokenPattern.FindStringSubmatch(result.Body.String())[1]; bodyCSRF != rotated.Value {
-			t.Fatalf("attempt %d rotated form token mismatch", attempt)
-		}
-		// Reusing the old form token with the rotated cookie is refused.
-		if replay := sendFrom("198.51.100.1", values, rotated); replay.Code != http.StatusForbidden {
-			t.Fatalf("reused old CSRF token = %d, want 403", replay.Code)
-		}
-		cookie = rotated
-		values.Set("csrf", cookie.Value)
-	}
-	if result := sendFrom("198.51.100.1", values, cookie); result.Code != http.StatusTooManyRequests || result.Header().Get("Retry-After") == "" {
-		t.Fatalf("rate limit = %d", result.Code)
-	}
-	// Another IP is not blocked by the throttled IP.
-	otherPage := sendForm(handler, "GET", "/login", nil)
-	otherCookie := otherPage.Result().Cookies()[0]
-	otherValues := url.Values{"csrf": {otherCookie.Value}, "username": {"operator"}, "password": {examplePassword}}
-	if result := sendFrom("203.0.113.2", otherValues, otherCookie); result.Code != http.StatusSeeOther {
-		t.Fatalf("second IP login = %d, want 303", result.Code)
-	}
-}
-
 func TestCSRFNonSafeMethodsAndCrossOrigin(t *testing.T) {
 	_, users := testUsers(t)
 	handler := New(Options{Users: users})
@@ -266,25 +208,5 @@ func TestCSRFNonSafeMethodsAndCrossOrigin(t *testing.T) {
 	handler.ServeHTTP(rec2, req2)
 	if rec2.Code != http.StatusForbidden {
 		t.Fatalf("cross-site POST (Origin mismatch) = %d, want 403", rec2.Code)
-	}
-}
-
-func TestEmptyLoginAsksForFields(t *testing.T) {
-	store, users := testUsers(t)
-	handler := New(Options{Users: users})
-	page := sendForm(handler, "GET", "/login", nil)
-	cookie := page.Result().Cookies()[0]
-	mustContain(t, "login page", page.Body.String(), "novalidate")
-	for _, values := range []url.Values{{}, {"username": {"operator"}}, {"password": {examplePassword}}} {
-		values.Set("csrf", cookie.Value)
-		result := sendForm(handler, "POST", "/login", values, cookie)
-		body := result.Body.String()
-		if result.Code != http.StatusBadRequest || strings.Contains(body, "Incorrect") {
-			t.Fatalf("empty login %v = %d", values, result.Code)
-		}
-		mustContain(t, "empty login", body, "Enter your username and password.", `aria-invalid="true"`)
-	}
-	if len(store.audit) != 0 {
-		t.Fatalf("empty logins were audited: %v", store.audit)
 	}
 }

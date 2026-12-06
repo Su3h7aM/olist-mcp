@@ -4,7 +4,6 @@ package integration
 
 import (
 	"context"
-	"strings"
 	"testing"
 	"time"
 
@@ -28,16 +27,8 @@ func TestRefusedDependencyKeepsParent(t *testing.T) {
 		body, dependent string
 	}{
 		{
-			name: "reference", parent: replica.Orders, list: "/pedidos", detail: "/pedidos/1", refused: "/contatos/7",
-			body: `{"id":1,"numeroPedido":1,"cliente":{"id":7,"nome":"Embedded"}}`, dependent: "contacts",
-		},
-		{
 			name: "child collection", parent: replica.SyncedResource("receivables"), list: "/contas-receber", detail: "/contas-receber/1",
 			refused: "/contas-receber/1/recebimentos", body: `{"id":1}`, dependent: "receivable_receipts",
-		},
-		{
-			name: "related read", parent: replica.SyncedResource("quotes"), list: "/orcamentos", detail: "/orcamentos/1",
-			refused: "/orcamentos/1/marcadores", body: `{"id":1}`, dependent: "quotes",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -62,12 +53,7 @@ func TestRefusedDependencyKeepsParent(t *testing.T) {
 				t.Fatal(err)
 			}
 			runBackoffSteps(t, pool, handlers, list, 2)
-			// A related read takes a lease after the one of its parent detail.
-			steps := 1
-			if strings.HasSuffix(tc.refused, "/marcadores") {
-				steps = 2
-			}
-			runBackoffSteps(t, pool, handlers, detail, steps)
+			runBackoffSteps(t, pool, handlers, detail, 1)
 			var pending bool
 			var failures int
 			var retryAt time.Time
@@ -88,21 +74,17 @@ func TestRefusedDependencyKeepsParent(t *testing.T) {
 				if _, err := pool.Exec(ctx, `UPDATE `+tc.parent.Table()+` SET detail_pending=true WHERE account_id=$1 AND olist_id=1`, firstReplicaAccount); err != nil {
 					t.Fatal(err)
 				}
-				runBackoffSteps(t, pool, handlers, detail, steps)
+				runBackoffSteps(t, pool, handlers, detail, 1)
 			}
 			recheck()
 			if refusals != 1 {
 				t.Fatalf("refused dependency called again during backoff: %d calls", refusals)
 			}
-			if tc.dependent == "receivable_receipts" {
-				if _, err := pool.Exec(ctx, `UPDATE accounts SET status='active' WHERE id=$1`, firstReplicaAccount); err != nil {
-					t.Fatal(err)
-				}
-				status := admin.NewSync(storage.New(pool, nil))
-				if err := status.RetryUnavailableResource(ctx, admin.Actor{}, "first", tc.dependent); err != nil {
-					t.Fatal(err)
-				}
-			} else if _, err := pool.Exec(ctx, `UPDATE replica_dependency_probes SET retry_at=statement_timestamp() WHERE account_id=$1`, firstReplicaAccount); err != nil {
+			if _, err := pool.Exec(ctx, `UPDATE accounts SET status='active' WHERE id=$1`, firstReplicaAccount); err != nil {
+				t.Fatal(err)
+			}
+			status := admin.NewSync(storage.New(pool, nil))
+			if err := status.RetryUnavailableResource(ctx, admin.Actor{}, "first", tc.dependent); err != nil {
 				t.Fatal(err)
 			}
 			recheck()

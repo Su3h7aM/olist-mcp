@@ -7,9 +7,10 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
 	replicasync "github.com/Su3h7aM/olist-mcp/internal/sync"
-	"github.com/jackc/pgx/v5"
 )
 
 func TestInvoiceOrigins(t *testing.T) {

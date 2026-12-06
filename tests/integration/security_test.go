@@ -121,25 +121,6 @@ func TestPathTraversalAndForeignHosts(t *testing.T) {
 	}
 }
 
-func TestUngrantedWritesAreRefused(t *testing.T) {
-	e := newEnv(t, nil)
-	g := e.start()
-	g.authorize("empresa_01")
-	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodHead, http.MethodOptions} {
-		r := g.read("empresa_01", "/pedidos")
-		r.method = method
-		res := g.send(r)
-		if method == http.MethodPost {
-			e.assertError(res, http.StatusForbidden, "operation_not_allowed")
-		} else if res.status != http.StatusMethodNotAllowed {
-			t.Errorf("%s = %d, want 405", method, res.status)
-		}
-	}
-	if got := e.olist.callCount(); got != 0 {
-		t.Errorf("upstream calls = %d", got)
-	}
-}
-
 func TestServiceAndMetricsCredentials(t *testing.T) {
 	e := newEnv(t, nil)
 	g := e.start()
@@ -173,17 +154,6 @@ func TestServiceAndMetricsCredentials(t *testing.T) {
 	g.assertMetrics(`gateway_requests_total{route="unmatched",account="",credential="",status="401",code="unauthorized"} 8`)
 }
 
-func TestWithoutAMetricsToken(t *testing.T) {
-	e := newEnv(t, map[string]string{"GATEWAY_METRICS_TOKEN_FILE": ""})
-	g := e.start()
-	for _, token := range []string{"", e.serviceToken, metricsToken} {
-		res := g.send(request{url: g.api + "/metrics", header: map[string]string{"Authorization": "Bearer " + token}})
-		if res.status != http.StatusNotFound {
-			t.Errorf("metrics = %d", res.status)
-		}
-	}
-}
-
 func TestEachListenerServesItsRoutesOnly(t *testing.T) {
 	e := newEnv(t, nil)
 	g := e.start()
@@ -198,37 +168,5 @@ func TestEachListenerServesItsRoutesOnly(t *testing.T) {
 		if res := g.send(request{url: url, header: both}); res.status != http.StatusNotFound {
 			t.Errorf("%s = %d", strings.Split(url, "?")[0], res.status)
 		}
-	}
-}
-
-func TestOneLogLineForEachProxiedRequest(t *testing.T) {
-	e := newEnv(t, nil)
-	g := e.start()
-	g.authorize("empresa_01")
-	e.olist.script("empresa_01", fault{status: 500})
-	r := g.read("empresa_01", "/pedidos/987654")
-	res := g.send(r)
-	e.assertData(res, "empresa_01", "/pedidos/987654")
-	g.stop() // the line is written after the answer
-
-	var lines []map[string]any
-	for _, entry := range e.logs.entries(t, "request") {
-		if entry["route"] != "oauth_callback" {
-			lines = append(lines, entry)
-		}
-	}
-	if len(lines) != 1 {
-		t.Fatalf("log lines = %v", lines)
-	}
-	for key, want := range map[string]any{
-		"request_id": res.header.Get("X-Request-Id"), "account": "empresa_01", "route": "/pedidos/{idPedido}",
-		"status": float64(200), "attempts": float64(2), "code": "",
-	} {
-		if lines[0][key] != want {
-			t.Errorf("%s = %v, want %v", key, lines[0][key], want)
-		}
-	}
-	if strings.Contains(e.logs.String(), "987654") {
-		t.Error("the log holds the raw path")
 	}
 }

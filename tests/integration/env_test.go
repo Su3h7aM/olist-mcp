@@ -223,6 +223,39 @@ func (e *env) openPool() *pgxpool.Pool {
 	return pool
 }
 
+func (e *env) listenForChange(trigger string) func() {
+	t := e.t
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), wait)
+	t.Cleanup(cancel)
+	conn, err := e.pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		closeCtx, stop := context.WithTimeout(context.Background(), wait)
+		defer stop()
+		if err := conn.Hijack().Close(closeCtx); err != nil {
+			t.Error(err)
+		}
+	})
+	if _, err := conn.Exec(ctx, `CREATE FUNCTION test_notify_change() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN
+  PERFORM pg_notify('gateway_test_change', '');
+  RETURN NULL;
+ END $$;
+ CREATE TRIGGER test_notify_change `+trigger+` EXECUTE FUNCTION test_notify_change();
+ LISTEN gateway_test_change`); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		t.Helper()
+		if _, err := conn.Conn().WaitForNotification(ctx); err != nil {
+			t.Fatalf("wait for database change: %v", err)
+		}
+	}
+}
+
 // captureDefaultLogs sends the output of the default loggers to the log of the
 // test, so that the search for secrets also covers it.
 func (e *env) captureDefaultLogs() {

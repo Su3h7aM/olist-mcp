@@ -3,7 +3,6 @@
 package integration
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -11,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/catalog"
@@ -93,23 +91,15 @@ func TestOrderMirrorReplicaParity(t *testing.T) {
 	if res := g.getAs(token, first, "/pedidos?limit=101"); res.status != http.StatusBadRequest || !strings.Contains(res.body, "invalid page") {
 		t.Fatalf("invalid page: %d %s", res.status, res.body)
 	}
+	ctx := t.Context()
+	waitForSync := e.listenForChange(`AFTER INSERT OR UPDATE ON replica_coverage
+ FOR EACH ROW WHEN (NEW.resource = 'orders' AND NEW.initial_load_done)`)
 	queue := jobs.NewQueue(e.pool)
-	if _, err := queue.Enqueue(t.Context(), jobs.Request{Kind: ordersync.JobKind(replica.Orders), IdempotencyKey: ordersync.JobKind(replica.Orders), AccountID: e.ids[first]}); err != nil {
+	kind := ordersync.JobKind(replica.Orders)
+	if _, err := queue.Enqueue(ctx, jobs.Request{Kind: kind, IdempotencyKey: kind, AccountID: e.ids[first]}); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	for {
-		var done bool
-		err := e.pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM replica_coverage WHERE account_id=$1 AND resource=$2 AND initial_load_done)`, e.ids[first], replica.Orders.Name).Scan(&done)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if done {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitForSync()
 	// Order 2 reached the replica through the Gateway's sync worker.
 	compare(token, first, "/pedidos/2", "/pedidos/2", 0)
 	compare(token, first, "/pedidos", "/pedidos", 0)

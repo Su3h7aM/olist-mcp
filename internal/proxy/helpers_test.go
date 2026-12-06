@@ -46,7 +46,6 @@ var defaultTestCredential = func() *policy.Credential {
 const tokenPrefix = "fake-access-token-"
 
 const ordersURL = "/v1/pedidos?contas=empresa_01"
-const orderURL = "/v1/pedidos/7?contas=empresa_01"
 
 type fakeAccounts struct{ err error }
 
@@ -217,11 +216,6 @@ func serve(t *testing.T, h http.Handler, r *http.Request) *httptest.ResponseReco
 	return w
 }
 
-func get(t *testing.T, h http.Handler, target string) *httptest.ResponseRecorder {
-	t.Helper()
-	return serve(t, h, httptest.NewRequest(http.MethodGet, target, nil))
-}
-
 // assertError checks the status and the code of a typed error.
 func assertError(t *testing.T, w *httptest.ResponseRecorder, want failure) {
 	t.Helper()
@@ -237,15 +231,4 @@ func assertError(t *testing.T, w *httptest.ResponseRecorder, want failure) {
 	if got := w.Header().Get("Content-Type"); got != "application/json" {
 		t.Errorf("Content-Type = %q", got)
 	}
-}
-
-// sentTokens returns the bearer token of each upstream request.
-func (u *upstream) sentTokens() []string {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	tokens := make([]string, len(u.requests))
-	for i, r := range u.requests {
-		tokens[i] = strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-	}
-	return tokens
 }

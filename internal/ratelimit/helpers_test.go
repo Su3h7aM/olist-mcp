@@ -128,7 +128,6 @@ func headers(pairs ...string) http.Header {
 
 type result struct {
 	release func()
-	waited  time.Duration
 	err     error
 }
 
@@ -140,8 +139,8 @@ func start(ctx context.Context, b *Budget) <-chan result {
 func startInLane(ctx context.Context, b *Budget, lane Lane) <-chan result {
 	done := make(chan result, 1)
 	go func() {
-		release, waited, err := b.Acquire(ctx, lane)
-		done <- result{release: release, waited: waited, err: err}
+		release, _, err := b.Acquire(ctx, lane)
+		done <- result{release: release, err: err}
 	}()
 	synctest.Wait()
 	return done

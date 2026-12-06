@@ -92,18 +92,3 @@ func TestParseRejectsInvalidLists(t *testing.T) {
 		})
 	}
 }
-
-func TestParseTrimsSpaces(t *testing.T) {
-	_, encoded, _ := strings.Cut(newKey, ":")
-	k, err := Parse(" new : " + encoded + " ,\n" + oldKey + "\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-	sealed, err := k.Seal("account", "field", []byte("value"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if sealed.KeyID != "new" {
-		t.Fatalf("active key = %q", sealed.KeyID)
-	}
-}

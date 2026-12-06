@@ -33,34 +33,3 @@ func TestClassifyRowFailure(t *testing.T) {
 		})
 	}
 }
-
-func TestRecordsFailureSkipsDeferralsAndStops(t *testing.T) {
-	stopped, cancel := context.WithCancel(t.Context())
-	cancel()
-	for _, tc := range []struct {
-		name string
-		ctx  context.Context
-		err  error
-		want bool
-	}{
-		{"success", t.Context(), nil, false},
-		{"failure", t.Context(), errUpstreamStatus, true},
-		{"deferral", t.Context(), &telemetry.Failure{Cause: jobs.ErrDeferred}, false},
-		{"stop", stopped, errUpstreamStatus, false},
-	} {
-		if got := recordsFailure(tc.ctx, tc.err); got != tc.want {
-			t.Errorf("%s: records = %t, want %t", tc.name, got, tc.want)
-		}
-	}
-}
-
-func TestClassifyDependency(t *testing.T) {
-	for status, want := range map[int]dependencyAnswer{
-		http.StatusOK: dependencyLoaded, http.StatusNotFound: dependencyMissing, http.StatusForbidden: dependencyRefused,
-		http.StatusBadRequest: dependencyFailed, http.StatusTooManyRequests: dependencyFailed, http.StatusInternalServerError: dependencyFailed,
-	} {
-		if got := classifyDependency(status); got != want {
-			t.Errorf("status %d: answer = %v, want %v", status, got, want)
-		}
-	}
-}

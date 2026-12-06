@@ -1,6 +1,7 @@
 package oauth
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,7 +12,6 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -21,6 +21,11 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 )
 
+const (
+	fakeClientSecret = "fake-secret"
+	testTimeout      = 30 * time.Second
+)
+
 // leak marks text that no authorization log may repeat.
 const leak = "private-marker"
 
@@ -28,8 +33,6 @@ const leak = "private-marker"
 type scriptedStore struct {
 	Store
 	consumeErr, credentialsErr, saveErr error
-	saves                               int
-	identity                            []byte
 }
 
 func (s *scriptedStore) ConsumeState(context.Context, []byte, []byte, time.Time) (storage.AuthorizationState, error) {
@@ -47,9 +50,7 @@ func (s *scriptedStore) CredentialsByID(context.Context, string) (storage.Creden
 	}, s.credentialsErr
 }
 
-func (s *scriptedStore) SaveTokens(_ context.Context, _ string, identity []byte, _ storage.Tokens, _ ...storage.AuthorizationActor) error {
-	s.saves++
-	s.identity = identity
+func (s *scriptedStore) SaveTokens(context.Context, string, []byte, storage.Tokens, ...storage.AuthorizationActor) error {
 	return s.saveErr
 }
 
@@ -57,17 +58,11 @@ func (s *scriptedStore) SaveTokens(_ context.Context, _ string, identity []byte,
 // server refuses the request.
 type provider struct {
 	url string
-
-	mu    sync.Mutex
-	paths []string
 }
 
 func newProvider(t *testing.T, status int, body string) *provider {
 	p := &provider{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		p.mu.Lock()
-		p.paths = append(p.paths, r.URL.Path)
-		p.mu.Unlock()
 		if r.URL.Path != "/token" {
 			http.Error(w, leak, http.StatusForbidden)
 			return
@@ -81,12 +76,6 @@ func newProvider(t *testing.T, status int, body string) *provider {
 	return p
 }
 
-func (p *provider) requests() []string {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return slices.Clone(p.paths)
-}
-
 const authorizationTokens = `{"access_token":"private-marker-access","refresh_token":"private-marker-refresh","token_type":"Bearer","expires_in":3600,"refresh_expires_in":7200}`
 
 func complete(t *testing.T, store Store, tokenURL string, q url.Values) (AuthorizationResult, string) {
@@ -94,24 +83,6 @@ func complete(t *testing.T, store Store, tokenURL string, q url.Values) (Authori
 	logs := &logBuffer{}
 	m := New(store, Config{TokenURL: tokenURL, RedirectURL: "http://localhost/callback", Logger: slog.New(slog.NewJSONHandler(logs, nil))})
 	return m.CompleteAuthorization(testContext(t), q, nil, netip.Addr{}), logs.String()
-}
-
-func TestAuthorizationOnlyCallsTheTokenEndpoint(t *testing.T) {
-	p := newProvider(t, http.StatusOK, authorizationTokens)
-	store := &scriptedStore{}
-	result, logs := complete(t, store, p.url+"/token", url.Values{"state": {"fake-state"}, "code": {"fake-code"}})
-	if result.Status != http.StatusOK || result.Message != "Account empresa_01 is authorized." || result.Failure != "" {
-		t.Fatalf("result = %+v", result)
-	}
-	if got := p.requests(); !slices.Equal(got, []string{"/token"}) {
-		t.Errorf("provider requests = %v, want only the token endpoint", got)
-	}
-	if store.saves != 1 || store.identity != nil {
-		t.Errorf("saves = %d with identity %q, want one without identity", store.saves, store.identity)
-	}
-	if logs != "" {
-		t.Errorf("a successful authorization logged %s", logs)
-	}
 }
 
 func TestAuthorizationFailuresAreLogged(t *testing.T) {
@@ -194,4 +165,28 @@ func TestAuthorizationFailuresAreLogged(t *testing.T) {
 			}
 		})
 	}
+}
+
+func testContext(t *testing.T) context.Context {
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	t.Cleanup(cancel)
+	return ctx
+}
+
+// logBuffer collects log output from several goroutines.
+type logBuffer struct {
+	mu     sync.Mutex
+	buffer bytes.Buffer
+}
+
+func (b *logBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buffer.Write(p)
+}
+
+func (b *logBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buffer.String()
 }

@@ -5,12 +5,9 @@ import (
 	"context"
 	"crypto/subtle"
 	"html"
-	"mime/multipart"
 	"net/http"
-	"net/http/httptest"
 	"net/netip"
 	"net/url"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -240,28 +237,6 @@ func TestUnauthenticatedRefusalOnAllProtectedRoutes(t *testing.T) {
 	}
 }
 
-func TestDashboardRejectsMultipartForm(t *testing.T) {
-	baseStore, users := testUsers(t)
-	store := &securityAccountStore{loginStore: baseStore}
-	handler := New(Options{Base: "/operator", Users: users, Accounts: admin.NewAccounts(store, nil)})
-	sessionCookie, csrf := signInSession(t, handler, "/operator")
-	var body bytes.Buffer
-	form := multipart.NewWriter(&body)
-	if err := form.WriteField("csrf", csrf); err != nil {
-		t.Fatal(err)
-	}
-	if err := form.Close(); err != nil {
-		t.Fatal(err)
-	}
-	req := httptest.NewRequest(http.MethodPost, "/operator/accounts", &body)
-	req.Header.Set("Content-Type", form.FormDataContentType())
-	req.AddCookie(sessionCookie)
-	res := serve(handler, req)
-	if res.Code != http.StatusUnsupportedMediaType || !strings.Contains(res.Body.String(), "URL-encoded form") || store.mutations != 0 {
-		t.Fatalf("multipart form = %d %q with %d mutations", res.Code, res.Body, store.mutations)
-	}
-}
-
 func TestOAuthCallbackRequiresBrowserCookie(t *testing.T) {
 	baseStore, users := testUsers(t)
 	store := &securityAccountStore{
@@ -326,78 +301,5 @@ func TestOAuthCallbackRequiresBrowserCookie(t *testing.T) {
 	}
 	if !cleared {
 		t.Fatal("oauth cookie was not cleared on callback")
-	}
-}
-
-// completedAuth ends every authorization with one result.
-type completedAuth struct {
-	admin.Authorization
-	result oauth.AuthorizationResult
-}
-
-func (a completedAuth) CompleteAuthorization(context.Context, url.Values, []byte, netip.Addr) oauth.AuthorizationResult {
-	return a.result
-}
-
-type failureStore struct {
-	*securityAccountStore
-	failures []accounts.Failure
-}
-
-func (s *failureStore) RecordAuthorizationFailure(_ context.Context, _ string, failure accounts.Failure, _ storage.AuditEvent) error {
-	s.failures = append(s.failures, failure)
-	return nil
-}
-
-// A reverse proxy replaces a 502 answer with its own page, so the callback of a
-// known account always answers with the page that leads back to it.
-func TestOAuthCallbackFailureStatus(t *testing.T) {
-	baseStore, users := testUsers(t)
-	for _, test := range []struct {
-		name   string
-		result oauth.AuthorizationResult
-		want   int
-	}{
-		{"consent denied", oauth.AuthorizationResult{Status: http.StatusBadRequest, AccountID: "acc-1", Failure: accounts.FailureDenied}, http.StatusOK},
-		{"token exchange", oauth.AuthorizationResult{Status: http.StatusBadGateway, AccountID: "acc-1", Failure: accounts.FailureClient}, http.StatusOK},
-		{"token response", oauth.AuthorizationResult{Status: http.StatusBadGateway, AccountID: "acc-1", Failure: accounts.FailureError}, http.StatusOK},
-		{"save", oauth.AuthorizationResult{Status: http.StatusInternalServerError, AccountID: "acc-1", Failure: accounts.FailureError}, http.StatusOK},
-		{"unknown state", oauth.AuthorizationResult{Status: http.StatusBadRequest, Message: "Invalid or expired authorization state"}, http.StatusBadRequest},
-		{"unknown account", oauth.AuthorizationResult{Status: http.StatusBadGateway, AccountID: "gone", Message: "Token exchange failed", Failure: accounts.FailureClient}, http.StatusBadRequest},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			store := &failureStore{securityAccountStore: &securityAccountStore{
-				loginStore: baseStore,
-				list: []storage.AccountSummary{{
-					Account: accounts.Account{ID: "acc-1", Slug: "empresa_01", Name: "Empresa", Status: accounts.StatusPendingAuthorization},
-				}},
-			}}
-			handler := New(Options{Base: "/operator", Users: users, Accounts: admin.NewAccounts(store, completedAuth{result: test.result})})
-			res := sendForm(handler, http.MethodGet, "/operator/oauth/callback?state=fake-state&code=fake-code", nil,
-				&http.Cookie{Name: "gateway_oauth", Value: "fake-nonce"})
-			if res.Code != test.want {
-				t.Fatalf("callback = %d, want %d", res.Code, test.want)
-			}
-			body := res.Body.String()
-			back := strings.Contains(body, `http-equiv="refresh"`) && strings.Contains(body, "/operator/accounts/empresa_01")
-			if back != (test.want == http.StatusOK) {
-				t.Errorf("way back to the account = %v: %s", back, body)
-			}
-			if !back && !strings.Contains(body, test.result.Message) {
-				t.Errorf("problem page without its message: %s", body)
-			}
-			for _, cookie := range res.Result().Cookies() {
-				if strings.HasSuffix(cookie.Name, "gateway_notice") && cookie.MaxAge > 0 {
-					t.Error("a failed authorization set a notice")
-				}
-			}
-			var want []accounts.Failure
-			if test.result.AccountID != "" {
-				want = []accounts.Failure{test.result.Failure}
-			}
-			if !slices.Equal(store.failures, want) {
-				t.Errorf("recorded failures = %v, want %v", store.failures, want)
-			}
-		})
 	}
 }

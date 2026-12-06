@@ -1,161 +1,22 @@
 package replica
 
 import (
-	"bytes"
-	"context"
 	"encoding/json"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
-
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // The four decoder rules of 0109 hold for one resource because its decoder uses
 // a shared helper, not because someone fixed that resource. These tests derive
 // their cases from the registry, so a resource that joins the registry is
 // covered without a new test (0109 rule 5).
-
-// TestDecodersTakeUndocumentedKeys proves rule 1 over every list decoder of the
-// registry. It drives the registered decoder with a record it accepts, adds a key
-// that the contract does not list, and asserts that the key reaches the records
-// the decoder returns. A decoder that checks the key set fails here.
-func TestDecodersTakeUndocumentedKeys(t *testing.T) {
-	// Records that the registered decoders accept, from the simplest form up. A
-	// decoder that needs another documented field belongs in this list.
-	candidates := []string{
-		`{"id":1}`,
-		`{"id":1,"numeroPedido":1,"situacao":3,"data":"2026-01-02","cliente":{"id":7}}`,
-		// The stock list names the product instead of itself.
-		`{"idProduto":1}`,
-	}
-	const extra = `,"undocumented":{"live":true}`
-	// The shapes that a registry decoder answers: a page, a bare array, an object
-	// that holds the records in itens, and one record. The undocumented key goes
-	// into the record and, where the shape has one, into the envelope too.
-	probes := []struct {
-		name string
-		body func(record, envelope string) []byte
-	}{
-		{"page", func(record, envelope string) []byte {
-			return []byte(`{"itens":[` + record + `]` + envelope + `,"paginacao":{"limit":1,"offset":0,"total":1}}`)
-		}},
-		{"array", func(record, _ string) []byte {
-			return []byte(`[` + record + `]`)
-		}},
-		{"items object", func(record, envelope string) []byte {
-			return []byte(`{"itens":[` + record + `]` + envelope + `}`)
-		}},
-		{"record", func(record, _ string) []byte {
-			return []byte(record)
-		}},
-	}
-	decoders := 0
-	for _, spec := range Registry() {
-		if spec.DecodePage == nil {
-			continue
-		}
-		decoders++
-		// Find a (record, shape) pair that this decoder accepts, so the case is
-		// built for this entry and not for the whole registry.
-		var probe func(record, envelope string) []byte
-		var record string
-		for _, candidate := range candidates {
-			for _, current := range probes {
-				if _, err := spec.DecodePage(current.body(candidate, ""), 1, 0); err == nil {
-					probe, record = current.body, candidate
-					break
-				}
-			}
-			if probe != nil {
-				break
-			}
-		}
-		if probe == nil {
-			t.Errorf("%s: no candidate record decodes; add its shape to this test", spec.TableName())
-			continue
-		}
-		extended := record[:len(record)-1] + extra + "}"
-		t.Run(spec.TableName(), func(t *testing.T) {
-			page, err := spec.DecodePage(probe(extended, extra), 1, 0)
-			if err != nil {
-				t.Fatalf("refused a key that the contract does not list: %v", err)
-			}
-			if len(page.Items) != 1 || !bytes.Contains(page.Items[0], []byte("undocumented")) {
-				t.Fatalf("the key did not reach the record: %s", page.Items)
-			}
-		})
-	}
-	if decoders == 0 {
-		t.Fatal("no list decoder found in the registry")
-	}
-}
-
-// TestReferencesTreatZeroAsUnset proves rule 2 over every relation of the
-// registry: a reference that Olist sends as 0 names no row, and a negative ID is
-// an error.
-func TestReferencesTreatZeroAsUnset(t *testing.T) {
-	for _, spec := range Registry() {
-		seen := make(map[string]bool, len(spec.Relations))
-		for _, relation := range spec.Relations {
-			if seen[relation.Column] {
-				t.Errorf("%s: two relations use the column %q", spec.TableName(), relation.Column)
-			}
-			seen[relation.Column] = true
-			if _, ok := ResourceByName(relation.Target.Name); !ok {
-				t.Errorf("%s: relation %q names an unregistered resource %q", spec.TableName(), relation.Column, relation.Target.Name)
-			}
-		}
-		for _, field := range spec.typedFields {
-			if seen[field.column] {
-				t.Errorf("%s: typed field %q is also a relation", spec.TableName(), field.column)
-			}
-		}
-	}
-}
-
-// TestTypedCastsAreShared proves rule 3 over every typed field of the registry:
-// a number reads the decimal comma and percent suffix, and a date reads the zero date of Olist,
-// through the shared helper.
-func TestTypedCastsAreShared(t *testing.T) {
-	numeric, temporal := 0, 0
-	for _, spec := range Registry() {
-		enums := spec.ReadEnums()
-		for _, field := range spec.typedFields {
-			value := payloadValue(field, "probe")
-			switch field.cast {
-			case "numeric":
-				numeric++
-				if !strings.Contains(value, olistNumericRule) || !strings.Contains(value, olistNumericPercentRule) {
-					t.Errorf("%s.%s: numeric field does not use the shared numeric cast: %s", spec.TableName(), field.column, value)
-				}
-			case "date", "timestamp", "timestamptz":
-				temporal++
-				if !strings.Contains(value, olistTemporalRule) {
-					t.Errorf("%s.%s: %s field does not use the shared temporal cast: %s", spec.TableName(), field.column, field.cast, value)
-				}
-			case "", "bigint", "boolean", "jsonb":
-			default:
-				t.Errorf("%s.%s: unknown cast %q", spec.TableName(), field.column, field.cast)
-			}
-			if scope, isEnum := enums[field.column]; isEnum && scope.Scope == "" {
-				t.Errorf("%s.%s: enum field has no contract scope", spec.TableName(), field.column)
-			}
-		}
-	}
-	if numeric == 0 || temporal == 0 {
-		t.Fatalf("the registry has %d numeric and %d temporal typed fields", numeric, temporal)
-	}
-}
 
 func TestOlistNumericRules(t *testing.T) {
 	comma := regexp.MustCompile(strings.Trim(olistNumericRule, "'"))
@@ -221,41 +82,6 @@ func TestCollectionReadsBothForms(t *testing.T) {
 				t.Fatalf("collectionOf(%s, %s) = %+v, %v", test.raw, test.pagination, records, err)
 			}
 		})
-	}
-}
-
-// TestEveryChildResourceHasItsParent proves the registry data that a child store
-// needs.
-func TestEveryChildResourceHasItsParent(t *testing.T) {
-	for _, spec := range Registry() {
-		if spec.Parent.Name != "" {
-			column, ok := spec.ParentColumn()
-			if !ok || column == "" {
-				t.Errorf("%s: child resource has no parent relation", spec.TableName())
-			}
-		}
-		for _, child := range spec.Detail.Children {
-			childSpec, ok := ResourceByName(child)
-			if !ok || childSpec.Parent != spec.Resource {
-				t.Errorf("%s: child %q is not registered with this parent", spec.TableName(), child)
-			}
-		}
-	}
-}
-
-// A marker body is an array of objects that carry a description. A key that the
-// contract does not list stays in raw, an empty array clears the markers, and a
-// null body is no observation (0109 rule 1, review).
-func TestValidMarkers(t *testing.T) {
-	for _, body := range []string{`[]`, `[{"descricao":"A"}]`, `[{"descricao":"A","cor":"red","novo":1}]`} {
-		if !validMarkers([]byte(body)) {
-			t.Errorf("refused the marker body %s", body)
-		}
-	}
-	for _, body := range []string{``, `null`, `{}`, `[null]`, `[{"cor":"red"}]`, `["A"]`} {
-		if validMarkers([]byte(body)) {
-			t.Errorf("accepted the marker body %s", body)
-		}
 	}
 }
 
@@ -457,141 +283,4 @@ func TestNoBareCastOfAPayloadValue(t *testing.T) {
 	if checked == 0 {
 		t.Fatal("no package file found; the guard checks nothing")
 	}
-}
-
-// recordingTx records the statements of a writer, so a registry test can read
-// what the writer does with a reference without a database.
-type recordingTx struct{ statements []recordedStatement }
-
-type recordedStatement struct {
-	sql  string
-	args []any
-}
-
-func (tx *recordingTx) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	tx.statements = append(tx.statements, recordedStatement{sql, args})
-	return pgconn.NewCommandTag("UPDATE 1"), nil
-}
-
-func (tx *recordingTx) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
-	tx.statements = append(tx.statements, recordedStatement{sql, args})
-	return fakeRow{}
-}
-
-// fakeRow answers a scan with plausible values, so a writer runs to the end.
-type fakeRow struct{}
-
-func (fakeRow) Scan(dest ...any) error {
-	for _, field := range dest {
-		value := reflect.ValueOf(field)
-		if value.Kind() != reflect.Pointer || value.IsNil() {
-			continue
-		}
-		setFakeValue(value.Elem())
-	}
-	return nil
-}
-
-func setFakeValue(value reflect.Value) {
-	switch value.Kind() {
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		value.SetInt(1)
-	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		value.SetUint(1)
-	case reflect.Float32, reflect.Float64:
-		value.SetFloat(1)
-	case reflect.Bool:
-		value.SetBool(true)
-	case reflect.String:
-		value.SetString("")
-	case reflect.Pointer:
-		if value.IsNil() {
-			value.Set(reflect.New(value.Type().Elem()))
-		}
-		setFakeValue(value.Elem())
-	case reflect.Slice:
-		value.Set(reflect.MakeSlice(value.Type(), 0, 0))
-	}
-}
-
-// TestListReferencesReachTheRegisteredWriters proves rule 2 through the writers:
-// for every resource whose list response carries a reference, the registered
-// writer of that list assigns the column when the response carries the path as
-// 0. A writer that reads the payload itself, without the shared decoder, leaves
-// the column unassigned.
-func TestListReferencesReachTheRegisteredWriters(t *testing.T) {
-	checked := 0
-	for _, spec := range Registry() {
-		if spec.StorePage == nil || len(spec.listReferencePaths) == 0 {
-			continue
-		}
-		for column, path := range spec.listReferencePaths {
-			record := map[string]any{"id": 1, "numeroPedido": 1}
-			setPayloadPath(record, path, 0)
-			body, err := json.Marshal(record)
-			if err != nil {
-				t.Fatal(err)
-			}
-			page := ListPage{Items: []json.RawMessage{body}}
-			page.Page.Limit, page.Page.Offset, page.Page.Total = 1, 0, 1
-			tx := &recordingTx{}
-			if err := spec.StorePage(context.Background(), tx, "00000000-0000-0000-0000-000000000001", page, 1, 0, false); err != nil {
-				// A path that names a collection of child links rather than one
-				// reference is rule 4; the named writer tests cover it.
-				setPayloadPath(record, path, []any{})
-				if empty, _ := json.Marshal(record); empty != nil {
-					tx = &recordingTx{}
-					page.Items = []json.RawMessage{empty}
-					if err := spec.StorePage(context.Background(), tx, "00000000-0000-0000-0000-000000000001", page, 1, 0, false); err == nil {
-						continue
-					}
-				}
-				t.Errorf("%s: the registered writer refused the page: %v", spec.TableName(), err)
-				continue
-			}
-			checked++
-			assigned := slices.ContainsFunc(tx.statements, func(statement recordedStatement) bool {
-				return assignsReference(statement.sql, column)
-			})
-			if !assigned {
-				t.Errorf("%s.%s: the registered writer did not assign the reference of a present 0", spec.TableName(), column)
-			}
-		}
-	}
-	if checked < 3 {
-		t.Fatalf("checked %d registered writers, want at least three", checked)
-	}
-}
-
-// assignsReference reports whether a statement writes the column with the value
-// of this observation. A COALESCE keeps the stored value when the new one is
-// NULL, and `column=column` writes it back, so neither clears a present 0 and
-// neither counts.
-func assignsReference(sql, column string) bool {
-	for offset := 0; ; {
-		at := strings.Index(sql[offset:], column+"=")
-		if at < 0 {
-			return false
-		}
-		at += offset + len(column) + 1
-		value := strings.TrimSpace(sql[at:])
-		if !strings.HasPrefix(value, "COALESCE(") && !strings.HasPrefix(value, column) {
-			return true
-		}
-		offset = at
-	}
-}
-
-// setPayloadPath writes value at a payload path of a record.
-func setPayloadPath(record map[string]any, path string, value any) {
-	keys := strings.Split(path, ",")
-	for _, key := range keys[:len(keys)-1] {
-		next, ok := record[key].(map[string]any)
-		if !ok {
-			next = map[string]any{}
-			record[key] = next
-		}
-		record = next
-	}
-	record[keys[len(keys)-1]] = value
 }

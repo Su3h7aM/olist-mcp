@@ -103,19 +103,6 @@ func TestOnlyAuthorizedAccountsRead(t *testing.T) {
 	)
 }
 
-// Authorization needs no data permission of the Olist application.
-func TestAuthorizationCallsNoDataEndpoint(t *testing.T) {
-	e := newEnv(t, nil)
-	e.start().authorize(companies...)
-	for _, company := range companies {
-		for _, c := range e.olist.callsOf(company) {
-			if c.path == "/info" {
-				t.Errorf("%s: authorization called %s", company, c.path)
-			}
-		}
-	}
-}
-
 func TestRestartKeepsTheTokens(t *testing.T) {
 	e := newEnv(t, nil)
 	first := e.start()

@@ -3,6 +3,7 @@
 package integration
 
 import (
+	"maps"
 	"os"
 	"testing"
 
@@ -153,3 +154,78 @@ SELECT c.relname,
 		t.Error("replica still has legacy reference trigger functions")
 	}
 }
+
+func replicaRelations(t *testing.T, pool *pgxpool.Pool) []replica.Relation {
+	t.Helper()
+	price, total, amount, sortOrder := "price", "total_value", "value", "order"
+	var latest bool
+	if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT FROM schema_migrations WHERE name = $1)`, replicaNamingMigration).Scan(&latest); err != nil {
+		t.Fatal(err)
+	}
+	if latest {
+		price, total, amount, sortOrder = "price_amount", "total_amount", "amount", "sort_order"
+	}
+	rows, err := pool.Query(t.Context(), `
+SELECT child.relname, a.attname, parent.relname
+FROM pg_constraint fk
+JOIN pg_class child ON child.oid = fk.conrelid
+JOIN pg_class parent ON parent.oid = fk.confrelid
+JOIN pg_attribute a ON a.attrelid = child.oid AND a.attnum = fk.conkey[LEAST(2, cardinality(fk.conkey))]
+WHERE fk.contype = 'f' AND child.relnamespace = 'replica'::regnamespace AND parent.relnamespace = child.relnamespace
+ AND NOT parent.relname = ANY($1)
+ORDER BY child.relname, a.attname`, codeLookupTables())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var relations []replica.Relation
+	for rows.Next() {
+		var relation replica.Relation
+		if err := rows.Scan(&relation.SourceTable, &relation.SourceColumn, &relation.TargetTable); err != nil {
+			t.Fatal(err)
+		}
+		relation.TargetFields = map[string]string{"id": "bigint", "account_id": "uuid"}
+		switch relation.TargetTable {
+		case "contacts":
+			maps.Copy(relation.TargetFields, map[string]string{"name": "text", "code": "text", "tax_id": "text", "status": "text", "person_type": "text", "email": "text", "phone": "text"})
+		case "products":
+			maps.Copy(relation.TargetFields, map[string]string{"description": "text", "sku": "text", "status": "text", price: "numeric"})
+		case "orders":
+			relation.TargetFields[total] = "numeric"
+		case "shipments":
+			relation.TargetFields["identification"] = "text"
+		case "receivables", "payables":
+			maps.Copy(relation.TargetFields, map[string]string{"status": "text", amount: "numeric"})
+		case "crm_stages":
+			maps.Copy(relation.TargetFields, map[string]string{"description": "text", sortOrder: "bigint"})
+		case "picking_orders":
+			relation.TargetFields["status"] = "bigint"
+		case "stock_items":
+			relation.TargetFields["balance"] = "numeric"
+		case "service_orders":
+			relation.TargetFields["service_order_number"] = "text"
+		case "crm_subjects":
+			relation.TargetFields["subject"] = "text"
+		case "bank_accounts", "deposits", "financial_accounts", "price_lists", "product_categories", "revenue_expense_categories":
+			relation.TargetFields["description"] = "text"
+		case "bank_statements", "cash_entries", "invoices", "purchase_orders", "quotes", "quote_templates":
+		default:
+			relation.TargetFields["name"] = "text"
+		}
+		relations = append(relations, relation)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return relations
+}
+
+func codeLookupTables() []string {
+	var tables []string
+	for _, lookup := range replica.CodeLookups() {
+		tables = append(tables, lookup.Table)
+	}
+	return tables
+}
+
+const replicaNamingMigration = "082_standardize_replica_naming.sql"

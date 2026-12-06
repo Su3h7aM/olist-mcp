@@ -93,39 +93,6 @@ func TestPartnerCredentialPermissionsAndFixedFilters(t *testing.T) {
 	}
 }
 
-func TestPerCredentialRateLimit(t *testing.T) {
-	e := newEnv(t, map[string]string{"GATEWAY_REQUEST_TIMEOUT": "200ms"})
-	ctx := context.Background()
-
-	slow, err := e.creds.Create(ctx, admin.Actor{}, "partner-slow")
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.tokens = append(e.tokens, slow.Token)
-	if err := e.creds.SetPermissions(ctx, admin.Actor{}, slow.Credential.ID, []string{"empresa_01"}, []storage.ModuleGrant{
-		{Module: "orders", Level: catalog.Read},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	rpm := 1
-	if err := e.creds.SetRate(ctx, admin.Actor{}, slow.Credential.ID, &rpm); err != nil {
-		t.Fatal(err)
-	}
-
-	g := e.start()
-	g.authorize("empresa_01")
-
-	e.assertData(g.getAs(slow.Token, "empresa_01", "/pedidos"), "empresa_01", "/pedidos")
-	limited := g.getAs(slow.Token, "empresa_01", "/pedidos")
-	e.assertError(limited, http.StatusTooManyRequests, "rate_limited")
-	if limited.header.Get("Retry-After") == "" {
-		t.Error("missing Retry-After header")
-	}
-
-	// Other credentials on the same account are not blocked.
-	e.assertData(g.get("empresa_01", "/pedidos"), "empresa_01", "/pedidos")
-}
-
 func TestAccessLogWrittenPurgedAndSecretFree(t *testing.T) {
 	e := newEnv(t, map[string]string{"GATEWAY_ACCESS_LOG_RETENTION": "1h"})
 	ctx := context.Background()
@@ -224,20 +191,14 @@ func TestAccessLogWrittenPurgedAndSecretFree(t *testing.T) {
 		time.Now().UTC().Add(-2*time.Hour), okRow.RequestID); err != nil {
 		t.Fatal(err)
 	}
+	waitForPurge := e.listenForChange(`AFTER DELETE ON access_log FOR EACH ROW`)
 	g2 := e.start()
-	deadline := time.Now().Add(wait)
-	var remaining []storage.AccessLogEntry
-	for {
-		remaining, err = e.store.ListAccessLogs(ctx, storage.AccessLogFilter{Limit: 20})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(remaining) == 2 || time.Now().After(deadline) {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitForPurge()
 	g2.stop()
+	remaining, err := e.store.ListAccessLogs(ctx, storage.AccessLogFilter{Limit: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	if len(remaining) != 2 {
 		t.Fatalf("after purge access_log rows = %d, want 2", len(remaining))

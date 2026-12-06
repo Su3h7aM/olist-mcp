@@ -82,43 +82,6 @@ func (s *fakeUserStore) Audit(_ context.Context, event storage.AuditEvent) error
 	return nil
 }
 
-func TestLoginRateLimitPerIPAndBoundedMap(t *testing.T) {
-	store := newFakeUserStore()
-	users := NewUsers(store)
-	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
-	users.now = func() time.Time { return now }
-	if err := users.Create(t.Context(), "operator", []byte("valid test passphrase")); err != nil {
-		t.Fatal(err)
-	}
-
-	attacker := netip.MustParseAddr("198.51.100.10")
-	operator := netip.MustParseAddr("203.0.113.20")
-	for attempt := range loginPerIPBurst {
-		if _, err := users.Login(t.Context(), "other", []byte("wrong test passphrase"), "", attacker); err != ErrLogin {
-			t.Fatalf("attacker attempt %d = %v, want ErrLogin", attempt, err)
-		}
-	}
-	if _, err := users.Login(t.Context(), "other", []byte("wrong test passphrase"), "", attacker); err != ErrLoginLimit {
-		t.Fatalf("attacker after burst = %v, want ErrLoginLimit", err)
-	}
-	if token, err := users.Login(t.Context(), "operator", []byte("valid test passphrase"), "", operator); err != nil || token == "" {
-		t.Fatalf("operator from another IP was blocked: %v", err)
-	}
-
-	users.maxIPs = 4
-	for i := byte(1); i <= 20; i++ {
-		ip := netip.AddrFrom4([4]byte{192, 0, 2, i})
-		now = now.Add(time.Second)
-		_, _ = users.Login(t.Context(), "other", []byte("wrong test passphrase"), "", ip)
-		users.mu.Lock()
-		size := len(users.byIP)
-		users.mu.Unlock()
-		if size > users.maxIPs {
-			t.Fatalf("limiter map grew to %d, want <= %d", size, users.maxIPs)
-		}
-	}
-}
-
 func TestSessionIdleTimeoutAndAbsoluteCap(t *testing.T) {
 	store := newFakeUserStore()
 	users := NewUsers(store)

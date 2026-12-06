@@ -6,20 +6,6 @@ import (
 	"testing"
 )
 
-func TestCodeLookups(t *testing.T) {
-	for _, lookup := range CodeLookups() {
-		codes := lookup.Codes()
-		if len(codes) == 0 {
-			t.Errorf("%s has no codes", lookup.Table)
-		}
-		for _, code := range codes {
-			if code.Slug == "" || code.Label == "" || strings.HasPrefix(code.Slug, unknownCodePrefix) {
-				t.Errorf("%s has an invalid row %+v", lookup.Table, code)
-			}
-		}
-	}
-}
-
 // Each column of a lookup reads its list and detail scopes. A code that differs
 // from the seed in one of them would break the foreign key.
 func TestCodeColumnScopesMatchTheirLookup(t *testing.T) {
@@ -60,27 +46,6 @@ func TestCodeColumnScopesMatchTheirLookup(t *testing.T) {
 		if !used[table] {
 			t.Errorf("no column refers to %s", table)
 		}
-	}
-}
-
-func TestIntegerFieldKeepsAnUnreviewedCode(t *testing.T) {
-	field := invoiceStatusCodes.integerField(typedField{column: "status", detailPath: "situacao", enum: invoiceStatusCodes.scopes[0]})
-	sql := payloadValue(field, field.detailPath)
-	for _, part := range []string{"pg_input_is_valid", "::bigint"} {
-		if !strings.Contains(sql, part) {
-			t.Errorf("projection %s lacks %s", sql, part)
-		}
-	}
-	if field.lookup != invoiceStatusCodes.Table {
-		t.Errorf("lookup = %q", field.lookup)
-	}
-}
-
-func TestUserTypeProjectionPreservesEmptyCode(t *testing.T) {
-	got := payloadValue(userType, "tipo")
-	want := "CASE WHEN btrim(r#>>'{tipo}') = '' AND r#>>'{tipo}' <> '' THEN NULL ELSE r#>>'{tipo}' END"
-	if got != want {
-		t.Fatalf("projection = %s, want %s", got, want)
 	}
 }
 

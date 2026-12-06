@@ -25,8 +25,6 @@ type fakeProvider struct {
 	access, refresh map[string]string
 	issued          int
 	refreshCalls    int
-	refreshStatus   int
-	refreshHang     bool
 	// secrets are all values that a log must never hold.
 	secrets []string
 }
@@ -89,12 +87,6 @@ func (p *fakeProvider) token(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.mu.Lock()
-	if r.PostForm.Get("grant_type") == "refresh_token" && p.refreshHang {
-		p.refreshCalls++
-		p.mu.Unlock()
-		<-r.Context().Done()
-		return
-	}
 	defer p.mu.Unlock()
 	if verifier := r.PostForm.Get("code_verifier"); verifier != "" {
 		p.secrets = append(p.secrets, verifier)
@@ -109,14 +101,6 @@ func (p *fakeProvider) token(w http.ResponseWriter, r *http.Request) {
 		delete(p.codes, code)
 	case "refresh_token":
 		p.refreshCalls++
-		if p.refreshStatus != 0 {
-			code := "server_error"
-			if p.refreshStatus == http.StatusBadRequest {
-				code = "invalid_grant"
-			}
-			writeJSON(w, p.refreshStatus, map[string]string{"error": code})
-			return
-		}
 		company, ok = p.refresh[r.PostForm.Get("refresh_token")]
 	}
 	if !ok || r.PostForm.Get("client_id") != clientID(company) || r.PostForm.Get("client_secret") != clientSecret(company) {
@@ -147,16 +131,4 @@ func (p *fakeProvider) refreshCount() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.refreshCalls
-}
-
-func (p *fakeProvider) failRefresh(status int) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.refreshStatus = status
-}
-
-func (p *fakeProvider) hangRefresh() {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.refreshHang = true
 }
