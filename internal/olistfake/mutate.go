@@ -102,7 +102,7 @@ func writeFormField(writer *multipart.Writer, name string, value any, binary boo
 	return err
 }
 
-func (s *Server) mutate(path string, op operation, body any) response {
+func (s *state) mutate(path string, op operation, body any) response {
 	if direct, ok := catalog.DirectVariantCostPath(path); ok {
 		path = direct
 	}
@@ -202,7 +202,7 @@ func (s *Server) mutate(path string, op operation, body any) response {
 	return s.writeResponse(op, id)
 }
 
-func (s *Server) target(path string) (string, object) {
+func (s *state) target(path string) (string, object) {
 	for current := path; current != ""; current = parentPath(current) {
 		if row, ok := s.seed.Records[current]; ok {
 			return current, row
@@ -211,7 +211,7 @@ func (s *Server) target(path string) (string, object) {
 	return "", nil
 }
 
-func (s *Server) isCollection(path string) bool {
+func (s *state) isCollection(path string) bool {
 	if _, ok := s.seed.Lists[path]; ok {
 		return true
 	}
@@ -242,7 +242,7 @@ func isValueCollection(path string) bool {
 	return false
 }
 
-func (s *Server) create(collection string, patch object) int64 {
+func (s *state) create(collection string, patch object) int64 {
 	s.nextID++
 	id := s.nextID
 	row := maps.Clone(patch)
@@ -264,10 +264,10 @@ func (s *Server) create(collection string, patch object) int64 {
 	return id
 }
 
-func (s *Server) normalizeRecord(collection string, row object, id int64) {
+func (s *state) normalizeRecord(collection string, row object, id int64) {
 	switch collection {
 	case "/pedidos":
-		row["numeroPedido"] = id
+		row["numeroPedido"] = s.number(id)
 		if _, ok := row["situacao"]; !ok {
 			row["situacao"] = 0
 		}
@@ -275,18 +275,18 @@ func (s *Server) normalizeRecord(collection string, row object, id int64) {
 			row["cliente"] = object{"id": contact}
 		}
 	case "/orcamentos":
-		row["numeroProposta"] = scalarString(id)
+		row["numeroProposta"] = scalarString(s.number(id))
 		if row["situacao"] == nil {
 			row["situacao"] = "Em aberto"
 		}
 		normalizeQuoteItems(row)
 		setQuoteTotals(row)
 	case "/notas":
-		row["numero"] = scalarString(id)
+		row["numero"] = scalarString(s.number(id))
 		row["serie"] = "1"
 		row["situacao"] = 1
 	case "/ordem-compra":
-		row["numeroPedido"] = scalarString(id)
+		row["numeroPedido"] = scalarString(s.number(id))
 		row["situacao"] = 0
 		for _, item := range objectRows(row["itens"]) {
 			item["preco"], item["ipi"] = item["valor"], item["aliquotaIPI"]
@@ -294,7 +294,7 @@ func (s *Server) normalizeRecord(collection string, row object, id int64) {
 		row["totalProdutos"] = itemsAmount(row)
 		setPurchaseTotal(row)
 	case "/ordem-servico":
-		row["numeroOrdemServico"] = scalarString(id)
+		row["numeroOrdemServico"] = scalarString(s.number(id))
 		s.setServiceParts(recordPath(collection, id), row)
 	case "/extratos-bancarios":
 		s.addStatementMovement(id, row)
@@ -306,7 +306,7 @@ func (s *Server) normalizeRecord(collection string, row object, id int64) {
 	}
 }
 
-func (s *Server) update(path string, patch object) {
+func (s *state) update(path string, patch object) {
 	row := s.seed.Records[path]
 	collection := parentPath(path)
 	if collection == "/orcamentos" {
@@ -339,7 +339,7 @@ func (s *Server) update(path string, patch object) {
 	s.embedChild(path)
 }
 
-func (s *Server) refreshList(path string, row object, id int64) {
+func (s *state) refreshList(path string, row object, id int64) {
 	collection := parentPath(path)
 	if collection == "/categorias" {
 		collection += "/todas"
@@ -384,14 +384,14 @@ func (s *Server) refreshList(path string, row object, id int64) {
 	s.putList(collection, id, body)
 }
 
-func (s *Server) putList(path string, id int64, row object) {
+func (s *state) putList(path string, id int64, row object) {
 	if s.seed.Lists[path] == nil {
 		s.seed.Lists[path] = make(map[int64]object)
 	}
 	s.seed.Lists[path][id] = row
 }
 
-func (s *Server) remove(path string) {
+func (s *state) remove(path string) {
 	delete(s.serviceParts, path)
 	id := asID(s.seed.Records[path]["id"])
 	delete(s.seed.Lists[parentPath(path)], id)
@@ -411,7 +411,7 @@ func (s *Server) remove(path string) {
 	s.embedChild(path)
 }
 
-func (s *Server) action(path, parent string, op operation, body any) {
+func (s *state) action(path, parent string, op operation, body any) {
 	name := strings.TrimPrefix(path, parent+"/")
 	// Keep evidence of actions with no Olist GET fields in the fake state.
 	patch, _ := body.(object)
@@ -442,7 +442,7 @@ func (s *Server) action(path, parent string, op operation, body any) {
 	}
 }
 
-func (s *Server) changeCollection(path, parent string, op operation, body any) response {
+func (s *state) changeCollection(path, parent string, op operation, body any) response {
 	name := path[strings.LastIndexByte(path, '/')+1:]
 	if op.Method == http.MethodDelete {
 		if selected, ok := body.(object); ok && asID(selected["id"]) > 0 {
@@ -515,7 +515,7 @@ func (s *Server) changeCollection(path, parent string, op operation, body any) r
 	return s.writeResponse(op, asID(row["id"]))
 }
 
-func (s *Server) storeCost(path string, patch object) object {
+func (s *state) storeCost(path string, patch object) object {
 	id := asID(patch["id"])
 	if id == 0 {
 		s.nextID++
@@ -536,7 +536,7 @@ func (s *Server) storeCost(path string, patch object) object {
 	return row
 }
 
-func (s *Server) createProductCosts(op operation, body any) response {
+func (s *state) createProductCosts(op operation, body any) response {
 	items, _ := body.([]any)
 	for _, value := range items {
 		row, _ := value.(object)
@@ -555,7 +555,7 @@ func (s *Server) createProductCosts(op operation, body any) response {
 	return result(op.status, changes)
 }
 
-func (s *Server) createVariantCosts(parent string, op operation, patch object) response {
+func (s *state) createVariantCosts(parent string, op operation, patch object) response {
 	collection := parent + "/variacoes"
 	variants := sortedRows(s.seed.Lists[collection], true)
 	changes := make([]object, 0, len(variants))
@@ -568,12 +568,23 @@ func (s *Server) createVariantCosts(parent string, op operation, patch object) r
 	return result(op.status, changes)
 }
 
-func (s *Server) writeResponse(op operation, id int64) response {
+func (s *state) writeResponse(op operation, id int64) response {
 	if op.response == nil {
 		return result(op.status, nil)
 	}
-	return result(op.status, s.contract.sample(op.response, id, true, 0))
+	body := s.contract.sample(op.response, id, true, 0)
+	if fields, ok := body.(object); ok && s.seed.NumberBase != 0 {
+		for name, value := range fields {
+			if _, text := value.(string); text && strings.HasPrefix(name, "numero") {
+				fields[name] = scalarString(s.number(id))
+			}
+		}
+	}
+	return result(op.status, body)
 }
+
+// number is the document number of a new record.
+func (s *state) number(id int64) int64 { return s.seed.NumberBase + id }
 
 func numericSegment(path string) bool {
 	id, err := strconv.ParseInt(path[strings.LastIndexByte(path, '/')+1:], 10, 64)
@@ -581,7 +592,7 @@ func numericSegment(path string) bool {
 }
 
 // The child routes and the parent response represent the same Olist records.
-func (s *Server) embedChild(path string) {
+func (s *state) embedChild(path string) {
 	collection := parentPath(path)
 	parent := parentPath(collection)
 	root := s.seed.Records[parent]
@@ -605,7 +616,7 @@ func (s *Server) embedChild(path string) {
 	}
 }
 
-func (s *Server) applyReceipt(parent, action string, patch object) {
+func (s *state) applyReceipt(parent, action string, patch object) {
 	row := s.seed.Records[parent]
 	if row == nil {
 		return
@@ -629,7 +640,7 @@ func (s *Server) applyReceipt(parent, action string, patch object) {
 	s.update(parent, object{"situacao": "pago", "saldo": 0, "valorPago": paid})
 }
 
-func (s *Server) changeStock(path string, op operation, patch object) response {
+func (s *state) changeStock(path string, op operation, patch object) response {
 	id := s.moveStock(path, patch)
 	if id == 0 {
 		return problem(http.StatusNotFound, "stock product not in seed")
@@ -637,7 +648,7 @@ func (s *Server) changeStock(path string, op operation, patch object) response {
 	return s.writeResponse(op, id)
 }
 
-func (s *Server) moveStock(path string, patch object) int64 {
+func (s *state) moveStock(path string, patch object) int64 {
 	item := s.seed.Records[path]
 	if item == nil {
 		product := s.seed.Records[strings.Replace(path, "/estoque/", "/produtos/", 1)]
@@ -699,7 +710,7 @@ func (s *Server) moveStock(path string, patch object) int64 {
 	return s.nextID
 }
 
-func (s *Server) projectRecord(path string, route catalog.Operation, patch object) object {
+func (s *state) projectRecord(path string, route catalog.Operation, patch object) object {
 	patch = maps.Clone(patch)
 	if patch == nil {
 		return nil

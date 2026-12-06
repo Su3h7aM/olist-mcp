@@ -302,6 +302,9 @@ func expectedWrites() []expectedWrite {
 			return 34
 		case "VincularContaMovimentacaoExtratoBancarioAction":
 			return 35
+		case "CancelarXmlNotaFiscalAction":
+			// The invoice XML writes create the invoice that it cancels.
+			return 1
 		case "IncluirVariacoesCustoEmLoteAction", "LancarEstoqueNotaFiscalAction", "LancarContasNotaFiscalAction":
 			return 40
 		case "ExcluirProdutoVariacaoCustoAction":
@@ -615,18 +618,8 @@ func (c *checker) verifyWriteReplay(ctx context.Context, operation string, reque
 }
 
 func (c *checker) upstreamCalls(ctx context.Context, operation string) (callCounts, error) {
-	endpoint := fakeURL + "/_sandbox/calls?operation=" + url.QueryEscape(operation)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return callCounts{}, errors.New("cannot build the fake call history request")
-	}
-	res, err := c.api.client.Do(req)
-	if err != nil {
-		return callCounts{}, errors.New("cannot reach the fake call history")
-	}
-	defer res.Body.Close()
 	var history callCounts
-	if res.StatusCode != http.StatusOK || json.NewDecoder(res.Body).Decode(&history) != nil {
+	if status, err := c.fakeGET(ctx, "/_sandbox/calls?operation="+url.QueryEscape(operation), false, &history); err != nil || status != http.StatusOK {
 		return callCounts{}, errors.New("cannot read the fake call history")
 	}
 	return history, nil

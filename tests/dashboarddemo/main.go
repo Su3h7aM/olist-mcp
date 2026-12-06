@@ -26,7 +26,7 @@ func run(ctx context.Context) error {
 		return err
 	}
 	defer env.Close()
-	tokens, err := fixture.Seed(ctx, env.Pool(), env.Store)
+	tokens, err := fixture.Seed(ctx, env)
 	if err != nil {
 		return err
 	}

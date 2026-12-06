@@ -37,7 +37,7 @@ func (c *Contract) SeedReplica(ctx context.Context, db seedReader, account, acce
 	if err != nil {
 		return Seed{}, err
 	}
-	s := &Server{contract: c, seed: Seed{Access: access, Refresh: refresh, Records: map[string]object{}, Lists: map[string]map[int64]object{}}}
+	s := newState(c, Seed{Access: access, Refresh: refresh, Records: map[string]object{}, Lists: map[string]map[int64]object{}})
 	wrappers := make(map[string]bool)
 	for _, name := range slices.Sorted(maps.Keys(specs)) {
 		spec := specs[name]
@@ -118,11 +118,8 @@ func (c *Contract) SeedReplica(ctx context.Context, db seedReader, account, acce
 	}
 
 	if len(s.seed.Lists["/separacao"]) == 0 {
-		server, err := NewServer(c, s.seed)
-		if err != nil {
-			return Seed{}, err
-		}
-		server.create("/separacao", object{"situacao": 1, "situacaoCheckout": 1})
+		s.reserveIDs()
+		s.create("/separacao", object{"situacao": 1, "situacaoCheckout": 1})
 	}
 	return s.seed, nil
 }
@@ -197,7 +194,7 @@ func optionalColumn(columns map[string]bool, alias, name, fallback string) strin
 func relationName(table string) string { return pgx.Identifier{"replica", table}.Sanitize() }
 func ident(name string) string         { return pgx.Identifier{name}.Sanitize() }
 
-func (s *Server) seedRoute(spec replica.ResourceSpec, row seedRow, op operation) string {
+func (s *state) seedRoute(spec replica.ResourceSpec, row seedRow, op operation) string {
 	id := row.ids[len(row.ids)-1]
 	if id == 0 {
 		id = -row.fallbackID

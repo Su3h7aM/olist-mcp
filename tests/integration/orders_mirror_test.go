@@ -18,7 +18,6 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/replica"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 	ordersync "github.com/Su3h7aM/olist-mcp/internal/sync"
-	"github.com/Su3h7aM/olist-mcp/tests/mockolist"
 )
 
 func TestOrderMirrorReplicaParity(t *testing.T) {
@@ -46,7 +45,7 @@ func TestOrderMirrorReplicaParity(t *testing.T) {
 	})
 	g := e.start()
 	g.authorize(first, second)
-	compare := mirrorParity(t, e, g, "/pedidos", mockolist.ServeOrders)
+	compare := mirrorParity(t, e, g, "/pedidos")
 	firstPage := compare(token, first, "/pedidos", "/pedidos", 1).(map[string]any)
 	numero := int(firstPage["itens"].([]any)[0].(map[string]any)["numeroPedido"].(float64))
 	compare(token, second, "/pedidos", "/pedidos", 1)

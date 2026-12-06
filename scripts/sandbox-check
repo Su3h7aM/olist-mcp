@@ -5,9 +5,7 @@ set -eu
 cd -- "$(dirname -- "$0")/.."
 . scripts/lib/sandbox.sh
 . scripts/lib/postgres.sh
-mkdir -p .agents/scratch
-exec 9>.agents/scratch/sandbox.lock
-flock -n 9 || sandbox_die 'Another command is changing the sandbox.'
+sandbox_lock
 sandbox_pod_exists || sandbox_die 'Run sandbox-up first.'
 sandbox_is_owner
 [ -f "$sandbox_data/token" ] || sandbox_die 'The sandbox credential file is missing.'

@@ -30,17 +30,15 @@ func postingFilter(operation, path string) url.Values {
 }
 
 func (c *checker) postedReceivables(ctx context.Context, filter url.Values) ([]int64, error) {
-	endpoint := fakeURL + olistfake.APIPath + "/contas-receber?" + filter.Encode()
-	res, err := c.fakeGET(ctx, endpoint)
-	if err != nil {
-		return nil, err
-	}
-	defer res.Body.Close()
 	var page struct {
 		Items      []struct{ ID int64 } `json:"itens"`
 		Pagination struct{ Total int }  `json:"paginacao"`
 	}
-	if res.StatusCode != http.StatusOK || json.NewDecoder(res.Body).Decode(&page) != nil || len(page.Items) != page.Pagination.Total {
+	status, err := c.fakeGET(ctx, olistfake.APIPath+"/contas-receber?"+filter.Encode(), true, &page)
+	if err != nil {
+		return nil, err
+	}
+	if status != http.StatusOK || len(page.Items) != page.Pagination.Total {
 		return nil, errors.New("cannot read a complete fake receipt list")
 	}
 	ids := make([]int64, 0, len(page.Items))
@@ -90,37 +88,43 @@ func (c *checker) fakeStockBalance(ctx context.Context, productID int64) (float6
 	if productID <= 0 {
 		return 0, errors.New("no fictional service-order part product")
 	}
-	endpoint := fakeURL + olistfake.APIPath + "/estoque/" + strconv.FormatInt(productID, 10)
-	res, err := c.fakeGET(ctx, endpoint)
-	if err != nil {
-		return 0, err
-	}
-	defer res.Body.Close()
-	if res.StatusCode == http.StatusNotFound {
-		// A product with no stock position starts with a zero balance.
-		return 0, nil
-	}
 	var stock struct {
 		ID      int64
 		Balance *float64 `json:"saldo"`
 	}
-	if res.StatusCode != http.StatusOK || json.NewDecoder(res.Body).Decode(&stock) != nil || stock.ID != productID || stock.Balance == nil {
+	status, err := c.fakeGET(ctx, olistfake.APIPath+"/estoque/"+strconv.FormatInt(productID, 10), true, &stock)
+	if err != nil {
+		return 0, err
+	}
+	if status == http.StatusNotFound {
+		// A product with no stock position starts with a zero balance.
+		return 0, nil
+	}
+	if status != http.StatusOK || stock.ID != productID || stock.Balance == nil {
 		return 0, errors.New("invalid stock response for the fictional part")
 	}
 	return *stock.Balance, nil
 }
 
-func (c *checker) fakeGET(ctx context.Context, endpoint string) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+// fakeGET reads the fake Olist directly and decodes a 200 response into dst.
+// The API routes need the sandbox access token. The sandbox controls do not.
+func (c *checker) fakeGET(ctx context.Context, path string, authorized bool, dst any) (int, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fakeURL+path, nil)
 	if err != nil {
-		return nil, errors.New("cannot build the fake GET request")
+		return 0, errors.New("cannot build the fake GET request")
 	}
-	req.Header.Set("Authorization", "Bearer "+c.seed.Access)
+	if authorized {
+		req.Header.Set("Authorization", "Bearer "+c.seed.Access)
+	}
 	res, err := c.api.client.Do(req)
 	if err != nil {
-		return nil, errors.New("cannot reach the fake GET endpoint")
+		return 0, errors.New("cannot reach the fake GET endpoint")
 	}
-	return res, nil
+	defer res.Body.Close()
+	if res.StatusCode == http.StatusOK && json.NewDecoder(res.Body).Decode(dst) != nil {
+		return 0, errors.New("cannot decode the fake GET response")
+	}
+	return res.StatusCode, nil
 }
 
 func expectedStockDelta(operation string) float64 {

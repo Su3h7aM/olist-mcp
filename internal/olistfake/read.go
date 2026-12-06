@@ -17,7 +17,7 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/catalog"
 )
 
-func (s *Server) read(query url.Values, path string, op operation) response {
+func (s *state) read(query url.Values, path string, op operation) response {
 	if document, ok := op.Operation.Document(); ok {
 		if s.seed.Records[parentPath(path)] == nil {
 			return problem(http.StatusNotFound, "document owner not in seed")
@@ -35,7 +35,7 @@ func (s *Server) read(query url.Values, path string, op operation) response {
 		if op.ID == "ListarArvoreCategoriasAction" {
 			return result(http.StatusOK, categoryTree(sortedRows(rows, false)))
 		}
-		return listResponse(op, rows, query)
+		return listResponse(op, rows, query, s.seed.Ascending)
 	}
 	if row := s.seed.Records[path]; row != nil {
 		return result(http.StatusOK, row)
@@ -51,9 +51,12 @@ func (s *Server) read(query url.Values, path string, op operation) response {
 	return problem(http.StatusNotFound, "record not in seed")
 }
 
-func listResponse(op operation, rows map[int64]object, query url.Values) response {
+func listResponse(op operation, rows map[int64]object, query url.Values, ascending bool) response {
 	items := make([]object, 0)
-	for _, row := range sortedRows(rows, query.Get("orderBy") == "asc") {
+	if order := query.Get("orderBy"); order != "" {
+		ascending = order == "asc"
+	}
+	for _, row := range sortedRows(rows, ascending) {
 		if !matches(row, query, op.ID) {
 			continue
 		}
@@ -242,6 +245,8 @@ func filterValue(row object, key string) (any, string) {
 		return field(row, "fornecedor.nome"), "contains"
 	case "codigoFornecedor":
 		return field(row, "fornecedor.codigo"), ""
+	case "numero":
+		return field(row, "numeroPedido", "numero"), ""
 	case "nome", "descricao", "pesquisa", "historico", "assunto":
 		return field(row, key, "nome", "descricao"), "contains"
 	case "cpfCnpj", "codigoCliente":

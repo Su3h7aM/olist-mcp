@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http/httptest"
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -18,9 +20,9 @@ import (
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 	"github.com/Su3h7aM/olist-mcp/internal/config"
 	"github.com/Su3h7aM/olist-mcp/internal/gateway"
+	"github.com/Su3h7aM/olist-mcp/internal/olistfake"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
 	"github.com/Su3h7aM/olist-mcp/internal/telemetry"
-	"github.com/Su3h7aM/olist-mcp/tests/mockolist"
 )
 
 const (
@@ -40,19 +42,29 @@ type Options struct {
 // Env is a migrated database and a fake Olist that a Gateway can use. Close it
 // when done.
 type Env struct {
-	Olist     *mockolist.Server
+	Olist     *olistfake.Server
 	Store     *storage.Store
 	PublicURL string
+
+	upstream *httptest.Server
 
 	settings config.Config
 	pool     *pgxpool.Pool
 }
 
 // Open sets the Gateway settings in the environment of the process, starts the
-// fake Olist and migrates the database.
+// fake Olist from the pinned contract in OLIST_SPEC and migrates the database.
 func Open(ctx context.Context, o Options) (_ *Env, err error) {
 	e := &Env{PublicURL: "http://" + o.WebAddr}
-	e.Olist = mockolist.New(e.PublicURL + "/oauth/callback")
+	contract, err := olistfake.LoadContract(os.Getenv("OLIST_SPEC"))
+	if err != nil {
+		return nil, err
+	}
+	if e.Olist, err = olistfake.NewServer(contract); err != nil {
+		return nil, err
+	}
+	e.Olist.AllowCallback(e.PublicURL + "/oauth/callback")
+	e.upstream = httptest.NewServer(e.Olist)
 	defer func() {
 		if err != nil {
 			e.Close()
@@ -61,8 +73,8 @@ func Open(ctx context.Context, o Options) (_ *Env, err error) {
 	for name, value := range map[string]string{
 		"GATEWAY_DATABASE_URL": "postgres://postgres@" + o.DatabaseAddr + "/" + o.DatabaseName + "?sslmode=disable",
 		"GATEWAY_PUBLIC_URL":   e.PublicURL, "GATEWAY_CALLBACK_LISTEN_ADDR": o.WebAddr,
-		"GATEWAY_LISTEN_ADDR": o.APIAddr, "GATEWAY_AUTHORIZATION_URL": e.Olist.ConsentURL(),
-		"GATEWAY_API_URL": e.Olist.URL, "GATEWAY_TOKEN_URL": e.Olist.TokenURL(),
+		"GATEWAY_LISTEN_ADDR": o.APIAddr, "GATEWAY_AUTHORIZATION_URL": strings.Replace(e.upstream.URL, "127.0.0.1", "localhost", 1) + olistfake.AuthorizePath,
+		"GATEWAY_API_URL": e.upstream.URL + olistfake.APIPath, "GATEWAY_TOKEN_URL": e.upstream.URL + olistfake.TokenPath,
 		"GATEWAY_ENCRYPTION_KEYS": encryptionKey,
 	} {
 		if err := os.Setenv(name, value); err != nil {
@@ -93,7 +105,9 @@ func (e *Env) Close() {
 	if e.pool != nil {
 		e.pool.Close()
 	}
-	e.Olist.Close()
+	if e.upstream != nil {
+		e.upstream.Close()
+	}
 }
 
 // Gateway opens the listeners of a Gateway that logs to standard error.
@@ -104,14 +118,16 @@ func (e *Env) Gateway() (*gateway.Gateway, error) {
 // AddAccount registers an account with the client credentials that the fake
 // Olist accepts. The account is not authorized yet.
 func (e *Env) AddAccount(ctx context.Context, slug, name, clientID string) (accounts.Account, error) {
-	return e.Store.Add(ctx, slug, name, clientID, []byte(mockolist.ClientSecret))
+	e.Olist.Add(olistfake.DemoSeed(clientID))
+	return e.Store.Add(ctx, slug, name, clientID, []byte(olistfake.DemoSecret))
 }
 
 // Authorize stores the tokens that the fake Olist issues to the client, as a
 // successful consent does.
 func (e *Env) Authorize(ctx context.Context, accountID, clientID string, accessExpiry, refreshExpiry time.Time) error {
-	return e.Store.SaveTokens(ctx, accountID, []byte(mockolist.CompanyIdentity(clientID)), storage.Tokens{
-		Access: mockolist.AccessToken(clientID), Refresh: mockolist.RefreshToken(clientID),
+	seed := olistfake.DemoSeed(clientID)
+	return e.Store.SaveTokens(ctx, accountID, []byte(seed.Records["/info"]["cpfCnpj"].(string)), storage.Tokens{
+		Access: seed.Access, Refresh: seed.Refresh,
 		AccessExpiry: accessExpiry, RefreshExpiry: &refreshExpiry, ObtainedAt: time.Now(),
 	})
 }

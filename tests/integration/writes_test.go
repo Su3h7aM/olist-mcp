@@ -85,7 +85,7 @@ func TestMirrorWriteReplayAndAccountScope(t *testing.T) {
 	g := e.start()
 	g.authorize(a, b, denied)
 	const key = "fixture-replay"
-	const body = "{\"observacoes\":\"fake-private-write-body\"}"
+	const body = `{"observacoes":"fake-private-write-body","itens":[{"produto":{"id":1},"quantidade":2,"valorUnitario":10.5}]}`
 	first := g.writeRequest(token, a, http.MethodPost, "/pedidos", key, body)
 	invalid := first
 	invalid.header = map[string]string{"Authorization": "Bearer " + token, "Content-Type": "application/json"}

@@ -5,8 +5,6 @@ import (
 	"net/netip"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/Su3h7aM/olist-mcp/internal/accounts"
 	"github.com/Su3h7aM/olist-mcp/internal/admin"
 	"github.com/Su3h7aM/olist-mcp/internal/storage"
@@ -21,8 +19,8 @@ const (
 )
 
 // Seed fills the database and returns the credential tokens by name.
-func Seed(ctx context.Context, pool *pgxpool.Pool, store *storage.Store) (map[string]string, error) {
-	env := demo.Env{Store: store}
+func Seed(ctx context.Context, env *demo.Env) (map[string]string, error) {
+	pool, store := env.Pool(), env.Store
 	if err := store.CreateUser(ctx, Username, demoPasswordHash, storage.AuditEvent{Action: "user.create"}); err != nil {
 		return nil, err
 	}

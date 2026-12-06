@@ -4,7 +4,9 @@ set -eu
 
 cd -- "$(dirname -- "$0")/.."
 . scripts/lib/postgres.sh
+. scripts/lib/contract.sh
 find_runtime
+contract_prepare
 
 temp=$(mktemp -d)
 container=
@@ -27,6 +29,7 @@ port=${GATEWAY_DEMO_PORT:-8787}
 start_postgres olist_dashboard_demo "olist-dashboard-demo-postgres-$port"
 
 env -i PATH="$PATH" \
+    OLIST_SPEC="$OLIST_SPEC" \
     GATEWAY_DEMO_DB_PORT="$database_port" \
     GATEWAY_DEMO_PORT="$port" \
     "$temp/dashboard-demo" &

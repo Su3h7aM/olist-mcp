@@ -8,9 +8,7 @@ cd -- "$(dirname -- "$0")/.."
 sandbox_guard "$@"
 sandbox_spec
 umask 077
-mkdir -p .agents/scratch
-exec 9>.agents/scratch/sandbox.lock
-flock -n 9 || sandbox_die 'Another command is changing the sandbox.'
+sandbox_lock
 
 case ${1-} in
     '') sandbox_reset=false ;;

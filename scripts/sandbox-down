@@ -4,8 +4,6 @@ set -eu
 
 cd -- "$(dirname -- "$0")/.."
 . scripts/lib/sandbox.sh
-mkdir -p .agents/scratch
-exec 9>.agents/scratch/sandbox.lock
-flock -n 9 || sandbox_die 'Another command is changing the sandbox.'
+sandbox_lock
 sandbox_stop
 rm -rf -- "$sandbox_data"

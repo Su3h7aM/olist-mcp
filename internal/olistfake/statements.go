@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-func (s *Server) addStatementMovement(statementID int64, statement object) {
+func (s *state) addStatementMovement(statementID int64, statement object) {
 	// The upload is fictional. Give each statement one fixed movement so that
 	// subsequent reconciliation requests can use a valid statement and ID.
 	date := time.Now().Format(time.DateOnly)
@@ -22,7 +22,7 @@ func (s *Server) addStatementMovement(statementID int64, statement object) {
 	statement["movimentacoes"] = []object{movement}
 }
 
-func (s *Server) changeMovement(path string, op operation, patch object) response {
+func (s *state) changeMovement(path string, op operation, patch object) response {
 	row := s.seed.Records[path]
 	if !strings.HasSuffix(parentPath(path), "/movimentacoes") || row == nil {
 		return problem(http.StatusNotFound, "statement movement not in seed")
@@ -60,7 +60,7 @@ func (s *Server) changeMovement(path string, op operation, patch object) respons
 	return s.writeResponse(op, cashID)
 }
 
-func (s *Server) embedMovement(path string, movement object) {
+func (s *state) embedMovement(path string, movement object) {
 	statement := s.seed.Records[parentPath(parentPath(path))]
 	// The seed decodes the parent and its child separately. Replace the
 	// parent's copy by ID, for both the decoded seed and in-memory fixtures.

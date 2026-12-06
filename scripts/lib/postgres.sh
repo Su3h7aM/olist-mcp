@@ -22,6 +22,22 @@ find_runtime() {
     fi
 }
 
+# wait_for SECONDS MESSAGE COMMAND... runs COMMAND once a second until it
+# succeeds. After SECONDS failures it prints MESSAGE, if any, and returns 1.
+wait_for() {
+    wait_left=$1
+    wait_message=$2
+    shift 2
+    until "$@"; do
+        wait_left=$((wait_left - 1))
+        if [ "$wait_left" -le 0 ]; then
+            [ -z "$wait_message" ] || echo "$wait_message" >&2
+            return 1
+        fi
+        sleep 1
+    done
+}
+
 # start_postgres DATABASE CONTAINER starts a container named CONTAINER with the
 # empty database DATABASE on a free loopback port. The name tells who owns the
 # container, and a second start with the same name fails. It sets container (for
@@ -33,15 +49,7 @@ start_postgres() {
     database_port=$(timeout 10 "$runtime" port "$container" 5432/tcp)
     database_port=${database_port##*:}
 
-    attempt=0
-    until timeout 5 "$runtime" exec "$container" pg_isready -q -h 127.0.0.1 -U postgres; do
-        attempt=$((attempt + 1))
-        if [ "$attempt" -ge 30 ]; then
-            echo 'The database did not start.' >&2
-            return 1
-        fi
-        sleep 1
-    done
+    wait_for 30 'The database did not start.' timeout 5 "$runtime" exec "$container" pg_isready -q -h 127.0.0.1 -U postgres
 }
 
 # stop_postgres removes the container of start_postgres, if one started.

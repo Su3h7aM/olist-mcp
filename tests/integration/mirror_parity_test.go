@@ -9,15 +9,15 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/Su3h7aM/olist-mcp/internal/olistfake"
 )
 
-func mirrorParity(t *testing.T, e *env, g *instance, listPath string, serve func(http.ResponseWriter, *http.Request, string) bool) func(string, string, string, string, int) any {
+func mirrorParity(t *testing.T, e *env, g *instance, listPath string) func(string, string, string, string, int) any {
 	direct := func(account, path string) (int, any) {
 		t.Helper()
 		reply := httptest.NewRecorder()
-		if !serve(reply, httptest.NewRequest(http.MethodGet, path, nil), account) {
-			t.Fatalf("fixture has no %s", path)
-		}
+		e.olist.fixture(account, reply, httptest.NewRequest(http.MethodGet, olistfake.APIPath+path, nil))
 		if reply.Code != http.StatusOK {
 			return reply.Code, reply.Body.String()
 		}

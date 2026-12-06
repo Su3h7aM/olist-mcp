@@ -7,7 +7,7 @@ import (
 
 // The request accepts multiple exceptions. The pinned detail response exposes
 // a single exception, so publish the first by product ID in that response.
-func (s *Server) replacePriceExceptions(path string, patch object) {
+func (s *state) replacePriceExceptions(path string, patch object) {
 	items, ok := patch["itens"]
 	if !ok {
 		return
@@ -22,7 +22,7 @@ func (s *Server) replacePriceExceptions(path string, patch object) {
 	s.publishPriceException(path, collection)
 }
 
-func (s *Server) publishPriceException(path, collection string) {
+func (s *state) publishPriceException(path, collection string) {
 	row := s.seed.Records[path]
 	delete(row, "excecoes")
 	if items := sortedRows(s.seed.Lists[collection], true); len(items) > 0 {
@@ -30,7 +30,7 @@ func (s *Server) publishPriceException(path, collection string) {
 	}
 }
 
-func (s *Server) deletePriceException(path string, op operation) response {
+func (s *state) deletePriceException(path string, op operation) response {
 	collection := parentPath(path)
 	parent := parentPath(collection)
 	row := s.seed.Records[parent]

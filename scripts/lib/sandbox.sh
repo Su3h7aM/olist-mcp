@@ -82,19 +82,21 @@ sandbox_spec() {
 }
 
 sandbox_wait_database() {
-    sandbox_attempt=0
-    until timeout 5 podman exec "$sandbox_name-db" pg_isready -q -h 127.0.0.1 -U postgres -d "$sandbox_database" 2>/dev/null; do
-        sandbox_attempt=$((sandbox_attempt + 1))
-        [ "$sandbox_attempt" -lt 30 ] || sandbox_die 'The sandbox database did not start.'
-        sleep 1
-    done
+    wait_for 30 '' sandbox_database_ready 2>/dev/null || sandbox_die 'The sandbox database did not start.'
+}
+
+sandbox_database_ready() {
+    timeout 5 podman exec "$sandbox_name-db" pg_isready -q -h 127.0.0.1 -U postgres -d "$sandbox_database" 2>/dev/null
 }
 
 sandbox_wait_http() {
-    sandbox_attempt=0
-    until curl --noproxy '*' --fail --silent --max-time 2 "$1" >/dev/null; do
-        sandbox_attempt=$((sandbox_attempt + 1))
-        [ "$sandbox_attempt" -lt 30 ] || sandbox_die "The $2 listener did not start."
-        sleep 1
-    done
+    wait_for 30 '' curl --noproxy '*' --fail --silent --max-time 2 -o /dev/null "$1" || sandbox_die "The $2 listener did not start."
+}
+
+# sandbox_lock serializes the commands that change the sandbox. File descriptor
+# 9 holds the lock until the shell exits.
+sandbox_lock() {
+    mkdir -p .agents/scratch
+    exec 9>.agents/scratch/sandbox.lock
+    flock -n 9 || sandbox_die 'Another command is changing the sandbox.'
 }

@@ -14,7 +14,8 @@ import (
 	"testing"
 
 	"github.com/Su3h7aM/olist-mcp/internal/catalog"
-	"github.com/Su3h7aM/olist-mcp/tests/mockolist"
+	"github.com/Su3h7aM/olist-mcp/internal/olistfake"
+	"github.com/Su3h7aM/olist-mcp/internal/testsupport"
 )
 
 const olistPrefix = "/public-api/v3"
@@ -53,7 +54,9 @@ type fakeOlist struct {
 	writeReplies                             map[[2]string]writeReply
 	calls                                    []call
 	contractOrders, contractContactsProducts bool
-	writes                                   mockolist.Writes
+	// fake holds the order, contact, product and write fixtures of each company.
+	fake       *olistfake.Server
+	registered map[string]bool
 	// arrived gets one value for each data request, when it has room.
 	arrived chan call
 	// ended gets one value when the caller leaves a hanging request.
@@ -61,12 +64,20 @@ type fakeOlist struct {
 }
 
 func newFakeOlist(t *testing.T, provider *fakeProvider) *fakeOlist {
+	contract, err := olistfake.LoadContract(testsupport.ContractPath(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake, err := olistfake.NewServer(contract)
+	if err != nil {
+		t.Fatal(err)
+	}
 	o := &fakeOlist{
-		provider: provider,
-		faults:   map[string][]fault{},
-		limits:   map[string]string{},
-		arrived:  make(chan call, 1000),
-		ended:    make(chan struct{}, 1000),
+		provider: provider, fake: fake, registered: map[string]bool{},
+		faults:  map[string][]fault{},
+		limits:  map[string]string{},
+		arrived: make(chan call, 1000),
+		ended:   make(chan struct{}, 1000),
 	}
 	stop := make(chan struct{})
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { o.serve(w, r, stop) }))
@@ -128,16 +139,35 @@ func (o *fakeOlist) callCount() int {
 	return len(o.calls)
 }
 
-func (o *fakeOlist) serveWrites(w http.ResponseWriter, r *http.Request, company, path string) bool {
+// fixture answers as the fake Olist of the company. The fake registers the
+// company with its fictional records on first use.
+func (o *fakeOlist) fixture(company string, w http.ResponseWriter, r *http.Request) {
 	o.mu.Lock()
-	defer o.mu.Unlock()
-	if r.Method == http.MethodGet {
-		return o.writes.OrderDetail(w, company, path) || o.writes.QuoteDetail(w, r, company, path)
+	if !o.registered[company] {
+		o.registered[company] = true
+		o.fake.Add(olistfake.DemoSeed(company))
 	}
-	if !o.writes.Serve(w, r, company, path) {
-		w.WriteHeader(http.StatusMethodNotAllowed)
+	o.mu.Unlock()
+	o.fake.ServeAs(company, w, r)
+}
+
+// hasFixture reports whether the fake Olist answers the request from its
+// fixtures: every write, the read-back of a created record, and the order,
+// contact and product reads that a test asks for.
+func hasFixture(r *http.Request, path string, orders, contactsProducts bool) bool {
+	segments := strings.Split(strings.Trim(path, "/"), "/")
+	id, _ := strconv.ParseInt(segments[len(segments)-1], 10, 64)
+	switch {
+	case r.Method != http.MethodGet:
+		return true
+	case (segments[0] == "pedidos" || segments[0] == "orcamentos") && len(segments) == 2 && id >= 1_000_000_000:
+		return true
+	case segments[0] == "pedidos":
+		return orders && (len(segments) <= 2 || len(segments) == 3 && segments[2] == "marcadores")
+	case segments[0] == "contatos" || segments[0] == "produtos":
+		return len(segments) == 1 && contactsProducts || len(segments) == 2 && id > 0 && (orders || contactsProducts)
 	}
-	return true
+	return false
 }
 
 func (o *fakeOlist) serve(w http.ResponseWriter, r *http.Request, stop <-chan struct{}) {
@@ -208,22 +238,14 @@ func (o *fakeOlist) serve(w http.ResponseWriter, r *http.Request, stop <-chan st
 		_, _ = io.WriteString(w, mockWrite.body)
 		return
 	}
-	if o.serveWrites(w, r, company, path) {
-		return
-	}
 	if replied {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, reply)
 		return
 	}
-	if contractOrders || contractContactsProducts {
-		fixture := r.Clone(r.Context())
-		fixture.URL.Path = path
-		if contractOrders && mockolist.ServeOrders(w, fixture, company) ||
-			contractContactsProducts && mockolist.ServeContactsProducts(w, fixture, company) ||
-			mockolist.ServeOrderDependencies(w, fixture, company) {
-			return
-		}
+	if hasFixture(r, path, contractOrders, contractContactsProducts) {
+		o.fixture(company, w, r)
+		return
 	}
 	op, _ := catalog.Find(http.MethodGet, path)
 	if op.ID == "ObterComprovanteNotaFiscalAction" {

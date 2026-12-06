@@ -45,7 +45,7 @@ func invoiceFromSource(source object) object {
 	return object{"tipo": "S", "cliente": field(source, "cliente", "contato"), "itens": items, "valor": orderAmount(source)}
 }
 
-func (s *Server) postAccounts(path string, reverse bool) {
+func (s *state) postAccounts(path string, reverse bool) {
 	posted := s.postings[path]
 	if reverse {
 		for _, account := range posted.accounts {
@@ -121,7 +121,7 @@ func amount(value any) float64 {
 }
 
 // The service-order write accepts part IDs that its detail never returns.
-func (s *Server) setServiceParts(path string, patch object) {
+func (s *state) setServiceParts(path string, patch object) {
 	parts := field(patch, "assistenciaTecnica.pecas")
 	if parts == nil {
 		return
@@ -135,7 +135,7 @@ func (s *Server) setServiceParts(path string, patch object) {
 	patch["totalPecas"], patch["totalOrdemServico"] = total, total
 }
 
-func (s *Server) postStock(path string, reverse bool, patch object) {
+func (s *state) postStock(path string, reverse bool, patch object) {
 	posted := s.postings[path]
 	if reverse {
 		for _, movement := range posted.stock {
@@ -179,7 +179,7 @@ func (s *Server) postStock(path string, reverse bool, patch object) {
 	s.postings[path] = posted
 }
 
-func (s *Server) applyMovement(movement stockMovement) bool {
+func (s *state) applyMovement(movement stockMovement) bool {
 	kind := "E"
 	if movement.quantity < 0 {
 		kind = "S"
